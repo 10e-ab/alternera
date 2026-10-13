@@ -216,14 +216,17 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
           worker: pid(),
           watchdog: pid(),
           ref: reference(),
-          timeout: pos_integer()
+          timeout: pos_integer(),
+          head_out: :drop | term()
         }
 
   @doc """
   Starts a record worker for a record script (`each`): one sandboxed
   process for a whole streamed body. It runs the script's setup once in
   `env` (`Script.Lua.setup_records/3`) and keeps the resulting state for
-  `records/2`. Limits (`limits`): `:timeout_ms` per batch (and for the
+  `records/2`; the handle's `head_out` is what the script's `head`
+  made of the keys before an array inside the body in that setup
+  (`env.head_object`), `:drop` without one. Limits (`limits`): `:timeout_ms` per batch (and for the
   setup; default #{@timeout_ms}), `:max_heap_words` (default the floor,
   #{@max_heap_floor_words} words: a record's size is not known up front),
   `:idle_ms` (default #{@records_idle_ms}) after which a worker that got
@@ -266,9 +269,17 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
       spawn_monitor(fn -> records_watch(caller, ref, job, spawn_opts, max_bytes) end)
 
     receive do
-      {^ref, {:ready, worker}} ->
+      {^ref, {:ready, worker, head_out}} ->
         Process.demonitor(monitor, [:flush])
-        {:ok, %{worker: worker, watchdog: watchdog, ref: ref, timeout: timeout}}
+
+        {:ok,
+         %{
+           worker: worker,
+           watchdog: watchdog,
+           ref: ref,
+           timeout: timeout,
+           head_out: head_out
+         }}
 
       {^ref, result} ->
         Process.demonitor(monitor, [:flush])
@@ -313,6 +324,31 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
       receive do
         {^ref, {:batch, result}} -> result
         # The watchdog's own verdicts (`:memory_limit`, a crash) come bare.
+        {^ref, result} -> result
+      after
+        timeout ->
+          stop_records(handle)
+          :timeout
+      end
+    else
+      stop_records(handle)
+      :timeout
+    end
+  end
+
+  @doc """
+  Calls the script's `tail` on the keys after an array inside the body
+  (`Script.Lua.call_tail/3`): `{:ok, out}`, `out` what it returned or
+  `:drop`, or an error as `records/2`'s, the worker gone then.
+  """
+  @spec records_tail(records_worker(), term(), map()) ::
+          {:ok, :drop | term()} | {:error, {atom(), String.t()}} | :timeout | :memory_limit
+  def records_tail(%{worker: worker, ref: ref, timeout: timeout} = handle, object, stats) do
+    if Process.alive?(worker) do
+      send(worker, {ref, :tail, object, stats})
+
+      receive do
+        {^ref, {:tail, result}} -> result
         {^ref, result} -> result
       after
         timeout ->
@@ -396,7 +432,7 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
 
     case result do
       {:ok, records} ->
-        send(caller, {ref, {:ready, self()}})
+        send(caller, {ref, {:ready, self(), records.head_out}})
         records_loop(caller, ref, records, records, 0, idle_ms)
 
       other ->
@@ -427,6 +463,10 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
           other ->
             send(caller, {ref, {:batch, other}})
         end
+
+      {^ref, :tail, object, stats} ->
+        send(caller, {ref, {:tail, Lua.call_tail(records, object, stats)}})
+        records_loop(caller, ref, records, snapshot, count, idle_ms)
     after
       idle_ms -> :ok
     end

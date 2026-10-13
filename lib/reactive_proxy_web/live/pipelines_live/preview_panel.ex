@@ -245,7 +245,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :sampling, :map,
     default: nil,
     doc:
-      "the editor session's sampling settings (`%{enabled, max_items}`), for a response over the sampling size; nil hides the control"
+      "the editor session's sampling settings (`%{enabled, max_items, max_kb}`), for a response over the sampling size; nil hides the control"
 
   attr :full_body, :boolean,
     default: false,
@@ -261,7 +261,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         recorded_at: assigns.recorded_at,
         # The editor that renders the panel: the sampled body's "Run on
         # the full body" goes to it.
-        target: assigns.target
+        target: assigns.target,
+        # The sampling control, drawn in Response body.
+        sampling: assigns.sampling
       })
 
     ~H"""
@@ -344,8 +346,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       >
         Could not read the exchange.
       </p>
-
-      <.sampling_controls :if={@sampling} sampling={@sampling} target={@target} />
 
       <p
         :if={@full_body}
@@ -584,6 +584,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           streaming={@streaming}
           viewer={@viewer}
           controls_for={@controls.response_body}
+          sampling={@viewer.sampling}
         />
         <.cut_body_hint
           id="pipeline-preview-body-response-cut"
@@ -786,9 +787,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   # A body the recording kept only part of (`Preview`'s `cut_bodies`): what
   # gets the whole of it. On the response side, Call upstream now keeps
-  # the answer whole for the preview. For the next recording, a
-  # Configuration step's Large bodies where its licence feature is
-  # enabled, and the tenant's large-payload file domains in any case.
+  # the answer whole for the preview; for the next recording,
+  # `record_whole/1`.
   attr :id, :string, required: true
   attr :side, :atom, required: true, values: [:request, :response]
   attr :cut, :map, default: nil
@@ -801,8 +801,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     assigns =
       assign(assigns,
         callable?: assigns.side == :response and callable?(assigns.upstream),
-        configurable?: Licensing.feature_enabled?(Overrides.feature()),
-        host: assigns.cut.host || "the host",
+        host: assigns.cut.host,
         hold_max: Defaults.in_memory_hold_max_bytes()
       )
 
@@ -810,33 +809,58 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     <.callout id={@id} kind={:info} size={:sm} class="mt-2">
       <:title>The recording kept only the first part of this body.</:title>
       <p :if={@callable?} id={"#{@id}-call"}>
-        Call upstream now (above) keeps the whole response, up to {CoreComponents.format_bytes(
+        <span class="font-medium">Call upstream now</span>
+        on Upstream in the pipeline gets the whole response, up to {CoreComponents.format_bytes(
           @hold_max
-        )},
-        and the preview runs on it.
+        )}, and the preview runs on it.
       </p>
-      <p id={"#{@id}-record"}>
-        <%= if @configurable? do %>
-          To record it whole next time, add a Configuration step to On receive with
-          <span class="font-medium">Large bodies</span>
-          set to <span class="font-medium">Record in full to a file</span>, or add
-          <code class="font-mono">{@host}</code>
-          to the tenant's
-        <% else %>
-          To record it whole next time, add <code class="font-mono">{@host}</code> to the tenant's
-        <% end %>
-        <.link
-          :if={@tenant_id}
-          id={"#{@id}-settings-link"}
-          navigate={"/tenants/#{@tenant_id}?tenants_tab=settings"}
-          class="font-medium underline"
-        >
-          Large Payload File Storage
-        </.link>
-        <span :if={!@tenant_id}>Large Payload File Storage</span>
-        domains, then send the request again.
-      </p>
+      <.record_whole
+        id={"#{@id}-record"}
+        link_id={"#{@id}-settings-link"}
+        host={@host}
+        tenant_id={@tenant_id}
+      />
     </.callout>
+    """
+  end
+
+  # How to have a body recorded whole next time: a Configuration step's
+  # Large bodies where its licence feature is enabled, and the tenant's
+  # large-payload file domains in any case.
+  attr :id, :string, required: true
+  attr :link_id, :string, required: true
+  attr :host, :string, default: nil
+  attr :tenant_id, :string, default: nil
+
+  defp record_whole(assigns) do
+    assigns =
+      assign(assigns,
+        configurable?: Licensing.feature_enabled?(Overrides.feature()),
+        host: assigns.host || "the host"
+      )
+
+    ~H"""
+    <p id={@id}>
+      <%= if @configurable? do %>
+        To record it whole next time, add a Configuration step to On receive with
+        <span class="font-medium">Large bodies</span>
+        set to <span class="font-medium">Record in full to a file</span>, or add
+        <code class="font-mono">{@host}</code>
+        to the tenant's
+      <% else %>
+        To record it whole next time, add <code class="font-mono">{@host}</code> to the tenant's
+      <% end %>
+      <.link
+        :if={@tenant_id}
+        id={@link_id}
+        navigate={"/tenants/#{@tenant_id}?tenants_tab=settings"}
+        class="font-medium underline"
+      >
+        Large Payload File Storage
+      </.link>
+      <span :if={!@tenant_id}>Large Payload File Storage</span>
+      domains, then send the request again.
+    </p>
     """
   end
 
@@ -845,9 +869,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   defp callable?(%{playable?: true}), do: true
   defp callable?(_upstream), do: false
 
-  # The editor session's sampling control, shown only for a response over
-  # `BodySample.threshold_bytes/0`: on or off, and the items kept of each
-  # array (`Pipelines.BodySample`). Each change re-runs the preview.
+  # The editor session's sampling control, at the top of Response body
+  # and shown only for a response over
+  # `BodySample.threshold_bytes/0`: on or off, the items kept of each
+  # array, and the size the sample is cut to when that leaves it larger
+  # (`Pipelines.BodySample`). Each change re-runs the preview.
   attr :sampling, :map, required: true
   attr :target, :any, required: true
 
@@ -859,8 +885,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       id="pipeline-preview-sampling"
       phx-change="preview_sampling"
       phx-target={@target}
-      class="mt-2 flex flex-wrap items-end gap-x-3 text-xs text-gray-600 dark:text-gray-300"
+      class="mb-2 flex flex-wrap items-end gap-x-3 text-xs text-gray-700 dark:text-gray-200 [&_.label]:text-gray-700 dark:[&_.label]:text-gray-200"
     >
+      <%!-- `<.input>`'s labels carry daisyUI's `label`, drawn at 60% of
+           the text colour, which read as disabled here; the form sets
+           their colour back. --%>
       <.input
         type="checkbox"
         id="pipeline-preview-sampling-enabled"
@@ -879,7 +908,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         max="10000"
         phx-debounce="500"
         disabled={not @sampling.enabled}
-        class="w-20 px-1 py-0.5 text-xs border border-gray-300 rounded dark:bg-gray-700 dark:border-gray-600 dark:text-white disabled:opacity-50"
+        class="w-20 px-1 py-0.5 text-xs bg-white text-gray-900 border border-gray-300 rounded dark:bg-gray-700 dark:border-gray-600 dark:text-white disabled:opacity-50"
+      />
+      <.input
+        type="number"
+        id="pipeline-preview-sampling-max-kb"
+        name="sampling[max_kb]"
+        value={@sampling.max_kb}
+        label="then cut to at most (KB)"
+        min="1"
+        max="16384"
+        phx-debounce="500"
+        disabled={not @sampling.enabled}
+        class="w-24 px-1 py-0.5 text-xs bg-white text-gray-900 border border-gray-300 rounded dark:bg-gray-700 dark:border-gray-600 dark:text-white disabled:opacity-50"
       />
     </form>
     """
@@ -895,12 +936,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     ~H"""
     <.callout id={@id} kind={:warning} size={:sm} class="mb-2">
       <:title>
-        Previewed on a sample: the first {@sampled.max_items} items of each array
-        ({CoreComponents.format_bytes(@sampled.sample_size)} of {CoreComponents.format_bytes(
-          @sampled.size
-        )}).
+        Previewed on a sample: {BodySample.describe(@sampled)} ({CoreComponents.format_bytes(
+          @sampled.sample_size
+        )} of {CoreComponents.format_bytes(@sampled.size)}).
       </:title>
-      What you see, and what the steps ran on, is that sample: counts, totals, and anything past the first {@sampled.max_items} items differ from live traffic, which runs on the whole body.
+      What you see, and what the steps ran on, is that sample: counts, totals, and anything past the cut differ from live traffic, which runs on the whole body.
       <button
         :if={@viewer[:target]}
         type="button"
@@ -927,6 +967,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :streaming, :map, default: %{}
   attr :viewer, :map, required: true
   attr :controls_for, :any, default: []
+  attr :sampling, :map, default: nil, doc: "the sampling control's settings, nil hides it"
 
   defp body_section(assigns) do
     ~H"""
@@ -945,6 +986,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           steps={body_outcomes(@body)}
         />
       </:summary>
+      <.sampling_controls :if={@sampling} sampling={@sampling} target={@viewer.target} />
       <.body_preview
         id={@id}
         side={@side}
@@ -1182,9 +1224,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   when you called the upstream at <time>"), either one stale (a warning callout: what differs, the
   calls now and then when the method or URL changed, and `stale_tail`), or
   no call because a step answered. `hint` is a muted line under a recorded
-  response; `inner_block` goes last (the error line, the call's copy).
+  response; under a recorded response whose body the recording cut
+  (`recorded.cut`, `%{kept, size}`), a warning callout says how much was
+  kept and that the body steps are not previewed on it, then `cut_action`
+  (the editor's Call upstream now) and how to have it recorded whole next
+  time (`recorded.cut`'s `host` and `tenant_id`); `inner_block`
+  goes last (the error line, the call's copy).
   Ids derive from `prefix`: `-outside`, `-forwarded`, `-summary` (with `data-state`),
-  `-output`, `-output-exchange`, `-stale-reason`.
+  `-output`, `-output-exchange`, `-stale-reason`, `-cut`.
   """
   attr :id, :string, required: true
   attr :prefix, :string, required: true
@@ -1194,6 +1241,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :hint, :string, default: nil
   attr :stale_tail, :string, default: nil
   slot :actions
+  slot :cut_action
   slot :inner_block
 
   def upstream_node(assigns) do
@@ -1287,6 +1335,32 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           </p>
         </div>
       </div>
+      <.callout
+        :if={@state == "recorded" and is_map(@recorded[:cut])}
+        id={"#{@prefix}-cut"}
+        kind={:warning}
+        size={:sm}
+        class="mt-1.5 ml-6"
+      >
+        <:title :if={@recorded.cut.size > @recorded.cut.kept}>
+          The recording kept only the first {CoreComponents.format_bytes(@recorded.cut.kept)} of the {CoreComponents.format_bytes(
+            @recorded.cut.size
+          )} response body.
+        </:title>
+        <:title :if={@recorded.cut.size <= @recorded.cut.kept}>
+          The recording kept only the first part of the response body.
+        </:title>
+        The preview runs no body step on a body recorded in part.
+        <div :if={@cut_action != []} class="my-1.5 flex flex-wrap items-center gap-2">
+          {render_slot(@cut_action)}
+        </div>
+        <.record_whole
+          id={"#{@prefix}-cut-record"}
+          link_id={"#{@prefix}-cut-settings-link"}
+          host={@recorded.cut[:host]}
+          tenant_id={@recorded.cut[:tenant_id]}
+        />
+      </.callout>
       <p
         :if={@hint && @state == "recorded"}
         id={"#{@prefix}-hint"}

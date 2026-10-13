@@ -200,4 +200,43 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepInputTest do
     view |> element("#pipeline-step-on_receive-0-generate") |> render_click()
     assert source(view, 0) == starter
   end
+
+  defp type_source(view, source) do
+    name = "pipeline-step-on_receive-0-source"
+    view |> element("##{name}") |> render_change(%{"_target" => [name], name => source})
+  end
+
+  defp request_body(view),
+    do: view |> element("#pipeline-preview-body-request") |> render()
+
+  test "removing or emptying head and tail updates the preview", ctx do
+    view = add_script(ctx.conn, pipeline(ctx.tenant, ctx.exchange, []))
+    view |> element("#pipeline-step-on_receive-0-mode-stream") |> render_click()
+
+    with_hooks = ~s|stream { from = "$.lines" }
+function head(h) return obj("headed", true) end
+function each(r) return r end
+function tail(t) return obj("tailed", true) end
+|
+
+    type_source(view, with_hooks)
+    assert request_body(view) =~ "headed"
+    assert request_body(view) =~ "tailed"
+
+    type_source(view, ~s|stream { from = "$.lines" }
+function head(h) end
+function each(r) return r end
+function tail(t) end
+|)
+
+    refute request_body(view) =~ "headed"
+    refute request_body(view) =~ "tailed"
+
+    type_source(view, with_hooks)
+    assert request_body(view) =~ "headed"
+
+    type_source(view, ~s|stream { from = "$.lines" }\nfunction each(r) return r end\n|)
+    refute request_body(view) =~ "headed"
+    refute request_body(view) =~ "tailed"
+  end
 end

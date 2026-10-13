@@ -71,7 +71,12 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
                target: %{in: :request_body, path: nil},
                outputs: [],
                reads: %{fields: ["req.body"], unknown: false},
-               records: false
+               records: false,
+               records_at: [],
+               records_as: nil,
+               hooks: [],
+               keep_head: false,
+               mode: :full_body
              }
 
       assert Script.requirements(opts) == [:request_body]
@@ -548,6 +553,31 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
 
       assert {:error, :script_error, "line 1: obj: a key must be a string"} =
                capture(fn -> run("return obj({}, 1)") end)
+    end
+
+    test "merge: the first table's keys in order, then the others'; later values win in place" do
+      assert encode(~s{merge(obj("b", 1, "a", 2), obj("a", 3, "c", 4))}) ==
+               ~s({"b":1,"a":3,"c":4})
+
+      # Decoded objects keep their order too, and the tables are untouched.
+      body = ~s({"z": 1, "y": {"k": 1}})
+
+      assert encode(~s{arr(merge(payload, obj("x", 2)), payload)}, body) ==
+               ~s([{"z":1,"y":{"k":1},"x":2},{"z":1,"y":{"k":1}}])
+
+      assert encode(~s{merge(nil, obj("a", 1), nil)}) == ~s({"a":1})
+      assert encode("merge()") == "{}"
+    end
+
+    test "merge merges objects deep; arrays and scalars are replaced" do
+      assert encode(
+               ~s{merge(obj("data", obj("n", 1, "l", arr(1, 2)), "x", 1), obj("data", obj("y", 2, "l", arr(3)), "x", obj("o", 1)))}
+             ) == ~s({"data":{"n":1,"l":[3],"y":2},"x":{"o":1}})
+    end
+
+    test "merge refuses what is not a table" do
+      assert {:error, :script_error, "line 1: merge: every argument must be a table (or nil)"} =
+               capture(fn -> run(~s{return merge(obj(), "x")}) end)
     end
 
     test "arr builds an array, nil as null, trailing nils included" do

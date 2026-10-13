@@ -33,18 +33,27 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
   @bases ["req", "res"]
   @indirect ~w(_G _ENV rawget rawset rawequal load loadstring dofile require getfenv setfenv debug)
 
+  @typedoc """
+  A script as the readers here take it: its text, or `parsed/1` of it, so
+  a caller that asks several questions parses it once.
+  """
+  @type source :: String.t() | {:parsed, {:ok, term()} | :error}
+
+  @doc "The script parsed once, for the other functions here."
+  @spec parsed(String.t()) :: {:parsed, {:ok, term()} | :error}
+  def parsed(source) when is_binary(source), do: {:parsed, parse(source)}
+
   @doc "Analyses a script's text; see the module doc."
-  @spec analyse(String.t()) :: t()
-  def analyse(source) when is_binary(source) do
-    with {:ok, tokens, _end} <- :luerl_scan.string(String.to_charlist(source)),
-         {:ok, chunk} <- :luerl_parse.chunk(tokens) do
-      {fields, unknown} = walk(chunk, {MapSet.new(), false})
-      %{fields: fields |> MapSet.to_list() |> Enum.sort(), unknown: unknown}
-    else
-      _error -> %{fields: [], unknown: true}
+  @spec analyse(source()) :: t()
+  def analyse(source) do
+    case parse(source) do
+      {:ok, chunk} ->
+        {fields, unknown} = walk(chunk, {MapSet.new(), false})
+        %{fields: fields |> MapSet.to_list() |> Enum.sort(), unknown: unknown}
+
+      :error ->
+        %{fields: [], unknown: true}
     end
-  rescue
-    _error -> %{fields: [], unknown: true}
   end
 
   @doc """
@@ -61,11 +70,93 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
   in the chunk itself. A `local` one, one inside a function, `M.each` and
   a script that does not parse are not.
   """
-  @spec each?(String.t()) :: boolean()
-  def each?(source) when is_binary(source) do
+  @spec each?(source()) :: boolean()
+  def each?(source), do: defines?(source, "each")
+
+  @doc """
+  The script's `stream { from = "$.rows", as = "lines" }` line: a
+  top-level call of `stream` with a table of literal strings, read before
+  the body arrives. `{:ok, %{from: from, as: as}}` (either nil when not
+  given), `:none` without such a line, `{:error, message}` for one the
+  proxy cannot read before running the script (a value that is not a
+  literal string, an unknown key, the line twice).
+  """
+  @spec stream(source()) ::
+          {:ok, %{from: String.t() | nil, as: String.t() | nil}} | :none | {:error, String.t()}
+  def stream(source) do
     case parse(source) do
-      {:ok, {:functiondef, _line, _params, body}} -> Enum.any?(body, &defines_each?/1)
-      :error -> false
+      {:ok, {:functiondef, _line, _params, body}} ->
+        case Enum.filter(body, &stream_call?/1) do
+          [] -> :none
+          [{:., _line, _name, {:functioncall, _l, args}}] -> stream_args(args)
+          _several -> {:error, "stream is declared more than once"}
+        end
+
+      :error ->
+        :none
+    end
+  end
+
+  defp stream_call?({:., _line, {:NAME, _l, "stream"}, {:functioncall, _fl, _args}}), do: true
+  defp stream_call?(_statement), do: false
+
+  defp stream_args([{:table, _line, fields}]) do
+    Enum.reduce_while(fields, {:ok, %{from: nil, as: nil}}, fn
+      {:name_field, _l, {:NAME, _nl, key}, {:LITERALSTRING, _sl, value}}, {:ok, acc}
+      when key in ["from", "as"] ->
+        {:cont, {:ok, Map.put(acc, String.to_existing_atom(key), value)}}
+
+      {:name_field, _l, {:NAME, _nl, key}, _value}, _acc when key in ["from", "as"] ->
+        {:halt,
+         {:error, "stream's #{key} must be a literal string, read before the body arrives"}}
+
+      {:name_field, _l, {:NAME, _nl, key}, _value}, _acc ->
+        {:halt, {:error, "stream takes from and as, not #{key}"}}
+
+      _other, _acc ->
+        {:halt,
+         {:error, "stream takes from and as: stream { from = \"$.rows\", as = \"lines\" }"}}
+    end)
+  end
+
+  defp stream_args(_args),
+    do: {:error, "stream takes one table: stream { from = \"$.rows\", as = \"lines\" }"}
+
+  @doc """
+  The top-level global functions among `names` the script defines, as
+  `each?/1` finds `each`: `defines(source, ["head", "tail"])` for a
+  record script's hooks on the keys around its array.
+  """
+  @spec defines(source(), [String.t()]) :: [String.t()]
+  def defines(source, names) do
+    case parse(source) do
+      {:ok, {:functiondef, _line, _params, body}} ->
+        Enum.filter(names, fn name -> Enum.any?(body, &defines_name?(&1, name)) end)
+
+      :error ->
+        []
+    end
+  end
+
+  defp defines?(source, name), do: defines(source, [name]) == [name]
+
+  @doc """
+  How many parameters the script's top-level global function `name`
+  declares (a `...` counts as one), or nil when it defines none:
+  `tail(t, stats, h)` is 3.
+  """
+  @spec arity(source(), String.t()) :: non_neg_integer() | nil
+  def arity(source, name) do
+    case parse(source) do
+      {:ok, {:functiondef, _line, _params, body}} ->
+        Enum.find_value(body, fn
+          {:functiondef, _l, {:NAME, _nl, ^name}, params, _body} -> length(params)
+          {:assign, _l, [{:NAME, _nl, ^name}], [{:functiondef, _, params, _}]} -> length(params)
+          _other -> nil
+        end)
+
+      :error ->
+        nil
     end
   end
 
@@ -88,15 +179,17 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
   def output_names(_source), do: []
 
   @doc "Whether the script names `pipeline.call`."
-  @spec calls_pipeline?(String.t()) :: boolean()
-  def calls_pipeline?(source) when is_binary(source) do
+  @spec calls_pipeline?(source()) :: boolean()
+  def calls_pipeline?(source) do
     case parse(source) do
       {:ok, chunk} -> names_pipeline_call?(chunk)
       :error -> false
     end
   end
 
-  defp parse(source) do
+  defp parse({:parsed, parsed}), do: parsed
+
+  defp parse(source) when is_binary(source) do
     with {:ok, tokens, _end} <- :luerl_scan.string(String.to_charlist(source)),
          {:ok, chunk} <- :luerl_parse.chunk(tokens) do
       {:ok, chunk}
@@ -107,13 +200,16 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
     _error -> :error
   end
 
-  defp defines_each?({:functiondef, _line, {:NAME, _name_line, "each"}, _params, _body}),
+  defp defines_name?({:functiondef, _line, {:NAME, _name_line, name}, _params, _body}, name),
     do: true
 
-  defp defines_each?({:assign, _line, [{:NAME, _name_line, "each"}], [{:functiondef, _, _, _}]}),
-    do: true
+  defp defines_name?(
+         {:assign, _line, [{:NAME, _name_line, name}], [{:functiondef, _, _, _}]},
+         name
+       ),
+       do: true
 
-  defp defines_each?(_statement), do: false
+  defp defines_name?(_statement, _name), do: false
 
   defp names_pipeline_call?({:., _line, {:NAME, _l, "pipeline"}, suffix}),
     do: first_field(suffix) == {:ok, "call"} or names_pipeline_call?(suffix)

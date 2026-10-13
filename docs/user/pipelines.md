@@ -1077,6 +1077,32 @@ error refuses the step with its line (`line 3: syntax error before:
 '='`). The editor checks the source while you type and shows the same
 message under it.
 
+A Script step has a **mode**, chosen at the top of its configuration:
+
+- **Full body**: the whole body is read first, up to the tenant's limit,
+  and the script runs once on `res.body` (`req.body` on the request).
+- **Stream**: the body is never held whole. The script defines
+  `each(item)`, called for every element of a JSON array as it arrives
+  ([a script per record](#a-script-per-record)), and may define `head`
+  and `tail` for the keys around it.
+
+A note under the choice says which of the two holds the body, and the
+step's header says **streams** or **holds the body**. A Stream script
+never has its whole body and writes only the body it streams: one that
+reads `res.body` (`req.body` on the request), or uses `res` in a way the
+proxy cannot follow, is refused with a message saying so, and its **To**
+list is grayed out on the step's own body. A Stream step can still hold
+the body when another step on the same side needs it whole; the header
+then says so, with that reason. The source must fit the mode: a
+Stream script without `each`, or a Full body one with it, is refused
+with a message saying so. Switching the mode keeps a source that fits
+the new one; otherwise the source is replaced by a generated one for the
+mode (from the exchange, as **Generate from step input** does), and the
+switch asks first when the script is your own. **Generate from step
+input** writes for the mode that is chosen. A new step starts in Full body; switch to Stream to stream it. In settings the mode is
+`"mode": "stream"` or `"full_body"`; a step saved without one is Stream
+when its source defines `each`, Full body otherwise.
+
 A short summary of what a script reads and returns sits under **Help**
 above the controls, closed until you open it; your browser remembers
 whether you left it open. The source is edited in a code editor with
@@ -1301,6 +1327,7 @@ gets helpers:
 | `obj("k1", v1, "k2", v2, ...)` | An object with the keys in this order. A `nil` value becomes JSON null and the key is kept |
 | `arr(...)`, `arr()` | An array of the arguments (`nil` is null); `arr()` is an empty array |
 | `map(list, fn)` | An array of `fn(element, index)` for each element of `list`; an element for which `fn` returns `nil` is left out, so `map` also filters |
+| `merge(a, b, ...)` | A new object: `a`'s keys in order, then the keys of the later tables `a` does not have. On a key both have the later value wins, in the place the key first had, and two objects under one key are merged the same way (deep); arrays and other values are replaced. `nil` arguments are skipped, the tables given are left as they were |
 | `json.null` | JSON null |
 | `json.decode(s)`, `json.encode(v)` | A JSON string to Lua values, and Lua values to a JSON string |
 
@@ -1466,8 +1493,12 @@ returns on, so a large array costs only the memory of one element. It
 holds the body as before, with the same result, when another step of the
 side holds it, and when the script also reads its whole body (`res.body`
 or `req.body`) or writes somewhere other than its body.
-The Script editor says so under the script, beside what it reads, while
-the script defines `each`.
+While the script defines `each`, the Script editor shows under it **How
+the body goes through the script**: each part of the body in order (the
+keys before the array, each element, the keys after it), the function
+that gets it, decoded, and that what it returns is encoded and sent in
+its place, or that the part is sent unchanged. A starter script opens
+with a short comment listing the three functions and what each gets.
 
 - An XML body's records are the child elements of its root. `each` gets
   one as [`xml.decode`](#xml-in-a-script) gives an element, and returns
@@ -1478,12 +1509,86 @@ the script defines `each`.
   content type becomes `application/xml` unless the message already says
   XML. A record that uses a namespace prefix the root declares keeps the
   prefix in its name, as `xml.decode` keeps it.
+- When the array is inside a JSON object, as in
+  `{"customers": [...], "total": 3}`, the script names it with a
+  `stream` line at its top:
+
+  ```lua
+  stream { from = "$.customers", as = "people" }
+  ```
+
+  `from` is where the array is: `$.customers`, or `$.data.items` for one
+  deeper down (jq's `.customers[]` and `$.customers[*]` are read the
+  same; object keys only, no array positions); `$`, or no `stream` line,
+  is the body itself. `as` is the name the array is sent under, its own
+  when left out; `as = "$"` sends the array alone and drops everything
+  around it. Both must be written as plain strings: the proxy reads them
+  before the body arrives. `each` is then called for each element of that
+  array, which streams as above. The keys before and after it are left
+  out, unless `head` and `tail` below return them: with neither,
+  `{"customers": [...], "total": 3}` becomes `{"customers": [...]}` (in
+  the objects on the way, for an array deeper down). The content type
+  follows the same rule. A body
+  without that array (a key missing, or not an array) goes on unchanged,
+  and the step is recorded as skipped (`records_not_found`). The editor
+  warns when the step's exchange has no array at `from`.
+- With the array inside the body, the script can also change the keys
+  around it, with two more functions:
+
+  ```lua
+  local currency                   -- set by head, read by each
+
+  function head(h)                 -- once, before the first record
+    currency = h.invoice_amount_currency
+    return obj("invoice", h.invoice_number, "amount", h.invoice_amount)
+  end
+
+  function each(row)               -- each element of $.rows, as it arrives
+    return obj("account", row.account, "amount", row.amount, "currency", currency)
+  end
+
+  function tail(t, stats, h)       -- once, after the last record
+    local outer = merge(h, t)      -- every key outside the array
+    return obj("file", outer.file_name, "row_count", stats.records)
+  end
+  ```
+
+  `head(h)` gets the keys that come before the array, decoded: the
+  objects on the way to it with the keys before it (for `data.items`,
+  `h.data` holds the keys of `data` before `items`). What it returns is
+  sent in their place, and the array follows it. `tail(t, stats)` gets
+  the keys after the array the same way, and `stats.records` and
+  `stats.dropped`, what `each` did; what it returns is sent after the
+  array. `tail(t, stats, h)` also gets `h`, the keys before the array as
+  `head` got them (not what it returned); `merge(h, t)` gives every key
+  outside the array in one object, nested objects merged (for
+  `data.items`, `outer.data` holds `data`'s keys from both sides). Either returning `nil`, or not
+  being defined, leaves its keys out, as `nil` from `each` leaves an
+  element out; to keep them, return them (`return h`, `return t`), which
+  writes them again compactly. What they return must be an object that keeps every object on the
+  way to the array (`data` for `data.items`), and must not hold the
+  array's own key: the array goes last in each object before it, and its
+  key is written there. Anything else fails the step (`invalid_result`).
+  The proxy holds the bytes before the array until it starts, at most
+  16 MiB: a body without the array, or whose array begins later than
+  that, goes on unchanged. It holds the bytes after it until the body
+  ends for a script with `tail`, again at most 16 MiB;
+  the array itself still
+  streams. `head` runs after the code outside the functions, before the
+  first record, and what it sets survives the reset every 1,000 records
+  below. Both need an array inside the body; a script that defines one
+  without it is refused, and with `as = "$"` `tail` is refused and
+  `head` may only set locals (it must return `nil`). The starter writes them for the keys of its sample. Which
+  keys each gets is decided by where they come in that body, so they only
+  work if the upstream sends its fields in the same order every time: a
+  key that comes before the array in one response and after it in the
+  next goes to `head` in the first and to `tail` in the second.
 - A body that is neither a JSON array nor XML goes on unchanged, and the
   step is recorded as skipped.
 - Every 1,000 records the script goes back to the state it had just
-  after its top-level code ran: globals that code set stay, changes
-  `each` made to them are lost. Do not count or collect across records in
-  globals.
+  after its top-level code (and `head`) ran: what they set stays,
+  changes `each` made are lost. Do not count or collect across records in
+  globals; `tail` gets the counts in `stats`.
 - The step's **Timeout** applies to the records of each piece of the
   body as it arrives; the whole body may take at most the tenant's read
   timeout. The memory limit applies to the records being mapped, not to
@@ -1574,14 +1679,20 @@ get: the exchange's body on the step's side as the earlier enabled steps
 on that side leave it, run as the preview runs them (with body
 transformations off for the tenant, an earlier body step does not run,
 and neither does the script, so there is no input to build from). For a
-JSON array of objects the script is a [record script](#a-script-per-record):
-`function each(item)` returns each element rebuilt with `obj(...)`, so the
-step is called per element and streams. For a JSON object the script
-decodes the body into `local input`, builds `local output` with an `obj(...)` per object, keys in the input's
-order, and a `map(...)` per array of objects, and returns it through
-`json.encode`, with no content type, so that as written it
-returns its input unchanged and every field is there to rename, drop or
-compute. Only key names go into it, never values. A key that is not a
+step in **Full body** mode (a new step's) the script decodes the body
+into `local input`, builds `local output` with an `obj(...)` per object, keys in the input's
+order, and a `map(...)` per array of objects (`map(input, …)` for a body
+that is itself an array), and returns it through `json.encode`. In
+**Stream** mode the script is a [record script](#a-script-per-record)
+over the body's array: `function each(item)` returns each element
+rebuilt with `obj(...)`; for an object holding exactly one array of
+objects (reached through keys that are plain names, as `customers` or
+`data.items`) its `stream` line names that array (`as` set to its own
+name, ready to change), and `head`/`tail` rebuild the keys around it.
+For a body with no such array, Stream gives a record script that
+returns each element as it is, saying to set `from`. In Full body the
+script sets no content type, and as written it returns its input
+unchanged, every field there to rename, drop or compute. Only key names go into it, never values. A key that is not a
 Lua name is read with brackets (`input["temperature 2m"]`), and each
 nested object is read once into a `local` with `or {}`, so a body
 without it gives nulls rather than an error.
@@ -2393,25 +2504,35 @@ large, **Response body**'s diff compares the start of each body (its
 first 4999 lines, pretty-printed) and says so, and **Show full bodies**
 shows the start of each.
 
-When the response is over 64 KB, a checkbox under the preview's
-description, **The response is over 64 KB: preview it on a sample**,
+When the response the preview runs on is over 64 KB (a recording that
+kept only part of the body does not count: the preview runs no body
+step on it until **Call upstream now** gets it whole), a checkbox at the top of the
+preview's **Response body**, **The response is over 64 KB: preview it
+on a sample**,
 keeps editing fast: while it is on (it is, until you turn it off), a
 JSON response body is previewed with every array cut to its first 10
-items, at every depth. The number of items can be changed there; the
-setting lasts until you close the editor. A response of 64 KB or less is
-always previewed whole, and the checkbox is not shown for it. A
-sampled body says so in an amber box in **Response body**, and its
-section's summary reads **on a sample** while it is closed: counts,
-totals and anything past the items kept differ from what live traffic
-does, which always runs on the whole body. **Run on the full body** in
-that box previews once on all of it (**Ran on the full body** shows
-above); your next change previews on the sample again. The bodies shown
-are the sample, whole (up to 64 KB), marked **(sample)**, and a body no
-step runs on is shown as its sample too. The step editors follow it:
-**Generate from step input** builds from the sample, and the JSON field
-suggestions list the sample's fields. Only the response
-is sampled: the request body is what **Call upstream now** sends. A body
-over the tenant's cap or the pipeline's **Body limit** is judged on its
+items, at every depth. When that still leaves more than 512 KB (a body
+of a few large items, or one with no long array), the sample is cut
+further to its first 512 KB: it keeps its start in order and drops the
+rest, and stays valid JSON, so a step that decodes it still can. A
+response that is not JSON is never sampled: cut short, XML or CSV would
+reach the steps malformed. Both numbers, **Items
+kept of each array** and **then cut to at most (KB)**, can be changed
+there; the settings last until you close the editor. A response of
+64 KB or less is always previewed whole, and the checkbox is not shown
+for it. A sampled body says so in an amber box in **Response body**,
+with what was kept, and its section's summary reads **on a sample**
+while it is closed: counts, totals and anything past the cut differ
+from what live traffic does, which always runs on the whole body.
+**Run on the full body** in that box previews once on all of it (**Ran
+on the full body** shows above); your next change previews on the
+sample again. The bodies shown are the sample, whole (up to 64 KB),
+marked **(sample)**, and a body no step runs on is shown as its sample
+too. The step editors follow it: **Generate from step input** builds
+from the sample, and the JSON field suggestions list the sample's
+fields. Only the response is sampled: the request body is what **Call
+upstream now** sends. A body over the tenant's cap or the pipeline's
+**Body limit** is judged on its
 whole size, as on traffic, and is not sampled into the steps.
 
 The preview starts from the request as the client sent it. The monitor
@@ -2589,7 +2710,13 @@ the request and the response. One sentence on the node says what the
 response side of the preview runs on:
 
 - **On send runs on the recorded response**: the response the exchange
-  got, with its status, when it was recorded and **View exchange**.
+  got, with its status, when it was recorded and **View exchange**. When
+  the recording kept only the first part of its body, an amber box under
+  it says how much of how much, and that the preview runs no body step
+  on it. The box has its own **Call upstream now** button, which gets
+  the whole answer, and it says
+  how to have it recorded whole next time, as the note under a cut body
+  does (above).
 - **On send runs on the response from your call**: a response you got with
   **Call upstream now** (below), with its status and when you called.
 - **No upstream call: a step answered locally**: a Respond step, or On

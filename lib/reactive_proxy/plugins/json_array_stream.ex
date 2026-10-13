@@ -16,6 +16,11 @@ defmodule ReactiveProxy.Plugins.JsonArrayStream do
   whitespace after the closing bracket, and a body that ends inside the
   array are errors.
 
+  An array inside a larger document (`Plugins.JsonPathSeek` found where
+  it begins) is scanned with `opened: true`, from the byte after its `[`,
+  and `trailing: :pass`: what follows its `]` is not judged but kept, for
+  `take_tail/1`, as are the bytes of every later piece.
+
   A body whose first byte that is not whitespace is not `[` is no array:
   `feed/2` answers `{:not_array, bytes}` with every byte fed so far, for
   the caller to send on as it came. Memory is bounded by the largest
@@ -35,16 +40,27 @@ defmodule ReactiveProxy.Plugins.JsonArrayStream do
             current_bytes: 0,
             started?: false,
             after_comma?: false,
+            trailing: :refuse,
+            tail: [],
             max: 16 * 1024 * 1024
 
   @type t :: %__MODULE__{}
 
   @ws ~c" \t\n\r"
 
-  @doc "A scanner before the first byte (`max_element_bytes:` to change the cap)."
+  @doc """
+  A scanner before the first byte (`max_element_bytes:` to change the cap);
+  `opened: true` for one that starts after the array's `[`, `trailing:
+  :pass` to keep what follows the array rather than refuse it.
+  """
   @spec new(keyword()) :: t()
-  def new(opts \\ []),
-    do: %__MODULE__{max: Keyword.get(opts, :max_element_bytes, %__MODULE__{}.max)}
+  def new(opts \\ []) do
+    %__MODULE__{
+      max: Keyword.get(opts, :max_element_bytes, %__MODULE__{}.max),
+      phase: if(Keyword.get(opts, :opened, false), do: :elements, else: :start),
+      trailing: Keyword.get(opts, :trailing, :refuse)
+    }
+  end
 
   @doc """
   The next piece: `{:ok, elements, scanner}` with the elements it
@@ -70,6 +86,9 @@ defmodule ReactiveProxy.Plugins.JsonArrayStream do
     scan(bytes, st, seg, [])
   end
 
+  def feed(%__MODULE__{phase: :done, trailing: :pass} = st, bytes),
+    do: {:ok, [], %{st | tail: [st.tail, bytes]}}
+
   def feed(%__MODULE__{phase: :done} = st, bytes) do
     if skip_ws(bytes) == <<>>, do: {:ok, [], st}, else: {:error, :text_after_array}
   end
@@ -78,6 +97,14 @@ defmodule ReactiveProxy.Plugins.JsonArrayStream do
     st = %{st | seen: [st.seen, bytes], current_bytes: st.current_bytes + byte_size(bytes)}
     if st.current_bytes > st.max, do: {:error, :element_too_large}, else: {:ok, [], st}
   end
+
+  @doc "Whether the array's closing bracket has been read."
+  @spec closed?(t()) :: boolean()
+  def closed?(%__MODULE__{phase: phase}), do: phase == :done
+
+  @doc "With `trailing: :pass`, the bytes after the array kept so far, and the scanner without them."
+  @spec take_tail(t()) :: {binary(), t()}
+  def take_tail(%__MODULE__{tail: tail} = st), do: {IO.iodata_to_binary(tail), %{st | tail: []}}
 
   @doc "Whether the array's opening bracket has been read."
   @spec opened?(t()) :: boolean()
@@ -175,9 +202,11 @@ defmodule ReactiveProxy.Plugins.JsonArrayStream do
     with {:ok, elements} <- result do
       st = %{st | phase: :done, current: [], current_bytes: 0, started?: false}
 
-      if skip_ws(rest) == <<>>,
-        do: {:ok, Enum.reverse(elements), st},
-        else: {:error, :text_after_array}
+      cond do
+        st.trailing == :pass -> {:ok, Enum.reverse(elements), %{st | tail: [st.tail, rest]}}
+        skip_ws(rest) == <<>> -> {:ok, Enum.reverse(elements), st}
+        true -> {:error, :text_after_array}
+      end
     end
   end
 

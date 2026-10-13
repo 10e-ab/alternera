@@ -8,8 +8,8 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
   script run through the plugin gives the sample back unchanged, key order
   included; the XML starter (`xml.decode`, the structure spelled out with
   `xml.element`, `xml.encode`) and its round trip to the normalised
-  document; and `from_body/1`, which gives any other body
-  that is not empty `return res.body`, and the default source, `return res.body`.
+  document; and `starter/3` for any other body that is not empty, `return
+  res.body`, and the default source, `return res.body`.
   """
   use ExUnit.Case, async: true
 
@@ -33,9 +33,27 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
   @json_context Map.put(@context, :content_type, "application/json")
   @xml_context Map.put(@context, :content_type, "application/xml")
 
+  # The starter for `body` in the mode it reads best in: Stream for a
+  # root array of objects (a record script), Full body otherwise.
   defp starter!(body) do
-    assert {:ok, source} = Starter.from_json(body)
+    mode =
+      case JsonPath.decode(body) do
+        {:ok, [_ | _] = list} ->
+          if Enum.all?(list, &is_struct(&1, OrderedObject)), do: :stream, else: :full_body
+
+        _other ->
+          :full_body
+      end
+
+    assert {:ok, %{source: source}} = Starter.starter(body, :response, mode)
     source
+  end
+
+  defp source(body, mode \\ :full_body) do
+    case Starter.starter(body, :response, mode) do
+      {:ok, %{source: source}} -> {:ok, source}
+      :error -> :error
+    end
   end
 
   # Runs the starter for `body` on `body` and checks the result is the body
@@ -126,7 +144,12 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
       )
 
     assert source == """
-           -- Called once for each element of the array, as it arrives.
+           stream { from = "$" }
+
+           -- Streams the body, a JSON array: never held whole. each(item) gets
+           -- every element as it arrives, decoded, and returns its replacement,
+           -- encoded for you; nil leaves the element out. res.body is
+           -- not available in a stream.
            function each(item)
              local meta = item.meta or {}
 
@@ -178,7 +201,7 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
 
   test "a body with nothing to spell out returns body" do
     for body <- [~s({}), ~s([]), ~s([1, 2]), ~s([{}]), ~s([{"a": 1}, 2])] do
-      assert Starter.from_json(body) == {:ok, "return res.body\n"}
+      assert source(body) == {:ok, "return res.body\n"}
     end
   end
 
@@ -201,33 +224,22 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
     end
   end
 
-  test "from_body: the JSON starter for JSON, return res.body for any other body" do
-    json = ~s({"a": {"b": 1}})
-    assert Starter.from_body(json) == Starter.from_json(json)
+  test "the JSON starter for JSON, return res.body for any other body" do
+    assert {:ok, "local input = json.decode(res.body)" <> _rest} = source(~s({"a": {"b": 1}}))
 
     for body <- ["not json", "a=1&b=2", "42", ~s("text"), "null", <<0, 255, 254>>] do
-      assert Starter.from_body(body) == {:ok, "return res.body\n"}
+      assert source(body) == {:ok, "return res.body\n"}
     end
 
-    # A JSON body whose starter would be too large still gets a pass-through.
-    keys = Enum.map_join(1_000..4_999, ",", &~s("k#{&1}":0))
-    assert Starter.from_body("{" <> keys <> "}") == {:ok, "return res.body\n"}
-
-    assert Starter.from_body("") == :error
-    assert Starter.from_body(nil) == :error
+    assert source("") == :error
+    assert source(nil) == :error
   end
 
-  test "no starter for a body that is not a JSON object or array" do
-    for body <- ["not json", "42", ~s("text"), "null", "", nil] do
-      assert Starter.from_json(body) == :error
-    end
-  end
-
-  test "no starter larger than a step takes" do
+  test "a JSON body whose starter would be larger than a step takes gets return res.body" do
     keys = Enum.map_join(1_000..4_999, ",", &~s("k#{&1}":0))
     body = "{" <> keys <> "}"
     assert byte_size(body) < Settings.max_source_bytes()
-    assert Starter.from_json(body) == :error
+    assert source(body) == {:ok, "return res.body\n"}
   end
 
   describe "XML" do
@@ -242,7 +254,7 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
 
     defp xml_starter!(body) do
       assert {:ok, source} = Starter.from_xml(body)
-      assert Starter.from_body(body) == {:ok, source}
+      assert source(body) == {:ok, source}
       source
     end
 
@@ -410,14 +422,79 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
     end
 
     test "JSON first; a body that is not XML is return res.body" do
-      assert {:ok, "local input = json.decode(res.body)" <> _rest} =
-               Starter.from_body(~s({"a": 1}))
+      assert {:ok, "local input = json.decode(res.body)" <> _rest} = source(~s({"a": 1}))
 
       assert Starter.from_xml("not xml") == :error
       assert Starter.from_xml("<!DOCTYPE a><a/>") == :error
-      assert Starter.from_body("<!DOCTYPE a><a/>") == {:ok, "return res.body\n"}
-      assert Starter.from_body("<a>") == {:ok, "return res.body\n"}
+      assert source("<!DOCTYPE a><a/>") == {:ok, "return res.body\n"}
+      assert source("<a>") == {:ok, "return res.body\n"}
       assert Starter.from_xml(nil) == :error
     end
+  end
+
+  # The one array of objects inside an object: the same record script over
+  # it, its stream line naming the array.
+  test "an object holding one array of objects streams that array" do
+    body = ~s({"meta":{"n":1},"customers":[{"id":1,"name":"a"}],"total":1})
+
+    assert {:ok, %{source: source, mode: :stream}} = Starter.starter(body, :response, :stream)
+    assert source =~ ~s(stream { from = "$.customers", as = "customers" }\n)
+    assert source =~ "--   tail(t, stats, h)   keys after the array, once\n"
+    assert source =~ "-- res.body is not available in a stream: use h, item and t.\n"
+
+    # The keys around the array: before rebuilds meta, after total.
+    assert source =~ "function head(h)\n  local meta = h.meta or {}\n"
+    assert source =~ "function tail(t, stats, h)\n"
+    assert source =~ "  local outer = merge(h, t) -- every key outside the array\n"
+    assert source =~ "  return obj(\n    \"total\", outer.total\n  )\nend\n"
+
+    deeper = ~s({"data":{"items":[{"id":1}]}})
+    assert {:ok, %{source: source}} = Starter.starter(deeper, :response, :stream)
+    assert source =~ ~s(stream { from = "$.data.items", as = "items" })
+    # Nothing around the array: no hooks.
+    refute source =~ "function head"
+    # after is always there, so its arguments are in view; with no keys
+    # after the array it returns nil, leaving them out.
+    assert source =~ "function tail(t, stats, h)\n"
+    assert source =~ "  return nil -- nil: the keys after the array are left out\n"
+  end
+
+  # As generated, the script gives the body back as it came, held and
+  # streamed.
+  test "the generated hooks return the body unchanged" do
+    body =
+      ~s({"company_code":"162","amount":3091.11,"meta":{"a":1},"rows":[{"account":"011100","amount":2552.43}],"total":2})
+
+    {:ok, %{source: source}} = Starter.starter(body, :response, :stream)
+
+    {:ok, opts} =
+      Script.init(%{"direction" => "response", "source" => source})
+
+    assert opts.hooks == ["head", "tail"]
+    assert {:ok, out, _summary} = Script.run(body, opts, @json_context)
+    assert Jason.decode!(out) == Jason.decode!(body)
+  end
+
+  test "Stream without one array of objects to stream gives the template; Full body rebuilds" do
+    two = ~s({"a":[{"id":1}],"b":[{"id":2}]})
+
+    for body <- [two, ~s({"a":[1,2]})] do
+      assert {:ok, %{mode: :stream, source: template}} = Starter.starter(body, :response, :stream)
+      assert template =~ ~s(stream { from = "$" })
+      assert template =~ "function each(item)\n  return item\nend\n"
+    end
+
+    assert {:ok, %{mode: :full_body, source: source}} = Starter.starter(two)
+    assert source =~ "json.decode(res.body)"
+
+    assert {:ok, %{mode: :stream, source: root}} =
+             Starter.starter(~s([{"id":1}]), :response, :stream)
+
+    assert root =~ ~s(stream { from = "$" })
+    assert root =~ ~s("id", item.id)
+
+    # Full body maps a root array in the script.
+    assert {:ok, %{source: mapped}} = Starter.starter(~s([{"id":1}]))
+    assert mapped =~ "local output = map(input, function(item)"
   end
 end

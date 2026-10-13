@@ -17,9 +17,36 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
   (`Pipelines.Targets`): a `body` row for the returned value (at most one;
   a list of `outputs` rows only discards it: `target` nil) and `outputs`
   rows, each a name the script sets in its `outputs` table
-  (`Script.Lua`), which a record script (`each`) cannot have. The
-  prepared form is plain data, `%{direction, source, hash, target,
-  outputs, reads, records}` (`outputs` the `outputs` rows; `source` and
+  (`Script.Lua`), which a record script (`each`) cannot have.
+  `mode` is `stream` or `full_body`: a Stream script is a record script
+  (it defines `each`, called per element as the body arrives, so the body
+  is never held whole), a Full body script runs once on the whole body,
+  which is held for it. A source that does not match its mode is refused.
+  Absent, the mode is the source's: `stream` when it defines `each`,
+  `full_body` otherwise, so a step saved before the setting keeps working.
+  A Stream script that reads its whole body (`res.body` / `req.body`, or
+  `res` in a way `Script.Reads` cannot follow) or writes elsewhere than
+  its body is refused: it could not stream.
+  A Stream script says where its array is with a top-level
+  `stream { from = "$.rows", as = "lines" }` (`Script.Reads.stream/1`,
+  literal strings, read before the body arrives): `from` a path of object
+  keys (`$.rows`, `rows`, `data.items`; jq's `.rows[]` and JSONPath's
+  `$.rows[*]` are read the same), the body itself when absent or `$`;
+  `as` the name the array is sent under, its own when absent, `"$"` to
+  send the array alone and nothing around it. Without the line the body
+  itself is the array. A Stream script whose array is inside the body may
+  also define `head(h)` and `tail(t, stats)`, called on the keys
+  around it, whose results go out in their place (`Plugins.Script`);
+  without one, or for nil, those keys are left out. With nothing around
+  the array they are
+  refused, and with `as = "$"` `tail` is (`head` may still set
+  locals for `each`). The prepared form is plain data,
+  `%{direction, source, hash, target, outputs, reads, records,
+  records_at, records_as, hooks, keep_head, mode}` (`records_at` the
+  path's keys, `[]` for the body itself; `records_as` nil, the name, or
+  `:root` for `"$"`; `hooks` the ones of `head` and `tail` it defines;
+  `keep_head` whether the keys before the array are wanted, by
+  `head` or by a `tail` that takes them as a third argument;   `outputs` the `outputs` rows; `source` and
   `hash` nil without a source; `reads` is `Script.Reads.analyse/1` of the
   source): no Luerl state, which is built once per hash by `Script.Cache`
   where it runs.
@@ -32,7 +59,8 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
 
   @directions ~w(request response)
   @languages ~w(lua)
-  @keys ~w(direction language source target targets)
+  @keys ~w(direction language source target targets mode)
+  @modes ~w(stream full_body)
   @max_source_bytes 64 * 1024
 
   @type opts :: %{
@@ -42,7 +70,12 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
           target: Location.t() | nil,
           outputs: [Targets.row()],
           reads: Reads.t(),
-          records: boolean()
+          records: boolean(),
+          records_at: [String.t()],
+          records_as: nil | String.t() | :root,
+          hooks: [String.t()],
+          keep_head: boolean(),
+          mode: :stream | :full_body
         }
 
   @doc "The directions and languages a step can have."
@@ -89,9 +122,16 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
          {:ok, direction} <- direction(settings["direction"]),
          :ok <- language(settings["language"]),
          {:ok, source} <- source(settings["source"]),
-         {:ok, records} <- records(source),
+         # Parsed once for every question asked of it below.
+         parsed = source && Reads.parsed(source),
+         {:ok, records} <- records(parsed),
+         {:ok, mode} <- mode(settings["mode"], records, source),
+         {:ok, records_at, records_as} <- stream_line(parsed, records),
+         {:ok, hooks} <- hooks(parsed, records, records_at, records_as),
          {:ok, target, output_rows} <- targets(settings, direction),
-         :ok <- record_outputs(records, output_rows) do
+         :ok <- record_outputs(records, output_rows),
+         reads = if(parsed, do: Reads.analyse(parsed), else: %{fields: [], unknown: false}),
+         :ok <- streamable(mode, source, reads, target, direction) do
       {:ok,
        %{
          direction: direction,
@@ -99,8 +139,13 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
          hash: source && hash(source),
          target: target,
          outputs: output_rows,
-         reads: if(source, do: Reads.analyse(source), else: %{fields: [], unknown: false}),
-         records: records
+         reads: reads,
+         records: records,
+         records_at: records_at,
+         records_as: records_as,
+         hooks: hooks,
+         keep_head: keep_head?(parsed, hooks),
+         mode: mode
        }}
     else
       {:error, message} -> {:error, [message]}
@@ -180,6 +225,32 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
     with {:ok, target} <- target(settings["target"], direction), do: {:ok, target, []}
   end
 
+  # A Stream script never has its whole body, and writes only the body it
+  # streams: one that reads the body as a whole, or writes elsewhere, is
+  # refused rather than quietly holding the body.
+  defp streamable(:stream, source, reads, target, direction) when is_binary(source) do
+    base = if direction == :request, do: "req", else: "res"
+
+    cond do
+      reads.unknown ->
+        {:error,
+         "Script is in Stream mode but reaches #{base} in a way the proxy cannot follow (a #{base} kept in a variable, _G, load…), so it may read the whole body, which a stream never has: read the parts in head, each and tail, or switch to Full body"}
+
+      Reads.reads_body?(reads, base) ->
+        {:error,
+         "Script is in Stream mode but reads #{base}.body, the whole body, which a stream never has: read the parts in head, each and tail, or switch to Full body"}
+
+      target != %{in: own_body(direction), path: nil} ->
+        {:error,
+         "Script is in Stream mode but writes somewhere other than its body: a stream replaces the body it streams; switch to Full body to write elsewhere"}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp streamable(_mode, _source, _reads, _target, _direction), do: :ok
+
   # A record script's outputs: when they would be written is not defined.
   defp record_outputs(true, [_ | _]),
     do: {:error, "Script: a record script (each) cannot write outputs rows"}
@@ -240,6 +311,125 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
 
   defp source(nil), do: {:ok, nil}
   defp source(other), do: {:error, "Script source must be text, got #{inspect(other, limit: 3)}"}
+
+  @doc """
+  The keys of a `stream` line's `from`: `$.customers`, `customers`,
+  `.customers[]` and `$.customers[*]` are all `["customers"]`; `$`, `.`
+  and blank are `[]`, the body itself.
+
+      iex> ReactiveProxy.Plugins.Script.Settings.records_path("$.data.items[*]")
+      ["data", "items"]
+  """
+  @spec records_path(String.t()) :: [String.t()]
+  def records_path(path) when is_binary(path) do
+    path
+    |> String.trim()
+    |> String.replace_suffix("[*]", "")
+    |> String.replace_suffix("[]", "")
+    |> String.replace_prefix("$", "")
+    |> String.replace_prefix(".", "")
+    |> String.split(".", trim: true)
+  end
+
+  @doc "The modes a step can have: `stream` and `full_body`."
+  def modes, do: @modes
+
+  # The mode as set, or the source's; a source that does not match it is
+  # refused, so a step never holds its body without saying so. A step
+  # without a source matches either.
+  defp mode(nil, records, _source), do: {:ok, if(records, do: :stream, else: :full_body)}
+  defp mode("stream", _records, nil = _source), do: {:ok, :stream}
+  defp mode("full_body", _records, nil = _source), do: {:ok, :full_body}
+  defp mode("stream", true, _source), do: {:ok, :stream}
+  defp mode("full_body", false, _source), do: {:ok, :full_body}
+
+  defp mode("stream", false, _source),
+    do:
+      {:error,
+       "Script is in Stream mode but defines no function each: define each(item), called per element of the array, or switch to Full body"}
+
+  defp mode("full_body", true, _source),
+    do:
+      {:error,
+       "Script is in Full body mode but defines each, a Stream script's function: switch to Stream, or remove each"}
+
+  defp mode(other, _records, _source),
+    do: {:error, "Script mode must be stream or full_body, got #{inspect(other)}"}
+
+  # `head` and `tail` are a Stream script's, on the keys around an
+  # array inside the body; elsewhere a function of either name is the
+  # script's own.
+  defp hooks(source, true, records_at, records_as) do
+    case {Reads.defines(source, ["head", "tail"]), records_at, records_as} do
+      {[], _path, _as} ->
+        {:ok, []}
+
+      {hooks, [], _as} ->
+        {:error,
+         "Script defines #{Enum.join(hooks, " and ")}, which work on the keys around an array inside the body: name it with stream { from = \"$.rows\" }"}
+
+      {hooks, _path, :root} ->
+        if "tail" in hooks,
+          do:
+            {:error,
+             "Script sends the array alone (stream's as = \"$\"), so tail has nowhere to put its keys: remove tail"},
+          else: {:ok, hooks}
+
+      {hooks, _path, _as} ->
+        {:ok, hooks}
+    end
+  end
+
+  defp hooks(_source, _records, _records_at, _records_as), do: {:ok, []}
+
+  # The keys before the array are wanted by `head` and by `tail(t, stats,
+  # h)`.
+  defp keep_head?(source, hooks) do
+    "head" in hooks or ("tail" in hooks and (Reads.arity(source, "tail") || 0) >= 3)
+  end
+
+  # The `stream { from, as }` line: the array's path and the name it is
+  # sent under. Only a Stream script (one with `each`) has one.
+  defp stream_line(nil, _records), do: {:ok, [], nil}
+
+  defp stream_line(source, records) do
+    case {Reads.stream(source), records} do
+      {:none, _records} ->
+        {:ok, [], nil}
+
+      {{:error, message}, _records} ->
+        {:error, "Script: " <> message}
+
+      {{:ok, _line}, false} ->
+        {:error,
+         "Script declares stream but defines no function each: define each(item), called for every element of the array"}
+
+      {{:ok, %{from: from, as: as}}, true} ->
+        with {:ok, path} <- from_path(from), {:ok, as} <- as_name(as, path), do: {:ok, path, as}
+    end
+  end
+
+  defp from_path(nil), do: {:ok, []}
+
+  defp from_path(from) do
+    keys = records_path(from)
+
+    if Enum.any?(keys, &String.contains?(&1, ["[", "]"])),
+      do:
+        {:error,
+         "Script: stream's from names object keys only (rows, data.items), got #{inspect(from)}"},
+      else: {:ok, keys}
+  end
+
+  defp as_name(nil, _path), do: {:ok, nil}
+  defp as_name("$", _path), do: {:ok, :root}
+
+  defp as_name(_name, []),
+    do:
+      {:error,
+       "Script: stream's as renames an array inside the body; the body itself has no name to change"}
+
+  defp as_name(name, path), do: {:ok, if(name == List.last(path), do: nil, else: name)}
 
   # A record script (a top-level `each`, `Reads.each?/1`) is called once per
   # element; a `pipeline.call` in it would run a pipeline per record.

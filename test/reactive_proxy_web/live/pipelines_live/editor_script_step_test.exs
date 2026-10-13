@@ -214,24 +214,107 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
              %{
                "id" => "script-1",
                "plugin" => "script",
-               "settings" => %{"language" => "lua", "source" => source}
+               "settings" => %{"language" => "lua", "mode" => "full_body", "source" => source}
              }
            ]
   end
 
-  test "a script that defines each(record) is said to run per element; a plain one is not", %{
+  test "Stream and Full body: the mode says whether it streams; the source must fit it", %{
     conn: conn,
     pipeline: pipeline
   } do
     view = open(conn, pipeline, "on_send")
 
-    type_into(view, "#{@response_card}-source", "function each(r) return r end\n")
+    # A new step without an exchange: Full body, holding the body.
+    assert view
+           |> element("##{@response_card}-mode-full_body[aria-checked=true]")
+           |> has_element?()
 
-    assert view |> element("##{@response_card}-records") |> render() =~
-             "Runs once per element of a JSON array body"
+    assert view |> element("##{@response_card}-mode-note") |> render() =~ "Holds the body"
 
+    refute has_element?(view, "##{@response_card}-targets[disabled]")
+
+    # Switching replaces the default source with the Stream template.
+    view |> element("##{@response_card}-mode-stream") |> render_click()
+    assert source(view, @response_card) =~ "function each(item)"
+
+    # A stream writes its own body: the To list is grayed out and fixed.
+    assert has_element?(view, "##{@response_card}-targets[disabled]")
+    assert has_element?(view, "##{@response_card}-targets-note", "writes the body it streams")
+    assert view |> element("##{@response_card}-mode-note") |> render() =~ "Streams"
+
+    assert view |> element("##{@response_card}-flow-each") |> render() =~
+             "Each element of the body&#39;s JSON array"
+
+    # A source that does not fit the mode is refused, saying so.
     type_into(view, "#{@response_card}-source", "return res.body\n")
+    assert view |> element("##{@response_card}-check") |> render() =~ "Stream mode"
+
+    # Back to Full body: the source fits, so it stays.
+    assert has_element?(view, "##{@response_card}-mode-full_body:not([data-confirm])")
+    view |> element("##{@response_card}-mode-full_body") |> render_click()
+    assert source(view, @response_card) == "return res.body\n"
+    refute has_element?(view, "##{@response_card}-check")
     refute has_element?(view, "##{@response_card}-records")
+
+    # Switching an edited script that does not fit asks first.
+    assert has_element?(view, "##{@response_card}-mode-stream[data-confirm]")
+  end
+
+  test "the stream line names the array; the flow follows it", %{
+    conn: conn,
+    tenant: tenant,
+    pipeline: pipeline
+  } do
+    view = open(conn, pipeline, "on_send")
+    view |> element("##{@response_card}-mode-stream") |> render_click()
+
+    type_into(
+      view,
+      "#{@response_card}-source",
+      ~s|stream { from = "items[0]" }\nfunction each(r) return r end\n|
+    )
+
+    assert view |> element("##{@response_card}-check") |> render() =~ "object keys only"
+
+    source = ~s|stream { from = "$.customers", as = "people" }\nfunction each(r) return r end\n|
+    type_into(view, "#{@response_card}-source", source)
+    refute has_element?(view, "##{@response_card}-check")
+
+    assert view |> element("##{@response_card}-flow-each") |> render() =~
+             "Each element of $.customers, sent as people"
+
+    # No head or tail: the keys around the array are left out.
+    assert view |> element("##{@response_card}-flow-head") |> render() =~ "left out (no head)"
+
+    type_into(
+      view,
+      "#{@response_card}-source",
+      ~s|stream { from = "$.customers" }\nfunction head(b) return b end\nfunction each(r) return r end\n|
+    )
+
+    before = view |> element("##{@response_card}-flow-head") |> render()
+    assert before =~ "The keys before $.customers"
+    assert before =~ "head()"
+    assert before =~ "decoded"
+    assert before =~ "encoded"
+    assert view |> element("##{@response_card}-flow-tail") |> render() =~ "left out (no tail)"
+
+    type_into(
+      view,
+      "#{@response_card}-source",
+      ~s|stream { from = "rows", as = "$" }\nfunction each(r) return r end\n|
+    )
+
+    assert view |> element("##{@response_card}-flow-each") |> render() =~ "sent alone"
+    assert view |> element("##{@response_card}-flow-head") |> render() =~ "dropped"
+
+    save(view, pipeline)
+
+    assert [%{"settings" => %{"mode" => "stream", "source" => saved}}] =
+             stored_steps(pipeline, tenant, :on_send)
+
+    assert saved =~ ~s(stream { from = "rows", as = "$" })
   end
 
   test "a Script step shows Timeout (ms); its value is saved as the step's", %{
@@ -299,7 +382,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
        conn: log_in_user(build_conn(), admin),
        pipeline: with_steps(pipeline, tenant, exchange, []),
        exchange: exchange,
-       starter: elem(Starter.from_json(@request_body, :request), 1)}
+       starter: elem(Starter.starter(@request_body, :request, :full_body), 1).source}
     end
 
     defp with_steps(pipeline, tenant, exchange, steps) do
@@ -330,15 +413,53 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
       }
     end
 
+    test "a stream line whose from the exchange does not have is warned about", ctx do
+      view = open(ctx.conn, ctx.pipeline)
+      view |> element("#pipeline-step-on_receive-0-mode-stream") |> render_click()
+      refute has_element?(view, "#pipeline-step-on_receive-0-missing-array")
+
+      type_into(
+        view,
+        "pipeline-step-on_receive-0-source",
+        ~s|stream { from = "$.line" }\nfunction each(r) return r end\n|
+      )
+
+      assert view |> element("#pipeline-step-on_receive-0-missing-array") |> render() =~ "$.line"
+    end
+
+    test "after an earlier body step, the recorded paths are not the step's input: no warning",
+         ctx do
+      rename = %{
+        "plugin" => "map",
+        "settings" => %{
+          "direction" => "request",
+          "fields" => [%{"to" => "rows", "from" => "lines"}]
+        }
+      }
+
+      pipeline = with_steps(ctx.pipeline, ctx.tenant, ctx.exchange, [rename])
+      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+      add_script(view, "on_receive")
+      view |> element("#pipeline-step-on_receive-1-mode-stream") |> render_click()
+
+      type_into(
+        view,
+        "pipeline-step-on_receive-1-source",
+        ~s|stream { from = "$.rows" }\nfunction each(r) return r end\n|
+      )
+
+      refute has_element?(view, "#pipeline-step-on_receive-1-missing-array")
+    end
+
     test "a new step starts with the starter script of its input", ctx do
       view = open(ctx.conn, ctx.pipeline)
 
+      # A new step starts in Full body, whatever the input holds.
       assert source(view) == ctx.starter
       assert source(view) =~ ~s("customer", obj()
       assert source(view) =~ "map(input.lines or {}, function(item)"
       assert source(view) =~ ~r/\Alocal input = json.decode\(req.body\)\n/
-      assert source(view) =~ "local output = obj(\n"
-      assert source(view) =~ ~r/\nreturn json.encode\(output\)\n\z/
+      assert has_element?(view, "#pipeline-step-on_receive-0-mode-full_body[aria-checked=true]")
       # Key names only: no value of the body is in the script.
       refute source(view) =~ "\"x\""
 
@@ -431,6 +552,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
       refute Map.has_key?(settings, "direction")
 
       assert source == ctx.starter
+      assert settings["mode"] == "full_body"
     end
   end
 

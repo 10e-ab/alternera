@@ -111,7 +111,10 @@ defmodule ReactiveProxy.Pipelines.Preview do
               optional(:sampled) => %{
                 size: non_neg_integer(),
                 sample_size: non_neg_integer(),
-                max_items: pos_integer()
+                max_items: pos_integer(),
+                max_bytes: pos_integer(),
+                items?: boolean(),
+                capped?: boolean()
               },
               before: binary(),
               after: binary(),
@@ -172,10 +175,12 @@ defmodule ReactiveProxy.Pipelines.Preview do
   or the failure that ended the phase's steps.
   Options: `:play`, the id of the step to run for real (see the module
   doc); `:body_transformations_enabled` and `:body_cap` replace the
-  tenant's settings (tests use them); `:sample`, `%{max_items: m}`, runs
-  the response body steps on a sample of a JSON response body over
-  `BodySample.threshold_bytes/0` (`Pipelines.BodySample`, every array cut
-  to its first `m` items) and marks the body's result `sampled`. Only the pipeline editor asks for it, and only for the
+  tenant's settings (tests use them); `:sample`, `%{max_items: m, max_bytes: b}`,
+  runs the response body steps on a sample of a response body over
+  `BodySample.threshold_bytes/0` (`Pipelines.BodySample`: every array of
+  a JSON body cut to its first `m` items, then any body still over `b`
+  bytes cut to fit, a JSON one kept valid) and marks the body's result
+  `sampled`. Only the pipeline editor asks for it, and only for the
   response: the request body is what a call to the upstream sends and
   what its staleness compares. The cap and the limit still judge the
   whole body, so a body live traffic would not hold is not held here
@@ -1360,13 +1365,18 @@ defmodule ReactiveProxy.Pipelines.Preview do
   end
 
   # The response body the steps run on in the editor while sampling is on
-  # (`:sample`): its sample when it is JSON over the threshold with an
-  # array to cut, with what was cut for the result; the body as it is
-  # otherwise.
-  defp sampled_body(:response_body, body, %{sample: %{max_items: max_items}}) do
-    case BodySample.sample(body, max_items) do
-      {:sampled, sample} ->
-        {sample, %{size: byte_size(body), sample_size: byte_size(sample), max_items: max_items}}
+  # (`:sample`): its sample when it is over the threshold with something
+  # to cut, with what was cut for the result; the body as it is otherwise.
+  defp sampled_body(:response_body, body, %{sample: %{} = sample_opts}) do
+    case BodySample.sample(body, sample_opts) do
+      {:sampled, sample, cut} ->
+        {sample,
+         Map.merge(cut, %{
+           size: byte_size(body),
+           sample_size: byte_size(sample),
+           max_items: sample_opts.max_items,
+           max_bytes: sample_opts.max_bytes
+         })}
 
       :as_is ->
         {body, nil}
@@ -1379,8 +1389,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
   defp with_sampled(%{} = result, sampled), do: Map.put(result, :sampled, sampled)
   defp with_sampled({:skipped, reason}, sampled), do: {:skipped, reason <> sampled_note(sampled)}
 
-  defp sampled_note(%{max_items: max_items}),
-    do: " (on a sample: the first #{max_items} items of each array)"
+  defp sampled_note(sampled), do: " (on a sample: #{BodySample.describe(sampled)})"
 
   defp held_body(prepared, phase, body, content_type, hold, shared) do
     cap = BodyRewrite.cap_bytes(hold)

@@ -94,6 +94,7 @@ defmodule ReactiveProxy.Plugins.Script do
   alias ReactiveProxy.Pipelines.Targets
   alias ReactiveProxy.Plugins.JsonArrayStream
   alias ReactiveProxy.Plugins.JsonPath
+  alias ReactiveProxy.Plugins.JsonPathSeek
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Plugins.Script.Lua
   alias ReactiveProxy.Plugins.Script.Reads
@@ -120,35 +121,46 @@ defmodule ReactiveProxy.Plugins.Script do
       else: [direction]
   end
 
-  # A record script (`each`, 046 3c) streams on its own body: the proxy
-  # calls `each` per element as the array arrives (`stream_chunk/2`). One
-  # that also reads its whole body, or writes elsewhere, holds.
+  # A Stream script (`each`, 046 3c) streams on its own body: the proxy
+  # calls `each` per element as the array arrives (`stream_chunk/2`).
+  # `Settings` refuses one that reads its whole body or writes elsewhere,
+  # so a Stream script always can.
   @impl true
-  def streams?(%{records: true, direction: direction} = opts) do
-    cond do
-      target(opts) != %{in: Settings.own_body(direction), path: nil} ->
-        {:holds, "writes elsewhere than its body"}
+  def streams?(%{records: true}), do: true
 
-      Reads.reads_body?(reads(opts), base(direction)) ->
-        {:holds, "reads the whole body"}
-
-      true ->
-        true
-    end
-  end
-
-  def streams?(_opts), do: {:holds, "not a record script"}
+  def streams?(_opts), do: {:holds, "Full body mode: the script runs on the whole body"}
 
   # The filter: `JsonArrayStream` hands over each element as it completes;
   # a record worker (`Sandbox.start_records/4`), started at the first
   # element, maps them a batch per piece. A body that is no array may be
   # XML, whose root's child elements are the records (`XmlRecordStream`).
   # One that is neither is told apart before anything is sent and goes on
-  # as it came, without a worker. The step's time left bounds each batch; the tenant's read
+  # as it came, without a worker. With a `stream` line's `from` the array is inside
+  # the body: `JsonPathSeek` finds its `[` (mode `:seek`), every byte
+  # before it goes on as it came, the array is scanned from there with
+  # what follows it passed on too, and a body without it goes on whole
+  # (no XML then). A script with `head` holds the bytes before the array
+  # instead: at the `[` the worker starts with them decoded, its setup
+  # calls `head`, and what that returned goes out in their place. One
+  # with `tail` holds the bytes after the `]` to the end of the body, and
+  # the worker's `tail` gets them with the counts there. Both are bounded
+  # as an element is. The step's time left bounds each batch; the tenant's read
   # timeout bounds the whole stream.
   @impl true
   def stream_init(opts, context) do
-    env = opts |> then(&env(nil, &1, context, :value)) |> Map.put(:records, true)
+    hooks = Map.get(opts, :hooks, [])
+
+    env =
+      opts
+      |> then(&env(nil, &1, context, :value))
+      |> Map.put(:records, true)
+      |> Map.put(:hooks, hooks)
+
+    {mode, scan} =
+      case Map.get(opts, :records_at, []) do
+        [] -> {:scan, JsonArrayStream.new()}
+        path -> {:seek, JsonPathSeek.new(path)}
+      end
 
     {:ok, [],
      %{
@@ -156,10 +168,20 @@ defmodule ReactiveProxy.Plugins.Script do
        env: env,
        limits: stream_limits(context),
        deadline: System.monotonic_time(:millisecond) + stream_total_ms(context),
-       scan: JsonArrayStream.new(),
-       mode: :scan,
+       scan: scan,
+       mode: mode,
+       inside?: mode == :seek,
+       # The bytes before the array are held until it begins: what goes
+       # out in their place is what `head` returns, or nothing of them
+       # without one, and a body without the array goes on as it came.
+       # The bytes after it are held for `tail`, and dropped without one.
+       head: if(mode == :seek, do: [], else: nil),
+       head_bytes: 0,
+       tail: if(mode == :seek and "tail" in hooks, do: [], else: nil),
+       tail_bytes: 0,
        worker: nil,
        opened?: false,
+       closed?: false,
        records: 0,
        dropped: 0
      }}
@@ -176,6 +198,33 @@ defmodule ReactiveProxy.Plugins.Script do
 
   defp chunk(bytes, %{mode: :pass} = state), do: {:ok, bytes, state}
 
+  defp chunk(bytes, %{mode: :seek} = state) do
+    case JsonPathSeek.feed(state.scan, bytes) do
+      {:more, seek} ->
+        case keep_head(state, bytes) do
+          {:ok, state} -> {:ok, [], %{state | scan: seek}}
+          {:error, _too_large} -> not_found(state, bytes)
+        end
+
+      {:found, at} ->
+        <<prefix::binary-size(^at), ?[, rest::binary>> = bytes
+        scan = JsonArrayStream.new(opened: true, trailing: :pass)
+
+        case keep_head(state, prefix) do
+          {:ok, state} ->
+            with {:ok, head, state} <- open_head(state, prefix),
+                 {:ok, out, state} <- chunk(rest, %{state | mode: :scan, scan: scan}),
+                 do: {:ok, [head, out], state}
+
+          {:error, _too_large} ->
+            not_found(state, bytes)
+        end
+
+      :absent ->
+        not_found(state, bytes)
+    end
+  end
+
   defp chunk(bytes, %{mode: :scan} = state) do
     case JsonArrayStream.feed(state.scan, bytes) do
       {:ok, elements, scan} ->
@@ -183,10 +232,10 @@ defmodule ReactiveProxy.Plugins.Script do
         opening = if opened? and not state.opened?, do: "[", else: []
         state = %{state | scan: scan, opened?: opened?}
 
-        case each_records(elements, state) do
-          {:ok, out, state} ->
-            {:ok, [opening, out], state}
-
+        with {:ok, out, state} <- each_records(elements, state),
+             {:ok, closing, state} <- closing(state) do
+          {:ok, [opening, out, closing], state}
+        else
           {:error, _reason} = error ->
             stop_worker(state)
             error
@@ -209,6 +258,154 @@ defmodule ReactiveProxy.Plugins.Script do
       {:error, reason} ->
         stop_worker(state)
         {:error, {:not_xml, reason}}
+    end
+  end
+
+  # The bytes before or after the array, for `head` or `tail`, bounded
+  # as an element is: memory stays bounded however much there is.
+  defp keep_head(%{head: nil} = state, _bytes), do: {:ok, state}
+
+  defp keep_head(state, bytes) do
+    kept = state.head_bytes + byte_size(bytes)
+
+    if kept > JsonPathSeek.max_head_bytes(),
+      do: {:error, :head_too_large},
+      else: {:ok, %{state | head: [state.head, bytes], head_bytes: kept}}
+  end
+
+  # The array has gone out by now: a tail too large to hold fails the step.
+  defp keep_tail(state, bytes) do
+    kept = state.tail_bytes + byte_size(bytes)
+
+    if kept > JsonPathSeek.max_head_bytes(),
+      do: {:error, {:not_json, :element_too_large}},
+      else: {:ok, %{state | tail: [state.tail, bytes], tail_bytes: kept}}
+  end
+
+  # No array at the path, or none within the first
+  # `JsonPathSeek.max_head_bytes/0` of the body: what was held goes out,
+  # and the rest of the body as it comes; nothing is changed. The held
+  # path (`Script.Lua`) gives up at the same size.
+  defp not_found(state, bytes) do
+    {:ok, [held(state), bytes],
+     Map.merge(state, %{mode: :pass, skipped: "records_not_found", head: nil})}
+  end
+
+  # What was held before the array, for a body that turned out not to
+  # have it: it goes out unchanged.
+  defp held(%{head: head}) when is_list(head), do: head
+  defp held(_state), do: []
+
+  # At the array's `[`: the keys before it go into the env the worker is
+  # set up with when the script wants them; with `head` the worker starts
+  # here, its setup calls `head`, and what that returned is the text that
+  # goes out. Without `head` none of those keys does, only the objects on
+  # the way to the array.
+  defp open_head(state, _prefix) do
+    text = IO.iodata_to_binary(state.head)
+    %{records_at: path, hooks: hooks} = state.opts
+    as = Map.get(state.opts, :records_as)
+
+    with {:ok, state} <- put_head_object(state, text) do
+      state = %{state | head: nil}
+
+      if "head" in hooks do
+        with {:ok, state} <- ensure_worker(state),
+             {:ok, head} <-
+               framed(Lua.framed(state.worker.head_out, text, path, :head, as), state),
+             do: {:ok, head, state}
+      else
+        with {:ok, head} <- framed(Lua.framed(:drop, text, path, :head, as), state),
+             do: {:ok, head, state}
+      end
+    end
+  end
+
+  # The keys before the array, decoded, for the worker's setup: only for a
+  # script that hands them to `head` or `tail`.
+  defp put_head_object(state, text) do
+    if "head" in state.opts.hooks or
+         ("tail" in state.opts.hooks and Map.get(state.opts, :keep_head, false)) do
+      with {:ok, object} <- decoded(JsonPathSeek.head_object(text, state.opts.records_at), :head),
+           do: {:ok, %{state | env: Map.put(state.env, :head_object, object)}}
+    else
+      {:ok, state}
+    end
+  end
+
+  defp decoded({:ok, object}, _side), do: {:ok, object}
+
+  defp decoded(:error, :head),
+    do: {:error, {:not_json, "the keys before the array do not decode"}}
+
+  defp decoded(:error, :tail), do: {:error, {:not_json, "the keys after the array do not decode"}}
+
+  defp framed({:ok, iodata}, _state), do: {:ok, iodata}
+
+  defp framed(error, state) do
+    stop_worker(state)
+    {:error, stream_error(error)}
+  end
+
+  # An array inside the body (the `stream` line's `from`) is closed as
+  # soon as its `]` is read. A script with `tail` holds what follows to
+  # the end of the body; without one none of it goes out, only the closing
+  # braces of the objects on the way, sent with the `]`.
+  defp closing(%{inside?: true, scan: scan} = state) do
+    if JsonArrayStream.closed?(scan) do
+      {tail, scan} = JsonArrayStream.take_tail(scan)
+      first? = not state.closed?
+      state = %{state | scan: scan, closed?: true}
+
+      case state.tail do
+        nil when first? ->
+          %{records_at: path} = state.opts
+
+          with {:ok, foot} <-
+                 framed(
+                   Lua.framed(:drop, "", path, :tail, Map.get(state.opts, :records_as)),
+                   state
+                 ),
+               do: {:ok, ["]", foot], state}
+
+        nil ->
+          {:ok, [], state}
+
+        _held ->
+          with {:ok, state} <- keep_tail(state, tail),
+               do: {:ok, if(first?, do: "]", else: []), state}
+      end
+    else
+      {:ok, [], state}
+    end
+  end
+
+  defp closing(state), do: {:ok, [], state}
+
+  # At the end of the body, a script with `tail` gets the text after the
+  # array decoded and the counts, and what it returns goes out in its place.
+  defp close_tail(%{tail: nil} = state), do: {:ok, [], state}
+
+  defp close_tail(state) do
+    text = IO.iodata_to_binary(state.tail)
+    path = state.opts.records_at
+    stats = %{"records" => state.records, "dropped" => state.dropped}
+
+    with {:ok, object} <- decoded(JsonPathSeek.tail_object(text, path), :tail),
+         {:ok, state} <- ensure_worker(state) do
+      case Sandbox.records_tail(state.worker, object, stats) do
+        {:ok, out} ->
+          with {:ok, foot} <-
+                 framed(
+                   Lua.framed(out, text, path, :tail, Map.get(state.opts, :records_as)),
+                   state
+                 ),
+               do: {:ok, foot, state}
+
+        other ->
+          stop_worker(state)
+          {:error, stream_error(other)}
+      end
     end
   end
 
@@ -269,6 +466,24 @@ defmodule ReactiveProxy.Plugins.Script do
 
   defp finish(%{mode: :pass} = state), do: {:ok, [], %{skipped: state.skipped}}
 
+  # The body ended before the path's array began: it went on as it came.
+  defp finish(%{mode: :seek} = state),
+    do: {:ok, held(state), %{skipped: "records_not_found"}}
+
+  defp finish(%{inside?: true} = state) do
+    case JsonArrayStream.finish(state.scan) do
+      :ok ->
+        result = close_tail(state)
+        stop_worker(state_of(result, state))
+
+        with {:ok, foot, state} <- result, do: {:ok, foot, counts(state)}
+
+      {:error, reason} ->
+        stop_worker(state)
+        {:error, {:not_json, reason}}
+    end
+  end
+
   defp finish(%{mode: :xml} = state) do
     stop_worker(state)
 
@@ -287,6 +502,9 @@ defmodule ReactiveProxy.Plugins.Script do
       {:error, reason} -> {:error, {:not_json, reason}}
     end
   end
+
+  defp state_of({:ok, _out, state}, _state), do: state
+  defp state_of(_error, state), do: state
 
   defp each_records([], state), do: {:ok, [], state}
 
@@ -573,7 +791,17 @@ defmodule ReactiveProxy.Plugins.Script do
     env = env(body, opts, context, if(string_target?(target), do: :string, else: :value))
     # A record script (`each`) on its own whole body runs per element.
     records? = whole_body? and Map.get(opts, :records, false)
-    env = if records?, do: Map.put(env, :records, true), else: env
+
+    env =
+      if records?,
+        do:
+          env
+          |> Map.put(:records, true)
+          |> Map.put(:records_at, Map.get(opts, :records_at, []))
+          |> Map.put(:hooks, Map.get(opts, :hooks, []))
+          |> Map.put(:keep_head, Map.get(opts, :keep_head, false))
+          |> Map.put(:records_as, Map.get(opts, :records_as)),
+        else: env
 
     # The step's time left is the sandbox's wall clock, unless a caller (a
     # test) set its own.

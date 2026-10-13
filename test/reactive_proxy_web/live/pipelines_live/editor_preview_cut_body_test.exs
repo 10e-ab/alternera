@@ -4,7 +4,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewCutBodyTest do
   upstream now for the response, and how to have it recorded whole next
   time — a Configuration step's Large bodies where the Configuration
   licence feature is enabled, the tenant's large-payload file domains in
-  every case.
+  every case. And the same warning on the Pipeline column's upstream
+  node, with how much of the body the steps see.
   """
   use ReactiveProxyWeb.ConnCase, async: true
 
@@ -30,6 +31,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewCutBodyTest do
         response_text_body: ~s({"items":[1,2,),
         response_content_type: "application/json",
         response_is_truncated: true,
+        response_body_size: 814_002,
         client_ip: "127.0.0.1",
         requested_at: DateTime.utc_now()
       })
@@ -66,6 +68,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewCutBodyTest do
            )
 
     refute has_element?(view, "#pipeline-preview-body-request-cut")
+  end
+
+  test "the upstream node says how much of the response body the steps see", ctx do
+    view = open(ctx.conn, ctx.exchange)
+
+    assert has_element?(view, "#pipeline-upstream-cut", "of the 794.92 KB response body")
+    assert has_element?(view, "#pipeline-upstream-cut-call", "Call upstream now")
+    assert has_element?(view, "#pipeline-upstream-cut", "gets the whole response")
+    assert has_element?(view, "#pipeline-upstream-cut-record", "cut.example.test")
+    assert has_element?(view, "#pipeline-upstream-cut-settings-link")
+
+    # The 64 KB the recording kept is not run on, so there is nothing to
+    # sample until a call gets the whole answer.
+    refute has_element?(view, "#pipeline-preview-sampling")
   end
 
   test "without it only the domain list", ctx do

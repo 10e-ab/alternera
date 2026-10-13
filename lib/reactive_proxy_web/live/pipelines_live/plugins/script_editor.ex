@@ -46,7 +46,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   left the step is back to its default. Under the code, **Reads** says what the step
   reads of the exchange (`Plugins.Script.Reads`), and so which bodies it
   holds. The side it works on is its section's (the pipeline editor hands
-  it in `settings["direction"]`); there is no direction field.
+  it in `settings["direction"]`); there is no direction field. Under a
+  record script, **How the body goes through the script** lists the parts
+  of the body in order (`flow/1`), each with the function that gets it
+  decoded and whose result is encoded in its place, or "left out":
+  the JSON a record script never decodes or encodes itself. For a
+  Stream script, the flow names the array its `stream { from = …, as = … }`
+  line points at (`Script.Reads.stream/1`), and warns when the step's
+  exchange has no array there.
 
   The source is edited in a code editor (the `LuaEditor` hook,
   `assets/js/hooks/lua_editor.js`, CodeMirror in the separate
@@ -69,7 +76,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   pipeline editor passes every step editor). The new settings go to the pipeline
   editor with `PipelinesLive.Editor.notify_step_settings_changed/2` as
   `%{"direction" => …, "language" => "lua", "source" => …}`, with
-  `"target"` or `"targets"` as the To list says. A read-only
+  `"target"` or `"targets"` as the To list says and `"mode"`. A read-only
   editor refuses every event, Generate included, as the other step editors
   do (the pipeline editor's fieldset disables its buttons).
   """
@@ -78,6 +85,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
 
   alias ReactiveProxy.Plugins.Script
   alias ReactiveProxy.Plugins.Script.Reads
+  alias ReactiveProxy.Plugins.Script.Starter
   alias ReactiveProxyWeb.PipelinesLive.Editor
   alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
   alias ReactiveProxyWeb.PipelinesLive.Plugins.TargetList
@@ -141,8 +149,65 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
     end
   end
 
+  # The To list's events; a Stream script's list is fixed to its body
+  # (grayed out), so they are refused there.
+  def handle_event(event, params, socket) when event in ~w(targets add_target remove_target) do
+    if mode_of(settings(socket.assigns.settings)) == "stream" do
+      Logger.warning(
+        "ScriptEditor #{event} refused: a Stream script writes its body (#{inspect(Map.keys(params))})"
+      )
+
+      {:noreply, socket}
+    else
+      target_event(event, params, socket)
+    end
+  end
+
+  def handle_event("generate", _params, socket) do
+    mode = socket.assigns.settings |> settings() |> mode_of() |> String.to_existing_atom()
+    Editor.request_step_input(socket.assigns, mode)
+    {:noreply, socket}
+  end
+
+  # Stream or Full body. A source that already fits the mode stays; one
+  # that does not is replaced by the mode's starter: the step input's when
+  # there is one (the pipeline editor writes it), the mode's template
+  # otherwise. The button asks first when that replaces an edited source.
+  def handle_event("set_mode", %{"mode" => mode}, socket) when mode in ["stream", "full_body"] do
+    settings = socket.assigns.settings |> settings() |> Map.put("mode", mode)
+
+    # A stream writes the body it streams: its To list goes back to that.
+    settings = if mode == "stream", do: Map.drop(settings, ["target", "targets"]), else: settings
+
+    cond do
+      fits?(settings["source"], mode) ->
+        socket |> assign(check: check(settings)) |> put_settings(settings)
+
+      # The check is for the settings as they now stand: a starter that
+      # arrives replaces the source, and `update/2` clears it then; when none
+      # does, the mismatch stays in view.
+      socket.assigns.step_input? ->
+        {:noreply, socket} = socket |> assign(check: check(settings)) |> put_settings(settings)
+        Editor.request_step_input(socket.assigns, String.to_existing_atom(mode))
+        {:noreply, socket}
+
+      true ->
+        source = Starter.template(side_atom(settings["direction"]), String.to_existing_atom(mode))
+
+        settings =
+          Map.put(settings, "source", source)
+
+        socket |> assign(check: nil, generate_note: nil) |> put_settings(settings)
+    end
+  end
+
+  def handle_event(event, params, socket) do
+    Logger.warning("ScriptEditor ignored #{event}: #{inspect(Map.keys(params))}")
+    {:noreply, socket}
+  end
+
   # A To row's output, key or location (`TargetList`).
-  def handle_event("targets", params, socket) do
+  defp target_event("targets", params, socket) do
     %{prefix: prefix, settings: raw} = socket.assigns
     settings = settings(raw)
     side = settings["direction"]
@@ -157,13 +222,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
     end
   end
 
-  def handle_event("add_target", _params, socket) do
+  defp target_event("add_target", _params, socket) do
     settings = settings(socket.assigns.settings)
     rows = TargetList.add(rows(settings), Script.outputs(), key_suggestions(settings))
     put_settings(socket, put_rows(settings, rows))
   end
 
-  def handle_event("remove_target", %{"row" => row}, socket) do
+  defp target_event("remove_target", %{"row" => row}, socket) do
     settings = settings(socket.assigns.settings)
 
     case TargetList.remove(rows(settings), row) do
@@ -176,12 +241,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
     end
   end
 
-  def handle_event("generate", _params, socket) do
-    Editor.request_step_input(socket.assigns)
-    {:noreply, socket}
-  end
-
-  def handle_event(event, params, socket) do
+  defp target_event(event, params, socket) do
     Logger.warning("ScriptEditor ignored #{event}: #{inspect(Map.keys(params))}")
     {:noreply, socket}
   end
@@ -210,24 +270,118 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
 
   defp field_of(_name, _prefix), do: :error
 
-  defp typed(socket, "source", value) do
-    settings = Map.put(settings(socket.assigns.settings), "source", value)
-
-    check =
-      case Script.init(settings) do
-        {:ok, _opts} ->
-          nil
-
-        {:error, messages} ->
-          Logger.warning(
-            "ScriptEditor: the source as typed is refused: #{Enum.join(messages, "; ")}"
-          )
-
-          messages
-      end
-
-    socket |> assign(check: check, generate_note: nil) |> put_settings(settings)
+  defp typed(socket, field, value) do
+    settings = put_field(settings(socket.assigns.settings), field, value)
+    socket |> assign(check: check(settings), generate_note: nil) |> put_settings(settings)
   end
+
+  # What the plugin refuses in the settings as they stand, nil for none.
+  defp check(settings) do
+    case Script.init(settings) do
+      {:ok, _opts} ->
+        nil
+
+      {:error, messages} ->
+        Logger.warning(
+          "ScriptEditor: the settings as edited are refused: #{Enum.join(messages, "; ")}"
+        )
+
+        messages
+    end
+  end
+
+  # A Stream script's parts of the body, in order, each with the function
+  # that gets it (nil: those keys are left out), from its `stream` line.
+  defp flow(source) do
+    case Reads.stream(source) do
+      {:ok, %{from: from, as: as}} when is_binary(from) and from not in ["$", ""] ->
+        path = "$." <> Enum.join(Script.Settings.records_path(from), ".")
+        hooks = Reads.defines(source, ["head", "tail"])
+
+        sent =
+          if as == "$",
+            do: "sent alone",
+            else: "sent as #{as || List.last(String.split(path, "."))}"
+
+        [
+          %{
+            id: "head",
+            part: "The keys before #{path}",
+            function: "head" in hooks && "head()",
+            drop?: as == "$",
+            without: "left out (no head)"
+          },
+          %{
+            id: "each",
+            part: "Each element of #{path}, #{sent}",
+            function: "each()",
+            drop?: false,
+            without: nil
+          },
+          %{
+            id: "tail",
+            part: "The keys after #{path}",
+            function: "tail" in hooks && "tail()",
+            drop?: as == "$",
+            without: "left out (no tail)"
+          }
+        ]
+
+      _root ->
+        [
+          %{
+            id: "each",
+            part: "Each element of the body's JSON array (or child of an XML root)",
+            function: "each()",
+            drop?: false,
+            without: nil
+          }
+        ]
+    end
+  end
+
+  # The `stream` line's array, when the step's exchange has JSON on this
+  # side and no array at that path: a typo shows before it meets traffic.
+  # Only for a step that sees the body as recorded (`input_as_recorded?`,
+  # no body step before it): after one, the recorded paths are not its
+  # input's.
+  defp missing_array(settings, source, json_paths) do
+    with {:ok, %{from: from}} when is_binary(from) <- Reads.stream(source),
+         keys when keys != [] <- Script.Settings.records_path(from),
+         [_ | _] = paths <- Map.get(json_paths || %{}, side_atom(settings["direction"]), []),
+         path = "$." <> Enum.join(keys, "."),
+         false <- path in paths do
+      path
+    else
+      _found_or_unknown -> nil
+    end
+  end
+
+  defp put_field(settings, "source", value), do: Map.put(settings, "source", value)
+
+  # The mode as set, or the source's: Stream when it defines `each`.
+  defp mode_of(%{"mode" => mode}), do: mode
+
+  defp mode_of(settings),
+    do: if(Reads.each?(settings["source"] || ""), do: "stream", else: "full_body")
+
+  # Whether a source fits a mode: an empty one fits either.
+  defp fits?(source, mode) do
+    String.trim(source || "") == "" or Reads.each?(source) == (mode == "stream")
+  end
+
+  defp side_atom("response"), do: :response
+  defp side_atom(_request), do: :request
+
+  # Switching to `mode` replaces the source when it does not fit; asked
+  # first when the source is the user's own (not empty, not the starter).
+  defp mode_confirm(source, starter, mode) do
+    if not fits?(source, mode) and source != starter,
+      do: "Switching to #{mode_label(mode)} replaces your script with a generated one. Continue?"
+  end
+
+  defp mode_label("stream"), do: "Stream"
+  defp mode_label("full_body"), do: "Full body"
 
   # The pipeline editor hears of a change only when the settings changed.
   defp put_settings(socket, settings) do
@@ -249,6 +403,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
       "language" => "lua",
       "source" => Map.get(settings, "source", "")
     }
+
+    base =
+      case settings do
+        %{"mode" => mode} when mode in ["stream", "full_body"] -> Map.put(base, "mode", mode)
+        _derived -> base
+      end
 
     case settings do
       %{"targets" => rows} when is_list(rows) -> Map.put(base, "targets", rows)
@@ -337,6 +497,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   @impl true
   def render(assigns) do
     settings = settings(assigns.settings)
+    # Parsed once for what the render reads of the source.
+    parsed = Reads.parsed(settings["source"] || "")
+    each? = Reads.each?(parsed)
 
     {error_line, error_message} = error_marker(assigns.check, assigns.errors)
 
@@ -354,8 +517,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
         settings: settings,
         location_hints:
           LocationPicker.hints(assigns.name_hints || %{}, assigns.json_paths || %{}),
-        reads: Reads.analyse(settings["source"] || ""),
-        each?: Reads.each?(settings["source"] || ""),
+        reads: Reads.analyse(parsed),
+        each?: each?,
+        mode: settings["mode"] || if(each?, do: "stream", else: "full_body"),
+        flow: flow(parsed),
+        missing_array:
+          Map.get(assigns, :input_as_recorded?, false) &&
+            missing_array(settings, parsed, assigns.json_paths),
         error_line: error_line,
         error_message: error_message
       )
@@ -407,6 +575,41 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
       <div id={"#{@prefix}-code"} class="group/code">
         <Editor.section_toggle id={"#{@prefix}-code"}>Configuration</Editor.section_toggle>
         <div id={"#{@prefix}-code-content"} class="mt-2 space-y-4 group-data-[collapsed]/code:hidden">
+          <div id={"#{@prefix}-mode"} role="radiogroup" aria-label="Mode" class="space-y-1">
+            <div class="inline-flex rounded-md border border-gray-300 dark:border-gray-600 overflow-hidden text-xs">
+              <button
+                :for={{mode, label} <- [{"full_body", "Full body"}, {"stream", "Stream"}]}
+                type="button"
+                id={"#{@prefix}-mode-#{mode}"}
+                role="radio"
+                aria-checked={to_string(@mode == mode)}
+                phx-click="set_mode"
+                phx-value-mode={mode}
+                phx-target={@myself}
+                data-confirm={@mode != mode && mode_confirm(@source, @starter, mode)}
+                class={[
+                  "px-3 py-1 font-medium",
+                  if(@mode == mode,
+                    do: "bg-blue-600 text-white",
+                    else:
+                      "bg-white text-gray-700 hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+                  )
+                ]}
+              >
+                {label}
+              </button>
+            </div>
+            <p id={"#{@prefix}-mode-note"} class="text-xs text-gray-600 dark:text-gray-300">
+              <%= if @mode == "full_body" do %>
+                <span class="font-medium">Holds the body:</span>
+                the whole body is read first, up to the tenant's limit, and the script runs once on <span class="font-mono">{if @direction == "response", do: "res", else: "req"}.body</span>.
+              <% else %>
+                <span class="font-medium">Streams:</span>
+                the body is never held whole. The script's <span class="font-mono">each(item)</span>
+                is called for every element of an array as it arrives.
+              <% end %>
+            </p>
+          </div>
           <div class="flex flex-wrap items-center gap-3">
             <span id={"#{@prefix}-language"} class="text-xs text-gray-600 dark:text-gray-300">
               Language: <span class="font-mono">Lua</span>
@@ -432,19 +635,34 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
             {@generate_note}
           </p>
 
-          <TargetList.list
-            prefix={@prefix}
-            rows={@rows}
-            outputs={@outputs}
-            side={@direction}
-            errors={@errors}
-            hints={@location_hints}
-            key_suggestions={@key_suggestions}
-            whole_body={["body"]}
-            target={@myself}
-            input_class={@input_class}
-            select_class={@select_class}
-          />
+          <%!-- A Stream script writes the body it streams, nothing else: the
+            To list shows that, grayed out and not editable. --%>
+          <fieldset
+            id={"#{@prefix}-targets"}
+            disabled={@mode == "stream"}
+            class={@mode == "stream" && "opacity-50 pointer-events-none"}
+          >
+            <TargetList.list
+              prefix={@prefix}
+              rows={@rows}
+              outputs={@outputs}
+              side={@direction}
+              errors={@errors}
+              hints={@location_hints}
+              key_suggestions={@key_suggestions}
+              whole_body={["body"]}
+              target={@myself}
+              input_class={@input_class}
+              select_class={@select_class}
+            />
+          </fieldset>
+          <p
+            :if={@mode == "stream"}
+            id={"#{@prefix}-targets-note"}
+            class="-mt-2 text-xs text-gray-500 dark:text-gray-300"
+          >
+            A stream always writes the body it streams.
+          </p>
 
           <div>
             <div class="flex items-center justify-between mb-1">
@@ -508,14 +726,54 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
             >
               Reads: <span class="font-mono">{Reads.describe(@reads)}</span>
             </p>
-            <p
-              :if={@each?}
+            <%!-- How the body goes through a record script: the proxy decodes
+              each part, calls the script's function on it and encodes what it
+              returns, none of which the script itself shows. --%>
+            <div
+              :if={@mode == "stream" and @each?}
               id={"#{@prefix}-records"}
-              class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+              class="mt-2 text-xs text-gray-600 dark:text-gray-300"
               title="The script defines each(record): the proxy calls it per element and streams the array"
             >
-              Runs once per element of a JSON array body (<span class="font-mono">each</span>)
-            </p>
+              <p class="font-medium text-gray-700 dark:text-gray-200">
+                How the body goes through the script
+              </p>
+              <ul class="mt-1 space-y-0.5">
+                <li
+                  :for={row <- @flow}
+                  id={"#{@prefix}-flow-#{row.id}"}
+                  class="flex flex-wrap items-center gap-x-1.5"
+                >
+                  <span>{row.part}</span>
+                  <%= if row.drop? do %>
+                    <span class="text-gray-400 dark:text-gray-500">→</span>
+                    <span>dropped</span>
+                  <% end %>
+                  <%= if row.function && not row.drop? do %>
+                    <span class="text-gray-400 dark:text-gray-500">→ decoded →</span>
+                    <span class="px-1 font-mono rounded bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-100">
+                      {row.function}
+                    </span>
+                    <span class="text-gray-400 dark:text-gray-500">→ encoded →</span>
+                    <span>sent in its place</span>
+                  <% end %>
+                  <%= if !row.function && not row.drop? do %>
+                    <span class="text-gray-400 dark:text-gray-500">→</span>
+                    <span>{row.without}</span>
+                  <% end %>
+                </li>
+              </ul>
+              <p
+                :if={@missing_array}
+                id={"#{@prefix}-missing-array"}
+                class="mt-1 text-amber-700 dark:text-amber-300"
+              >
+                The step's exchange has no array at <span class="font-mono">{@missing_array}</span>: check
+                <span class="font-mono">from</span>
+                in the <span class="font-mono">stream</span>
+                line.
+              </p>
+            </div>
           </div>
         </div>
       </div>

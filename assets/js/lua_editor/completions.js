@@ -104,6 +104,8 @@ const GLOBALS = [
   fn("obj", "(k1, v1, ...)", "A JSON object, keys in argument order; a nil value is null."),
   fn("arr", "(...)", "A JSON array of the arguments."),
   fn("map", "(list, fn)", "An array of fn(element, index); nil results are left out."),
+  fn("merge", "(a, b, ...)", "A new object: a's keys in order, then the others'; later values win, objects merged deep."),
+  fn("stream", "{ from = \"$.rows\", as = \"rows\" }", "Streams the array at from (a Stream script); read before the body arrives."),
   ns("json", "decode, encode, null"),
   ns("xml", "decode, encode, element, find, findall, text, attr, totable"),
   ns("string", "Lua string functions"),

@@ -88,7 +88,9 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
 
   alias Jason.OrderedObject
   alias ReactiveProxy.Pipelines.TenantVars
+  alias ReactiveProxy.Plugins.JsonArrayStream
   alias ReactiveProxy.Plugins.JsonPath
+  alias ReactiveProxy.Plugins.JsonPathSeek
   alias ReactiveProxy.Plugins.Script.Limits
   alias ReactiveProxy.Plugins.Script.Xml
   alias ReactiveProxy.Plugins.XmlRecordStream
@@ -177,7 +179,13 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
           optional(:error) => map() | nil,
           optional(:call) => %{pid: pid(), ref: reference()} | nil,
           optional(:tenant_vars) => TenantVars.scope() | nil,
-          optional(:allow_secret?) => boolean()
+          optional(:allow_secret?) => boolean(),
+          optional(:records) => true | :xml,
+          optional(:records_at) => [String.t()],
+          optional(:hooks) => [String.t()],
+          optional(:keep_head) => boolean(),
+          optional(:records_as) => nil | String.t() | :root,
+          optional(:head_object) => OrderedObject.t()
         }
 
   @doc "The global paths a script's state does not have."
@@ -250,7 +258,9 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
         {"tenant", tenant},
         {"obj", &__MODULE__.lua_obj/2},
         {"arr", &__MODULE__.lua_arr/2},
-        {"map", &__MODULE__.lua_map/2}
+        {"map", &__MODULE__.lua_map/2},
+        {"stream", &__MODULE__.lua_stream/2},
+        {"merge", &__MODULE__.lua_merge/2}
       ]
       |> Enum.reduce(st, fn {name, value}, st ->
         {value, st} = if is_function(value), do: :luerl.encode(value, st), else: {value, st}
@@ -354,10 +364,17 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
     st
   end
 
-  @typedoc "A record script's state between batches (`setup_records/3`)."
+  @typedoc """
+  A record script's state between batches (`setup_records/3`): `tail`
+  its `tail` function (or nil), `head_out` what its `head` made of
+  the keys before the array (`:drop` for nil or none).
+  """
   @type records :: %{
           st: tuple(),
           each: term(),
+          tail: term() | nil,
+          head_out: :drop | term(),
+          head_object: term() | nil,
           markers: markers(),
           max: pos_integer(),
           format: :json | :xml
@@ -366,8 +383,13 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   @doc """
   A record script (046 3c) set up: its top-level code run once in the env
   (the heads and `vars` readable, `req.body` / `res.body` nil), and its
-  global `each` found. `{:ok, records}`, or the error the code raised, or
-  `{:error, {:result, _}}` when it defines no `each` function after all.
+  global `each` found. With `env.head_object`, the keys before a
+  array inside the body (`JsonPathSeek.head_object/2`), its `head`
+  function is called on them, still in the setup, so what it sets is part
+  of the state the worker goes back to; what it returns is `head_out`
+  (`:drop` for nil or no `head`: the keys are left out). `{:ok, records}`, or the error the
+  code raised, or `{:error, {:result, _}}` when it defines no `each`
+  function after all or `head` returns what JSON cannot hold.
   `env.records` names the body's format: `:xml` for the child elements of
   an XML root, anything else for the elements of a JSON array.
   """
@@ -376,28 +398,113 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   def setup_records(%{state: st, chunk: chunk, markers: markers}, env, max_string_bytes) do
     st = env_state(st, env, markers, max_string_bytes)
 
-    case :luerl.call_function(chunk, [], st) do
-      {:ok, _returned, st} ->
-        case :luerl.get_table_keys(["each"], st) do
-          {:ok, each, st} when each != nil ->
-            {:ok,
-             %{
-               st: st,
-               each: each,
-               markers: markers,
-               max: max_string_bytes,
-               format: if(Map.get(env, :records) == :xml, do: :xml, else: :json)
-             }}
+    # `head` and `tail` are the hooks the step declared (`Settings`'s
+    # `hooks`, functions the source defines); a global of that name the
+    # script uses for something else is never called.
+    hooks = Map.get(env, :hooks, [])
 
-          _none ->
-            {:error, {:result, "the script defines no function each"}}
-        end
+    with {:ok, st} <- run_setup(chunk, st),
+         {:ok, each, st} <- function(st, "each"),
+         {:ok, head_fn, st} <- hook_function(st, "head", hooks),
+         {:ok, tail_fn, st} <- hook_function(st, "tail", hooks) do
+      records = %{
+        st: st,
+        each: each,
+        tail: tail_fn,
+        head_out: :drop,
+        head_object: Map.get(env, :head_object),
+        markers: markers,
+        max: max_string_bytes,
+        format: if(Map.get(env, :records) == :xml, do: :xml, else: :json)
+      }
+
+      cond do
+        each == nil -> {:error, {:result, "the script defines no function each"}}
+        head_fn && records.head_object -> run_head(records, head_fn, records.head_object)
+        true -> {:ok, records}
+      end
+    end
+  catch
+    {:too_large, _cap} -> :memory_limit
+  end
+
+  defp run_setup(chunk, st) do
+    case :luerl.call_function(chunk, [], st) do
+      {:ok, _returned, st} -> {:ok, st}
+      {:lua_error, error, st} -> {:error, {:lua, error_message(error, st)}}
+    end
+  end
+
+  defp hook_function(st, name, hooks) do
+    if name in hooks do
+      case function(st, name) do
+        {:ok, value, st} -> {:ok, if(lua_function?(value), do: value), st}
+      end
+    else
+      {:ok, nil, st}
+    end
+  end
+
+  defp lua_function?({kind, _, _}) when kind in [:funref, :erl_func, :erl_mfa], do: true
+  defp lua_function?({kind, _}) when kind in [:funref, :erl_func, :erl_mfa], do: true
+  defp lua_function?({kind, _, _, _}) when kind in [:funref, :erl_func, :erl_mfa], do: true
+  defp lua_function?(_value), do: false
+
+  defp function(st, name) do
+    case :luerl.get_table_keys([name], st) do
+      {:ok, value, st} -> {:ok, value, st}
+      _none -> {:ok, nil, st}
+    end
+  end
+
+  @doc """
+  A record script's `tail` called on the keys after its array
+  (`JsonPathSeek.tail_object/2`) and `stats`, `%{"records" => n,
+  "dropped" => d}`, and the keys before the array (`head_object`) when
+  the setup had them: `{:ok, out}`, `out` the JSON terms it returned or
+  `:drop` for nil or no `tail` (the keys are left out); an error as `call_each/2`'s.
+  """
+  @spec call_tail(records(), term(), map()) ::
+          {:ok, :drop | term()} | {:error, {atom(), String.t()}} | :memory_limit
+  def call_tail(%{tail: nil}, _object, _stats), do: {:ok, :drop}
+
+  def call_tail(%{tail: tail_fn} = records, object, stats) do
+    # The keys before the array, as `head` got them, when the setup had
+    # them: a third argument a script may take.
+    args = [object, json_object(stats)] ++ List.wrap(records.head_object)
+
+    with {:ok, out, _st} <- call_hook(records, tail_fn, "tail", args),
+         do: {:ok, out}
+  catch
+    {:too_large, _cap} -> :memory_limit
+  end
+
+  defp run_head(records, head_fn, object) do
+    with {:ok, out, st} <- call_hook(records, head_fn, "head", [object]),
+         do: {:ok, %{records | st: st, head_out: out}}
+  end
+
+  # `head` or `tail` on its arguments: `{:ok, out, st}`, `out` what it
+  # returned as JSON terms, `:drop` for nil or nothing.
+  defp call_hook(%{st: st, markers: markers, max: max}, function, name, args) do
+    {args, st} = Enum.map_reduce(args, st, &to_lua(&1, &2, markers))
+
+    case :luerl.call_function(function, args, st) do
+      {:ok, [value | _rest], st} when value != nil ->
+        {:ok, from_lua(value, st, markers, max), st}
+
+      {:ok, _nothing, st} ->
+        {:ok, :drop, st}
+
+      {:lua_error, {:unresolved_variable, message}, _st} ->
+        {:error, {:unresolved_variable, message}}
 
       {:lua_error, error, st} ->
         {:error, {:lua, error_message(error, st)}}
     end
-  catch
-    {:too_large, _cap} -> :memory_limit
+  rescue
+    error in [ArgumentError, Protocol.UndefinedError] ->
+      {:error, {:result, "#{name} returned what JSON cannot hold: #{Exception.message(error)}"}}
   end
 
   @doc """
@@ -409,13 +516,25 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   :not_json}` or `{:skip, :each_not_an_array}` for a body that is not one.
   An XML body (`XmlRecordStream`) is split into its root's child elements
   instead, mapped as elements, and the result marked `{:encoded, :xml, _}`;
-  `{:skip, :not_xml}` for one that is not well-formed.
+  `{:skip, :not_xml}` for one that is not well-formed. With
+  `env.records_at` (the `stream` line's `from`, object keys) the array is the one there,
+  found and split as a streamed body is (`JsonPathSeek`,
+  `JsonArrayStream`), so the two give the same bytes: everything around
+  the array as it came, the array mapped; `{:skip, :records_not_found}`
+  without it.
   """
   @spec run_records(prepared(), env(), pos_integer()) :: term()
   def run_records(prepared, env, max_string_bytes) do
     own = Map.get(env, :own, :res)
     message = Map.get(env, own) || %{}
 
+    case Map.get(env, :records_at, []) do
+      [] -> run_root_records(prepared, env, max_string_bytes, own, message)
+      path -> run_records_at(prepared, env, max_string_bytes, own, message, path)
+    end
+  end
+
+  defp run_root_records(prepared, env, max_string_bytes, own, message) do
     case held_xml(Map.get(message, :body)) do
       {:ok, pieces} ->
         env = env |> Map.put(:records, :xml) |> Map.put(own, Map.put(message, :body, nil))
@@ -440,6 +559,132 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
       {:ok, {:records, json, length(outputs), length(outputs) - length(kept)},
        {:encoded, :json, Map.get(message, :content_type)}}
     end
+  end
+
+  # The same steps as a streamed body (`Plugins.Script`): `head` on the
+  # keys before the array in the setup, `each` on its elements, `tail` on
+  # the keys after it with the counts; text a hook did not take goes out
+  # as it came.
+  defp run_records_at(prepared, env, max_string_bytes, own, message, path) do
+    hooks = Map.get(env, :hooks, [])
+
+    with {:ok, prefix, elements, tail} <- held_array_at(Map.get(message, :body), path),
+         {:ok, env} <-
+           hook_object(env, Map.get(env, :keep_head, false), :head_object, prefix, path),
+         env = Map.put(env, own, Map.put(message, :body, nil)),
+         {:ok, records} <- setup_records(prepared, env, max_string_bytes),
+         {:ok, outputs, records} <- call_each(records, elements),
+         kept = Enum.reject(outputs, &(&1 == :dropped)),
+         stats = %{"records" => length(outputs), "dropped" => length(outputs) - length(kept)},
+         {:ok, tail_out} <- held_tail(records, "tail" in hooks, tail, path, stats),
+         as = Map.get(env, :records_as),
+         {:ok, head} <- framed(records.head_out, prefix, path, :head, as),
+         {:ok, foot} <- framed(tail_out, tail, path, :tail, as) do
+      json = IO.iodata_to_binary([head, "[", Enum.intersperse(kept, ","), "]", foot])
+
+      {:ok, {:records, json, stats["records"], stats["dropped"]},
+       {:encoded, :json, Map.get(message, :content_type)}}
+    end
+  end
+
+  defp hook_object(env, false, _key, _text, _path), do: {:ok, env}
+
+  defp hook_object(env, true, key, text, path) do
+    decoded =
+      case key do
+        :head_object -> JsonPathSeek.head_object(text, path)
+        :tail_object -> JsonPathSeek.tail_object(text, path)
+      end
+
+    case decoded do
+      {:ok, object} -> {:ok, Map.put(env, key, object)}
+      :error -> {:skip, :not_json}
+    end
+  end
+
+  defp held_tail(_records, false, _tail, _path, _stats), do: {:ok, :drop}
+
+  defp held_tail(records, true, tail, path, stats) do
+    with {:ok, %{tail_object: object}} <- hook_object(%{}, true, :tail_object, tail, path),
+         do: call_tail(records, object, stats)
+  end
+
+  @doc """
+  The text around an array inside the body for what a script made of it:
+  what `head` or `tail` returned, encoded (`JsonPathSeek.encode_head/3`,
+  `encode_tail/2`), or for `:drop` (nil, or no such function) nothing of
+  those keys, only the objects on the way to the array
+  (`JsonPathSeek.skeleton/1`). With `as = "$"` (`:root`) nothing goes out
+  around the array, and `head` must return nil. `{:error, {:result,
+  message}}` for a result that does not fit.
+  """
+  @spec framed(
+          :drop | term(),
+          binary(),
+          [String.t(), ...],
+          :head | :tail,
+          nil | String.t() | :root
+        ) ::
+          {:ok, iodata()} | {:error, {:result, String.t()}}
+  def framed(out, text, path, side, as \\ nil)
+
+  def framed(:drop, _text, _path, _side, :root), do: {:ok, []}
+
+  def framed(_out, _text, _path, :head, :root),
+    do: {:error, {:result, "head returns nil when the array is sent alone (stream's as = \"$\")"}}
+
+  def framed(:drop, text, path, side, as),
+    do: framed(JsonPathSeek.skeleton(path), text, path, side, as)
+
+  def framed(out, _text, path, side, as) do
+    result =
+      case side do
+        :head -> JsonPathSeek.encode_head(out, path, as)
+        :tail -> JsonPathSeek.encode_tail(out, path)
+      end
+
+    case result do
+      {:ok, iodata} -> {:ok, iodata}
+      {:error, message} -> {:error, {:result, message}}
+    end
+  end
+
+  # The bytes before the array at `path`, its elements decoded, and the
+  # bytes after it.
+  defp held_array_at(body, path) when is_binary(body) do
+    with {:found, at} <- JsonPathSeek.feed(JsonPathSeek.new(path), body),
+         # As the streamed path does: an array that begins past the most
+         # it holds before one is not looked for.
+         true <- at <= JsonPathSeek.max_head_bytes() || {:skip, :records_not_found},
+         <<prefix::binary-size(^at), ?[, rest::binary>> = body,
+         {:ok, texts, scan} <- JsonArrayStream.feed(array_scan(), rest),
+         true <- JsonArrayStream.closed?(scan) || {:skip, :not_json},
+         {:ok, elements} <- decode_elements(texts) do
+      {tail, _scan} = JsonArrayStream.take_tail(scan)
+      {:ok, prefix, elements, tail}
+    else
+      {:more, _seek} -> {:skip, :records_not_found}
+      :absent -> {:skip, :records_not_found}
+      {:skip, _reason} = skip -> skip
+      {:error, _reason} -> {:skip, :not_json}
+    end
+  end
+
+  defp held_array_at(_body, _path), do: {:skip, :records_not_found}
+
+  defp array_scan, do: JsonArrayStream.new(opened: true, trailing: :pass)
+
+  defp decode_elements(texts) do
+    Enum.reduce_while(texts, {:ok, []}, fn text, {:ok, acc} ->
+      case JsonPath.decode(text) do
+        {:ok, json} -> {:cont, {:ok, [json | acc]}}
+        {:error, _reason} -> {:halt, {:skip, :not_json}}
+      end
+    end)
+    |> then(fn
+      {:ok, acc} -> {:ok, Enum.reverse(acc)}
+      skip -> skip
+    end)
   end
 
   # A held XML body split as a streamed one is (`XmlRecordStream`), so the
@@ -1075,6 +1320,12 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   end
 
   @doc false
+  # `stream { from = …, as = … }` declares where a Stream script's array
+  # is; the proxy reads it from the text before the body arrives
+  # (`Script.Reads.stream/1`), so running it does nothing.
+  def lua_stream(_args, st), do: {[], st}
+
+  @doc false
   def lua_obj(args, st) do
     markers = :luerl.get_private(@markers, st)
 
@@ -1105,6 +1356,84 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   defp helper_key(key, _st) when is_integer(key), do: Integer.to_string(key)
   defp helper_key(key, _st) when is_float(key), do: :erlang.float_to_binary(key, [:short])
   defp helper_key(_key, st), do: lua_error("obj: a key must be a string", st)
+
+  @doc false
+  # `merge(a, b, ...)`: a new object with `a`'s keys in their order, then
+  # each later table's keys it does not have yet. On a key both have, the
+  # later value wins, in the place the key first had, except that two
+  # objects are merged the same way (deep): `merge(h, t)` in a `tail`
+  # keeps `h.data.n` and `t.data.y`. nil arguments are skipped; the
+  # tables given are left as they were.
+  def lua_merge(args, st) do
+    markers = :luerl.get_private(@markers, st)
+
+    tables =
+      Enum.flat_map(args, fn
+        nil -> []
+        {:tref, _index} = tref when tref != markers.null -> [tref]
+        _other -> lua_error("merge: every argument must be a table (or nil)", st)
+      end)
+
+    {tref, st} = merge_tables(tables, st, markers)
+    {[tref], st}
+  end
+
+  # `order` is the keys first seen first (reversed while it grows),
+  # `values` the value of each: linear in the keys.
+  defp merge_tables(trefs, st, markers) do
+    {order, values, st} =
+      Enum.reduce(trefs, {[], %{}, st}, fn tref, acc ->
+        Enum.reduce(table_pairs(tref, st_of(acc)), acc, fn {key, value}, {order, values, st} ->
+          case values do
+            %{^key => existing} ->
+              {value, st} =
+                if object_table?(existing, st, markers) and object_table?(value, st, markers),
+                  do: merge_tables([existing, value], st, markers),
+                  else: {value, st}
+
+              {order, Map.put(values, key, value), st}
+
+            _new ->
+              {[key | order], Map.put(values, key, value), st}
+          end
+        end)
+      end)
+
+    pairs = order |> Enum.reverse() |> Enum.map(&{&1, Map.fetch!(values, &1)})
+    {tref, st} = :luerl_heap.alloc_table(pairs, st)
+    st = :luerl_heap.set_metatable(tref, markers.object_mt, st)
+    orders = :luerl.get_private(@order, st)
+    {tref, :luerl.put_private(@order, Map.put(orders, tref, Enum.map(pairs, &elem(&1, 0))), st)}
+  end
+
+  defp st_of({_order, _values, st}), do: st
+
+  # A table's pairs in its key order (a decoded or `obj` object's), the
+  # keys it got later after them.
+  defp table_pairs(tref, st) do
+    table(a: array, d: dict) = :luerl_heap.get_table(tref, st)
+    entries = :array.sparse_to_orddict(array) ++ :ttdict.to_list(dict)
+    by_key = Map.new(entries)
+    order = Map.get(:luerl.get_private(@order, st), tref, [])
+    known = MapSet.new(order)
+
+    Enum.flat_map(order, fn key ->
+      case by_key do
+        %{^key => value} -> [{key, value}]
+        _gone -> []
+      end
+    end) ++ Enum.reject(entries, fn {key, _value} -> MapSet.member?(known, key) end)
+  end
+
+  # An object, not an array or json.null: what merge merges deep.
+  defp object_table?({:tref, _index} = tref, st, markers) when tref != markers.null do
+    table(a: array, d: dict, meta: meta) = :luerl_heap.get_table(tref, st)
+
+    not array?(meta, :array.sparse_to_orddict(array), :ttdict.to_list(dict), markers) and
+      meta != markers.array_mt
+  end
+
+  defp object_table?(_value, _st, _markers), do: false
 
   @doc false
   def lua_arr(args, st) do

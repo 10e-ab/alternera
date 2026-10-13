@@ -47,14 +47,29 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     nothing there skips the step.
     """,
     "script" => """
-    settings: {"language": "lua", "source": "<Lua>", "target": <location>}
+    settings: {"language": "lua", "source": "<Lua>", "target": <location>,
+    "mode": "stream" | "full_body"}
+    mode stream: the source defines each(item), called per element as the
+    body arrives (never held whole); full_body: the script runs once on
+    the whole body. A source that does not fit its mode is refused, and
+    so is a stream script that reads req.body/res.body or has a target
+    other than its own body;
+    absent, the mode follows the source.
     target defaults to the section's whole body. Or a To list:
     "targets": [{"output": "body", "to": <location>} (at most one),
     {"output": "outputs", "key": "<name>", "to": <location>}...]: the
     script sets named values in its global outputs table
     (outputs.order_id = 42) and each outputs row writes one by name; a
     list of outputs rows only drops the returned value; a record script
-    (each) takes no outputs rows. The script reads
+    (each) takes no outputs rows. A stream script names its array with
+    a top-level line stream { from = "$.customers", as = "people" }
+    (literal strings; from is object keys, "$" or no line is the body
+    itself; as renames it, "$" sends the array alone): each runs per
+    element of it, the rest of the body goes on as it came; with the
+    array inside the body the script may also define head(h) and
+    tail(t, stats, h), given the keys before and after the array and
+    returning what goes in their place (nil, or no function, leaves them
+    out). The script reads
     req (the request) and, on a response step, res (the response), each
     with headers (lower-case names), body (a string, nil when not held)
     and content_type, req.query (parameters by name), and vars. It
@@ -78,7 +93,9 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     bodies a step holds follow from what its text reads: a request
     script that never names req.body holds no request body.
     Helpers: obj(k1, v1, ...) (ordered object, nil is null), arr(...),
-    map(list, fn) (nil drops the element), json.null, json.decode,
+    map(list, fn) (nil drops the element), merge(a, b, ...) (a new
+    object, a's keys first; later values win, objects merged deep),
+    json.null, json.decode,
     json.encode. XML: xml.decode(s) gives an element {name, attrs,
     children} (attrs ordered, children elements and strings; a DOCTYPE is
     refused), xml.encode(node[, {declaration = true}]),

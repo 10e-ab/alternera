@@ -4,18 +4,25 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   something to edit. The pipeline editor (`PipelinesLive.Editor`) makes one
   from a Script step's input (the preview exchange's body as the earlier
   steps leave it, `Pipelines.Preview.step_input/4`) for a new Script step
-  and for the step editor's "Generate from step input" (`from_body/2`), on the step's side: a request step reads `req`, a
+  and for the step editor's "Generate from step input" (`starter/3`), on the step's side: a request step reads `req`, a
   response step `res` (`Script.Lua`); the examples here are a response
   step's:
 
-    * a JSON array of objects gets a record script, `function each(item)`
-      returning the element rebuilt as it is: the step is called per
-      element and streams (`Plugins.Script`);
-    * a JSON object gets a Lua chunk that decodes the body into
+    * in Stream mode, a JSON array of objects gets a record script,
+      `function each(item)` returning the element rebuilt as it is: the
+      step is called per element and streams (`Plugins.Script`); in Full
+      body mode, the same rebuild over `map(input, …)`;
+    * in Stream mode, a JSON object with exactly one array of objects in it, reached
+      through object keys that are plain names (`{"customers": [...]}`,
+      `{"data": {"items": [...]}}`), gets the same record script over that
+      array, its `stream { from = "$.customers", as = "customers" }` line
+      naming where it is and what it is sent as, and `head(h)` and
+      `tail(t, stats, h)` for the keys around it: the array streams;
+    * any other JSON object, and every one in Full body mode, gets a Lua chunk that decodes the body into
       `input` (`json.decode(res.body)`), rebuilds it as it is into `output`,
       every key in its place and in its order, and returns
       `json.encode(output)`, with no content type: JSON in, JSON out, the
-      header stays as it was (`Plugins.Script`) (`from_json/2`);
+      header stays as it was (`Plugins.Script`);
     * an XML document gets a chunk that decodes it into `input`
       (`xml.decode(res.body)`), rebuilds its structure with `xml.element`
       into `output` and returns `xml.encode(output)`, the header again as
@@ -122,10 +129,10 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   order. Over the size a step takes, the XML starter is `local output =
   input`, the tree as it is.
 
-  `from_json/2` answers `:error` for a body that is not a JSON object or
-  array, and for a script that would be larger than a step takes
-  (`Script.Settings.max_source_bytes/0`); `from_xml/2` for a body that is
-  not XML; `from_body/2` only for an empty body.
+  A JSON body whose script would be larger than a step takes
+  (`Script.Settings.max_source_bytes/0`) gets `default_source/1`;
+  `from_xml/2` answers `:error` for a body that is not XML; `starter/3`
+  only for an empty body.
 
   A step without a sample starts with `default_source/1`, `return res.body`:
   the body as it is, JSON or not, byte for byte.
@@ -133,6 +140,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
 
   alias Jason.OrderedObject
   alias ReactiveProxy.Plugins.JsonPath
+  alias ReactiveProxy.Plugins.Script.Reads
   alias ReactiveProxy.Plugins.Script.Settings
   alias ReactiveProxy.Plugins.Script.Xml
 
@@ -152,7 +160,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   # the standard ones a user may still want after editing.
   @reserved MapSet.new(
               @keywords ++
-                ~w(req res vars body input output payload content_type obj arr map json xml string table math utf8 coroutine type pairs
+                ~w(req res vars body input output payload content_type obj arr map merge stream head tail each json xml string table math utf8 coroutine type pairs
                    ipairs next select tostring tonumber error assert pcall xpcall rawget
                    rawset rawequal rawlen setmetatable getmetatable unpack _G _ENV)
             )
@@ -170,40 +178,124 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   def default_source(side \\ :response), do: "return #{base(side)}.body\n"
 
   @doc """
-  The starter script for a step on `side` whose input is `body`: the JSON
-  rebuild of `from_json/2` when there is one, the XML one of `from_xml/2`,
-  `default_source/1` for any other body that is not empty, `:error` for an
-  empty one.
-  """
-  @spec from_body(binary() | nil, :request | :response) :: {:ok, String.t()} | :error
-  def from_body(body, side \\ :response)
+  The starter for a step on `side` whose input is `body`, for a `mode`
+  (`Script.Settings`): `{:ok, %{source, mode}}`, `:error` for an empty
+  body.
 
-  def from_body(body, side) when is_binary(body) and body != "" do
-    with :error <- from_json(body, side),
-         :error <- from_xml(body, side) do
-      {:ok, default_source(side)}
-    end
+    * `:full_body` (a new step's) writes a script that decodes the whole
+      body and rebuilds it, a root array of objects included (`map(input,
+      …)`), or the XML one (`from_xml/2`), or `default_source/1` for any
+      other body.
+    * `:stream` writes the Stream script for the body's array of objects
+      (the body itself, or the one array of objects inside an object),
+      its `stream` line saying where it is; for a body without one, a
+      Stream script that returns each element as it is, saying to set
+      `from`.
+  """
+  @spec starter(binary() | nil, :request | :response, :stream | :full_body) ::
+          {:ok, %{source: String.t(), mode: :stream | :full_body}}
+          | :error
+  def starter(body, side \\ :response, mode \\ :full_body)
+
+  def starter(body, side, mode)
+      when is_binary(body) and body != "" and mode in [:stream, :full_body] do
+    source = build(body, side, mode)
+
+    if mode == :stream and not Reads.each?(source),
+      do: {:ok, %{source: stream_template(side), mode: :stream}},
+      else: {:ok, %{source: source, mode: mode}}
   end
 
-  def from_body(_body, _side), do: :error
+  def starter(_body, _side, _mode), do: :error
 
-  @doc "The starter script for `body` on `side`, or `:error` when there is none."
-  @spec from_json(binary() | nil, :request | :response) :: {:ok, String.t()} | :error
-  def from_json(body, side \\ :response)
+  @doc """
+  The source a step in `mode` starts with without a sample: for Full body,
+  `default_source/1`; for Stream, a record script returning each element
+  as it is.
+  """
+  @spec template(:request | :response, :stream | :full_body) :: String.t()
+  def template(side, :stream), do: stream_template(side)
+  def template(side, :full_body), do: default_source(side)
 
-  def from_json(body, side) when is_binary(body) do
+  defp stream_template(side) do
+    "stream { from = \"$\" }\n\n" <>
+      "-- Streams the array at from ($ is the body itself; $.items for one\n" <>
+      "-- inside it): never held whole. each(item) gets every element as it\n" <>
+      "-- arrives, decoded, and returns its replacement, encoded for you; nil\n" <>
+      "-- leaves the element out. #{base(side)}.body is not available in a stream.\n" <>
+      "function each(item)\n  return item\nend\n"
+  end
+
+  # The JSON starter for `mode`, else the XML one, else the body as it is.
+  defp build(body, side, mode) do
+    with :error <- json_starter(body, side, mode),
+         :error <- from_xml(body, side) do
+      default_source(side)
+    end
+    |> then(fn
+      {:ok, source} -> source
+      source -> source
+    end)
+  end
+
+  # Stream finds the array of objects to stream (the body itself, or the
+  # one inside an object); Full body maps a root array in the script.
+  # `:error` for a body that is not a JSON object or array, or a script
+  # larger than a step takes.
+  defp json_starter(body, side, mode) do
     case JsonPath.decode(body) do
       {:ok, json} when is_list(json) or is_struct(json, OrderedObject) ->
-        source = [json] |> merge() |> render(side)
+        {shape, path} =
+          with :stream <- mode,
+               {path, list} <- records_path(json),
+               {:map, _fields} = shape <- merge([list]) do
+            {shape, path}
+          else
+            _whole_body -> {merge([json]), nil}
+          end
 
-        if byte_size(source) <= Settings.max_source_bytes(), do: {:ok, source}, else: :error
+        source =
+          case {mode, shape} do
+            {:full_body, {:map, fields}} -> full_array(fields, side)
+            _other -> render(shape, side, path && {path, json})
+          end
+
+        if byte_size(source) <= Settings.max_source_bytes(),
+          do: {:ok, source},
+          else: :error
 
       _not_an_object_or_array ->
         :error
     end
   end
 
-  def from_json(_body, _side), do: :error
+  # The one array of objects inside a root object, reached through keys
+  # that are plain names: `{path, list}`, or nil when there is none or
+  # more than one (the whole body is rebuilt then).
+  defp records_path(%OrderedObject{} = object) do
+    case object_arrays(object, []) do
+      [{path, list}] -> {path, list}
+      _none_or_several -> nil
+    end
+  end
+
+  defp records_path(_root), do: nil
+
+  defp object_arrays(%OrderedObject{values: pairs}, path) do
+    pairs
+    |> Enum.uniq_by(&elem(&1, 0))
+    |> Enum.flat_map(fn {key, value} ->
+      cond do
+        not Regex.match?(~r/\A[A-Za-z_][A-Za-z0-9_-]*\z/, key) -> []
+        is_struct(value, OrderedObject) -> object_arrays(value, path ++ [key])
+        objects?(value) -> [{path ++ [key], value}]
+        true -> []
+      end
+    end)
+  end
+
+  defp objects?([_ | _] = list), do: Enum.all?(list, &is_struct(&1, OrderedObject))
+  defp objects?(_value), do: false
 
   @doc """
   The XML starter for `body`, or `:error` when it is not XML
@@ -497,6 +589,14 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
 
   ## The script
 
+  # A root array of objects in a Full body script: decoded whole and
+  # mapped.
+  defp full_array(fields, side) do
+    {text, st} = map_call(fields, "input", 0, new_state())
+    locals = st.locals |> Enum.reverse() |> Enum.map_join("", &(&1 <> "\n"))
+    decode(side) <> locals_block(locals) <> "local output = " <> text <> "\n" <> return()
+  end
+
   defp render({:object, fields}, side) do
     {body, st} = obj(fields, "input", 0, new_state())
 
@@ -511,21 +611,123 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
 
   # A root array of objects: a record script (`each`), called per element
   # as the array arrives, so the step streams (`Plugins.Script`).
-  defp render({:map, fields}, _side) do
-    {item, st} = fresh("item", new_state())
-    {body, st} = obj(fields, item, 2, st)
-
-    locals =
-      case Enum.reverse(st.locals) do
-        [] -> ""
-        lines -> Enum.map_join(lines, "", &("  " <> &1 <> "\n")) <> "\n"
-      end
-
-    "-- Called once for each element of the array, as it arrives.\n" <>
-      "function each(#{item})\n" <> locals <> "  return " <> body <> "\nend\n"
-  end
+  defp render({:map, _fields} = shape, side), do: records_script(shape, side)
 
   defp render(:value, side), do: default_source(side)
+
+  # With a path: the Stream script over the array there, with
+  # `head` and `tail` rebuilding the keys around it when there are any.
+  defp render(shape, side, nil), do: render(shape, side)
+
+  defp render({:map, _fields} = shape, side, {path, root}) do
+    dotted = Enum.join(path, ".")
+    head_fn = hook("head", "h", "", around(root, path, :head), path)
+    tail_fn = tail_hook(around(root, path, :tail), path)
+
+    hooks =
+      [head_fn, each_function(shape), tail_fn]
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.join("\n")
+
+    "stream { from = \"$.#{dotted}\", as = #{literal(List.last(path))} }\n\n" <>
+      "-- Streams the array at from, sent under the name in as (\"$\" sends\n" <>
+      "-- the array alone): never held whole.\n" <>
+      "--   head(h)             keys before the array, once\n" <>
+      "--   each(item)          every element, as it arrives\n" <>
+      "--   tail(t, stats, h)   keys after the array, once\n" <>
+      "-- Each gets its part decoded and returns its replacement, encoded for\n" <>
+      "-- you; nil leaves the part out, and so does leaving out head or tail.\n" <>
+      "-- head/tail rely on the upstream keeping its field order.\n" <>
+      "-- #{base(side)}.body is not available in a stream: use h, item and t.\n" <>
+      hooks
+  end
+
+  defp records_script(shape, side) do
+    "stream { from = \"$\" }\n\n" <>
+      "-- Streams the body, a JSON array: never held whole. each(item) gets\n" <>
+      "-- every element as it arrives, decoded, and returns its replacement,\n" <>
+      "-- encoded for you; nil leaves the element out. #{base(side)}.body is\n" <>
+      "-- not available in a stream.\n" <>
+      each_function(shape)
+  end
+
+  defp each_function({:map, fields}) do
+    {item, st} = fresh("item", new_state())
+    {body, st} = obj(fields, item, 2, st)
+    "function each(#{item})\n" <> function_locals(st) <> "  return " <> body <> "\nend\n"
+  end
+
+  # `head(h)` returning the keys it got as they are,
+  # nothing when there are none on that side.
+  defp hook(name, arg, extra, object, path) do
+    case keys?(object, path) && merge([object]) do
+      {:object, fields} ->
+        {arg, st} = fresh(arg, new_state())
+        {body, st} = obj(fields, arg, 2, st)
+
+        "function #{name}(#{arg}#{extra})\n" <>
+          function_locals(st) <> "  return " <> body <> "\nend\n"
+
+      _no_keys ->
+        ""
+    end
+  end
+
+  # `tail(t, stats, h)`, always, so what it can take is in view: `outer`,
+  # `merge(h, t)`, every key outside the array, and the keys after it read
+  # from there and returned as they are, or nil (left out) when the sample
+  # has none. The comment names its three arguments.
+  defp tail_hook(object, path) do
+    head =
+      "function tail(t, stats, h)\n" <>
+        "  -- t: the keys after the array; stats.records, stats.dropped: what\n" <>
+        "  -- each did; h: the keys before the array, as head(h) got them.\n" <>
+        "  local outer = merge(h, t) -- every key outside the array\n"
+
+    case keys?(object, path) && merge([object]) do
+      {:object, fields} ->
+        {outer, st} = fresh("outer", new_state())
+        {body, st} = obj(fields, outer, 2, st)
+        head <> "\n" <> function_locals(st) <> "  return " <> body <> "\nend\n"
+
+      _no_keys ->
+        head <> "  return nil -- nil: the keys after the array are left out\nend\n"
+    end
+  end
+
+  defp function_locals(st) do
+    case Enum.reverse(st.locals) do
+      [] -> ""
+      lines -> Enum.map_join(lines, "", &("  " <> &1 <> "\n")) <> "\n"
+    end
+  end
+
+  # Whether there is a key on this side other than the objects on the way.
+  defp keys?(%OrderedObject{values: pairs}, [key | rest]) do
+    Enum.any?(pairs, fn
+      {^key, inner} -> rest != [] and keys?(inner, rest)
+      _other -> true
+    end)
+  end
+
+  # The keys of the sample around the array at `path`, as `head` and
+  # `after` get them (`JsonPathSeek.head_object/2`, `tail_object/2`):
+  # each object on the way with the keys on that side of the path's key.
+  defp around(%OrderedObject{values: pairs} = object, [key | rest], side) do
+    {head_pairs, [{^key, value} | tail_pairs]} =
+      Enum.split_while(pairs, fn {k, _v} -> k != key end)
+
+    tail_pairs = Enum.reject(tail_pairs, fn {k, _v} -> k == key end)
+    inner = if rest == [], do: [], else: [{key, around(value, rest, side)}]
+
+    values =
+      case side do
+        :head -> head_pairs ++ inner
+        :tail -> inner ++ tail_pairs
+      end
+
+    %{object | values: values}
+  end
 
   # The locals after the decode line, then a blank line before the encode.
   defp locals_block(""), do: "\n"

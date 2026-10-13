@@ -538,18 +538,30 @@ to about 12–56 ms, the preview following in about 120 ms.
 
 While editing, a JSON response body over `BodySample.threshold_bytes/0`
 (64 KB, fixed) is previewed on a sample (`Pipelines.BodySample`,
-`Preview.run/3`'s `:sample`): the editor session's `preview_sampling`
-(`enabled`, `max_items`, starting on with `default_max_items/0` = 10, and
-never stored) is set by `PreviewPanel.sampling_controls/1`
+`Preview.run/3`'s `:sample`, `%{max_items, max_bytes}`). A JSON object
+or array has every array cut to its first `max_items` items; when the
+result is still over `max_bytes`, `BodySample` cuts the decoded
+document to fit, encoding children in order while they fit and
+descending only into the first that does not (the rest of an array, the
+remaining keys of an object, the tail of a string are dropped), so the
+sample stays valid JSON. A body that is not a JSON object or array is
+never sampled: a cut XML or CSV body would reach the steps malformed. The editor session's
+`preview_sampling` (`enabled`, `max_items`, `max_kb`, starting on with
+`default_max_items/0` = 10 and `default_max_bytes/0` = 512 KB, `max_kb`
+1 to 16,384, and never stored) is set by `PreviewPanel.sampling_controls/1`,
+drawn at the top of the Response body section
 (`preview_sampling`), which shows only while `preview_large` holds (the
 recorded response's `response_body_size`, or a kept call's size, over
-64 KB; `large_response?/1`, set on every refresh), and passed to every
+64 KB, a recording with `response_is_truncated` counting as 0 since the
+preview runs no body step on it; `large_response?/1`, set on every
+refresh), and passed to every
 run. `Preview` samples only the response, and only a body it
 holds: the hold cap is judged on the whole body first, and the request
 body stays whole, since it is what a call to the upstream sends and what
 the upstream node's staleness compares. A sampled body's result carries
-`sampled` (`size`, `sample_size`, `max_items`); the panel shows
-`sampled_note/1`, an amber callout with "Run on the full body"
+`sampled` (`size`, `sample_size`, `max_items`, `max_bytes`, `items?`,
+`capped?`); the panel shows `sampled_note/1`, an amber callout naming
+what was kept (`BodySample.describe/1`) with "Run on the full body"
 (`preview_full_body`, `refresh_preview(socket, true)`: one run with
 `sample: nil`, `preview_full` showing `#pipeline-preview-full-body`), and
 the collapsed body section's status adds "on a sample". The next change
@@ -583,7 +595,18 @@ info callout (`pipeline-preview-body-<side>-cut`): Call upstream now on
 a callable response side, and the way to record the body whole, the
 Configuration step's Large bodies only while
 `Licensing.feature_enabled?(:configuration_plugin)` holds, and a link to
-the tenant's settings for the large-payload domains in every case. The editor reads the pipeline's `step_outputs`
+the tenant's settings for the large-payload domains in every case.
+The Pipeline column's upstream node repeats the response side's warning
+while it shows the recorded response: the editor passes `recorded.cut`
+(`recorded_cut/2`: the bytes the exchange's `response_text_body` holds
+and `recorded_response_size/1`) to `PreviewPanel.upstream_node/1`, which
+renders `pipeline-upstream-cut`, a warning callout, with the editor's
+the `cut_action` slot (for an editor, where the call is possible, a
+second Call upstream now button, `pipeline-upstream-cut-call`, sending
+the same `run_step` event) and
+`record_whole/1`, the same way to record it whole that
+`cut_body_hint/1` gives (`recorded.cut` carries the host and the tenant
+id for it). The editor reads the pipeline's `step_outputs`
 itself (one select by id on each full update; the list page's stream
 rows never carry it), puts them in the map it previews, and reads
 `recorded_calls` (`ApiActions.recorded_calls/4`) whenever the preview's

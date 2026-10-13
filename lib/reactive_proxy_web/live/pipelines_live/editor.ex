@@ -289,13 +289,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   @doc """
   Called by a Script step editor for the starter of its step's input
-  ("Generate from step input"). This editor puts it in the step's source,
+  ("Generate from step input", or a switch of its mode: `mode`, the mode to
+  write it for, `Script.Starter.starter/3`). This editor puts it in the step's source,
   or, when there is no input body to build from, sends the step editor
   (`myself`) a `generate_note` saying why.
   """
-  @spec request_step_input(map()) :: :ok
-  def request_step_input(%{notify: notify, node_key: key, myself: myself}) do
-    send_update(notify, %{step_input_requested: {key, myself}})
+  @spec request_step_input(map(), :stream | :full_body) :: :ok
+  def request_step_input(%{notify: notify, node_key: key, myself: myself}, mode \\ :full_body) do
+    send_update(notify, %{step_input_requested: {key, myself, mode}})
     :ok
   end
 
@@ -338,7 +339,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   # A Script step editor's "Generate from step input"
   # (`request_step_input/1`).
-  def update(%{step_input_requested: {key, step_editor}}, socket) do
+  def update(%{step_input_requested: {key, step_editor, mode}}, socket) do
     sections = socket.assigns.sections
 
     found =
@@ -350,15 +351,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         {:ok, socket}
 
       {:ok, %{kind: :step, plugin: "script", settings: settings}, _list, _index} ->
-        case step_input_starter(socket, sections, key) do
-          {:ok, source} ->
+        case step_input_starter(socket, sections, key, mode) do
+          {:ok, starter} ->
             send_update(step_editor, %{generate_note: nil})
 
             sections =
               EditorTree.update_node(sections, key, fn step ->
                 step
-                |> Map.put(:settings, Map.put(settings, "source", source))
-                |> Map.put(:generated, source)
+                |> Map.put(:settings, with_starter_settings(settings, starter))
+                |> Map.put(:generated, starter.source)
               end)
 
             {:ok, socket |> put_sections(sections) |> refresh_preview()}
@@ -760,9 +761,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # and it is large enough, the body otherwise.
   defp sampled_for_steps(socket, body) when is_binary(body) do
     case Map.get(socket.assigns, :preview_sampling) && sample_opts(socket) do
-      %{max_items: max_items} ->
-        case BodySample.sample(body, max_items) do
-          {:sampled, sample} -> sample
+      %{} = opts ->
+        case BodySample.sample(body, opts) do
+          {:sampled, sample, _cut} -> sample
           :as_is -> body
         end
 
@@ -789,8 +790,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # preview exchange with the preview's own body phase
   # (`Pipelines.Preview.step_input/4`), or `return req.body` / `return
   # res.body` when that body is not JSON. Key names only, never values: the
-  # body itself goes nowhere else. `{:ok, source}` or `{:none, why}`.
-  defp step_input_starter(socket, sections, key) do
+  # body itself goes nowhere else. `{:ok, %{source, mode}}`
+  # (`Starter.starter/2`) or `{:none, why}`.
+  defp step_input_starter(socket, sections, key, mode \\ :full_body) do
     section = EditorTree.section_of(sections, key)
     side = if side(section) == "response", do: :response, else: :request
 
@@ -798,8 +800,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       {:ok, pipeline, exchange} ->
         with {:ok, body, _content_type} <-
                Pipelines.Preview.step_input(pipeline, exchange, side, sample: sample_opts(socket)),
-             {:ok, source} <- Starter.from_body(body, side) do
-          {:ok, source}
+             {:ok, starter} <- Starter.starter(body, side, mode) do
+          {:ok, starter}
         else
           {:error, reason} -> {:none, reason}
           :error -> {:none, "the #{side} body is empty"}
@@ -923,6 +925,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp initial_settings("script", section) do
     %{
       "language" => "lua",
+      "mode" => "full_body",
       "source" =>
         Starter.default_source(if side(section) == "response", do: :response, else: :request)
     }
@@ -1865,18 +1868,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp sample_opts(%{assigns: %{preview_sampling: %{enabled: false}}}), do: nil
 
   defp sample_opts(%{assigns: %{preview_sampling: sampling}}),
-    do: %{max_items: sampling.max_items}
+    do: %{max_items: sampling.max_items, max_bytes: sampling.max_kb * 1024}
 
   defp sample_opts(_socket), do: nil
 
-  defp default_sampling, do: %{enabled: true, max_items: BodySample.default_max_items()}
+  defp default_sampling,
+    do: %{
+      enabled: true,
+      max_items: BodySample.default_max_items(),
+      max_kb: div(BodySample.default_max_bytes(), 1024)
+    }
 
-  # The sampling control as typed: a count that is not a whole one in
-  # range keeps the value before it.
+  # The sampling control as typed: a count or a size that is not a whole
+  # one in range keeps the value before it. The size goes up to the
+  # 16 MiB a call from the preview keeps.
   defp put_sampling(sampling, params) do
     %{
       enabled: Map.get(params, "enabled") == "true",
-      max_items: whole(params["max_items"], 1, 10_000, sampling.max_items)
+      max_items: whole(params["max_items"], 1, 10_000, sampling.max_items),
+      max_kb: whole(params["max_kb"], 1, 16_384, sampling.max_kb)
     }
   end
 
@@ -1886,7 +1896,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     do: response_size(socket) > BodySample.threshold_bytes()
 
   # The size of the response the preview runs on: a call kept from the
-  # preview when there is one, else the recorded one (`recorded_response_size/1`).
+  # preview when there is one, else the recorded one (`recorded_response_size/1`),
+  # none for a recording that kept only part of the body: the preview runs
+  # no body step on that (`Proxy.RecordedBody`'s `:truncated`), so there is
+  # nothing to sample until Call upstream now gets the whole answer.
   defp response_size(socket) do
     case kept_response_size(socket) do
       n when is_integer(n) ->
@@ -1894,6 +1907,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
       _none ->
         case socket.assigns[:preview_exchange] do
+          {:ok, %{response_is_truncated: true}} -> 0
           {:ok, exchange} -> recorded_response_size(exchange)
           _state -> 0
         end
@@ -2540,15 +2554,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  # A Script step just added gets the starter of its input in its source
-  # when there is one; the default script stays otherwise.
+  # A Script step just added gets the Full body starter of its input in
+  # its source when there is one (Stream is the user's switch); the
+  # default script stays otherwise.
   defp with_starter(socket, sections, %{plugin: "script", key: key} = step) do
     case step_input_starter(socket, sections, key) do
-      {:ok, source} ->
+      {:ok, starter} ->
         EditorTree.update_node(sections, key, fn node ->
           node
-          |> Map.put(:settings, Map.put(step.settings, "source", source))
-          |> Map.put(:generated, source)
+          |> Map.put(:settings, with_starter_settings(step.settings, starter))
+          |> Map.put(:generated, starter.source)
         end)
 
       {:none, why} ->
@@ -2579,6 +2594,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   defp with_starter(_socket, sections, _step), do: sections
+
+  # A Script starter goes into the step with the mode it is written for
+  # (a Stream starter names its array in its own `stream` line).
+  defp with_starter_settings(settings, starter) do
+    settings
+    |> Map.put("source", starter.source)
+    |> Map.put("mode", Atom.to_string(starter.mode))
+  end
 
   # The condition a new branch starts with: a variable in On receive, the
   # response status's class elsewhere (the commonest choices).
@@ -3076,23 +3099,57 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # side streams only when all its body steps do). A section without a
   # streaming step gets no cues: holding is the norm, so it is only worth
   # saying beside one that streams. Worked out once per render of the step
-  # list.
+  # list. A Script step gets its cue whatever its section does, since
+  # whether it streams is its mode, a choice the user makes.
   defp streaming_cues(sections) do
     Enum.reduce(EditorTree.section_names(), %{}, fn section, acc ->
       cues =
         %{section => Map.get(sections, section, [])}
         |> EditorTree.walk()
         |> Enum.flat_map(fn {node, _list, _index} ->
+          # A Script step always gets its cue, a body step or not: its
+          # mode says which it does.
           if node.kind == :step and node_enabled?(node) and
-               body_step?(node.plugin, node.settings, section),
+               (node.plugin == "script" or body_step?(node.plugin, node.settings, section)),
              do: [{node.key, step_streams(node.plugin, node.settings, section)}],
              else: []
         end)
 
-      if Enum.any?(cues, fn {_key, streams} -> streams == true end),
-        do: Map.merge(acc, Map.new(cues)),
-        else: acc
+      # A Script step always says which it does: its mode is the choice.
+      cues =
+        if Enum.any?(cues, fn {_key, streams} -> streams == true end),
+          do: cues,
+          else: Enum.filter(cues, fn {key, _streams} -> script_key?(sections, key) end)
+
+      Map.merge(acc, Map.new(cues))
     end)
+  end
+
+  # The steps that see their section's body as the exchange recorded it:
+  # no enabled body step comes before them in the section. Only for those
+  # do the exchange's JSON paths describe the step's input (a Script
+  # step's check of its `stream` line, `ScriptEditor`).
+  defp as_recorded_keys(sections) do
+    Enum.reduce(EditorTree.section_names(), MapSet.new(), fn section, acc ->
+      %{section => Map.get(sections, section, [])}
+      |> EditorTree.walk()
+      |> Enum.reduce_while(acc, fn {node, _list, _index}, acc ->
+        cond do
+          node.kind != :step ->
+            {:cont, acc}
+
+          node_enabled?(node) and body_step?(node.plugin, node.settings, section) ->
+            {:halt, MapSet.put(acc, node.key)}
+
+          true ->
+            {:cont, MapSet.put(acc, node.key)}
+        end
+      end)
+    end)
+  end
+
+  defp script_key?(sections, key) do
+    match?({:ok, %{plugin: "script"}, _list, _index}, EditorTree.find(sections, key))
   end
 
   # A step's `streams?/1` answer for its settings as they stand, prepared
@@ -3181,6 +3238,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       step_input?: assigns.step_input?,
       body_note_key: body_note_key(sections),
       streaming: streaming_cues(sections),
+      as_recorded: as_recorded_keys(sections),
       body_transformations?: Settings.body_transformations_enabled?(assigns.tenant_id),
       available: Plugins.available(),
       proxy_user_options: assigns.proxy_user_options,
@@ -3704,6 +3762,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign(:running?, run.running == key)
       |> assign(:called?, is_map(upstream) and upstream.state == "called")
       |> assign(:callable?, is_map(upstream) and upstream.playable? == true)
+      |> assign(:hold_max, @in_memory_hold_max_bytes)
       |> assign(
         :error,
         case run.run_error do
@@ -3777,6 +3836,31 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           Use the recording again
         </button>
       </:actions>
+      <:cut_action :if={not @run.read_only and @callable? and @run.can_call}>
+        <button
+          type="button"
+          id="pipeline-upstream-cut-call"
+          phx-click="run_step"
+          phx-value-step-id={PreviewUpstream.key()}
+          phx-target={@myself}
+          disabled={not is_nil(@run.running)}
+          data-confirm={
+            not @upstream.safe_method? &&
+              "This sends #{PreviewPanel.upstream_call(@upstream.forwarded)} to the upstream again. Continue?"
+          }
+          title="Send the request as On receive leaves it to the upstream, and run On send on its response"
+          class="inline-flex items-center px-2 py-0.5 font-medium rounded-md border border-gray-300 bg-white text-gray-700 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+        >
+          <%= if @running? do %>
+            <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1 animate-spin" /> Calling…
+          <% else %>
+            <.icon name="hero-play" class="w-3.5 h-3.5 mr-1" /> Call upstream now
+          <% end %>
+        </button>
+        <span>
+          gets the whole response, up to {ReactiveProxyWeb.CoreComponents.format_bytes(@hold_max)}, and the preview runs On send on it.
+        </span>
+      </:cut_action>
       <p
         :if={@error}
         id="pipeline-upstream-call-error"
@@ -3798,6 +3882,27 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # response side's before) and when the exchange was recorded.
   defp recorded_status({:ok, %{response: %{before: %{status: status}}}}), do: status
   defp recorded_status(_preview), do: nil
+
+  # A recorded response body the recording kept only part of, while On
+  # send runs on the recording (`Preview`'s `cut_bodies`): the bytes kept,
+  # the size it had, and the host and tenant for how to record it whole;
+  # nil otherwise.
+  defp recorded_cut({:ok, %{cut_bodies: %{response: cut}} = result}, {:ok, exchange}) do
+    kept =
+      case Map.get(exchange, :response_text_body) do
+        text when is_binary(text) -> byte_size(text)
+        _none -> 0
+      end
+
+    %{
+      kept: kept,
+      size: recorded_response_size(exchange),
+      host: cut.host,
+      tenant_id: Map.get(result, :tenant_id)
+    }
+  end
+
+  defp recorded_cut(_preview, _exchange), do: nil
 
   defp recorded_at({:ok, exchange}),
     do: Map.get(exchange, :requested_at) || Map.get(exchange, :inserted_at)
@@ -4045,6 +4150,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           name_hints={@ctx.name_hints}
           played_header_names={@played_header_names}
           step_input?={@ctx.step_input?}
+          input_as_recorded?={MapSet.member?(@ctx.as_recorded, @node.key)}
           starter={Map.get(@node, :generated)}
           pipelines={@ctx.call_targets}
           pipeline_id={@ctx.pipeline_id}
@@ -5813,6 +5919,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                         recorded: %{
                           status: recorded_status(@preview),
                           at: recorded_at(@preview_exchange),
+                          cut: recorded_cut(@preview, @preview_exchange),
                           exchange_id: if(is_nil(@preview_copy_at), do: @preview_exchange_id)
                         },
                         current_user: @current_user
