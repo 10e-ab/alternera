@@ -46,22 +46,40 @@ defmodule ReactiveProxy.SystemTest.PipelineValidateTest do
     ctx = PipelineMatrix.setup!(ctx, "ST047 Validate")
 
     previous = SystemTestHelper.get_system_test_tenant().body_transformations_enabled
-    {:ok, _} = SystemTestHelper.update_tenant_via_api(ctx.tenant.id, %{body_transformations_enabled: true})
-    on_exit(fn -> SystemTestHelper.update_tenant_via_api(ctx.tenant.id, %{body_transformations_enabled: previous}) end)
 
-    H.create_pipeline!(ctx, "request", "/val-request", %{on_receive: [Map.put(H.validate(@order), "id", "validate-request")]})
+    {:ok, _} =
+      SystemTestHelper.update_tenant_via_api(ctx.tenant.id, %{body_transformations_enabled: true})
+
+    on_exit(fn ->
+      SystemTestHelper.update_tenant_via_api(ctx.tenant.id, %{
+        body_transformations_enabled: previous
+      })
+    end)
+
+    H.create_pipeline!(ctx, "request", "/val-request", %{
+      on_receive: [Map.put(H.validate(@order), "id", "validate-request")]
+    })
 
     H.create_pipeline!(ctx, "request answered", "/val-answered", %{
       on_receive: [H.validate(@order)],
       on_error: [H.respond("${error.status}", "${error.type}")]
     })
-    H.create_pipeline!(ctx, "response", "/val-response", %{on_send: [Map.put(H.validate(@echo_shape), "id", "validate-response")]})
+
+    H.create_pipeline!(ctx, "response", "/val-response", %{
+      on_send: [Map.put(H.validate(@echo_shape), "id", "validate-response")]
+    })
 
     {:ok, ctx}
   end
 
   defp post(ctx, path, body),
-    do: PipelineMatrix.send!(ctx, method: "POST", path: path, headers: [{"content-type", "application/json"}], body: body)
+    do:
+      PipelineMatrix.send!(ctx,
+        method: "POST",
+        path: path,
+        headers: [{"content-type", "application/json"}],
+        body: body
+      )
 
   # The user guide: the error's status is 400 for a request body; On error
   # answering `${error.status}` sends it, and without one the exchange
@@ -70,9 +88,15 @@ defmodule ReactiveProxy.SystemTest.PipelineValidateTest do
     bad = ~s({"id":"not a number","sku":"ABC-1234"})
 
     closed = post(ctx, "/val-request/echo", bad)
-    assert closed.status == 502, "#{ctx.label}: #{closed.status} #{inspect(closed.error)} #{closed.body}"
+
+    assert closed.status == 502,
+           "#{ctx.label}: #{closed.status} #{inspect(closed.error)} #{closed.body}"
+
     assert closed.body =~ "pipeline_failed"
-    H.assert_outcome(phase_entry(ctx, closed, "validate-request"), "validate-request", "failed", error_type: "validation")
+
+    H.assert_outcome(phase_entry(ctx, closed, "validate-request"), "validate-request", "failed",
+      error_type: "validation"
+    )
 
     answered = post(ctx, "/val-answered/echo", bad)
     assert answered.status == 400, "#{ctx.label}: #{answered.status} #{answered.body}"
@@ -82,13 +106,17 @@ defmodule ReactiveProxy.SystemTest.PipelineValidateTest do
   test "2. a response body that does not match is answered 502", ctx do
     response = PipelineMatrix.send!(ctx, path: "/val-response/echo")
 
-    assert response.status == 502, "#{ctx.label}: #{response.status} #{inspect(response.error)} #{response.body}"
+    assert response.status == 502,
+           "#{ctx.label}: #{response.status} #{inspect(response.error)} #{response.body}"
+
     refute response.body =~ "never_there"
   end
 
   test "3. a body that matches goes through", ctx do
     response = post(ctx, "/val-request/echo", ~s({"id":7,"sku":"ABC-1234"}))
-    assert response.status == 200, "#{ctx.label}: #{response.status} #{inspect(response.error)} #{response.body}"
+
+    assert response.status == 200,
+           "#{ctx.label}: #{response.status} #{inspect(response.error)} #{response.body}"
   end
 
   test "4. a pattern in the schema is applied", ctx do
@@ -109,16 +137,9 @@ defmodule ReactiveProxy.SystemTest.PipelineValidateTest do
 
     steps = H.execution!(ctx, response.test_id)["summary"]["steps"]
 
-    if ctx.protocol in [:h2c, :http2] do
-      # Pins D-8 (spec 047), a validation bypass: over HTTP/2 the Validate
-      # step is recorded `skipped` and its body phase never runs, so a body
-      # over the tenant's cap reaches the upstream unchecked. HTTP/1.1
-      # refuses it, as the user guide says it must. Flip when D-8 is fixed.
-      assert response.status == 200, "#{ctx.label}: D-8 changed: #{response.status}; steps: #{inspect(steps)}"
-    else
-      refute response.status == 200,
-             "#{ctx.label}: a body over the cap went through unchecked; steps: #{inspect(steps)}"
-    end
+    # D-8 (spec 047, fixed by PR #261): HTTP/2 refuses it too.
+    refute response.status == 200,
+           "#{ctx.label}: a body over the cap went through unchecked; steps: #{inspect(steps)}"
   end
 
   # The execution row with the step's body-phase entry put where
@@ -126,7 +147,12 @@ defmodule ReactiveProxy.SystemTest.PipelineValidateTest do
   defp phase_entry(ctx, response, id) do
     execution = H.execution!(ctx, response.test_id)
     step = H.step!(execution, id)
-    ran = if step["outcome"] == "skipped", do: Map.put(step["request_body"] || step, "id", id), else: step
+
+    ran =
+      if step["outcome"] == "skipped",
+        do: Map.put(step["request_body"] || step, "id", id),
+        else: step
+
     put_in(execution, ["summary", "steps"], [ran])
   end
 end
