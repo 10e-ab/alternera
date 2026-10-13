@@ -1,7 +1,7 @@
 # Open proxy findings from conformance testing
 
-Date: 2026-08-23, last updated 2026-09-06. **Fixed so far: F1–F5, F7–F13,
-F15–F23, F25–F36. Open, in the proxy: F6 (`Connection` forwarded to the
+Date: 2026-08-23, last updated 2026-10-12. **Fixed so far: F1–F5, F7–F13,
+F15–F23, F25–F38. Open, in the proxy: F6 (`Connection` forwarded to the
 upstream), F14 (h2c prior knowledge on a cleartext upstream) and F24
 (`Connection: keep-alive` on a closing error response). Nothing is open in
 the CONFORMANCE HARNESS: F29, F31, F32 and F33 were all FIXED 2026-08-25,
@@ -202,6 +202,7 @@ which is the actual evidence. Reading guide and full baseline:
 | [F35](#f35) | **Forward door, HTTP/2:** a PRIORITY error (self-dependency, bad length) arriving BEFORE the first HEADERS fell through the peek loop's catch-all and was never answered — both sides waited, h2spec timed out; a regression from the `56fc1d3d` per-stream downgrade, which the reverse door handles because it dispatches straight into the codec — **FIXED 2026-08-29** (the peek halts on `{:priority_error, _, reason}` with the codec's own codes) | 1 (`http2/5.3.1/2`) | was Medium |
 | [F36](#f36) | **Harness, `http-garden-reverse`:** with our own backend dead for the whole run (the shared tenant had been left at `outbound_protocol_preference: :http2`, so every well-formed request bridged to h2c at an HTTP/1.1-only echo), the run was diffed into 51 phantom `[poisoned]` findings instead of being refused — the F29 gate checked the references' canaries and deliberately not ours — **FIXED 2026-08-29** (`validity_problems/2` applies the same rule to `us`; `Fixtures.steer_warnings/1` warns on an H2 outbound preference, and both doors now warn about enabled pipelines, mocks and spies) | 51 (all bogus) | Medium (harness) |
 | [F37](#f37) | **H2 codec, response direction:** an upstream response whose `DATA` does not add up to its `content-length` was forwarded whole and recorded as completed, where RFC 9113 §8.1.1 says an intermediary MUST NOT forward it — **FIXED 2026-09-29** (the codec counts response `DATA` and resets the stream with `PROTOCOL_ERROR`), and the same-protocol **request** direction was uncounted too — **FIXED 2026-09-29** | 0 — no suite reaches either | was Medium (spec) |
+| [F38](#f38) | **Both doors, response direction:** an HTTP/1.0 client was sent `Transfer-Encoding: chunked` and the chunked framing (RFC 9112 §6.1 MUST NOT) — relayed from a chunked upstream, or written by the codec itself for a body over a pipeline's hold, a held body sent as it was, a large mock, or the H1→H2 bridge — **FIXED 2026-10-12** (decoded and close-delimited when the length is not known, `Content-Length` when it is) | 0 — no suite sends HTTP/1.0 to a chunked origin | was Medium (spec) |
 
 ### Fix candidates, ranked
 
@@ -3121,6 +3122,64 @@ cancelled, and the row records `proxy_refused / request_framing` in the
 A head that ends the stream while declaring a body is refused before
 dispatch, like the other head-time refusals, without a row. Covered in the
 same test file.
+
+---
+
+## F38 — An HTTP/1.0 client is sent a chunked response — FIXED {#f38}
+
+**Found 2026-10-12** by the spec 047 system test
+`system_test/pipeline_body_streaming_test.exs` ("B-26", pinned there as
+divergence D-11), not by a conformance suite: the probes send their
+HTTP/1.0 cases to an origin that answers with a length, and the garden
+compares requests only. RFC 9112 §6.1: "A server MUST NOT send a response
+containing Transfer-Encoding unless the corresponding request indicates
+HTTP/1.1 (or later minor revisions)", and §7.1: a recipient of chunked
+must be able to parse it, which an HTTP/1.0 client is not required to.
+
+At the forward door, `GET http://localhost:PORT/gen/300/1/binary
+HTTP/1.0` to an upstream answering `Transfer-Encoding: chunked` came back
+as `HTTP/1.1 200 OK` with `transfer-encoding: chunked` and
+`12C\r\n…\r\n0\r\n\r\n` in the body: the H1 codec relays the response
+head as the upstream wrote it (`do_recv_phase_streaming/7`) and the body
+raw. An HTTP/1.0 client reads the chunk-size lines as content. The same
+held for every head the codec writes itself without a length:
+
+* a response pipeline whose body went over the hold
+  (`body_inspect_max_bytes`, bypassed) — `stream_response/6` already held
+  for an HTTP/1.0 client, but the overflow leg re-framed what it passed
+  through as chunked (`spy_overflow_leg/6`);
+* a held body sent on as it was (`buffered_payload/4`, `{:as_is, _}`),
+  which was chunked although its length was in hand;
+* a mock or pipeline answer over the inline threshold
+  (`mock_sent_headers/3`);
+* the H1→H2 bridge, which frames an HTTP/2 response without
+  `content-length` as chunked (`emit_response_head_immediately/4`, and its
+  spy/hold overflow and as-forwarded legs).
+
+The reverse door runs the same codec, so it had the same defect. The
+H2→H1 bridge does not: its client speaks HTTP/2.
+
+**Fixed 2026-10-12.** One rule on every path: an HTTP/1.0 client never
+gets `Transfer-Encoding`. A body whose length the head can carry goes with
+`Content-Length` — a held body as it was, a mock or an answer of any size.
+A body whose length is not known when the head goes out is
+close-delimited (§6.3 rule 8): no framing header, `Connection: close`,
+the bytes written decoded, and the connection closed after the last one,
+even when the client asked for `keep-alive`. A relayed chunked head loses
+`Transfer-Encoding`, `Content-Length`, `Connection` and `Keep-Alive`
+(`H1PoolForwarder.dechunk_for_http10/5`) and the body is decoded by the
+connection's own `H1ChunkedDecoder` (`recv_body_to/4` with
+`unwrap_chunked: true`); a bodyless answer (`HEAD`, 204, 304) loses only
+the `Transfer-Encoding` line. Trailers are dropped from the wire, which
+§7.1.2 permits, and kept in the recording. The bridge gets a
+`:close` response framing that does the same. The recording names the
+`Connection` and framing that were sent.
+
+Regression tests: the "HTTP/1.0 client, chunked upstream (F38)" cases in
+`test/reactive_proxy/proxy/streaming/h1_pool_forwarder_test.exs`, and
+"an HTTP/1.0 client over the hold gets it untouched, close-delimited" in
+`test/reactive_proxy/proxy/streaming/h1_response_body_transform_test.exs`.
+The B-26 system test asserts the over-the-hold case end to end.
 
 ---
 

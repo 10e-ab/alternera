@@ -1924,6 +1924,79 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
     end
   end
 
+  # RFC 9112 §6.1: a server MUST NOT send Transfer-Encoding in a response to
+  # an HTTP/1.0 request, which cannot parse chunked (§7.1). F38.
+  describe "HTTP/1.0 client, chunked upstream (F38)" do
+    @chunked_upstream "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n" <>
+                        "Transfer-Encoding: chunked\r\nKeep-Alive: timeout=5\r\n\r\n" <>
+                        "5\r\nhello\r\n6\r\n world\r\n0\r\nX-Checksum: 1\r\n\r\n"
+
+    defp http10_exchange(request_line_and_headers) do
+      {upstream_port, _} = start_upstream_server(@chunked_upstream)
+
+      {client_sock, task} =
+        start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          String.replace(request_line_and_headers, "UPSTREAM", "127.0.0.1:#{upstream_port}")
+        )
+
+      response = recv_all(client_sock)
+      Task.await(task, 3_000)
+      :binary.split(response, "\r\n\r\n")
+    end
+
+    test "the body goes out decoded and close-delimited" do
+      [head, body] = http10_exchange("GET http://UPSTREAM/x HTTP/1.0\r\n\r\n")
+
+      assert head =~ ~r/^HTTP\/1.1 200 OK\r\n/
+      refute head =~ ~r/transfer-encoding/i
+      refute head =~ ~r/content-length/i
+      refute head =~ ~r/keep-alive/i
+      assert head =~ ~r/\r\nConnection: close(\r\n|$)/
+      assert head =~ "Content-Type: text/plain"
+      # Decoded, the trailer dropped; the read above ended on our close.
+      assert body == "hello world"
+    end
+
+    test "a client asking for keep-alive still gets the connection closed" do
+      [head, body] =
+        http10_exchange("GET /x HTTP/1.0\r\nHost: UPSTREAM\r\nConnection: keep-alive\r\n\r\n")
+
+      refute head =~ ~r/transfer-encoding/i
+      assert head =~ ~r/\r\nConnection: close(\r\n|$)/
+      assert body == "hello world"
+    end
+
+    test "HEAD loses the Transfer-Encoding line and nothing else" do
+      {upstream_port, _} =
+        start_upstream_server(
+          "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nETag: \"a\"\r\n\r\n"
+        )
+
+      {client_sock, task} =
+        start_forwarder(tenant_id: "h1pf-#{:rand.uniform(1_000_000)}", upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(client_sock, "HEAD /x HTTP/1.0\r\nHost: 127.0.0.1:#{upstream_port}\r\n\r\n")
+
+      response = recv_all(client_sock)
+      Task.await(task, 3_000)
+
+      assert response == "HTTP/1.1 200 OK\r\nETag: \"a\"\r\n\r\n"
+    end
+
+    test "an HTTP/1.1 client still gets the upstream's chunking" do
+      [head, body] =
+        http10_exchange("GET /x HTTP/1.1\r\nHost: UPSTREAM\r\nConnection: close\r\n\r\n")
+
+      assert head =~ "Transfer-Encoding: chunked"
+      assert body == "5\r\nhello\r\n6\r\n world\r\n0\r\nX-Checksum: 1\r\n\r\n"
+    end
+  end
+
   describe "streaming_bridge_h1_to_h2 :disabled" do
     test "plain H1→H1 traffic is served normally, not refused with 403" do
       # :disabled refuses the BRIDGE — it must not refuse traffic that

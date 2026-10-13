@@ -250,6 +250,24 @@ line above. A head with both `Transfer-Encoding` and `Content-Length` is
 refused as well, as it is on a request, rather than relayed for the client
 to choose between.
 
+One head is not relayed as written: a chunked response to an HTTP/1.0
+request. RFC 9112 §6.1 forbids `Transfer-Encoding` in a response to such
+a request, whose client cannot parse chunked, so
+`dechunk_for_http10/5` drops `Transfer-Encoding`, `Content-Length`,
+`Connection` and `Keep-Alive` from the head, writes `Connection: close`,
+and the body is relayed decoded (`recv_body_to/4` with
+`unwrap_chunked: true`). The body is close-delimited: the client
+connection closes after its last byte, even when the client asked for
+`keep-alive`. The upstream's trailers are kept in the recording and not
+sent. A chunked answer to `HEAD`, or a 204 or 304, loses only the
+`Transfer-Encoding` line. Every head the codec writes itself follows the
+same rule (`http10_client?/1`): a body it holds goes out with a
+`Content-Length`, as it was or rewritten, and a mock or a pipeline's
+answer always does; a body over the hold that is passed through after
+its head (the over-cap leg) is written as it arrives with no framing
+header and `Connection: close`. `stream_response/6` never streams the
+response steps of an HTTP/1.0 exchange, so that path is not reached.
+
 Per response the connection derives its body framing from the headers:
 none for 1xx, 204, 304 and `Content-Length: 0`; exactly N bytes;
 chunked to the terminator; or close-delimited. Close-delimited marks the
@@ -890,7 +908,12 @@ to it: the codec kills the translator, because one blocked in an upstream
 read would see a message only once that read returned, and the pool then
 drops the worker and closes its socket. `Bridge.H1ToH2Translator` is
 its inverse: it acquires a holder, opens a stream, writes the body as
-`DATA` frames and writes the response to the inbound H1 socket. It does
+`DATA` frames and writes the response to the inbound H1 socket. A
+response without a `content-length` goes to an HTTP/1.1 client chunked,
+and to an HTTP/1.0 client close-delimited (framing `:close`: no framing
+header, `connection: close`, the `DATA` written as it comes, no
+terminator, trailers dropped, the connection closed after the stream
+ends), the rule the HTTP/1.1 codec follows for an H1 upstream. It does
 not own that socket. The forwarder keeps ownership, goes on reading the
 request body from it and feeds the translator chunk by chunk.
 `HeaderTranslator`

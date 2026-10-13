@@ -402,7 +402,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   the head it sent: the `Content-Length` or `Transfer-Encoding` of a mock,
   a pipeline's answer or a body the proxy re-framed, and the `Connection`
   it decided for the client's socket
-  (`H1PoolForwarder.build_mock_response_bytes/4`,
+  (`H1PoolForwarder.build_mock_response_bytes/5`,
   `build_buffered_response_head/4`, the bridge's `answer_in_place/4`),
   each named as written. Those three names are the door's on such a head:
   every builder strips what the upstream, the mock's author or the answer
