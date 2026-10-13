@@ -80,8 +80,7 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
   """
   @spec output_names(String.t() | nil) :: [String.t()]
   def output_names(source) when is_binary(source) do
-    @output_assignment
-    |> Regex.scan(source, capture: :all_but_first)
+    Regex.scan(@output_assignment, source, capture: :all_but_first)
     |> List.flatten()
     |> Enum.uniq()
   end
