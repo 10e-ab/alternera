@@ -484,6 +484,32 @@ termination beside the answer (<<interception>>).
   response.
 * Anything else from the upstream: 502 naming the concrete failure.
 
+Every one of these answers carries `Connection: close`, and many leave the
+request body unread: a `Content-Length` over a refusing pipeline's
+`body_max_bytes` is answered 413 at the head, before a byte of the body is
+read. Closing a socket with unread bytes in its receive buffer, or with
+bytes still arriving, makes the kernel send an RST, and a client still
+writing its upload sees the reset on its next write and never reads the
+answer. So `H1PoolForwarder` ends a connection through
+`Proxy.LingeringClose` (RFC 9112 §9.6): over TCP it shuts down the write
+side, which sends the FIN after the answer, then reads and discards what
+the client sends until it closes, for at most 2 seconds and 16 MiB, and
+closes past either bound or once nothing has arrived for 500 ms, so a client
+that stopped sending but keeps its side open is let go after the gap. The
+16 MiB is what lets a real upload finish: the kernel buffers far less than
+a client streaming a large body still has to write, and the bytes are
+discarded as they are read. A client that has already closed costs one read.
+The handler gives up its tenant slot before the drain; the per-IP limit,
+and a reverse site's connection limit, still count the connection until the
+handler exits.
+TLS gives no half-close to use: a `close_notify` makes OTP's client, and
+any TLS 1.2 peer, stop its own writes, and without one a client reading a
+response delimited by the close would wait the whole drain. A TLS socket
+therefore lingers only when request bytes arrive within 50 ms, and is then
+drained without a `close_notify`. A connection that ends because a head
+timed out, idle between requests or too slow to finish one, is closed at
+once: lingering would hand a slow client back the time it was refused.
+
 The one case that is *not* a 502 is a chunked-framing error in the
 client's own request body: invalid chunk size, missing CRLF, malformed
 trailer, or a field RFC 9110 §6.5.1 forbids in a trailer section. Those

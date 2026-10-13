@@ -17,6 +17,7 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ConnectionTracker
   alias ReactiveProxy.Proxy.HTTPError
+  alias ReactiveProxy.Proxy.LingeringClose
   alias ReactiveProxy.Proxy.UpstreamFailure
   alias ReactiveProxy.Settings
 
@@ -47,6 +48,20 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
   def close_socket(socket) when is_tuple(socket) and elem(socket, 0) == :sslsocket do
     release_tenant_slot_if_claimed()
     :ssl.close(socket)
+  end
+
+  # `close_socket/1` after a refusal at the head that may have left the
+  # request body unread: half-close and drain before the close, so the client
+  # still writing its body reads the refusal instead of a reset
+  # (`LingeringClose`). These refusals come before any authentication, and a
+  # malformed head is cheap to send on purpose, so the drain takes 1 MiB here
+  # rather than the 16 MiB a codec close allows.
+  @head_refusal_drain_bytes 1024 * 1024
+
+  def lingering_close_socket(socket) do
+    release_tenant_slot_if_claimed()
+    _ = LingeringClose.close(socket, max_bytes: @head_refusal_drain_bytes)
+    :ok
   end
 
   # Close socket and record inbound connection close if inbound_id is known
