@@ -15,6 +15,8 @@ defmodule ReactiveProxy.Pipelines.TenantVariablesTest do
   import ReactiveProxy.TenantVarFixtures
   import ReactiveProxy.TestHelpers, only: [create_tenant: 0]
 
+  alias ReactiveProxy.Pipelines.Compiler
+  alias ReactiveProxy.Pipelines.Evaluator
   alias ReactiveProxy.Pipelines.Matcher
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.Runner.Result
@@ -242,6 +244,74 @@ defmodule ReactiveProxy.Pipelines.TenantVariablesTest do
                %{conditions: [condition]},
                Map.put(request(tenant), :headers, %{"x-t" => "s3cr3t-value"})
              )
+    end
+
+    # 047 FR-054: the compiler leaves a condition that carries `{{` in the
+    # clause body and hands it to the Matcher, so a compiled tenant answers
+    # as an interpreted one.
+    test "compiled and interpreted matching agree on variable conditions", %{tenant: tenant} do
+      conditions = [
+        %{"type" => "header", "name" => "x-env", "operator" => "equals", "value" => "{{ENV}}"},
+        %{"type" => "header", "name" => "x-t", "operator" => "equals", "value" => "{{TOKEN}}"}
+      ]
+
+      for condition <- conditions,
+          value <- ["staging", "{{ENV}}", "s3cr3t-value", "{{TOKEN}}", "other"] do
+        pipeline = %{
+          "id" => Ecto.UUID.generate(),
+          "name" => "vars",
+          "enabled" => true,
+          "priority" => 100,
+          "continue" => false,
+          "host_pattern" => "*",
+          "conditions" => [condition],
+          "on_receive" => [],
+          "on_send" => []
+        }
+
+        req = Map.put(request(tenant), :headers, %{condition["name"] => value})
+
+        {:ok, _, applied} =
+          Evaluator.evaluate(
+            req,
+            tenant.id,
+            [
+              %{
+                id: pipeline["id"],
+                name: "vars",
+                priority: 100,
+                continue: false,
+                host_pattern: "*",
+                conditions: [condition],
+                on_receive: [],
+                on_send: [],
+                on_error: []
+              }
+            ],
+            compiled_version_override: 0
+          )
+
+        {:ok, compiled} =
+          Compiler.compile_pipelines(tenant.id, [pipeline],
+            version: System.unique_integer([:positive])
+          )
+
+        compiled_ids =
+          case compiled.module_name.evaluate_cascade(req) do
+            nil -> []
+            {_request, matched} -> Enum.map(matched, & &1.id)
+          end
+
+        interpreted_ids = Enum.map(applied, & &1.id)
+        assert compiled_ids == interpreted_ids, "#{condition["value"]} vs #{value}"
+
+        # A secret is never substituted, so its reference is compared as
+        # written, like any unresolved name (`Matcher.condition_variables/2`).
+        expected =
+          {condition["value"], value} in [{"{{ENV}}", "staging"}, {"{{TOKEN}}", "{{TOKEN}}"}]
+
+        assert interpreted_ids != [] == expected, "#{condition["value"]} vs #{value}"
+      end
     end
   end
 

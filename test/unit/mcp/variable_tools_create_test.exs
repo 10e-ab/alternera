@@ -12,11 +12,13 @@ defmodule ReactiveProxy.Mcp.VariableToolsCreateTest do
   alias ReactiveProxy.Testing.Environment
   alias ReactiveProxy.Testing.Variable
 
-  defp run(args, tenant) do
+  defp run(args, tenant), do: run(:create_variable, args, tenant)
+
+  defp run(action, args, tenant) do
     actor = TestHelpers.member_with_key(tenant, :tenant_admin)
 
     AdminTools
-    |> Ash.ActionInput.for_action(:create_variable, args, actor: actor, tenant: tenant.id)
+    |> Ash.ActionInput.for_action(action, args, actor: actor, tenant: tenant.id)
     |> Ash.run_action()
   end
 
@@ -55,5 +57,18 @@ defmodule ReactiveProxy.Mcp.VariableToolsCreateTest do
 
     assert {:ok, %{value: "plain-value", is_secret: false}} =
              run(%{key: "API_ENV", value: "plain-value"}, tenant)
+  end
+
+  # 047 FR-054: list_variables and get_variable return the same fixed mask,
+  # eight bullets, whatever the value's length.
+  test "list_variables and get_variable mask a secret as eight bullets", %{tenant: tenant} do
+    assert {:ok, %{id: id}} =
+             run(%{key: "LIST_TOKEN", value: "a-much-longer-s3cr3t", is_secret: true}, tenant)
+
+    assert {:ok, %{variables: [listed]}} = run(:list_variables, %{}, tenant)
+    assert %{key: "LIST_TOKEN", value: "••••••••", is_secret: true} = listed
+
+    assert {:ok, %{value: "••••••••", is_secret: true}} =
+             run(:get_variable, %{variable_id: id}, tenant)
   end
 end
