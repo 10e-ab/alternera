@@ -557,6 +557,9 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
           {:released, :caller_gone} ->
             Logger.warning("Load Test reverse door: the run went away; site removed")
 
+          {:released, :abandoned} ->
+            Logger.warning("Load Test reverse door: a timed-out setup was torn down")
+
           {:error, message} ->
             send(parent, {:reverse_failed, self(), message})
 
@@ -581,9 +584,19 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
         Logger.error("Load Test reverse door: setup crashed: #{inspect(reason)}")
         {:error, {:crashed, reason}}
     after
+      # Not killed: a killed holder would skip the fixtures' teardown and
+      # leave the site, the certificate and the tenant flag behind. Asked to
+      # stand down, a holder still setting up finds the request once it is
+      # up and tears it all down in order (each fixture call has its own
+      # request timeout, so it does get there).
       30_000 ->
-        Process.exit(holder, :kill)
-        Logger.error("Load Test reverse door: setup timed out")
+        Process.demonitor(ref, [:flush])
+        send(holder, {:reverse_down, :abandoned})
+
+        Logger.error(
+          "Load Test reverse door: setup timed out; the holder will tear down what it put up"
+        )
+
         {:error, :timeout}
     end
   end
