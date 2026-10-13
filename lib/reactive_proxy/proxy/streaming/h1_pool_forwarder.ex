@@ -6899,7 +6899,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # emitting a recording, expecting the next attempt to succeed.
         # When retries run out, no row was ever written — fill that gap
         # here so operators see the 502 in the monitor.
-        Logger.warning("[H1PoolForwarder] transaction failed: #{inspect(reason)}")
+        Logger.warning("[H1PoolForwarder] transaction failed: #{failure_text(reason)}")
         {:retry_exhausted, inner} = reason
         failure_body = upstream_502_body(parsed, inner)
         acc = start_recording(state, parsed)
@@ -6921,7 +6921,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # to "30% closes", operators need to see that — the rate is the
         # signal, not the absence of warnings. Aggregation belongs in
         # telemetry, not in log filtering.
-        Logger.warning("[H1PoolForwarder] transaction failed: #{inspect(reason)}")
+        Logger.warning("[H1PoolForwarder] transaction failed: #{failure_text(reason)}")
         # Inner phase functions emit the failure recording with the
         # captured-so-far accumulator (headers + any partial body) before
         # returning the error here. Do NOT re-emit at this layer — that
@@ -7342,7 +7342,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       {:error, {:stream_filter_failed, failure}, _conn} ->
         {parsed, reason} = streamed_failed(parsed, plan, :request, failure)
-        log_stream_filter_failure(parsed, reason)
         record_request_body_failure(state, parsed, acc, reason)
 
       {:error, reason, _conn} ->
@@ -8024,7 +8023,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:error, {:stream_filter_failed, failure}} ->
         discard_streamed_spool(out_spool)
         {parsed, reason} = streamed_failed(parsed, plan, :response, failure)
-        log_stream_filter_failure(parsed, reason)
 
         emit_failure_recording_with_status(state, parsed, acc, reason,
           termination_phase: :awaiting_response_head
@@ -8056,7 +8054,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   # The failed step and its error on the executions, and the termination
   # that names who is to blame (`BodyRewrite.record_stream_failure/4`).
-  # The runner logged the step's failure as an error.
+  # The runner logged the step's failure as an error; the codec's own
+  # lines after it name the reason short (`failure_text/1`).
   defp streamed_failed(parsed, plan, side, failure) do
     {meta, termination} =
       BodyRewrite.record_stream_failure(Map.get(parsed, :pipeline_meta), side, plan, failure)
@@ -8065,12 +8064,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     {parsed, termination}
   end
 
-  defp log_stream_filter_failure(parsed, {_kind, %{type: type, message: message}}) do
-    Logger.warning(
-      "[H1PoolForwarder] a streaming step could not go on with the body " <>
-        "(#{parsed.method} #{parsed.host}#{parsed.target}): #{type}: #{message}; cut off"
-    )
-  end
+  # A reason for the log: a streamed step's failure by its kind and its
+  # error's type and message, not the whole error; anything else as it is.
+  defp failure_text({kind, %Runner.Error{type: type, message: message}}),
+    do: "#{inspect(kind)} (#{type}: #{message})"
+
+  defp failure_text(reason), do: inspect(reason)
 
   # The last piece goes out before the chunked terminator. A filter that
   # cannot finish (a body that ended early) leaves the terminator unsent:
@@ -8124,7 +8123,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp streamed_after_head_failed(state, parsed, acc, status, reason) do
     Logger.warning(
       "[H1PoolForwarder] streamed response body failed after head was sent " <>
-        "(#{parsed.method} #{parsed.host}, status #{status}): #{inspect(reason)}"
+        "(#{parsed.method} #{parsed.host}, status #{status}): #{failure_text(reason)}"
     )
 
     emit_failure_recording_with_status(state, parsed, acc, reason)
