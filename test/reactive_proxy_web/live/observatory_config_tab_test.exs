@@ -13,12 +13,15 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
+  use Oban.Testing, repo: ReactiveProxy.ObanRepo
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
   require Ash.Query
 
+  alias ReactiveProxy.Observatory.PullWorker
+  alias ReactiveProxy.Observatory.Schedule
   alias ReactiveProxy.Observatory.Target
   alias ReactiveProxy.Observatory.TestRun
 
@@ -171,6 +174,287 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
     assert :sys.get_state(view.pid).socket.assigns.selected_load_target_id == remote.id
   end
 
+  describe "load trigger presets (spec 047)" do
+    test "the preset picker lists None plus the four presets and summarises the chosen one", %{
+      conn: conn
+    } do
+      {:ok, view, _html} = live(conn, "/observatory")
+      view |> element("button[phx-click=toggle_load_selector]") |> render_click()
+
+      assert has_element?(
+               view,
+               "#load-preset-picker button[phx-value-preset='']",
+               "None (custom)"
+             )
+
+      for name <- ~w(pipeline-smoke pipeline-full-forward pipeline-full-reverse pipeline-large) do
+        assert has_element?(view, "#load-preset-picker button[phx-value-preset='#{name}']")
+      end
+
+      refute has_element?(view, "#load-preset-summary")
+
+      view
+      |> element("#load-preset-picker button[phx-value-preset='pipeline-large']")
+      |> render_click()
+
+      assert has_element?(view, "#load-preset-summary", "large_body:hold")
+      assert has_element?(view, "#load-preset-summary", "compiled")
+      # The protocol picker is optional with a preset: the run button stays live.
+      refute has_element?(view, "#trigger-load-button[disabled]")
+
+      view |> element("#load-preset-picker button[phx-value-preset='']") |> render_click()
+      refute has_element?(view, "#load-preset-summary")
+    end
+
+    @tag :use_oban_repo
+    test "a preset with no protocol enqueues a run carrying only the preset and changed knobs",
+         %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/observatory")
+      manual_oban!(view)
+
+      view |> element("button[phx-click=toggle_load_selector]") |> render_click()
+
+      view
+      |> element("#load-preset-picker button[phx-value-preset='pipeline-smoke']")
+      |> render_click()
+
+      # Choosing a preset leaves no protocol ticked.
+      assert MapSet.size(:sys.get_state(view.pid).socket.assigns.selected_load_protocols) == 0
+
+      view |> element("#trigger-load-button") |> render_click()
+
+      assert [job] = all_enqueued(worker: PullWorker)
+      assert job.args["preset"] == "pipeline-smoke"
+      assert job.args["test_type"] == "load"
+      refute Map.has_key?(job.args, "protocols")
+      refute Map.has_key?(job.args, "payloads")
+      refute Map.has_key?(job.args, "methods")
+    end
+
+    @tag :use_oban_repo
+    test "without a preset the run carries every knob as before", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/observatory")
+      manual_oban!(view)
+
+      view |> element("button[phx-click=toggle_load_selector]") |> render_click()
+      view |> element("#trigger-load-button") |> render_click()
+
+      assert [job] = all_enqueued(worker: PullWorker)
+      refute Map.has_key?(job.args, "preset")
+      assert job.args["protocols"] != []
+      assert job.args["payloads"] == ["small"]
+      assert job.args["methods"] == ["get"]
+    end
+  end
+
+  describe "load schedule presets and pipeline axes (spec 047)" do
+    setup do
+      %{
+        target:
+          create_target!(%{name: "Local #{System.unique_integer([:positive])}", is_local: true})
+      }
+    end
+
+    test "a preset schedule stores the preset and no protocols, and edits back", %{
+      conn: conn,
+      target: target
+    } do
+      {:ok, view, _html} = live(conn, "/observatory?tab=config")
+      view |> element("#new-schedule-button") |> render_click()
+
+      refute has_element?(view, "#schedule-preset-summary")
+      assert has_element?(view, "#schedule-pipeline-axes")
+
+      # Choosing a preset clears the protocol boxes and hides the custom axes.
+      render_change(view, "validate_schedule", %{
+        "schedule" => %{
+          "test_type" => "load",
+          "preset" => "pipeline-smoke",
+          "protocols" => ["http", "http2"],
+          "payloads" => ["small"],
+          "methods" => ["get"]
+        }
+      })
+
+      assert has_element?(view, "#schedule-preset-summary", "json_transform")
+      refute has_element?(view, "#schedule-form input[name='schedule[protocols][]'][checked]")
+      refute has_element?(view, "#schedule-pipeline-axes")
+
+      view
+      |> element("#schedule-form")
+      |> render_submit(%{
+        "schedule" => %{
+          "name" => "Nightly smoke",
+          "cron_schedule" => "0 3 * * *",
+          "target_id" => target.id,
+          "warmup" => "2",
+          "enabled" => "true"
+        }
+      })
+
+      refute has_element?(view, "#schedule-form")
+      schedule = schedule_named!("Nightly smoke")
+
+      assert schedule.options == %{
+               "preset" => "pipeline-smoke",
+               "warmup" => "2",
+               "multiplier" => "1"
+             }
+
+      assert has_element?(view, "#schedule-options-#{schedule.id}", "pipeline-smoke")
+
+      view |> element("#edit-schedule-#{schedule.id}") |> render_click()
+      assert has_element?(view, "#schedule_preset option[value=pipeline-smoke][selected]")
+      assert has_element?(view, "#schedule-preset-summary")
+
+      # A type switch away and back keeps the preset.
+      render_change(view, "validate_schedule", %{"schedule" => %{"test_type" => "system"}})
+      render_change(view, "validate_schedule", %{"schedule" => %{"test_type" => "load"}})
+      assert has_element?(view, "#schedule_preset option[value=pipeline-smoke][selected]")
+    end
+
+    test "a preset schedule keeps the knobs moved off their defaults", %{
+      conn: conn,
+      target: target
+    } do
+      {:ok, view, _html} = live(conn, "/observatory?tab=config")
+      view |> element("#new-schedule-button") |> render_click()
+
+      render_submit(view, "save_schedule", %{
+        "schedule" => %{
+          "name" => "Large h2",
+          "cron_schedule" => "0 4 * * *",
+          "test_type" => "load",
+          "target_id" => target.id,
+          "preset" => "pipeline-large",
+          "protocols" => ["http2"],
+          "payloads" => ["small", "medium"],
+          "methods" => ["get"],
+          "warmup" => "1",
+          "multiplier" => "3",
+          "enabled" => "true"
+        }
+      })
+
+      assert schedule_named!("Large h2").options == %{
+               "preset" => "pipeline-large",
+               "protocols" => ["http2"],
+               "payloads" => ["small", "medium"],
+               "warmup" => "1",
+               "multiplier" => "3"
+             }
+    end
+
+    test "custom axes are stored in vocabulary order with defaults, and edit back", %{
+      conn: conn,
+      target: target
+    } do
+      {:ok, view, _html} = live(conn, "/observatory?tab=config")
+      view |> element("#new-schedule-button") |> render_click()
+
+      view
+      |> element("#schedule-form")
+      |> render_submit(%{
+        "schedule" => %{
+          "name" => "Axes",
+          "cron_schedule" => "0 5 * * *",
+          "target_id" => target.id,
+          "protocols" => ["http"],
+          "pipeline_profiles" => ["json_transform", "headers"],
+          "doors" => ["reverse", "forward"],
+          "enabled" => "true"
+        }
+      })
+
+      schedule = schedule_named!("Axes")
+      assert schedule.options["pipeline_profiles"] == ["headers", "json_transform"]
+      assert schedule.options["doors"] == ["forward", "reverse"]
+      assert schedule.options["modes"] == ["interpreted", "compiled"]
+      assert schedule.options["protocols"] == ["http"]
+      refute Map.has_key?(schedule.options, "preset")
+
+      assert has_element?(
+               view,
+               "#schedule-options-#{schedule.id}",
+               "headers, json_transform · forward, reverse · interpreted, compiled"
+             )
+
+      view |> element("#edit-schedule-#{schedule.id}") |> render_click()
+      assert has_element?(view, "#schedule_pipeline_profiles input[value=headers][checked]")
+
+      assert has_element?(
+               view,
+               "#schedule_pipeline_profiles input[value=json_transform][checked]"
+             )
+
+      refute has_element?(view, "#schedule_pipeline_profiles input[value=script][checked]")
+      assert has_element?(view, "#schedule_doors input[value=reverse][checked]")
+      assert has_element?(view, "#schedule_modes input[value=compiled][checked]")
+
+      render_change(view, "validate_schedule", %{"schedule" => %{"test_type" => "conformance"}})
+      render_change(view, "validate_schedule", %{"schedule" => %{"test_type" => "load"}})
+      assert has_element?(view, "#schedule_pipeline_profiles input[value=headers][checked]")
+    end
+
+    test "a plain load schedule stores no axes keys", %{conn: conn, target: target} do
+      {:ok, view, _html} = live(conn, "/observatory?tab=config")
+      view |> element("#new-schedule-button") |> render_click()
+
+      view
+      |> element("#schedule-form")
+      |> render_submit(%{
+        "schedule" => %{
+          "name" => "Plain",
+          "cron_schedule" => "0 6 * * *",
+          "target_id" => target.id,
+          "enabled" => "true"
+        }
+      })
+
+      schedule = schedule_named!("Plain")
+
+      for key <- ~w(preset doors pipeline_profiles modes) do
+        refute Map.has_key?(schedule.options, key)
+      end
+
+      assert schedule.options["protocols"] != []
+      refute has_element?(view, "#schedule-options-#{schedule.id}")
+    end
+
+    test "unknown axis values, doors without a profile and an unknown preset are refused", %{
+      conn: conn,
+      target: target
+    } do
+      {:ok, view, _html} = live(conn, "/observatory?tab=config")
+      view |> element("#new-schedule-button") |> render_click()
+
+      base = %{
+        "name" => "Refused",
+        "cron_schedule" => "0 7 * * *",
+        "test_type" => "load",
+        "target_id" => target.id,
+        "protocols" => ["http"],
+        "payloads" => ["small"],
+        "methods" => ["get"],
+        "enabled" => "true"
+      }
+
+      for {extra, message} <- [
+            {%{"pipeline_profiles" => ["nope"]}, "Unknown pipeline profile"},
+            {%{"doors" => ["reverse"]}, "Select at least one pipeline profile"},
+            {%{"preset" => "pipeline-nope"}, "Unknown preset"},
+            {%{"protocols" => []}, "Select at least one protocol, or a preset"}
+          ] do
+        render_submit(view, "save_schedule", %{"schedule" => Map.merge(base, extra)})
+        assert flash_error(view) =~ message
+        assert has_element?(view, "#schedule-form")
+      end
+
+      assert [] =
+               Schedule |> Ash.read!(authorize?: false) |> Enum.filter(&(&1.name == "Refused"))
+    end
+  end
+
   test "target mutation events are refused server-side for non-admins", %{non_admin_conn: conn} do
     {:ok, view, _html} = live(conn, "/observatory")
 
@@ -253,6 +537,28 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
       actor: ReactiveProxy.SystemActor.new()
     )
     |> Ash.create!()
+  end
+
+  # Oban picks its engine from the inserting process AND its `$callers`,
+  # and any one of them left on the configured `:inline` mode makes the job
+  # run in-process (the whole PullWorker -> TestWorker chain). The insert
+  # runs in the LiveView process, whose `$callers` include this test
+  # process, so both are set to manual; `:sys.replace_state/2` runs the fun
+  # inside the LiveView process. The test process's flag dies with it.
+  defp manual_oban!(view) do
+    Process.put(:oban_testing, :manual)
+
+    :sys.replace_state(view.pid, fn state ->
+      Process.put(:oban_testing, :manual)
+      state
+    end)
+  end
+
+  defp schedule_named!(name) do
+    assert [schedule] =
+             Schedule |> Ash.read!(authorize?: false) |> Enum.filter(&(&1.name == name))
+
+    schedule
   end
 
   defp flash_error(view) do

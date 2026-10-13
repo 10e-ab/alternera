@@ -173,6 +173,9 @@ defmodule ReactiveProxy.Observatory.TestRun do
         :type,
         :trigger,
         :protocol,
+        :door,
+        :pipeline_profile,
+        :pipeline_mode,
         :payload,
         :config,
         :git_sha,
@@ -354,6 +357,25 @@ defmodule ReactiveProxy.Observatory.TestRun do
     end
 
     attribute :protocol, :string
+
+    attribute :door, :string do
+      public? true
+
+      description ~s(Load run only: the front door driven, "forward" or "reverse". Nil for a run without pipeline axes.)
+    end
+
+    attribute :pipeline_profile, :string do
+      public? true
+
+      description ~s(Load run only: the pipeline profile, e.g. "none", "json_transform", "large_body:hold". Nil for a run without pipeline axes.)
+    end
+
+    attribute :pipeline_mode, :string do
+      public? true
+
+      description ~s(Load run only: "interpreted" or "compiled". Nil for a run without pipeline axes.)
+    end
+
     attribute :payload, :string
     attribute :config, :map
 

@@ -87,12 +87,106 @@ defmodule ReactiveProxy.Observatory do
   """
   def http_methods, do: @http_methods
 
-  @run_config_keys ~w(protocols payloads methods warmup scenarios multiplier test_files suite suites sections cases exclude_cases protocol)
+  # Pipeline axes of a load run (spec 047): the doors the traffic enters by,
+  # the pipeline profiles installed on the Load Test tenant, and the
+  # evaluation modes (`Testing.PipelineProfiles`, `run_load_test.sh
+  # --door/--pipeline-profile/--mode`).
+  @load_doors ~w(forward reverse)
+  @pipeline_modes ~w(interpreted compiled)
+  @pipeline_profiles ~w(none headers json_transform script branching request_step secrets
+                        large_body:hold large_body:stream large_body:request)
+
+  # The protocols the reverse door takes (`load_test.exs` exits 2 on others).
+  @reverse_door_protocols ~w(http https http2)
+
+  @doc "The doors a load run can enter by."
+  def load_doors, do: @load_doors
+
+  @doc "The pipeline evaluation modes a load run can use."
+  def pipeline_modes, do: @pipeline_modes
+
+  @doc "The pipeline profiles a load run can install (`Testing.PipelineProfiles.profiles/0`)."
+  def pipeline_profiles, do: @pipeline_profiles
+
+  @doc "The load protocols the reverse door takes."
+  def reverse_door_protocols, do: @reverse_door_protocols
+
+  # Each preset expands to run-config keys; a key the trigger gives itself
+  # wins. Sized to finish inside the stuck-run cutoff (about 55 minutes for a
+  # whole parent run, research R8): about 40 s per single-scenario child
+  # run, measured on a developer machine in the 047 T076 matrix.
+  #
+  #   pipeline-smoke         5 profile/mode pairs x 2 doors x 2 protocols = 20 runs, ~20 min
+  #   pipeline-full-forward 13 pairs x 3 protocols = 39 runs, ~40 min
+  #   pipeline-full-reverse 13 pairs x 3 protocols = 39 runs, ~40 min
+  #   pipeline-large         3 pairs x 2 doors x 2 protocols = 12 large runs, ~25 min
+  @presets %{
+    "pipeline-smoke" => %{
+      "pipeline_profiles" => ~w(none headers json_transform),
+      "doors" => ~w(forward reverse),
+      "modes" => ~w(interpreted compiled),
+      "protocols" => ~w(http http2),
+      "payloads" => ~w(small),
+      "methods" => ~w(get post),
+      "scenarios" => "1,2"
+    },
+    "pipeline-full-forward" => %{
+      "pipeline_profiles" =>
+        ~w(none headers json_transform script branching request_step secrets),
+      "doors" => ~w(forward),
+      "modes" => ~w(interpreted compiled),
+      "protocols" => ~w(http https http2),
+      "payloads" => ~w(small),
+      "methods" => ~w(get post),
+      "scenarios" => "1,2"
+    },
+    "pipeline-full-reverse" => %{
+      "pipeline_profiles" =>
+        ~w(none headers json_transform script branching request_step secrets),
+      "doors" => ~w(reverse),
+      "modes" => ~w(interpreted compiled),
+      "protocols" => ~w(http https http2),
+      "payloads" => ~w(small),
+      "methods" => ~w(get post),
+      "scenarios" => "1,2"
+    },
+    "pipeline-large" => %{
+      "pipeline_profiles" => ~w(none large_body:hold large_body:stream),
+      "doors" => ~w(forward reverse),
+      "modes" => ~w(compiled),
+      "protocols" => ~w(http http2),
+      "payloads" => ~w(large),
+      "methods" => ~w(get post),
+      "scenarios" => "1,2"
+    }
+  }
+
+  @doc """
+  The load presets (spec 047): name → the run-config keys it stands for.
+  A trigger that names a `preset` gets these keys unless it gives one
+  itself (`expand_preset/1`).
+  """
+  def presets, do: @presets
+
+  @doc """
+  A run config with its `preset` expanded: the preset's keys under the
+  config's own (a key the config sets wins). An unknown preset is left
+  alone; `TestWorker` refuses it.
+  """
+  def expand_preset(%{"preset" => preset} = config) when is_map_key(@presets, preset),
+    do: Map.merge(Map.fetch!(@presets, preset), config)
+
+  def expand_preset(config), do: config
+
+  @run_config_keys ~w(protocols payloads methods warmup scenarios multiplier test_files suite suites sections cases exclude_cases protocol
+                      doors pipeline_profiles modes preset replicates ceilings)
 
   @doc """
   Every run-configuration key a trigger may carry and `TestWorker` reads:
   the load-test knobs (`protocols`, `payloads`, `methods`, `warmup`,
-  `scenarios`, `multiplier`), the system-test file subset (`test_files`) and the
+  `scenarios`, `multiplier`, `replicates`, `ceilings`), the pipeline axes
+  (`doors`, `pipeline_profiles`, `modes`, or a `preset` naming them), the
+  system-test file subset (`test_files`) and the
   conformance selection (`suite`/`suites`, `sections`, `cases`,
   `exclude_cases`) and the download run's leg (`protocol`).
 

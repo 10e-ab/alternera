@@ -321,6 +321,13 @@ of 32 MB by default. A proxy build without the probe, or a run without
 distribution, turns the sampler off with one line and leaves the rest of
 the run as it was, except that a ceiling set on an unsampled run fails.
 
+`MetricsParser` numbers a scenario by its name, never by its place in the
+report, so a run filtered with `-s 3` still stores scenario 3: the five
+load tiers (Light load to Overload, which the pipeline-profile tables
+reuse) and the large-payload tables' names ("1MB files" or "1MB
+messages" is 1, "10MB …" 2, "50MB …" 3, "100MB single" 4, "10MB
+concurrent" 5). Only a name it does not know falls back to its position.
+
 The Observatory keeps the sampler's numbers. `MetricsParser` reads the
 `proxy_node` block of each scenario into ordinary `PerformanceMetric` rows
 named `node_*` (scheduler microseconds and reductions per request, each
@@ -430,9 +437,34 @@ parent with a `nil` protocol that the run list hides once it starts;
 while it is still `:pending` it is shown, because it has no children yet
 and is the only thing an operator could abort. `TestWorker` filters the
 requested protocols against `Observatory.protocols/0`, dropping any name
-missing from it silently, crosses them with the payload sizes, and
-creates one child `TestRun` per combination, running them one after
-another and completing the parent from their aggregate. A run that names
+missing from it silently, crosses them with the payload sizes and, when
+the config names `doors`, `pipeline_profiles` or `modes`, with every door
+× profile × mode (`TestWorker.pipeline_axes/1`: profile `none` gets the
+interpreted mode only, and a reverse-door combination with a protocol the
+reverse listener does not take is not run), and creates one child
+`TestRun` per combination, running them one after another and completing
+the parent from their aggregate. A pipeline child keeps its real
+`protocol` and carries the door, profile and mode in `TestRun` fields of
+their own (`door`, `pipeline_profile`, `pipeline_mode`; nil for a run
+without pipelines). The run list filters on them, and Any lists plain
+and pipeline runs together. The load trends filter on them too
+(`ObservatoryLive.PipelineAxes.filter_trend_metrics/4`), but there Any on
+all three draws plain runs only: a pipeline run shares its protocol with
+the plain run, and the two would otherwise land on one line. Choosing any
+axis draws pipeline runs only, one line per value of an axis left on Any.
+Compare takes the two runs the operator ticked, whatever their protocol,
+and shows each run's axes in its header. Its report is named by the label
+`pl-<profile>-<door>-<mode>-<protocol>` (`TestWorker.run_label/2`), which
+is how the worker finds its metrics. A `preset`
+(`Observatory.presets/0`: `pipeline-smoke`, `pipeline-full-forward`,
+`pipeline-full-reverse`, `pipeline-large`) stands for a set of those keys
+plus protocols, payloads, methods and scenarios, and `Observatory.expand_preset/1`
+fills them in under any the trigger set itself; an unknown preset fails
+the run visibly. The presets are sized to finish inside the stuck-run
+cutoff below. A load schedule stores a preset, or its own doors, profiles
+and modes, in its `options` like any other run-config key, and
+`ScheduleWorker` forwards them with the rest. `replicates` and `ceilings` go to the runner as `-r` and the
+sampler's ceiling flags. A run that names
 no protocols gets the narrower `Observatory.default_protocols/0` instead:
 the secure-ingress variants are selectable but never default, since they
 fail on any target whose proxy port does not terminate TLS. So a load

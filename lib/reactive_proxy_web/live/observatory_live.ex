@@ -33,6 +33,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   alias __MODULE__.ConformanceComponents
   alias __MODULE__.DownloadComponents
   alias __MODULE__.ExchangeLink
+  alias __MODULE__.PipelineAxes
   alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
 
@@ -101,11 +102,17 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     "scenario" => "1",
     "payload" => "small",
     "method" => "get",
+    "trend_door" => "",
+    "trend_profile" => "",
+    "trend_mode" => "",
     "trends_collapsed" => "true",
     "filters_collapsed" => "false",
     "filter_status" => "",
     "filter_payload" => "",
     "filter_protocol" => "",
+    "filter_door" => "",
+    "filter_profile" => "",
+    "filter_mode" => "",
     "filter_suite" => "",
     "filter_target" => "",
     "filter_run_id" => "",
@@ -156,6 +163,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         "status" => "",
         "payload" => "",
         "protocol" => "",
+        "door" => "",
+        "profile" => "",
+        "mode" => "",
         "suite" => "",
         "target" => ""
       }
@@ -224,6 +234,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
          scenarios: [1],
          payloads: ["small"],
          methods: ["get"],
+         # Pipeline axes of the load trend (047); "" is Any. See
+         # `PipelineAxes.filter_trend_metrics/4` for why Any on all three
+         # draws plain runs only.
+         trend_door: "",
+         trend_profile: "",
+         trend_mode: "",
+         pipeline_doors: PipelineAxes.doors(),
+         pipeline_profiles: PipelineAxes.profiles(),
+         pipeline_modes: PipelineAxes.modes(),
          trends_collapsed: true,
          system_trend_empty?: true,
          trends_loading?: false,
@@ -240,6 +259,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
          selected_warmup: "1",
          selected_multiplier: System.get_env("LOAD_TEST_MULTIPLIER") || "1",
          show_load_selector: false,
+         # Spec 047: a named pipeline preset (`Observatory.presets/0`); nil
+         # means a custom run built from the pickers alone.
+         load_presets: Observatory.presets(),
+         selected_load_preset: nil,
          scenario_labels: @scenario_labels,
          all_scenario_ints: @all_scenario_ints,
          valid_payloads: @valid_payloads,
@@ -329,6 +352,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         scenarios: parsed.scenarios,
         payloads: parsed.payloads,
         methods: parsed.methods,
+        trend_door: parsed.trend_door,
+        trend_profile: parsed.trend_profile,
+        trend_mode: parsed.trend_mode,
         trends_collapsed: parsed.trends_collapsed,
         filters_collapsed: parsed.filters_collapsed,
         show_direct: parsed.show_direct,
@@ -367,6 +393,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     {protocols, scenarios_str, scenarios, payloads, methods} = parse_multi_select_params(params)
 
     toggles = parse_toggle_params(params)
+    trend_axes = parse_trend_axes_params(params)
     filters = parse_filter_params(params)
     page = parse_page(params["page"])
 
@@ -381,11 +408,17 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         scenario: serialize_multi_select(scenarios_str, @valid_scenarios),
         payload: serialize_multi_select(payloads, @valid_payloads),
         method: serialize_multi_select(methods, @valid_methods),
+        trend_door: trend_axes.door,
+        trend_profile: trend_axes.profile,
+        trend_mode: trend_axes.mode,
         trends_collapsed: toggles.trends_collapsed,
         filters_collapsed: toggles.filters_collapsed,
         filter_status: filters["status"],
         filter_payload: filters["payload"],
         filter_protocol: filters["protocol"],
+        filter_door: filters["door"],
+        filter_profile: filters["profile"],
+        filter_mode: filters["mode"],
         filter_suite: filters["suite"],
         filter_target: filters["target"],
         filter_run_id: filters["run_id"],
@@ -403,6 +436,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       scenarios: scenarios,
       payloads: payloads,
       methods: methods,
+      trend_door: trend_axes.door,
+      trend_profile: trend_axes.profile,
+      trend_mode: trend_axes.mode,
       trends_collapsed: toggles.trends_collapsed,
       filters_collapsed: toggles.filters_collapsed,
       show_direct: toggles.show_direct,
@@ -464,6 +500,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     {protocols, scenarios_str, Enum.map(scenarios_str, &String.to_integer/1), payloads, methods}
   end
 
+  defp parse_trend_axes_params(params) do
+    %{
+      door: PipelineAxes.door_param(params["trend_door"]),
+      profile: PipelineAxes.profile_param(params["trend_profile"]),
+      mode: PipelineAxes.mode_param(params["trend_mode"])
+    }
+  end
+
   defp parse_toggle_params(params) do
     %{
       trends_collapsed: (params["trends_collapsed"] || @defaults["trends_collapsed"]) == "true",
@@ -478,6 +522,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "status" => validated_param(params["filter_status"], @valid_filter_statuses, ""),
       "payload" => validated_param(params["filter_payload"], @valid_payloads, ""),
       "protocol" => validated_param(params["filter_protocol"], @load_test_protocols, ""),
+      "door" => PipelineAxes.door_param(params["filter_door"]),
+      "profile" => PipelineAxes.profile_param(params["filter_profile"]),
+      "mode" => PipelineAxes.mode_param(params["filter_mode"]),
       "suite" =>
         validated_param(params["filter_suite"], ReactiveProxy.Conformance.suite_ids(), ""),
       "target" => target_filter_param(params["filter_target"]),
@@ -514,6 +561,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         parsed.scenarios != assigns.scenarios or
         parsed.payloads != assigns.payloads or
         parsed.methods != assigns.methods or
+        parsed.trend_door != assigns.trend_door or
+        parsed.trend_profile != assigns.trend_profile or
+        parsed.trend_mode != assigns.trend_mode or
         parsed.show_direct != assigns.show_direct
 
     tab_changed = parsed.active_tab != assigns.active_tab
@@ -605,6 +655,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       |> Map.put("filter_status", new_filters["status"] || "")
       |> Map.put("filter_payload", new_filters["payload"] || "")
       |> Map.put("filter_protocol", new_filters["protocol"] || "")
+      |> Map.put("filter_door", new_filters["door"] || "")
+      |> Map.put("filter_profile", new_filters["profile"] || "")
+      |> Map.put("filter_mode", new_filters["mode"] || "")
       |> Map.put("filter_suite", new_filters["suite"] || "")
       |> Map.put("filter_target", new_filters["target"] || "")
       # Normalised here as well as in `parse_filter_params/1`: this handler
@@ -623,6 +676,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       |> Map.delete("filter_status")
       |> Map.delete("filter_payload")
       |> Map.delete("filter_protocol")
+      |> Map.delete("filter_door")
+      |> Map.delete("filter_profile")
+      |> Map.delete("filter_mode")
       |> Map.delete("filter_suite")
       |> Map.delete("filter_target")
       |> Map.delete("filter_run_id")
@@ -702,12 +758,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     # In display order, whatever order the pills were toggled in.
     methods = Enum.filter(@valid_methods, &MapSet.member?(socket.assigns.selected_methods, &1))
 
+    preset = socket.assigns.selected_load_preset
+
     cond do
       not socket.assigns.runner_available? ->
         {:noreply, put_flash(socket, :error, "Test runner is not available on this deployment")}
 
-      protocols == [] ->
-        {:noreply, put_flash(socket, :error, "Select at least one protocol")}
+      protocols == [] and is_nil(preset) ->
+        {:noreply, put_flash(socket, :error, "Select at least one protocol, or a preset")}
 
       payloads == [] ->
         {:noreply, put_flash(socket, :error, "Select at least one payload size")}
@@ -719,13 +777,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         {:noreply, put_flash(socket, :error, "A load test is already running")}
 
       true ->
-        load_config = %{
-          "protocols" => protocols,
-          "payloads" => payloads,
-          "methods" => methods,
-          "warmup" => socket.assigns.selected_warmup,
-          "multiplier" => socket.assigns.selected_multiplier
-        }
+        load_config =
+          load_run_config(preset, protocols, payloads, methods, socket.assigns)
 
         case enqueue_pull_worker(socket, "load", load_config) do
           {:ok, _job} ->
@@ -735,6 +788,29 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             Logger.error("Observatory: failed to enqueue load test: #{inspect(reason)}")
             {:noreply, put_flash(socket, :error, "Failed to start load tests")}
         end
+    end
+  end
+
+  # Choosing a preset clears the protocol picker so the preset's own
+  # protocols stand; ticking one afterwards overrides them. Back to "None
+  # (custom)" restores the all-protocols default.
+  def handle_event("change_load_preset", params, socket) do
+    preset = Map.get(params, "preset", "")
+
+    cond do
+      Map.has_key?(socket.assigns.load_presets, preset) ->
+        {:noreply,
+         assign(socket, selected_load_preset: preset, selected_load_protocols: MapSet.new())}
+
+      is_nil(socket.assigns.selected_load_preset) ->
+        {:noreply, socket}
+
+      true ->
+        {:noreply,
+         assign(socket,
+           selected_load_preset: nil,
+           selected_load_protocols: MapSet.new(@load_test_protocols)
+         )}
     end
   end
 
@@ -1190,6 +1266,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
 
+  # Pipeline-axis trend filter pills (047): single-select, "" is Any. The
+  # value is validated again by `parse_trend_axes_params/1` on the patch.
+  def handle_event("change_trend_axis", %{"axis" => axis} = params, socket)
+      when axis in ~w(door profile mode) do
+    url_params = Map.put(socket.assigns.url_params, "trend_" <> axis, params["value"] || "")
+    {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
+  end
+
   # Method trend filter pills
 
   def handle_event("change_method", %{"method" => "all"}, socket) do
@@ -1454,6 +1538,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         socket.assigns.schedule_form,
         socket.assigns[:schedule_seed_params]
       )
+      |> reseed_protocols_on_preset_change(socket.assigns.schedule_form)
 
     {:noreply, assign(socket, schedule_form: to_form(params, as: :schedule))}
   end
@@ -1596,6 +1681,35 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # falls through to the anonymous clause.
   defp abort_reason(%{email: email}) when not is_nil(email), do: "Aborted by #{to_string(email)}"
   defp abort_reason(_user), do: "Aborted by operator"
+
+  # Without a preset: every knob, exactly as before presets existed. With
+  # one: the preset name plus only the knobs moved off their defaults, so
+  # the preset's protocols, payloads and methods stand otherwise
+  # (`TestWorker` expands it; a key given here wins). Mirrors the MCP
+  # `run_load_test` tool.
+  defp load_run_config(nil, protocols, payloads, methods, assigns) do
+    %{
+      "protocols" => protocols,
+      "payloads" => payloads,
+      "methods" => methods,
+      "warmup" => assigns.selected_warmup,
+      "multiplier" => assigns.selected_multiplier
+    }
+  end
+
+  defp load_run_config(preset, protocols, payloads, methods, assigns) do
+    %{
+      "preset" => preset,
+      "warmup" => assigns.selected_warmup,
+      "multiplier" => assigns.selected_multiplier
+    }
+    |> put_unless_default("protocols", protocols, [])
+    |> put_unless_default("payloads", payloads, ["small"])
+    |> put_unless_default("methods", methods, ["get"])
+  end
+
+  defp put_unless_default(config, _key, default, default), do: config
+  defp put_unless_default(config, key, value, _default), do: Map.put(config, key, value)
 
   defp enqueue_pull_worker(socket, test_type, load_config) do
     if ReactiveProxy.Features.observatory_enabled?() do
@@ -1820,7 +1934,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # opened with (defaults, or the schedule being edited) — but only on a
   # type switch: with the type unchanged, a missing key means the user
   # unticked everything, and must stay missing.
-  @schedule_type_option_keys ~w(protocols payloads methods warmup multiplier suites)
+  @schedule_type_option_keys ~w(protocols payloads methods warmup multiplier suites
+                                preset doors pipeline_profiles modes)
 
   defp carry_type_options_on_type_switch(
          params,
@@ -1836,17 +1951,41 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   defp carry_type_options_on_type_switch(params, _form, _seed), do: params
 
+  # The schedule form's twin of `change_load_preset`: choosing a preset
+  # clears the protocol boxes so the preset's own protocols stand; ticking
+  # one afterwards overrides them. Back to "None (custom)" ticks every
+  # protocol again. Only on a preset change within a load form — a type
+  # switch is `carry_type_options_on_type_switch/3`'s business.
+  defp reseed_protocols_on_preset_change(
+         %{"test_type" => "load"} = params,
+         %Phoenix.HTML.Form{params: %{"test_type" => "load"} = previous}
+       ) do
+    preset = params["preset"] || ""
+
+    cond do
+      preset == (previous["preset"] || "") -> params
+      Map.has_key?(Observatory.presets(), preset) -> Map.put(params, "protocols", [])
+      true -> Map.put(params, "protocols", @load_test_protocols)
+    end
+  end
+
+  defp reseed_protocols_on_preset_change(params, _form), do: params
+
   defp new_schedule_params(socket) do
     %{
       "name" => "",
       "cron_schedule" => "",
       "test_type" => "load",
       "target_id" => socket.assigns.selected_load_target_id || "",
+      "preset" => "",
       "protocols" => @load_test_protocols,
       "payloads" => ["small"],
       "methods" => ["get"],
       "warmup" => "1",
       "multiplier" => "1",
+      "doors" => [],
+      "pipeline_profiles" => [],
+      "modes" => [],
       "suites" => ReactiveProxy.Conformance.suite_ids(),
       "protocol" => "http1",
       "enabled" => "true"
@@ -1861,11 +2000,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "cron_schedule" => schedule.cron_schedule,
       "test_type" => to_string(schedule.test_type),
       "target_id" => schedule.target_id || "",
+      "preset" => Map.get(options, "preset") || "",
       "protocols" => Map.get(options, "protocols") || [],
       "payloads" => Map.get(options, "payloads") || ["small"],
       "methods" => Map.get(options, "methods") || ["get"],
       "warmup" => to_string(Map.get(options, "warmup") || "1"),
       "multiplier" => to_string(Map.get(options, "multiplier") || "1"),
+      "doors" => Map.get(options, "doors") || [],
+      "pipeline_profiles" => Map.get(options, "pipeline_profiles") || [],
+      "modes" => Map.get(options, "modes") || [],
       "suites" => schedule_suites(schedule),
       "protocol" => Map.get(options, "protocol") || "http1",
       "enabled" => to_string(schedule.enabled)
@@ -1923,10 +2066,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     payloads = params["payloads"] |> List.wrap() |> Enum.filter(&(&1 in @valid_payloads))
     requested_methods = List.wrap(params["methods"])
     methods = Enum.filter(@valid_methods, &(&1 in requested_methods))
+    preset = schedule_preset_param(params["preset"])
 
     cond do
-      protocols == [] ->
-        {:error, "Select at least one protocol"}
+      preset != nil and not Map.has_key?(Observatory.presets(), preset) ->
+        {:error, "Unknown preset #{inspect(preset)}"}
+
+      protocols == [] and is_nil(preset) ->
+        {:error, "Select at least one protocol, or a preset"}
 
       payloads == [] ->
         {:error, "Select at least one payload size"}
@@ -1935,14 +2082,59 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         {:error, "Select at least one HTTP method"}
 
       true ->
-        {:ok,
-         %{
-           "protocols" => protocols,
-           "payloads" => payloads,
-           "methods" => methods,
-           "warmup" => validated_param(params["warmup"], @warmup_options, "1"),
-           "multiplier" => normalize_multiplier(params["multiplier"])
-         }}
+        # The same options a manual trigger enqueues (`load_run_config/5`).
+        knobs = %{
+          selected_warmup: validated_param(params["warmup"], @warmup_options, "1"),
+          selected_multiplier: normalize_multiplier(params["multiplier"])
+        }
+
+        with {:ok, axes} <- schedule_pipeline_axes(preset, params) do
+          {:ok,
+           preset
+           |> load_run_config(protocols, payloads, methods, knobs)
+           |> Map.merge(axes)}
+        end
+    end
+  end
+
+  defp schedule_preset_param(value) when is_binary(value), do: blank_to_nil(value)
+  defp schedule_preset_param(_value), do: nil
+
+  # A preset names its own axes. Without one, no profile ticked is a plain
+  # load run (no axes keys at all, so `TestWorker` runs no pipeline); with
+  # one, the doors and modes left unticked take the defaults. Each axis is
+  # stored in vocabulary order, whatever order the boxes were ticked in.
+  defp schedule_pipeline_axes(preset, _params) when is_binary(preset), do: {:ok, %{}}
+
+  defp schedule_pipeline_axes(nil, params) do
+    with {:ok, doors} <- schedule_axis(params, "doors", "door", PipelineAxes.doors()),
+         {:ok, profiles} <-
+           schedule_axis(params, "pipeline_profiles", "pipeline profile", PipelineAxes.profiles()),
+         {:ok, modes} <- schedule_axis(params, "modes", "mode", PipelineAxes.modes()) do
+      cond do
+        profiles != [] ->
+          {:ok,
+           %{
+             "pipeline_profiles" => profiles,
+             "doors" => if(doors == [], do: ["forward"], else: doors),
+             "modes" => if(modes == [], do: ["interpreted", "compiled"], else: modes)
+           }}
+
+        doors != [] or modes != [] ->
+          {:error, "Select at least one pipeline profile to run doors or modes"}
+
+        true ->
+          {:ok, %{}}
+      end
+    end
+  end
+
+  defp schedule_axis(params, key, noun, vocabulary) do
+    requested = params[key] |> List.wrap() |> Enum.reject(&(&1 in [nil, ""]))
+
+    case Enum.reject(requested, &(&1 in vocabulary)) do
+      [] -> {:ok, Enum.filter(vocabulary, &(&1 in requested))}
+      [unknown | _] -> {:error, "Unknown #{noun} #{inspect(unknown)}"}
     end
   end
 
@@ -2340,6 +2532,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           valid_methods={@valid_methods}
           warmup_options={@warmup_options}
           conformance_suites={@conformance_suites}
+          presets={@load_presets}
+          pipeline_doors={@pipeline_doors}
+          pipeline_profiles={@pipeline_profiles}
+          pipeline_modes={@pipeline_modes}
         />
 
         <%!-- Trends (collapsible) --%>
@@ -2477,6 +2673,30 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                       selected={method in @methods}
                     />
                   <% end %>
+                </div>
+                <%!-- Pipeline axes (047), single-select. Any on all three
+                     draws plain runs only; choosing one draws pipeline runs.
+                     See `PipelineAxes.filter_trend_metrics/4`. --%>
+                <div
+                  :for={
+                    {axis, heading, current, values} <- [
+                      {"door", "Door", @trend_door, @pipeline_doors},
+                      {"profile", "Pipeline", @trend_profile, @pipeline_profiles},
+                      {"mode", "Mode", @trend_mode, @pipeline_modes}
+                    ]
+                  }
+                  id={"trend-axis-#{axis}"}
+                  class="flex flex-wrap items-center gap-2"
+                >
+                  <span class="text-sm text-gray-500">{heading}:</span>
+                  <.axis_pill axis={axis} value="" label="Any" selected={current == ""} />
+                  <.axis_pill
+                    :for={value <- values}
+                    axis={axis}
+                    value={value}
+                    label={value}
+                    selected={current == value}
+                  />
                 </div>
                 <div class="flex items-center gap-2 ml-auto">
                   <label class="flex items-center gap-1.5 cursor-pointer select-none">
@@ -2774,6 +2994,27 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               [{"All Protocols", ""}] ++
                 Enum.map(@load_test_protocols, fn p -> {p, p} end)
             }
+          />
+          <.reactive_filter_select
+            :if={@active_tab == "load"}
+            label="Door"
+            name="filters[door]"
+            value={@filters["door"]}
+            options={[{"Any Door", ""}] ++ Enum.map(@pipeline_doors, &{&1, &1})}
+          />
+          <.reactive_filter_select
+            :if={@active_tab == "load"}
+            label="Pipeline"
+            name="filters[profile]"
+            value={@filters["profile"]}
+            options={[{"Any Pipeline", ""}] ++ Enum.map(@pipeline_profiles, &{&1, &1})}
+          />
+          <.reactive_filter_select
+            :if={@active_tab == "load"}
+            label="Mode"
+            name="filters[mode]"
+            value={@filters["mode"]}
+            options={[{"Any Mode", ""}] ++ Enum.map(@pipeline_modes, &{&1, &1})}
           />
           <.reactive_filter_select
             :if={@active_tab == "conformance"}
@@ -3234,8 +3475,20 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                       active_targets={@active_targets}
                       selected_id={@selected_load_target_id}
                     />
+                    <.load_preset_picker
+                      presets={@load_presets}
+                      selected={@selected_load_preset}
+                    />
                     <div class="flex items-center justify-between mb-2 text-xs">
-                      <span class="font-medium text-gray-700 dark:text-gray-300">Protocols</span>
+                      <span class="font-medium text-gray-700 dark:text-gray-300">
+                        Protocols
+                        <span
+                          :if={@selected_load_preset}
+                          class="font-normal text-gray-500 dark:text-gray-400"
+                        >
+                          (optional)
+                        </span>
+                      </span>
                       <div class="flex gap-2">
                         <button
                           type="button"
@@ -3351,10 +3604,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                     </div>
                     <button
                       type="button"
+                      id="trigger-load-button"
                       phx-click="trigger_load"
                       disabled={
                         not @runner_available? or @load_running? or
-                          MapSet.size(@selected_load_protocols) == 0 or
+                          (MapSet.size(@selected_load_protocols) == 0 and
+                             is_nil(@selected_load_preset)) or
                           MapSet.size(@selected_payloads) == 0 or
                           MapSet.size(@selected_methods) == 0
                       }
@@ -3362,7 +3617,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                         "mt-2 w-full h-[32px] text-sm rounded-md flex items-center justify-center",
                         if(
                           not @runner_available? or @load_running? or
-                            MapSet.size(@selected_load_protocols) == 0 or
+                            (MapSet.size(@selected_load_protocols) == 0 and
+                               is_nil(@selected_load_preset)) or
                             MapSet.size(@selected_payloads) == 0 or
                             MapSet.size(@selected_methods) == 0,
                           do:
@@ -3372,7 +3628,11 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                       ]}
                     >
                       <.icon name="hero-play" class="w-4 h-4 mr-1" />
-                      Run {MapSet.size(@selected_load_protocols) * MapSet.size(@selected_payloads)} Tests
+                      <%= if @selected_load_preset do %>
+                        Run Preset
+                      <% else %>
+                        Run {MapSet.size(@selected_load_protocols) * MapSet.size(@selected_payloads)} Tests
+                      <% end %>
                     </button>
                   </div>
                 </div>
@@ -3420,6 +3680,17 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 <%= if @active_tab == "load" and run.payload do %>
                   <span class="text-xs text-gray-500 dark:text-gray-300">({run.payload})</span>
                 <% end %>
+                <%!-- Pipeline axes (047). A stream row: the classes are a
+                     literal so they stay a template static. --%>
+                <% axes = @active_tab == "load" && PipelineAxes.label(run) %>
+                <span
+                  :if={axes}
+                  id={"run-axes-#{run.id}"}
+                  class="px-1.5 py-0.5 text-xs rounded bg-indigo-50 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300 whitespace-nowrap"
+                  title="Pipeline profile · door · mode"
+                >
+                  {axes}
+                </span>
                 <% schedule_name = run_schedule_name(run) %>
                 <span
                   :if={schedule_name}
@@ -3701,6 +3972,35 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       <span class="hidden group-[.phx-click-loading]:flex absolute inset-0 items-center justify-center">
         <span class="size-3 border-2 border-current border-t-transparent rounded-full animate-spin inline-block" />
       </span>
+    </button>
+    """
+  end
+
+  attr :axis, :string, required: true
+  attr :value, :string, required: true
+  attr :label, :string, required: true
+  attr :selected, :boolean, required: true
+
+  # A single-select trend pill for one pipeline axis: `loading_pill/1` takes
+  # one phx-value, and this needs two (the axis and its value).
+  defp axis_pill(assigns) do
+    ~H"""
+    <button
+      type="button"
+      phx-click="change_trend_axis"
+      phx-value-axis={@axis}
+      phx-value-value={@value}
+      id={"trend-#{@axis}-#{if @value == "", do: "any", else: String.replace(@value, ":", "-")}"}
+      class={[
+        "px-3 py-1 text-xs rounded-full",
+        if(@selected,
+          do: "bg-blue-500 text-white",
+          else:
+            "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600"
+        )
+      ]}
+    >
+      {@label}
     </button>
     """
   end
@@ -4928,6 +5228,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               </td>
               <td class="px-4 py-2 text-sm">
                 <.schedule_type_badge type={schedule.test_type} />
+                <div
+                  :if={schedule_options_summary(schedule)}
+                  id={"schedule-options-#{schedule.id}"}
+                  class="mt-0.5 text-xs text-gray-500 dark:text-gray-300"
+                >
+                  {schedule_options_summary(schedule)}
+                </div>
               </td>
               <td class="px-4 py-2 text-sm text-gray-600 dark:text-gray-300">
                 {schedule_target_name(schedule)}
@@ -5062,6 +5369,85 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         </button>
       </div>
     </div>
+    """
+  end
+
+  # The load trigger's preset choice (spec 047). A phx-click listbox, not a
+  # <select phx-change>, for the same reason as `target_picker/1`: the
+  # trigger dropdown renders inside the filter panel's form when expanded
+  # and outside any form when collapsed. With a preset chosen, a read-only
+  # summary of what it runs sits under the list.
+  attr :presets, :map, required: true
+  attr :selected, :string, default: nil
+
+  defp load_preset_picker(assigns) do
+    assigns =
+      assign(assigns,
+        names: assigns.presets |> Map.keys() |> Enum.sort(),
+        preset: assigns.selected && Map.get(assigns.presets, assigns.selected)
+      )
+
+    ~H"""
+    <div class="mb-2">
+      <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
+        Preset
+      </span>
+      <div
+        id="load-preset-picker"
+        role="listbox"
+        aria-label="Preset"
+        class="mt-1 space-y-0.5"
+      >
+        <button
+          :for={{value, label} <- [{"", "None (custom)"} | Enum.map(@names, &{&1, &1})]}
+          type="button"
+          role="option"
+          aria-selected={to_string((@selected || "") == value)}
+          phx-click="change_load_preset"
+          phx-value-preset={value}
+          class={[
+            "w-full text-left px-2 py-1 text-sm rounded flex items-center justify-between gap-2",
+            if((@selected || "") == value,
+              do: "bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300",
+              else: "text-gray-800 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
+            )
+          ]}
+        >
+          <span class="truncate">{label}</span>
+          <.icon
+            :if={(@selected || "") == value}
+            name="hero-check"
+            class="w-4 h-4 shrink-0"
+          />
+        </button>
+      </div>
+      <.load_preset_summary :if={@preset} id="load-preset-summary" preset={@preset} />
+    </div>
+    """
+  end
+
+  # What a preset runs, read-only: under the load trigger's preset picker
+  # and the schedule form's Preset select.
+  attr :id, :string, required: true
+  attr :preset, :map, required: true
+
+  defp load_preset_summary(assigns) do
+    ~H"""
+    <dl
+      id={@id}
+      class="mt-1 px-2 py-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs rounded bg-gray-50 dark:bg-gray-800/60 text-gray-700 dark:text-gray-300"
+    >
+      <dt class="font-medium">Profiles</dt>
+      <dd>{Enum.join(@preset["pipeline_profiles"] || [], ", ")}</dd>
+      <dt class="font-medium">Doors</dt>
+      <dd>{Enum.join(@preset["doors"] || [], ", ")}</dd>
+      <dt class="font-medium">Modes</dt>
+      <dd>{Enum.join(@preset["modes"] || [], ", ")}</dd>
+      <dt class="font-medium">Protocols</dt>
+      <dd>{Enum.join(@preset["protocols"] || [], ", ")}</dd>
+      <dt class="font-medium">Scenarios</dt>
+      <dd>{@preset["scenarios"]}</dd>
+    </dl>
     """
   end
 
@@ -5259,6 +5645,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   attr :valid_methods, :list, required: true
   attr :warmup_options, :list, required: true
   attr :conformance_suites, :list, required: true
+  attr :presets, :map, required: true
+  attr :pipeline_doors, :list, required: true
+  attr :pipeline_profiles, :list, required: true
+  attr :pipeline_modes, :list, required: true
 
   defp schedule_modal(assigns) do
     ~H"""
@@ -5374,9 +5764,24 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             </div>
           <% end %>
           <%= if @form[:test_type].value == "load" do %>
+            <% preset = Map.get(@presets, @form[:preset].value || "") %>
+            <div>
+              <.reactive_select
+                label="Preset"
+                id={@form[:preset].id}
+                name={@form[:preset].name}
+                value={@form[:preset].value || ""}
+                options={[{"", "None (custom)"} | Enum.map(Enum.sort(Map.keys(@presets)), &{&1, &1})]}
+                error={field_error(@form[:preset])}
+              />
+              <.load_preset_summary :if={preset} id="schedule-preset-summary" preset={preset} />
+            </div>
             <div>
               <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                 Protocols
+                <span :if={preset} class="font-normal text-xs text-gray-500 dark:text-gray-300">
+                  (optional: ticked ones replace the preset's)
+                </span>
               </span>
               <div class="space-y-1 max-h-[140px] overflow-y-auto border border-gray-300 dark:border-gray-600 rounded-md p-2">
                 <label
@@ -5454,6 +5859,41 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 max="100"
               />
             </div>
+            <div :if={is_nil(preset)} id="schedule-pipeline-axes" class="space-y-2">
+              <p class="text-xs text-gray-500 dark:text-gray-300">
+                Pipeline axes (optional): tick a profile to run the load through pipelines.
+                Unticked doors default to forward, unticked modes to interpreted and compiled.
+              </p>
+              <div
+                :for={
+                  {key, label, values} <- [
+                    {"pipeline_profiles", "Pipeline Profiles", @pipeline_profiles},
+                    {"doors", "Doors", @pipeline_doors},
+                    {"modes", "Modes", @pipeline_modes}
+                  ]
+                }
+                id={"schedule_#{key}"}
+              >
+                <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  {label}
+                </span>
+                <div class="flex flex-wrap gap-x-4 gap-y-1">
+                  <label
+                    :for={value <- values}
+                    class="flex items-center gap-1.5 cursor-pointer text-sm"
+                  >
+                    <input
+                      type="checkbox"
+                      name={"schedule[#{key}][]"}
+                      value={value}
+                      checked={value in List.wrap(@form.params[key] || [])}
+                      class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    />
+                    <span class="text-gray-800 dark:text-gray-200">{value}</span>
+                  </label>
+                </div>
+              </div>
+            </div>
           <% end %>
           <div>
             <input type="hidden" name={@form[:enabled].name} value="false" />
@@ -5507,6 +5947,24 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   defp run_schedule_name(%{schedule: %Schedule{name: name}}), do: name
   defp run_schedule_name(_run), do: nil
+
+  # A load schedule's pipeline workload in the schedules list: the preset's
+  # name, or its custom axes ("json_transform, headers · forward, reverse ·
+  # interpreted, compiled"). Nil for a plain load run and the other types.
+  defp schedule_options_summary(%Schedule{test_type: :load, options: %{"preset" => preset}})
+       when is_binary(preset) and preset != "",
+       do: preset
+
+  defp schedule_options_summary(%Schedule{
+         test_type: :load,
+         options: %{"pipeline_profiles" => [_ | _] = profiles} = options
+       }) do
+    [profiles, Map.get(options, "doors") || [], Map.get(options, "modes") || []]
+    |> Enum.reject(&(&1 == []))
+    |> Enum.map_join(" · ", &Enum.join(&1, ", "))
+  end
+
+  defp schedule_options_summary(_schedule), do: nil
 
   defp schedule_target_name(%Schedule{target: %Target{name: name}}), do: name
   defp schedule_target_name(_schedule), do: "—"
@@ -6113,6 +6571,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     scenarios = socket.assigns.scenarios
     payloads = socket.assigns.payloads
     methods = socket.assigns.methods
+    axes = {socket.assigns.trend_door, socket.assigns.trend_profile, socket.assigns.trend_mode}
 
     # Batch fetch all needed metrics in a single query
     metric_names =
@@ -6120,7 +6579,16 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         Enum.map(@node_cpu_chart_metrics ++ @node_memory_chart_metrics, &elem(&1, 0))
 
     all_data =
-      load_all_metric_trends(metric_names, scenarios, protocols, payloads, methods, bounds, actor)
+      load_all_metric_trends(
+        metric_names,
+        scenarios,
+        protocols,
+        payloads,
+        methods,
+        axes,
+        bounds,
+        actor
+      )
 
     combos = trend_combos(protocols, scenarios, payloads, all_data)
     multi? = length(combos) > 1
@@ -6177,7 +6645,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
     # Server-side per-protocol overhead chart
     server_overhead_data =
-      load_server_protocol_overhead_trends(protocols, bounds, actor)
+      load_server_protocol_overhead_trends(protocols, axes, bounds, actor)
 
     {server_oh_series, server_oh_colors} =
       build_server_protocol_overhead_chart(server_overhead_data)
@@ -6295,17 +6763,19 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   end
 
   # Batch-fetch all metric trends in a single query, grouped by
-  # {metric_name, scenario, protocol, payload, method_mix}
+  # {metric_name, scenario, protocol, payload, {method_mix, pipeline_axes}}
   defp load_all_metric_trends(
          metric_names,
          scenarios,
          protocols,
          payloads,
          methods,
+         axes,
          bounds,
          actor
        ) do
-    query = build_metric_trends_query(metric_names, scenarios, protocols, payloads, bounds)
+    query =
+      build_metric_trends_query(metric_names, scenarios, protocols, payloads, axes, bounds)
 
     case Ash.read(query, actor: actor) do
       {:ok, metrics} ->
@@ -6319,7 +6789,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     end
   end
 
-  defp build_metric_trends_query(metric_names, scenarios, protocols, payloads, bounds) do
+  defp build_metric_trends_query(metric_names, scenarios, protocols, payloads, axes, bounds) do
     # Older runs have nil payload — treat them as "small"
     include_nil? = "small" in payloads
 
@@ -6336,10 +6806,22 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         Ash.Query.filter(q, test_run.payload in ^payloads)
       end
     end)
+    |> filter_trend_axes(axes)
     |> Ash.Query.load(:test_run)
     |> Ash.Query.sort(inserted_at: :asc)
     |> maybe_filter_time_range(bounds, :test_run_started_at)
   end
+
+  # Which runs a load trend draws on its pipeline axes (047). With door,
+  # profile and mode all on Any the trend draws ONLY runs without pipeline
+  # axes (door nil) — exactly the series it drew before pipelines existed —
+  # because a pipeline run keeps its real protocol and would otherwise share
+  # the plain run's line. Choosing any one axis switches the trend to
+  # pipeline runs, narrowed by every chosen axis; an axis left on Any then
+  # splits into one line per value through the `{mix, axes}` grouping key in
+  # `group_metrics_into_series/1`. `PipelineAxes.filter_trend_metrics/4`.
+  defp filter_trend_axes(query, {door, profile, mode}),
+    do: PipelineAxes.filter_trend_metrics(query, door, profile, mode)
 
   defp group_metrics_into_series(metrics) do
     metrics
@@ -6347,7 +6829,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       payload = (m.test_run && m.test_run.payload) || "small"
 
       {m.metric_name, m.scenario_number, m.test_run && m.test_run.protocol, payload,
-       method_mix(run_methods(m.test_run))}
+       trend_variant(m.test_run)}
     end)
     |> Map.new(fn {key, grouped} ->
       data =
@@ -6367,8 +6849,13 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   defp method_mix(methods), do: Enum.join(methods, "+")
 
+  # The fifth element of a trend series key: the method mix, and the run's
+  # pipeline axes label (nil for a plain run), so two pipeline runs that
+  # differ on an axis the filters left on Any never share a line.
+  defp trend_variant(run), do: {method_mix(run_methods(run)), PipelineAxes.label(run)}
+
   # One chart line per selected protocol x scenario x payload, and per method
-  # mix the matching runs actually used: a GET+POST run is its own line, never
+  # mix (and, for pipeline runs, axes label) the matching runs actually used: a GET+POST run is its own line, never
   # averaged into the GET-only one. A selection with no data still gets its
   # GET line, so a single selection keeps the single-combo chart layout.
   defp trend_combos(protocols, scenarios, payloads, all_data) do
@@ -6380,7 +6867,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     for p <- protocols,
         s <- scenarios,
         pl <- payloads,
-        mix <- mixes |> Map.get({p, s, pl}, ["get"]) |> Enum.uniq() |> Enum.sort(),
+        mix <- mixes |> Map.get({p, s, pl}, [{"get", nil}]) |> Enum.uniq() |> Enum.sort(),
         do: {p, s, pl, mix}
   end
 
@@ -6498,7 +6985,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   end
 
   # Load server-side per-protocol overhead metrics (scenario 0, not filtered by scenario)
-  defp load_server_protocol_overhead_trends(protocols, bounds, actor) do
+  defp load_server_protocol_overhead_trends(protocols, axes, bounds, actor) do
     metric_names =
       ~w(server_h1_overhead_avg server_h1_overhead_p95 server_h2_overhead_avg server_h2_overhead_p95)
 
@@ -6509,6 +6996,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           scenario_number == 0 and
           test_run.protocol in ^protocols
       )
+      |> filter_trend_axes(axes)
       |> Ash.Query.load(:test_run)
       |> Ash.Query.sort(inserted_at: :asc)
       |> maybe_filter_time_range(bounds, :test_run_started_at)
@@ -6638,7 +7126,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     {series, series_colors(length(series))}
   end
 
-  defp combo_label(protocol, scenario_number, payload, mix) do
+  defp combo_label(protocol, scenario_number, payload, {mix, axes}) do
     label = Map.get(@scenario_labels, scenario_number, "S#{scenario_number}")
 
     base =
@@ -6648,7 +7136,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         "#{protocol}/#{label}"
       end
 
-    if mix != "get", do: "#{base}/#{String.upcase(mix)}", else: base
+    base = if mix != "get", do: "#{base}/#{String.upcase(mix)}", else: base
+    if axes, do: "#{base} (#{axes})", else: base
   end
 
   defp series_colors(count) do
@@ -6884,6 +7373,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           q
           |> maybe_filter_payload(filters["payload"])
           |> maybe_filter_protocol(filters["protocol"])
+          |> PipelineAxes.filter_runs(filters["door"], filters["profile"], filters["mode"])
       end
     end)
   end
@@ -7049,7 +7539,8 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # conformance run's `protocol`.
   defp tab_filters_match?(run, filters, "load") do
     filter_matches?(filters["payload"], run.payload) and
-      filter_matches?(filters["protocol"], run.protocol)
+      filter_matches?(filters["protocol"], run.protocol) and
+      PipelineAxes.run_matches?(run, filters["door"], filters["profile"], filters["mode"])
   end
 
   defp tab_filters_match?(run, filters, "conformance"),
@@ -7267,7 +7758,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # `filter_run_id` were both passed to `build_url_params/2` and dropped —
   # the run id visibly so, keeping the untrimmed text of a pasted header
   # value in the URL while the query and the input used the trimmed one.
-  @observatory_params ~w(tab time_range date_from date_to time_at protocol scenario payload method trends_collapsed filters_collapsed filter_status filter_payload filter_protocol filter_suite filter_target filter_run_id show_direct page)
+  @observatory_params ~w(tab time_range date_from date_to time_at protocol scenario payload method trend_door trend_profile trend_mode trends_collapsed filters_collapsed filter_status filter_payload filter_protocol filter_door filter_profile filter_mode filter_suite filter_target filter_run_id show_direct page)
 
   defp build_url_params(params, values) do
     observatory = %{
@@ -7280,11 +7771,17 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "scenario" => values.scenario,
       "payload" => values.payload,
       "method" => values.method,
+      "trend_door" => values.trend_door,
+      "trend_profile" => values.trend_profile,
+      "trend_mode" => values.trend_mode,
       "trends_collapsed" => to_string(values.trends_collapsed),
       "filters_collapsed" => to_string(values.filters_collapsed),
       "filter_status" => values.filter_status,
       "filter_payload" => values.filter_payload,
       "filter_protocol" => values.filter_protocol,
+      "filter_door" => values.filter_door,
+      "filter_profile" => values.filter_profile,
+      "filter_mode" => values.filter_mode,
       "filter_suite" => values.filter_suite,
       "filter_target" => values.filter_target,
       "filter_run_id" => values.filter_run_id,

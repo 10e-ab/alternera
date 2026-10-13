@@ -87,6 +87,47 @@ defmodule ReactiveProxy.Observatory.ScheduleWorkerTest do
     end
   end
 
+  describe "pipeline load schedules (047)" do
+    test "a preset and pipeline axes travel to the run; the trigger UI's `mode` does not",
+         %{target: target} do
+      schedule =
+        create_schedule(target, %{
+          test_type: :load,
+          options: %{
+            "preset" => "pipeline-smoke",
+            "doors" => ["reverse"],
+            "pipeline_profiles" => ["json_transform"],
+            "modes" => ["compiled"],
+            "replicates" => 3,
+            "ceilings" => %{"max_held_bytes_settled" => 0},
+            "mode" => "ui-only"
+          }
+        })
+
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert :ok =
+                 perform_job(ScheduleWorker, %{
+                   "action" => "execute",
+                   "schedule_id" => schedule.id
+                 })
+
+        assert [job] = all_enqueued(worker: ReactiveProxy.Observatory.PullWorker)
+
+        assert %{
+                 "test_type" => "load",
+                 "preset" => "pipeline-smoke",
+                 "doors" => ["reverse"],
+                 "pipeline_profiles" => ["json_transform"],
+                 "modes" => ["compiled"],
+                 "replicates" => 3,
+                 "ceilings" => %{"max_held_bytes_settled" => 0}
+               } = job.args
+
+        refute Map.has_key?(job.args, "mode")
+      end)
+    end
+  end
+
   describe "due?/2" do
     test "matches when the cron fires at the given minute" do
       assert ScheduleWorker.due?("*/2 * * * *", @even_minute)

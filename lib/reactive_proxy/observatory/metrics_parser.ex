@@ -16,12 +16,26 @@ defmodule ReactiveProxy.Observatory.MetricsParser do
 
   require Logger
 
+  # A scenario's number comes from its name, never from its place in the
+  # report: a run filtered with `-s 3` reports one scenario, which is still
+  # scenario 3 (FR-068). The five load tiers, which the pipeline-profile
+  # tables reuse, and the large-payload tables (`-P large`), whose WebSocket
+  # variant says "messages" for "files". A name not listed falls back to its
+  # position.
   @scenario_names %{
     "Light load" => {1, "Light load"},
     "Medium load" => {2, "Medium load"},
     "Heavy load" => {3, "Heavy load"},
     "Peak load" => {4, "Peak load"},
-    "Overload" => {5, "Overload"}
+    "Overload" => {5, "Overload"},
+    "1MB files" => {1, "1MB files"},
+    "10MB files" => {2, "10MB files"},
+    "50MB files" => {3, "50MB files"},
+    "1MB messages" => {1, "1MB messages"},
+    "10MB messages" => {2, "10MB messages"},
+    "50MB messages" => {3, "50MB messages"},
+    "100MB single" => {4, "100MB single"},
+    "10MB concurrent" => {5, "10MB concurrent"}
   }
 
   @doc """

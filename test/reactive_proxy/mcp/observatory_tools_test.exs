@@ -239,6 +239,63 @@ defmodule ReactiveProxy.Mcp.ObservatoryToolsTest do
     end
   end
 
+  describe "load presets (spec 047)" do
+    test "list_load_test_options lists the pipeline presets" do
+      assert {:ok, %{presets: presets}} = run_tool(:list_load_test_options, %{})
+      assert Map.has_key?(presets, "pipeline-smoke")
+    end
+
+    test "a preset needs no protocols and is carried to the run" do
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert {:ok, %{status: "queued"}} = run_tool(:run_load_test, %{preset: "pipeline-smoke"})
+
+        assert [job] = all_enqueued(worker: PullWorker)
+        assert job.args["preset"] == "pipeline-smoke"
+        assert job.args["test_type"] == "load"
+        refute Map.has_key?(job.args, "protocols")
+      end)
+    end
+
+    test "list_test_runs returns the pipeline axes and filters on them" do
+      for {profile, door} <- [{"json_transform", "reverse"}, {"none", "reverse"}] do
+        {:ok, _} =
+          TestRun.create(
+            %{
+              type: :load,
+              trigger: :manual,
+              protocol: "http2",
+              door: door,
+              pipeline_profile: profile,
+              pipeline_mode: "interpreted"
+            },
+            actor: @system_actor
+          )
+      end
+
+      assert {:ok, %{runs: [run]}} =
+               run_tool(:list_test_runs, %{type: :load, pipeline_profile: "json_transform"})
+
+      assert %{
+               protocol: "http2",
+               door: "reverse",
+               pipeline_profile: "json_transform",
+               pipeline_mode: "interpreted"
+             } =
+               run
+
+      assert {:ok, %{count: 2}} =
+               run_tool(:list_test_runs, %{type: :load, door: "reverse", protocol: "http2"})
+    end
+
+    test "an unknown preset is refused, and so is a run with neither protocols nor preset" do
+      assert {:error, message} = run_tool(:run_load_test, %{preset: "pipeline-everything"})
+      assert inspect(message) =~ "Unknown preset"
+
+      assert {:error, message} = run_tool(:run_load_test, %{})
+      assert inspect(message) =~ "at least one protocol"
+    end
+  end
+
   describe "conformance suites" do
     test "list_conformance_suites returns the registry" do
       assert {:ok, %{suites: suites}} = run_tool(:list_conformance_suites, %{})
