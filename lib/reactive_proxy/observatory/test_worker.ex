@@ -2386,12 +2386,16 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     end
   end
 
-  # The reverse door takes http, https and http2 only (load_test.exs exits 2
-  # on any other); those combinations are not run.
-  defp axis_fits?(%{door: "reverse"}, protocol),
+  @doc """
+  Whether a protocol runs on an axis from `pipeline_axes/1`. The reverse
+  door takes http, https and http2 only (load_test.exs exits 2 on any
+  other); those combinations are not run. Public so the Observatory's run
+  button counts the child runs this worker will start.
+  """
+  def axis_fits?(%{door: "reverse"}, protocol),
     do: protocol in Observatory.reverse_door_protocols()
 
-  defp axis_fits?(_axis, _protocol), do: true
+  def axis_fits?(_axis, _protocol), do: true
 
   @doc """
   A load run's label: its protocol, or `pl-<profile>-<door>-<mode>-<protocol>`

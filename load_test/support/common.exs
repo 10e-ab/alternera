@@ -138,10 +138,10 @@ defmodule LoadTest.Common do
       scenario context, so individual requests can be identified in the
       proxy/server logs.
 
-  Four of these are searchable by name on the proxy's Search page —
-  `x-load-test-run-id`, `-protocol`, `-size` and `-scenario` map to the
-  `load_test_run_id`, `load_test_protocol`, `load_test_size` and
-  `load_test_scenario` fields in `ReactiveProxy.Search.QueryBuilder`.
+  Seven of these are searchable by name on the proxy's Search page —
+  `x-load-test-run-id`, `-protocol`, `-size`, `-scenario`, and for a
+  pipeline run `-door`, `-pipeline-profile` and `-pipeline-mode` map to the
+  `load_test_*` fields in `ReactiveProxy.Search.QueryBuilder`.
   Renaming a context key here silently drops its field's matches for
   every run that follows, so change both ends together.
   """

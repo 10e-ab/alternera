@@ -24,6 +24,7 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
   alias ReactiveProxy.Observatory.Schedule
   alias ReactiveProxy.Observatory.Target
   alias ReactiveProxy.Observatory.TestRun
+  alias ReactiveProxy.Observatory.TestWorker
 
   setup %{conn: conn} do
     features = Application.get_env(:reactive_proxy, :features, %{})
@@ -244,6 +245,164 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
       assert job.args["protocols"] != []
       assert job.args["payloads"] == ["small"]
       assert job.args["methods"] == ["get"]
+    end
+  end
+
+  describe "load trigger pipeline axes (spec 047)" do
+    @tag :use_oban_repo
+    test "ticked profile, door and mode ride on the enqueued run", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/observatory")
+      manual_oban!(view)
+      open_load_selector(view)
+      only_protocols(view, ~w(http2))
+
+      for id <- ~w(load-profile-json_transform load-door-reverse load-mode-compiled) do
+        view |> element("##{id}") |> render_click()
+      end
+
+      assert has_element?(view, "#trigger-load-button", "Run 1 Test")
+      view |> element("#trigger-load-button") |> render_click()
+
+      assert [job] = all_enqueued(worker: PullWorker)
+      assert job.args["protocols"] == ["http2"]
+      assert job.args["pipeline_profiles"] == ["json_transform"]
+      assert job.args["doors"] == ["reverse"]
+      assert job.args["modes"] == ["compiled"]
+
+      assert [axis] = TestWorker.pipeline_axes(job.args)
+      assert TestWorker.run_label("http2", axis) == "pl-json_transform-reverse-compiled-http2"
+    end
+
+    @tag :use_oban_repo
+    test "a profile alone takes the default doors and modes", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/observatory")
+      manual_oban!(view)
+      open_load_selector(view)
+      only_protocols(view, ~w(http))
+
+      view |> element("#load-profile-large_body-hold") |> render_click()
+      view |> element("#trigger-load-button") |> render_click()
+
+      assert [job] = all_enqueued(worker: PullWorker)
+      assert job.args["pipeline_profiles"] == ["large_body:hold"]
+      assert job.args["doors"] == ["forward"]
+      assert job.args["modes"] == ["interpreted", "compiled"]
+    end
+
+    @tag :use_oban_repo
+    test "no profile ticked is a plain run without axes keys", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/observatory")
+      manual_oban!(view)
+      open_load_selector(view)
+
+      view |> element("#trigger-load-button") |> render_click()
+
+      assert [job] = all_enqueued(worker: PullWorker)
+
+      for key <- ~w(doors pipeline_profiles modes) do
+        refute Map.has_key?(job.args, key)
+      end
+    end
+
+    @tag :use_oban_repo
+    test "doors or modes without a profile are refused", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/observatory")
+      manual_oban!(view)
+      open_load_selector(view)
+
+      view |> element("#load-door-reverse") |> render_click()
+      view |> element("#load-mode-compiled") |> render_click()
+      view |> element("#trigger-load-button") |> render_click()
+
+      assert flash_error(view) == "Select at least one pipeline profile to run doors or modes"
+      assert all_enqueued(worker: PullWorker) == []
+    end
+
+    @tag :use_oban_repo
+    test "choosing a preset hides and drops the axes", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/observatory")
+      manual_oban!(view)
+      open_load_selector(view)
+
+      view |> element("#load-profile-json_transform") |> render_click()
+      view |> element("#load-door-reverse") |> render_click()
+      assert has_element?(view, "#load-pipeline-axes")
+
+      view
+      |> element("#load-preset-picker button[phx-value-preset='pipeline-smoke']")
+      |> render_click()
+
+      refute has_element?(view, "#load-pipeline-axes")
+
+      # Back to custom: the boxes return, unticked.
+      view |> element("#load-preset-picker button[phx-value-preset='']") |> render_click()
+      assert has_element?(view, "#load-pipeline-axes")
+      refute has_element?(view, "#load-profile-json_transform[checked]")
+
+      view |> element("#load-profile-json_transform") |> render_click()
+
+      view
+      |> element("#load-preset-picker button[phx-value-preset='pipeline-smoke']")
+      |> render_click()
+
+      view |> element("#trigger-load-button") |> render_click()
+
+      assert [job] = all_enqueued(worker: PullWorker)
+      assert job.args["preset"] == "pipeline-smoke"
+
+      for key <- ~w(doors pipeline_profiles modes) do
+        refute Map.has_key?(job.args, key)
+      end
+    end
+
+    test "the run count multiplies in the axes and skips protocols the reverse door refuses",
+         %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/observatory")
+      open_load_selector(view)
+      only_protocols(view, ~w(http2))
+
+      view |> element("#load-profile-json_transform") |> render_click()
+      view |> element("#load-door-reverse") |> render_click()
+      # Both modes, ticked or by default.
+      assert has_element?(view, "#trigger-load-button", "Run 2 Tests")
+      view |> element("#load-mode-interpreted") |> render_click()
+      view |> element("#load-mode-compiled") |> render_click()
+      assert has_element?(view, "#trigger-load-button", "Run 2 Tests")
+
+      # Every protocol on the reverse door: only the ones it takes count.
+      view |> element("button[phx-click=select_all_load_protocols]") |> render_click()
+      reverse = length(ReactiveProxy.Observatory.reverse_door_protocols())
+      assert has_element?(view, "#trigger-load-button", "Run #{reverse * 2} Tests")
+
+      # Adding the forward door adds every protocol, and a second payload doubles it.
+      view |> element("#load-door-forward") |> render_click()
+      all = length(ReactiveProxy.Observatory.protocols())
+      assert has_element?(view, "#trigger-load-button", "Run #{(reverse + all) * 2} Tests")
+
+      view
+      |> element("input[phx-click=toggle_load_payload][phx-value-payload=medium]")
+      |> render_click()
+
+      assert has_element?(view, "#trigger-load-button", "Run #{(reverse + all) * 4} Tests")
+
+      # Profile "none" runs one mode only.
+      view |> element("#load-profile-json_transform") |> render_click()
+      view |> element("#load-profile-none") |> render_click()
+      assert has_element?(view, "#trigger-load-button", "Run #{(reverse + all) * 2} Tests")
+    end
+  end
+
+  defp open_load_selector(view) do
+    view |> element("button[phx-click=toggle_load_selector]") |> render_click()
+  end
+
+  defp only_protocols(view, protocols) do
+    view |> element("button[phx-click=deselect_all_load_protocols]") |> render_click()
+
+    for protocol <- protocols do
+      view
+      |> element("input[phx-click=toggle_load_protocol][phx-value-protocol=#{protocol}]")
+      |> render_click()
     end
   end
 

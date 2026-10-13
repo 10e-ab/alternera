@@ -465,7 +465,15 @@ configured ones, as every other load run does, so a pipeline run and a
 plain one compare scenario for scenario. The presets are sized to finish inside the stuck-run
 cutoff below. A load schedule stores a preset, or its own doors, profiles
 and modes, in its `options` like any other run-config key, and
-`ScheduleWorker` forwards them with the rest. `replicates` and `ceilings` go to the runner as `-r` and the
+`ScheduleWorker` forwards them with the rest. The manual trigger on the
+Observatory load tab takes a preset or doors, profiles and modes the same
+way: both go through `ObservatoryLive.load_pipeline_axes/2`, so a custom
+run with no profile ticked carries no axes keys at all, a profile with
+its doors or modes left unticked takes forward and both modes, and doors
+or modes without a profile are refused. The trigger's run button counts
+the child runs with `TestWorker.pipeline_axes/1` and
+`TestWorker.axis_fits?/2`, the same expansion the worker runs.
+`replicates` and `ceilings` go to the runner as `-r` and the
 sampler's ceiling flags. A run that names
 no protocols gets the narrower `Observatory.default_protocols/0` instead:
 the secure-ingress variants are selectable but never default, since they
@@ -489,15 +497,18 @@ builds them: `x-load-test-run-id` from `LOAD_TEST_RUN_ID` — which the
 Observatory sets to the child `TestRun` id, so the header value *is* the
 run row's primary key — plus one `x-load-test-<key>` header per key of
 the scenario context `load_test.exs` sets between scenarios
-(`protocol`, `scenario`, `size`, `concurrency`, `methods`). Setting the
+(`protocol`, `scenario`, `size`, `concurrency`, `methods`, and for a run
+with pipeline axes `door`, `pipeline-profile` and `pipeline-mode`, from
+`pipeline_tags/1`). Setting the
 context calls `:persistent_term.put/2`, which triggers a global GC, so it
 happens between scenarios and never on the per-request path. The four
 standalone scenarios under `load_test/scenarios/` build their request
 bytes by hand and carry only run id, scenario number and mode.
 
-Four of those headers have their own Search field —
-`load_test_run_id`, `load_test_protocol`, `load_test_size` and
-`load_test_scenario` in `Search.Fields.HttpExchange`, the HTTP field
+Seven of those headers have their own Search field —
+`load_test_run_id`, `load_test_protocol`, `load_test_size`,
+`load_test_scenario`, `load_test_door`, `load_test_pipeline_profile` and
+`load_test_pipeline_mode` in `Search.Fields.HttpExchange`, the HTTP field
 catalogue, mapped to header keys by `@load_test_tag_headers`. Each compiles to one jsonb `EXISTS` over
 `request_headers` only (a response never carries them), matching the key
 case-insensitively and the value exactly. `load_test_size` matches

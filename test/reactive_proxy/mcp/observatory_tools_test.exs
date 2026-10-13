@@ -287,6 +287,41 @@ defmodule ReactiveProxy.Mcp.ObservatoryToolsTest do
                run_tool(:list_test_runs, %{type: :load, door: "reverse", protocol: "http2"})
     end
 
+    test "a single pipeline run: one profile, door and mode reach the run config" do
+      Oban.Testing.with_testing_mode(:manual, fn ->
+        assert {:ok, %{status: "queued"}} =
+                 run_tool(:run_load_test, %{
+                   protocols: ["http2"],
+                   pipeline_profiles: ["json_transform"],
+                   doors: ["reverse"],
+                   modes: ["compiled"]
+                 })
+
+        assert [job] = all_enqueued(worker: PullWorker)
+
+        assert %{
+                 "protocols" => ["http2"],
+                 "pipeline_profiles" => ["json_transform"],
+                 "doors" => ["reverse"],
+                 "modes" => ["compiled"]
+               } = job.args
+
+        refute Map.has_key?(job.args, "preset")
+      end)
+    end
+
+    test "pipeline axes are checked: unknown names, and doors or modes without a profile" do
+      assert {:error, message} =
+               run_tool(:run_load_test, %{protocols: ["http"], pipeline_profiles: ["made_up"]})
+
+      assert inspect(message) =~ "Invalid pipeline_profiles: made_up"
+
+      assert {:error, message} =
+               run_tool(:run_load_test, %{protocols: ["http"], doors: ["reverse"]})
+
+      assert inspect(message) =~ "at least one pipeline profile"
+    end
+
     test "an unknown preset is refused, and so is a run with neither protocols nor preset" do
       assert {:error, message} = run_tool(:run_load_test, %{preset: "pipeline-everything"})
       assert inspect(message) =~ "Unknown preset"

@@ -263,6 +263,11 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
          # means a custom run built from the pickers alone.
          load_presets: Observatory.presets(),
          selected_load_preset: nil,
+         # Pipeline axes of a custom run, as on the schedule form: empty
+         # profiles = a plain load run.
+         selected_load_doors: MapSet.new(),
+         selected_load_profiles: MapSet.new(),
+         selected_load_modes: MapSet.new(),
          scenario_labels: @scenario_labels,
          all_scenario_ints: @all_scenario_ints,
          valid_payloads: @valid_payloads,
@@ -777,30 +782,47 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         {:noreply, put_flash(socket, :error, "A load test is already running")}
 
       true ->
-        load_config =
-          load_run_config(preset, protocols, payloads, methods, socket.assigns)
+        # The same axes rules as a load schedule (`load_pipeline_axes/2`).
+        case load_pipeline_axes(preset, load_axes_params(socket.assigns)) do
+          {:ok, axes} ->
+            load_config =
+              preset
+              |> load_run_config(protocols, payloads, methods, socket.assigns)
+              |> Map.merge(axes)
 
-        case enqueue_pull_worker(socket, "load", load_config) do
-          {:ok, _job} ->
-            {:noreply, assign(socket, load_running?: true, show_load_selector: false)}
+            case enqueue_pull_worker(socket, "load", load_config) do
+              {:ok, _job} ->
+                {:noreply, assign(socket, load_running?: true, show_load_selector: false)}
 
-          {:error, reason} ->
-            Logger.error("Observatory: failed to enqueue load test: #{inspect(reason)}")
-            {:noreply, put_flash(socket, :error, "Failed to start load tests")}
+              {:error, reason} ->
+                Logger.error("Observatory: failed to enqueue load test: #{inspect(reason)}")
+                {:noreply, put_flash(socket, :error, "Failed to start load tests")}
+            end
+
+          {:error, message} ->
+            Logger.warning("Observatory: load trigger refused: #{message}")
+            {:noreply, put_flash(socket, :error, message)}
         end
     end
   end
 
   # Choosing a preset clears the protocol picker so the preset's own
-  # protocols stand; ticking one afterwards overrides them. Back to "None
-  # (custom)" restores the all-protocols default.
+  # protocols stand; ticking one afterwards overrides them. A preset names
+  # its own pipeline axes, so the door/profile/mode boxes are cleared and
+  # hidden. Back to "None (custom)" restores the all-protocols default.
   def handle_event("change_load_preset", params, socket) do
     preset = Map.get(params, "preset", "")
 
     cond do
       Map.has_key?(socket.assigns.load_presets, preset) ->
         {:noreply,
-         assign(socket, selected_load_preset: preset, selected_load_protocols: MapSet.new())}
+         assign(socket,
+           selected_load_preset: preset,
+           selected_load_protocols: MapSet.new(),
+           selected_load_doors: MapSet.new(),
+           selected_load_profiles: MapSet.new(),
+           selected_load_modes: MapSet.new()
+         )}
 
       is_nil(socket.assigns.selected_load_preset) ->
         {:noreply, socket}
@@ -828,6 +850,29 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       {:noreply, assign(socket, selected_load_protocols: selected)}
     else
       {:noreply, socket}
+    end
+  end
+
+  # The pipeline axes boxes of the trigger panel: `axis` is the run-config
+  # key ("doors", "pipeline_profiles", "modes"), `value` one of its names.
+  # The value travels as `option`, not `value`: on a phx-click LiveView
+  # sends the element's own `value` under that key, and a checkbox's is
+  # "on", which would replace the axis value from the template.
+  def handle_event("toggle_load_axis", %{"axis" => axis, "option" => value}, socket) do
+    with {:ok, {assign_key, vocabulary}} <- load_axis(axis),
+         true <- value in vocabulary do
+      selected = Map.fetch!(socket.assigns, assign_key)
+
+      selected =
+        if MapSet.member?(selected, value),
+          do: MapSet.delete(selected, value),
+          else: MapSet.put(selected, value)
+
+      {:noreply, assign(socket, assign_key, selected)}
+    else
+      _unknown ->
+        Logger.warning("Observatory: ignoring unknown load axis #{inspect({axis, value})}")
+        {:noreply, socket}
     end
   end
 
@@ -1708,6 +1753,57 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     |> put_unless_default("methods", methods, ["get"])
   end
 
+  defp load_axis("doors"), do: {:ok, {:selected_load_doors, PipelineAxes.doors()}}
+
+  defp load_axis("pipeline_profiles"),
+    do: {:ok, {:selected_load_profiles, PipelineAxes.profiles()}}
+
+  defp load_axis("modes"), do: {:ok, {:selected_load_modes, PipelineAxes.modes()}}
+  defp load_axis(_axis), do: :error
+
+  # The trigger panel's axes boxes in the shape the schedule form submits,
+  # for `load_pipeline_axes/2`.
+  defp load_axes_params(assigns) do
+    load_axes_params(
+      assigns.selected_load_doors,
+      assigns.selected_load_profiles,
+      assigns.selected_load_modes
+    )
+  end
+
+  defp load_axes_params(doors, profiles, modes) do
+    %{
+      "doors" => MapSet.to_list(doors),
+      "pipeline_profiles" => MapSet.to_list(profiles),
+      "modes" => MapSet.to_list(modes)
+    }
+  end
+
+  # The child runs a custom trigger starts: protocol × payload × each
+  # pipeline axis the protocol fits, exactly as `TestWorker` expands them.
+  # Axes the trigger would refuse count as none.
+  defp run_tests_label(1), do: "Run 1 Test"
+  defp run_tests_label(count), do: "Run #{count} Tests"
+
+  defp load_run_count(protocols, payloads, axes_params) do
+    axes_config =
+      case load_pipeline_axes(nil, axes_params) do
+        {:ok, axes} -> axes
+        {:error, _message} -> %{}
+      end
+
+    axes = TestWorker.pipeline_axes(axes_config)
+
+    per_payload =
+      for protocol <- protocols,
+          axis <- axes,
+          TestWorker.axis_fits?(axis, protocol),
+          reduce: 0,
+          do: (n -> n + 1)
+
+    per_payload * MapSet.size(payloads)
+  end
+
   defp put_unless_default(config, _key, default, default), do: config
   defp put_unless_default(config, key, value, _default), do: Map.put(config, key, value)
 
@@ -2088,7 +2184,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           selected_multiplier: normalize_multiplier(params["multiplier"])
         }
 
-        with {:ok, axes} <- schedule_pipeline_axes(preset, params) do
+        with {:ok, axes} <- load_pipeline_axes(preset, params) do
           {:ok,
            preset
            |> load_run_config(protocols, payloads, methods, knobs)
@@ -2104,13 +2200,19 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # load run (no axes keys at all, so `TestWorker` runs no pipeline); with
   # one, the doors and modes left unticked take the defaults. Each axis is
   # stored in vocabulary order, whatever order the boxes were ticked in.
-  defp schedule_pipeline_axes(preset, _params) when is_binary(preset), do: {:ok, %{}}
+  # Shared by the schedule form and the manual load trigger.
+  defp load_pipeline_axes(preset, _params) when is_binary(preset), do: {:ok, %{}}
 
-  defp schedule_pipeline_axes(nil, params) do
-    with {:ok, doors} <- schedule_axis(params, "doors", "door", PipelineAxes.doors()),
+  defp load_pipeline_axes(nil, params) do
+    with {:ok, doors} <- pipeline_axis_param(params, "doors", "door", PipelineAxes.doors()),
          {:ok, profiles} <-
-           schedule_axis(params, "pipeline_profiles", "pipeline profile", PipelineAxes.profiles()),
-         {:ok, modes} <- schedule_axis(params, "modes", "mode", PipelineAxes.modes()) do
+           pipeline_axis_param(
+             params,
+             "pipeline_profiles",
+             "pipeline profile",
+             PipelineAxes.profiles()
+           ),
+         {:ok, modes} <- pipeline_axis_param(params, "modes", "mode", PipelineAxes.modes()) do
       cond do
         profiles != [] ->
           {:ok,
@@ -2129,7 +2231,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     end
   end
 
-  defp schedule_axis(params, key, noun, vocabulary) do
+  defp pipeline_axis_param(params, key, noun, vocabulary) do
     requested = params[key] |> List.wrap() |> Enum.reject(&(&1 in [nil, ""]))
 
     case Enum.reject(requested, &(&1 in vocabulary)) do
@@ -3462,144 +3564,202 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               </button>
               <%= if @show_load_selector do %>
                 <div
-                  class="absolute right-0 top-full mt-1 z-50 bg-white dark:bg-[#18181B] border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg"
+                  id="load-selector-panel"
+                  class="absolute right-0 top-full mt-1 z-50 w-[calc(100vw-2rem)] max-w-[44rem] max-h-[calc(100vh-10rem)] overflow-y-auto bg-white dark:bg-[#18181B] border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg"
                   phx-click-away="close_load_selector"
                 >
-                  <div class="min-w-[220px] p-3">
+                  <div class="p-3">
                     <.runner_unavailable_banner :if={not @runner_available?} />
-                    <.target_picker
-                      :if={@admin?}
-                      id="load-target-picker"
-                      label="Load test target"
-                      event="select_load_target"
-                      active_targets={@active_targets}
-                      selected_id={@selected_load_target_id}
-                    />
-                    <.load_preset_picker
-                      presets={@load_presets}
-                      selected={@selected_load_preset}
-                    />
-                    <div class="flex items-center justify-between mb-2 text-xs">
-                      <span class="font-medium text-gray-700 dark:text-gray-300">
-                        Protocols
-                        <span
-                          :if={@selected_load_preset}
-                          class="font-normal text-gray-500 dark:text-gray-400"
-                        >
-                          (optional)
-                        </span>
-                      </span>
-                      <div class="flex gap-2">
-                        <button
-                          type="button"
-                          phx-click="select_all_load_protocols"
-                          class="text-blue-600 dark:text-blue-400 hover:underline"
-                        >
-                          All
-                        </button>
-                        <button
-                          type="button"
-                          phx-click="deselect_all_load_protocols"
-                          class="text-blue-600 dark:text-blue-400 hover:underline"
-                        >
-                          None
-                        </button>
-                      </div>
-                    </div>
-                    <div class="space-y-1 max-h-[160px] overflow-y-auto">
-                      <label
-                        :for={protocol <- @load_test_protocols}
-                        class="flex items-center gap-2 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer text-sm"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={MapSet.member?(@selected_load_protocols, protocol)}
-                          phx-click="toggle_load_protocol"
-                          phx-value-protocol={protocol}
-                          class="rounded border-gray-300 dark:border-gray-600"
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-x-4">
+                      <%!-- Left: what to run against and which protocols. --%>
+                      <div id="load-selector-left" class="min-w-0">
+                        <.target_picker
+                          :if={@admin?}
+                          id="load-target-picker"
+                          label="Load test target"
+                          event="select_load_target"
+                          active_targets={@active_targets}
+                          selected_id={@selected_load_target_id}
                         />
-                        <span class="text-gray-800 dark:text-gray-200">{protocol}</span>
-                      </label>
-                    </div>
-                    <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
-                      <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
-                        Payload Size
-                      </span>
-                      <div class="flex gap-2 mt-1">
-                        <label
-                          :for={payload <- @valid_payloads}
-                          class="flex items-center gap-1.5 cursor-pointer text-sm"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={MapSet.member?(@selected_payloads, payload)}
-                            phx-click="toggle_load_payload"
-                            phx-value-payload={payload}
-                            class="rounded border-gray-300 dark:border-gray-600"
-                          />
-                          <span class="text-gray-800 dark:text-gray-200">
-                            {String.capitalize(payload)}
+                        <.load_preset_picker
+                          presets={@load_presets}
+                          selected={@selected_load_preset}
+                        />
+                        <div class="flex items-center justify-between mb-2 text-xs">
+                          <span class="font-medium text-gray-700 dark:text-gray-300">
+                            Protocols
+                            <span
+                              :if={@selected_load_preset}
+                              class="font-normal text-gray-500 dark:text-gray-400"
+                            >
+                              (optional)
+                            </span>
                           </span>
-                        </label>
-                      </div>
-                    </div>
-                    <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
-                      <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
-                        HTTP Methods
-                      </span>
-                      <div class="flex flex-wrap gap-x-2 gap-y-1 mt-1">
-                        <label
-                          :for={method <- @valid_methods}
-                          class="flex items-center gap-1.5 cursor-pointer text-sm"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={MapSet.member?(@selected_methods, method)}
-                            phx-click="toggle_load_method"
-                            phx-value-method={method}
-                            class="rounded border-gray-300 dark:border-gray-600"
-                          />
-                          <span class="text-gray-800 dark:text-gray-200">
-                            {String.upcase(method)}
-                          </span>
-                        </label>
-                      </div>
-                    </div>
-                    <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
-                      <div class="flex items-center justify-between">
-                        <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
-                          Warmup Rounds
-                        </span>
-                        <select
-                          phx-change="change_load_warmup"
-                          name="warmup"
-                          aria-label="Warmup rounds"
-                          class="text-sm rounded border-gray-300 dark:border-gray-600 dark:bg-gray-800 py-0.5 px-2"
-                        >
-                          <option
-                            :for={w <- @warmup_options}
-                            value={w}
-                            selected={w == @selected_warmup}
+                          <div class="flex gap-2">
+                            <button
+                              type="button"
+                              phx-click="select_all_load_protocols"
+                              class="text-blue-600 dark:text-blue-400 hover:underline"
+                            >
+                              All
+                            </button>
+                            <button
+                              type="button"
+                              phx-click="deselect_all_load_protocols"
+                              class="text-blue-600 dark:text-blue-400 hover:underline"
+                            >
+                              None
+                            </button>
+                          </div>
+                        </div>
+                        <div class="space-y-1 max-h-[160px] overflow-y-auto">
+                          <label
+                            :for={protocol <- @load_test_protocols}
+                            class="flex items-center gap-2 px-2 py-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700 cursor-pointer text-sm"
                           >
-                            {w}
-                          </option>
-                        </select>
+                            <input
+                              type="checkbox"
+                              checked={MapSet.member?(@selected_load_protocols, protocol)}
+                              phx-click="toggle_load_protocol"
+                              phx-value-protocol={protocol}
+                              class="rounded border-gray-300 dark:border-gray-600"
+                            />
+                            <span class="text-gray-800 dark:text-gray-200">{protocol}</span>
+                          </label>
+                        </div>
                       </div>
-                    </div>
-                    <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
-                      <div class="flex items-center justify-between">
-                        <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
-                          Multiplier
-                        </span>
-                        <input
-                          type="number"
-                          name="multiplier"
-                          value={@selected_multiplier}
-                          min="1"
-                          max="100"
-                          phx-change="change_load_multiplier"
-                          class="text-sm rounded border-gray-300 dark:border-gray-600 dark:bg-gray-800 py-0.5 px-2 w-16 text-right"
-                        />
+                      <%!-- Right: pipeline axes and the load knobs. The first
+                           visible section drops its top rule. --%>
+                      <div
+                        id="load-selector-right"
+                        class="min-w-0 mt-2 pt-2 border-t border-gray-200 dark:border-gray-700 md:mt-0 md:pt-0 md:border-t-0 md:pl-4 md:border-l [&>*:first-child]:mt-0 [&>*:first-child]:pt-0 [&>*:first-child]:border-t-0"
+                      >
+                        <div
+                          :if={is_nil(@selected_load_preset)}
+                          id="load-pipeline-axes"
+                          class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700"
+                        >
+                          <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
+                            Pipeline
+                            <span class="font-normal text-gray-500 dark:text-gray-400">(optional)</span>
+                          </span>
+                          <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                            Tick a profile to run the load through pipelines. Unticked doors
+                            default to forward, unticked modes to interpreted and compiled.
+                          </p>
+                          <div
+                            :for={
+                              {axis, prefix, label, values, selected} <- [
+                                {"doors", "door", "Door", @pipeline_doors, @selected_load_doors},
+                                {"pipeline_profiles", "profile", "Pipeline profile",
+                                 @pipeline_profiles, @selected_load_profiles},
+                                {"modes", "mode", "Mode", @pipeline_modes, @selected_load_modes}
+                              ]
+                            }
+                            id={"load-pipeline-#{axis}"}
+                            class="mt-1.5"
+                          >
+                            <span class="block text-xs text-gray-600 dark:text-gray-400">{label}</span>
+                            <div class="flex flex-wrap gap-x-3 gap-y-1 mt-0.5">
+                              <label
+                                :for={value <- values}
+                                class="flex items-center gap-1.5 cursor-pointer text-sm"
+                              >
+                                <input
+                                  type="checkbox"
+                                  id={"load-#{prefix}-#{String.replace(value, ":", "-")}"}
+                                  checked={MapSet.member?(selected, value)}
+                                  phx-click="toggle_load_axis"
+                                  phx-value-axis={axis}
+                                  phx-value-option={value}
+                                  class="rounded border-gray-300 dark:border-gray-600"
+                                />
+                                <span class="text-gray-800 dark:text-gray-200">{value}</span>
+                              </label>
+                            </div>
+                          </div>
+                        </div>
+                        <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
+                          <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
+                            Payload Size
+                          </span>
+                          <div class="flex gap-2 mt-1">
+                            <label
+                              :for={payload <- @valid_payloads}
+                              class="flex items-center gap-1.5 cursor-pointer text-sm"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={MapSet.member?(@selected_payloads, payload)}
+                                phx-click="toggle_load_payload"
+                                phx-value-payload={payload}
+                                class="rounded border-gray-300 dark:border-gray-600"
+                              />
+                              <span class="text-gray-800 dark:text-gray-200">
+                                {String.capitalize(payload)}
+                              </span>
+                            </label>
+                          </div>
+                        </div>
+                        <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
+                          <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
+                            HTTP Methods
+                          </span>
+                          <div class="flex flex-wrap gap-x-2 gap-y-1 mt-1">
+                            <label
+                              :for={method <- @valid_methods}
+                              class="flex items-center gap-1.5 cursor-pointer text-sm"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={MapSet.member?(@selected_methods, method)}
+                                phx-click="toggle_load_method"
+                                phx-value-method={method}
+                                class="rounded border-gray-300 dark:border-gray-600"
+                              />
+                              <span class="text-gray-800 dark:text-gray-200">
+                                {String.upcase(method)}
+                              </span>
+                            </label>
+                          </div>
+                        </div>
+                        <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
+                          <div class="flex items-center justify-between">
+                            <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
+                              Warmup Rounds
+                            </span>
+                            <select
+                              phx-change="change_load_warmup"
+                              name="warmup"
+                              aria-label="Warmup rounds"
+                              class="text-sm rounded border-gray-300 dark:border-gray-600 dark:bg-gray-800 py-0.5 px-2"
+                            >
+                              <option
+                                :for={w <- @warmup_options}
+                                value={w}
+                                selected={w == @selected_warmup}
+                              >
+                                {w}
+                              </option>
+                            </select>
+                          </div>
+                        </div>
+                        <div class="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
+                          <div class="flex items-center justify-between">
+                            <span class="font-medium text-xs text-gray-700 dark:text-gray-300">
+                              Multiplier
+                            </span>
+                            <input
+                              type="number"
+                              name="multiplier"
+                              value={@selected_multiplier}
+                              min="1"
+                              max="100"
+                              phx-change="change_load_multiplier"
+                              class="text-sm rounded border-gray-300 dark:border-gray-600 dark:bg-gray-800 py-0.5 px-2 w-16 text-right"
+                            />
+                          </div>
+                        </div>
                       </div>
                     </div>
                     <button
@@ -3614,7 +3774,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                           MapSet.size(@selected_methods) == 0
                       }
                       class={[
-                        "mt-2 w-full h-[32px] text-sm rounded-md flex items-center justify-center",
+                        "mt-3 w-full h-[32px] text-sm rounded-md flex items-center justify-center",
                         if(
                           not @runner_available? or @load_running? or
                             (MapSet.size(@selected_load_protocols) == 0 and
@@ -3631,7 +3791,17 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                       <%= if @selected_load_preset do %>
                         Run Preset
                       <% else %>
-                        Run {MapSet.size(@selected_load_protocols) * MapSet.size(@selected_payloads)} Tests
+                        {run_tests_label(
+                          load_run_count(
+                            @selected_load_protocols,
+                            @selected_payloads,
+                            load_axes_params(
+                              @selected_load_doors,
+                              @selected_load_profiles,
+                              @selected_load_modes
+                            )
+                          )
+                        )}
                       <% end %>
                     </button>
                   </div>

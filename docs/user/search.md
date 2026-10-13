@@ -429,6 +429,7 @@ is ignored.
 | **ALPN Protocol**, **Auth Method**, **Auth IP** | contains, does not contain, equals, not equals — the negotiated ALPN token (`h2`, `http/1.1`), how the client authenticated (`ip`, `basic`, `client_cert`, `reverse_site`) and the address that IP authentication matched. The negative operators keep exchanges that have no value |
 | **Load Test Run ID**, **Load Test Scenario** | contains, does not contain, equals, not equals  |
 | **Load Test Protocol**, **Load Test Size** | equals, not equals, in, not in — the same protocol and size lists the Observatory offers |
+| **Load Test Door**, **Load Test Pipeline**, **Load Test Pipeline Mode** | equals, not equals, in, not in — the door (forward or reverse), pipeline profile and evaluation mode (interpreted or compiled) of a load run that went through pipelines. Not equals and not in keep traffic that carries no such tag |
 
 Inside a **contains** or **does not contain** value a `|` separates
 alternatives, as it does in the simple form: `login|logout` matches a
@@ -445,8 +446,10 @@ simple search uses.
 The load-test runner stamps every request it makes with the run it
 belongs to and the shape of the scenario that made it, as
 `x-load-test-run-id`, `x-load-test-protocol`, `x-load-test-size` and
-`x-load-test-scenario` request headers. The four **Load Test** fields
-match those headers, so a run id copied out of an exchange's headers —
+`x-load-test-scenario` request headers. A run that goes through
+pipelines also sends `x-load-test-door`, `x-load-test-pipeline-profile`
+and `x-load-test-pipeline-mode`. The **Load Test** fields match those
+headers, so a run id copied out of an exchange's headers —
 or out of a runner log — finds the rest of that run's traffic without
 typing a header name.
 

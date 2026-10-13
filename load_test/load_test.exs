@@ -2061,7 +2061,8 @@ defmodule LoadTest.Runner do
       http_methods: http_methods,
       payload_mode: payload_mode,
       replicates: cfg.replicates,
-      sampler_opts: [enabled: cfg.sampler_enabled, interval_ms: cfg.sample_interval_ms]
+      sampler_opts: [enabled: cfg.sampler_enabled, interval_ms: cfg.sample_interval_ms],
+      pipeline_tags: pipeline_tags(cfg)
     }
 
     Enum.map(scenarios, &run_one_scenario(&1, ctx))
@@ -2213,13 +2214,31 @@ defmodule LoadTest.Runner do
   # Observatory labels the column; it was `payload` until 2026-09-20, and the
   # search field still matches the old key so older runs stay findable.
   defp set_scenario_context(name, concurrency, ctx) do
-    Common.set_scenario_context(%{
+    %{
       protocol: ctx.protocol,
       scenario: name,
       size: ctx.payload_mode,
       concurrency: concurrency,
       methods: Enum.map_join(ctx.http_methods, ",", &to_string/1)
-    })
+    }
+    |> Map.merge(ctx.pipeline_tags)
+    |> Common.set_scenario_context()
+  end
+
+  # A pipeline run's axes, as scenario-context keys: every request then
+  # carries `x-load-test-door`, `x-load-test-pipeline-profile` and
+  # `x-load-test-pipeline-mode`, which the Search page matches as the
+  # `load_test_door`, `load_test_pipeline_profile` and
+  # `load_test_pipeline_mode` fields. A run without pipeline axes sends
+  # none of them, as before.
+  defp pipeline_tags(%{pipeline_axes?: false}), do: %{}
+
+  defp pipeline_tags(cfg) do
+    %{
+      "door" => cfg.door,
+      "pipeline-profile" => cfg.pipeline_profile,
+      "pipeline-mode" => cfg.pipeline_mode
+    }
   end
 
   defp run_scenario_mode(:direct, file_size_mb, concurrency, total, num_ports, iterations, ctx) do
