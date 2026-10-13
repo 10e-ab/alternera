@@ -1046,7 +1046,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     transport = socket_transport(upstream_socket)
 
     activate_result =
-      if defer_activate, do: :ok, else: set_active(upstream_socket, transport, :once)
+      if defer_activate, do: :ok, else: set_active(upstream_socket, transport)
 
     case activate_result do
       :ok ->
@@ -1282,7 +1282,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   end
 
   def handle_call(:activate, _from, state) do
-    case set_active(state.upstream_socket, state.upstream_transport, :once) do
+    case set_active(state.upstream_socket, state.upstream_transport) do
       :ok ->
         # Socket is now armed for reads — safe to publish in the registry.
         # Guard against double-registration if activate/1 is ever called twice.
@@ -1507,16 +1507,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           end)
 
         # A fatal frame already sent GOAWAY + broadcast_close and set `closing?`.
-        # Stop the holder instead of re-arming the socket — otherwise it would
-        # zombie, keep reading a connection every caller was already told is
-        # gone, and hold stream slots until the idle timer.
+        # Stop the holder instead of reading on — otherwise it would zombie,
+        # keep reading a connection every caller was already told is gone,
+        # and hold stream slots until the idle timer. The socket is
+        # `active: true` (see `set_active/2`): nothing to re-arm.
         if Map.get(state, :closing?, false) do
           {:stop, :normal, state}
         else
-          # `{:active, 16}` instead of a re-arm per delivery was tried on
-          # 2026-09-19 and measured no gain; the numbers are beside the
-          # matching re-arm in `H2HolderCodec.step/1`.
-          :ok = set_active(sock, state.upstream_transport, :once)
           {:noreply, state}
         end
 
@@ -2884,8 +2881,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   defp socket_transport(socket) when is_tuple(socket) and elem(socket, 0) == :sslsocket, do: :tls
   defp socket_transport(_), do: :tcp
 
-  defp set_active(socket, :tls, mode), do: :ssl.setopts(socket, active: mode)
-  defp set_active(socket, :tcp, mode), do: :inet.setopts(socket, active: mode)
+  # `active: true`, not `:once` (D-14, spec 047): the holder must go on
+  # reading while it is blocked in a send. An upstream like Bandit writes
+  # from the process that reads its connection, and reads nothing until the
+  # write is done; under `:once` the holder re-armed only between messages,
+  # so a holder blocked sending an upload left the upstream blocked sending a
+  # download, both TCP buffers filled, and neither side read until the 30 s
+  # send timeout (`H2Connector`) took the connection and every stream on it.
+  # With `active: true` the socket keeps delivering into the mailbox while
+  # the send waits. What can pile up there is bounded by the receive windows
+  # this holder grants (at most 4 MiB a stream, 16 MiB the connection): the credit is
+  # the backpressure, not the socket (see the RECEIVE-SIDE BACKPRESSURE
+  # INVARIANT above), and DATA past a window is refused when it is handled.
+  defp set_active(socket, :tls), do: :ssl.setopts(socket, active: true)
+  defp set_active(socket, :tcp), do: :inet.setopts(socket, active: true)
 
   # W8.3: every call site fires-and-forgets, so a failed upstream send
   # (GOAWAY/RST/WINDOW_UPDATE/DATA on a dying socket) was fully silent —
@@ -2895,6 +2904,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     case do_send_frame(state, frame) do
       :ok ->
         :ok
+
+      {:error, :timeout} = err ->
+        # The upstream read nothing for the whole send timeout and the socket
+        # is closed under every stream on it (`send_timeout_close`); the
+        # `:closed` failures that follow are its echo.
+        Logger.error(
+          "[H2ConnectionHolder] upstream send timed out " <>
+            "(#{state.upstream_transport} #{inspect(state.host)}:#{inspect(state.port)}): " <>
+            "the upstream stopped reading; the connection is closed with " <>
+            "#{map_size(state.streams)} stream(s) on it"
+        )
+
+        err
 
       {:error, reason} = err ->
         Logger.warning(
