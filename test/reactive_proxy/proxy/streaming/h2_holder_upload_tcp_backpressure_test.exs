@@ -12,12 +12,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderUploadTcpBackpressureTest do
   """
   use ExUnit.Case, async: true
 
-  alias ReactiveProxy.Proxy.Streaming.H2ConnectionHolder
+  alias ReactiveProxy.Proxy.Streaming.{H2ConnectionHolder, H2HpackCodecPair}
 
   @max_window 2_147_483_647
 
+  # `:socket_opts` go to both ends (an accepted socket takes the listener's).
   defp loopback_pair_with_holder(opts) do
-    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {socket_opts, opts} = Keyword.pop(opts, :socket_opts, [])
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true] ++ socket_opts)
     {:ok, port} = :inet.port(listener)
 
     parent = self()
@@ -30,7 +32,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderUploadTcpBackpressureTest do
       send(parent, {ref, sock})
     end)
 
-    {:ok, peer_sock} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+    {:ok, peer_sock} =
+      :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false] ++ socket_opts)
 
     holder_sock =
       receive do
@@ -136,6 +139,88 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderUploadTcpBackpressureTest do
 
     assert_receive {:h2_stream, ^ref, {:data_sent, 768}}, 500
     assert_receive {:h2_stream, ^ref, :flow_resumed}, 500
+  end
+
+  # D-14 (spec 047): an upstream that, like Bandit, writes from the process
+  # that reads its connection and reads nothing until the write is done. A
+  # holder blocked in `send` on an upload must still read what the upstream
+  # writes, or each write waits on the other until a send timeout takes the
+  # connection, and every stream on it, down. The socket buffers are pinned
+  # small (macOS would grow them past what the test writes) and each answer
+  # stays inside the 4 MiB stream window the holder grants, so the upstream
+  # needs no WINDOW_UPDATE to finish its write.
+  @downloads 3
+  @frames_per_download 64
+
+  test "an upstream writing while the holder is blocked in a send: both writes finish" do
+    {holder, peer} =
+      loopback_pair_with_holder(
+        peer_settings: [initial_window_size: @max_window],
+        local_initial_window_size: 4_194_304,
+        grow_conn_window: true,
+        conn_window_target: 16_777_216,
+        # `linger` 0: a failing run closes with bytes still queued, and
+        # a lingering close would hold the VM's exit.
+        socket_opts: [sndbuf: 32_768, recbuf: 32_768, linger: {true, 0}]
+      )
+
+    :ok = :gen_tcp.send(peer, encode_frame(0x8, 0, 0, <<0::1, @max_window - 65_535::31>>))
+
+    downloads =
+      for _ <- 1..@downloads do
+        {:ok, handle} =
+          H2ConnectionHolder.open_stream(
+            holder,
+            [{":method", "GET"}, {":scheme", "https"}, {":authority", "x"}, {":path", "/"}],
+            true
+          )
+
+        handle
+      end
+
+    {:ok, upload} = open_upload_stream(holder, ack_sends: true)
+
+    chunk = :binary.copy(<<0>>, 16_384)
+    for _ <- 1..1_600, do: H2ConnectionHolder.send_data_async(upload, chunk)
+    _ = sum_data_sent(upload.ref)
+    assert {:current_function, {:prim_inet, :send, _}} = Process.info(holder, :current_function)
+
+    upstream =
+      Task.async(fn ->
+        # Frame by frame, as Bandit writes: one large `send` is queued in
+        # the port whole and never blocks; the writes after it do.
+        frames = Enum.flat_map(downloads, &answer(&1.upstream_stream_id, chunk))
+        {Enum.each(frames, &(:ok = :gen_tcp.send(peer, &1))), read_all(peer)}
+      end)
+
+    result = Task.yield(upstream, 5_000) || Task.shutdown(upstream, :brutal_kill)
+    assert result, "the upstream's write never finished: the holder stopped reading"
+    {:ok, {:ok, received}} = result
+
+    assert received > 1_600 * byte_size(chunk)
+
+    for %{ref: ref} <- downloads,
+        do: assert(downloaded(ref) == @frames_per_download * byte_size(chunk))
+  end
+
+  defp answer(sid, chunk) do
+    {:ok, block, _hpack} =
+      H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), [{":status", "200"}])
+
+    body =
+      for i <- 1..@frames_per_download,
+          do: encode_frame(0x0, if(i == @frames_per_download, do: 0x1, else: 0x0), sid, chunk)
+
+    [encode_frame(0x1, 0x4, sid, block) | body]
+  end
+
+  defp downloaded(ref, acc \\ 0) do
+    receive do
+      {:h2_stream, ^ref, {:data, payload, true}} -> acc + byte_size(payload)
+      {:h2_stream, ^ref, {:data, payload, false}} -> downloaded(ref, acc + byte_size(payload))
+    after
+      2_000 -> flunk("a download stopped at #{acc} bytes")
+    end
   end
 
   test "without :ack_sends the owner gets no write reports", %{holder: holder} do

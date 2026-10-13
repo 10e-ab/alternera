@@ -786,6 +786,19 @@ TLS-in-TLS transport ignores the option on the inner socket, because the
 blocking write happens one level down: its proxy process sets the same
 pair on the outer socket it owns (<<inbound-lifecycle>>).
 
+A blocked write does not stop the holder reading. Its upstream socket is
+`active: true`, so frames keep arriving in its mailbox while a `send`
+waits. An upstream such as Bandit writes from the process that reads its
+connection and reads nothing until the write is done. With a re-arm per
+delivery (`active: :once`) a holder sending an upload and an upstream
+sending a download each waited for the other to read, both TCP buffers
+filled, and the 30-second send timeout took the connection down with
+every stream on it. The mailbox does not grow without bound: the upstream
+can send no more `DATA` than the receive windows the holder grants allow
+(at most 4 MiB a stream and 16 MiB the connection), and the holder widens them only
+for bytes its callers acknowledge. A send that does time out is logged as
+an error, with the number of streams it closed.
+
 A client can also stop a response without blocking any write, by keeping
 its HTTP/2 flow-control window closed. The response bytes then wait in the
 codec's per-stream `pending_send` queue, and with them the stream's
