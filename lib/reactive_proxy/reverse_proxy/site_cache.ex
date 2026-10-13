@@ -10,8 +10,15 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
       `{{:wildcard, suffix}, entry}` for `*.suffix` patterns, where `entry`
       is `%{site_id:, tenant_id:, upstream: %{scheme:, host:, port:},
       host_header_policy:, forward_headers:, cert_id:, hostname:}`.
-    * `:reverse_proxy_cert_paths` — `cert_id → {certfile, keyfile}` for
-      `sni_fun` handshake options (materialized PEMs on disk).
+    * `:reverse_proxy_cert_keys` — `cert_id → [cert: [der], key: {type, der}]`,
+      the `:ssl.handshake_continue/3` options for a site's certificate,
+      decoded from the database row on first use. The key never touches
+      disk. It used to be written as PEM files that every handshake
+      missing the cache rewrote in place, so concurrent first handshakes
+      could read a truncated file, and OTP's PEM cache (keyed by filename)
+      could keep the truncated content for its two-minute re-check
+      interval (divergence D-15). Handing `:ssl` DER leaves no file to
+      race on and no PEM cache entry.
 
   Both tables are created crash-survivably OUTSIDE this GenServer
   (SettingsCache pattern): `init_tables/0` runs from
@@ -52,9 +59,10 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
   alias ReactiveProxy.Proxy.ReverseSiteHostname
   alias ReactiveProxy.ReverseProxy.SiteCache.Matcher
   alias ReactiveProxy.SSL.ServerCertificate
+  alias ReactiveProxy.SSL.X509
 
   @vhosts_table :reverse_proxy_vhosts
-  @cert_paths_table :reverse_proxy_cert_paths
+  @cert_keys_table :reverse_proxy_cert_keys
   @default_refresh_ms 30_000
   @refresh_call_timeout 15_000
 
@@ -83,7 +91,7 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
   """
   @spec init_tables() :: :ok
   def init_tables do
-    Enum.each([@vhosts_table, @cert_paths_table], fn table ->
+    Enum.each([@vhosts_table, @cert_keys_table], fn table ->
       if :ets.whereis(table) == :undefined do
         :ets.new(table, [:set, :public, :named_table, {:read_concurrency, true}])
       end
@@ -157,52 +165,41 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
   end
 
   @doc """
-  Returns `{:ok, {certfile, keyfile}}` disk paths for a server
-  certificate, materializing the PEMs under `ssl_certs_dir/reverse` on
-  first use (key file mode 0600; key material never logged) and caching
-  the paths in `:reverse_proxy_cert_paths`.
+  Returns the `:ssl` options that serve a server certificate:
+  `{:ok, [cert: [leaf_der | chain_ders], key: {key_type, key_der}]}`.
+  Decoded from the database row (key decrypted through the Vault) on first
+  use and cached in `:reverse_proxy_cert_keys`; key material is never
+  logged and never written to disk.
+
+  Concurrent misses for the same certificate each decode it and insert the
+  same value; nothing is shared between them but the ETS row, so no
+  caller can observe a partial result.
 
   `tenant_id` scopes the DB read (`ServerCertificate` uses attribute
   multitenancy) — pass it when known (the vhost entry carries it); with
   `nil` the tenant is resolved by scanning the vhost table for a site
   referencing this certificate.
   """
-  @spec materialize_cert(String.t() | nil, String.t() | nil) ::
-          {:ok, {Path.t(), Path.t()}} | {:error, term()}
-  def materialize_cert(cert_id, tenant_id \\ nil)
+  @spec cert_options(String.t() | nil, String.t() | nil) ::
+          {:ok, keyword()} | {:error, term()}
+  def cert_options(cert_id, tenant_id \\ nil)
 
-  def materialize_cert(nil, _tenant_id), do: {:error, :no_certificate}
+  def cert_options(nil, _tenant_id), do: {:error, :no_certificate}
 
-  def materialize_cert(cert_id, tenant_id) when is_binary(cert_id) do
-    case cached_cert_paths(cert_id) do
-      {:ok, paths} -> {:ok, paths}
-      :miss -> do_materialize_cert(cert_id, tenant_id)
+  def cert_options(cert_id, tenant_id) when is_binary(cert_id) do
+    case cached_cert_options(cert_id) do
+      {:ok, options} -> {:ok, options}
+      :miss -> load_cert_options(cert_id, tenant_id)
     end
   end
 
   @doc """
-  Drops the cached cert paths and removes the materialized files for
-  `cert_id` (certificate update/destroy invalidation).
+  Drops the cached `:ssl` options for `cert_id` (certificate
+  update/destroy invalidation); the next handshake decodes the row again.
   """
   @spec invalidate_cert(String.t()) :: :ok
   def invalidate_cert(cert_id) when is_binary(cert_id) do
-    if table_exists?(@cert_paths_table), do: :ets.delete(@cert_paths_table, cert_id)
-
-    Enum.each([cert_file_path(cert_id), key_file_path(cert_id)], fn path ->
-      case File.rm(path) do
-        :ok ->
-          :ok
-
-        {:error, :enoent} ->
-          :ok
-
-        {:error, reason} ->
-          Logger.warning(
-            "[ReverseProxy.SiteCache] Failed to remove materialized cert file #{path}: #{inspect(reason)}"
-          )
-      end
-    end)
-
+    if table_exists?(@cert_keys_table), do: :ets.delete(@cert_keys_table, cert_id)
     :ok
   end
 
@@ -216,6 +213,7 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
     # Application.start, so entries survive a restart of this process).
     # Create them here only for standalone starts (tests).
     init_tables()
+    remove_legacy_cert_files()
 
     # Sites created before this supervisor started must be visible the
     # moment start_link returns (listener contract), so load synchronously.
@@ -462,13 +460,13 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
   end
 
   # ────────────────────────────────────────────────────────────────────
-  # Certificate materialization (CertificateManager pattern)
+  # Certificate options (DER, never on disk)
   # ────────────────────────────────────────────────────────────────────
 
-  defp cached_cert_paths(cert_id) do
-    if table_exists?(@cert_paths_table) do
-      case :ets.lookup(@cert_paths_table, cert_id) do
-        [{^cert_id, {certfile, keyfile}}] -> {:ok, {certfile, keyfile}}
+  defp cached_cert_options(cert_id) do
+    if table_exists?(@cert_keys_table) do
+      case :ets.lookup(@cert_keys_table, cert_id) do
+        [{^cert_id, options}] -> {:ok, options}
         [] -> :miss
       end
     else
@@ -476,13 +474,13 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
     end
   end
 
-  defp do_materialize_cert(cert_id, tenant_id) do
+  defp load_cert_options(cert_id, tenant_id) do
     with {:ok, tenant_id} <- resolve_cert_tenant(cert_id, tenant_id),
          {:ok, certificate} <- load_certificate(cert_id, tenant_id),
          {:ok, key_pem} <- decrypt_key(certificate),
-         {:ok, paths} <- write_cert_files(certificate, key_pem) do
-      if table_exists?(@cert_paths_table), do: :ets.insert(@cert_paths_table, {cert_id, paths})
-      {:ok, paths}
+         {:ok, options} <- decode_cert_options(certificate, key_pem) do
+      if table_exists?(@cert_keys_table), do: :ets.insert(@cert_keys_table, {cert_id, options})
+      {:ok, options}
     end
   end
 
@@ -499,7 +497,7 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
     else
       _ ->
         Logger.error(
-          "[ReverseProxy.SiteCache] Cannot materialize certificate #{cert_id}: no tenant given and no vhost entry references it"
+          "[ReverseProxy.SiteCache] Cannot load certificate #{cert_id}: no tenant given and no vhost entry references it"
         )
 
         {:error, :unknown_certificate_tenant}
@@ -535,46 +533,52 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
     end
   end
 
-  defp write_cert_files(certificate, key_pem) do
-    certfile = cert_file_path(certificate.id)
-    keyfile = key_file_path(certificate.id)
+  # Leaf first, then the chain, as `:ssl`'s `cert` option takes a list.
+  # The key's PEM type (`RSAPrivateKey`, `ECPrivateKey`, `PrivateKeyInfo`)
+  # is the `{type, der}` tag the `key` option expects.
+  defp decode_cert_options(certificate, key_pem) do
+    cert_ders =
+      X509.certificate_ders(certificate.cert_pem) ++
+        X509.certificate_ders(certificate.chain_pem || "")
 
-    cert_material =
-      case certificate.chain_pem do
-        nil -> certificate.cert_pem
-        chain_pem -> String.trim_trailing(certificate.cert_pem) <> "\n" <> chain_pem
-      end
+    case {cert_ders, X509.find_entry(key_pem, X509.private_key_entry_types())} do
+      {[_leaf | _], {:ok, {key_type, key_der, :not_encrypted}}} ->
+        {:ok, [cert: cert_ders, key: {key_type, key_der}]}
 
-    with :ok <- File.mkdir_p(reverse_certs_dir()),
-         # Lock the cert directory to the owner (0700) so the private key is
-         # never traversable by another local user during the brief window
-         # between File.write (umask, commonly 0644) and the 0600 chmod below.
-         # This path is deterministic and re-materialized on every cache load,
-         # so the per-file window would otherwise recur for the process lifetime.
-         :ok <- File.chmod(reverse_certs_dir(), 0o700),
-         :ok <- File.write(certfile, cert_material),
-         :ok <- File.write(keyfile, key_pem),
-         :ok <- File.chmod(keyfile, 0o600) do
-      {:ok, {certfile, keyfile}}
-    else
-      {:error, reason} ->
-        # Don't leave a world-readable partial key behind on failure.
-        File.rm(keyfile)
-
+      {[], _key} ->
         Logger.error(
-          "[ReverseProxy.SiteCache] Failed to materialize certificate #{certificate.id} to disk: #{inspect(reason)}"
+          "[ReverseProxy.SiteCache] Server certificate #{certificate.id} has no certificate in its cert_pem"
         )
 
-        {:error, {:materialization_failed, reason}}
+        {:error, :certificate_unreadable}
+
+      {_certs, _key} ->
+        # NEVER log key material — only the failure class.
+        Logger.error(
+          "[ReverseProxy.SiteCache] Server certificate #{certificate.id} has no usable unencrypted private key"
+        )
+
+        {:error, :key_unreadable}
     end
   end
 
-  defp cert_file_path(cert_id), do: Path.join(reverse_certs_dir(), "#{cert_id}.cert.pem")
-  defp key_file_path(cert_id), do: Path.join(reverse_certs_dir(), "#{cert_id}.key.pem")
-
-  defp reverse_certs_dir do
+  # Before D-15 the certificate and key were written as PEM files under
+  # `ssl_certs_dir/reverse` and handed to `:ssl` by path. Nothing reads
+  # them now; remove what an earlier version left behind so no private key
+  # lingers on disk.
+  defp remove_legacy_cert_files do
     storage_paths = Application.get_env(:reactive_proxy, :storage_paths, [])
-    Path.join(storage_paths[:ssl_certs_dir] || "priv/ssl/certs", "reverse")
+    dir = Path.join(storage_paths[:ssl_certs_dir] || "priv/ssl/certs", "reverse")
+
+    case File.rm_rf(dir) do
+      {:ok, _removed} ->
+        :ok
+
+      {:error, reason, path} ->
+        Logger.warning(
+          "[ReverseProxy.SiteCache] Failed to remove legacy certificate file #{path}: #{inspect(reason)}"
+        )
+    end
   end
 
   defp table_exists?(table), do: :ets.whereis(table) != :undefined

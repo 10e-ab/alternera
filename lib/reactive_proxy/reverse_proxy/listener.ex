@@ -21,7 +21,7 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
   `SiteCache.match/1`:
 
     * match with a certificate → `:ssl.handshake_continue/3` with that
-      site's materialized `certfile`/`keyfile` and
+      site's certificate and key as DER (`SiteCache.cert_options/2`) and
       `alpn_preferred_protocols: ["h2", "http/1.1"]`;
     * no match / absent SNI / site without certificate →
       `:ssl.handshake_cancel/1` — the handshake aborts with a fatal alert
@@ -325,7 +325,7 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
     hello_opts = [handshake: :hello, mode: :binary, active: false]
 
     # Feature 033: the handshake span starts at the paused hello, so the
-    # measured duration covers SNI resolution + certificate materialization +
+    # measured duration covers SNI resolution + certificate decoding +
     # the crypto — everything an operator would call "TLS setup cost".
     started_us = System.monotonic_time(:microsecond)
 
@@ -445,13 +445,13 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
 
   defp site_cert_options(%{cert_id: cert_id, tenant_id: tenant_id, hostname: hostname})
        when is_binary(cert_id) do
-    case SiteCache.materialize_cert(cert_id, tenant_id) do
-      {:ok, {certfile, keyfile}} ->
-        {:ok, [certfile: String.to_charlist(certfile), keyfile: String.to_charlist(keyfile)]}
+    case SiteCache.cert_options(cert_id, tenant_id) do
+      {:ok, options} ->
+        {:ok, options}
 
       {:error, reason} ->
         Logger.error(
-          "[ReverseProxy.Listener] failed to materialize certificate #{cert_id} " <>
+          "[ReverseProxy.Listener] failed to load certificate #{cert_id} " <>
             "for site hostname #{hostname}: #{inspect(reason)} — aborting handshake"
         )
 

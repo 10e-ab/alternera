@@ -76,11 +76,12 @@ will read the ClientHello. Instead the handler starts the handshake with
 the hello extensions, and resolves the site with `SiteCache.match/1`:
 
 * a site with a certificate continues the handshake with that site's
-  materialised `certfile` and `keyfile`, offering ALPN `h2` then
+  certificate chain and key as DER (`SiteCache.cert_options/2`, the
+  `:ssl` `cert` and `key` options), offering ALPN `h2` then
   `http/1.1`, on the cipher suites and signature schemes `SSL.TLSConfig`
   pins for both front doors (<<tls>>);
-* no SNI, no match, or a site whose certificate cannot be materialised
-  cancels the handshake with a fatal alert. No certificate is ever served
+* no SNI, no match, or a site whose certificate cannot be loaded or
+  decoded cancels the handshake with a fatal alert. No certificate is ever served
   for a name the cache does not hold and there is no default certificate,
   so a disabled site, an unlicensed one and a name that was never
   registered are indistinguishable from each other: the cache holds none
@@ -109,8 +110,8 @@ sequenceDiagram
     L->>SC: match("shop.example.com")
     alt site with a usable certificate
         SC-->>L: {:ok, entry}
-        L->>SC: materialize_cert(entry.cert_id, entry.tenant_id)
-        SC-->>L: {certfile, keyfile}
+        L->>SC: cert_options(entry.cert_id, entry.tenant_id)
+        SC-->>L: [cert: DERs, key: {type, DER}]
         L->>C: handshake_continue with the site's cert, ALPN h2 / http/1.1
         L->>I: handle_h2 or handle_h1_tls (site pinned)
     else no match, or no / unusable certificate
@@ -392,9 +393,22 @@ never resolved to one would be a fabricated attribution
   (hostnames are unique across the installation). A stored hostname that
   reads as a pattern or as any host, which `HostnameSyntax` never admits,
   is logged and left out;
-* `:reverse_proxy_cert_paths`, `cert_id` to `{certfile, keyfile}`, the PEM
-  files materialised on local disk from the encrypted database row, in a
-  directory locked to `0700` with the key file at `0600`.
+* `:reverse_proxy_cert_keys`, `cert_id` to the `:ssl` options
+  `[cert: [leaf | chain], key: {type, der}]`, decoded on the first
+  handshake that needs them from the database row, the key decrypted
+  through the Vault. Nothing is written to disk. Concurrent first
+  handshakes each decode the row and insert the same value, so none of
+  them can see a partial one. A certificate update or destroy deletes the
+  row (`SiteCache.RefreshChange`).
++
+Until divergence D-15 the certificate and key were written as PEM files
+under `ssl_certs_dir/reverse` and handed to `:ssl` as `certfile` and
+`keyfile`. Every handshake that missed the cache rewrote both files in
+place, so the concurrent handshakes right after a site was created could
+read an empty or half-written file and fail with an `internal_error`
+alert, and OTP's PEM cache, keyed by filename and re-checked every two
+minutes, could go on serving the truncated content. `SiteCache` removes
+that directory when it starts so no key an earlier version wrote lingers.
 
 Both tables are created by the application process at boot
 (`init_tables/0`), the same pattern as the settings cache, so a crash of
