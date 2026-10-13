@@ -112,14 +112,18 @@ defmodule ReactiveProxy.Observatory do
   def reverse_door_protocols, do: @reverse_door_protocols
 
   # Each preset expands to run-config keys; a key the trigger gives itself
-  # wins. Sized to finish inside the stuck-run cutoff (about 55 minutes for a
-  # whole parent run, research R8): about 40 s per single-scenario child
-  # run, measured on a developer machine in the 047 T076 matrix.
+  # wins. A preset names no scenarios: its runs take the configured ones
+  # (`TestWorker`'s `configured_scenarios/0`), as every other load run does,
+  # so a pipeline run compares with a plain one scenario for scenario.
+  # Sized to finish inside the stuck-run cutoff (about 55 minutes for a
+  # whole parent run, research R8), from the Observatory's own passed load
+  # runs at scenarios 1-5: about 25-55 s per small-payload child and about
+  # 95 s per large one, before the pipeline's own cost.
   #
   #   pipeline-smoke         5 profile/mode pairs x 2 doors x 2 protocols = 20 runs, ~20 min
-  #   pipeline-full-forward 13 pairs x 3 protocols = 39 runs, ~40 min
-  #   pipeline-full-reverse 13 pairs x 3 protocols = 39 runs, ~40 min
-  #   pipeline-large         3 pairs x 2 doors x 2 protocols = 12 large runs, ~25 min
+  #   pipeline-full-forward 13 pairs x 3 protocols = 39 runs, ~35 min
+  #   pipeline-full-reverse 13 pairs x 3 protocols = 39 runs, ~35 min
+  #   pipeline-large         3 pairs x 2 doors x 2 protocols = 12 large runs, ~20 min
   @presets %{
     "pipeline-smoke" => %{
       "pipeline_profiles" => ~w(none headers json_transform),
@@ -127,8 +131,7 @@ defmodule ReactiveProxy.Observatory do
       "modes" => ~w(interpreted compiled),
       "protocols" => ~w(http http2),
       "payloads" => ~w(small),
-      "methods" => ~w(get post),
-      "scenarios" => "1,2"
+      "methods" => ~w(get post)
     },
     "pipeline-full-forward" => %{
       "pipeline_profiles" =>
@@ -137,8 +140,7 @@ defmodule ReactiveProxy.Observatory do
       "modes" => ~w(interpreted compiled),
       "protocols" => ~w(http https http2),
       "payloads" => ~w(small),
-      "methods" => ~w(get post),
-      "scenarios" => "1,2"
+      "methods" => ~w(get post)
     },
     "pipeline-full-reverse" => %{
       "pipeline_profiles" =>
@@ -147,8 +149,7 @@ defmodule ReactiveProxy.Observatory do
       "modes" => ~w(interpreted compiled),
       "protocols" => ~w(http https http2),
       "payloads" => ~w(small),
-      "methods" => ~w(get post),
-      "scenarios" => "1,2"
+      "methods" => ~w(get post)
     },
     "pipeline-large" => %{
       "pipeline_profiles" => ~w(none large_body:hold large_body:stream),
@@ -156,8 +157,7 @@ defmodule ReactiveProxy.Observatory do
       "modes" => ~w(compiled),
       "protocols" => ~w(http http2),
       "payloads" => ~w(large),
-      "methods" => ~w(get post),
-      "scenarios" => "1,2"
+      "methods" => ~w(get post)
     }
   }
 

@@ -171,18 +171,19 @@ defmodule ReactiveProxyWeb.ObservatoryPipelineAxesTest do
       view |> element("#trend-mode-compiled") |> render_click()
       render(view)
 
+      # A run another async test completes broadcasts on `observatory:runs`
+      # and redraws the trends too, so each pattern names the shape it
+      # waits for (`assert_push_event` skips pushes that do not match): the
+      # Any view draws P50/P95/Avg, the split two pipeline lines.
       assert_push_event(view, "observatory:init", %{
         chart_id: "response-time-chart",
-        series_names: names
+        series_names: ["P50", "P95", "Avg"]
       })
 
-      # The first init is the Any view (plain runs); the click re-draws.
       assert_push_event(view, "observatory:init", %{
         chart_id: "response-time-chart",
-        series_names: names_after_click
+        series_names: [_, _] = names_after_click
       })
-
-      assert names == ["P50", "P95", "Avg"]
 
       assert Enum.sort(names_after_click) == [
                "http/Light (headers · forward · compiled) Avg",

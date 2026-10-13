@@ -69,6 +69,14 @@ defmodule ReactiveProxy.Observatory.TestWorkerPipelineAxesTest do
       assert expanded["pipeline_profiles"] == ["none", "headers", "json_transform"]
     end
 
+    test "no preset names scenarios: its runs take the configured ones, like any load run" do
+      for {name, preset} <- Observatory.presets() do
+        refute Map.has_key?(preset, "scenarios"), name
+      end
+
+      refute Map.has_key?(Observatory.expand_preset(%{"preset" => "pipeline-smoke"}), "scenarios")
+    end
+
     test "every preset key is a run-config key, so the run chain forwards it" do
       for {_name, preset} <- Observatory.presets(), key <- Map.keys(preset) do
         assert key in Observatory.run_config_keys(), key

@@ -458,9 +458,11 @@ and shows each run's axes in its header. Its report is named by the label
 is how the worker finds its metrics. A `preset`
 (`Observatory.presets/0`: `pipeline-smoke`, `pipeline-full-forward`,
 `pipeline-full-reverse`, `pipeline-large`) stands for a set of those keys
-plus protocols, payloads, methods and scenarios, and `Observatory.expand_preset/1`
+plus protocols, payloads and methods, and `Observatory.expand_preset/1`
 fills them in under any the trigger set itself; an unknown preset fails
-the run visibly. The presets are sized to finish inside the stuck-run
+the run visibly. A preset names no scenarios: its runs take the
+configured ones, as every other load run does, so a pipeline run and a
+plain one compare scenario for scenario. The presets are sized to finish inside the stuck-run
 cutoff below. A load schedule stores a preset, or its own doors, profiles
 and modes, in its `options` like any other run-config key, and
 `ScheduleWorker` forwards them with the rest. `replicates` and `ceilings` go to the runner as `-r` and the
