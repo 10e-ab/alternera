@@ -33,8 +33,9 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   the requests but not on all:
 
     * `x-loadtest-variant: body`: runs one of the `script` profile's body
-      pipelines instead of `script header`: on a POST, PUT or PATCH a script
-      reads `req.body`, on a GET one reads `res.body`.
+      pipelines instead of `script header`: a script decodes the JSON body,
+      builds a new object field by field and writes it back, the request's
+      on a POST, PUT or PATCH and the response's on a GET.
     * `x-loadtest-branch: a | b | c`: picks the `branching` profile's
       branch (anything else takes `otherwise`).
     * `x-loadtest-fail: 1`: makes the `branching` profile's Fail step fire
@@ -76,6 +77,31 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   # off is skipped, "body transformations are off for this tenant").
   @body_profiles ~w(json_transform script large_body:hold large_body:stream large_body:request)
   @caller_name "#{@name_prefix} caller"
+
+  @request_body_transform """
+  local input = json.decode(req.body)
+
+  local output = obj(
+    "name", input.name,
+    "timestamp", input.timestamp,
+    "email", input.email
+  )
+
+  return json.encode(output)
+  """
+
+  @response_body_transform """
+  local input = json.decode(res.body)
+
+  local output = obj(
+    "message", input.message,
+    "status", input.status,
+    "protocol", input.protocol,
+    "users", input.users
+  )
+
+  return json.encode(output)
+  """
   @secret_key "LOADTEST_KEY"
   @default_service_url "http://localhost:9999/health"
 
@@ -533,12 +559,12 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
            header_is("x-loadtest-variant", "body"),
            %{"type" => "method", "value" => ~w(POST PUT PATCH)}
          ],
+         # A JSON transform: decode the client's body (`name`, `email`,
+         # `timestamp` from the load clients), build a new object field by
+         # field and encode it as the request body the upstream gets.
          on_receive: [
-           script(~s|local b = req.body or "" return tostring(#b)|, %{
-             "target" => %{"in" => "vars", "name" => "blen"}
-           })
-         ],
-         on_send: [set_header("X-Loadtest-Body-Len", "${var.blen}")]
+           script(@request_body_transform, %{"target" => %{"in" => "request_body"}})
+         ]
        }},
       {"script body response",
        %{
@@ -546,12 +572,10 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
            header_is("x-loadtest-variant", "body"),
            %{"type" => "method", "value" => ~w(GET)}
          ],
-         # The script writes the header itself: a head step after it would
-         # run before the body phase and send the variable still empty.
+         # The same transform on the mock's answer (`/fast`, `/json`,
+         # `/health`): a field the answer lacks becomes null.
          on_send: [
-           script(~s|local b = res.body or "" return tostring(#b)|, %{
-             "target" => %{"in" => "response_headers", "name" => "X-Loadtest-Response-Len"}
-           })
+           script(@response_body_transform, %{"target" => %{"in" => "response_body"}})
          ]
        }}
     ]

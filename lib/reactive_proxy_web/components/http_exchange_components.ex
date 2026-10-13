@@ -24,6 +24,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias ReactiveProxyWeb.Components.DiffComponents
   alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.Components.MaskedValue
+  alias ReactiveProxyWeb.Components.PipelineExecutionComponents
   alias ReactiveProxyWeb.Components.TestExecutionComponents
   alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
   alias ReactiveProxyWeb.Tests.AssertionHelpers
@@ -1403,7 +1404,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                       frozen at insert time: data-return-to-current
                       refreshes return_to at click time. --%>
                 <.link
-                  navigate={build_edit_link("/pipelines/#{pipeline_info.id}/edit", @return_to)}
+                  navigate={
+                    PipelineExecutionComponents.pipeline_edit_path(
+                      pipeline_info.id,
+                      Map.get(pipeline_info, :tenant_id),
+                      @return_to
+                    )
+                  }
                   data-return-to-current
                   class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
                 >
@@ -2266,7 +2273,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             pipeline_info = %{
               id: pipeline_id,
               name: pipeline.name,
-              description: pipeline.description
+              description: pipeline.description,
+              tenant_id: pipeline.tenant_id
             }
 
             RecordCache.put(cache_key, pipeline_info, Defaults.monitor_record_cache_ttl_ms())
