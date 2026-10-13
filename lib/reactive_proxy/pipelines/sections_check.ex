@@ -21,11 +21,15 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
     * branch and catch conditions use the pipeline match's vocabulary
       (`Pipelines.Condition`) plus `var`, `response_status`,
       `response_header` and `error` (`Pipelines.Matcher.node_matches?/2`);
-      a body condition is refused (a choice is decided on the head: branch
-      on a variable a body step wrote), as is an unknown type;
+      a body condition is refused (branch on a variable a body step
+      wrote: a choice after a body step waits for the body), as is an
+      unknown type;
       `response_status` and `response_header` only in On send and On
       error;
-    * ids are unique across all sections and depths.
+    * ids are unique across all sections and depths;
+    * a step that only runs on the head (a Rewrite, a Configuration) is
+      refused inside a choice that waits for the body, one after a body
+      step (`Pipelines.Runner`), where it would never run.
 
   A message names the section and the node: `"on_receive step
   rewrite-1: …"`, or its path for a node without an id yet
@@ -43,6 +47,7 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
   alias ReactiveProxy.Pipelines.Condition
   alias ReactiveProxy.Pipelines.Matcher
   alias ReactiveProxy.Pipelines.Node
+  alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.Step
@@ -111,6 +116,7 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
 
     unchanged = Keyword.get(opts, :unchanged, %{})
     errors = errors ++ id_errors(normalized, unchanged)
+    errors = if errors == [], do: stranded_errors(normalized), else: errors
 
     case errors do
       [] ->
@@ -118,6 +124,27 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
 
       errors ->
         {:error, errors}
+    end
+  end
+
+  # A choice after a body step waits for the body (`Runner`): a step in it
+  # that only runs on the head would never run. The runner's own
+  # preparation says which (`stranded`), so the save and the walk agree.
+  defp stranded_errors(normalized) do
+    prepared =
+      Runner.prepare(%{
+        on_receive: Map.get(normalized, "on_receive", []),
+        on_send: Map.get(normalized, "on_send", [])
+      })
+
+    for section <- [:on_receive, :on_send],
+        Map.has_key?(normalized, Atom.to_string(section)),
+        step <- prepared |> Map.get(section, []) |> Node.steps_in(),
+        Map.has_key?(step, :stranded) do
+      {section,
+       "#{section} step #{Map.get(step, :id) || step.path}: this step runs on the head, but " <>
+         "the choice it is in waits for the body, because a step before it runs in the body " <>
+         "phase: move the step before that one, or write the header with a Transform"}
     end
   end
 

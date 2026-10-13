@@ -270,8 +270,8 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   a catch or On error). An empty list holds.
 
   The pipeline match's types read the request as `matches?/2` does; a body
-  condition never holds here (they are refused at save: a branch is
-  decided on the head). The node types:
+  condition never holds here (they are refused at save: a branch reads
+  heads and variables, never a body). The node types:
 
     * `var` — `name`, an optional `path` inside the variable
       (`JsonPath.dig/2`: text read as JSON first; a path that leads

@@ -196,7 +196,9 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     "description": "<text>", "enabled": false, "on_error": "continue",
     "timeout_ms": 2000}, or a container:
     {"type": "choice", "branches": [{"when": [<condition>...], "steps": [<node>...]}],
-     "otherwise": [<node>...]} runs the first branch whose conditions hold;
+     "otherwise": [<node>...]} runs the first branch whose conditions hold
+    (after a body step it waits for the body, so it sees the variables body
+    steps wrote; no Rewrite or Configuration inside such a choice);
     {"type": "try", "steps": [<node>...], "catches": [{"errors": ["timeout", ...],
      "when": [<condition>...], "steps": [<node>...], "then": "continue|propagate"}]}
     runs the first catch that matches a failure in its steps. Branch and

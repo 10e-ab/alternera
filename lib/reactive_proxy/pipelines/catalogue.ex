@@ -199,8 +199,8 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
       the sections a step may `read` and `write` it in;
     * `conditions` — the head condition types a pipeline match, a branch
       and a catch use (`match`), the types only a branch or a catch use
-      (`node`), and `body_conditions_allowed: false` (a branch or catch is
-      decided on the head);
+      (`node`), and `body_conditions_allowed: false` (a branch or catch reads
+      heads and variables, never a body);
     * `error_types` — `Runner.Error.types/0`;
     * `limits` — variables, timeouts, the deadline, the call depth, step
       ids and descriptions.
