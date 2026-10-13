@@ -392,12 +392,15 @@ SNI, use one mock port, and send no proxy credentials. Only `http`,
 
 The end of a run removes the profile through
 `LoadTestSetup.reset_tenant_settings/0`, which now also calls
-`PipelineProfiles.remove_all/1` (it leaves the tenant interpreted) and,
-for the Load Test tenant only, puts the held-bytes budget back to its
-configured value (`PipelineProbe.reset_budget_limit/1`): the budget is one
-for the whole instance, so resetting another tenant leaves it alone. Both
-need test mode, so a reset without it skips them: nothing could have
-installed a profile or cut the budget. `run_load_test.sh` sets an `EXIT`
+`PipelineProfiles.remove_all/1` (it leaves the tenant interpreted) and puts
+the held-bytes budget back to its configured value
+(`PipelineProbe.reset_budget_limit/1`). Both happen on the Load Test
+tenant's reset only: profiles are installed there alone, the budget is the
+whole instance's, and removing a profile drops the tenant's compiled
+version, which another tenant's reset must not do. Both also need test
+mode, so a reset without it skips them: nothing could have installed a
+profile or cut the budget. A profile whose install fails partway removes
+the pipelines it had created. `run_load_test.sh` sets an `EXIT`
 trap that calls the test API's tenant reset, which runs the same code, so
 an interrupted or failed run leaves no profile and no cut budget behind.
 

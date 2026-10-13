@@ -409,22 +409,25 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
 
   # Private functions
 
-  # A pipeline profile left by a run (`PipelineProfiles.install/4`) goes with
-  # the reset, which also puts the tenant back into interpreted mode. Only
-  # the Load Test tenant's reset also puts back the held-bytes budget a run
-  # may have cut (`--held-budget-mb`): the budget is one for the whole
-  # instance, and resetting another tenant must not change it. Both need test
-  # mode; without it nothing could have installed or cut them, so a reset
-  # skips them rather than log a refusal. A failure is logged; the reset
-  # stands.
-  defp remove_pipeline_profiles(tenant) do
+  # What a load run changes besides the tenant's settings goes with the
+  # Load Test tenant's reset: the pipeline profile (`PipelineProfiles.install/4`;
+  # removing it also puts the tenant back into interpreted mode) and a
+  # held-bytes budget the run cut (`--held-budget-mb`). Only that tenant's:
+  # profiles are installed there alone, the budget is the whole instance's,
+  # and removing a profile drops the tenant's compiled version, which another
+  # tenant's reset must not do. Both need test mode; without it nothing could
+  # have installed or cut them, so a reset skips them rather than log a
+  # refusal. A failure is logged; the reset stands.
+  defp remove_pipeline_profiles(%{name: @tenant_name} = tenant) do
     if ScopedEnv.get(:test_mode_enabled, false) == true do
       remove_profiles(tenant.id)
-      if tenant.name == @tenant_name, do: reset_held_budget()
+      reset_held_budget()
     end
 
     :ok
   end
+
+  defp remove_pipeline_profiles(_other_tenant), do: :ok
 
   defp remove_profiles(tenant_id) do
     case PipelineProfiles.remove_all(tenant_id) do

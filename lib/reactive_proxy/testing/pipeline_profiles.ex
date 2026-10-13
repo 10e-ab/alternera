@@ -98,7 +98,7 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
          {:ok, mode} <- check_mode(mode),
          :ok <- remove_pipelines(tenant_id),
          :ok <- remove_support(tenant_id),
-         {:ok, ids} <- create_profile(tenant_id, profile, opts),
+         {:ok, ids} <- create_profile_or_undo(tenant_id, profile, opts),
          :ok <- put_body_transformations(tenant_id, profile in @body_profiles),
          {:ok, version} <- apply_mode(tenant_id, mode) do
       {:ok, %{pipeline_ids: ids, compiled_version: version}}
@@ -132,6 +132,21 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
             inspect(reason)
         )
 
+        error
+    end
+  end
+
+  # A profile whose creation fails partway is not left half installed: the
+  # pipelines it did create go again (the failure itself is logged by
+  # `install/4`).
+  defp create_profile_or_undo(tenant_id, profile, opts) do
+    case create_profile(tenant_id, profile, opts) do
+      {:ok, _ids} = ok ->
+        ok
+
+      {:error, _reason} = error ->
+        _ = remove_pipelines(tenant_id)
+        _ = remove_support(tenant_id)
         error
     end
   end
