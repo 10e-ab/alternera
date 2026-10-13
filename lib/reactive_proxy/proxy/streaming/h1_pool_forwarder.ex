@@ -6090,6 +6090,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # re-decoded (the translator expects entity bytes — H2 DATA has no chunked
   # framing) with trailers riding via `feed_trailers/2` exactly like the
   # socket-drain path.
+  #
+  # Either way the body goes in 64 KiB pieces at the pace the upstream takes
+  # it (`feed_entity/5`): a held body can be far larger than the holder's
+  # per-stream send queue (`:h2_max_pending_send_per_stream`, 16 MiB), and
+  # fed all at once it overflowed that queue and the stream was aborted
+  # (divergence D-13).
   defp feed_prebuffered_body_to_translator(
          state,
          %{body_mode: :content_length} = parsed,
@@ -6097,18 +6103,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
          rec_acc,
          raw_body
        ) do
-    rec_acc =
-      raw_body
-      |> prebuffered_chunks()
-      |> Enum.reduce(rec_acc, fn chunk, rec_acc ->
-        :ok = feed_body(handle, chunk, false)
-        # Upload finished at prebuffer time; the upstream dial that
-        # preceded this feed is not upload time.
-        Recording.capture_request_data(rec_acc, chunk, Map.get(parsed, :body_received_mono))
-      end)
+    # Upload finished at prebuffer time; the upstream dial that preceded
+    # this feed is not upload time.
+    at = Map.get(parsed, :body_received_mono)
 
-    :ok = feed_body(handle, <<>>, true)
-    {:ok, state, rec_acc}
+    case feed_entity({:ok, state, rec_acc, %{paused?: false}}, handle, raw_body, at) do
+      {:ok, state, rec_acc, _bp} ->
+        :ok = feed_body(handle, <<>>, true)
+        {:ok, state, rec_acc}
+
+      stopped ->
+        stopped
+    end
   end
 
   defp feed_prebuffered_body_to_translator(
@@ -6123,28 +6129,42 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     result =
       raw_body
       |> prebuffered_chunks()
-      |> Enum.reduce_while({H1ChunkedDecoder.new(unwrap: true), rec_acc}, fn chunk,
-                                                                             {dec, rec_acc} ->
-        case H1ChunkedDecoder.feed(dec, chunk) do
-          {:more, body, dec} ->
-            {:cont, {dec, feed_entity_chunk(handle, rec_acc, body, at)}}
+      |> Enum.reduce_while(
+        {H1ChunkedDecoder.new(unwrap: true), {:ok, state, rec_acc, %{paused?: false}}},
+        fn chunk, {dec, fed} ->
+          case H1ChunkedDecoder.feed(dec, chunk) do
+            {:more, body, dec} ->
+              case feed_entity(fed, handle, body, at) do
+                {:ok, _, _, _} = fed -> {:cont, {dec, fed}}
+                stopped -> {:halt, stopped}
+              end
 
-          {:done, body, _leftover, trailers} ->
-            {:halt, {:done, feed_entity_chunk(handle, rec_acc, body, at), trailers}}
+            {:done, body, _leftover, trailers} ->
+              case feed_entity(fed, handle, body, at) do
+                {:ok, state, rec_acc, _bp} -> {:halt, {:done, state, rec_acc, trailers}}
+                stopped -> {:halt, stopped}
+              end
 
-          other ->
-            {:halt, {:error, other}}
+            other ->
+              {:halt, {:decode_error, other}}
+          end
         end
-      end)
+      )
 
     case result do
-      {:done, rec_acc, request_trailers} ->
+      {:done, state, rec_acc, request_trailers} ->
         case request_trailers do
           [] -> :ok = feed_body(handle, <<>>, true)
           trailers -> :ok = feed_trailers(handle, trailers)
         end
 
         {:ok, state, rec_acc}
+
+      {:done_early, _state, _rec_acc, _summary} = stopped ->
+        stopped
+
+      {:error, _reason, _state, _rec_acc} = stopped ->
+        stopped
 
       other ->
         # `prebuffer_request_body/3` and `read_request_entity/3` only keep
@@ -6159,12 +6179,91 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp feed_entity_chunk(_handle, rec_acc, <<>>, _at), do: rec_acc
+  # Entity bytes of a prebuffered body to the translator, 64 KiB at a time,
+  # each piece only once the translator is not holding the upload paused:
+  # the same `:flow_paused` / `:flow_resumed` the socket drain honours
+  # (`drain_inbound_body_to_translator/5`). `fed` is
+  # `{:ok, state, rec_acc, bp}`; a translator that finished early or a pause
+  # that outlasts the read timeout stops the feed with the drain's own
+  # `{:done_early, …}` / `{:error, …}` results.
+  defp feed_entity(fed, _handle, <<>>, _at), do: fed
 
-  defp feed_entity_chunk(handle, rec_acc, body, at) do
-    :ok = feed_body(handle, body, false)
-    Recording.capture_request_data(rec_acc, body, at)
+  defp feed_entity(fed, handle, body, at) do
+    body
+    |> bridge_pieces()
+    |> Enum.reduce_while(fed, fn piece, {:ok, state, rec_acc, bp} ->
+      case feed_entity_piece(state, handle, rec_acc, piece, at, bp) do
+        {:ok, _, _, _} = fed -> {:cont, fed}
+        stopped -> {:halt, stopped}
+      end
+    end)
   end
+
+  defp feed_entity_piece(state, handle, rec_acc, piece, at, bp) do
+    case check_translator_backpressure(handle, bp) do
+      {:halt, summary, _bp} ->
+        {:done_early, state, rec_acc, summary}
+
+      {:cont, %{paused?: true}} ->
+        {waited, state} =
+          timed_upstream(state, fn ->
+            wait_for_resume_or_done(handle, state.effective_read_timeout_ms)
+          end)
+
+        case waited do
+          {:resumed, bp} -> feed_entity_piece(state, handle, rec_acc, piece, at, bp)
+          {:done_early, summary} -> {:done_early, state, rec_acc, summary}
+          {:error, reason} -> {:error, reason, state, rec_acc}
+        end
+
+      {:cont, bp} ->
+        :ok = feed_body(handle, piece, false)
+        rec_acc = Recording.capture_request_data(rec_acc, piece, at)
+
+        # Read from memory or a file, the pieces come faster than the
+        # translator hands them on; without the barrier the whole body
+        # would wait in its mailbox before its `:flow_paused` got here.
+        case H1ToH2Translator.barrier(handle, state.effective_read_timeout_ms) do
+          :ok ->
+            {:ok, state, rec_acc, bp}
+
+          {:down, reason} ->
+            translator_gone(state, handle, rec_acc, reason)
+
+          :timeout ->
+            Logger.error(
+              "[H1PoolForwarder] H1→H2 bridge translator did not take a request " <>
+                "body piece within #{state.effective_read_timeout_ms}ms"
+            )
+
+            {:error, :backpressure_timeout, state, rec_acc}
+        end
+    end
+  end
+
+  # The translator finished while the body was being fed: with its summary
+  # when it sent one before exiting, else as a crash.
+  defp translator_gone(state, handle, rec_acc, reason) do
+    ref = handle.ref
+
+    receive do
+      {:h1_to_h2_translator, ^ref, {:exchange_done, summary}} ->
+        {:done_early, state, rec_acc, summary}
+    after
+      0 ->
+        Logger.error(
+          "[H1PoolForwarder] H1→H2 bridge translator died while the request body " <>
+            "was fed: #{inspect(reason)}"
+        )
+
+        {:error, {:translator_down, reason}, state, rec_acc}
+    end
+  end
+
+  # A binary in 64 KiB pieces as well, not whole: one piece larger than the
+  # holder's per-stream send queue would overflow it however it is paced.
+  defp bridge_pieces(body) when is_binary(body), do: Body.stream({:inline, body})
+  defp bridge_pieces(body), do: Body.stream(body)
 
   # A prebuffered body in the pieces it is sent in: a binary whole, a held
   # body (`Pipelines.Body`) 64 KiB at a time, read as it is sent.

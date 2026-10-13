@@ -36,6 +36,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     BodyRewrite,
     ExchangeHeads,
     H2ConnectionHolder,
+    H2HolderCodec,
     LocalAnswer,
     ResponsePipelineTransforms,
     SpyInjection,
@@ -68,9 +69,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # Request bytes cast to the holder and not yet reported written: the owner
   # is paused at the HIGH mark and resumed at the LOW one (see
   # `sync_owner_pause/1`). Same marks as `H2HolderCodec`'s bridge pause, and
-  # the gap absorbs the chunks the owner reads before it sees the pause.
+  # the gap absorbs the chunks the owner reads before it sees the pause. The
+  # high mark is a quarter of the holder's per-stream send queue when that
+  # is lowered (`upload_marks/0`), so what waits for the window stays under it.
   @upload_in_flight_high 1 * 1024 * 1024
-  @upload_in_flight_low 256 * 1024
 
   ## ── public API ─────────────────────────────────────────────────────────
 
@@ -265,6 +267,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               # owner paused, whether the holder's send window does, and what
               # the owner was last told.
               upload_in_flight: 0,
+              upload_marks: upload_marks(),
               in_flight_paused?: false,
               holder_paused?: false,
               owner_paused?: false,
@@ -639,6 +642,32 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     :ok
   end
 
+  @doc """
+  Wait until the translator has taken every body piece fed before this call.
+  A `:flow_paused` those pieces raised reaches the owner before the answer
+  (messages between two processes keep their order), so an owner that feeds
+  from memory or a file, faster than the translator casts, cannot run more
+  than one piece past the pause. Returns `:ok`, `{:down, reason}` when the
+  translator is gone, or `:timeout`.
+  """
+  @spec barrier(handle(), timeout()) :: :ok | {:down, term()} | :timeout
+  def barrier(%{pid: pid}, timeout_ms) do
+    mon = Process.monitor(pid)
+    tag = make_ref()
+    send(pid, {:barrier, self(), tag})
+
+    result =
+      receive do
+        {^tag, :barrier} -> :ok
+        {:DOWN, ^mon, :process, _pid, reason} -> {:down, reason}
+      after
+        timeout_ms -> :timeout
+      end
+
+    Process.demonitor(mon, [:flush])
+    result
+  end
+
   @doc "Push H1 chunked trailers to the outbound H2 trailing HEADERS."
   @spec feed_trailers(handle(), [{String.t(), String.t()}]) :: :ok
   def feed_trailers(%{pid: pid}, h1_trailers) do
@@ -708,6 +737,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
       {:feed_trailers, h1_trailers} ->
         {:cont, forward_request_trailers(state, h1_trailers)}
+
+      # `barrier/2`: every body piece sent before it has been handed to the
+      # holder, and any `:flow_paused` it raised is already on its way.
+      {:barrier, from, tag} ->
+        send(from, {tag, :barrier})
+        {:cont, state}
 
       {:h2_stream, ref, event} when ref == state.stream_handle.ref ->
         {:cont, handle_outbound_event(state, event)}
@@ -874,7 +909,22 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   end
 
   defp fail_final_body_send(state, {:error, reason}) do
-    Logger.warning("[H1ToH2Translator] outbound send_data failed: #{inspect(reason)}")
+    # An earlier async chunk that failed (the holder's per-stream send queue
+    # overflowed, say) released the stream, and its `{:send_error, _}` event
+    # is still queued behind the body messages: that is the cause, the final
+    # send's `:no_such_stream` only its echo.
+    reason = consume_async_send_error(state) || reason
+
+    # The client gets the fallback 502 when no response head went out yet;
+    # after one, the request side merely ended early.
+    if is_nil(state.response_status) do
+      Logger.error(
+        "[H1ToH2Translator] outbound send_data failed before a response: " <>
+          "#{inspect(reason)}; answering 502"
+      )
+    else
+      Logger.warning("[H1ToH2Translator] outbound send_data failed: #{inspect(reason)}")
+    end
 
     # We can't complete the request body, so the upstream stream must
     # not be left half-open waiting for DATA that will never arrive
@@ -906,6 +956,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       {:h2_stream, ^stream_ref, {:rst_stream, @h2_refused_stream}} -> true
     after
       0 -> false
+    end
+  end
+
+  defp consume_async_send_error(state) do
+    stream_ref = state.stream_handle.ref
+
+    receive do
+      {:h2_stream, ^stream_ref, {:send_error, reason}} -> reason
+    after
+      0 -> nil
     end
   end
 
@@ -1091,7 +1151,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # and is reported written without ever having been counted.
   defp handle_outbound_event(state, {:data_sent, nbytes}) do
     in_flight = max(state.upload_in_flight - nbytes, 0)
-    resumed? = state.in_flight_paused? and in_flight <= @upload_in_flight_low
+    resumed? = state.in_flight_paused? and in_flight <= state.upload_marks.low
 
     sync_owner_pause(%{
       state
@@ -1108,8 +1168,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     sync_owner_pause(%{
       state
       | upload_in_flight: in_flight,
-        in_flight_paused?: state.in_flight_paused? or in_flight >= @upload_in_flight_high
+        in_flight_paused?: state.in_flight_paused? or in_flight >= state.upload_marks.high
     })
+  end
+
+  # The holder reads the same `:h2_max_pending_send_per_stream` setting.
+  defp upload_marks do
+    high = min(@upload_in_flight_high, div(H2HolderCodec.max_pending_send_per_stream(), 4))
+    %{high: high, low: div(high, 4)}
   end
 
   defp sync_owner_pause(state) do

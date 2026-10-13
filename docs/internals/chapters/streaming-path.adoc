@@ -948,11 +948,20 @@ HTTP/1.1 codec, which then stops reading the client socket until it is
 resumed. Two conditions pause it, and the translator tells the owner only
 when their combination changes: the holder's send window for the stream
 has run out (the holder's `:flow_paused` and `:flow_resumed`), or more
-than 1 MiB of request body is cast to the holder and not yet reported
-written by `{:data_sent, n}`, released again at 256 KiB. The second
-condition covers an upstream that keeps its HTTP/2 windows open but does
-not read its TCP socket: the holder then blocks in `send` without ever
-raising `:flow_paused`, and the casts wait in its mailbox.
+than the high mark of request body is cast to the holder and not yet
+reported written by `{:data_sent, n}`, released again at a quarter of it.
+The high mark is 1 MiB, or a quarter of the holder's per-stream send queue
+(`:h2_max_pending_send_per_stream`) when that is set below 4 MiB
+(`upload_marks/0`). The second condition covers an upstream that keeps its
+HTTP/2 windows open but does not read its TCP socket: the holder then
+blocks in `send` without ever raising `:flow_paused`, and the casts wait
+in its mailbox. A body the codec already holds (`:prebuffered_body`) is
+fed by `feed_entity/4` in 64 KiB pieces, each after a
+`H1ToH2Translator.barrier/2`, because from memory or a file the pieces
+come faster than the translator casts them: without the barrier the whole
+body reached its mailbox before the pause reached the codec, and the
+holder reset the stream when more than its per-stream cap waited for the
+window.
 
 A bridge that cannot
 get an H1 pool worker

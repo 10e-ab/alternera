@@ -23,9 +23,6 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyBridgesTest do
     4. No limit (`body_max_bytes: 0`) and 20 MiB (`:large_body`): spooled
        and rewritten.
 
-  Over the H1→H2 bridge a 20 MiB rewritten request can overflow the
-  upstream stream's send queue and be answered 502 (D-13, pinned).
-
   Forward door only: a reverse site's upstream speaks what its site says,
   so the tenant's outbound protocol cannot make a bridge there (M-fwd).
   Every test checks the upstream saw the other HTTP version (the bridge
@@ -210,17 +207,14 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyBridgesTest do
 
     request = post(ctx, "/brg-unlimited/echo", size)
 
-    if ctx.protocol == :bridge_h1_h2 and request.status == 502 do
-      # Pins D-13 (spec 047): the H1→H2 bridge queues the rewritten body
-      # without pacing, so an upstream reading slowly overflows the 16 MiB
-      # stream queue and the stream is aborted (intermittent). Drop this
-      # branch when task chip task_04d41f46 lands.
-      IO.puts("#{ctx.label}: D-13 seen: the bridged 20 MiB request was aborted (502)")
-    else
-      assert echo(ctx, request)["body_sha256"] == hex(rewritten_sha(size, 21))
-      assert_bridged(ctx, request)
-      assert %{"status" => "applied"} = body_phase(ctx, request, "request")
-    end
+    # D-13 (spec 047), fixed: the H1→H2 bridge feeds the rewritten body at
+    # the upstream's pace instead of overflowing the 16 MiB stream queue.
+    assert request.status == 200,
+           "#{ctx.label}: #{inspect(request.status)} #{inspect(request.error)}"
+
+    assert echo(ctx, request)["body_sha256"] == hex(rewritten_sha(size, 21))
+    assert_bridged(ctx, request)
+    assert %{"status" => "applied"} = body_phase(ctx, request, "request")
 
     response = get(ctx, "/brg-unlimited/", size)
 

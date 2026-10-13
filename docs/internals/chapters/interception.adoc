@@ -2300,7 +2300,10 @@ the holder's `{:data_sent, n}`, or against `{:bridge, translator}`,
 continued on the H2→H1 translator's `{:ack_recv, n}`, so at most the high
 water waits in the holder's queue or the translator's mailbox; END_STREAM
 rides on the last chunk or on the trailers after it, and the request is
-recorded before the upload starts. A source closes its file descriptor
+recorded before the upload starts. Over the H1→H2 bridge,
+`H1PoolForwarder` feeds a held request body to the translator in 64 KiB
+pieces under the bridge's upload pause (streaming-path chapter), whose
+high mark is the same quarter of the cap. A source closes its file descriptor
 when done; the file is released with the stream's `held_bodies`. The
 over-the-hold prefixes above still go whole, since they must precede the
 live DATA, and the 16 MiB rule bounds them. The 4 MiB receive windows
