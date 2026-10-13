@@ -25,8 +25,9 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyStreamingTest do
       skipped with that reason.
     * B-26 (forward door): an HTTP/1.0 client cannot take a chunked
       answer, so a response within the pipeline's hold is held and sent
-      with a length. One over the hold goes through untouched, never
-      chunked (D-11, fixed).
+      with a length. One over the hold goes through untouched,
+      close-delimited: no `Transfer-Encoding`, the upstream's chunks
+      decoded, the connection closed after it (D-11, fixed as F38).
     * B-27: the upstream drops the connection after a streamed 10 MiB
       request began: the proxy does not retry it (the upstream sees the
       request once).
@@ -289,7 +290,9 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyStreamingTest do
       assert BodyGen.sha256_of(body) == appended_sha(size, 56)
 
       # Over the hold (no pipeline limit, so the tenant's 1 MiB cap) the
-      # steps are bypassed and the upstream's chunked answer is relayed.
+      # steps are bypassed and the upstream's chunked answer goes through
+      # untouched. RFC 9112 §6.1: never `Transfer-Encoding` to an HTTP/1.0
+      # client, so it is decoded and close-delimited (D-11, fixed as F38).
       {status, headers, body} =
         http10_get(
           PipelineClient.new_test_id(),
@@ -297,10 +300,10 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyStreamingTest do
         )
 
       assert status == 200
-
-      # RFC 9112 §6.1: no Transfer-Encoding toward an HTTP/1.0 client (D-11,
-      # fixed); the bypassed body arrives as the upstream sent it.
       refute Map.has_key?(headers, "transfer-encoding"), "#{ctx.label}: #{inspect(headers)}"
+      refute Map.has_key?(headers, "content-length"), "#{ctx.label}: #{inspect(headers)}"
+      assert headers["connection"] == "close", "#{ctx.label}: #{inspect(headers)}"
+      assert byte_size(body) == size
       assert BodyGen.sha256_of(body) == BodyGen.sha256(size, 56, :binary)
 
       settle(ctx)

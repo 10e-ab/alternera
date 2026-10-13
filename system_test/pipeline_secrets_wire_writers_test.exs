@@ -58,7 +58,9 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsWireWritersTest do
 
     H.create_pipeline!(ctx, "body", "/ww-body", %{
       on_receive: [
-        H.transform([%{"action" => "json_set", "field" => "token", "value" => SecretVars.ref(@key)}])
+        H.transform([
+          %{"action" => "json_set", "field" => "token", "value" => SecretVars.ref(@key)}
+        ])
       ]
     })
 
@@ -120,7 +122,10 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsWireWritersTest do
     assert echo["headers"]["x-script-token"] == ["Bearer #{@secret_value}"]
 
     exchange = H.recorded!(ctx, response.test_id)
-    assert SecretVars.header(exchange.request_headers, "x-script-token") == "Bearer #{SecretVars.ref(@key)}"
+
+    assert SecretVars.header(exchange.request_headers, "x-script-token") ==
+             "Bearer #{SecretVars.ref(@key)}"
+
     SecretVars.refute_leak(exchange.request_headers, @key, @secret_value, "the recorded headers")
 
     execution = H.execution!(ctx, response.test_id)
@@ -144,16 +149,10 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsWireWritersTest do
     assert PipelineUpstream.seen(ctx.upstreams, response.test_id) == [],
            "#{ctx.label}: the request reached the upstream"
 
-    if ctx.door == :reverse and ctx.protocol == :http2 do
-      # Pins D-7 (spec 047): at the reverse door over HTTP/2 the refusal
-      # resets the stream (INTERNAL_ERROR) instead of answering 502 as the
-      # forward door does; it still fails closed. Flip when D-7 is fixed.
-      assert match?(%{reason: {:server_closed_request, :internal_error}}, response.error),
-             "#{ctx.label}: status #{inspect(response.status)} error #{inspect(response.error)}"
-    else
-      assert response.status == 502,
-             "#{ctx.label}: status #{inspect(response.status)} error #{inspect(response.error)} body #{inspect(response.body)}"
-    end
+    # D-7 (spec 047, fixed by PR #257): the reverse door over HTTP/2 answers
+    # 502 too, instead of resetting the stream.
+    assert response.status == 502,
+           "#{ctx.label}: status #{inspect(response.status)} error #{inspect(response.error)} body #{inspect(response.body)}"
   end
 
   test "5. a secret deleted after the pipeline was saved fails closed", ctx do
@@ -161,7 +160,9 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsWireWritersTest do
     path = "/ww-gone-#{ctx.mode}-#{ctx.protocol}"
 
     H.create_pipeline!(ctx, "gone #{ctx.protocol}", path, %{
-      on_receive: [Map.put(H.set_header("X-Gone", SecretVars.ref(@gone_key)), "id", "gone-secret")]
+      on_receive: [
+        Map.put(H.set_header("X-Gone", SecretVars.ref(@gone_key)), "id", "gone-secret")
+      ]
     })
 
     :ok = SecretVars.delete(ctx, id)
@@ -222,21 +223,36 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsRetryTest do
     })
 
     {response, test_id} = SystemTestHelper.make_proxy_request(to: "http://localhost:#{port}/wwr")
-    assert response.status == 200, "the retry did not get through: #{response.status} #{response.body}"
+
+    assert response.status == 200,
+           "the retry did not get through: #{response.status} #{response.body}"
 
     [first, second] = Task.await(heads, 15_000)
-    assert first =~ "x-partner-token: Bearer #{@secret_value}\r\n" or first =~ ~r/x-partner-token: Bearer #{Regex.escape(@secret_value)}/i
+
+    assert first =~ "x-partner-token: Bearer #{@secret_value}\r\n" or
+             first =~ ~r/x-partner-token: Bearer #{Regex.escape(@secret_value)}/i
+
     assert second =~ ~r/x-partner-token: Bearer #{Regex.escape(@secret_value)}/i
 
     exchange = H.recorded!(ctx, test_id)
-    assert SecretVars.header(exchange.request_headers, "x-partner-token") == "Bearer #{SecretVars.ref(@key)}"
-    SecretVars.refute_leak(Map.take(exchange, [:request_headers, :url]), @key, @secret_value, "the recording")
+
+    assert SecretVars.header(exchange.request_headers, "x-partner-token") ==
+             "Bearer #{SecretVars.ref(@key)}"
+
+    SecretVars.refute_leak(
+      Map.take(exchange, [:request_headers, :url]),
+      @key,
+      @secret_value,
+      "the recording"
+    )
   end
 
   # Accepts two connections: closes the first after reading its head, and
   # answers the second with 200. The task returns both heads.
   defp start_close_then_answer_upstream do
-    {:ok, listen} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+    {:ok, listen} =
+      :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+
     {:ok, port} = :inet.port(listen)
 
     task =
@@ -247,7 +263,13 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsRetryTest do
 
         {:ok, second} = :gen_tcp.accept(listen, 10_000)
         second_head = recv_head(second, <<>>)
-        :ok = :gen_tcp.send(second, "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok")
+
+        :ok =
+          :gen_tcp.send(
+            second,
+            "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok"
+          )
+
         :gen_tcp.close(second)
         :gen_tcp.close(listen)
         [first_head, second_head]
@@ -313,7 +335,10 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsReverseWritersTest do
     {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
 
     on_exit(fn ->
-      SystemTestHelper.update_tenant_outbound_protocol(SystemTestHelper.get_system_test_tenant(), :http1)
+      SystemTestHelper.update_tenant_outbound_protocol(
+        SystemTestHelper.get_system_test_tenant(),
+        :http1
+      )
     end)
 
     {:ok, _} =
@@ -330,7 +355,9 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsReverseWritersTest do
 
     response = request(site_ctx, :http1, "/wwv-h1h2")
     assert_values_and_text(site_ctx, response)
-    assert H.recorded!(ctx, response.test_id).upstream_protocol == "HTTP/2", "the bridge did not engage"
+
+    assert H.recorded!(ctx, response.test_id).upstream_protocol == "HTTP/2",
+           "the bridge did not engage"
   end
 
   test "2. HTTP/2 client to an HTTP/1.1-only upstream (H2→H1)", ctx do
@@ -370,7 +397,9 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsReverseWritersTest do
     H.create_pipeline!(site_ctx, "ws", "/wwv-ws", %{on_receive: [secret_header()]})
 
     test_id = "wwv-ws-#{System.unique_integer([:positive])}"
-    {:ok, sock} = :gen_tcp.connect(~c"127.0.0.1", ReverseSite.http_port(), [:binary, active: false], 5_000)
+
+    {:ok, sock} =
+      :gen_tcp.connect(~c"127.0.0.1", ReverseSite.http_port(), [:binary, active: false], 5_000)
 
     :ok =
       :gen_tcp.send(
@@ -392,14 +421,20 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsReverseWritersTest do
     refute head =~ SecretVars.stamped(@key)
 
     exchange = H.recorded!(ctx, test_id)
-    assert SecretVars.header(exchange.request_headers, "x-partner-token") == "Bearer #{SecretVars.ref(@key)}"
+
+    assert SecretVars.header(exchange.request_headers, "x-partner-token") ==
+             "Bearer #{SecretVars.ref(@key)}"
   end
 
   defp secret_header, do: H.set_header("X-Partner-Token", "Bearer #{SecretVars.ref(@key)}")
 
   # A site of its own for one case, and a context whose pipelines match it.
   defp site!(ctx, slug, port) do
-    case ReverseSite.start(ctx, "#{slug}-#{ctx.mode}", %{scheme: "http", host: "127.0.0.1", port: port}) do
+    case ReverseSite.start(ctx, "#{slug}-#{ctx.mode}", %{
+           scheme: "http",
+           host: "127.0.0.1",
+           port: port
+         }) do
       {:ok, site} ->
         on_exit(fn -> ReverseSite.stop(site) end)
         %{ctx | site: site, host_pattern: "^" <> Regex.escape(site.host) <> "(:\\d+)?$"}
@@ -424,8 +459,16 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsReverseWritersTest do
     assert received["client"] == [SecretVars.ref(@key)]
 
     exchange = H.recorded!(ctx, response.test_id)
-    assert SecretVars.header(exchange.request_headers, "x-partner-token") == "Bearer #{SecretVars.ref(@key)}"
-    SecretVars.refute_leak(Map.take(exchange, [:request_headers, :url]), @key, @secret_value, "the recording")
+
+    assert SecretVars.header(exchange.request_headers, "x-partner-token") ==
+             "Bearer #{SecretVars.ref(@key)}"
+
+    SecretVars.refute_leak(
+      Map.take(exchange, [:request_headers, :url]),
+      @key,
+      @secret_value,
+      "the recording"
+    )
   end
 
   defp echo_headers(conn) do
