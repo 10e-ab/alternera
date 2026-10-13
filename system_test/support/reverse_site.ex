@@ -77,13 +77,22 @@ defmodule ReactiveProxy.SystemTest.ReverseSite do
         result =
           Fixtures.with_reverse_proxy_enabled(api, log, fn ->
             Fixtures.with_certificate(api, log, [host], fn cert_id ->
-              Fixtures.with_site(api, log, [host], Map.put(attributes, :server_certificate_id, cert_id), fn site_id ->
-                send(parent, {:reverse_site_up, self(), %{id: site_id, host: host, cert_id: cert_id}})
+              Fixtures.with_site(
+                api,
+                log,
+                [host],
+                Map.put(attributes, :server_certificate_id, cert_id),
+                fn site_id ->
+                  send(
+                    parent,
+                    {:reverse_site_up, self(), %{id: site_id, host: host, cert_id: cert_id}}
+                  )
 
-                receive do
-                  {:reverse_site_down, from} -> {:released, from}
+                  receive do
+                    {:reverse_site_down, from} -> {:released, from}
+                  end
                 end
-              end)
+              )
             end)
           end)
 
@@ -128,28 +137,40 @@ defmodule ReactiveProxy.SystemTest.ReverseSite do
 
   # The serving node refreshes its site cache synchronously on the JSON:API
   # write, but the listener may still be finishing a reload: wait until the
-  # site host stops answering 421 (unknown host). The probe is a CONNECT,
-  # which the reverse listener refuses itself (405): it must never reach
-  # the upstream, which may be a one-connection capture or a TestServer
-  # that fails on a route it was not given.
+  # site is served. The probe is a TLS handshake with the site host as SNI.
+  # The TLS listener answers it only for a site it matches and has a
+  # certificate for, and it sends no request, so it never reaches the
+  # upstream (which may be a one-connection capture or a TestServer that
+  # fails on a route it was not given). A request-level probe cannot do
+  # both: CONNECT is refused with 405 before routing, so it answers 405
+  # whether or not the site is routed, and any other method is forwarded.
   defp wait_until_routed(host, attempts \\ 20) do
-    request = "CONNECT #{host}:443 HTTP/1.1\r\nHost: #{host}\r\nConnection: close\r\n\r\n"
+    {:ok, _} = Application.ensure_all_started(:ssl)
 
-    status =
-      with {:ok, socket} <-
-             :gen_tcp.connect(~c"127.0.0.1", http_port(), [:binary, active: false], 2_000),
-           :ok <- :gen_tcp.send(socket, request),
-           {:ok, <<"HTTP/1.1 ", code::binary-size(3), _::binary>>} <- :gen_tcp.recv(socket, 0, 5_000) do
-        :gen_tcp.close(socket)
-        code
-      else
-        _ -> nil
-      end
+    result =
+      :ssl.connect(
+        ~c"127.0.0.1",
+        tls_port(),
+        [
+          :binary,
+          active: false,
+          verify: :verify_none,
+          server_name_indication: String.to_charlist(host)
+        ],
+        2_000
+      )
 
-    cond do
-      status not in [nil, "421"] -> :ok
-      attempts == 0 -> Logger.warning("ReverseSite: #{host} still not routed (#{inspect(status)})")
-      true -> Process.sleep(100) && wait_until_routed(host, attempts - 1)
+    case result do
+      {:ok, socket} ->
+        :ssl.close(socket)
+        :ok
+
+      {:error, reason} when attempts == 0 ->
+        Logger.warning("ReverseSite: #{host} still not served (#{inspect(reason)})")
+
+      {:error, _} ->
+        Process.sleep(100)
+        wait_until_routed(host, attempts - 1)
     end
   end
 
