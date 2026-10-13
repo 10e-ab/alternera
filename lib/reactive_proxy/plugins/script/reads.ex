@@ -76,13 +76,22 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
   @doc """
   The script's `stream { from = "$.rows", as = "lines" }` line: a
   top-level call of `stream` with a table of literal strings, read before
-  the body arrives. `{:ok, %{from: from, as: as}}` (either nil when not
-  given), `:none` without such a line, `{:error, message}` for one the
+  the body arrives; `omit_nulls` and `omit_empty` (`Script.Omit`) may be
+  given too. `{:ok, %{from: from, as: as, omit_nulls: …, omit_empty: …}}`
+  (each nil when not given), `:none` without such a line, `{:error, message}` for one the
   proxy cannot read before running the script (a value that is not a
   literal string, an unknown key, the line twice).
   """
   @spec stream(source()) ::
-          {:ok, %{from: String.t() | nil, as: String.t() | nil}} | :none | {:error, String.t()}
+          {:ok,
+           %{
+             from: String.t() | nil,
+             as: String.t() | nil,
+             omit_nulls: String.t() | nil,
+             omit_empty: boolean() | nil
+           }}
+          | :none
+          | {:error, String.t()}
   def stream(source) do
     case parse(source) do
       {:ok, {:functiondef, _line, _params, body}} ->
@@ -100,22 +109,34 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
   defp stream_call?({:., _line, {:NAME, _l, "stream"}, {:functioncall, _fl, _args}}), do: true
   defp stream_call?(_statement), do: false
 
+  @stream_strings ~w(from as omit_nulls)
+
   defp stream_args([{:table, _line, fields}]) do
-    Enum.reduce_while(fields, {:ok, %{from: nil, as: nil}}, fn
+    initial = %{from: nil, as: nil, omit_nulls: nil, omit_empty: nil}
+
+    Enum.reduce_while(fields, {:ok, initial}, fn
       {:name_field, _l, {:NAME, _nl, key}, {:LITERALSTRING, _sl, value}}, {:ok, acc}
-      when key in ["from", "as"] ->
+      when key in @stream_strings ->
         {:cont, {:ok, Map.put(acc, String.to_existing_atom(key), value)}}
 
-      {:name_field, _l, {:NAME, _nl, key}, _value}, _acc when key in ["from", "as"] ->
+      {:name_field, _l, {:NAME, _nl, "omit_empty"}, {boolean, _bl}}, {:ok, acc}
+      when is_boolean(boolean) ->
+        {:cont, {:ok, Map.put(acc, :omit_empty, boolean)}}
+
+      {:name_field, _l, {:NAME, _nl, key}, _value}, _acc when key in @stream_strings ->
         {:halt,
          {:error, "stream's #{key} must be a literal string, read before the body arrives"}}
 
+      {:name_field, _l, {:NAME, _nl, "omit_empty"}, _value}, _acc ->
+        {:halt,
+         {:error, "stream's omit_empty must be true or false, read before the body arrives"}}
+
       {:name_field, _l, {:NAME, _nl, key}, _value}, _acc ->
-        {:halt, {:error, "stream takes from and as, not #{key}"}}
+        {:halt, {:error, "stream takes from, as, omit_nulls and omit_empty, not #{key}"}}
 
       _other, _acc ->
         {:halt,
-         {:error, "stream takes from and as: stream { from = \"$.rows\", as = \"lines\" }"}}
+         {:error, "stream takes named fields: stream { from = \"$.rows\", as = \"lines\" }"}}
     end)
   end
 

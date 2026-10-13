@@ -93,10 +93,16 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     bodies a step holds follow from what its text reads: a request
     script that never names req.body holds no request body.
     Helpers: obj(k1, v1, ...) (ordered object, nil is null), arr(...),
+    blank(v) (nil, json.null or a whitespace-only string), omit_blank(v)
+    (v, or for a blank v a value obj and arr leave out: obj("pushed",
+    omit_blank(b.pushed)) writes the key only when it has a value),
     map(list, fn) (nil drops the element), merge(a, b, ...) (a new
     object, a's keys first; later values win, objects merged deep),
     json.null, json.decode,
-    json.encode. XML: xml.decode(s) gives an element {name, attrs,
+    json.encode (json.encode(v, {omit_nulls = "none" | "objects" |
+    "arrays" | "all", omit_empty = true}) leaves nulls and empty
+    objects/arrays out; the same two keys on a stream line apply to what
+    each, head and tail return). XML: xml.decode(s) gives an element {name, attrs,
     children} (attrs ordered, children elements and strings; a DOCTYPE is
     refused), xml.encode(node[, {declaration = true}]),
     xml.element(name, attrs, children), xml.find(node, "a/b") and

@@ -3085,7 +3085,21 @@ from the front: `{"k1":{…"kn":null` before the tail, the path's key the
 first pair) and calls `Sandbox.records_tail/3`, the worker's
 `Lua.call_tail/3`, with the counts; a tail past the same cap fails the
 step, since the array has gone out. Without `tail` it sends `]` and the
-skeleton's closing braces at once and drops what follows.
+skeleton's closing braces at once and drops what follows; when what it
+drops holds a comma (after the `]` a comma can only begin another key)
+the summary adds `keys_after_left_out: true` (`tail_left_out?`, in
+`counts/1`), and the held path sets the same key in its counts map
+(`{:records, text, counts}`).
+`Script.Omit` leaves nulls and empty values out of what the script
+writes: `json.encode`'s second argument, and on a Stream script the
+`stream` line's `omit_nulls`/`omit_empty` (`omit_nulls` one of `none`, `objects`, `arrays`, `all`;
+`Settings`'s `omit`, read by
+`Reads.stream/1`), which the record worker applies to every element
+(`encode_record/6`: one left a null or empty it would drop as an array
+element, `Omit.drop_element?/2`, is `:dropped`) and to what `head` and `tail` return
+(`Omit.prune_frame/3`, keeping the path's keys whatever they hold, so
+a path key that is not an object is refused by `JsonPathSeek` under
+its own name).
 `Lua.framed/5` turns a result into text: `JsonPathSeek.encode_head/3`
 writes each object on the way with its keys and the path's key (or
 `records_as`) last, ending with the array's key and colon;
@@ -3161,7 +3175,11 @@ own, which writes to the node's standard output), `debug`,
 points at); `string.rep`, `string.format`, `string.gsub` and
 `table.concat` replaced by `Script.Limits`; the helpers `obj`, `arr`,
 `map`, `merge` (a new object from its arguments in key order, objects
-under one key merged deep, `@order` written for it as `obj` writes it)
+under one key merged deep, `@order` written for it as `obj` writes it),
+`blank` and `omit_blank` (a blank value becomes the `omit` marker, a
+table like `json.null` kept in the markers: `obj` drops its pair and
+`arr` its element, and `from_lua/4` raises on it anywhere else, so it
+never becomes a value)
 and `stream` (it does nothing: the line is read from the text,
 `Reads.stream/1`), and the `json` and `xml` tables; and the chunk loaded. A Luerl state is an
 immutable term. Every call copies the prepared one out of the table,

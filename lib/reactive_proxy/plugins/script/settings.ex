@@ -33,7 +33,9 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
   keys (`$.rows`, `rows`, `data.items`; jq's `.rows[]` and JSONPath's
   `$.rows[*]` are read the same), the body itself when absent or `$`;
   `as` the name the array is sent under, its own when absent, `"$"` to
-  send the array alone and nothing around it. Without the line the body
+  send the array alone and nothing around it; `omit_nulls` and
+  `omit_empty` (`Script.Omit`, `omit` here) what is left out of what
+  `each`, `head` and `tail` return. Without the line the body
   itself is the array. A Stream script whose array is inside the body may
   also define `head(h)` and `tail(t, stats)`, called on the keys
   around it, whose results go out in their place (`Plugins.Script`);
@@ -55,6 +57,7 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
   alias ReactiveProxy.Pipelines.Targets
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Plugins.Script.Lua
+  alias ReactiveProxy.Plugins.Script.Omit
   alias ReactiveProxy.Plugins.Script.Reads
 
   @directions ~w(request response)
@@ -73,6 +76,7 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
           records: boolean(),
           records_at: [String.t()],
           records_as: nil | String.t() | :root,
+          omit: Omit.t(),
           hooks: [String.t()],
           keep_head: boolean(),
           mode: :stream | :full_body
@@ -126,7 +130,7 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
          parsed = source && Reads.parsed(source),
          {:ok, records} <- records(parsed),
          {:ok, mode} <- mode(settings["mode"], records, source),
-         {:ok, records_at, records_as} <- stream_line(parsed, records),
+         {:ok, records_at, records_as, omit} <- stream_line(parsed, records),
          {:ok, hooks} <- hooks(parsed, records, records_at, records_as),
          {:ok, target, output_rows} <- targets(settings, direction),
          :ok <- record_outputs(records, output_rows),
@@ -143,6 +147,7 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
          records: records,
          records_at: records_at,
          records_as: records_as,
+         omit: omit,
          hooks: hooks,
          keep_head: keep_head?(parsed, hooks),
          mode: mode
@@ -390,12 +395,12 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
 
   # The `stream { from, as }` line: the array's path and the name it is
   # sent under. Only a Stream script (one with `each`) has one.
-  defp stream_line(nil, _records), do: {:ok, [], nil}
+  defp stream_line(nil, _records), do: {:ok, [], nil, Omit.none()}
 
   defp stream_line(source, records) do
     case {Reads.stream(source), records} do
       {:none, _records} ->
-        {:ok, [], nil}
+        {:ok, [], nil, Omit.none()}
 
       {{:error, message}, _records} ->
         {:error, "Script: " <> message}
@@ -404,8 +409,18 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
         {:error,
          "Script declares stream but defines no function each: define each(item), called for every element of the array"}
 
-      {{:ok, %{from: from, as: as}}, true} ->
-        with {:ok, path} <- from_path(from), {:ok, as} <- as_name(as, path), do: {:ok, path, as}
+      {{:ok, %{from: from, as: as} = line}, true} ->
+        with {:ok, path} <- from_path(from),
+             {:ok, as} <- as_name(as, path),
+             {:ok, omit} <- stream_omit(line),
+             do: {:ok, path, as, omit}
+    end
+  end
+
+  defp stream_omit(%{omit_nulls: nulls, omit_empty: empty}) do
+    case Omit.parse(nulls, empty) do
+      {:ok, omit} -> {:ok, omit}
+      {:error, message} -> {:error, "Script: stream's " <> message}
     end
   end
 

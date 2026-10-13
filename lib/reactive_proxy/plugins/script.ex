@@ -155,6 +155,8 @@ defmodule ReactiveProxy.Plugins.Script do
       |> then(&env(nil, &1, context, :value))
       |> Map.put(:records, true)
       |> Map.put(:hooks, hooks)
+      |> Map.put(:records_at, Map.get(opts, :records_at, []))
+      |> Map.put(:omit, Map.get(opts, :omit))
 
     {mode, scan} =
       case Map.get(opts, :records_at, []) do
@@ -179,6 +181,9 @@ defmodule ReactiveProxy.Plugins.Script do
        head_bytes: 0,
        tail: if(mode == :seek and "tail" in hooks, do: [], else: nil),
        tail_bytes: 0,
+       # Whether keys after the array were left out for want of `tail`,
+       # so the step's summary says so (`counts/1`).
+       tail_left_out?: false,
        worker: nil,
        opened?: false,
        closed?: false,
@@ -357,6 +362,13 @@ defmodule ReactiveProxy.Plugins.Script do
       first? = not state.closed?
       state = %{state | scan: scan, closed?: true}
 
+      # After the `]` a comma can only begin another key: without `tail`
+      # it is left out, and the summary says so.
+      state =
+        if state.tail == nil and :binary.match(tail, ",") != :nomatch,
+          do: %{state | tail_left_out?: true},
+          else: state
+
       case state.tail do
         nil when first? ->
           %{records_at: path} = state.opts
@@ -514,6 +526,9 @@ defmodule ReactiveProxy.Plugins.Script do
       {:ok, encode_outputs(outputs, state), next}
     end
   end
+
+  defp counts(%{tail_left_out?: true} = state),
+    do: %{records: state.records, dropped: state.dropped, keys_after_left_out: true}
 
   defp counts(state), do: %{records: state.records, dropped: state.dropped}
 
@@ -800,7 +815,8 @@ defmodule ReactiveProxy.Plugins.Script do
           |> Map.put(:records_at, Map.get(opts, :records_at, []))
           |> Map.put(:hooks, Map.get(opts, :hooks, []))
           |> Map.put(:keep_head, Map.get(opts, :keep_head, false))
-          |> Map.put(:records_as, Map.get(opts, :records_as)),
+          |> Map.put(:records_as, Map.get(opts, :records_as))
+          |> Map.put(:omit, Map.get(opts, :omit)),
         else: env
 
     # The step's time left is the sandbox's wall clock, unless a caller (a
@@ -857,8 +873,8 @@ defmodule ReactiveProxy.Plugins.Script do
 
   # A record script's result is the joined array plus its counts, which go
   # into the summary.
-  defp record_counts({:ok, {:records, json, count, dropped}, content_type}),
-    do: {{:ok, json, content_type}, %{records: count, dropped: dropped}}
+  defp record_counts({:ok, {:records, json, counts}, content_type}),
+    do: {{:ok, json, content_type}, counts}
 
   defp record_counts(result), do: {result, nil}
 

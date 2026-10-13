@@ -91,7 +91,7 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
              end)
            )
 
-           return json.encode(output)
+           return json.encode(output, { omit_nulls = "none", omit_empty = false })
            """
 
     assert_round_trip(body)
@@ -125,6 +125,36 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
     assert out == ~s({"rows":[{"id":1,"x":2,"y":null},{"id":3,"x":null,"y":4}]})
   end
 
+  test "a key the first element lacks goes where the later elements have it" do
+    body =
+      ~s({"deps": [{"name": "a", "status": "UP"}, {"name": "b", "host": "h", "status": "UP"}]})
+
+    source = starter!(body)
+    assert source =~ ~s("name", item.name,\n      "host", item.host,\n      "status", item.status)
+
+    # Keys of an element in another order keep the first one's.
+    source = starter!(~s({"rows": [{"a": 1, "b": 2}, {"b": 3, "a": 4}]}))
+    assert source =~ ~s("a", item.a,\n      "b", item.b)
+
+    # Several new keys before one placed key keep their own order.
+    source = starter!(~s({"rows": [{"z": 1}, {"x": 1, "y": 2, "z": 3}]}))
+    assert source =~ ~s("x", item.x,\n      "y", item.y,\n      "z", item.z)
+
+    # A first key nothing before it has placed goes first.
+    source = starter!(~s({"rows": [{"a": 1, "b": 2}, {"z": 0, "a": 1}]}))
+    assert source =~ ~s("z", item.z,\n      "a", item.a,\n      "b", item.b)
+  end
+
+  test "an object with many keys is merged in linear time" do
+    keys = for i <- 1..20_000, do: ~s("k#{i}": #{i})
+    body = ~s({"rows": [{) <> Enum.join(keys, ",") <> "}]}"
+    # Its script is over the size a step takes, but that is checked after
+    # the shape is merged, which used to be quadratic in the key count.
+    {micros, source} = :timer.tc(fn -> starter!(body) end)
+    assert source == "return res.body\n"
+    assert micros < 5_000_000
+  end
+
   test "nested arrays of objects and objects inside elements" do
     body =
       ~s({"orders": [{"id": 1, "customer": {"name": "a"}, "lines": [{"sku": "x", "qty": 2}]},) <>
@@ -144,7 +174,7 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
       )
 
     assert source == """
-           stream { from = "$" }
+           stream { from = "$", omit_nulls = "none", omit_empty = false }
 
            -- Streams the body, a JSON array: never held whole. each(item) gets
            -- every element as it arrives, decoded, and returns its replacement,
@@ -210,7 +240,7 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
 
     assert source ==
              "local input = json.decode(res.body)\n\nlocal output = obj(\n  \"a\", input.a\n)\n" <>
-               "\nreturn json.encode(output)\n"
+               "\nreturn json.encode(output, { omit_nulls = \"none\", omit_empty = false })\n"
   end
 
   test "a step without a sample starts with return res.body, which changes no byte" do
@@ -438,7 +468,10 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
     body = ~s({"meta":{"n":1},"customers":[{"id":1,"name":"a"}],"total":1})
 
     assert {:ok, %{source: source, mode: :stream}} = Starter.starter(body, :response, :stream)
-    assert source =~ ~s(stream { from = "$.customers", as = "customers" }\n)
+
+    assert source =~
+             ~s(stream { from = "$.customers", as = "customers", omit_nulls = "none", omit_empty = false }\n)
+
     assert source =~ "--   tail(t, stats, h)   keys after the array, once\n"
     assert source =~ "-- res.body is not available in a stream: use h, item and t.\n"
 
@@ -450,7 +483,10 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
 
     deeper = ~s({"data":{"items":[{"id":1}]}})
     assert {:ok, %{source: source}} = Starter.starter(deeper, :response, :stream)
-    assert source =~ ~s(stream { from = "$.data.items", as = "items" })
+
+    assert source =~
+             ~s(stream { from = "$.data.items", as = "items", omit_nulls = "none", omit_empty = false })
+
     # Nothing around the array: no hooks.
     refute source =~ "function head"
     # after is always there, so its arguments are in view; with no keys
@@ -480,7 +516,7 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
 
     for body <- [two, ~s({"a":[1,2]})] do
       assert {:ok, %{mode: :stream, source: template}} = Starter.starter(body, :response, :stream)
-      assert template =~ ~s(stream { from = "$" })
+      assert template =~ ~s(stream { from = "$", omit_nulls = "none", omit_empty = false })
       assert template =~ "function each(item)\n  return item\nend\n"
     end
 
@@ -490,7 +526,7 @@ defmodule ReactiveProxy.Plugins.ScriptStarterTest do
     assert {:ok, %{mode: :stream, source: root}} =
              Starter.starter(~s([{"id":1}]), :response, :stream)
 
-    assert root =~ ~s(stream { from = "$" })
+    assert root =~ ~s(stream { from = "$", omit_nulls = "none", omit_empty = false })
     assert root =~ ~s("id", item.id)
 
     # Full body maps a root array in the script.

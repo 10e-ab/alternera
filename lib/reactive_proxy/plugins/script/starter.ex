@@ -150,7 +150,11 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   defp base(:response), do: "res"
 
   defp decode(side), do: "local input = json.decode(#{base(side)}.body)\n"
-  defp return, do: "\nreturn json.encode(output)\n"
+  # The options spelled out, so the starter shows what can be left out
+  # (`Script.Omit`).
+  @omit_options ~s(omit_nulls = "none", omit_empty = false)
+
+  defp return, do: "\nreturn json.encode(output, { #{@omit_options} })\n"
   defp xml_decode(side), do: "local input = xml.decode(#{base(side)}.body)\n"
 
   @keywords ~w(and break do else elseif end false for function goto if in local nil not or
@@ -160,7 +164,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   # the standard ones a user may still want after editing.
   @reserved MapSet.new(
               @keywords ++
-                ~w(req res vars body input output payload content_type obj arr map merge stream head tail each json xml string table math utf8 coroutine type pairs
+                ~w(req res vars body input output payload content_type obj arr map merge blank omit_blank stream head tail each json xml string table math utf8 coroutine type pairs
                    ipairs next select tostring tonumber error assert pcall xpcall rawget
                    rawset rawequal rawlen setmetatable getmetatable unpack _G _ENV)
             )
@@ -218,7 +222,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   def template(side, :full_body), do: default_source(side)
 
   defp stream_template(side) do
-    "stream { from = \"$\" }\n\n" <>
+    "stream { from = \"$\", #{@omit_options} }\n\n" <>
       "-- Streams the array at from ($ is the body itself; $.items for one\n" <>
       "-- inside it): never held whole. each(item) gets every element as it\n" <>
       "-- arrives, decoded, and returns its replacement, encoded for you; nil\n" <>
@@ -560,19 +564,25 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
     end
   end
 
-  # The union of the objects' keys, first seen first, each with the shape
-  # of its values; the first value of a key an object has twice.
+  # The union of the objects' keys, each with the shape of its values; the
+  # first value of a key an object has twice. A key the first objects lack
+  # goes before the next key after it in its own object that is already
+  # placed, and last when there is none: `[name, status]` then `[name,
+  # host, status]` is name, host, status; `[id, x]` then `[id, y]` is id,
+  # x, y. Each object costs its own keys, plus one pass over the order
+  # when it brings a new one.
   defp fields(objects, kind) do
     {order, by_key} =
-      Enum.reduce(objects, {[], %{}}, fn pairs, acc ->
-        pairs
-        |> Enum.uniq_by(&elem(&1, 0))
-        |> Enum.reduce(acc, fn {key, value}, {order, by_key} ->
-          case by_key do
-            %{^key => values} -> {order, Map.put(by_key, key, [value | values])}
-            _new -> {[key | order], Map.put(by_key, key, [value])}
-          end
-        end)
+      Enum.reduce(objects, {[], %{}}, fn pairs, {order, by_key} ->
+        pairs = Enum.uniq_by(pairs, &elem(&1, 0))
+        new = new_keys(pairs, by_key)
+
+        by_key =
+          Enum.reduce(pairs, by_key, fn {key, value}, acc ->
+            Map.update(acc, key, [value], &[value | &1])
+          end)
+
+        {place(order, new), by_key}
       end)
 
     case order do
@@ -580,11 +590,27 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
         :value
 
       _keys ->
-        {kind,
-         order
-         |> Enum.reverse()
-         |> Enum.map(&{&1, by_key |> Map.fetch!(&1) |> Enum.reverse() |> merge()})}
+        {kind, Enum.map(order, &{&1, by_key |> Map.fetch!(&1) |> Enum.reverse() |> merge()})}
     end
+  end
+
+  # The object's keys not yet placed, in its order, each with the next
+  # placed key after it in the object (nil for none): one pass from the end.
+  defp new_keys(pairs, by_key) do
+    pairs
+    |> Enum.reverse()
+    |> Enum.reduce({[], nil}, fn {key, _value}, {new, next} ->
+      if Map.has_key?(by_key, key), do: {new, key}, else: {[{key, next} | new], next}
+    end)
+    |> elem(0)
+  end
+
+  # Each new key just before its next placed key, or last without one.
+  defp place(order, []), do: order
+
+  defp place(order, new) do
+    before = Enum.group_by(new, &elem(&1, 1), &elem(&1, 0))
+    Enum.flat_map(order, &(Map.get(before, &1, []) ++ [&1])) ++ Map.get(before, nil, [])
   end
 
   ## The script
@@ -629,7 +655,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
       |> Enum.reject(&(&1 == ""))
       |> Enum.join("\n")
 
-    "stream { from = \"$.#{dotted}\", as = #{literal(List.last(path))} }\n\n" <>
+    "stream { from = \"$.#{dotted}\", as = #{literal(List.last(path))}, #{@omit_options} }\n\n" <>
       "-- Streams the array at from, sent under the name in as (\"$\" sends\n" <>
       "-- the array alone): never held whole.\n" <>
       "--   head(h)             keys before the array, once\n" <>
@@ -643,7 +669,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   end
 
   defp records_script(shape, side) do
-    "stream { from = \"$\" }\n\n" <>
+    "stream { from = \"$\", #{@omit_options} }\n\n" <>
       "-- Streams the body, a JSON array: never held whole. each(item) gets\n" <>
       "-- every element as it arrives, decoded, and returns its replacement,\n" <>
       "-- encoded for you; nil leaves the element out. #{base(side)}.body is\n" <>

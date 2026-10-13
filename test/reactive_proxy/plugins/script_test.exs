@@ -74,6 +74,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
                records: false,
                records_at: [],
                records_as: nil,
+               omit: %{nulls: nil, empty: false},
                hooks: [],
                keep_head: false,
                mode: :full_body
@@ -573,6 +574,52 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
       assert encode(
                ~s{merge(obj("data", obj("n", 1, "l", arr(1, 2)), "x", 1), obj("data", obj("y", 2, "l", arr(3)), "x", obj("o", 1)))}
              ) == ~s({"data":{"n":1,"l":[3],"y":2},"x":{"o":1}})
+    end
+
+    test "json.encode leaves out nulls and empty values on request" do
+      body = ~s({"status": "UP", "error": {"type": null, "message": null}, "l": [null, 1]})
+
+      assert encode(~s{payload}, body) ==
+               ~s({"status":"UP","error":{"type":null,"message":null},"l":[null,1]})
+
+      assert result(~s|return json.encode(json.decode(res.body), {omit_nulls = "objects"})|, body) ==
+               ~s({"status":"UP","error":{},"l":[null,1]})
+
+      assert result(
+               ~s|return json.encode(json.decode(res.body), {omit_nulls = "all", omit_empty = true})|,
+               body
+             ) == ~s({"status":"UP","l":[1]})
+
+      assert result(~s|return json.encode(obj("a", nil), {omit_nulls = "none"})|) ==
+               ~s({"a":null})
+
+      assert {:error, :script_error, "line 1: json.encode: omit_nulls must be" <> _} =
+               capture(fn -> run(~s|return json.encode({}, {omit_nulls = "some"})|) end)
+    end
+
+    test "omit_blank leaves a blank value's key out of obj and its element out of arr" do
+      body = ~s({"a": "", "b": null, "c": "  \\t", "d": "x", "e": false, "f": 0})
+
+      assert encode(
+               ~s{obj("a", omit_blank(payload.a), "b", omit_blank(payload.b), "c", omit_blank(payload.c), "z", omit_blank(payload.z), "d", omit_blank(payload.d), "e", omit_blank(payload.e), "f", omit_blank(payload.f))},
+               body
+             ) == ~s({"d":"x","e":false,"f":0})
+
+      assert encode(~s{arr(1, omit_blank(""), omit_blank(nil), 2)}) == "[1,2]"
+      assert encode(~s{obj("a", omit_blank(""))}) == "{}"
+    end
+
+    test "blank is true for nil, json.null and whitespace-only strings" do
+      assert result(
+               ~s{return json.encode(arr(blank(nil), blank(json.null), blank(""), blank(" \\n"), blank("x"), blank(false), blank(0), blank(obj())))}
+             ) == "[true,true,true,true,false,false,false,false]"
+    end
+
+    test "an omitted value outside obj and arr fails the step, saying so" do
+      assert {:error, :script_error, message} =
+               capture(fn -> run(~s|return json.encode({ a = omit_blank("") })|) end)
+
+      assert message =~ "omit_blank(...) leaves a value out of obj(...) or arr(...) only"
     end
 
     test "merge refuses what is not a table" do

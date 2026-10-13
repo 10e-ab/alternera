@@ -31,7 +31,7 @@ const MEMBERS = {
   res: MESSAGE,
   json: [
     fn("decode", "(s)", "Parses JSON text into Lua tables (objects and arrays keep their kind)."),
-    fn("encode", "(v)", "Writes a Lua value as JSON text."),
+    fn("encode", "(v, opts)", "Writes a Lua value as JSON text; opts { omit_nulls = \"none\" | \"keys\" | \"elements\" | \"all\", omit_empty = true } leave nulls and empty values out."),
     val("null", "", "JSON null: a sentinel that is not nil."),
   ],
   xml: [
@@ -104,8 +104,10 @@ const GLOBALS = [
   fn("obj", "(k1, v1, ...)", "A JSON object, keys in argument order; a nil value is null."),
   fn("arr", "(...)", "A JSON array of the arguments."),
   fn("map", "(list, fn)", "An array of fn(element, index); nil results are left out."),
+  fn("blank", "(v)", "true for nil, json.null and a string that is empty or only whitespace."),
+  fn("omit_blank", "(v)", "v, or for a blank v a value obj and arr leave out: obj(\"pushed\", omit_blank(b.pushed)) writes the key only when it has a value."),
   fn("merge", "(a, b, ...)", "A new object: a's keys in order, then the others'; later values win, objects merged deep."),
-  fn("stream", "{ from = \"$.rows\", as = \"rows\" }", "Streams the array at from (a Stream script); read before the body arrives."),
+  fn("stream", "{ from = \"$.rows\", as = \"rows\", omit_nulls = \"none\", omit_empty = false }", "Streams the array at from (a Stream script); read before the body arrives. omit_nulls: none, objects, arrays, all."),
   ns("json", "decode, encode, null"),
   ns("xml", "decode, encode, element, find, findall, text, attr, totable"),
   ns("string", "Lua string functions"),
@@ -202,7 +204,98 @@ function fieldNode(tree, chain) {
   return node;
 }
 
-export function luaCompletions(textBefore, fieldTree) {
+// The options of `json.encode(v, opts)` and the `stream { … }` line
+// (ReactiveProxy.Plugins.Script.Omit), and the stream line's own keys
+// (ReactiveProxy.Plugins.Script.Settings).
+const OMIT_NULLS = [
+  val("none", "omit_nulls", "Keeps every null (the default)."),
+  val("objects", "omit_nulls", "Leaves out object keys whose value is null."),
+  val("arrays", "omit_nulls", "Leaves out array elements that are null."),
+  val("all", "omit_nulls", "Leaves out nulls in objects and in arrays."),
+];
+
+const BOOLEANS = [kw("true"), kw("false")];
+
+const OMIT_KEYS = [
+  val("omit_nulls", "= \"none\"", "none, objects, arrays or all: where nulls are left out."),
+  val("omit_empty", "= false", "true leaves out empty objects and arrays (never strings), innermost first."),
+];
+
+const STREAM_KEYS = [
+  val("from", "= \"$.rows\"", "The array's path: object keys only; \"$\" or absent is the body itself."),
+  val("as", "= \"rows\"", "The name the array is sent under; \"$\" sends the array alone."),
+  ...OMIT_KEYS,
+];
+
+// The `from` values the field tree knows: paths of object keys ending at
+// an array, `$.rows` or `$.data.items` (never a path through an array).
+function arrayPaths(node, prefix = "$", out = []) {
+  for (const [name, children] of node) {
+    if (name === "[]" || !IDENT.test(name)) continue;
+    const path = `${prefix}.${name}`;
+    if (children.has("[]")) out.push({ label: path, type: "property", detail: "array", info: "Array in the step's input" });
+    arrayPaths(children, path, out);
+  }
+  return out;
+}
+
+// The options table the text before the cursor is inside: the `stream {`
+// line's (`kind` "stream") or `json.encode(v, {`'s ("encode"; a first
+// argument may hold tables of its own, one level deep), with `inside` the
+// text after its `{`. Null anywhere else.
+function optionTable(textBefore) {
+  const stream = textBefore.match(/^\s*stream\s*\{([^}]*)$/);
+  if (stream) return { kind: "stream", inside: stream[1] };
+  const encode = textBefore.match(/\bjson\.encode\s*\((?:[^{}]|\{[^{}]*\})*,\s*\{([^}]*)$/);
+  if (encode) return { kind: "encode", inside: encode[1] };
+  return null;
+}
+
+// A key position inside an options table: right after `{` or `,`. The
+// keys already written are not offered again.
+function tableKeyCompletions(textBefore, table) {
+  const key = table.inside.match(/(?:^|,)\s*(\w*)$/);
+  if (!key) return null;
+  const written = new Set([...table.inside.matchAll(/(\w+)\s*=/g)].map((m) => m[1]));
+  const keys = table.kind === "stream" ? STREAM_KEYS : OMIT_KEYS;
+  const options = keys.filter((o) => !written.has(o.label));
+  if (options.length === 0) return null;
+  return { from: textBefore.length - key[1].length, options, eager: true };
+}
+
+// A value position inside an options table: `omit_nulls = "`,
+// `omit_empty = `, and on the stream line `from = "`. The quoted ones
+// complete inside the string.
+function valueCompletions(textBefore, table, fieldTree) {
+  const nulls = table.inside.match(/\bomit_nulls\s*=\s*"(\w*)$/);
+  if (nulls) return { from: textBefore.length - nulls[1].length, options: OMIT_NULLS, eager: true };
+
+  const from = table.kind === "stream" && table.inside.match(/\bfrom\s*=\s*"([\w$.]*)$/);
+  if (from) {
+    const options = fieldTree ? arrayPaths(fieldTree) : [];
+    if (options.length === 0) return null;
+    return { from: textBefore.length - from[1].length, options, validFor: /^[\w$.]*$/, eager: true };
+  }
+
+  const empty = table.inside.match(/\bomit_empty\s*=\s*(\w*)$/);
+  if (empty) return { from: textBefore.length - empty[1].length, options: BOOLEANS, eager: true };
+
+  return null;
+}
+
+// `inString` is whether the cursor is inside a string literal: only the
+// option values that are strings complete there. A result may carry
+// `validFor` (the default is a word) and `eager`, which opens the popup on
+// an empty word: after `{`, `,`, `= ` or an opening quote.
+export function luaCompletions(textBefore, fieldTree, inString = false) {
+  const table = optionTable(textBefore);
+  const value = table && valueCompletions(textBefore, table, fieldTree);
+  if (value) return value;
+  if (inString) return null;
+
+  const tableKey = table && tableKeyCompletions(textBefore, table);
+  if (tableKey) return tableKey;
+
   // `input.` and deeper: the step input's fields.
   const field = textBefore.match(/(?:^|[^\w.])input((?:\.[A-Za-z_]\w*|\[\d+\])*)\.(\w*)$/);
   if (field) {
@@ -226,4 +319,53 @@ export function luaCompletions(textBefore, fieldTree) {
 
   const word = textBefore.match(/\w*$/)[0];
   return { from: textBefore.length - word.length, options: GLOBALS, snippets: true };
+}
+
+// The Stream hooks a script defines (ReactiveProxy.Plugins.Script), shown
+// on hover over their name after `function`.
+const HOOKS = {
+  each: fn("each", "(item)", "Called with every element of the streamed array as it arrives, decoded; returns its replacement, encoded for you. nil leaves the element out."),
+  head: fn("head", "(h)", "Called once with the keys before the array; returns what goes out in their place. Absent, or nil, leaves those keys out."),
+  tail: fn("tail", "(t, stats, h)", "Called once with the keys after the array, stats.records and stats.dropped, and head's keys; returns what goes out in their place. Absent, or nil, leaves those keys out."),
+};
+
+const byLabel = (options) =>
+  new Map(options.filter((o) => o.type !== "keyword").map((o) => [o.label, o]));
+
+const GLOBAL_DOCS = byLabel(GLOBALS);
+const MEMBER_DOCS = Object.fromEntries(
+  Object.entries(MEMBERS).map(([name, options]) => [name, byLabel(options)]),
+);
+const STREAM_KEY_DOCS = byLabel(STREAM_KEYS);
+const OMIT_KEY_DOCS = byLabel(OMIT_KEYS);
+
+// The doc for the name under column `col` of `line` (a whole line of
+// text): `{from, to, label, detail, info}` with `from`/`to` columns, or
+// null. `side` is the hovered character's: -1 the one before `col`, 1 (or
+// 0) the one at it; a pointer on no word character gets nothing. `json.encode` is looked up as a member of json, a hook after
+// `function`, an option key on the `stream {` line or in
+// `json.encode(v, {`, anything else among the globals. lua_editor.js
+// shows it as a hover tooltip and skips strings and comments.
+export function luaHover(line, col, side = 1) {
+  if (!/\w/.test(line[side < 0 ? col - 1 : col] || "")) return null;
+  let from = col;
+  let to = col;
+  while (from > 0 && /\w/.test(line[from - 1])) from--;
+  while (to < line.length && /\w/.test(line[to])) to++;
+  if (from === to) return null;
+
+  const name = line.slice(from, to);
+  const before = line.slice(0, from);
+  const hit = (doc) => (doc ? { from, to, ...doc } : null);
+
+  const member = before.match(/(?:^|[^\w.])([A-Za-z_]\w*)\.$/);
+  if (member) return hit(MEMBER_DOCS[member[1]]?.get(name));
+  if (/[.:]$/.test(before)) return null;
+
+  if (/(?:^|[^\w.])function\s+$/.test(before)) return hit(HOOKS[name]);
+
+  const table = /^\s*=(?!=)/.test(line.slice(to)) && optionTable(before);
+  if (table) return hit((table.kind === "stream" ? STREAM_KEY_DOCS : OMIT_KEY_DOCS).get(name));
+
+  return hit(GLOBAL_DOCS.get(name));
 }

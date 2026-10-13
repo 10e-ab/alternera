@@ -403,8 +403,23 @@ values), every array position folded into one `[n]` child. It is the
 exchange's body as recorded, not the step input after the earlier
 steps, except that the response's paths come from the body of a call
 from the preview when the pipeline keeps one (`assign_json_paths/1`,
-run when the exchange loads and whenever `step_outputs` is read again). Nothing is offered inside a string or a comment (the Lua stream
-mode names those tokens `string` and `comment`). The error marker is the
+run when the exchange loads and whenever `step_outputs` is read again).
+On a `stream {` line and in `json.encode(v, {` it offers the option keys
+not yet written after `{` or `,`, and their values: the `omit_nulls`
+words (`Script.Omit`), `true`/`false` for `omit_empty`, and for `from`
+the field tree's paths of object keys that end at an array, the only
+paths `Settings.records_path/1` accepts. Nothing is offered inside a
+comment, and inside a string only those quoted values (the Lua stream
+mode names those tokens `string` and `comment`); a result marked `eager`
+opens the list on an empty word, as a dot does. Hover (`luaHover/3`, a CodeMirror
+`hoverTooltip`) looks the name under the pointer up in the same tables
+(a member after its namespace's dot, a Stream hook after `function`, an
+option key before its `=`, otherwise a global) and shows the signature
+and the text; it shows nothing in a string or a comment, nor for a
+pointer on a character that is not part of a name (CodeMirror's hover
+`side` says which character is under it). The option keys and values
+are offered only inside one of the two option tables (`optionTable`),
+whose `json.encode` first argument may hold a table of its own. The error marker is the
 first message of the save's refusal, or else of the check as typed, that
 names a line (`line 3: ...`); Luerl counts lines from the chunk's first
 line, which is the editor's line 1. The theme follows `data-theme` on

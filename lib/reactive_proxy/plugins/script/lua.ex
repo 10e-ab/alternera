@@ -63,8 +63,15 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   ## Helpers
 
     * `obj(k1, v1, k2, v2, ...)`: an object, keys in argument order; a nil
-      value is JSON null and its key is kept.
-    * `arr(...)`: an array of the arguments (nil is null); `arr()` is `[]`.
+      value is JSON null and its key is kept, an `omit_blank` one leaves
+      the key out.
+    * `arr(...)`: an array of the arguments (nil is null, `omit_blank`
+      left out); `arr()` is `[]`.
+    * `blank(v)`: true for nil, `json.null` and a string that is empty or
+      only whitespace (space, tab, CR, LF, FF, VT).
+    * `omit_blank(v)`: `v`, or for a blank one a marker `obj` and `arr`
+      leave out; anywhere else it is an error, so it never turns into a
+      value by accident.
     * `map(list, fn)`: an array of `fn(element, index)` over 1..n of
       `list`; an element for which `fn` returns nil is left out.
     * `json.null`, `json.decode(s)`, `json.encode(v)`.
@@ -92,6 +99,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Plugins.JsonPathSeek
   alias ReactiveProxy.Plugins.Script.Limits
+  alias ReactiveProxy.Plugins.Script.Omit
   alias ReactiveProxy.Plugins.Script.Xml
   alias ReactiveProxy.Plugins.XmlRecordStream
 
@@ -151,7 +159,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   @typedoc "A script ready to run: plain Erlang terms, safe to keep in ETS."
   @type prepared :: %{state: tuple(), chunk: term(), markers: markers()}
 
-  @type markers :: %{null: tuple(), object_mt: tuple(), array_mt: tuple()}
+  @type markers :: %{null: tuple(), omit: tuple(), object_mt: tuple(), array_mt: tuple()}
 
   @typedoc """
   A message a script reads: headers and query parameters by name (strings),
@@ -223,7 +231,10 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
     st = :luerl_heap.set_metatable(null, null_mt, st)
     {object_mt, st} = :luerl_heap.alloc_table([{"__name", "json.object"}], st)
     {array_mt, st} = :luerl_heap.alloc_table([{"__name", "json.array"}], st)
-    markers = %{null: null, object_mt: object_mt, array_mt: array_mt}
+    # What `omit_blank` returns for a blank value: `obj` and `arr` leave it
+    # out, and reading it anywhere else is an error (`decode/4`).
+    {omit, st} = :luerl_heap.alloc_table([{"__name", "omit_blank"}], st)
+    markers = %{null: null, omit: omit, object_mt: object_mt, array_mt: array_mt}
 
     {decode, st} = :luerl.encode(&__MODULE__.lua_json_decode/2, st)
     {encode, st} = :luerl.encode(&__MODULE__.lua_json_encode/2, st)
@@ -260,7 +271,9 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
         {"arr", &__MODULE__.lua_arr/2},
         {"map", &__MODULE__.lua_map/2},
         {"stream", &__MODULE__.lua_stream/2},
-        {"merge", &__MODULE__.lua_merge/2}
+        {"merge", &__MODULE__.lua_merge/2},
+        {"blank", &__MODULE__.lua_blank/2},
+        {"omit_blank", &__MODULE__.lua_omit_blank/2}
       ]
       |> Enum.reduce(st, fn {name, value}, st ->
         {value, st} = if is_function(value), do: :luerl.encode(value, st), else: {value, st}
@@ -375,6 +388,8 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
           tail: term() | nil,
           head_out: :drop | term(),
           head_object: term() | nil,
+          omit: Omit.t(),
+          path: [String.t()],
           markers: markers(),
           max: pos_integer(),
           format: :json | :xml
@@ -413,6 +428,8 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
         tail: tail_fn,
         head_out: :drop,
         head_object: Map.get(env, :head_object),
+        omit: Map.get(env, :omit) || Omit.none(),
+        path: Map.get(env, :records_at, []),
         markers: markers,
         max: max_string_bytes,
         format: if(Map.get(env, :records) == :xml, do: :xml, else: :json)
@@ -474,15 +491,21 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
     args = [object, json_object(stats)] ++ List.wrap(records.head_object)
 
     with {:ok, out, _st} <- call_hook(records, tail_fn, "tail", args),
-         do: {:ok, out}
+         do: {:ok, omitted(out, records)}
   catch
     {:too_large, _cap} -> :memory_limit
   end
 
   defp run_head(records, head_fn, object) do
     with {:ok, out, st} <- call_hook(records, head_fn, "head", [object]),
-         do: {:ok, %{records | st: st, head_out: out}}
+         do: {:ok, %{records | st: st, head_out: omitted(out, records)}}
   end
+
+  # What the stream line omits, left out of what `head` or `tail` returned;
+  # the objects on the way to the array stay (`Omit.prune_frame/3`).
+  defp omitted(:drop, _records), do: :drop
+  defp omitted(out, %{path: []}), do: out
+  defp omitted(out, %{path: path, omit: omit}), do: Omit.prune_frame(out, path, omit)
 
   # `head` or `tail` on its arguments: `{:ok, out, st}`, `out` what it
   # returned as JSON terms, `:drop` for nil or nothing.
@@ -511,7 +534,9 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   A record script on a whole held body: the body (the step's own message's,
   `env.own`) decoded as a JSON array, the setup run without it, `each`
   called on every element, the outputs joined into a JSON array.
-  `{:ok, {:records, json, count, dropped}, {:encoded, :json, incoming}}`, so
+  `{:ok, {:records, json, counts}, {:encoded, :json, incoming}}` (`counts`
+  the summary's `records` and `dropped`, and `keys_after_left_out` when a
+  script without `tail` left keys after its array out), so
   the step's content type follows `json.encode`'s rule; `{:skip,
   :not_json}` or `{:skip, :each_not_an_array}` for a body that is not one.
   An XML body (`XmlRecordStream`) is split into its root's child elements
@@ -556,7 +581,8 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
       kept = Enum.reject(outputs, &(&1 == :dropped))
       json = IO.iodata_to_binary(["[", Enum.intersperse(kept, ","), "]"])
 
-      {:ok, {:records, json, length(outputs), length(outputs) - length(kept)},
+      {:ok,
+       {:records, json, %{records: length(outputs), dropped: length(outputs) - length(kept)}},
        {:encoded, :json, Map.get(message, :content_type)}}
     end
   end
@@ -582,8 +608,16 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
          {:ok, foot} <- framed(tail_out, tail, path, :tail, as) do
       json = IO.iodata_to_binary([head, "[", Enum.intersperse(kept, ","), "]", foot])
 
-      {:ok, {:records, json, stats["records"], stats["dropped"]},
-       {:encoded, :json, Map.get(message, :content_type)}}
+      counts = %{records: stats["records"], dropped: stats["dropped"]}
+
+      # Without `tail` the keys after the array are left out: a comma
+      # after the `]` can only begin one.
+      counts =
+        if "tail" not in hooks and :binary.match(tail, ",") != :nomatch,
+          do: Map.put(counts, :keys_after_left_out, true),
+          else: counts
+
+      {:ok, {:records, json, counts}, {:encoded, :json, Map.get(message, :content_type)}}
     end
   end
 
@@ -696,7 +730,8 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
       xml = pieces |> splice_records(outputs) |> IO.iodata_to_binary()
       dropped = Enum.count(outputs, &(&1 == :dropped))
 
-      {:ok, {:records, xml, length(outputs), dropped}, {:encoded, :xml, content_type}}
+      {:ok, {:records, xml, %{records: length(outputs), dropped: dropped}},
+       {:encoded, :xml, content_type}}
     end
   end
 
@@ -790,7 +825,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
         call_each(%{records | st: st}, rest, [:dropped | outputs])
 
       {:ok, [value | _rest], st} ->
-        output = encode_record(records.format, value, st, markers, max)
+        output = encode_record(records.format, value, st, markers, max, records.omit)
         call_each(%{records | st: st}, rest, [output | outputs])
 
       {:lua_error, {:unresolved_variable, message}, _st} ->
@@ -810,23 +845,27 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   # A JSON record's output is what `each` returned, JSON-encoded. An XML
   # record's is a string as it is, or an element written as `xml.encode`
   # writes one.
-  defp encode_record(:json, value, st, markers, max) do
-    value
-    |> from_lua(st, markers, max)
-    |> Jason.encode_to_iodata!()
-    |> IO.iodata_to_binary()
+  # What the stream line omits (`Script.Omit`) is left out of the
+  # element; an element left a null or empty that it would drop as an
+  # array element is dropped.
+  defp encode_record(:json, value, st, markers, max, omit) do
+    json = value |> from_lua(st, markers, max) |> Omit.prune(omit)
+
+    if Omit.drop_element?(json, omit),
+      do: :dropped,
+      else: json |> Jason.encode_to_iodata!() |> IO.iodata_to_binary()
   end
 
-  defp encode_record(:xml, value, _st, _markers, _max) when is_binary(value), do: value
+  defp encode_record(:xml, value, _st, _markers, _max, _omit) when is_binary(value), do: value
 
-  defp encode_record(:xml, {:tref, _index} = value, st, markers, max) do
+  defp encode_record(:xml, {:tref, _index} = value, st, markers, max, _omit) do
     case value |> from_lua(st, markers, max) |> Xml.encode() do
       {:ok, iodata} -> IO.iodata_to_binary(iodata)
       {:error, message} -> throw({:not_xml, message})
     end
   end
 
-  defp encode_record(:xml, _value, _st, _markers, _max),
+  defp encode_record(:xml, _value, _st, _markers, _max, _omit),
     do: throw({:not_xml, "expected an element, a string or nil"})
 
   # `req`, `res` and `vars` replaced by what `env` holds (after a
@@ -1161,16 +1200,23 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
        do: {value, budget}
 
   defp decode({:tref, _index} = tref, %{markers: markers} = ctx, depth, budget) do
-    if tref == markers.null do
-      {nil, budget}
-    else
-      table(a: array, d: dict, meta: meta) = :luerl_heap.get_table(tref, ctx.st)
-      indexed = :array.sparse_to_orddict(array)
-      keyed = :ttdict.to_list(dict)
+    cond do
+      tref == markers.null ->
+        {nil, budget}
 
-      if array?(meta, indexed, keyed, markers),
-        do: decode_array(indexed, keyed, ctx, depth, budget),
-        else: decode_object(tref, indexed, keyed, dict, ctx, depth, budget)
+      tref == markers.omit ->
+        raise ArgumentError,
+              "omit_blank(...) leaves a value out of obj(...) or arr(...) only; " <>
+                "elsewhere test it with blank(v)"
+
+      true ->
+        table(a: array, d: dict, meta: meta) = :luerl_heap.get_table(tref, ctx.st)
+        indexed = :array.sparse_to_orddict(array)
+        keyed = :ttdict.to_list(dict)
+
+        if array?(meta, indexed, keyed, markers),
+          do: decode_array(indexed, keyed, ctx, depth, budget),
+          else: decode_object(tref, indexed, keyed, dict, ctx, depth, budget)
     end
   end
 
@@ -1334,8 +1380,12 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
       |> pairs(st)
       |> Enum.reduce({[], []}, fn {key, value}, {entries, keys} ->
         key = helper_key(key, st)
-        value = if value == nil, do: markers.null, else: value
-        {[{key, value} | entries], [key | keys]}
+
+        cond do
+          value == markers.omit -> {entries, keys}
+          value == nil -> {[{key, markers.null} | entries], [key | keys]}
+          true -> {[{key, value} | entries], [key | keys]}
+        end
       end)
 
     # Reversed entries again: a repeated key keeps its first value.
@@ -1436,11 +1486,34 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   defp object_table?(_value, _st, _markers), do: false
 
   @doc false
+  # `blank(v)`: nil, json.null, or a string of nothing but whitespace.
+  def lua_blank(args, st), do: {[blank?(List.first(args), st)], st}
+
+  @doc false
+  # `omit_blank(v)`: `v`, or the marker `obj` and `arr` leave out.
+  def lua_omit_blank(args, st) do
+    value = List.first(args)
+
+    if blank?(value, st),
+      do: {[:luerl.get_private(@markers, st).omit], st},
+      else: {[value], st}
+  end
+
+  defp blank?(nil, _st), do: true
+  defp blank?(value, _st) when is_binary(value), do: whitespace?(value)
+  defp blank?(value, st), do: value == :luerl.get_private(@markers, st).null
+
+  defp whitespace?(<<byte, rest::binary>>) when byte in ~c" \t\r\n\f\v", do: whitespace?(rest)
+  defp whitespace?(<<>>), do: true
+  defp whitespace?(_other), do: false
+
+  @doc false
   def lua_arr(args, st) do
     markers = :luerl.get_private(@markers, st)
 
     entries =
       args
+      |> Enum.reject(&(&1 == markers.omit))
       |> Enum.with_index(1)
       |> Enum.map(fn
         {nil, index} -> {index, markers.null}
@@ -1496,9 +1569,25 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   def lua_json_decode(_args, st), do: lua_error("json.decode: expects a string", st)
 
   @doc false
-  def lua_json_encode([value | _rest], st) do
+  # `json.encode(value, {omit_nulls = "objects", omit_empty = true})`: what
+  # `Script.Omit` leaves out is left out of the text.
+  def lua_json_encode([value | rest], st) do
     markers = :luerl.get_private(@markers, st)
-    iodata = value |> from_lua(st, markers, Limits.cap(st)) |> Jason.encode_to_iodata!()
+
+    omit =
+      case Omit.parse(
+             option(rest, "omit_nulls", "json.encode", st),
+             option(rest, "omit_empty", "json.encode", st)
+           ) do
+        {:ok, omit} -> omit
+        {:error, message} -> lua_error("json.encode: " <> message, st)
+      end
+
+    iodata =
+      value
+      |> from_lua(st, markers, Limits.cap(st))
+      |> Omit.prune(omit)
+      |> Jason.encode_to_iodata!()
 
     case Limits.check(:erlang.iolist_size(iodata), st) do
       :ok ->

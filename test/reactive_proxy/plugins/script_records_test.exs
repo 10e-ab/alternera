@@ -299,6 +299,20 @@ defmodule ReactiveProxy.Plugins.ScriptRecordsTest do
       assert out == ~s({"customers":[{"id":1,"tag":"seen"},{"id":"x]}","tag":"seen"}]})
     end
 
+    test "without tail the summary says keys after the array were left out" do
+      opts = init!(@each, %{"records_at" => "$.customers"})
+
+      assert {:ok, _out, %{keys_after_left_out: true}} = Script.run(@wrapped, opts, @context)
+      assert {:ok, _out, %{keys_after_left_out: true}} = stream_run(opts, [@wrapped])
+
+      # Nothing after the array: nothing left out.
+      body = ~s({"n": 1, "customers": [{"Id":1}] })
+
+      for {:ok, _out, summary} <- [Script.run(body, opts, @context), stream_run(opts, [body])] do
+        refute Map.has_key?(summary, :keys_after_left_out)
+      end
+    end
+
     test "a deeper path follows the objects on the way" do
       opts = init!(@each, %{"records_at" => "data.items"})
       body = ~s({"data":{"n":[1,{"items":2}],"items":[{"Id":1}]},"items":[{"Id":5}]})
@@ -593,6 +607,50 @@ defmodule ReactiveProxy.Plugins.ScriptRecordsTest do
 
       assert {:ok, ^expected, _summary} = Script.run(body, opts, @context)
       assert {:ok, ^expected, _summary} = stream_run(opts, [body])
+    end
+
+    test "the stream line's omit settings apply to what each, head and tail return" do
+      source = """
+      stream { from = "data.rows", omit_nulls = "objects", omit_empty = true }
+      function head(h) return obj("x", nil, "data", obj("m", nil)) end
+      function each(r) return obj("id", r.id, "note", r.note, "meta", obj("a", nil)) end
+      function tail(t) return obj("data", obj("z", nil), "status", "UP", "error", obj("type", nil, "message", nil)) end
+      """
+
+      opts = init!(source)
+      assert opts.omit == %{nulls: :objects, empty: true}
+
+      body = ~s({"x":1,"data":{"m":2,"rows":[{"id":1},{"note":null}]},"t":3})
+
+      # head and tail keep `data`, which the array is in, though it is left
+      # empty; the second element is left empty and dropped as one.
+      expected = ~s({"data":{"rows":[{"id":1}]},"status":"UP"})
+
+      assert {:ok, ^expected, %{records: 2, dropped: 1}} = Script.run(body, opts, @context)
+
+      assert {:ok, ^expected, %{records: 2, dropped: 1}} =
+               stream_run(opts, [
+                 binary_part(body, 0, 30),
+                 binary_part(body, 30, byte_size(body) - 30)
+               ])
+
+      assert {:error, [message]} =
+               Script.init(
+                 settings(
+                   ~s|stream { from = "rows", omit_nulls = x }\nfunction each(r) return r end\n|
+                 )
+               )
+
+      assert message =~ "literal string"
+
+      assert {:error, [message]} =
+               Script.init(
+                 settings(
+                   ~s|stream { from = "rows", omit_empty = "yes" }\nfunction each(r) return r end\n|
+                 )
+               )
+
+      assert message =~ "true or false"
     end
   end
 end

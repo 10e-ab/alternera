@@ -15,6 +15,7 @@ import {
   highlightActiveLineGutter,
   highlightSpecialChars,
   drawSelection,
+  hoverTooltip,
 } from "@codemirror/view";
 import {
   StreamLanguage,
@@ -36,7 +37,7 @@ import {
 import { setDiagnostics, lintGutter } from "@codemirror/lint";
 import { tags } from "@lezer/highlight";
 import { lua } from "@codemirror/legacy-modes/mode/lua";
-import { luaCompletions, buildFieldTree, SNIPPETS } from "./lua_editor/completions";
+import { luaCompletions, luaHover, buildFieldTree, SNIPPETS } from "./lua_editor/completions";
 
 // Marks a transaction that brings the textarea's value in, so the update
 // listener does not send it back to the server.
@@ -83,6 +84,20 @@ const base = EditorView.theme({
     color: "var(--lua-editor-gutter-fg)",
     borderRight: "1px solid var(--lua-editor-border)",
   },
+  ".cm-tooltip.cm-tooltip-hover": {
+    backgroundColor: "var(--lua-editor-gutter-bg)",
+    color: "var(--lua-editor-fg)",
+    border: "1px solid var(--lua-editor-border)",
+    borderRadius: "0.25rem",
+  },
+  ".cm-lua-hover": { maxWidth: "28rem", padding: "0.25rem 0.5rem", lineHeight: "1.1rem" },
+  ".cm-lua-hover-head": {
+    fontFamily:
+      'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+    fontWeight: "600",
+    marginBottom: "0.125rem",
+  },
+  ".cm-lua-hover-detail": { fontWeight: "400", color: "var(--lua-editor-gutter-fg)" },
 });
 
 const lightChrome = EditorView.theme(
@@ -131,10 +146,11 @@ function themeExtension(isDark) {
 }
 
 // The StreamLanguage tree names a token's node after its style, so a
-// "string" or "comment" node at the cursor means no completions.
-function inStringOrComment(state, pos) {
+// "string" or "comment" node at the cursor: no completions in a comment,
+// and only option values (luaCompletions' `inString`) in a string.
+function tokenKind(state, pos) {
   const node = syntaxTree(state).resolveInner(pos, -1);
-  return /string|comment/.test(node.name);
+  return /comment/.test(node.name) ? "comment" : /string/.test(node.name) ? "string" : null;
 }
 
 function completionSource(getFieldTree) {
@@ -143,23 +159,63 @@ function completionSource(getFieldTree) {
   );
 
   return (context) => {
-    if (inStringOrComment(context.state, context.pos)) return null;
+    const kind = tokenKind(context.state, context.pos);
+    if (kind === "comment") return null;
 
     const line = context.state.doc.lineAt(context.pos);
     const textBefore = line.text.slice(0, context.pos - line.from);
-    const result = luaCompletions(textBefore, getFieldTree());
+    const result = luaCompletions(textBefore, getFieldTree(), kind === "string");
     if (!result) return null;
-    if (result.from === textBefore.length && !context.explicit && !/\.$/.test(textBefore)) {
+    if (
+      result.from === textBefore.length &&
+      !context.explicit &&
+      !result.eager &&
+      !/\.$/.test(textBefore)
+    ) {
       return null;
     }
 
     return {
       from: line.from + result.from,
       options: result.snippets ? [...result.options, ...snippets] : result.options,
-      validFor: /^\w*$/,
+      validFor: result.validFor || /^\w*$/,
     };
   };
 }
+
+// The doc of the helper, member, hook or option key under the pointer
+// (luaHover), as completion shows it: the signature, then the text.
+const hoverDocs = hoverTooltip((view, pos, side) => {
+  if (tokenKind(view.state, side < 0 ? pos : pos + 1)) return null;
+  const line = view.state.doc.lineAt(pos);
+  const doc = luaHover(line.text, pos - line.from, side);
+  if (!doc || !doc.info) return null;
+
+  return {
+    pos: line.from + doc.from,
+    end: line.from + doc.to,
+    above: true,
+    create() {
+      const dom = document.createElement("div");
+      dom.className = "cm-lua-hover";
+      const head = dom.appendChild(document.createElement("div"));
+      head.className = "cm-lua-hover-head";
+      head.textContent =
+        doc.type !== "function"
+          ? doc.label
+          : doc.detail.startsWith("(")
+            ? doc.label + doc.detail
+            : `${doc.label} ${doc.detail}`;
+      if (doc.type !== "function" && doc.detail) {
+        const detail = head.appendChild(document.createElement("span"));
+        detail.className = "cm-lua-hover-detail";
+        detail.textContent = " " + doc.detail;
+      }
+      dom.appendChild(document.createElement("div")).textContent = doc.info;
+      return { dom };
+    },
+  };
+});
 
 // Opens an editor in `parent` holding `doc`. `onChange(doc)` hears every
 // change the user makes (not the ones `setDoc` brings in).
@@ -186,6 +242,7 @@ function create({ parent, doc, readOnly, fields, isDark, onChange, labelledBy })
         EditorState.tabSize.of(2),
         StreamLanguage.define(lua),
         autocompletion({ override: [completionSource(() => fieldTree)] }),
+        hoverDocs,
         keymap.of([
           ...closeBracketsKeymap,
           ...defaultKeymap,

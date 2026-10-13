@@ -1113,8 +1113,15 @@ helpers below, the members of `req`, `res`, `json`, `xml`, `string`,
 `ipairs` loops, `if`, `function`), and, when the pipeline has an
 exchange to [preview](#previewing-against-the-recorded-exchange)
 against, the field names of that exchange's JSON body on the step's side
-after `input.` (key names only, as recorded, before any step). The list
-also opens by itself after such a dot. **Enter** or **Tab** takes the
+after `input.` (key names only, as recorded, before any step). On a
+`stream { … }` line and in `json.encode(v, { … })` it lists the keys not
+yet written, then their values: `none`, `objects`, `arrays` and `all`
+inside `omit_nulls = "`, `true` and `false` after `omit_empty = `, and
+inside `from = "` the paths of the arrays in that JSON body (`$.rows`).
+The list also opens by itself after such a dot, and at those keys and
+values. Resting the pointer on a helper, a member such as `json.encode`, a
+Stream hook (`each`, `head`, `tail`) or an option key shows its signature
+and what it does. **Enter** or **Tab** takes the
 highlighted completion. Otherwise **Tab** indents; to move the focus out
 of the editor with the keyboard, press **Esc** and then **Tab**.
 
@@ -1324,12 +1331,15 @@ gets helpers:
 
 | Helper | Purpose |
 |--------|---------|
-| `obj("k1", v1, "k2", v2, ...)` | An object with the keys in this order. A `nil` value becomes JSON null and the key is kept |
-| `arr(...)`, `arr()` | An array of the arguments (`nil` is null); `arr()` is an empty array |
+| `obj("k1", v1, "k2", v2, ...)` | An object with the keys in this order. A `nil` value becomes JSON null and the key is kept; an `omit_blank(...)` value that was blank leaves the key out |
+| `arr(...)`, `arr()` | An array of the arguments (`nil` is null, a blank `omit_blank(...)` is left out); `arr()` is an empty array |
+| `blank(v)` | `true` for `nil`, `json.null`, and a string that is empty or only whitespace; `false` for anything else, `false` and `0` included |
+| `omit_blank(v)` | `v`, or, when `v` is blank, a value that `obj` and `arr` leave out: `"pushed", omit_blank(build.pushed)` writes `pushed` only when it has a value. An argument list takes no `if`, so this is how a key is left out inline. Anywhere else (a plain table, a return value) an omitted value fails the step, saying so |
 | `map(list, fn)` | An array of `fn(element, index)` for each element of `list`; an element for which `fn` returns `nil` is left out, so `map` also filters |
 | `merge(a, b, ...)` | A new object: `a`'s keys in order, then the keys of the later tables `a` does not have. On a key both have the later value wins, in the place the key first had, and two objects under one key are merged the same way (deep); arrays and other values are replaced. `nil` arguments are skipped, the tables given are left as they were |
 | `json.null` | JSON null |
 | `json.decode(s)`, `json.encode(v)` | A JSON string to Lua values, and Lua values to a JSON string |
+| `json.encode(v, { omit_nulls = "objects", omit_empty = true })` | The same, leaving things out. `omit_nulls` says where a null is dropped: `"none"` (as when left out) keeps every null, `"objects"` drops an object key whose value is null, `"arrays"` a null element of an array, `"all"` both. `omit_empty = true` then also drops an object or array left empty (or empty to begin with), innermost first, so `{"status": "UP", "error": {"type": null}}` with both becomes `{"status": "UP"}`. The value itself always stays, `{}` at worst. A starter writes both options with their defaults, so they are in view |
 
 A mapping that turns each element of the `resultSet1` array into an
 object of three renamed fields, and makes that array the body:
@@ -1523,11 +1533,19 @@ with a short comment listing the three functions and what each gets.
   is the body itself. `as` is the name the array is sent under, its own
   when left out; `as = "$"` sends the array alone and drops everything
   around it. Both must be written as plain strings: the proxy reads them
-  before the body arrives. `each` is then called for each element of that
+  before the body arrives. `omit_nulls` and `omit_empty` may be given
+  there too, with the values `json.encode` takes (above), and apply to
+  everything `each`, `head` and `tail` return; an element left a null or
+  empty that they would drop is left out of the array and counted as
+  dropped, and the objects on the way to the array stay even when left
+  empty. `each` is then called for each element of that
   array, which streams as above. The keys before and after it are left
   out, unless `head` and `tail` below return them: with neither,
   `{"customers": [...], "total": 3}` becomes `{"customers": [...]}` (in
-  the objects on the way, for an array deeper down). The content type
+  the objects on the way, for an array deeper down). When keys after the
+  array were left out this way, the step's result says so with
+  `keys_after_left_out: true` next to its `records` and `dropped`
+  counts. The content type
   follows the same rule. A body
   without that array (a key missing, or not an array) goes on unchanged,
   and the step is recorded as skipped (`records_not_found`). The editor
