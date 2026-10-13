@@ -165,10 +165,18 @@ defmodule ReactiveProxy.Plugins.Script do
      }}
   end
 
+  # A record that fails, or a body that stops being the array or document
+  # the records come from, fails the step with a type (`typed/1`): the
+  # codec cuts the body off where it is and records the step failed.
   @impl true
-  def stream_chunk(bytes, %{mode: :pass} = state), do: {:ok, bytes, state}
+  def stream_chunk(bytes, state), do: bytes |> chunk(state) |> typed()
 
-  def stream_chunk(bytes, %{mode: :scan} = state) do
+  @impl true
+  def stream_finish(state), do: state |> finish() |> typed()
+
+  defp chunk(bytes, %{mode: :pass} = state), do: {:ok, bytes, state}
+
+  defp chunk(bytes, %{mode: :scan} = state) do
     case JsonArrayStream.feed(state.scan, bytes) do
       {:ok, elements, scan} ->
         opened? = JsonArrayStream.opened?(scan)
@@ -193,7 +201,7 @@ defmodule ReactiveProxy.Plugins.Script do
     end
   end
 
-  def stream_chunk(bytes, %{mode: :xml} = state) do
+  defp chunk(bytes, %{mode: :xml} = state) do
     case XmlRecordStream.feed(state.scan, bytes) do
       {:ok, pieces, scan} ->
         xml_records(pieces, %{state | scan: scan})
@@ -259,10 +267,9 @@ defmodule ReactiveProxy.Plugins.Script do
     end
   end
 
-  @impl true
-  def stream_finish(%{mode: :pass} = state), do: {:ok, [], %{skipped: state.skipped}}
+  defp finish(%{mode: :pass} = state), do: {:ok, [], %{skipped: state.skipped}}
 
-  def stream_finish(%{mode: :xml} = state) do
+  defp finish(%{mode: :xml} = state) do
     stop_worker(state)
 
     case XmlRecordStream.finish(state.scan) do
@@ -271,7 +278,7 @@ defmodule ReactiveProxy.Plugins.Script do
     end
   end
 
-  def stream_finish(state) do
+  defp finish(state) do
     stop_worker(state)
 
     case JsonArrayStream.finish(state.scan) do
@@ -345,6 +352,25 @@ defmodule ReactiveProxy.Plugins.Script do
 
   defp stream_error(:timeout), do: :timeout
   defp stream_error(:memory_limit), do: :memory_limit
+
+  # The step's error for a filter that cannot go on, typed as the held
+  # path types it (`settle/7`); bytes it cannot read are the body's
+  # (`malformed_body`), not the script's.
+  defp typed({:ok, _out, _state} = ok), do: ok
+
+  defp typed({:error, :timeout}),
+    do: {:error, :timeout, "the script ran past its time and was stopped"}
+
+  defp typed({:error, :memory_limit}),
+    do: {:error, :script_error, "the script went over its memory limit and was stopped"}
+
+  defp typed({:error, {:not_json, reason}}),
+    do: {:error, :malformed_body, "the body stopped being a JSON array (#{reason})"}
+
+  defp typed({:error, {:not_xml, reason}}),
+    do: {:error, :malformed_body, "the body stopped being an XML document (#{reason})"}
+
+  defp typed({:error, {type, message}}) when is_binary(message), do: {:error, type, message}
 
   # A batch has the step's time left; the whole stream the tenant's read
   # timeout (what a client would wait for anyway). The worker stays that

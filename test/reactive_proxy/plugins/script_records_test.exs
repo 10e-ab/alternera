@@ -118,17 +118,17 @@ defmodule ReactiveProxy.Plugins.ScriptRecordsTest do
       Enum.reduce_while(pieces, {[first], state}, fn piece, {out, state} ->
         case Script.stream_chunk(piece, state) do
           {:ok, more, state} -> {:cont, {[out, more], state}}
-          {:error, reason} -> {:halt, {:error, reason}}
+          {:error, type, message} -> {:halt, {:error, type, message}}
         end
       end)
       |> case do
-        {:error, reason} ->
-          {:error, reason}
+        {:error, _type, _message} = error ->
+          error
 
         {out, state} ->
           case Script.stream_finish(state) do
             {:ok, last, summary} -> {:ok, IO.iodata_to_binary([out, last]), summary}
-            {:error, reason} -> {:error, reason}
+            {:error, _type, _message} = error -> error
           end
       end
     end
@@ -157,10 +157,10 @@ defmodule ReactiveProxy.Plugins.ScriptRecordsTest do
                stream_run(init!(@each), [" ", ~s({"Id":1} )])
     end
 
-    test "an error in a record after others went out is an error" do
+    test "an error in a record after others went out fails the step" do
       source = "function each(r)\n  if r.bad then return r.a.b end\n  return r\nend"
 
-      assert {:error, {:script_error, message}} =
+      assert {:error, :script_error, message} =
                stream_run(init!(source), [~s([{"ok":1},), ~s({"bad":true}])])
 
       assert message =~ "line 2"
@@ -245,7 +245,8 @@ defmodule ReactiveProxy.Plugins.ScriptRecordsTest do
     test "a record that is not well-formed: held skips, streamed fails" do
       body = "<a><b></c></a>"
       assert {:skip, :not_xml} = Script.run(body, init!(@xml_each), @xml_context)
-      assert {:error, {:not_xml, _reason}} = stream_run(init!(@xml_each), [body])
+      assert {:error, :malformed_body, message} = stream_run(init!(@xml_each), [body])
+      assert message =~ "XML document"
     end
   end
 end

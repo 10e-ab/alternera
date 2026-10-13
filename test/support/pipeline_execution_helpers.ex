@@ -1,9 +1,9 @@
 defmodule ReactiveProxy.PipelineExecutionHelpers do
   @moduledoc """
-  Reads what a codec recorded on a tenant's pipeline execution. Executions
-  are written from an unlinked Task through the `:traffic_repo` app env,
-  which the test config points at the sandboxed `Repo`
-  (`Pipelines.Engine.traffic_repo/0`), so the read polls.
+  Reads what a codec recorded on a tenant's pipeline execution, and how
+  its exchange ended. Executions are written from an unlinked Task through
+  the `:traffic_repo` app env, which the test config points at the
+  sandboxed `Repo` (`Pipelines.Engine.traffic_repo/0`), so the read polls.
   """
 
   import ExUnit.Assertions, only: [flunk: 1]
@@ -46,6 +46,34 @@ defmodule ReactiveProxy.PipelineExecutionHelpers do
 
       true ->
         flunk("no pipeline execution with a #{key} body outcome: #{inspect(result)}")
+    end
+  end
+
+  @doc """
+  The termination of the tenant's first exchange that has one
+  (`termination`, `termination_phase`, `termination_reason`, as stored).
+  The exchange is in `TrafficRepo`: a test module reading it needs
+  `@moduletag :use_traffic_repo` when it is async.
+  """
+  @spec await_termination(String.t(), non_neg_integer()) :: map()
+  def await_termination(tenant_id, attempts \\ 150) do
+    result =
+      ReactiveProxy.TrafficRepo.query(
+        "SELECT termination, termination_phase, termination_reason FROM http_exchanges " <>
+          "WHERE tenant_id = $1 AND termination IS NOT NULL LIMIT 1",
+        [Ecto.UUID.dump!(tenant_id)]
+      )
+
+    case result do
+      {:ok, %{rows: [[termination, phase, reason]]}} ->
+        %{termination: termination, termination_phase: phase, termination_reason: reason}
+
+      _ when attempts > 0 ->
+        Process.sleep(20)
+        await_termination(tenant_id, attempts - 1)
+
+      other ->
+        flunk("no terminated exchange recorded: #{inspect(other)}")
     end
   end
 end

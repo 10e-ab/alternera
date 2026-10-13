@@ -263,6 +263,34 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
       assert until_end(conn, 1) == :reset
     end
 
+    # What the execution and the exchange record for it:
+    # `H2StreamedBodyFailureRecordingTest`.
+    test "a record script error mid-body resets the stream", ctx do
+      create_pipeline(ctx.tenant, [path_condition("/orders")], [], %{
+        steps: [
+          %{
+            "plugin" => "script",
+            "settings" => %{
+              "direction" => "response",
+              "language" => "lua",
+              "source" =>
+                ~s|function each(r) if r.Id == 2 then error("record 2") end return r end|
+            }
+          }
+        ]
+      })
+
+      allow_transformations(ctx.tenant)
+      answer = {200, [{"x-stream-in-chunks", "4"}], ~s([{"Id":1},{"Id":2},{"Id":3}])}
+      encoded = answer |> :erlang.term_to_binary() |> Base.encode64()
+      conn = connect(ctx.tenant.id)
+
+      conn =
+        send_request(conn, 1, get_headers(ctx.authority, "/orders") ++ [{"x-answer", encoded}])
+
+      assert until_end(conn, 1) == :reset
+    end
+
     defp until_end(conn, sid) do
       case recv_content_frame(conn) do
         {{:rst_stream, ^sid, _code}, _conn} -> :reset

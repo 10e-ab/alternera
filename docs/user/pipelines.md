@@ -262,6 +262,7 @@ its time. Each failure has a **type**:
 | `crashed` | a plugin that raised |
 | `memory_limit` | a body step that passed its [memory limit](#body-size) |
 | `body_too_large` | a body over the pipeline's [body limit](#body-size) when it refuses (status 413 for a request body, 502 for a response body) |
+| `malformed_body` | a [streamed](#streaming-the-body) Map or Script whose JSON array or XML document broke off or stopped parsing after part of it went out |
 | `not_found`, `depth_exceeded` | a [Call pipeline](#the-call-pipeline-plugin) step, or a [Request](#the-request-plugin) step |
 | `validation` | a [Validate](#the-validate-plugin) step whose body did not match its schema, was not JSON or could not be held |
 | `connection`, `tls`, `timeout`, `unavailable`, `blocked` | an [upstream failure](#on-error), or a Request step's call |
@@ -927,6 +928,17 @@ stopped. A request's upstream gets a body that ends early, and the client,
 unless it is the one that left, gets the proxy's error. A held body has no such window: it is complete
 before anything is sent.
 
+A streamed step that fails partway (a Script's `each` that raises, or a
+body that stops being the JSON array or XML document it maps, which
+fails with `malformed_body`) ends the body the same way: the response
+is cut off, and a request's client gets `400` when its own body was
+malformed, `502` otherwise (over HTTP/2 the stream is reset). On error
+does not run and **Continue** does not apply, since part of the body has
+already gone. The execution records the step failed, with its type and
+message, as for a held body, and the exchange's
+[termination](recording.md#terminated-exchanges) blames the pipeline (`pipeline_failed`), or
+the side that sent a malformed body.
+
 Body transformations are applied only while the tenant's **Allow body
 transformations** is on in
 [**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings), and
@@ -1439,7 +1451,9 @@ the script defines `each`.
 - An error in `each`, or a limit, after records already went out cannot
   get an error status any more: a response is cut off where it stopped,
   a request's client gets the proxy's error, and on HTTP/2 the stream is
-  reset.
+  reset. The execution records the step failed with its type
+  (`script_error`, `timeout`), as described in
+  [Streaming the body](#streaming-the-body).
 
 ### Limits and failures
 

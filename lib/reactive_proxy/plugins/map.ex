@@ -65,7 +65,7 @@ defmodule ReactiveProxy.Plugins.Map do
   # never held; memory is bounded by the largest element. A body that is not
   # an array is told apart before anything is sent and goes on as it came,
   # as the held path skips it; one that breaks off after elements went out
-  # is an error, and the codec cuts it off.
+  # fails the step (`malformed_body`), and the codec cuts it off.
   @impl true
   def streams?(%{each: []}), do: true
   def streams?(%{each: nil}), do: {:holds, "the root object is mapped whole"}
@@ -87,8 +87,8 @@ defmodule ReactiveProxy.Plugins.Map do
       {:not_array, seen} ->
         {:ok, seen, Map.merge(state, %{mode: :pass, skipped: "each_not_an_array"})}
 
-      {:error, _reason} = error ->
-        error
+      {:error, reason} ->
+        malformed(reason)
     end
   end
 
@@ -99,9 +99,14 @@ defmodule ReactiveProxy.Plugins.Map do
     case ArrayStream.finish(state.scan) do
       :ok -> {:ok, "]", %{items: state.items}}
       :not_array -> {:ok, ArrayStream.pending(state.scan), %{skipped: "not_json"}}
-      {:error, _reason} = error -> error
+      {:error, reason} -> malformed(reason)
     end
   end
+
+  # Bytes the step cannot read once elements went out are the body's
+  # failure, not the step's (`Pipelines.Runner.stream_body_failure?/1`).
+  defp malformed(reason),
+    do: {:error, :malformed_body, "the body stopped being a JSON array (#{reason})"}
 
   defp mapped([], state, out), do: {:ok, out, state}
 
@@ -117,7 +122,7 @@ defmodule ReactiveProxy.Plugins.Map do
         ])
 
       {:error, _reason} ->
-        {:error, :not_json}
+        malformed(:element_not_json)
     end
   end
 

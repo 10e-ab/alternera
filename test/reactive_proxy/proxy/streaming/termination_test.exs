@@ -64,6 +64,7 @@ defmodule ReactiveProxy.Proxy.Streaming.TerminationTest do
   @proxy_error_reasons [
     :idle_timeout,
     :internal_error,
+    :pipeline_failed,
     :unclassified
   ]
 
@@ -243,6 +244,7 @@ defmodule ReactiveProxy.Proxy.Streaming.TerminationTest do
       {:graceful_shutdown, {:proxy_error, :internal_error}},
       {{:crash, :boom}, {:proxy_error, :internal_error}},
       {{:translator_down, :killed}, {:proxy_error, :internal_error}},
+      {{:pipeline_failed, :error}, {:proxy_error, :pipeline_failed}},
       {{:secret_reference, "the value of {{secret.X}} holds a CR"},
        {:proxy_error, :internal_error}},
       {:body_too_large, {:proxy_refused, :request_too_large}},
