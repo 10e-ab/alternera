@@ -32,8 +32,9 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   The load clients send these headers, so the profiles do work on most of
   the requests but not on all:
 
-    * `x-loadtest-variant: body`: also runs the `script` profile's second
-      pipeline, whose script reads `req.body`.
+    * `x-loadtest-variant: body`: runs one of the `script` profile's body
+      pipelines instead of `script header`: on a POST, PUT or PATCH a script
+      reads `req.body`, on a GET one reads `res.body`.
     * `x-loadtest-branch: a | b | c`: picks the `branching` profile's
       branch (anything else takes `otherwise`).
     * `x-loadtest-fail: 1`: makes the `branching` profile's Fail step fire
@@ -521,15 +522,37 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
          ],
          on_send: [set_header("X-Loadtest-Note", "${var.note}")]
        }},
-      {"script body",
+      # The body variant reads the body the request has: a POST, PUT or
+      # PATCH its own, a GET (which has none) the response's. A body script
+      # on a GET's request would only be skipped ("request has no body").
+      # Both names sort before `script header`: every profile pipeline has
+      # priority 1, so the name decides which matches first.
+      {"script body request",
        %{
-         conditions: [header_is("x-loadtest-variant", "body")],
+         conditions: [
+           header_is("x-loadtest-variant", "body"),
+           %{"type" => "method", "value" => ~w(POST PUT PATCH)}
+         ],
          on_receive: [
            script(~s|local b = req.body or "" return tostring(#b)|, %{
              "target" => %{"in" => "vars", "name" => "blen"}
            })
          ],
          on_send: [set_header("X-Loadtest-Body-Len", "${var.blen}")]
+       }},
+      {"script body response",
+       %{
+         conditions: [
+           header_is("x-loadtest-variant", "body"),
+           %{"type" => "method", "value" => ~w(GET)}
+         ],
+         # The script writes the header itself: a head step after it would
+         # run before the body phase and send the variable still empty.
+         on_send: [
+           script(~s|local b = res.body or "" return tostring(#b)|, %{
+             "target" => %{"in" => "response_headers", "name" => "X-Loadtest-Response-Len"}
+           })
+         ]
        }}
     ]
   end

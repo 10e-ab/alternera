@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
 
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Pipelines.Engine
+  alias ReactiveProxy.Pipelines.Evaluator
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.Storage
   alias ReactiveProxy.ScopedEnv
@@ -107,12 +108,41 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
     assert {:ok, %{pipeline_ids: [_]}} =
              PipelineProfiles.install(tenant_id, "headers", :interpreted)
 
-    assert {:ok, %{pipeline_ids: [_, _]}} =
+    assert {:ok, %{pipeline_ids: [_, _, _]}} =
              PipelineProfiles.install(tenant_id, "script", :compiled)
 
     assert Enum.all?(pipelines(tenant_id), &String.starts_with?(&1, "LOADTEST PROFILE script"))
-    assert length(pipelines(tenant_id)) == 2
+    assert length(pipelines(tenant_id)) == 3
     assert Enum.all?(Map.values(pipeline_states(tenant_id)), & &1)
+    assert :ok = PipelineProfiles.remove_all(tenant_id)
+  end
+
+  test "the script profile runs a script on a GET too: the body variant reads the response",
+       %{tenant_id: tenant_id} do
+    assert {:ok, _} = PipelineProfiles.install(tenant_id, "script", "interpreted")
+
+    matched = fn method, headers ->
+      request = %{
+        method: method,
+        url: "http://localhost:9000/x",
+        path: "/x",
+        query_string: "",
+        host: "localhost",
+        headers: headers,
+        tenant_id: tenant_id
+      }
+
+      {:ok, _request, applied} =
+        Evaluator.evaluate(request, tenant_id, nil, evaluation_mode: :interpreted)
+
+      Enum.map(applied, & &1.name)
+    end
+
+    body = %{"x-loadtest-variant" => "body"}
+    assert matched.("GET", body) == ["LOADTEST PROFILE script body response"]
+    assert matched.("POST", body) == ["LOADTEST PROFILE script body request"]
+    assert matched.("GET", %{}) == ["LOADTEST PROFILE script header"]
+
     assert :ok = PipelineProfiles.remove_all(tenant_id)
   end
 
@@ -122,8 +152,11 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
     assert :ok = PipelineProfiles.remove_all(tenant_id)
     assert :ok = PipelineProfiles.remove_all(tenant_id)
 
-    assert [{"LOADTEST PROFILE script body", false}, {"LOADTEST PROFILE script header", false}] =
-             tenant_id |> pipeline_states() |> Enum.sort()
+    assert [
+             {"LOADTEST PROFILE script body request", false},
+             {"LOADTEST PROFILE script body response", false},
+             {"LOADTEST PROFILE script header", false}
+           ] = tenant_id |> pipeline_states() |> Enum.sort()
 
     assert {:ok, %{pipeline_ids: [_]}} =
              PipelineProfiles.install(tenant_id, "headers", "interpreted")

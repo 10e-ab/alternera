@@ -296,7 +296,7 @@ Use `-M get,post` so the body profiles have request bodies to work on.
 |---|---|
 | `headers` | Sets two request headers and one response header |
 | `json_transform` | `json_set` and `json_remove` on the request and the response |
-| `script` | Lua reads a header into a var and writes a response header; a second pipeline reads `req.body` on about half the requests |
+| `script` | Lua reads a header into a var and writes a response header; on about half the requests a body pipeline runs instead: its script reads `req.body` on a POST, PUT or PATCH and `res.body` on a GET |
 | `branching` | A three-way choice on a header and a Fail inside a try that fires on about 1 request in 10 |
 | `request_step` | A Request step to the first mock's `/health`, its status into a header |
 | `secrets` | The secret `LOADTEST_KEY` into a request header and a query parameter |
