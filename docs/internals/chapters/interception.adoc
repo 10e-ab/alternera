@@ -2635,23 +2635,49 @@ as `:streams?`. Transform streams, so does a Script that defines
 `each(record)` (<<script-plugin>>), and so does the experimental Map for
 `each` over the root array (<<map-and-script>>).
 
-`stream_chunk/2` and `stream_finish/1` may return `{:error, reason}` for
-a body the filter cannot go on with (Map and a record Script: JSON that
-breaks off partway; a record Script also an error or a limit in `each`);
-`Runner.stream_start/1`, `stream_chunk/2` and `stream_finish/1` then
-return it, and the codec ends the body where it is, logs a warning and
-records the exchange, since what went out cannot be taken back:
+`stream_chunk/2` and `stream_finish/1` may return `{:error, type,
+message}` when the filter cannot go on: `malformed_body` for bytes it
+cannot read (Map and a record Script: JSON or XML that breaks off or
+stops parsing partway, an element over `JsonArrayStream`'s size limit),
+any other type for the step's own failure (a record Script's `each` that
+raised, `script_error`; its time, `timeout`). `Runner.stream_start/1`,
+`stream_chunk/2` and `stream_finish/1` then fail the step: they build its
+`Runner.Error` from the step and pipeline the filter was planned for
+(`plan_filter/5` keeps them on the filter as `step`), log it with
+`Logger.error` and the `[:reactive_proxy, :pipelines, :step, :error]`
+event exactly as a held step's failure is logged (`log_failure/2`), and
+return `{:error, %{key: key, error: error}}`. Neither On error nor the
+step's `continue` policy runs: what went out cannot be taken back.
+
+The codec ends the body where it is and records the failure through
+`BodyRewrite.record_stream_failure/4`. `Runner.stream_failed/2` turns
+the plan's outcomes into the failed step's outcome (`:failed`, its
+message and `error_type`; the steps that streamed beside it stay
+`:streamed` without a summary) and a stop; the outcomes go on the
+executions as a held body's do (`record_outcome/3`, so
+`summary.body.<side>` reads `failed` and the execution is unsuccessful),
+the stop through `LocalAnswer.put_recording/2` (`summary.error`). The
+termination names who is to blame (`Runner.stream_body_failure?/1`):
+
+* `malformed_body` on a response: the upstream's bytes,
+  `{:upstream_body_unreadable, error}`, classified
+  `{:upstream_aborted, :upstream_protocol_error}`.
+* `malformed_body` on a request: the client's bytes,
+  `{:stream_filter_failed, error}`, classified
+  `{:proxy_refused, :request_framing}`.
+* Any other type: the pipeline's, `{:pipeline_failed, error}`, classified
+  `{:proxy_error, :pipeline_failed}`.
+
+What the client sees:
 
 * H1 response: no chunked terminator is sent (the client sees the body
-  cut off, never one that looks complete) and the connection closes;
-  termination `{:upstream_body_unreadable, reason}`, classified
-  `{:upstream_aborted, :upstream_protocol_error}`.
-* H1 request: the client gets 400 (`request_failure_status/1`), the
-  upstream connection is dropped; termination
-  `{:stream_filter_failed, reason}`, classified
-  `{:proxy_refused, :request_framing}`.
-* H2, either side: `abort_streamed/3` resets the stream (`RST_STREAM`
-  `INTERNAL_ERROR`) and releases it with the same terminations.
+  cut off, never one that looks complete) and the connection closes
+  (`streamed_after_head_failed/5`).
+* H1 request: the upstream connection is dropped and the client gets
+  400 for the client's bytes, or `502 Bad gateway - pipeline failed` for
+  the pipeline's failure (`request_failure_status/1`).
+* H2, either side: `stream_failed/5` resets the stream (`RST_STREAM`
+  `INTERNAL_ERROR`) and releases it with the termination.
 
 A filter decides what it can before it sends anything: Map sends nothing
 until it has seen the array's opening bracket, so a body that is not an
@@ -2835,7 +2861,7 @@ top-level commas and closing bracket, so memory is bounded by the largest
 element. A streamed body passes no hold cap, and an element is decoded whole
 in memory, so one over `:max_element_bytes` (16 MiB, the per-stream
 send-queue cap), or more whitespace than that before the array, is refused
-with `:element_too_large`, which the codec treats as any filter error. Each
+with `:element_too_large`, a `malformed_body` failure like the others. Each
 element is decoded with `JsonPath.decode/1` and mapped by
 `Mapper.element/2`, the held path's own functions, so the output is the
 same bytes. The filter sends `[` once the opening bracket is read, `,`
@@ -2843,7 +2869,9 @@ between elements and `]` at the end. A body whose first byte that is not
 whitespace is not `[` goes on as it came (summary `skipped:
 "each_not_an_array"`, or `"not_json"` for an empty one), as the held path
 skips it. An element that does not decode, an empty element, text after
-the array and a body that ends inside it are `{:error, reason}`. OTP's
+the array and a body that ends inside it fail the step with
+`{:error, :malformed_body, message}`, the message naming the scanner's
+reason (`element_not_json` for an element that does not decode). OTP's
 incremental `json` decoder was the first choice and is not used: its
 callbacks keep their accumulator inside an opaque state, so a mapped
 element could not be handed out between pieces.
@@ -2892,8 +2920,11 @@ stream's total, the tenant's `read_timeout_ms`, as `Script` starts it;
 batch that reaches every `@records_per_reset` (1 000) records. A batch
 has the step's time left; the stream as a whole the tenant's
 `read_timeout_ms`. A failure after records went out is the filter's
-`{:error, reason}` (`:script_error`, `:invalid_result`, `:timeout`,
-`:memory_limit`), and the codec cuts the body off (<<streaming-steps>>).
+`{:error, type, message}` (`Script`'s `typed/1`): `script_error` for a
+Lua error, a crash or the memory limit, as the held path types them,
+`invalid_result`, `unresolved_variable`, `timeout`, and `malformed_body`
+for a body that stops being a JSON array or an XML document; the step
+fails and the codec cuts the body off (<<streaming-steps>>).
 
 A body that is no JSON array may be XML. `Plugins.XmlRecordStream`
 splits a document, in pieces cut anywhere, into `{:record, text}` for
@@ -2915,7 +2946,7 @@ dropped record leaving the whitespace around it. The held path runs the
 same scanner over the whole body inside the sandbox
 (`Lua.run_records/3`), so both give the same bytes; it marks the result
 as `xml.encode` output, and a document or record that is not well-formed
-is a `:not_xml` skip there, an error once streaming.
+is a `:not_xml` skip there, a `malformed_body` failure once streaming.
 
 A Script step is `{"direction", "language": "lua", "source",
 "target"}`; the source is at most 64 KiB and `target` a

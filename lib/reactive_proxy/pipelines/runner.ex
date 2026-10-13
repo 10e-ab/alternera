@@ -1218,7 +1218,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # phase's, which the codec has acted on.
   defp fresh_phase(exchange), do: %{normalize_exchange(exchange) | stop: nil}
 
-  @typedoc "One step's part of a streamed body (`plan_body/4`)."
+  @typedoc """
+  One step's part of a streamed body (`plan_body/4`); `step` names the step
+  and its pipeline, for the error a failure records (`t:stream_failure/0`).
+  """
   @type stream_filter :: %{
           key: term(),
           module: module(),
@@ -1226,8 +1229,16 @@ defmodule ReactiveProxy.Pipelines.Runner do
           state: term(),
           bytes_in: non_neg_integer(),
           bytes_out: non_neg_integer(),
-          client?: boolean()
+          client?: boolean(),
+          step: map()
         }
+
+  @typedoc """
+  A streamed step that could not go on (`stream_start/1`, `stream_chunk/2`,
+  `stream_finish/1`): its filter's key and the step's error.
+  `stream_failed/2` records it on the plan's outcomes.
+  """
+  @type stream_failure :: %{key: term(), error: Error.t()}
 
   @doc """
   Whether the body phase `phase` of `pipelines` can stream, decided on the
@@ -1295,9 +1306,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
   @doc """
   Starts the filters: what goes out before the body (each filter's first
   piece, passed through the filters after it), and the filters to feed.
-  `{:error, reason}` when a filter cannot go on (`stream_chunk/2`).
+  `{:error, failure}` when a filter cannot go on (`stream_chunk/2`).
   """
-  @spec stream_start([stream_filter()]) :: {binary(), [stream_filter()]} | {:error, term()}
+  @spec stream_start([stream_filter()]) ::
+          {binary(), [stream_filter()]} | {:error, stream_failure()}
   def stream_start(filters) do
     filters
     |> Enum.reduce_while({[], <<>>}, fn filter, {done, input} ->
@@ -1325,11 +1337,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   @doc """
   One piece of the body through every filter in order: what goes out, and
-  the filters; `{:error, reason}` when a filter cannot go on. The codec then
-  ends the body where it is: what went out cannot be taken back.
+  the filters; `{:error, failure}` when a filter cannot go on
+  (`t:stream_failure/0`: its step fails with the error the filter gave,
+  logged as a held step's failure is). The codec then ends the body where
+  it is, since what went out cannot be taken back, and records the
+  failure (`stream_failed/2`).
   """
   @spec stream_chunk([stream_filter()], binary()) ::
-          {binary(), [stream_filter()]} | {:error, term()}
+          {binary(), [stream_filter()]} | {:error, stream_failure()}
   def stream_chunk(filters, chunk) do
     filters
     |> Enum.reduce_while({[], chunk}, fn filter, {done, input} ->
@@ -1348,14 +1363,15 @@ defmodule ReactiveProxy.Pipelines.Runner do
   Finishes the filters: what goes out after the body (each filter's last
   piece, passed through the filters after it), and each filter's summary
   with the bytes it took and gave, by its key (`stream_outcomes/2`).
-  `{:error, reason}` when a filter cannot finish (a body that ended early).
+  `{:error, failure}` when a filter cannot finish (a body that ended early).
   """
-  @spec stream_finish([stream_filter()]) :: {binary(), %{term() => map()}} | {:error, term()}
+  @spec stream_finish([stream_filter()]) ::
+          {binary(), %{term() => map()}} | {:error, stream_failure()}
   def stream_finish(filters) do
     filters
     |> Enum.reduce_while({[], <<>>}, fn filter, {summaries, input} ->
       with {mid, filter} <- feed(filter, input),
-           {:ok, last, summary} <- filter.module.stream_finish(filter.state) do
+           {:ok, last, summary} <- finish_filter(filter) do
         last = filter |> client_piece(last) |> IO.iodata_to_binary()
 
         summary =
@@ -1391,6 +1407,56 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   def stream_outcomes(outcome, _summaries), do: outcome
 
+  @doc """
+  The outcomes of `plan_body/4` for a body whose filter failed
+  (`t:stream_failure/0`), and the stop to record: the failed step's outcome
+  is `:failed` with its error and `error_type`, as a held step's is; the
+  steps that streamed alongside it stay `:streamed`, without a summary,
+  since none finished. The stop (`stop/1`'s shape) puts the error on the
+  executions (`Proxy.Streaming.LocalAnswer.put_recording/2`). Nothing runs
+  after it, neither On error nor a step's `continue` policy: the body went
+  out in part and cannot be taken back.
+  """
+  @spec stream_failed(term(), stream_failure()) :: {term(), map()}
+  def stream_failed(outcomes, %{key: key, error: %Error{} = error}) do
+    stop = %{
+      status: :error,
+      answer: nil,
+      error: error,
+      pipeline_id: error.pipeline_id,
+      step_id: error.step_id,
+      handled_by: nil
+    }
+
+    {failed_outcomes(outcomes, key, error), stop}
+  end
+
+  defp failed_outcomes(outcomes, key, error) when is_list(outcomes),
+    do: Enum.map(outcomes, &failed_outcomes(&1, key, error))
+
+  defp failed_outcomes(%{stream_key: key} = outcome, key, error) do
+    outcome
+    |> Map.delete(:stream_key)
+    |> Map.merge(%{outcome: :failed, error: error.message, error_type: error.type})
+  end
+
+  defp failed_outcomes(%{stream_key: _other} = outcome, _key, _error),
+    do: Map.delete(outcome, :stream_key)
+
+  defp failed_outcomes(%{steps: steps} = outcome, key, error) when is_list(steps),
+    do: %{outcome | steps: failed_outcomes(steps, key, error)}
+
+  defp failed_outcomes(outcome, _key, _error), do: outcome
+
+  @doc """
+  Whether a stream failure is the body's rather than the step's: the
+  filter met bytes it cannot read (`malformed_body`), which the side that
+  sent them is to blame for. Any other failure is the pipeline's.
+  """
+  @spec stream_body_failure?(stream_failure()) :: boolean()
+  def stream_body_failure?(%{error: %Error{type: "malformed_body"}}), do: true
+  def stream_body_failure?(_failure), do: false
+
   defp feed(filter, <<>>), do: {<<>>, filter}
 
   defp feed(filter, input) do
@@ -1406,9 +1472,39 @@ defmodule ReactiveProxy.Pipelines.Runner do
              bytes_out: filter.bytes_out + byte_size(out)
          }}
 
-      {:error, _reason} = error ->
-        error
+      {:error, type, message} ->
+        {:error, stream_failure(filter, type, message)}
     end
+  end
+
+  defp finish_filter(filter) do
+    case filter.module.stream_finish(filter.state) do
+      {:ok, _last, _summary} = done -> done
+      {:error, type, message} -> {:error, stream_failure(filter, type, message)}
+    end
+  end
+
+  # A filter that cannot go on fails its step: the error is logged and
+  # emitted as a held step's is (`log_failure/2`), and carries the step's
+  # filter key for `stream_failed/2`.
+  defp stream_failure(filter, type, message) do
+    step = filter.step
+    type = to_string(type)
+
+    # A type that is no slug is `failed`; the message keeps the one given.
+    {type, message} =
+      if Error.valid_type?(type),
+        do: {type, to_string(message)},
+        else: {"failed", "#{inspect(type)}: #{message}"}
+
+    error =
+      Error.new(type, message,
+        step_id: step.step_id,
+        pipeline_id: step.pipeline_id
+      )
+
+    log_failure(step, error)
+    %{key: filter.key, error: error}
   end
 
   # The phases after the request head run over every applied pipeline in
@@ -2597,7 +2693,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
       state: state,
       bytes_in: 0,
       bytes_out: 0,
-      client?: frame.phase == :response_body
+      client?: frame.phase == :response_body,
+      step: failure_identity(step, frame)
     }
 
     filter = %{filter | first: client_piece(filter, first)}
@@ -3328,14 +3425,30 @@ defmodule ReactiveProxy.Pipelines.Runner do
     end
   end
 
-  defp log_failure(step, frame, %Error{} = error) do
-    exchange_id = exchange_id(frame)
+  defp log_failure(step, frame, %Error{} = error),
+    do: log_failure(failure_identity(step, frame), error)
 
+  # A streamed step fails after its walk is over (`stream_failure/3`), so
+  # what the log names is taken from the step and its frame when the
+  # filter is planned.
+  defp failure_identity(step, frame) do
+    %{
+      plugin: step.plugin,
+      step_id: Map.get(step, :id),
+      path: Map.get(step, :path),
+      pipeline_id: pipeline_id(frame.pipeline),
+      pipeline_name: Map.get(frame.pipeline, :name) || Map.get(frame.pipeline, :pipeline_name),
+      tenant_id: Map.get(frame.pipeline, :tenant_id),
+      phase: frame.phase,
+      exchange_id: exchange_id(frame)
+    }
+  end
+
+  defp log_failure(step, %Error{} = error) do
     Logger.error(
-      "Pipeline #{inspect(Map.get(frame.pipeline, :name) || Map.get(frame.pipeline, :pipeline_name))} " <>
-        "(#{pipeline_id(frame.pipeline)}) " <>
-        "step #{label(Map.get(step, :path), Map.get(step, :id), step.plugin)} failed in #{frame.phase} " <>
-        "for exchange #{exchange_id || "unknown"}: #{error.type}: #{error.message}"
+      "Pipeline #{inspect(step.pipeline_name)} (#{step.pipeline_id}) " <>
+        "step #{label(step.path, step.step_id, step.plugin)} failed in #{step.phase} " <>
+        "for exchange #{step.exchange_id || "unknown"}: #{error.type}: #{error.message}"
     )
 
     :telemetry.execute(
@@ -3343,13 +3456,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
       %{count: 1},
       %{
         plugin: step.plugin,
-        step_id: Map.get(step, :id),
-        path: Map.get(step, :path),
-        pipeline_id: pipeline_id(frame.pipeline),
-        tenant_id: Map.get(frame.pipeline, :tenant_id),
-        phase: frame.phase,
+        step_id: step.step_id,
+        path: step.path,
+        pipeline_id: step.pipeline_id,
+        tenant_id: step.tenant_id,
+        phase: step.phase,
         error_type: error.type,
-        exchange_id: exchange_id
+        exchange_id: step.exchange_id
       }
     )
   end

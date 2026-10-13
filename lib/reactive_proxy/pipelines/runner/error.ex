@@ -82,6 +82,12 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
         "The body was over the pipeline's body_max_bytes and its over_limit is refuse; error.status is 413 for a request body and 502 for a response body."
     },
     %{
+      type: "malformed_body",
+      source: "step",
+      description:
+        "A streamed body step met bytes it cannot read after part of the body had gone out: JSON or XML that broke off or stopped parsing, or a record over the size limit."
+    },
+    %{
       type: "invalid_result",
       source: "step",
       description: "A step returned a shape the plugin contract does not allow."

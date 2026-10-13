@@ -385,17 +385,17 @@ defmodule ReactiveProxy.Plugins.MapTest do
       Enum.reduce_while(pieces, {[first], state}, fn piece, {out, state} ->
         case MapPlugin.stream_chunk(piece, state) do
           {:ok, more, state} -> {:cont, {[out, more], state}}
-          {:error, reason} -> {:halt, {:error, reason}}
+          {:error, type, message} -> {:halt, {:error, type, message}}
         end
       end)
       |> case do
-        {:error, reason} ->
-          {:error, reason}
+        {:error, _type, _message} = error ->
+          error
 
         {out, state} ->
           case MapPlugin.stream_finish(state) do
             {:ok, last, summary} -> {:ok, IO.iodata_to_binary([out, last]), summary}
-            {:error, reason} -> {:error, reason}
+            {:error, _type, _message} = error -> error
           end
       end
     end
@@ -451,11 +451,19 @@ defmodule ReactiveProxy.Plugins.MapTest do
     end
 
     # Elements already went out: the body cannot be skipped any more.
-    test "an array that breaks off partway is an error" do
+    # The bytes are the body's failure, not the step's (`malformed_body`,
+    # `Pipelines.Runner.stream_body_failure?/1`).
+    test "an array that breaks off partway fails the step with malformed_body" do
       opts = init!(settings(@fields, %{"each" => ""}))
-      assert {:error, :not_json} = stream_run(opts, [~s([{"Id":1},{"Id" 2}])])
-      assert {:error, :empty_element} = stream_run(opts, [~s([{"Id":1},])])
-      assert {:error, :array_not_closed} = stream_run(opts, [~s([{"Id":1})])
+
+      for {body, reason} <- [
+            {~s([{"Id":1},{"Id" 2}]), "element_not_json"},
+            {~s([{"Id":1},]), "empty_element"},
+            {~s([{"Id":1}), "array_not_closed"}
+          ] do
+        assert {:error, :malformed_body, message} = stream_run(opts, [body])
+        assert message == "the body stopped being a JSON array (#{reason})"
+      end
     end
   end
 end

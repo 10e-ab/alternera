@@ -50,6 +50,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.BodySpool
   alias ReactiveProxy.Proxy.HeldBytesBudget
+  alias ReactiveProxy.Proxy.Streaming.LocalAnswer
   alias ReactiveProxy.Settings.Defaults
 
   @over_cap "rewritten body over the cap"
@@ -740,6 +741,47 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
       end
     end)
     |> StepOutcomes.record(phase(side), step_outcomes(asking, outcome))
+  end
+
+  @doc """
+  The pipeline meta and the termination for a streamed body whose filter
+  failed (`Pipelines.Runner.stream_failed/2`): the failed step and its
+  error go on the executions as a held step's failure does
+  (`record_outcome/3`, then the stop through
+  `LocalAnswer.put_recording/2`, so the execution is unsuccessful with
+  `summary.error`). The termination (`Streaming.Termination.classify/1`)
+  names who is to blame: bytes the step could not read
+  (`Runner.stream_body_failure?/1`) are the sender's, the client's for a
+  request (`{:stream_filter_failed, error}`) and the upstream's for a
+  response (`{:upstream_body_unreadable, error}`); any other failure is
+  the pipeline's (`{:pipeline_failed, error}`). A nil meta stays nil.
+  """
+  @spec record_stream_failure(map() | nil, side(), %{outcomes: list()}, Runner.stream_failure()) ::
+          {map() | nil, term()}
+  def record_stream_failure(pipeline_meta, side, plan, failure) do
+    {outcomes, stop} = Runner.stream_failed(plan.outcomes, failure)
+
+    pipeline_meta =
+      case pipeline_meta do
+        %{} = meta ->
+          meta
+          |> Map.update(:applied_pipelines, [], &record_outcome(&1, side, {:streamed, outcomes}))
+          |> Map.update(:matching_pipelines, [], &record_outcome(&1, side, {:streamed, outcomes}))
+          |> LocalAnswer.put_recording(stop)
+
+        nil ->
+          nil
+      end
+
+    {pipeline_meta, stream_failure_termination(side, failure)}
+  end
+
+  defp stream_failure_termination(side, %{error: error} = failure) do
+    cond do
+      not Runner.stream_body_failure?(failure) -> {:pipeline_failed, error}
+      side == :request -> {:stream_filter_failed, error}
+      true -> {:upstream_body_unreadable, error}
+    end
   end
 
   defp step_outcomes(asking, {status, outcomes})

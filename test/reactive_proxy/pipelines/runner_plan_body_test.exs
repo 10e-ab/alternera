@@ -7,7 +7,10 @@ defmodule ReactiveProxy.Pipelines.RunnerPlanBodyTest do
   """
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureLog
+
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Pipelines.WireSecrets
 
   # A filter: `prefix` before the body, each chunk upcased when `upcase`,
@@ -35,8 +38,10 @@ defmodule ReactiveProxy.Pipelines.RunnerPlanBodyTest do
       end
     end
 
-    def stream_chunk("boom" <> _, _opts), do: {:error, :boom}
+    def stream_chunk("boom" <> _, _opts), do: {:error, :script_error, "boom"}
+    def stream_chunk("torn" <> _, _opts), do: {:error, :malformed_body, "torn"}
     def stream_chunk(chunk, opts), do: {:ok, change(chunk, opts), opts}
+    def stream_finish(%{unfinished: true}), do: {:error, "Not A Slug", "cut short"}
     def stream_finish(opts), do: {:ok, Map.get(opts, :suffix, ""), %{note: "done"}}
 
     def request_body(body, opts, _context), do: whole(body, opts)
@@ -270,15 +275,106 @@ defmodule ReactiveProxy.Pipelines.RunnerPlanBodyTest do
       end
     end
 
-    test "a filter that cannot go on stops the stream with its reason" do
+    test "a filter that cannot go on fails its step, logged as a held step's failure" do
       pipelines = [pipeline(1, %{on_receive: [step(Filter, "a", %{}), step(Filter, "b", %{})]})]
+
+      {:stream, %{filters: [first_filter | _] = filters}} =
+        Runner.plan_body(pipelines, :request_body, Runner.exchange(nil))
+
+      {_first, filters} = Runner.stream_start(filters)
+      assert {"ok", filters} = Runner.stream_chunk(filters, "ok")
+
+      # The test env runs at `level: :none`; a module level lets the error
+      # through without the global `Logger.configure/1` an async file can't use.
+      Logger.put_module_level(Runner, :error)
+      on_exit(fn -> Logger.delete_module_level(Runner) end)
+
+      log =
+        capture_log(fn ->
+          assert {:error, %{key: key, error: error}} = Runner.stream_chunk(filters, "boom!")
+          send(self(), {:failure, key, error})
+        end)
+
+      assert_received {:failure, key, error}
+      # The first filter fails: the second never sees the piece.
+      assert key == first_filter.key
+
+      assert %Error{
+               type: "script_error",
+               message: "boom",
+               step_id: "a",
+               pipeline_id: "00000000-0000-0000-0000-000000000001"
+             } = error
+
+      assert log =~ "[error]"
+      assert log =~ ~s(Pipeline "P1")
+      assert log =~ "failed in request_body"
+      assert log =~ "script_error: boom"
+    end
+
+    test "a filter that cannot finish fails its step; a type that is no slug is failed" do
+      pipelines = [pipeline(1, %{on_receive: [step(Filter, "a", %{unfinished: true})]})]
 
       {:stream, %{filters: filters}} =
         Runner.plan_body(pipelines, :request_body, Runner.exchange(nil))
 
       {_first, filters} = Runner.stream_start(filters)
-      assert {"ok", filters} = Runner.stream_chunk(filters, "ok")
-      assert {:error, :boom} = Runner.stream_chunk(filters, "boom!")
+
+      capture_log(fn ->
+        assert {:error,
+                %{
+                  error: %Error{
+                    type: "failed",
+                    message: ~s("Not A Slug": cut short),
+                    step_id: "a"
+                  }
+                }} =
+                 Runner.stream_finish(filters)
+      end)
+    end
+  end
+
+  describe "stream_failed/2" do
+    setup do
+      pipelines = [pipeline(1, %{on_receive: [step(Filter, "a", %{}), step(Filter, "b", %{})]})]
+
+      {:stream, %{filters: filters, outcomes: outcomes}} =
+        Runner.plan_body(pipelines, :request_body, Runner.exchange(nil))
+
+      {_first, filters} = Runner.stream_start(filters)
+      %{filters: filters, outcomes: outcomes}
+    end
+
+    test "the failed step is failed with its error and type; the stop carries the error",
+         %{filters: filters, outcomes: outcomes} do
+      {:error, failure} = with_log(fn -> Runner.stream_chunk(filters, "boom") end) |> elem(0)
+
+      assert {failed, stop} = Runner.stream_failed(outcomes, failure)
+
+      assert [
+               %{id: "a", outcome: :failed, error: "boom", error_type: "script_error"} = a,
+               %{id: "b", outcome: :streamed} = b
+             ] = flat(failed)
+
+      refute Map.has_key?(a, :stream_key)
+      refute Map.has_key?(b, :stream_key)
+
+      assert %{
+               status: :error,
+               error: %Error{type: "script_error"},
+               pipeline_id: "00000000-0000-0000-0000-000000000001",
+               step_id: "a",
+               handled_by: nil
+             } = stop
+
+      refute Runner.stream_body_failure?(failure)
+    end
+
+    test "bytes a step cannot read are the body's failure", %{filters: filters} do
+      {:error, failure} = with_log(fn -> Runner.stream_chunk(filters, "torn") end) |> elem(0)
+
+      assert %Error{type: "malformed_body", message: "torn"} = failure.error
+      assert Runner.stream_body_failure?(failure)
     end
 
     test "finish reports each step's summary with the bytes it took and gave" do

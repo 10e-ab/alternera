@@ -10,7 +10,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
   use ReactiveProxy.DataCase, async: false
 
   import ReactiveProxy.BodySpoolHelpers
-  import ReactiveProxy.PipelineExecutionHelpers, only: [await_body_outcome: 2]
+
+  import ReactiveProxy.PipelineExecutionHelpers,
+    only: [await_body_outcome: 2, await_termination: 1]
 
   @moduletag :use_traffic_repo
 
@@ -957,6 +959,78 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
 
       assert head =~ "HTTP/1.1 400"
       assert response =~ "a pipeline step could not read the request body"
+
+      {outcome, summary, success} = await_body_outcome(tenant.id, :request)
+      refute success
+      # The step's entry from the request head gains its body phase's outcome.
+      assert [%{"request_body" => %{"outcome" => "failed", "error_type" => "malformed_body"}}] =
+               summary["steps"]
+
+      assert %{"status" => "failed"} = outcome
+
+      assert %{
+               termination: "proxy_refused",
+               termination_reason: "request_framing",
+               termination_phase: "request_body"
+             } = await_termination(tenant.id)
+    end
+
+    # The step failed on its own account: the exchange fails closed, as a
+    # held body's failure does, and blames the pipeline (D-12).
+    test "a record script error mid-body fails closed and records the step failed", %{
+      tenant: tenant
+    } do
+      create_pipeline(tenant, [path_condition("/orders")], [], %{
+        steps: [
+          %{
+            "plugin" => "script",
+            "settings" => %{
+              "direction" => "request",
+              "language" => "lua",
+              "source" =>
+                ~s|function each(r) if r.Id == 2 then error("record 2") end return r end|
+            }
+          }
+        ]
+      })
+
+      tenant = allow_transformations(tenant)
+      body = ~s([{"Id":1},{"Id":2},{"Id":3}])
+
+      {head, response} =
+        request(
+          tenant,
+          "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nContent-Length: #{byte_size(body)}\r\n" <>
+            "Connection: close\r\n\r\n" <> body,
+          full: true,
+          failed: true
+        )
+
+      assert head =~ "HTTP/1.1 502"
+      assert response =~ "pipeline failed"
+      refute response =~ "record 2"
+
+      {outcome, summary, success} = await_body_outcome(tenant.id, :request)
+      refute success
+
+      assert [
+               %{
+                 "request_body" =>
+                   %{"outcome" => "failed", "error_type" => "script_error"} = entry
+               }
+             ] =
+               summary["steps"]
+
+      assert entry["error"] =~ "record 2"
+      assert %{"status" => "failed"} = outcome
+
+      assert %{"type" => "script_error"} = summary["error"]
+
+      assert %{
+               termination: "proxy_error",
+               termination_reason: "pipeline_failed",
+               termination_phase: "request_body"
+             } = await_termination(tenant.id)
     end
 
     test "a chunked body is re-chunked through the steps", %{tenant: tenant} do

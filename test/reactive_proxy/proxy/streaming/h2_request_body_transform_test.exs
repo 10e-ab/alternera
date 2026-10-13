@@ -193,6 +193,37 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
       assert reset?(conn, 1)
     end
 
+    # What the execution and the exchange record for it:
+    # `H2StreamedBodyFailureRecordingTest`.
+    test "a record script error mid-body resets the stream", ctx do
+      create_pipeline(ctx.tenant, [path_condition("/orders")], [], %{
+        steps: [
+          %{
+            "plugin" => "script",
+            "settings" => %{
+              "direction" => "request",
+              "language" => "lua",
+              "source" =>
+                ~s|function each(r) if r.Id == 2 then error("record 2") end return r end|
+            }
+          }
+        ]
+      })
+
+      allow_transformations(ctx.tenant)
+      conn = connect(ctx.tenant.id)
+
+      conn =
+        send_request(
+          conn,
+          1,
+          post_headers(ctx.authority, "/orders"),
+          ~s([{"Id":1},{"Id":2},{"Id":3}])
+        )
+
+      assert reset?(conn, 1)
+    end
+
     defp reset?(conn, sid) do
       case recv_content_frame(conn) do
         {{:rst_stream, ^sid, _code}, _conn} -> true

@@ -222,13 +222,16 @@ defmodule ReactiveProxy.Plugin do
     * `stream_finish(state)`: after the last piece; returns `{:ok, last,
       summary}`, `summary` what the step's outcome records.
 
-  `stream_chunk/2` and `stream_finish/1` may also return `{:error,
-  reason}` when the body turns out to be one the filter cannot go on with
-  (JSON that breaks off partway): what went out cannot be taken back, so
-  the codec ends the body where it is, logs the reason and records the
-  exchange as failed. A filter decides what it can before it sends
-  anything (a body that is not the shape it maps goes on as it came). Any
-  other return crashes the forwarder's process.
+  `stream_chunk/2` and `stream_finish/1` may also return `{:error, type,
+  message}` when the filter cannot go on: `malformed_body` for a body
+  that turns out to be one it cannot read (JSON that breaks off partway),
+  which the side that sent it is blamed for, any other type for the step's
+  own failure (a Script's `each` that raised). The step fails with that
+  error, as a held step does; what went out cannot be taken back, so the
+  codec ends the body where it is and records the step failed
+  (`Pipelines.Runner.stream_failed/2`). A filter decides what it can
+  before it sends anything (a body that is not the shape it maps goes on
+  as it came). Any other return crashes the forwarder's process.
 
   A side's body streams only when every step the walk reaches in its body
   phase streams (`Pipelines.Runner.plan_body/3`); otherwise it is held as
@@ -445,8 +448,10 @@ defmodule ReactiveProxy.Plugin do
               {:ok, iodata(), term()}
               | {:ok, iodata(), term(), %{content_type: String.t()}}
               | {:skip, atom() | String.t()}
-  @callback stream_chunk(binary(), term()) :: {:ok, iodata(), term()} | {:error, term()}
-  @callback stream_finish(term()) :: {:ok, iodata(), map()} | {:error, term()}
+  @callback stream_chunk(binary(), term()) ::
+              {:ok, iodata(), term()} | {:error, atom() | String.t(), String.t()}
+  @callback stream_finish(term()) ::
+              {:ok, iodata(), map()} | {:error, atom() | String.t(), String.t()}
   @callback side_effect?() :: boolean()
   @callback replay_recorded(opts(), exchange :: map()) ::
               {:ok, [{map(), term()}], map(), map()} | {:error, String.t()}

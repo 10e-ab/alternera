@@ -77,11 +77,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Termination do
   ]
 
   # The proxy failed or gave up. Nothing was decided: `idle_timeout` is us
-  # abandoning a stalled connection, and `unclassified` is a term this module
-  # does not know yet.
+  # abandoning a stalled connection, `pipeline_failed` a streamed body step
+  # failing after part of the body went out, and `unclassified` is a term
+  # this module does not know yet.
   @proxy_error_reasons [
     :idle_timeout,
     :internal_error,
+    :pipeline_failed,
     :unclassified
   ]
 
@@ -247,10 +249,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Termination do
 
   # ── proxy refused ──────────────────────────────────────────────────────
   def classify({:client_framing, _}), do: {:proxy_refused, :request_framing}
-  # A streaming pipeline step could not go on with the client's body (JSON
-  # that breaks off partway, `Pipelines.Runner.stream_chunk/2`).
+  # A streaming pipeline step could not read the client's body (JSON that
+  # breaks off partway, `Pipelines.Runner.stream_body_failure?/1`).
   def classify({:stream_filter_failed, _}), do: {:proxy_refused, :request_framing}
-  # ... or with the upstream's: the response is cut off.
+  # ... or the upstream's: the response is cut off.
   def classify({:upstream_body_unreadable, _}), do: {:upstream_aborted, :upstream_protocol_error}
   def classify({:malformed_request, _}), do: {:proxy_refused, :request_framing}
   def classify({:content_length_overflow, _, _}), do: {:proxy_refused, :request_framing}
@@ -265,6 +267,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Termination do
   def classify(:graceful_shutdown), do: {:proxy_error, :internal_error}
   def classify({:crash, _}), do: {:proxy_error, :internal_error}
   def classify({:translator_down, _}), do: {:proxy_error, :internal_error}
+  # A streaming pipeline step failed on its own account (a Script's `each`
+  # that raised) after part of the body went out (`Pipelines.Runner.stream_failed/2`).
+  def classify({:pipeline_failed, _}), do: {:proxy_error, :pipeline_failed}
   # A secret reference in the request head that cannot be sent
   # (`Pipelines.WireSecrets`): refused before the upstream write.
   def classify({:secret_reference, _}), do: {:proxy_error, :internal_error}

@@ -1618,8 +1618,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     case Map.get(state.streams, sid) do
       %{} = entry ->
         case Runner.stream_start(plan.filters) do
-          {:error, reason} ->
-            abort_streamed(state, sid, {:stream_filter_failed, reason})
+          {:error, failure} ->
+            stream_failed(state, sid, :request, plan, failure)
 
           {first, filters} ->
             start_streamed_request(
@@ -1656,16 +1656,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     |> send_streamed_request_piece(sid, first, false)
   end
 
-  # A streaming step could not go on with the body: what went out cannot
-  # be taken back, so the stream is reset on both sides and recorded with
-  # `termination` (`Termination.classify/1`).
-  defp abort_streamed(state, sid, termination) do
+  # A streaming step could not go on with the body: the failed step and
+  # its error go on the executions, and the termination names who is to
+  # blame (`BodyRewrite.record_stream_failure/4`); the runner logged the
+  # step's failure as an error. What went out cannot be taken back, so the
+  # stream is reset on both sides and recorded with that termination
+  # (`Termination.classify/1`).
+  defp stream_failed(state, sid, side, plan, failure) do
+    meta = get_in(state.streams, [sid, :pipeline_meta])
+    {meta, termination} = BodyRewrite.record_stream_failure(meta, side, plan, failure)
+
     Logger.warning(
-      "[H2HolderCodec] sid=#{sid}: a streaming step could not go on with the body: " <>
-        "#{inspect(termination)}; stream reset"
+      "[H2HolderCodec] sid=#{sid}: a streaming step could not go on with the #{side} body: " <>
+        "#{failure.error.type}: #{failure.error.message}; stream reset"
     )
 
     state
+    |> update_stream_entry(sid, &if(meta, do: Map.put(&1, :pipeline_meta, meta), else: &1))
     |> send_inbound_rst(sid, @h2_internal_error)
     |> release_stream(sid, termination: termination)
   end
@@ -1676,8 +1683,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # never will, so it is credited now.
   defp stream_request_data(state, sid, entry, payload, end_stream?) do
     case Runner.stream_chunk(entry.request_filters, payload) do
-      {:error, reason} ->
-        abort_streamed(state, sid, {:stream_filter_failed, reason})
+      {:error, failure} ->
+        stream_failed(state, sid, :request, entry.request_plan, failure)
 
       {out, filters} ->
         stream_request_piece(state, sid, entry, payload, end_stream?, {out, filters})
@@ -1721,7 +1728,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     entry = Map.fetch!(state.streams, sid)
 
     case Runner.stream_finish(entry.request_filters) do
-      {:error, reason} -> abort_streamed(state, sid, {:stream_filter_failed, reason})
+      {:error, failure} -> stream_failed(state, sid, :request, entry.request_plan, failure)
       {last, summaries} -> finished_streamed_request(state, sid, entry, out, {last, summaries})
     end
   end
@@ -3607,8 +3614,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       |> BodyRewrite.put_content_type(plan.content_type)
 
     case Runner.stream_start(plan.filters) do
-      {:error, reason} ->
-        abort_streamed(state, sid, {:upstream_body_unreadable, reason})
+      {:error, failure} ->
+        stream_failed(state, sid, :response, plan, failure)
 
       {first, filters} ->
         start_streamed_response(state, sid, decoded, plan, typed, {first, filters})
@@ -3671,8 +3678,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     entry = Map.fetch!(state.streams, sid)
 
     case Runner.stream_finish(entry.response_filters) do
-      {:error, reason} ->
-        abort_streamed(state, sid, {:upstream_body_unreadable, reason})
+      {:error, failure} ->
+        stream_failed(state, sid, :response, entry.streamed_plan, failure)
 
       {last, summaries} ->
         finished_streamed_response(state, sid, entry, {out, end_stream?}, {last, summaries})
@@ -4080,12 +4087,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       %{spy_buffering?: true} = entry ->
         accumulate_spy_buffer(state, sid, entry, bytes, end_stream?)
 
-      %{response_filters: filters} ->
+      %{response_filters: filters} = entry ->
         state = capture_response_data_in_rec(state, sid, bytes)
 
         case Runner.stream_chunk(filters, bytes) do
-          {:error, reason} ->
-            abort_streamed(state, sid, {:upstream_body_unreadable, reason})
+          {:error, failure} ->
+            stream_failed(state, sid, :response, entry.streamed_plan, failure)
 
           {out, filters} ->
             state =

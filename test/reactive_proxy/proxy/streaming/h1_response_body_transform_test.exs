@@ -9,7 +9,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
   use ReactiveProxy.DataCase, async: false
 
   import ReactiveProxy.BodySpoolHelpers
-  import ReactiveProxy.PipelineExecutionHelpers, only: [await_body_outcome: 2]
+
+  import ReactiveProxy.PipelineExecutionHelpers,
+    only: [await_body_outcome: 2, await_termination: 1]
 
   @moduletag :use_traffic_repo
 
@@ -1256,6 +1258,66 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       {head, body} = exchange(tenant, upstream_response(~s([{"Id":1}])))
       assert head =~ ~r/transfer-encoding: chunked/i
       refute String.ends_with?(body, "0\r\n\r\n")
+    end
+
+    # The step failed after the head went out: the execution records it as
+    # a held step's failure, and the exchange blames the pipeline, not the
+    # upstream (D-12).
+    test "a record script error mid-body records the step failed and blames the pipeline", %{
+      tenant: tenant
+    } do
+      tenant =
+        record_script(
+          tenant,
+          ~s|function each(r) if r.Id == 2 then error("record 2") end return r end|
+        )
+
+      {head, body} = exchange(tenant, upstream_response(~s([{"Id":1},{"Id":2},{"Id":3}])))
+      assert head =~ ~r/transfer-encoding: chunked/i
+      refute String.ends_with?(body, "0\r\n\r\n")
+
+      {outcome, summary, success} = await_body_outcome(tenant.id, :response)
+      refute success
+
+      assert [step] = summary["steps"]
+
+      assert %{
+               "plugin" => "script",
+               "outcome" => "failed",
+               "error_type" => "script_error",
+               "phase" => "response_body"
+             } = step
+
+      assert step["error"] =~ "record 2"
+      assert %{"type" => "script_error", "message" => message} = summary["error"]
+      assert message =~ "record 2"
+      assert %{"status" => "failed"} = outcome
+
+      assert %{
+               termination: "proxy_error",
+               termination_reason: "pipeline_failed",
+               termination_phase: "response_body"
+             } = await_termination(tenant.id)
+    end
+
+    # Bytes the step cannot read are the upstream's: the step fails with
+    # `malformed_body`, and the exchange still blames the upstream.
+    test "an array that breaks off records the step failed and blames the upstream", %{
+      tenant: tenant
+    } do
+      tenant = map_pipeline(tenant)
+      {_head, _body} = exchange(tenant, upstream_response(~s([{"Id":1},{"Id" 2}])))
+
+      {outcome, summary, success} = await_body_outcome(tenant.id, :response)
+      refute success
+      assert [%{"outcome" => "failed", "error_type" => "malformed_body"}] = summary["steps"]
+      assert %{"status" => "failed"} = outcome
+
+      assert %{
+               termination: "upstream_aborted",
+               termination_reason: "upstream_protocol_error",
+               termination_phase: "response_body"
+             } = await_termination(tenant.id)
     end
 
     test "a content type a step sets goes on the head", %{tenant: tenant} do
