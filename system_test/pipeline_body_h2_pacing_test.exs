@@ -57,7 +57,11 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyH2PacingTest do
     PipelineMatrix.put_tenant_settings!(ctx, %{body_transformations_enabled: true})
 
     rewrite = fn id ->
-      Map.put(H.transform([%{"action" => "regex_replace", "pattern" => "A", "replacement" => "a"}]), "id", id)
+      Map.put(
+        H.transform([%{"action" => "regex_replace", "pattern" => "A", "replacement" => "a"}]),
+        "id",
+        id
+      )
     end
 
     # A limit, not 0, so the bodies are held whatever becomes of D-10.
@@ -78,7 +82,9 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyH2PacingTest do
   end
 
   defp settle(ctx) do
-    assert RemoteTelemetry.drain(200) == [], "#{ctx.label}: the proxy reported a send-queue overflow or stall"
+    assert RemoteTelemetry.drain(200) == [],
+           "#{ctx.label}: the proxy reported a send-queue overflow or stall"
+
     ProxyProbe.await_baseline!(ctx.baseline, ctx.tenant.id)
   end
 
@@ -92,10 +98,17 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyH2PacingTest do
   end
 
   defp get(ctx, bytes, seed),
-    do: PipelineMatrix.send!(ctx, path: "/pace/gen/#{bytes}/#{seed}/binary", read: :hash, window: @window)
+    do:
+      PipelineMatrix.send!(ctx,
+        path: "/pace/gen/#{bytes}/#{seed}/binary",
+        read: :hash,
+        window: @window
+      )
 
   defp assert_whole(ctx, response, bytes, seed) do
-    assert response.status == 200, "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+    assert response.status == 200,
+           "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+
     assert response.error == nil, "#{ctx.label}: the stream ended with #{inspect(response.error)}"
     assert response.body_bytes == bytes, "#{ctx.label}: #{response.body_bytes} of #{bytes} bytes"
     assert response.body_sha256 == rewritten_sha(bytes, seed)
@@ -118,9 +131,16 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyH2PacingTest do
     size = 17 * @mib
 
     response =
-      PipelineMatrix.send!(ctx, method: "POST", path: "/pace/echo", body: {:gen, size, 92, :binary}, read: :full)
+      PipelineMatrix.send!(ctx,
+        method: "POST",
+        path: "/pace/echo",
+        body: {:gen, size, 92, :binary},
+        read: :full
+      )
 
-    assert response.status == 200, "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+    assert response.status == 200,
+           "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+
     echoed = Jason.decode!(response.body)
     assert echoed["body_bytes"] == size
     assert echoed["body_sha256"] == hex(rewritten_sha(size, 92))
@@ -138,7 +158,9 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyH2PacingTest do
         Enum.map(seeds, &[path: "/pace/gen/#{size}/#{&1}/binary", window: @window])
       )
 
-    for {response, seed} <- Enum.zip(responses, seeds), do: assert_whole(ctx, response, size, seed)
+    for {response, seed} <- Enum.zip(responses, seeds),
+        do: assert_whole(ctx, response, size, seed)
+
     settle(ctx)
   end
 end

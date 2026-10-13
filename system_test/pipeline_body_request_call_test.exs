@@ -78,7 +78,10 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyRequestCallTest do
       )
     end
 
-    H.create_pipeline!(ctx, "b28 answer", "/rc-answer/", %{body_max_bytes: 32 * @mib, on_receive: [answer.("answer")]})
+    H.create_pipeline!(ctx, "b28 answer", "/rc-answer/", %{
+      body_max_bytes: 32 * @mib,
+      on_receive: [answer.("answer")]
+    })
 
     H.create_pipeline!(ctx, "b28 answer capped", "/rc-capped/", %{
       body_max_bytes: 8 * @mib,
@@ -98,11 +101,16 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyRequestCallTest do
         ]
       })
 
-    H.create_pipeline!(ctx, "b29 call", "/rc-call/", %{body_max_bytes: 8 * @mib, on_receive: [H.call(callee)]})
+    H.create_pipeline!(ctx, "b29 call", "/rc-call/", %{
+      body_max_bytes: 8 * @mib,
+      on_receive: [H.call(callee)]
+    })
 
     H.create_pipeline!(ctx, "b29 script", "/rc-script/", %{
       body_max_bytes: 8 * @mib,
-      on_receive: [H.script(~s|local before = req.body pipeline.call("#{callee}") return req.body|)]
+      on_receive: [
+        H.script(~s|local before = req.body pipeline.call("#{callee}") return req.body|)
+      ]
     })
 
     {:ok, ctx}
@@ -159,7 +167,8 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyRequestCallTest do
     settle(ctx)
   end
 
-  test "B-29: a Call step and pipeline.call run the callee's body step on a held 5 MiB body", ctx do
+  test "B-29: a Call step and pipeline.call run the callee's body step on a held 5 MiB body",
+       ctx do
     size = 5 * @mib
 
     expected =
@@ -172,7 +181,9 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyRequestCallTest do
       response = post(ctx, path, {:gen, size, 62, :binary})
       upstream = echo(ctx, response)
       assert upstream["body_bytes"] == size, "#{ctx.label} #{path}"
-      assert upstream["body_sha256"] == hex(expected), "#{ctx.label} #{path}: the callee's rewrite did not reach the upstream"
+
+      assert upstream["body_sha256"] == hex(expected),
+             "#{ctx.label} #{path}: the callee's rewrite did not reach the upstream"
     end
 
     settle(ctx)

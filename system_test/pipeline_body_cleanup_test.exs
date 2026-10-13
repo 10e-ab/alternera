@@ -71,7 +71,10 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyCleanupTest do
   defp h1?(ctx), do: ctx.protocol == :http1
 
   defp new_spool_files(ctx),
-    do: ctx.tenant.id |> ProxyProbe.spool_files() |> Enum.reject(&MapSet.member?(ctx.baseline.spool, &1.path))
+    do:
+      ctx.tenant.id
+      |> ProxyProbe.spool_files()
+      |> Enum.reject(&MapSet.member?(ctx.baseline.spool, &1.path))
 
   test "B-15: a client aborting a held upload leaves no spool file and no held bytes", ctx do
     for chunked? <- if(h1?(ctx), do: [false, true], else: [false]) do
@@ -86,8 +89,12 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyCleanupTest do
           abort_after: 25 * @mib
         )
 
-      assert aborted.aborted?, "#{label}: the client did not abort: #{inspect(aborted.status)} #{inspect(aborted.error)}"
-      assert PipelineUpstream.seen(ctx.upstreams, aborted.test_id) == [], "#{label}: a held body reached the upstream"
+      assert aborted.aborted?,
+             "#{label}: the client did not abort: #{inspect(aborted.status)} #{inspect(aborted.error)}"
+
+      assert PipelineUpstream.seen(ctx.upstreams, aborted.test_id) == [],
+             "#{label}: a held body reached the upstream"
+
       ProxyProbe.await_baseline!(ctx.baseline, ctx.tenant.id)
     end
 
@@ -128,7 +135,9 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyCleanupTest do
       ProxyProbe.kill_body_holder!()
       Task.await(upload, 60_000)
 
-      assert File.exists?(orphan.path), "#{ctx.label}: the killed holder's spool file went with it"
+      assert File.exists?(orphan.path),
+             "#{ctx.label}: the killed holder's spool file went with it"
+
       assert Enum.any?(new_spool_files(ctx), &(&1.path == orphan.path))
 
       # An orphan in a date directory older than yesterday, aged past the
@@ -144,10 +153,13 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyCleanupTest do
         assert Enum.any?(stats.deleted_files, &(&1.path == orphan.path)),
                "#{ctx.label}: the held sweep left #{orphan.path}: #{inspect(stats)}"
 
-        assert ProxyProbe.call!(File, :exists?, [old]), "the recent-scope sweep reached a 3-day-old directory"
+        assert ProxyProbe.call!(File, :exists?, [old]),
+               "the recent-scope sweep reached a 3-day-old directory"
 
         {:ok, _stats} = ProxyProbe.call!(ReactiveProxy.TempFileCleanup, :trigger_cleanup, [])
-        refute ProxyProbe.call!(File, :exists?, [old]), "#{ctx.label}: the full held scan left #{old}"
+
+        refute ProxyProbe.call!(File, :exists?, [old]),
+               "#{ctx.label}: the full held scan left #{old}"
       after
         ProxyProbe.call!(File, :rm, [old])
       end
@@ -163,7 +175,10 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyCleanupTest do
     case Enum.find(new_spool_files(ctx), &(&1.bytes >= bytes)) do
       nil ->
         if System.monotonic_time(:millisecond) > deadline,
-          do: flunk("#{ctx.label}: no spool file reached #{bytes} bytes: #{inspect(new_spool_files(ctx))}")
+          do:
+            flunk(
+              "#{ctx.label}: no spool file reached #{bytes} bytes: #{inspect(new_spool_files(ctx))}"
+            )
 
         Process.sleep(100)
         await_spooled(ctx, bytes, deadline)
@@ -178,7 +193,7 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyCleanupTest do
   defp copy_into_old_date_dir!(ctx, path, days) do
     dir =
       ReactiveProxy.BodyStorage
-      |> ProxyProbe.call!(:date_dir, [ctx.tenant.id, Date.add(Date.utc_today(), -days)])
+      |> ProxyProbe.call!(:date_dir, [ctx.tenant.id, Date.add(ProxyProbe.proxy_today(), -days)])
       |> Path.expand()
 
     copy = Path.join(dir, Path.basename(path))

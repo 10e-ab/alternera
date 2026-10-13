@@ -163,17 +163,22 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyLimitsTest do
     echoed = echo(request)
     assert echoed["body_bytes"] == size
     assert echoed["body_sha256"] == hex(BodyGen.sha256(size, 11, :binary))
-    assert %{"status" => "skipped", "reason" => "body over the cap"} = body_phase(ctx, request, "request")
+
+    assert %{"status" => "skipped", "reason" => "body over the cap"} =
+             body_phase(ctx, request, "request")
 
     response = get(ctx, gen_path("/lim-b1/", size))
     assert response.status == 200, "#{ctx.label}: #{response.status} #{inspect(response.error)}"
     assert response.body_sha256 == BodyGen.sha256(size, 12, :binary)
-    assert %{"status" => "skipped", "reason" => "body over the cap"} = body_phase(ctx, response, "response")
+
+    assert %{"status" => "skipped", "reason" => "body over the cap"} =
+             body_phase(ctx, response, "response")
 
     settle(ctx)
   end
 
-  test "B-2: under a 4 MiB limit, 3 MiB bodies are held, rewritten and both copies recorded", ctx do
+  test "B-2: under a 4 MiB limit, 3 MiB bodies are held, rewritten and both copies recorded",
+       ctx do
     size = 3 * @mib
 
     request = post(ctx, "/lim-b2/echo", size, read: :full)
@@ -210,39 +215,52 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyLimitsTest do
              "#{label}: a refused body reached the upstream"
 
       execution = H.execution!(ctx, refused.test_id)
-      assert get_in(execution, ["summary", "error", "type"]) == "body_too_large", "#{label}: #{inspect(execution["summary"])}"
+
+      assert get_in(execution, ["summary", "error", "type"]) == "body_too_large",
+             "#{label}: #{inspect(execution["summary"])}"
+
       assert get_in(execution, ["summary", "error", "status"]) == 413
       assert H.recorded!(ctx, refused.test_id).status_code == 413
 
       # Over HTTP/1.1 the proxy lingers after the 413 and drains the upload
       # (D-9, fixed), so a client still sending reads the answer.
-      assert refused.status == 413, "#{label}: #{inspect(refused.status)} #{inspect(refused.error)}"
+      assert refused.status == 413,
+             "#{label}: #{inspect(refused.status)} #{inspect(refused.error)}"
 
       if h1?(ctx) and refused.status == 413 do
-        assert PipelineClient.header(refused, "connection") == "close", "#{label}: #{inspect(refused.headers)}"
+        assert PipelineClient.header(refused, "connection") == "close",
+               "#{label}: #{inspect(refused.headers)}"
       end
     end
 
     answered = post(ctx, "/lim-b3a/echo", size, chunked: h1?(ctx), read: :full)
-    assert answered.status == 413, "#{ctx.label}: #{inspect(answered.status)} #{inspect(answered.error)}"
+
+    assert answered.status == 413,
+           "#{ctx.label}: #{inspect(answered.status)} #{inspect(answered.error)}"
+
     assert answered.body == "body_too_large"
 
     settle(ctx)
   end
 
-  test "B-4: a response body over the limit is refused with 502; the connection carries on", ctx do
+  test "B-4: a response body over the limit is refused with 502; the connection carries on",
+       ctx do
     [refused, next] =
       PipelineClient.sequence(ctx, [
         [path: gen_path("/lim-b3/", 6 * @mib), read: :full],
         [path: "/lim-b3/echo", read: :full]
       ])
 
-    assert refused.status == 502, "#{ctx.label}: #{inspect(refused.status)} #{inspect(refused.error)}"
+    assert refused.status == 502,
+           "#{ctx.label}: #{inspect(refused.status)} #{inspect(refused.error)}"
+
     execution = H.execution!(ctx, refused.test_id)
     assert get_in(execution, ["summary", "error", "type"]) == "body_too_large"
     assert get_in(execution, ["summary", "body", "response", "status"]) == "failed"
 
-    assert next.status == 200, "#{ctx.label}: the next request: #{inspect(next.status)} #{inspect(next.error)}"
+    assert next.status == 200,
+           "#{ctx.label}: the next request: #{inspect(next.status)} #{inspect(next.error)}"
+
     assert echo(next)["path"] == "/lim-b3/echo"
 
     # An HTTP/1.1 upstream connection still carrying the refused body must
@@ -267,12 +285,16 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyLimitsTest do
     request = post(ctx, "/lim-b5/echo", size, read: :full)
     echoed = echo(request)
     assert echoed["body_sha256"] == hex(BodyGen.sha256(size, 11, :binary))
-    assert %{"status" => "skipped", "reason" => "body over the limit"} = body_phase(ctx, request, "request")
+
+    assert %{"status" => "skipped", "reason" => "body over the limit"} =
+             body_phase(ctx, request, "request")
 
     response = get(ctx, gen_path("/lim-b5/", size))
     assert response.status == 200, "#{ctx.label}: #{response.status} #{inspect(response.error)}"
     assert response.body_sha256 == BodyGen.sha256(size, 12, :binary)
-    assert %{"status" => "skipped", "reason" => "body over the limit"} = body_phase(ctx, response, "response")
+
+    assert %{"status" => "skipped", "reason" => "body over the limit"} =
+             body_phase(ctx, response, "response")
 
     settle(ctx)
   end
@@ -288,7 +310,10 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyLimitsTest do
     executions = H.executions!(ctx, request.test_id, count: 2)
 
     for id <- ["b6-four", "b6-eight"] do
-      execution = Enum.find(executions, &inspect(&1["summary"]) =~ ~s("#{id}")) || flunk("no row for #{id}")
+      execution =
+        Enum.find(executions, &(inspect(&1["summary"]) =~ ~s("#{id}"))) ||
+          flunk("no row for #{id}")
+
       H.assert_outcome(body_entry(execution, id), id, "applied")
     end
 
@@ -342,12 +367,20 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyLimitsSaveTest do
     body = Jason.encode!(%{data: %{type: "pipeline", attributes: attrs}})
     {:ok, response} = Req.post(url, body: body, headers: headers, retry: false)
 
-    assert response.status in [400, 422], "a bypass limit over 16 MiB was saved: #{inspect(response.body)}"
+    assert response.status in [400, 422],
+           "a bypass limit over 16 MiB was saved: #{inspect(response.body)}"
+
     assert inspect(response.body) =~ "body_max_bytes"
 
-    at_cap = Jason.encode!(%{data: %{type: "pipeline", attributes: %{attrs | body_max_bytes: 16 * 1_048_576}}})
+    at_cap =
+      Jason.encode!(%{
+        data: %{type: "pipeline", attributes: %{attrs | body_max_bytes: 16 * 1_048_576}}
+      })
+
     {:ok, saved} = Req.post(url, body: at_cap, headers: headers, retry: false)
-    assert saved.status in [200, 201], "a bypass limit of exactly 16 MiB was refused: #{inspect(saved.body)}"
+
+    assert saved.status in [200, 201],
+           "a bypass limit of exactly 16 MiB was refused: #{inspect(saved.body)}"
   end
 end
 

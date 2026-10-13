@@ -50,7 +50,9 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyScriptRecordsTest do
     H.create_pipeline!(ctx, "each fails", "/rec-each-fail/", %{
       on_send: [
         Map.put(
-          H.script(~s|function each(r) if r.id == #{@fail_at} then error("record #{@fail_at}") end return {n = r.id} end|),
+          H.script(
+            ~s|function each(r) if r.id == #{@fail_at} then error("record #{@fail_at}") end return {n = r.id} end|
+          ),
           "id",
           "each-fail"
         )
@@ -67,35 +69,50 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyScriptRecordsTest do
   defp settle(ctx), do: ProxyProbe.await_baseline!(ctx.baseline, ctx.tenant.id)
 
   defp assert_mapped(ctx, response, at_least) do
-    assert response.status == 200, "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+    assert response.status == 200,
+           "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+
     assert response.error == nil, "#{ctx.label}: #{inspect(response.error)}"
     mapped = Jason.decode!(response.body)
     assert length(mapped) >= at_least, "#{ctx.label}: #{length(mapped)} records"
 
-    assert mapped |> Enum.with_index() |> Enum.all?(fn {element, i} -> element == %{"n" => i} end),
+    assert mapped
+           |> Enum.with_index()
+           |> Enum.all?(fn {element, i} -> element == %{"n" => i} end),
            "#{ctx.label}: the records are not every element in order"
 
-    assert %{"status" => "streamed"} = get_in(H.execution!(ctx, response.test_id), ["summary", "body", "response"])
+    assert %{"status" => "streamed"} =
+             get_in(H.execution!(ctx, response.test_id), ["summary", "body", "response"])
   end
 
   @tag :large_body
   test "B-30: each(record) maps a 200 MB array of wide records as it streams", ctx do
-    response = PipelineMatrix.send!(ctx, path: "/rec-each/gen/200000000/100/json_array_wide", read: :full)
+    response =
+      PipelineMatrix.send!(ctx, path: "/rec-each/gen/200000000/100/json_array_wide", read: :full)
+
     assert_mapped(ctx, response, 4_900)
     settle(ctx)
   end
 
   @tag :large_body
   test "B-30: each(record) maps a 100 MB array of about a million records as it streams", ctx do
-    response = PipelineMatrix.send!(ctx, path: "/rec-each/gen/100000000/101/json_array", read: :full)
+    response =
+      PipelineMatrix.send!(ctx, path: "/rec-each/gen/100000000/101/json_array", read: :full)
+
     assert_mapped(ctx, response, 900_000)
     settle(ctx)
   end
 
   test "B-30: a record that fails midway cuts the response off", ctx do
-    response = PipelineMatrix.send!(ctx, path: "/rec-each-fail/gen/#{4 * @mib}/102/json_array", read: :hash)
+    response =
+      PipelineMatrix.send!(ctx,
+        path: "/rec-each-fail/gen/#{4 * @mib}/102/json_array",
+        read: :hash
+      )
 
-    assert response.status == 200, "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+    assert response.status == 200,
+           "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+
     assert response.body_bytes > 0, "#{ctx.label}: nothing was sent before the failing record"
     assert response.error != nil, "#{ctx.label}: a failed record ended in a complete response"
 
@@ -107,9 +124,13 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyScriptRecordsTest do
     # exchange blames the upstream. Flip to the step `failed` with
     # `script_error` and a proxy-side termination when task chip
     # task_107e3d57 lands.
-    assert execution["summary"]["steps"] == [], "#{ctx.label}: D-12 changed: #{inspect(execution["summary"])}"
+    assert execution["summary"]["steps"] == [],
+           "#{ctx.label}: D-12 changed: #{inspect(execution["summary"])}"
+
     assert execution["success"] == true
-    assert exchange.termination == :upstream_aborted, "#{ctx.label}: D-12 changed: #{inspect(exchange.termination)}"
+
+    assert exchange.termination == :upstream_aborted,
+           "#{ctx.label}: D-12 changed: #{inspect(exchange.termination)}"
 
     settle(ctx)
   end

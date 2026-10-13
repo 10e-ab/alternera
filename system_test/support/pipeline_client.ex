@@ -87,7 +87,8 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
             if Mint.HTTP.open?(conn) do
               request_on(conn, host_header, opts)
             else
-              {empty(Keyword.get(opts, :test_id, new_test_id())) |> Map.put(:error, :not_sent), conn}
+              {empty(Keyword.get(opts, :test_id, new_test_id())) |> Map.put(:error, :not_sent),
+               conn}
             end
           end)
 
@@ -131,7 +132,13 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
         accs =
           Map.new(refs, fn {ref, test_id} ->
             acc = %{empty(test_id) | body: nil}
-            {ref, Map.merge(acc, %{hash: :crypto.hash_init(:sha256), started: started, request_bytes_sent: 0})}
+
+            {ref,
+             Map.merge(acc, %{
+               hash: :crypto.hash_init(:sha256),
+               started: started,
+               request_bytes_sent: 0
+             })}
           end)
 
         {accs, conn} = read_all(conn, accs)
@@ -190,8 +197,11 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
   # ── connect ─────────────────────────────────────────────────────────────
 
   # A bridge row's client speaks one side of the bridge.
-  defp connect(%{protocol: :bridge_h1_h2} = target, opts), do: connect(%{target | protocol: :http1}, opts)
-  defp connect(%{protocol: :bridge_h2_h1} = target, opts), do: connect(%{target | protocol: :h2c}, opts)
+  defp connect(%{protocol: :bridge_h1_h2} = target, opts),
+    do: connect(%{target | protocol: :http1}, opts)
+
+  defp connect(%{protocol: :bridge_h2_h1} = target, opts),
+    do: connect(%{target | protocol: :h2c}, opts)
 
   defp connect(%{door: :forward, protocol: protocol, upstream: upstream}, opts) do
     bind = TestIdentity.bind_opts(:primary)
@@ -405,10 +415,19 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
         case Mint.HTTP.recv(state.conn, 0, @recv_timeout) do
           {:ok, conn, responses} ->
             state = %{state | conn: conn, early: Enum.reverse(responses, state.early)}
-            if early_done?(state.early, state.ref), do: {:halt, state}, else: send_chunk(state, chunk)
+
+            if early_done?(state.early, state.ref),
+              do: {:halt, state},
+              else: send_chunk(state, chunk)
 
           {:error, conn, reason, responses} ->
-            {:halt, %{state | conn: conn, early: Enum.reverse(responses, state.early), send_error: reason}}
+            {:halt,
+             %{
+               state
+               | conn: conn,
+                 early: Enum.reverse(responses, state.early),
+                 send_error: reason
+             }}
         end
 
       byte_size(chunk) > room ->
@@ -428,7 +447,10 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
   end
 
   defp room(%{conn: %Mint.HTTP2{} = conn, ref: ref}) do
-    min(Mint.HTTP2.get_window_size(conn, :connection), Mint.HTTP2.get_window_size(conn, {:request, ref}))
+    min(
+      Mint.HTTP2.get_window_size(conn, :connection),
+      Mint.HTTP2.get_window_size(conn, {:request, ref})
+    )
   end
 
   defp room(_state), do: 1_048_576
@@ -509,7 +531,12 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
   defp absorb(responses, ref, acc) do
     Enum.reduce(responses, acc, fn
       {:status, ^ref, status}, acc ->
-        %{acc | status: status, head_ms: elapsed(acc), head_at: System.monotonic_time(:millisecond)}
+        %{
+          acc
+          | status: status,
+            head_ms: elapsed(acc),
+            head_at: System.monotonic_time(:millisecond)
+        }
 
       {:headers, ^ref, headers}, acc ->
         %{acc | headers: acc.headers ++ headers}
@@ -571,7 +598,8 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
 
   @doc "A fresh test request id, as the existing helpers make them."
   def new_test_id,
-    do: "test_" <> (:crypto.strong_rand_bytes(8) |> Base.hex_encode32(case: :lower, padding: false))
+    do:
+      "test_" <> (:crypto.strong_rand_bytes(8) |> Base.hex_encode32(case: :lower, padding: false))
 
   @doc "The value of response header `name` (case-insensitive), or nil."
   def header(%{headers: headers}, name) do

@@ -71,7 +71,9 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyStreamingTest do
     ctx = PipelineMatrix.setup!(ctx, "ST047 BodyStreaming")
     PipelineMatrix.put_tenant_settings!(ctx, %{body_transformations_enabled: true})
 
-    append = fn id -> Map.put(H.transform([%{"action" => "append", "value" => @suffix}]), "id", id) end
+    append = fn id ->
+      Map.put(H.transform([%{"action" => "append", "value" => @suffix}]), "id", id)
+    end
 
     map = fn id ->
       %{
@@ -144,31 +146,49 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyStreamingTest do
         read: :full
       )
 
-    assert request.status == 200, "#{ctx.label}: #{inspect(request.status)} #{inspect(request.error)}"
+    assert request.status == 200,
+           "#{ctx.label}: #{inspect(request.status)} #{inspect(request.error)}"
+
     echoed = echo(request)
     assert echoed["body_bytes"] == size + byte_size(@suffix)
     assert echoed["body_sha256"] == hex(appended_sha(size, 51))
 
     # The upstream had the first bytes before the client's pause ended.
     upstream = PipelineUpstream.timing(ctx.upstreams, request.test_id)
-    assert upstream.body_first_at < request.sent_done_at - div(@stall_ms, 2), "#{ctx.label}: the request was held: #{inspect(upstream)}"
 
-    response = PipelineMatrix.send!(ctx, path: "/stream-append/gen/#{size}/52/binary?stall_after=#{@mib}&stall_ms=#{@stall_ms}", read: :hash)
-    assert response.status == 200, "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+    assert upstream.body_first_at < request.sent_done_at - div(@stall_ms, 2),
+           "#{ctx.label}: the request was held: #{inspect(upstream)}"
+
+    response =
+      PipelineMatrix.send!(ctx,
+        path: "/stream-append/gen/#{size}/52/binary?stall_after=#{@mib}&stall_ms=#{@stall_ms}",
+        read: :hash
+      )
+
+    assert response.status == 200,
+           "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+
     assert response.body_bytes == size + byte_size(@suffix)
     assert response.body_sha256 == appended_sha(size, 52)
 
     upstream = PipelineUpstream.timing(ctx.upstreams, response.test_id)
-    assert response.first_byte_at < upstream.sent_done_at - div(@stall_ms, 2), "#{ctx.label}: the response was held"
+
+    assert response.first_byte_at < upstream.sent_done_at - div(@stall_ms, 2),
+           "#{ctx.label}: the response was held"
+
     assert PipelineClient.header(response, "content-length") == nil
 
     if h1?(ctx), do: assert(PipelineClient.header(response, "transfer-encoding") == "chunked")
 
     for {test_id, side} <- [{request.test_id, "request"}, {response.test_id, "response"}] do
-      assert %{"status" => "streamed"} = get_in(H.execution!(ctx, test_id), ["summary", "body", side])
+      assert %{"status" => "streamed"} =
+               get_in(H.execution!(ctx, test_id), ["summary", "body", side])
+
       exchange = H.recorded!(ctx, test_id)
       expected = size + byte_size(@suffix)
-      assert %{^side => %{"size" => ^expected}} = exchange.rewritten_bodies, "#{ctx.label}: #{side}: #{inspect(exchange.rewritten_bodies)}"
+
+      assert %{^side => %{"size" => ^expected}} = exchange.rewritten_bodies,
+             "#{ctx.label}: #{side}: #{inspect(exchange.rewritten_bodies)}"
     end
 
     settle(ctx)
@@ -179,34 +199,61 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyStreamingTest do
   test "B-25: a Map over a 100 MB root array maps every element as it streams", ctx do
     size = 100_000_000
 
-    response = PipelineMatrix.send!(ctx, path: "/stream-map/gen/#{size}/53/json_array", read: :full)
-    assert response.status == 200, "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+    response =
+      PipelineMatrix.send!(ctx, path: "/stream-map/gen/#{size}/53/json_array", read: :full)
+
+    assert response.status == 200,
+           "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+
     mapped = Jason.decode!(response.body)
     assert length(mapped) > 100_000
     assert mapped |> Enum.with_index() |> Enum.all?(fn {element, i} -> element == %{"n" => i} end)
-    assert %{"status" => "streamed"} = get_in(H.execution!(ctx, response.test_id), ["summary", "body", "response"])
+
+    assert %{"status" => "streamed"} =
+             get_in(H.execution!(ctx, response.test_id), ["summary", "body", "response"])
 
     settle(ctx)
   end
 
   if @map_skip, do: @tag(skip: @map_skip)
+
   test "B-25: an array cut off mid-document is cut off, reset or refused", ctx do
     size = 4 * @mib
     cut = div(size, 2)
 
-    response = PipelineMatrix.send!(ctx, path: "/stream-map/gen/#{size}/54/json_array?truncate=#{cut}", read: :hash)
+    response =
+      PipelineMatrix.send!(ctx,
+        path: "/stream-map/gen/#{size}/54/json_array?truncate=#{cut}",
+        read: :hash
+      )
 
     # Elements went out before the break: the response cannot be answered
     # any more, so it is broken off.
-    assert response.status == 200, "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+    assert response.status == 200,
+           "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+
     assert response.error != nil, "#{ctx.label}: a cut-off array arrived as a complete response"
     assert response.body_bytes > 0
 
     if h1?(ctx),
-      do: assert(match?(%Mint.TransportError{reason: :closed}, response.error) or match?(%Mint.HTTPError{}, response.error), inspect(response.error)),
-      else: assert(match?(%Mint.HTTPError{reason: {:server_closed_request, _}}, response.error), inspect(response.error))
+      do:
+        assert(
+          match?(%Mint.TransportError{reason: :closed}, response.error) or
+            match?(%Mint.HTTPError{}, response.error),
+          inspect(response.error)
+        ),
+      else:
+        assert(
+          match?(%Mint.HTTPError{reason: {:server_closed_request, _}}, response.error),
+          inspect(response.error)
+        )
 
-    cut_body = size |> BodyGen.stream(55, :json_array) |> Enum.to_list() |> IO.iodata_to_binary() |> binary_part(0, cut)
+    cut_body =
+      size
+      |> BodyGen.stream(55, :json_array)
+      |> Enum.to_list()
+      |> IO.iodata_to_binary()
+      |> binary_part(0, cut)
 
     request =
       PipelineMatrix.send!(ctx,
@@ -217,7 +264,8 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyStreamingTest do
         read: :full
       )
 
-    assert request.status == 400, "#{ctx.label}: #{inspect(request.status)} #{inspect(request.error)} #{inspect(request.body)}"
+    assert request.status == 400,
+           "#{ctx.label}: #{inspect(request.status)} #{inspect(request.error)} #{inspect(request.body)}"
 
     settle(ctx)
   end
@@ -228,16 +276,26 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyStreamingTest do
     else
       size = 3 * @mib
       upstream = "http://#{ctx.upstreams.plain.host}:#{ctx.upstreams.plain.port}"
-      {status, headers, body} = http10_get(PipelineClient.new_test_id(), "#{upstream}/stream-held/gen/#{size}/56/binary")
+
+      {status, headers, body} =
+        http10_get(PipelineClient.new_test_id(), "#{upstream}/stream-held/gen/#{size}/56/binary")
 
       assert status == 200, "#{ctx.label}: HTTP/1.0 got #{status}"
-      assert headers["content-length"] == Integer.to_string(size + byte_size(@suffix)), inspect(headers)
+
+      assert headers["content-length"] == Integer.to_string(size + byte_size(@suffix)),
+             inspect(headers)
+
       refute Map.has_key?(headers, "transfer-encoding")
       assert BodyGen.sha256_of(body) == appended_sha(size, 56)
 
       # Over the hold (no pipeline limit, so the tenant's 1 MiB cap) the
       # steps are bypassed and the upstream's chunked answer is relayed.
-      {status, headers, body} = http10_get(PipelineClient.new_test_id(), "#{upstream}/stream-append/gen/#{size}/56/binary")
+      {status, headers, body} =
+        http10_get(
+          PipelineClient.new_test_id(),
+          "#{upstream}/stream-append/gen/#{size}/56/binary"
+        )
+
       assert status == 200
 
       # RFC 9112 §6.1: no Transfer-Encoding toward an HTTP/1.0 client (D-11,
@@ -279,7 +337,9 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyStreamingTest do
         read: :full
       )
 
-    assert request.status == 200, "#{ctx.label}: #{inspect(request.status)} #{inspect(request.error)}"
+    assert request.status == 200,
+           "#{ctx.label}: #{inspect(request.status)} #{inspect(request.error)}"
+
     execution = H.execution!(ctx, request.test_id)
 
     assert String.ends_with?(request.body, @suffix),
@@ -297,10 +357,16 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyStreamingTest do
   defp http10_get(test_id, url) do
     proxy_port = String.to_integer(System.get_env("PROXY_PORT", "8888"))
     bind = Keyword.take(TestIdentity.bind_opts(:primary), [:ip])
-    {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", proxy_port, [:binary, active: false] ++ bind, 10_000)
+
+    {:ok, socket} =
+      :gen_tcp.connect(~c"127.0.0.1", proxy_port, [:binary, active: false] ++ bind, 10_000)
 
     head =
-      ["GET #{url} HTTP/1.0", "host: #{URI.parse(url).authority}", "x-test-request-id: #{test_id}"] ++
+      [
+        "GET #{url} HTTP/1.0",
+        "host: #{URI.parse(url).authority}",
+        "x-test-request-id: #{test_id}"
+      ] ++
         Enum.map(TestIdentity.proxy_auth_headers(), fn {name, value} -> "#{name}: #{value}" end)
 
     :ok = :gen_tcp.send(socket, Enum.join(head, "\r\n") <> "\r\n\r\n")

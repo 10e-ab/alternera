@@ -52,7 +52,9 @@ defmodule ReactiveProxy.SystemTest.PipelineBodySpoolTest do
     ctx = PipelineMatrix.setup!(ctx, "ST047 BodySpool")
     PipelineMatrix.put_tenant_settings!(ctx, %{body_transformations_enabled: true})
     caller = H.caller!(ctx)
-    service = "http://localhost:#{ctx.upstreams.plain.port}/service/gen/16/1/binary?stall_after=1&stall_ms=#{@stall_ms}"
+
+    service =
+      "http://localhost:#{ctx.upstreams.plain.port}/service/gen/16/1/binary?stall_after=1&stall_ms=#{@stall_ms}"
 
     slow =
       H.request_as(caller, %{
@@ -82,7 +84,9 @@ defmodule ReactiveProxy.SystemTest.PipelineBodySpoolTest do
       ]
     })
 
-    H.create_pipeline!(ctx, "b12 default", "/spool-b12d/", %{on_receive: [rewrite("b12d-req"), slow]})
+    H.create_pipeline!(ctx, "b12 default", "/spool-b12d/", %{
+      on_receive: [rewrite("b12d-req"), slow]
+    })
 
     H.create_pipeline!(ctx, "b13 gzip", "/spool-b13/", %{
       body_max_bytes: 8 * @mib,
@@ -110,7 +114,13 @@ defmodule ReactiveProxy.SystemTest.PipelineBodySpoolTest do
       )
 
   defp post(ctx, path, bytes),
-    do: PipelineMatrix.send!(ctx, method: "POST", path: path, body: {:gen, bytes, 31, :binary}, read: :full)
+    do:
+      PipelineMatrix.send!(ctx,
+        method: "POST",
+        path: path,
+        body: {:gen, bytes, 31, :binary},
+        read: :full
+      )
 
   defp rewritten_sha(bytes, seed) do
     bytes
@@ -145,7 +155,9 @@ defmodule ReactiveProxy.SystemTest.PipelineBodySpoolTest do
       ctx.tenant.id
       |> ProxyProbe.spool_files()
       |> Enum.reject(&MapSet.member?(ctx.baseline.spool, &1.path))
-      |> Enum.reduce(largest, fn file, acc -> if acc && acc.bytes >= file.bytes, do: acc, else: file end)
+      |> Enum.reduce(largest, fn file, acc ->
+        if acc && acc.bytes >= file.bytes, do: acc, else: file
+      end)
 
     case Task.yield(task, 100) do
       {:ok, result} ->
@@ -169,8 +181,12 @@ defmodule ReactiveProxy.SystemTest.PipelineBodySpoolTest do
     assert echo(ctx, request)["body_sha256"] == hex(rewritten_sha(size, 31))
     assert %{"status" => "applied"} = body_phase(ctx, request, "request")
 
-    response = PipelineMatrix.send!(ctx, path: "/spool-b7/gen/#{size}/32/binary?length=1", read: :hash)
-    assert response.status == 200, "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+    response =
+      PipelineMatrix.send!(ctx, path: "/spool-b7/gen/#{size}/32/binary?length=1", read: :hash)
+
+    assert response.status == 200,
+           "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+
     assert response.body_sha256 == rewritten_sha(size, 32)
     assert %{"status" => "applied"} = body_phase(ctx, response, "response")
 
@@ -199,7 +215,8 @@ defmodule ReactiveProxy.SystemTest.PipelineBodySpoolTest do
     settle(ctx)
   end
 
-  test "B-12: a Configuration step lowers the spool threshold, so a 200 KB body is spooled", ctx do
+  test "B-12: a Configuration step lowers the spool threshold, so a 200 KB body is spooled",
+       ctx do
     size = 200_000
 
     {lowered, spooled} = send_watching_spool(ctx, "/spool-b12/echo", size)
@@ -208,7 +225,9 @@ defmodule ReactiveProxy.SystemTest.PipelineBodySpoolTest do
 
     {default, kept} = send_watching_spool(ctx, "/spool-b12d/echo", size)
     assert echo(ctx, default)["body_sha256"] == hex(rewritten_sha(size, 31))
-    assert kept == nil, "#{ctx.label}: a 200 KB body under the 1 MiB default was spooled: #{inspect(kept)}"
+
+    assert kept == nil,
+           "#{ctx.label}: a 200 KB body under the 1 MiB default was spooled: #{inspect(kept)}"
 
     settle(ctx)
   end
@@ -216,8 +235,11 @@ defmodule ReactiveProxy.SystemTest.PipelineBodySpoolTest do
   test "B-13: a 5 MiB gzip response is decoded, rewritten and compressed again", ctx do
     size = 5 * @mib
 
-    response = PipelineMatrix.send!(ctx, path: "/spool-b13/gen/#{size}/33/binary?gzip=1", read: :full)
-    assert response.status == 200, "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+    response =
+      PipelineMatrix.send!(ctx, path: "/spool-b13/gen/#{size}/33/binary?gzip=1", read: :full)
+
+    assert response.status == 200,
+           "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
 
     coding = PipelineClient.header(response, "content-encoding")
     decoded = if coding == "gzip", do: :zlib.gunzip(response.body), else: response.body
@@ -248,11 +270,16 @@ defmodule ReactiveProxy.SystemTest.PipelineBodySpoolTest do
             end
 
           assert echo(ctx, response)["body_sha256"] == hex(BodyGen.sha256(size, 31, :binary))
-          assert %{"status" => "skipped", "reason" => "spool failed"} = body_phase(ctx, response, "request")
+
+          assert %{"status" => "skipped", "reason" => "spool failed"} =
+                   body_phase(ctx, response, "request")
+
           settle(ctx)
 
         {:error, reason} ->
-          Logger.warning("B-14 skipped: the storage directory #{dir} is not on this machine (#{inspect(reason)})")
+          Logger.warning(
+            "B-14 skipped: the storage directory #{dir} is not on this machine (#{inspect(reason)})"
+          )
       end
     end
   end

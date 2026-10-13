@@ -77,7 +77,9 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyRecordingTest do
     })
 
     H.create_pipeline!(ctx, "append", "/rec-append/", %{
-      on_receive: [Map.put(H.transform([%{"action" => "append", "value" => "+X"}]), "id", "rec-append")]
+      on_receive: [
+        Map.put(H.transform([%{"action" => "append", "value" => "+X"}]), "id", "rec-append")
+      ]
     })
 
     {:ok, ctx}
@@ -90,7 +92,8 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyRecordingTest do
   defp settle(ctx), do: ProxyProbe.await_baseline!(ctx.baseline, ctx.tenant.id)
 
   # A body with the marker first, then a generated body.
-  defp body(bytes, seed), do: {:chunks, Stream.concat([@marker], BodyGen.stream(bytes, seed, :binary))}
+  defp body(bytes, seed),
+    do: {:chunks, Stream.concat([@marker], BodyGen.stream(bytes, seed, :binary))}
 
   defp rewritten_sha(bytes, seed) do
     [@marker]
@@ -101,7 +104,10 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyRecordingTest do
 
   defp send_rewritten(ctx, bytes, seed, path \\ "/rec-rewrite/echo") do
     response = PipelineMatrix.send!(ctx, method: "POST", path: path, body: body(bytes, seed))
-    assert response.status == 200, "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+
+    assert response.status == 200,
+           "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+
     H.recorded!(ctx, response.test_id)
   end
 
@@ -111,7 +117,12 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyRecordingTest do
   # have it, for a failure message.
   defp file_domains(ctx) do
     db = SystemTestHelper.get_system_test_tenant().save_large_payload_to_file_domains
-    cached = ProxyProbe.call!(ReactiveProxy.Settings, :get_save_large_payload_to_file_domains, [ctx.tenant.id])
+
+    cached =
+      ProxyProbe.call!(ReactiveProxy.Settings, :get_save_large_payload_to_file_domains, [
+        ctx.tenant.id
+      ])
+
     "file domains: db #{inspect(db)}, proxy cache #{inspect(cached)}"
   end
 
@@ -124,8 +135,11 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyRecordingTest do
       fun.()
     after
       case SystemTestHelper.update_tenant_via_api(ctx.tenant.id, original) do
-        {:ok, _} -> :ok
-        {:error, error} -> Logger.error("could not restore #{inspect(original)}: #{inspect(error)}")
+        {:ok, _} ->
+          :ok
+
+        {:error, error} ->
+          Logger.error("could not restore #{inspect(original)}: #{inspect(error)}")
       end
     end
   end
@@ -140,6 +154,7 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyRecordingTest do
 
     assert entry["storage_type"] == "file",
            "#{ctx.label}: #{inspect(Map.delete(entry, "text"))}; #{file_domains(ctx)}"
+
     assert entry["size"] == size + byte_size(@marker)
 
     assert {:ok, body, _content_type} = read_after_pipelines(exchange)
@@ -164,7 +179,10 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyRecordingTest do
   test "B-19: 40 MiB rewritten copies are redacted, or not kept when they cannot be", ctx do
     with_settings(ctx, %{redaction_enabled: true, redact_body_patterns: [@secret]}, fn ->
       held = send_rewritten(ctx, 40 * @mib, 72)
-      assert %{"storage_type" => "file"} = entry(held), "#{ctx.label}: #{inspect(Map.delete(entry(held), "text"))}"
+
+      assert %{"storage_type" => "file"} = entry(held),
+             "#{ctx.label}: #{inspect(Map.delete(entry(held), "text"))}"
+
       assert {:ok, body, _content_type} = read_after_pipelines(held)
       refute body =~ @secret, "#{ctx.label}: a 40 MiB rewritten copy was stored unredacted"
       assert String.starts_with?(body, "secret=")
@@ -201,14 +219,21 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyRecordingTest do
       assert entry(exchange)["storage_type"] == "file", "#{ctx.label}: #{file_domains(ctx)}"
 
       assert {:ok, record, _cut?} =
-               ProxyProbe.call!(ReactiveProxyWeb.Components.RewrittenBodyComponents, :after_pipelines_record, [
-                 exchange,
-                 :request,
-                 ctx.tenant.id
-               ])
+               ProxyProbe.call!(
+                 ReactiveProxyWeb.Components.RewrittenBodyComponents,
+                 :after_pipelines_record,
+                 [
+                   exchange,
+                   :request,
+                   ctx.tenant.id
+                 ]
+               )
 
       shown = record.request_text_body
-      assert is_binary(shown) and shown =~ "secret=", "#{ctx.label}: #{inspect(shown && binary_part(shown, 0, min(200, byte_size(shown))))}"
+
+      assert is_binary(shown) and shown =~ "secret=",
+             "#{ctx.label}: #{inspect(shown && binary_part(shown, 0, min(200, byte_size(shown))))}"
+
       refute shown =~ @secret, "#{ctx.label}: the shown body was not masked"
 
       # Unmasked, the stored body still holds the value.

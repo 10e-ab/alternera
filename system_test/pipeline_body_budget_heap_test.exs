@@ -49,10 +49,18 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyBudgetHeapTest do
     ctx = PipelineMatrix.setup!(ctx, "ST047 BodyBudgetHeap")
     PipelineMatrix.put_tenant_settings!(ctx, %{body_transformations_enabled: true})
     caller = H.caller!(ctx)
-    service = "http://localhost:#{ctx.upstreams.plain.port}/service/gen/16/1/binary?stall_after=1&stall_ms=#{@stall_ms}"
+
+    service =
+      "http://localhost:#{ctx.upstreams.plain.port}/service/gen/16/1/binary?stall_after=1&stall_ms=#{@stall_ms}"
 
     rewrite = fn id, pattern, replacement ->
-      Map.put(H.transform([%{"action" => "regex_replace", "pattern" => pattern, "replacement" => replacement}]), "id", id)
+      Map.put(
+        H.transform([
+          %{"action" => "regex_replace", "pattern" => pattern, "replacement" => replacement}
+        ]),
+        "id",
+        id
+      )
     end
 
     H.create_pipeline!(ctx, "budget", "/bh-budget/", %{
@@ -88,7 +96,13 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyBudgetHeapTest do
   defp hex(sha), do: Base.encode16(sha, case: :lower)
 
   defp post(ctx, path, bytes, seed),
-    do: PipelineMatrix.send!(ctx, method: "POST", path: path, body: {:gen, bytes, seed, :binary}, read: :full)
+    do:
+      PipelineMatrix.send!(ctx,
+        method: "POST",
+        path: path,
+        body: {:gen, bytes, seed, :binary},
+        read: :full
+      )
 
   defp echo(ctx, response) do
     assert response.status == 200,
@@ -108,7 +122,10 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyBudgetHeapTest do
     assert held.held_bytes > 0
 
     rewritten =
-      size |> BodyGen.stream(80, :binary) |> Stream.map(&String.replace(&1, "A", "a")) |> BodyGen.sha256_of()
+      size
+      |> BodyGen.stream(80, :binary)
+      |> Stream.map(&String.replace(&1, "A", "a"))
+      |> BodyGen.sha256_of()
 
     assert echo(ctx, held_response)["body_sha256"] == hex(rewritten)
 
@@ -121,16 +138,22 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyBudgetHeapTest do
     settle(ctx)
   end
 
-  test "B-23: a step past the heap guard fails memory_limit; On error answers; the proxy carries on", ctx do
+  test "B-23: a step past the heap guard fails memory_limit; On error answers; the proxy carries on",
+       ctx do
     response = post(ctx, "/bh-heap/echo", 100_000, 82)
-    assert response.status == 500, "#{ctx.label}: #{inspect(response.status)} #{inspect(response.body)}"
+
+    assert response.status == 500,
+           "#{ctx.label}: #{inspect(response.status)} #{inspect(response.body)}"
+
     assert response.body == "memory_limit"
 
     step = H.step!(H.execution!(ctx, response.test_id), "heap-blowup")
     assert %{"outcome" => "failed", "error_type" => "memory_limit"} = step["request_body"] || step
 
     next = post(ctx, "/bh-budget/echo", 1_000, 83)
-    assert next.status == 200, "#{ctx.label}: the next request: #{inspect(next.status)} #{inspect(next.error)}"
+
+    assert next.status == 200,
+           "#{ctx.label}: the next request: #{inspect(next.status)} #{inspect(next.error)}"
 
     settle(ctx)
   end
@@ -145,7 +168,8 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyBudgetHeapTest do
       ProxyProbe.held_bytes()
     end)
     |> Enum.find(fn reading ->
-      reading.claims > 0 or Process.info(task.pid) == nil or System.monotonic_time(:millisecond) > deadline
+      reading.claims > 0 or Process.info(task.pid) == nil or
+        System.monotonic_time(:millisecond) > deadline
     end)
     |> case do
       %{claims: claims} = reading when claims > 0 -> reading

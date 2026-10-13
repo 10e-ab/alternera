@@ -50,15 +50,20 @@ defmodule ReactiveProxy.SystemTest.ProxyProbe do
 
   @doc """
   The directory the proxy spools `tenant_id`'s held bodies to today (the
-  tenant's date directory in the body store), as the proxy node sees it.
+  tenant's date directory in the body store), as the proxy node sees it:
+  today is the proxy's, so a run across UTC midnight looks where the
+  proxy writes.
   """
   def storage_dir(tenant_id) do
     ReactiveProxy.BodyStorage
-    |> rpc!(:date_dir, [tenant_id, Date.utc_today()])
+    |> rpc!(:date_dir, [tenant_id, proxy_today()])
     |> Path.expand()
   end
 
-    @doc "Memory by class, from `LoadTestProbe.snapshot/1`."
+  @doc "Today's UTC date on the proxy node."
+  def proxy_today, do: rpc!(Date, :utc_today, [])
+
+  @doc "Memory by class, from `LoadTestProbe.snapshot/1`."
   def memory, do: rpc!(@load_probe, :snapshot, [1]).memory
 
   @doc "The held-bytes budget: `%{limit_bytes, held_bytes, claims}`."
@@ -78,8 +83,11 @@ defmodule ReactiveProxy.SystemTest.ProxyProbe do
       fun.()
     after
       case rpc(@probe, :set_budget_limit, [before]) do
-        {:ok, _} -> :ok
-        other -> Logger.error("ProxyProbe: could not restore the held-bytes budget: #{inspect(other)}")
+        {:ok, _} ->
+          :ok
+
+        other ->
+          Logger.error("ProxyProbe: could not restore the held-bytes budget: #{inspect(other)}")
       end
     end
   end

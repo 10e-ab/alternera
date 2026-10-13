@@ -161,15 +161,23 @@ defmodule ReactiveProxy.SystemTest.PipelineUpstream do
     end
 
     case {Enum.take(conn.path_info, -4), Enum.take(conn.path_info, -2)} do
-      {["gen", bytes, seed, kind], _} -> generated(conn, log, bytes, seed, kind)
-      {_, ["status", code]} -> Plug.Conn.send_resp(conn, String.to_integer(code), "status #{code}")
-      _ -> echo(conn, log)
+      {["gen", bytes, seed, kind], _} ->
+        generated(conn, log, bytes, seed, kind)
+
+      {_, ["status", code]} ->
+        Plug.Conn.send_resp(conn, String.to_integer(code), "status #{code}")
+
+      _ ->
+        echo(conn, log)
     end
   end
 
   defp echo(conn, log) do
     reset_after = int_param(conn, "reset_after")
-    {conn, size, hash, kept} = read_body(conn, log, reset_after, 0, :crypto.hash_init(:sha256), [])
+
+    {conn, size, hash, kept} =
+      read_body(conn, log, reset_after, 0, :crypto.hash_init(:sha256), [])
+
     mark(log, conn, :body_done_at)
 
     reply = %{
@@ -187,7 +195,10 @@ defmodule ReactiveProxy.SystemTest.PipelineUpstream do
     conn
     |> Plug.Conn.put_resp_header("x-pipeline-upstream", "1")
     |> Plug.Conn.put_resp_content_type("application/json")
-    |> Plug.Conn.send_resp(String.to_integer(conn.query_params["status"] || "200"), Jason.encode!(reply))
+    |> Plug.Conn.send_resp(
+      String.to_integer(conn.query_params["status"] || "200"),
+      Jason.encode!(reply)
+    )
   end
 
   defp read_body(conn, log, reset_after, size, hash, kept) do
@@ -258,30 +269,30 @@ defmodule ReactiveProxy.SystemTest.PipelineUpstream do
         conn
 
       conn.query_params["length"] == "1" ->
-      # A content-length answer is built whole: Plug has no streamed body
-      # with a length. Fine up to the sizes the tests ask for with a length.
-      body = bytes |> BodyGen.stream(seed, kind) |> Enum.to_list() |> IO.iodata_to_binary()
+        # A content-length answer is built whole: Plug has no streamed body
+        # with a length. Fine up to the sizes the tests ask for with a length.
+        body = bytes |> BodyGen.stream(seed, kind) |> Enum.to_list() |> IO.iodata_to_binary()
         conn = Plug.Conn.send_resp(conn, status, body)
         mark(log, conn, :sent_done_at)
         conn
 
       true ->
         conn = Plug.Conn.send_chunked(conn, status)
-      reset_after = int_param(conn, "reset_after")
-      stall = {int_param(conn, "stall_after"), int_param(conn, "stall_ms") || 0}
+        reset_after = int_param(conn, "reset_after")
+        stall = {int_param(conn, "stall_after"), int_param(conn, "stall_ms") || 0}
 
-      body = bytes |> BodyGen.stream(seed, kind) |> truncate(int_param(conn, "truncate"))
+        body = bytes |> BodyGen.stream(seed, kind) |> truncate(int_param(conn, "truncate"))
 
-      {conn, _sent} =
-        Enum.reduce_while(body, {conn, 0}, fn chunk, {conn, sent} ->
-          if reset_after && sent >= reset_after, do: reset!(conn)
-          stall(stall, sent, byte_size(chunk))
+        {conn, _sent} =
+          Enum.reduce_while(body, {conn, 0}, fn chunk, {conn, sent} ->
+            if reset_after && sent >= reset_after, do: reset!(conn)
+            stall(stall, sent, byte_size(chunk))
 
-          case Plug.Conn.chunk(conn, chunk) do
-            {:ok, conn} -> {:cont, {conn, sent + byte_size(chunk)}}
-            {:error, _closed} -> {:halt, {conn, sent}}
-          end
-        end)
+            case Plug.Conn.chunk(conn, chunk) do
+              {:ok, conn} -> {:cont, {conn, sent + byte_size(chunk)}}
+              {:error, _closed} -> {:halt, {conn, sent}}
+            end
+          end)
 
         mark(log, conn, :sent_done_at)
         conn

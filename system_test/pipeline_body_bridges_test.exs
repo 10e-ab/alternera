@@ -38,7 +38,8 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyBridgesTest do
 
   use ExUnit.Case,
     async: false,
-    parameterize: PipelineMatrix.rows(protocols: [:bridge_h1_h2, :bridge_h2_h1], doors: [:forward])
+    parameterize:
+      PipelineMatrix.rows(protocols: [:bridge_h1_h2, :bridge_h2_h1], doors: [:forward])
 
   alias ReactiveProxy.SystemTest.BodyGen
   alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
@@ -62,7 +63,10 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyBridgesTest do
         ctx,
         name,
         prefix,
-        Map.merge(limits, %{on_receive: [rewrite("#{name}-req")], on_send: [rewrite("#{name}-resp")]})
+        Map.merge(limits, %{
+          on_receive: [rewrite("#{name}-req")],
+          on_send: [rewrite("#{name}-resp")]
+        })
       )
     end
 
@@ -82,7 +86,13 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyBridgesTest do
       )
 
   defp post(ctx, path, bytes),
-    do: PipelineMatrix.send!(ctx, method: "POST", path: path, body: {:gen, bytes, 21, :binary}, read: :full)
+    do:
+      PipelineMatrix.send!(ctx,
+        method: "POST",
+        path: path,
+        body: {:gen, bytes, 21, :binary},
+        read: :full
+      )
 
   defp get(ctx, prefix, bytes),
     do: PipelineMatrix.send!(ctx, path: "#{prefix}gen/#{bytes}/22/binary?length=1", read: :hash)
@@ -109,7 +119,9 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyBridgesTest do
   end
 
   defp echo(ctx, response) do
-    assert response.status == 200, "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+    assert response.status == 200,
+           "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+
     Jason.decode!(response.body)
   end
 
@@ -127,7 +139,10 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyBridgesTest do
     assert %{"status" => "applied"} = body_phase(ctx, request, "request")
 
     response = get(ctx, "/brg-limit/", size)
-    assert response.status == 200, "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+
+    assert response.status == 200,
+           "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+
     assert response.body_sha256 == rewritten_sha(size, 22)
     assert_bridged(ctx, response)
     assert %{"status" => "applied"} = body_phase(ctx, response, "response")
@@ -140,17 +155,27 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyBridgesTest do
 
     request = post(ctx, "/brg-limit/echo", size)
 
-    assert request.status == 413, "#{ctx.label}: #{inspect(request.status)} #{inspect(request.error)}"
+    assert request.status == 413,
+           "#{ctx.label}: #{inspect(request.status)} #{inspect(request.error)}"
 
     assert H.recorded!(ctx, request.test_id).status_code == 413
-    assert PipelineUpstream.seen(ctx.upstreams, request.test_id) == [], "#{ctx.label}: a refused body reached the upstream"
-    assert get_in(H.execution!(ctx, request.test_id), ["summary", "error", "type"]) == "body_too_large"
+
+    assert PipelineUpstream.seen(ctx.upstreams, request.test_id) == [],
+           "#{ctx.label}: a refused body reached the upstream"
+
+    assert get_in(H.execution!(ctx, request.test_id), ["summary", "error", "type"]) ==
+             "body_too_large"
 
     response = get(ctx, "/brg-limit/", size)
-    assert response.status == 502, "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+
+    assert response.status == 502,
+           "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+
     assert response.body_bytes < size
     assert_bridged(ctx, response)
-    assert get_in(H.execution!(ctx, response.test_id), ["summary", "error", "type"]) == "body_too_large"
+
+    assert get_in(H.execution!(ctx, response.test_id), ["summary", "error", "type"]) ==
+             "body_too_large"
 
     settle(ctx)
   end
@@ -161,13 +186,20 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyBridgesTest do
     request = post(ctx, "/brg-bypass/echo", size)
     assert echo(ctx, request)["body_sha256"] == hex(BodyGen.sha256(size, 21, :binary))
     assert_bridged(ctx, request)
-    assert %{"status" => "skipped", "reason" => "body over the limit"} = body_phase(ctx, request, "request")
+
+    assert %{"status" => "skipped", "reason" => "body over the limit"} =
+             body_phase(ctx, request, "request")
 
     response = get(ctx, "/brg-bypass/", size)
-    assert response.status == 200, "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+
+    assert response.status == 200,
+           "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+
     assert response.body_sha256 == BodyGen.sha256(size, 22, :binary)
     assert_bridged(ctx, response)
-    assert %{"status" => "skipped", "reason" => "body over the limit"} = body_phase(ctx, response, "response")
+
+    assert %{"status" => "skipped", "reason" => "body over the limit"} =
+             body_phase(ctx, response, "response")
 
     settle(ctx)
   end
@@ -191,7 +223,10 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyBridgesTest do
     end
 
     response = get(ctx, "/brg-unlimited/", size)
-    assert response.status == 200, "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+
+    assert response.status == 200,
+           "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
+
     assert response.body_sha256 == rewritten_sha(size, 22)
     assert_bridged(ctx, response)
     assert %{"status" => "applied"} = body_phase(ctx, response, "response")
