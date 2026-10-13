@@ -4,11 +4,13 @@ defmodule ReactiveProxy.SystemTest.PipelineUpstream do
   Bandit listener for the whole test file, on ports that stay put, because
   a reverse site's upstream is fixed when the site is created.
 
-  It answers by path:
+  It answers by the end of the path, so a test's pipeline prefix can come
+  first (`/lim-b4/gen/6291456/1/binary`):
 
-    * `/gen/<bytes>/<seed>/<kind>` — a `BodyGen` body (`?length=1` sends a
-      content-length, otherwise chunked); `?status=N` sets the status.
-    * `/status/<code>` — that status with a short body.
+    * `…/gen/<bytes>/<seed>/<kind>` — a `BodyGen` body (`?length=1` sends a
+      content-length, otherwise chunked; `?gzip=1` sends it gzipped, with a
+      length); `?status=N` sets the status.
+    * `…/status/<code>` — that status with a short body.
     * anything else — an echo: JSON with the method, path, query string,
       request headers (lower-case names, list values), the request body's
       size and SHA-256 (hex), whether it came chunked, and the body itself
@@ -16,8 +18,24 @@ defmodule ReactiveProxy.SystemTest.PipelineUpstream do
       `x-pipeline-upstream: 1` so a test can tell an upstream answer from a
       pipeline's own.
 
-  The request body is read in 1 MiB pieces and hashed as it arrives, so a
+  The request body is read in 64 KiB pieces and hashed as it arrives, so a
   large upload never sits in memory here either.
+
+  Query options for the failure and timing cases:
+
+    * `reset_after=N` — on `gen`, the connection is dropped after `N` body
+      bytes went out; on the echo, after `N` request body bytes came in.
+      The handler process owns the socket and is killed, so the proxy sees
+      the connection go mid-message.
+    * `stall_after=N&stall_ms=M` — on `gen`, a pause of `M` ms after `N`
+      bytes, so a test can tell a streamed body from a held one.
+    * `truncate=N` — on a chunked `gen`, only the first `N` bytes, ended
+      properly: a JSON body cut off mid-document.
+
+  `seen/2` lists the requests by test id with the peer port (a new port is
+  a new connection) and the HTTP version they came in; `timing/2` gives when the request body's first and last
+  bytes arrived and when a generated body finished, in
+  `System.monotonic_time(:millisecond)` of this VM, which is the test's.
   """
 
   alias ReactiveProxy.SystemTest.BodyGen
@@ -101,28 +119,58 @@ defmodule ReactiveProxy.SystemTest.PipelineUpstream do
     log |> :ets.lookup(test_id) |> Enum.map(&elem(&1, 1))
   end
 
+  @doc """
+  When the request of `test_id` reached the upstream: `%{body_first_at,
+  body_done_at, sent_done_at}` (monotonic ms; a key is absent when it did
+  not happen). The last request with that id wins.
+  """
+  def timing(%{log: log}, test_id) do
+    log
+    |> :ets.lookup({:timing, test_id})
+    |> Enum.reduce(%{}, fn {_key, entry}, acc -> Map.merge(acc, entry) end)
+  end
+
+  defp mark(log, conn, key) do
+    case Plug.Conn.get_req_header(conn, "x-test-request-id") do
+      [test_id | _] -> :ets.insert(log, {{:timing, test_id}, %{key => now()}})
+      [] -> :ok
+    end
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
+
   @doc false
   def handle(conn, log) do
     conn = Plug.Conn.fetch_query_params(conn)
 
     case Plug.Conn.get_req_header(conn, "x-test-request-id") do
       [test_id | _] ->
-        entry = %{method: conn.method, path: conn.request_path, headers: conn.req_headers}
+        entry = %{
+          method: conn.method,
+          path: conn.request_path,
+          headers: conn.req_headers,
+          peer_port: Plug.Conn.get_peer_data(conn).port,
+          protocol: Plug.Conn.get_http_protocol(conn),
+          at: now()
+        }
+
         :ets.insert(log, {test_id, entry})
 
       [] ->
         :ok
     end
 
-    case conn.path_info do
-      ["gen", bytes, seed, kind] -> generated(conn, bytes, seed, kind)
-      ["status", code] -> Plug.Conn.send_resp(conn, String.to_integer(code), "status #{code}")
-      _ -> echo(conn)
+    case {Enum.take(conn.path_info, -4), Enum.take(conn.path_info, -2)} do
+      {["gen", bytes, seed, kind], _} -> generated(conn, log, bytes, seed, kind)
+      {_, ["status", code]} -> Plug.Conn.send_resp(conn, String.to_integer(code), "status #{code}")
+      _ -> echo(conn, log)
     end
   end
 
-  defp echo(conn) do
-    {conn, size, hash, kept} = read_body(conn, 0, :crypto.hash_init(:sha256), [])
+  defp echo(conn, log) do
+    reset_after = int_param(conn, "reset_after")
+    {conn, size, hash, kept} = read_body(conn, log, reset_after, 0, :crypto.hash_init(:sha256), [])
+    mark(log, conn, :body_done_at)
 
     reply = %{
       method: conn.method,
@@ -142,21 +190,50 @@ defmodule ReactiveProxy.SystemTest.PipelineUpstream do
     |> Plug.Conn.send_resp(String.to_integer(conn.query_params["status"] || "200"), Jason.encode!(reply))
   end
 
-  defp read_body(conn, size, hash, kept) do
-    case Plug.Conn.read_body(conn, length: 1_048_576, read_length: 1_048_576) do
-      {:ok, data, conn} ->
-        {conn, size + byte_size(data), :crypto.hash_update(hash, data), keep(kept, size, data)}
+  defp read_body(conn, log, reset_after, size, hash, kept) do
+    # 64 KiB at a time: an HTTP/2 read waits for the whole `length`, which
+    # would put `body_first_at` a megabyte late.
+    result = Plug.Conn.read_body(conn, length: 65_536, read_length: 65_536)
+    {_, data, conn} = result
+    if size == 0 and data != "", do: mark(log, conn, :body_first_at)
+    size = size + byte_size(data)
+    if reset_after && size >= reset_after, do: reset!(conn)
 
-      {:more, data, conn} ->
+    case result do
+      {:ok, _data, conn} ->
+        {conn, size, :crypto.hash_update(hash, data), keep(kept, size - byte_size(data), data)}
+
+      {:more, _data, conn} ->
         hash = :crypto.hash_update(hash, data)
-        read_body(conn, size + byte_size(data), hash, keep(kept, size, data))
+        read_body(conn, log, reset_after, size, hash, keep(kept, size - byte_size(data), data))
+    end
+  end
+
+  # HTTP/1.1: the handler process owns the connection's socket, so killing
+  # it drops the connection with no response, mid-message. HTTP/2: the
+  # stream is reset (RST_STREAM INTERNAL_ERROR) through its connection
+  # process, since a stream process that dies resets nothing.
+  defp reset!(%Plug.Conn{adapter: {_, %{transport: %Bandit.HTTP2.Stream{} = stream}}}) do
+    send(stream.connection_pid, {{:send_rst_stream, 2}, stream.stream_id})
+    Process.exit(self(), :kill)
+  end
+
+  defp reset!(_conn), do: Process.exit(self(), :kill)
+
+  defp int_param(conn, name) do
+    case conn.query_params[name] do
+      nil -> nil
+      value -> String.to_integer(value)
     end
   end
 
   defp keep(kept, size, data) when size + byte_size(data) <= @echo_body_limit, do: [kept, data]
   defp keep(_kept, _size, _data), do: []
 
-  defp generated(conn, bytes, seed, kind) do
+  defp generated(conn, log, bytes, seed, kind) do
+    # A request body is read (and dropped) first: an unread upload makes
+    # the server close the connection under the proxy still sending it.
+    {conn, _size, _hash, _kept} = read_body(conn, log, nil, 0, :crypto.hash_init(:sha256), [])
     bytes = String.to_integer(bytes)
     seed = String.to_integer(seed)
     kind = String.to_existing_atom(kind)
@@ -168,21 +245,65 @@ defmodule ReactiveProxy.SystemTest.PipelineUpstream do
       |> Plug.Conn.put_resp_header("x-pipeline-upstream", "1")
       |> Plug.Conn.put_resp_content_type(content_type, nil)
 
-    if conn.query_params["length"] == "1" do
+    cond do
+      conn.query_params["gzip"] == "1" ->
+        body = bytes |> BodyGen.stream(seed, kind) |> Enum.to_list() |> IO.iodata_to_binary()
+
+        conn =
+          conn
+          |> Plug.Conn.put_resp_header("content-encoding", "gzip")
+          |> Plug.Conn.send_resp(status, :zlib.gzip(body))
+
+        mark(log, conn, :sent_done_at)
+        conn
+
+      conn.query_params["length"] == "1" ->
       # A content-length answer is built whole: Plug has no streamed body
       # with a length. Fine up to the sizes the tests ask for with a length.
       body = bytes |> BodyGen.stream(seed, kind) |> Enum.to_list() |> IO.iodata_to_binary()
-      Plug.Conn.send_resp(conn, status, body)
-    else
-      conn = Plug.Conn.send_chunked(conn, status)
+        conn = Plug.Conn.send_resp(conn, status, body)
+        mark(log, conn, :sent_done_at)
+        conn
 
-      Enum.reduce_while(BodyGen.stream(bytes, seed, kind), conn, fn chunk, conn ->
-        case Plug.Conn.chunk(conn, chunk) do
-          {:ok, conn} -> {:cont, conn}
-          {:error, _closed} -> {:halt, conn}
-        end
-      end)
+      true ->
+        conn = Plug.Conn.send_chunked(conn, status)
+      reset_after = int_param(conn, "reset_after")
+      stall = {int_param(conn, "stall_after"), int_param(conn, "stall_ms") || 0}
+
+      body = bytes |> BodyGen.stream(seed, kind) |> truncate(int_param(conn, "truncate"))
+
+      {conn, _sent} =
+        Enum.reduce_while(body, {conn, 0}, fn chunk, {conn, sent} ->
+          if reset_after && sent >= reset_after, do: reset!(conn)
+          stall(stall, sent, byte_size(chunk))
+
+          case Plug.Conn.chunk(conn, chunk) do
+            {:ok, conn} -> {:cont, {conn, sent + byte_size(chunk)}}
+            {:error, _closed} -> {:halt, {conn, sent}}
+          end
+        end)
+
+        mark(log, conn, :sent_done_at)
+        conn
     end
+  end
+
+  defp truncate(stream, nil), do: stream
+
+  defp truncate(stream, limit) do
+    Stream.transform(stream, limit, fn
+      _chunk, 0 -> {:halt, 0}
+      chunk, left when byte_size(chunk) <= left -> {[chunk], left - byte_size(chunk)}
+      chunk, left -> {[binary_part(chunk, 0, left)], 0}
+    end)
+  end
+
+  # Pauses once, before the chunk that takes the body past `after_bytes`.
+  defp stall({nil, _ms}, _sent, _size), do: :ok
+
+  defp stall({after_bytes, ms}, sent, size) do
+    if sent < after_bytes and sent + size >= after_bytes, do: Process.sleep(ms)
+    :ok
   end
 
   defp self_signed do

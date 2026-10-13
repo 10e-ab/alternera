@@ -20,8 +20,17 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
   written on its own; `chunked: true` sends an HTTP/1.1 body without a
   length. Responses are read whole (`read: :full`) or only
   hashed (`read: :hash`). `abort_after: n` closes the connection after `n`
-  body bytes went out. The result always carries the timing of the head
-  and of the first body byte, for the streaming cases.
+  body bytes went out; `stall: {n, ms}` pauses `ms` after `n` body bytes.
+  The result always carries the timing of the head and of the first body
+  byte, relative to the start (`*_ms`) and as `System.monotonic_time/1`
+  milliseconds (`*_at`, comparable with `PipelineUpstream.timing/2`), for
+  the streaming cases.
+
+  A proxy may answer before the request body is all sent (a refused body)
+  and close the connection. Between body writes the client looks for such
+  an early answer and stops sending when one is complete; when a write
+  fails, it still reads what the proxy sent before closing. `send_error`
+  says the body did not go out whole.
   """
 
   alias ReactiveProxy.SystemTest.BodyGen
@@ -53,27 +62,136 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
   """
   @spec request(map(), keyword()) :: result()
   def request(target, opts) do
+    case connect(target, opts) do
+      {:ok, conn, host_header} ->
+        {result, conn} = request_on(conn, host_header, opts)
+        close(conn)
+        result
+
+      {:error, reason} ->
+        empty(Keyword.get(opts, :test_id, new_test_id())) |> Map.put(:error, {:connect, reason})
+    end
+  end
+
+  @doc """
+  Sends the requests of `opts_list` one after the other on one connection
+  (the options of the first also open it). A request after one that left
+  the connection closed is not sent: its result has `error: :not_sent`.
+  """
+  @spec sequence(map(), [keyword()]) :: [result()]
+  def sequence(target, [first | _] = opts_list) do
+    case connect(target, first) do
+      {:ok, conn, host_header} ->
+        {results, conn} =
+          Enum.map_reduce(opts_list, conn, fn opts, conn ->
+            if Mint.HTTP.open?(conn) do
+              request_on(conn, host_header, opts)
+            else
+              {empty(Keyword.get(opts, :test_id, new_test_id())) |> Map.put(:error, :not_sent), conn}
+            end
+          end)
+
+        close(conn)
+        results
+
+      {:error, reason} ->
+        Enum.map(opts_list, fn opts ->
+          empty(Keyword.get(opts, :test_id, new_test_id())) |> Map.put(:error, {:connect, reason})
+        end)
+    end
+  end
+
+  @doc """
+  Sends the GETs of `opts_list` at once, as concurrent streams on one
+  HTTP/2 connection (the options of the first open it), and reads the
+  answers as they interleave. Bodies are hashed, not kept. Results in the
+  order of `opts_list`.
+  """
+  @spec concurrent(map(), [keyword()]) :: [result()]
+  def concurrent(target, [first | _] = opts_list) do
+    case connect(target, first) do
+      {:ok, conn, host_header} ->
+        true = http2?(conn) || raise ArgumentError, "concurrent/2 needs an HTTP/2 connection"
+        started = System.monotonic_time(:millisecond)
+
+        {refs, conn} =
+          Enum.map_reduce(opts_list, conn, fn opts, conn ->
+            test_id = Keyword.get(opts, :test_id, new_test_id())
+
+            headers =
+              [{@test_id_header, test_id} | RequestHeaders.headers()] ++
+                host_header ++ Keyword.get(opts, :headers, [])
+
+            case Mint.HTTP.request(conn, "GET", Keyword.get(opts, :path, "/"), headers, nil) do
+              {:ok, conn, ref} -> {{ref, test_id}, conn}
+              {:error, conn, reason} -> {{{:error, reason}, test_id}, conn}
+            end
+          end)
+
+        accs =
+          Map.new(refs, fn {ref, test_id} ->
+            acc = %{empty(test_id) | body: nil}
+            {ref, Map.merge(acc, %{hash: :crypto.hash_init(:sha256), started: started, request_bytes_sent: 0})}
+          end)
+
+        {accs, conn} = read_all(conn, accs)
+        close(conn)
+
+        Enum.map(refs, fn {ref, _test_id} ->
+          acc = Map.fetch!(accs, ref)
+          acc = if match?({:error, _}, ref), do: %{acc | error: elem(ref, 1)}, else: acc
+
+          %{acc | body_sha256: :crypto.hash_final(acc.hash)}
+          |> Map.drop([:hash, :started, :done?])
+        end)
+
+      {:error, reason} ->
+        Enum.map(opts_list, fn opts ->
+          empty(Keyword.get(opts, :test_id, new_test_id())) |> Map.put(:error, {:connect, reason})
+        end)
+    end
+  end
+
+  defp read_all(conn, accs) do
+    if Enum.all?(accs, fn {ref, acc} -> acc.done? or not is_reference(ref) end) do
+      {accs, conn}
+    else
+      case Mint.HTTP.recv(conn, 0, @recv_timeout) do
+        {:ok, conn, responses} ->
+          read_all(conn, Map.new(accs, fn {ref, acc} -> {ref, absorb(responses, ref, acc)} end))
+
+        {:error, conn, reason, responses} ->
+          accs =
+            Map.new(accs, fn {ref, acc} ->
+              acc = absorb(responses, ref, acc)
+              {ref, if(acc.done?, do: acc, else: %{acc | error: reason, done?: true})}
+            end)
+
+          {accs, conn}
+      end
+    end
+  end
+
+  defp request_on(conn, host_header, opts) do
     method = opts |> Keyword.get(:method, "GET") |> to_string() |> String.upcase()
     path = Keyword.get(opts, :path, "/")
     test_id = Keyword.get(opts, :test_id, new_test_id())
     started = System.monotonic_time(:millisecond)
 
-    case connect(target, opts) do
-      {:ok, conn, host_header} ->
-        headers =
-          [{@test_id_header, test_id} | RequestHeaders.headers()] ++
-            host_header ++ Keyword.get(opts, :headers, [])
+    headers =
+      [{@test_id_header, test_id} | RequestHeaders.headers()] ++
+        host_header ++ Keyword.get(opts, :headers, [])
 
-        conn
-        |> send_request(method, path, headers, opts)
-        |> finish(test_id, started, opts)
-
-      {:error, reason} ->
-        empty(test_id) |> Map.put(:error, {:connect, reason})
-    end
+    conn
+    |> send_request(method, path, headers, opts)
+    |> finish(test_id, started, opts)
   end
 
   # ── connect ─────────────────────────────────────────────────────────────
+
+  # A bridge row's client speaks one side of the bridge.
+  defp connect(%{protocol: :bridge_h1_h2} = target, opts), do: connect(%{target | protocol: :http1}, opts)
+  defp connect(%{protocol: :bridge_h2_h1} = target, opts), do: connect(%{target | protocol: :h2c}, opts)
 
   defp connect(%{door: :forward, protocol: protocol, upstream: upstream}, opts) do
     bind = TestIdentity.bind_opts(:primary)
@@ -202,7 +320,16 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
   defp stream_body(conn, method, path, headers, chunks, opts) do
     case Mint.HTTP.request(conn, method, path, headers, :stream) do
       {:ok, conn, ref} ->
-        state = %{conn: conn, ref: ref, sent: 0, early: [], aborted?: false}
+        state = %{
+          conn: conn,
+          ref: ref,
+          sent: 0,
+          early: [],
+          aborted?: false,
+          send_error: nil,
+          stall: Keyword.get(opts, :stall)
+        }
+
         state = send_chunks(state, chunks, Keyword.get(opts, :abort_after))
         end_body(state)
 
@@ -213,22 +340,50 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
 
   defp send_chunks(%{ref: ref} = state, chunks, abort_after) do
     Enum.reduce_while(chunks, state, fn chunk, state ->
+      state = poll_early(state)
+
       cond do
         abort_after && state.sent >= abort_after -> {:halt, %{state | aborted?: true}}
         early_done?(state.early, ref) -> {:halt, state}
-        true -> send_chunk(state, chunk)
+        state.send_error != nil -> {:halt, state}
+        true -> state |> stall() |> send_chunk(chunk)
       end
     end)
   end
 
+  # An answer the proxy sent while the body was still going out.
+  defp poll_early(state) do
+    case Mint.HTTP.recv(state.conn, 0, 0) do
+      {:ok, conn, responses} ->
+        %{state | conn: conn, early: Enum.reverse(responses, state.early)}
+
+      {:error, conn, %Mint.TransportError{reason: :timeout}, responses} ->
+        %{state | conn: conn, early: Enum.reverse(responses, state.early)}
+
+      {:error, conn, reason, responses} ->
+        %{state | conn: conn, early: Enum.reverse(responses, state.early), send_error: reason}
+    end
+  end
+
+  defp stall(%{stall: {after_bytes, ms}, sent: sent} = state) when sent >= after_bytes do
+    Process.sleep(ms)
+    %{state | stall: nil}
+  end
+
+  defp stall(state), do: state
+
   defp end_body(%{ref: ref} = state) do
     cond do
       state.aborted? ->
-        Mint.HTTP.close(state.conn)
-        {{:aborted, state.sent}, state.sent}
+        {:ok, conn} = Mint.HTTP.close(state.conn)
+        {{:aborted, conn, state.sent}, state.sent}
 
       early_done?(state.early, ref) ->
         {{:ok, state.conn, ref, Enum.reverse(state.early)}, state.sent}
+
+      # The body did not go out whole; read what the proxy answered.
+      state.send_error != nil ->
+        {{:send_error, state.conn, ref, Enum.reverse(state.early), state.send_error}, state.sent}
 
       true ->
         case Mint.HTTP.stream_request_body(state.conn, ref, :eof) do
@@ -248,8 +403,12 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
         # Wait for WINDOW_UPDATE; whatever else arrives (an early answer)
         # is kept for the read.
         case Mint.HTTP.recv(state.conn, 0, @recv_timeout) do
-          {:ok, conn, responses} -> send_chunk(%{state | conn: conn, early: Enum.reverse(responses, state.early)}, chunk)
-          {:error, conn, _reason, responses} -> {:halt, %{state | conn: conn, early: Enum.reverse(responses, state.early)}}
+          {:ok, conn, responses} ->
+            state = %{state | conn: conn, early: Enum.reverse(responses, state.early)}
+            if early_done?(state.early, state.ref), do: {:halt, state}, else: send_chunk(state, chunk)
+
+          {:error, conn, reason, responses} ->
+            {:halt, %{state | conn: conn, early: Enum.reverse(responses, state.early), send_error: reason}}
         end
 
       byte_size(chunk) > room ->
@@ -263,7 +422,7 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
       true ->
         case Mint.HTTP.stream_request_body(state.conn, state.ref, chunk) do
           {:ok, conn} -> {:cont, %{state | conn: conn, sent: state.sent + byte_size(chunk)}}
-          {:error, conn, _reason} -> {:halt, %{state | conn: conn}}
+          {:error, conn, reason} -> {:halt, %{state | conn: conn, send_error: reason}}
         end
     end
   end
@@ -284,12 +443,18 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
 
   # ── read ────────────────────────────────────────────────────────────────
 
-  defp finish({{:aborted, sent}, _}, test_id, _started, _opts),
-    do: empty(test_id) |> Map.merge(%{aborted?: true, request_bytes_sent: sent})
+  defp finish({{:aborted, conn, sent}, _}, test_id, _started, _opts),
+    do: {empty(test_id) |> Map.merge(%{aborted?: true, request_bytes_sent: sent}), conn}
+
+  # What arrived before the failed write, then whatever is still readable.
+  defp finish({{:send_error, conn, ref, early, reason}, sent}, test_id, started, opts) do
+    {result, conn} = finish({{:ok, conn, ref, early}, sent}, test_id, started, opts)
+    {%{result | send_error: reason}, conn}
+  end
 
   defp finish({{:error, conn, reason}, sent}, test_id, _started, _opts) do
     close(conn)
-    empty(test_id) |> Map.merge(%{error: reason, request_bytes_sent: sent})
+    {empty(test_id) |> Map.merge(%{error: reason, request_bytes_sent: sent}), conn}
   end
 
   defp finish({{:ok, conn, ref}, sent}, test_id, started, opts),
@@ -301,35 +466,50 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
       | body: if(Keyword.get(opts, :read, :full) == :full, do: [], else: nil)
     }
 
-    acc = Map.merge(acc, %{hash: :crypto.hash_init(:sha256), started: started, request_bytes_sent: sent})
-    acc = absorb(early, ref, acc)
-    acc = if acc.done?, do: acc, else: read_loop(conn, ref, acc)
-    close(conn)
+    acc =
+      Map.merge(acc, %{
+        hash: :crypto.hash_init(:sha256),
+        started: started,
+        request_bytes_sent: sent,
+        sent_done_at: System.monotonic_time(:millisecond)
+      })
 
-    %{
-      acc
-      | body: if(is_list(acc.body), do: IO.iodata_to_binary(acc.body), else: nil),
-        body_sha256: :crypto.hash_final(acc.hash)
-    }
-    |> Map.drop([:hash, :started, :done?])
+    acc = absorb(early, ref, acc)
+
+    {acc, conn} =
+      cond do
+        acc.done? -> {acc, conn}
+        Mint.HTTP.open?(conn) -> read_loop(conn, ref, acc)
+        true -> {%{acc | error: acc.error || :closed}, conn}
+      end
+
+    result =
+      %{
+        acc
+        | body: if(is_list(acc.body), do: IO.iodata_to_binary(acc.body), else: nil),
+          body_sha256: :crypto.hash_final(acc.hash)
+      }
+      |> Map.drop([:hash, :started, :done?])
+
+    {result, conn}
   end
 
   defp read_loop(conn, ref, acc) do
     case Mint.HTTP.recv(conn, 0, @recv_timeout) do
       {:ok, conn, responses} ->
         acc = absorb(responses, ref, acc)
-        if acc.done?, do: acc, else: read_loop(conn, ref, acc)
+        if acc.done?, do: {acc, conn}, else: read_loop(conn, ref, acc)
 
-      {:error, _conn, reason, responses} ->
+      {:error, conn, reason, responses} ->
         acc = absorb(responses, ref, acc)
-        if acc.done?, do: acc, else: %{acc | error: reason, done?: true}
+        if acc.done?, do: {acc, conn}, else: {%{acc | error: reason, done?: true}, conn}
     end
   end
 
   defp absorb(responses, ref, acc) do
     Enum.reduce(responses, acc, fn
       {:status, ^ref, status}, acc ->
-        %{acc | status: status, head_ms: elapsed(acc)}
+        %{acc | status: status, head_ms: elapsed(acc), head_at: System.monotonic_time(:millisecond)}
 
       {:headers, ^ref, headers}, acc ->
         %{acc | headers: acc.headers ++ headers}
@@ -340,7 +520,8 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
           | body: if(is_list(acc.body), do: [acc.body, data], else: nil),
             body_bytes: acc.body_bytes + byte_size(data),
             hash: :crypto.hash_update(acc.hash, data),
-            first_byte_ms: acc.first_byte_ms || elapsed(acc)
+            first_byte_ms: acc.first_byte_ms || elapsed(acc),
+            first_byte_at: acc.first_byte_at || System.monotonic_time(:millisecond)
         }
 
       {:done, ^ref}, acc ->
@@ -367,8 +548,12 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
       head_ms: nil,
       first_byte_ms: nil,
       done_ms: nil,
+      head_at: nil,
+      first_byte_at: nil,
+      sent_done_at: nil,
       aborted?: false,
       error: nil,
+      send_error: nil,
       done?: false,
       request_bytes_sent: 0
     }

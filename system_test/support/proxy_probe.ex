@@ -48,7 +48,17 @@ defmodule ReactiveProxy.SystemTest.ProxyProbe do
   """
   def log_dir, do: Path.join(rpc!(File, :cwd!, []), "logs")
 
-  @doc "Memory by class, from `LoadTestProbe.snapshot/1`."
+  @doc """
+  The directory the proxy spools `tenant_id`'s held bodies to today (the
+  tenant's date directory in the body store), as the proxy node sees it.
+  """
+  def storage_dir(tenant_id) do
+    ReactiveProxy.BodyStorage
+    |> rpc!(:date_dir, [tenant_id, Date.utc_today()])
+    |> Path.expand()
+  end
+
+    @doc "Memory by class, from `LoadTestProbe.snapshot/1`."
   def memory, do: rpc!(@load_probe, :snapshot, [1]).memory
 
   @doc "The held-bytes budget: `%{limit_bytes, held_bytes, claims}`."
@@ -135,6 +145,9 @@ defmodule ReactiveProxy.SystemTest.ProxyProbe do
         await(before, tenant_id, deadline)
     end
   end
+
+  @doc "Calls `module.function(args)` on the proxy node; fails the test on a bad RPC."
+  def call!(module, function, args), do: rpc!(module, function, args)
 
   defp rpc!(module, function, args) do
     case rpc(module, function, args) do
