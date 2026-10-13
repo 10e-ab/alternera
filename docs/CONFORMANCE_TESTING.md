@@ -421,6 +421,20 @@ than five minutes, and the earlier suites take longer). Follow-on rows share
 the batch's trigger, target, schedule and git attribution and carry the
 full list in `config["suites"]`.
 
+#### A regular h2spec lane
+
+The two h2spec suites are the ones that notice a change to how bodies move
+through the HTTP/2 codec (paced writes, the held and streamed body paths
+of spec 046), and until spec 047 they only ever ran by hand. Keep them on a
+schedule: Configuration tab → *New schedule* → name `h2spec lane`, test
+type **Conformance**, tick `h2spec-reverse` and `h2spec-forward`, cron
+`0 3 * * *` (nightly) against the local target. `h2spec-forward` needs
+Docker and its `/etc/hosts` line (see its preflight); on a box without
+them tick `h2spec-reverse` alone. Run the lane by hand as well after a
+change to the body path, rather than waiting for the night: compare the
+run's diff against the baselines below, where a red case that was green
+is new.
+
 MCP: `list_conformance_suites` (each suite reports whether this deployment
 can run it, and why not when it cannot), `run_conformance_tests` (`suite`,
 optional `sections` and `exclude_cases`), then

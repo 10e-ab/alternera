@@ -319,7 +319,9 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
       description """
       List available load test configuration options.
 
-      Returns protocols, scenarios, payload sizes, HTTP methods, and warmup options.
+      Returns protocols, scenarios, payload sizes, HTTP methods, warmup options,
+      and the pipeline presets (each with the protocols, doors, pipeline
+      profiles and modes it runs).
       """
 
       run fn _input, _context ->
@@ -331,7 +333,8 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
              |> Enum.sort_by(& &1.number),
            payloads: @valid_payloads,
            methods: Observatory.http_methods(),
-           warmup_options: @warmup_options
+           warmup_options: @warmup_options,
+           presets: Observatory.presets()
          }}
       end
     end
@@ -346,16 +349,48 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
       - methods: HTTP methods mixed into every run (get, post, put, patch, delete). Default: ["get"]. WebSocket protocols ignore it.
       - warmup: warmup rounds before measuring (0-3). Default: "1"
       - multiplier: request count multiplier (e.g. "2.0" doubles requests). Default: "1"
+      - preset: a pipeline preset (pipeline-smoke, pipeline-full-forward,
+        pipeline-full-reverse, pipeline-large): runs the load tests through
+        pipeline profiles at the forward and/or reverse door, in both
+        evaluation modes, one child run per combination labelled
+        pl-<profile>-<door>-<mode>-<protocol>. It supplies its own protocols,
+        payloads, methods and pipeline axes; any of those given here win. Its
+        runs take the configured scenarios, as every other load run does.
+      - pipeline_profiles, doors, modes: run through pipelines without a
+        preset, e.g. one profile at one door in one mode for a single
+        pipeline run. Without a profile it is a plain load run; doors
+        default to ["forward"] and modes to both. Doors or modes without a
+        profile are refused. The reverse door takes only http, https and
+        http2; other protocols are skipped there.
       """
 
       argument :protocols, {:array, :string} do
-        description "Protocols to test (e.g. ['http', 'https', 'http2'])"
-        allow_nil? false
+        description "Protocols to test (e.g. ['http', 'https', 'http2']); optional with a preset"
+        default []
+      end
+
+      argument :preset, :string do
+        description "Pipeline preset: pipeline-smoke, pipeline-full-forward, pipeline-full-reverse or pipeline-large"
       end
 
       argument :payloads, {:array, :string} do
         description "Payload sizes: small, medium, large"
         default ["small"]
+      end
+
+      argument :pipeline_profiles, {:array, :string} do
+        description "Pipeline profiles to run through (see list_load_test_options); empty = no pipeline"
+        default []
+      end
+
+      argument :doors, {:array, :string} do
+        description "Doors for the pipeline profiles: forward, reverse. Default: forward"
+        default []
+      end
+
+      argument :modes, {:array, :string} do
+        description "Evaluation modes for the pipeline profiles: interpreted, compiled. Default: both"
+        default []
       end
 
       argument :methods, {:array, :string} do
@@ -381,8 +416,17 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
         try do
           protocols = input.arguments[:protocols] || []
           payloads = input.arguments[:payloads] || ["small"]
+          preset = input.arguments[:preset]
 
-          if protocols == [], do: throw({:error, "Select at least one protocol"})
+          if preset != nil and not Map.has_key?(Observatory.presets(), preset),
+            do:
+              throw(
+                {:error,
+                 "Unknown preset #{preset}. Known: #{Enum.join(Map.keys(Observatory.presets()), ", ")}"}
+              )
+
+          if protocols == [] and preset == nil,
+            do: throw({:error, "Select at least one protocol, or a preset"})
 
           invalid = Enum.reject(protocols, &(&1 in Observatory.protocols()))
           if invalid != [], do: throw({:error, "Invalid protocols: #{Enum.join(invalid, ", ")}"})
@@ -400,6 +444,8 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
           if invalid_methods != [],
             do: throw({:error, "Invalid methods: #{Enum.join(invalid_methods, ", ")}"})
 
+          axes = pipeline_axes_args!(input.arguments, preset)
+
           warmup = input.arguments[:warmup] || "1"
 
           if warmup not in @warmup_options,
@@ -412,13 +458,29 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
             ensure_runner_available!()
             target_args = resolve_target_args!(input.arguments[:target], actor)
 
-            load_config = %{
-              "protocols" => protocols,
-              "payloads" => payloads,
-              "methods" => methods,
-              "warmup" => warmup,
-              "multiplier" => input.arguments[:multiplier] || "1"
-            }
+            load_config =
+              if preset do
+                # The preset's protocols, payloads and methods stand unless
+                # the call named its own (TestWorker expands the preset).
+                %{
+                  "preset" => preset,
+                  "warmup" => warmup,
+                  "multiplier" => input.arguments[:multiplier] || "1"
+                }
+                |> put_unless_default("protocols", protocols, [])
+                |> put_unless_default("payloads", payloads, ["small"])
+                |> put_unless_default("methods", methods, ["get"])
+              else
+                %{
+                  "protocols" => protocols,
+                  "payloads" => payloads,
+                  "methods" => methods,
+                  "warmup" => warmup,
+                  "multiplier" => input.arguments[:multiplier] || "1"
+                }
+              end
+
+            load_config = Map.merge(load_config, axes)
 
             args =
               load_config
@@ -531,12 +593,30 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
       description """
       List test runs with optional filtering.
 
-      Returns run history with status, counts, timing, and config.
+      Returns run history with status, counts, timing, and config. A load run
+      with pipeline axes (spec 047) carries its door, pipeline_profile and
+      pipeline_mode; they are null for any other run.
       """
 
       argument :type, :atom do
         description "Filter by type: system, load, conformance, or download"
         constraints one_of: [:system, :load, :conformance, :download]
+      end
+
+      argument :protocol, :string do
+        description "Filter by protocol (e.g. http2)"
+      end
+
+      argument :door, :string do
+        description "Filter load runs by door: forward or reverse"
+      end
+
+      argument :pipeline_profile, :string do
+        description "Filter load runs by pipeline profile (e.g. none, json_transform)"
+      end
+
+      argument :pipeline_mode, :string do
+        description "Filter load runs by pipeline mode: interpreted or compiled"
       end
 
       argument :status, :atom do
@@ -572,6 +652,15 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
               nil -> query
               status -> filter query, status == ^status
             end
+
+          query =
+            Enum.reduce([:protocol, :door, :pipeline_profile, :pipeline_mode], query, fn field,
+                                                                                         query ->
+              case input.arguments[field] do
+                nil -> query
+                value -> filter(query, ^ref(field) == ^value)
+              end
+            end)
 
           case Ash.read(query, actor: actor) do
             {:ok, runs} ->
@@ -806,6 +895,9 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
       trigger: to_string(run.trigger),
       protocol: run.protocol,
       payload: run.payload,
+      door: run.door,
+      pipeline_profile: run.pipeline_profile,
+      pipeline_mode: run.pipeline_mode,
       config: config,
       target: target_snapshot && target_snapshot["name"],
       target_snapshot: target_snapshot,
@@ -906,6 +998,36 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
     |> Enum.flat_map(&(arguments[&1] || []))
     |> Enum.reject(&ReactiveProxy.Conformance.valid_case_pattern?/1)
   end
+
+  # The pipeline axes a run_load_test call named, as run-config keys, each
+  # checked against its vocabulary. Only the axes given are carried: with a
+  # preset they replace its own, without one a profile is needed before
+  # doors or modes mean anything (TestWorker defaults the ones left out).
+  defp pipeline_axes_args!(arguments, preset) do
+    axes =
+      for {argument, key, vocabulary} <- [
+            {:pipeline_profiles, "pipeline_profiles", Observatory.pipeline_profiles()},
+            {:doors, "doors", Observatory.load_doors()},
+            {:modes, "modes", Observatory.pipeline_modes()}
+          ],
+          values = arguments[argument] || [],
+          values != [],
+          into: %{} do
+        case Enum.reject(values, &(&1 in vocabulary)) do
+          [] -> {key, Enum.uniq(values)}
+          bad -> throw({:error, "Invalid #{key}: #{Enum.join(bad, ", ")}"})
+        end
+      end
+
+    if preset == nil and axes != %{} and not Map.has_key?(axes, "pipeline_profiles"),
+      do: throw({:error, "Select at least one pipeline profile to run doors or modes"})
+
+    axes
+  end
+
+  # A preset run carries only the keys the caller actually set.
+  defp put_unless_default(config, _key, default, default), do: config
+  defp put_unless_default(config, key, value, _default), do: Map.put(config, key, value)
 
   defp ensure_runner_available! do
     unless Observatory.runner_available?() do

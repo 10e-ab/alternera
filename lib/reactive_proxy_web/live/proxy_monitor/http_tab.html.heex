@@ -798,7 +798,13 @@
         Enum.find(@pipeline_executions_modal.executions, & &1.pipeline) %>
       <.link
         :if={edit_pipeline_execution}
-        navigate={"/pipelines/#{edit_pipeline_execution.pipeline.id}/edit" <> if(@return_to, do: "?return_to=#{URI.encode_www_form(@return_to)}", else: "")}
+        navigate={
+          ReactiveProxyWeb.Components.PipelineExecutionComponents.pipeline_edit_path(
+            edit_pipeline_execution.pipeline.id,
+            edit_pipeline_execution.pipeline.tenant_id,
+            @return_to
+          )
+        }
         class="w-full inline-flex justify-center items-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-blue-600 text-base font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:w-auto sm:text-sm"
       >
         <.icon name="hero-pencil" class="w-4 h-4 mr-1.5" /> Edit Pipeline

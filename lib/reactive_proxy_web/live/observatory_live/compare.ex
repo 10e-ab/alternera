@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
 
   alias ReactiveProxy.Observatory.{PerformanceMetric, TestResult, TestRun}
   alias ReactiveProxyWeb.ObservatoryLive.MetricLabels
+  alias ReactiveProxyWeb.ObservatoryLive.PipelineAxes
 
   @impl true
   def mount(_params, _session, socket) do
@@ -312,6 +313,18 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Compare do
         {if @run.git_branch, do: @run.git_branch, else: "—"} · {if @run.protocol,
           do: @run.protocol,
           else: to_string(@run.type)}
+      </div>
+      <%!-- Pipeline axes (047): Compare takes the two runs the operator
+           picked, whatever their protocol or axes, so show what is compared. --%>
+      <div
+        :if={PipelineAxes.label(@run)}
+        id={"compare-axes-#{@run.id}"}
+        class="mt-1"
+        title="Pipeline profile · door · mode"
+      >
+        <span class="px-1.5 py-0.5 text-xs rounded bg-indigo-50 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300">
+          {PipelineAxes.label(@run)}
+        </span>
       </div>
       <%= if target_name(@run) do %>
         <div class="text-xs text-gray-500 mt-1">

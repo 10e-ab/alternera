@@ -1872,7 +1872,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   # calmly started the next, over and over.
   defp run_load_combinations(combinations, run_id, load_test_opts, project_root, actor) do
     combinations
-    |> Enum.reduce_while([], fn {protocol, payload}, acc ->
+    |> Enum.reduce_while([], fn {protocol, payload, axes}, acc ->
       if batch_aborted?(run_id, actor) do
         Logger.info(
           "Observatory: load batch #{run_id} aborted, " <>
@@ -1884,7 +1884,10 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         # Reset server metrics before each run so the after-snapshot
         # contains only this run's data (not cumulative from prior runs)
         PerformanceMetrics.reset()
-        result = run_load_test_protocol(protocol, payload, load_test_opts, project_root, actor)
+
+        result =
+          run_load_test_protocol(protocol, payload, axes, load_test_opts, project_root, actor)
+
         {:cont, [result | acc]}
       end
     end)
@@ -1921,6 +1924,54 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   end
 
   defp do_run_load_tests(run_id, tenant_id, target, project_root, actor, args) do
+    case Map.get(args, "preset") do
+      preset when is_binary(preset) ->
+        if Map.has_key?(Observatory.presets(), preset) do
+          run_load_batch(
+            run_id,
+            tenant_id,
+            target,
+            project_root,
+            actor,
+            Observatory.expand_preset(args)
+          )
+        else
+          fail_unknown_preset(run_id, preset, args, actor)
+        end
+
+      _no_preset ->
+        run_load_batch(run_id, tenant_id, target, project_root, actor, args)
+    end
+  end
+
+  # A preset nobody defined is a failure, visible like any other load
+  # failure that happens before the first sub-run exists.
+  defp fail_unknown_preset(run_id, preset, args, actor) do
+    message =
+      "Unknown load preset #{inspect(preset)}; known: #{Enum.join(Map.keys(Observatory.presets()), ", ")}"
+
+    Logger.error("Observatory: #{message} (run #{run_id})")
+    record_invisible_load_failure(run_id, args, message, "Unknown preset", actor)
+
+    log_ash_error(
+      TestRun.complete(
+        run_id,
+        %{
+          status: :failed,
+          finished_at: DateTime.utc_now(),
+          raw_output: message,
+          failure_summary: "Unknown preset"
+        },
+        actor: actor
+      ),
+      "complete parent load run #{run_id}"
+    )
+
+    broadcast_run_completed(run_id)
+    :ok
+  end
+
+  defp run_load_batch(run_id, tenant_id, target, project_root, actor, args) do
     protocols = protocols_from_args(args)
     payloads = payloads_from_args(args)
 
@@ -1956,10 +2007,20 @@ defmodule ReactiveProxy.Observatory.TestWorker do
       self_update_ran: parent.self_update_ran,
       tenant_id: tenant_id,
       target: target,
-      parent_run_id: run_id
+      parent_run_id: run_id,
+      replicates: replicates_from_args(args),
+      ceilings: ceilings_from_args(args)
     }
 
-    combinations = for protocol <- protocols, payload <- payloads, do: {protocol, payload}
+    axes = pipeline_axes(args)
+
+    combinations =
+      for protocol <- protocols,
+          payload <- payloads,
+          axis <- axes,
+          axis_fits?(axis, protocol),
+          do: {protocol, payload, axis}
+
     results = run_load_combinations(combinations, run_id, load_test_opts, project_root, actor)
 
     # Determine parent status from sub-run outcomes.
@@ -2093,7 +2154,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     end
   end
 
-  defp run_load_test_protocol(protocol, payload, load_test_opts, project_root, actor) do
+  defp run_load_test_protocol(protocol, payload, axes, load_test_opts, project_root, actor) do
     # Create a separate TestRun for this protocol/payload combination
     config = %{
       "warmup" => load_test_opts.warmup,
@@ -2116,6 +2177,12 @@ defmodule ReactiveProxy.Observatory.TestWorker do
              trigger: load_test_opts.trigger,
              protocol: protocol,
              payload: payload,
+             # A pipeline run's axes are fields of their own, which the run
+             # list filters on and Compare and the trends match on; nil for
+             # a run without pipelines.
+             door: axes && axes.door,
+             pipeline_profile: axes && axes.profile,
+             pipeline_mode: axes && axes.mode,
              config: config,
              git_sha: git_info.sha,
              git_branch: git_info.branch,
@@ -2129,7 +2196,15 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         broadcast_run_created(run.id)
 
         try do
-          do_run_load_test_protocol(run, protocol, payload, load_test_opts, project_root, actor)
+          do_run_load_test_protocol(
+            run,
+            protocol,
+            payload,
+            axes,
+            load_test_opts,
+            project_root,
+            actor
+          )
         rescue
           e ->
             stacktrace = __STACKTRACE__
@@ -2165,7 +2240,15 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     end
   end
 
-  defp do_run_load_test_protocol(run, protocol, payload, load_test_opts, project_root, actor) do
+  defp do_run_load_test_protocol(
+         run,
+         protocol,
+         payload,
+         axes,
+         load_test_opts,
+         project_root,
+         actor
+       ) do
     log_ash_error(TestRun.start(run.id, %{}, actor: actor), "start run #{run.id}")
     LiveOutput.start_run(run.id)
     broadcast_run_started(run.id)
@@ -2174,7 +2257,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
       "Observatory: running load test for protocol #{protocol}/#{payload}, run #{run.id}"
     )
 
-    args = load_test_args(protocol, payload, load_test_opts)
+    args = load_test_args(protocol, payload, axes, load_test_opts)
 
     # Record time before running so we can reject stale JSON files from earlier runs
     test_started_at = System.os_time(:second)
@@ -2204,7 +2287,8 @@ defmodule ReactiveProxy.Observatory.TestWorker do
       )
 
     # Parse metrics from JSON file (preferred) or fall back to raw output parsing
-    parsed_metrics = load_parsed_metrics(protocol, project_root, output, test_started_at)
+    parsed_metrics =
+      load_parsed_metrics(run_label(protocol, axes), project_root, output, test_started_at)
 
     Logger.info(
       "Observatory: parsed #{length(parsed_metrics)} metrics from #{protocol} load test output"
@@ -2244,14 +2328,114 @@ defmodule ReactiveProxy.Observatory.TestWorker do
 
   # `load_test/run_load_test.sh` arguments from the run's configurable options;
   # each optional flag is passed only when it differs from the script default.
-  defp load_test_args(protocol, payload, load_test_opts) do
+  defp load_test_args(protocol, payload, axes, load_test_opts) do
     [protocol, "-s", load_test_opts.scenarios, "-w", load_test_opts.warmup] ++
       if(load_test_opts.multiplier, do: ["-m", load_test_opts.multiplier], else: []) ++
       if(payload != "small", do: ["-P", payload], else: []) ++
       if(load_test_opts.methods != @default_methods,
         do: ["-M", Enum.join(load_test_opts.methods, ",")],
         else: []
-      )
+      ) ++
+      axes_args(axes) ++
+      if(load_test_opts.replicates, do: ["-r", load_test_opts.replicates], else: []) ++
+      Enum.flat_map(load_test_opts.ceilings, fn {flag, value} -> [flag, value] end)
+  end
+
+  defp axes_args(nil), do: []
+
+  defp axes_args(axes),
+    do: ["--door", axes.door, "--pipeline-profile", axes.profile, "--mode", axes.mode]
+
+  ## ── pipeline axes (spec 047) ───────────────────────────────────────────
+
+  @doc """
+  The pipeline axes of a load run's config: one entry per door × profile ×
+  mode, or `[nil]` for a run that names none of `doors`,
+  `pipeline_profiles` and `modes` (today's run). Profile `none` gets one
+  mode, interpreted, since mode changes nothing without pipelines; unknown
+  names are dropped. Each entry carries the report label
+  `pl-<profile>-<door>-<mode>-<protocol>` (`run_label/2`). Public for tests.
+  """
+  def pipeline_axes(args) do
+    if Enum.any?(~w(doors pipeline_profiles modes), &Map.has_key?(args, &1)) do
+      doors = names(args, "doors", Observatory.load_doors(), ["forward"])
+      profiles = names(args, "pipeline_profiles", Observatory.pipeline_profiles(), ["none"])
+      modes = names(args, "modes", Observatory.pipeline_modes(), ["interpreted", "compiled"])
+
+      for door <- doors,
+          profile <- profiles,
+          mode <- if(profile == "none", do: ["interpreted"], else: modes) do
+        %{door: door, profile: profile, mode: mode}
+      end
+      |> Enum.uniq()
+    else
+      [nil]
+    end
+  end
+
+  defp names(args, key, valid, default) do
+    case Map.get(args, key) do
+      list when is_list(list) and list != [] ->
+        case Enum.filter(list, &(&1 in valid)) do
+          [] -> default
+          kept -> kept
+        end
+
+      _absent ->
+        default
+    end
+  end
+
+  @doc """
+  Whether a protocol runs on an axis from `pipeline_axes/1`. The reverse
+  door takes http, https and http2 only (load_test.exs exits 2 on any
+  other); those combinations are not run. Public so the Observatory's run
+  button counts the child runs this worker will start.
+  """
+  def axis_fits?(%{door: "reverse"}, protocol),
+    do: protocol in Observatory.reverse_door_protocols()
+
+  def axis_fits?(_axis, _protocol), do: true
+
+  @doc """
+  A load run's label: its protocol, or `pl-<profile>-<door>-<mode>-<protocol>`
+  with pipeline axes, the name `load_test.exs` gives its report, by which
+  the worker finds the run's metrics. Public for tests.
+  """
+  def run_label(protocol, nil), do: protocol
+
+  def run_label(protocol, axes),
+    do: "pl-#{String.replace(axes.profile, ":", "_")}-#{axes.door}-#{axes.mode}-#{protocol}"
+
+  # The flags `run_load_test.sh` takes for the sampler ceilings; anything
+  # else in `ceilings` is ignored.
+  @ceiling_flags %{
+    "max_mem_growth_mb" => "--max-mem-growth-mb",
+    "max_binary_growth_mb" => "--max-binary-growth-mb",
+    "max_mailbox" => "--max-mailbox",
+    "max_process_mb" => "--max-process-mb",
+    "max_held_bytes_settled" => "--max-held-bytes-settled",
+    "max_spool_files_settled" => "--max-spool-files-settled"
+  }
+
+  defp ceilings_from_args(args) do
+    case Map.get(args, "ceilings") do
+      %{} = ceilings ->
+        for {key, value} <- ceilings,
+            flag = Map.get(@ceiling_flags, to_string(key)),
+            is_integer(value) and value >= 0,
+            do: {flag, value}
+
+      _none ->
+        []
+    end
+  end
+
+  defp replicates_from_args(args) do
+    case Map.get(args, "replicates") do
+      n when is_integer(n) and n > 1 -> n
+      _one -> nil
+    end
   end
 
   defp persist_performance_metrics(parsed_metrics, run_id, actor) do

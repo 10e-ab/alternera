@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Testing.PipelineProfiles do
   @moduledoc """
   The pipeline profiles of the load harness: named sets of pipelines the
-  load test installs on the load tenant before a run and removes after it,
+  load test installs on the load tenant before a run and disables after it,
   so the same traffic is measured with and without pipeline work and in
   both evaluation modes (spec 047, FR-062 to FR-068).
 
@@ -11,11 +11,17 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
 
   Every pipeline is named `LOADTEST PROFILE <profile> <part>`, matches
   every host and every path, and is created with the system actor.
-  `install/4` first removes any such pipeline, creates the profile, then
-  applies the mode and invalidates the tenant's pipeline caches.
-  `remove_all/1` undoes it, including the `LOADTEST_KEY` variable of the
+  `install/4` first deletes every such pipeline (the disabled leftovers of
+  earlier runs and any enabled ones, of any profile), creates the profile,
+  then applies the mode and invalidates the tenant's pipeline caches.
+  `remove_all/1` ends a run: it DISABLES the profile pipelines instead of
+  deleting them, so the pipeline executions the run recorded (which hold
+  only the pipeline id) still resolve to a name and an Edit link in the
+  Pipeline Executions modal. It deletes the `LOADTEST_KEY` variable of the
   `secrets` profile and the `LOADTEST PROFILE caller` proxy user the
-  `request_step` profile acts as, and leaves the tenant interpreted.
+  `request_step` profile acts as, and leaves the tenant interpreted. A
+  disabled pipeline matches nothing: the interpreted cache lists enabled
+  pipelines only, and the compiler drops disabled ones.
 
   Both calls change the tenant, so both are refused with
   `{:error, :test_mode_disabled}` unless `:test_mode_enabled` is on, the
@@ -26,8 +32,10 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   The load clients send these headers, so the profiles do work on most of
   the requests but not on all:
 
-    * `x-loadtest-variant: body`: also runs the `script` profile's second
-      pipeline, whose script reads `req.body`.
+    * `x-loadtest-variant: body`: runs one of the `script` profile's body
+      pipelines instead of `script header`: a script decodes the JSON body,
+      builds a new object field by field and writes it back, the request's
+      on a POST, PUT or PATCH and the response's on a GET.
     * `x-loadtest-branch: a | b | c`: picks the `branching` profile's
       branch (anything else takes `otherwise`).
     * `x-loadtest-fail: 1`: makes the `branching` profile's Fail step fire
@@ -69,6 +77,31 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   # off is skipped, "body transformations are off for this tenant").
   @body_profiles ~w(json_transform script large_body:hold large_body:stream large_body:request)
   @caller_name "#{@name_prefix} caller"
+
+  @request_body_transform """
+  local input = json.decode(req.body)
+
+  local output = obj(
+    "name", input.name,
+    "timestamp", input.timestamp,
+    "email", input.email
+  )
+
+  return json.encode(output)
+  """
+
+  @response_body_transform """
+  local input = json.decode(res.body)
+
+  local output = obj(
+    "message", input.message,
+    "status", input.status,
+    "protocol", input.protocol,
+    "users", input.users
+  )
+
+  return json.encode(output)
+  """
   @secret_key "LOADTEST_KEY"
   @default_service_url "http://localhost:9999/health"
 
@@ -84,6 +117,10 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   @doc """
   Installs `profile` on the tenant in `mode` (`"interpreted"` or
   `"compiled"`, or the atom).
+
+  Deletes the tenant's existing `LOADTEST PROFILE` pipelines first (the
+  disabled ones `remove_all/1` left and any enabled ones), so they never
+  accumulate and names never collide.
 
   Returns the ids of the pipelines it created and the compiled version it
   activated (nil in interpreted mode). Options: `service_url:` for the
@@ -114,14 +151,15 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   end
 
   @doc """
-  Deletes every `LOADTEST PROFILE` pipeline of the tenant, the `LOADTEST_KEY`
+  Disables every `LOADTEST PROFILE` pipeline of the tenant (they are kept,
+  so recorded executions still name them), deletes the `LOADTEST_KEY`
   variable and the `LOADTEST PROFILE caller` proxy user, puts the tenant
   back into interpreted mode and clears its pipeline caches.
   """
   @spec remove_all(String.t()) :: :ok | {:error, term()}
   def remove_all(tenant_id) do
     with :ok <- test_mode(),
-         :ok <- remove_pipelines(tenant_id),
+         :ok <- disable_pipelines(tenant_id),
          :ok <- remove_support(tenant_id),
          {:ok, nil} <- apply_mode(tenant_id, :interpreted) do
       :ok
@@ -246,23 +284,51 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   ## Removal
 
   defp remove_pipelines(tenant_id) do
+    each_profile_pipeline(tenant_id, fn pipeline ->
+      case Ash.destroy(pipeline, actor: SystemActor.new(), tenant: tenant_id) do
+        :ok ->
+          :ok
+
+        {:error, error} ->
+          Logger.error(
+            "PipelineProfiles: cannot delete pipeline #{pipeline.name}: #{inspect(error)}"
+          )
+
+          {:error, {:delete_pipeline, pipeline.name, error}}
+      end
+    end)
+  end
+
+  # Kept, not deleted: the pipeline executions of the run hold only the
+  # pipeline id. The update action clears the pipeline caches; a disabled
+  # pipeline is out of `list_enabled_pipelines_by_tenant` (interpreted) and
+  # the compiler's `enabled != false` filter (compiled).
+  defp disable_pipelines(tenant_id) do
+    each_profile_pipeline(tenant_id, fn
+      %{enabled: false} ->
+        :ok
+
+      pipeline ->
+        case Ash.update(pipeline, %{enabled: false}, actor: SystemActor.new(), tenant: tenant_id) do
+          {:ok, _pipeline} ->
+            :ok
+
+          {:error, error} ->
+            Logger.error(
+              "PipelineProfiles: cannot disable pipeline #{pipeline.name}: #{inspect(error)}"
+            )
+
+            {:error, {:disable_pipeline, pipeline.name, error}}
+        end
+    end)
+  end
+
+  defp each_profile_pipeline(tenant_id, fun) do
     case Ash.read(Pipeline, actor: SystemActor.new(), tenant: tenant_id) do
       {:ok, pipelines} ->
         pipelines
         |> Enum.filter(&String.starts_with?(&1.name, @name_prefix))
-        |> Enum.reduce_while(:ok, fn pipeline, :ok ->
-          case Ash.destroy(pipeline, actor: SystemActor.new(), tenant: tenant_id) do
-            :ok ->
-              {:cont, :ok}
-
-            {:error, error} ->
-              Logger.error(
-                "PipelineProfiles: cannot delete pipeline #{pipeline.name}: #{inspect(error)}"
-              )
-
-              {:halt, {:error, {:delete_pipeline, pipeline.name, error}}}
-          end
-        end)
+        |> each_ok(fun)
 
       {:error, error} ->
         Logger.error("PipelineProfiles: cannot list pipelines: #{inspect(error)}")
@@ -482,15 +548,35 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
          ],
          on_send: [set_header("X-Loadtest-Note", "${var.note}")]
        }},
-      {"script body",
+      # The body variant reads the body the request has: a POST, PUT or
+      # PATCH its own, a GET (which has none) the response's. A body script
+      # on a GET's request would only be skipped ("request has no body").
+      # Both names sort before `script header`: every profile pipeline has
+      # priority 1, so the name decides which matches first.
+      {"script body request",
        %{
-         conditions: [header_is("x-loadtest-variant", "body")],
-         on_receive: [
-           script(~s|local b = req.body or "" return tostring(#b)|, %{
-             "target" => %{"in" => "vars", "name" => "blen"}
-           })
+         conditions: [
+           header_is("x-loadtest-variant", "body"),
+           %{"type" => "method", "value" => ~w(POST PUT PATCH)}
          ],
-         on_send: [set_header("X-Loadtest-Body-Len", "${var.blen}")]
+         # A JSON transform: decode the client's body (`name`, `email`,
+         # `timestamp` from the load clients), build a new object field by
+         # field and encode it as the request body the upstream gets.
+         on_receive: [
+           script(@request_body_transform, %{"target" => %{"in" => "request_body"}})
+         ]
+       }},
+      {"script body response",
+       %{
+         conditions: [
+           header_is("x-loadtest-variant", "body"),
+           %{"type" => "method", "value" => ~w(GET)}
+         ],
+         # The same transform on the mock's answer (`/fast`, `/json`,
+         # `/health`): a field the answer lacks becomes null.
+         on_send: [
+           script(@response_body_transform, %{"target" => %{"in" => "response_body"}})
+         ]
        }}
     ]
   end

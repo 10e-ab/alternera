@@ -743,7 +743,9 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
           <.details_field :if={loaded?(@execution.pipeline)} label="Pipeline Name">
             <.link
-              navigate={build_edit_link("/pipelines/#{@execution.pipeline.id}/edit", @return_to)}
+              navigate={
+                pipeline_edit_path(@execution.pipeline.id, @execution.pipeline.tenant_id, @return_to)
+              }
               data-return-to-current
               class="text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
               data-no-expand
@@ -952,7 +954,9 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       </.link>
       <.link
         :if={loaded?(@execution.pipeline)}
-        navigate={build_edit_link("/pipelines/#{@execution.pipeline.id}/edit", @return_to)}
+        navigate={
+          pipeline_edit_path(@execution.pipeline.id, @execution.pipeline.tenant_id, @return_to)
+        }
         data-return-to-current
         data-no-expand
         class="inline-flex items-center px-3 py-2 text-sm font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 border border-blue-300 dark:border-blue-600 rounded-md hover:bg-blue-50 dark:hover:bg-blue-900/20"
@@ -2187,11 +2191,24 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     end
   end
 
-  defp build_edit_link(base_path, nil), do: base_path
+  @doc """
+  The pipeline editor's path for a pipeline, with its tenant.
 
-  defp build_edit_link(base_path, return_to) when is_binary(return_to) do
-    "#{base_path}?return_to=#{URI.encode_www_form(return_to)}"
+  The editor resolves the pipeline in the tab's tenant, so a link from an
+  exchange or execution seen in another tab tenant (the Load Test one, say)
+  must carry the pipeline's own: `PipelinesLive.Index` switches the tab to
+  `tenant_id` before it loads the pipeline, instead of finding nothing and
+  falling back to the list. Used by every Edit Pipeline link of an execution,
+  the executions modals' footers included.
+  """
+  def pipeline_edit_path(pipeline_id, tenant_id, return_to) do
+    query =
+      [{"tenant_id", tenant_id}, {"return_to", return_to}]
+      |> Enum.filter(fn {_key, value} -> is_binary(value) and value != "" end)
+
+    case query do
+      [] -> "/pipelines/#{pipeline_id}/edit"
+      _ -> "/pipelines/#{pipeline_id}/edit?" <> URI.encode_query(query)
+    end
   end
-
-  defp build_edit_link(base_path, _), do: base_path
 end

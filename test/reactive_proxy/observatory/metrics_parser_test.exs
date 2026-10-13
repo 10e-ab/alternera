@@ -48,6 +48,27 @@ defmodule ReactiveProxy.Observatory.MetricsParserTest do
       assert throughput.unit == "req/s"
     end
 
+    # A run filtered to one large scenario (`-P large -s 3`) reports a single
+    # scenario; its number must be the scenario's, not its position (FR-068).
+    for {name, number} <- [
+          {"1MB files", 1},
+          {"10MB files", 2},
+          {"50MB files", 3},
+          {"100MB single", 4},
+          {"10MB concurrent", 5},
+          {"50MB messages", 3}
+        ] do
+      test "the large scenario #{name} is always number #{number}" do
+        results =
+          MetricsParser.parse_json_map(%{
+            "scenarios" => [%{"name" => unquote(name), "proxy" => %{"requests_per_sec" => 1.0}}]
+          })
+
+        assert results != []
+        assert Enum.all?(results, &(&1.scenario_number == unquote(number)))
+      end
+    end
+
     test "falls back to the positional index for an unknown scenario name" do
       results =
         MetricsParser.parse_json_map(%{

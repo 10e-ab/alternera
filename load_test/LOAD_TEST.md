@@ -287,15 +287,16 @@ the Observatory's protocol, is `pl-<profile>-<door>-<mode>-<protocol>`, for
 example `pl-json_transform-reverse-compiled-http2`; the report also carries
 `door`, `pipeline_profile`, `mode` and `compiled_version`. The profile is
 installed over RPC before the scenarios (the run aborts if that fails) and
-removed by the tenant reset at the end. The wrapper also resets the tenant
-in an `EXIT` trap, so a failed or interrupted run leaves no profile behind.
+disabled (not deleted, so the run's pipeline executions still name
+them) by the tenant reset at the end; the next install deletes them. The wrapper also resets the
+tenant in an `EXIT` trap, so a failed or interrupted run leaves no profile behind.
 Use `-M get,post` so the body profiles have request bodies to work on.
 
 | Profile | What it does |
 |---|---|
 | `headers` | Sets two request headers and one response header |
 | `json_transform` | `json_set` and `json_remove` on the request and the response |
-| `script` | Lua reads a header into a var and writes a response header; a second pipeline reads `req.body` on about half the requests |
+| `script` | Lua reads a header into a var and writes a response header; on about half the requests a body pipeline runs instead: its script decodes the JSON body, builds a new object field by field and writes it back: the request's on a POST, PUT or PATCH, the response's on a GET |
 | `branching` | A three-way choice on a header and a Fail inside a try that fires on about 1 request in 10 |
 | `request_step` | A Request step to the first mock's `/health`, its status into a header |
 | `secrets` | The secret `LOADTEST_KEY` into a request header and a query parameter |

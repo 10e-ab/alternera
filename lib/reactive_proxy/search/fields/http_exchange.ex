@@ -50,11 +50,17 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
   # has always called "Size". The runner now sends `x-load-test-size`;
   # exchanges recorded before that still carry the old key, so both are
   # matched and old runs stay findable.
+  #
+  # A pipeline run (spec 047) also stamps its door, pipeline profile and
+  # evaluation mode; a run without pipelines sends none of the three.
   @load_test_tag_headers %{
     "load_test_run_id" => ["x-load-test-run-id"],
     "load_test_protocol" => ["x-load-test-protocol"],
     "load_test_size" => ["x-load-test-size", "x-load-test-payload"],
-    "load_test_scenario" => ["x-load-test-scenario"]
+    "load_test_scenario" => ["x-load-test-scenario"],
+    "load_test_door" => ["x-load-test-door"],
+    "load_test_pipeline_profile" => ["x-load-test-pipeline-profile"],
+    "load_test_pipeline_mode" => ["x-load-test-pipeline-mode"]
   }
 
   @doc """
@@ -1285,6 +1291,24 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
         type: :string,
         operators: [:eq, :not_eq, :contains, :not_contains],
         label: "Load Test Scenario"
+      },
+      "load_test_door" => %{
+        type: :enum,
+        operators: [:eq, :not_eq, :in, :not_in],
+        values: ReactiveProxy.Observatory.load_doors(),
+        label: "Load Test Door"
+      },
+      "load_test_pipeline_profile" => %{
+        type: :enum,
+        operators: [:eq, :not_eq, :in, :not_in],
+        values: ReactiveProxy.Observatory.pipeline_profiles(),
+        label: "Load Test Pipeline"
+      },
+      "load_test_pipeline_mode" => %{
+        type: :enum,
+        operators: [:eq, :not_eq, :in, :not_in],
+        values: ReactiveProxy.Observatory.pipeline_modes(),
+        label: "Load Test Pipeline Mode"
       }
     }
   end

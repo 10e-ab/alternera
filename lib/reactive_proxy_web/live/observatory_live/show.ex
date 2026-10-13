@@ -14,6 +14,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
   alias ReactiveProxyWeb.ObservatoryLive.ConformanceComponents
   alias ReactiveProxyWeb.ObservatoryLive.DownloadComponents
   alias ReactiveProxyWeb.ObservatoryLive.MetricLabels
+  alias ReactiveProxyWeb.ObservatoryLive.PipelineAxes
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   import ReactiveProxyWeb.ObservatoryLive.ConformanceComponents,
@@ -176,6 +177,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive.Show do
               <%= if @run.protocol do %>
                 <span class="text-gray-500 dark:text-gray-400 font-normal">({@run.protocol})</span>
               <% end %>
+              <span
+                :if={PipelineAxes.label(@run)}
+                id="run-pipeline-axes"
+                class="ml-2 align-middle px-1.5 py-0.5 text-xs font-normal rounded bg-indigo-50 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300"
+                title="Pipeline profile · door · mode"
+              >
+                {PipelineAxes.label(@run)}
+              </span>
             </h1>
             <div class="flex items-center gap-3">
               <button

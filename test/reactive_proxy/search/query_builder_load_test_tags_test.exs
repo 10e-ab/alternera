@@ -1,7 +1,9 @@
 defmodule ReactiveProxy.Search.QueryBuilderLoadTestTagsTest do
   @moduledoc """
   The load-test correlation tag fields: `load_test_run_id`,
-  `load_test_protocol`, `load_test_size` and `load_test_scenario`.
+  `load_test_protocol`, `load_test_size` and `load_test_scenario`, and for
+  a pipeline run `load_test_door`, `load_test_pipeline_profile` and
+  `load_test_pipeline_mode`.
 
   The load-test runner stamps every request with `x-load-test-*` headers
   (`load_test/support/common.exs`). These fields are what turns those headers
@@ -59,23 +61,25 @@ defmodule ReactiveProxy.Search.QueryBuilderLoadTestTagsTest do
       {"untagged", %{"accept" => "*/*"}}
     ]
 
-    for {slug, headers} <- rows do
-      HttpExchange
-      |> Ash.Changeset.for_create(:create, %{
-        tenant_id: tenant.id,
-        method: "GET",
-        url: "https://example.com/#{slug}",
-        status_code: 200,
-        requested_at: DateTime.utc_now(),
-        response_time_us: 1_000,
-        client_ip: "127.0.0.1",
-        request_headers: headers,
-        response_headers: %{"content-type" => "text/plain"}
-      })
-      |> Ash.create!(authorize?: false, tenant: tenant.id)
-    end
+    for {slug, headers} <- rows, do: insert_exchange(tenant, slug, headers)
 
     %{tenant: tenant}
+  end
+
+  defp insert_exchange(tenant, slug, headers) do
+    HttpExchange
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      method: "GET",
+      url: "https://example.com/#{slug}",
+      status_code: 200,
+      requested_at: DateTime.utc_now(),
+      response_time_us: 1_000,
+      client_ip: "127.0.0.1",
+      request_headers: headers,
+      response_headers: %{"content-type" => "text/plain"}
+    })
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
   defp matching(tenant, field, operator, value) do
@@ -184,6 +188,35 @@ defmodule ReactiveProxy.Search.QueryBuilderLoadTestTagsTest do
     test "in across sizes", %{tenant: tenant} do
       assert matching(tenant, "load_test_size", "in", ["small", "medium"]) ==
                ["a-http-small-light", "b-http2-medium-heavy"]
+    end
+  end
+
+  # Spec 047: a pipeline run also stamps its door, profile and mode.
+  describe "load_test_door, load_test_pipeline_profile and load_test_pipeline_mode" do
+    setup %{tenant: tenant} do
+      for {slug, door, profile, mode} <- [
+            {"p-json-reverse-compiled", "reverse", "json_transform", "compiled"},
+            {"p-hold-forward-interpreted", "forward", "large_body:hold", "interpreted"}
+          ] do
+        insert_exchange(tenant, slug, %{
+          "x-load-test-run-id" => @run_a,
+          "x-load-test-door" => door,
+          "x-load-test-pipeline-profile" => profile,
+          "x-load-test-pipeline-mode" => mode
+        })
+      end
+
+      :ok
+    end
+
+    test "each axis matches its own header; untagged runs never match", %{tenant: tenant} do
+      assert matching(tenant, "load_test_door", "eq", "reverse") == ["p-json-reverse-compiled"]
+
+      assert matching(tenant, "load_test_pipeline_profile", "eq", "large_body:hold") ==
+               ["p-hold-forward-interpreted"]
+
+      assert matching(tenant, "load_test_pipeline_mode", "in", ["compiled", "interpreted"]) ==
+               ["p-hold-forward-interpreted", "p-json-reverse-compiled"]
     end
   end
 
