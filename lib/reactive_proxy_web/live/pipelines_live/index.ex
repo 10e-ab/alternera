@@ -935,7 +935,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     start_node_bulk_update(socket, path, :delete)
   end
 
-  def handle_event("filter_by_label", %{"key" => key, "value" => value}, socket) do
+  # The value travels as `label`, not `value`: on a phx-click LiveView sends
+  # the clicked button's own (empty) value under that key, which replaced the
+  # label's value and filtered on "key=".
+  def handle_event("filter_by_label", %{"key" => key, "label" => value}, socket) do
     {:noreply, patch_label_filters(socket, Map.put(socket.assigns.label_filters, key, value))}
   end
 
@@ -2506,7 +2509,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
           data-no-expand="true"
           phx-click="filter_by_label"
           phx-value-key={key}
-          phx-value-value={value}
+          phx-value-label={value}
           class="inline-flex items-center px-1.5 py-0.5 text-xs rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300 hover:bg-indigo-200 dark:hover:bg-indigo-800 cursor-pointer"
           title={"Filter by #{key}: #{value}"}
         >
