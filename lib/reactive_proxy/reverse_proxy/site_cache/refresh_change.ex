@@ -16,8 +16,8 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache.RefreshChange do
   Guarded by `Process.whereis/1`: when the SiteCache GenServer is not
   running (reverse proxy disabled, forward-only deployments, most tests)
   the write proceeds untouched. `ServerCertificate` writes additionally
-  invalidate that certificate's materialized on-disk paths — that part is
-  plain ETS + file cleanup and runs even without the GenServer.
+  invalidate that certificate's cached `:ssl` options — that part is
+  plain ETS and runs even without the GenServer.
   """
 
   use Ash.Resource.Change

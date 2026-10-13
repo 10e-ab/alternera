@@ -19,6 +19,7 @@ defmodule ReactiveProxy.Integration.ReverseProxyTlsTest do
 
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.RawTlsHello
+  alias ReactiveProxy.ReverseProxy.SiteCache
 
   @moduletag :integration
   @moduletag :reverse_proxy
@@ -77,6 +78,55 @@ defmodule ReactiveProxy.Integration.ReverseProxyTlsTest do
 
       assert {:error, reason} = open_tls_client(ctx.tls_port, sni: :none)
       refute reason == :econnrefused
+    end
+  end
+
+  # D-15: the first handshakes after a site is created all miss the
+  # certificate cache at once. Each miss used to rewrite the site's PEM
+  # files in place, so a concurrent handshake could read an empty or
+  # half-written file and fail with an internal_error alert.
+  describe "concurrent first handshakes (D-15)" do
+    test "every handshake on a cold certificate cache serves the whole certificate", ctx do
+      SiteCache.invalidate_cert(ctx.certificate.id)
+
+      results =
+        1..30
+        |> Task.async_stream(
+          fn _ ->
+            with {:ok, client} <-
+                   open_tls_client(ctx.tls_port, sni: ctx.host, alpn: ["h2"], timeout: 10_000) do
+              fingerprint = peer_cert_sha256(client)
+              close_client(client)
+              {:ok, fingerprint}
+            end
+          end,
+          max_concurrency: 30,
+          timeout: :infinity
+        )
+        |> Enum.map(fn {:ok, result} -> result end)
+
+      assert Enum.all?(results, &(&1 == {:ok, ctx.cert_fixture.fingerprint_sha256})),
+             "handshake failures: #{inspect(Enum.reject(results, &match?({:ok, _}, &1)))}"
+    end
+
+    test "concurrent cert_options misses all return the complete certificate and key", ctx do
+      SiteCache.invalidate_cert(ctx.certificate.id)
+
+      results =
+        1..50
+        |> Task.async_stream(
+          fn _ -> SiteCache.cert_options(ctx.certificate.id, ctx.tenant.id) end,
+          max_concurrency: 50
+        )
+        |> Enum.map(fn {:ok, result} -> result end)
+
+      assert [{:ok, options}] = Enum.uniq(results)
+      assert [leaf_der] = Keyword.fetch!(options, :cert)
+      assert leaf_der == ctx.cert_fixture.cert_der
+      assert {key_type, key_der} = Keyword.fetch!(options, :key)
+
+      assert [{^key_type, ^key_der, :not_encrypted}] =
+               :public_key.pem_decode(ctx.cert_fixture.key_pem)
     end
   end
 
