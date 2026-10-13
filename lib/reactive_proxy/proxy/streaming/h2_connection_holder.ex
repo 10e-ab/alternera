@@ -1693,16 +1693,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   # and go straight to `handle_frame/2`.
   defp handle_upstream_frame(frame, state) do
     state =
-      if H2ControlFrameAllowance.counts?(frame, state.streams),
+      if H2ControlFrameAllowance.counts?(frame, &never_opened?(state, &1)),
         do: charge_control_frames(state, 1),
         else: state
 
     if Map.get(state, :closing?, false), do: state, else: handle_frame(frame, state)
   end
 
+  # A stream id this holder has not opened: ours are odd and allocated in
+  # order, so an even id or one at or past `next_upstream_id` is idle.
+  defp never_opened?(state, sid),
+    do: rem(sid, 2) == 0 or sid >= state.next_upstream_id
+
   # Nothing else bounds these frames: DATA is held to the receive windows we
   # grant, but every PING and SETTINGS makes us write an ACK, and an empty
-  # DATA, a PRIORITY or a WINDOW_UPDATE for a released stream costs a parse
+  # DATA, a PRIORITY or a WINDOW_UPDATE for a stream never opened costs a parse
   # and a dispatch for nothing. The forward door dials arbitrary origins, so
   # past the allowance the upstream is told GOAWAY(ENHANCE_YOUR_CALM) and the
   # connection ends with every stream on it.

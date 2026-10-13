@@ -1097,7 +1097,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp charge_and_handle_inbound_frame(frame, %{open?: true} = state) do
     state =
-      if H2ControlFrameAllowance.counts?(frame, state.streams),
+      if H2ControlFrameAllowance.counts?(frame, &idle_stream?(state, &1)),
         do: charge_control_frames(state, 1),
         else: state
 
@@ -1108,7 +1108,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   # The frames DATA's receive window does not bound: every PING and SETTINGS
   # makes us write an ACK, and an empty DATA, a PRIORITY, a WINDOW_UPDATE for
-  # a released stream or an empty CONTINUATION costs a parse and a dispatch
+  # a stream never opened or an empty CONTINUATION costs a parse and a dispatch
   # for nothing (CVE-2019-9512, -9515, -9518). Past the allowance the
   # connection ends with GOAWAY(ENHANCE_YOUR_CALM), as for resets.
   defp charge_control_frames(%{open?: false} = state, _count), do: state

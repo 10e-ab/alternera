@@ -1035,7 +1035,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
       assert_flood_close(holder, holder_ref, peer, ps)
     end
 
-    test "SETTINGS, empty DATA, PRIORITY and a WINDOW_UPDATE for a released stream count" do
+    test "SETTINGS, empty DATA, PRIORITY and a WINDOW_UPDATE for a stream never opened count" do
       {holder, peer} =
         loopback_pair_with_holder(control_frame_burst: 4, control_frame_refill_per_second: 0)
 
@@ -1056,6 +1056,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
           encode_frame(0x4, 0, 0, <<>>),
           encode_frame(0x0, 0, sid, <<>>),
           encode_frame(0x2, 0, sid, <<0::1, 0::31, 15::8>>),
+          # `sid + 2` is the next id the holder would allocate: never opened.
           encode_frame(0x8, 0, sid + 2, <<0::1, 100::31>>)
         ])
 
@@ -1091,20 +1092,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
       assert_flood_close(holder, holder_ref, peer, ps)
     end
 
-    test "frames that make progress are not counted" do
+    test "frames that make progress, and late WINDOW_UPDATEs for a closed stream, are not counted" do
       {holder, peer} =
         loopback_pair_with_holder(control_frame_burst: 1, control_frame_refill_per_second: 0)
 
-      {sid, ref, _ps} = open_get(holder, peer)
+      # A stream that has finished: the peer may still credit it.
+      {closed_sid, closed_ref, ps} = open_get(holder, peer)
 
-      _ =
+      peer_hpack =
         send_peer_headers(
           peer,
           H2HpackCodecPair.new(4096, 4096),
-          sid,
-          [{":status", "200"}],
-          false
+          closed_sid,
+          [{":status", "204"}],
+          true
         )
+
+      assert_receive {:h2_stream, ^closed_ref, {:headers, _, true}}, 1_000
+
+      {:ok, %{upstream_stream_id: sid, ref: ref}} =
+        H2ConnectionHolder.open_stream(holder, @get, true)
+
+      {{:headers, ^sid, true, true, _block}, _ps} = recv_one_frame(peer, ps)
+      _ = send_peer_headers(peer, peer_hpack, sid, [{":status", "200"}], false)
 
       for _ <- 1..5 do
         :ok =
@@ -1113,6 +1123,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
             encode_frame(0x4, 0x1, 0, <<>>),
             encode_frame(0x8, 0, 0, <<0::1, 100::31>>),
             encode_frame(0x8, 0, sid, <<0::1, 100::31>>),
+            encode_frame(0x8, 0, closed_sid, <<0::1, 100::31>>),
             encode_frame(0x0, 0, sid, "x")
           ])
       end

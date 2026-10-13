@@ -11,10 +11,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ControlFrameAllowance do
     * PING and SETTINGS without the ACK flag: each one makes us write an ACK
       (CVE-2019-9512, CVE-2019-9515);
     * DATA with an empty payload and no END_STREAM, PRIORITY, PRIORITY_UPDATE,
-      a WINDOW_UPDATE for a stream we no longer track, and an empty
+      a WINDOW_UPDATE for a stream that was never opened, and an empty
       CONTINUATION: each one costs a parse and a dispatch and moves nothing
       along (CVE-2019-9518). An empty CONTINUATION never leaves
       `H2FrameRouter`; the caller charges `H2FrameRouter.take_empty_continuations/1`.
+
+  A WINDOW_UPDATE for a stream already closed is not counted. A peer still
+  crediting the bytes it read when the stream ended sends them as a matter
+  of course: a browser's last WINDOW_UPDATE for a response often lands after
+  our END_STREAM, so on a busy connection they alone outrun the refill. Each
+  costs a map lookup, like a frame type the router skips.
 
   The bucket is counted in thousandths of a frame so the refill needs no
   floats, the same as the codec's client-reset allowance. Past it the owner
@@ -58,19 +64,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ControlFrameAllowance do
 
   @doc """
   Whether `frame`, as `H2FrameRouter` emits it, is one the allowance counts.
-  `streams` is the owner's map of the streams it tracks, keyed by stream id.
+  `never_opened?` answers, for a stream id, whether that stream was never
+  opened on the connection (RFC 9113 §5.1 "idle").
   """
-  @spec counts?(tuple(), map()) :: boolean()
-  def counts?({:ping, false, _payload}, _streams), do: true
-  def counts?({:settings, false, _settings}, _streams), do: true
-  def counts?({:data, _sid, false, <<>>, _flow_size}, _streams), do: true
-  def counts?({:priority, _sid, _dep}, _streams), do: true
-  def counts?({:priority_update, _sid, _payload}, _streams), do: true
+  @spec counts?(tuple(), (pos_integer() -> boolean())) :: boolean()
+  def counts?({:ping, false, _payload}, _never_opened?), do: true
+  def counts?({:settings, false, _settings}, _never_opened?), do: true
+  def counts?({:data, _sid, false, <<>>, _flow_size}, _never_opened?), do: true
+  def counts?({:priority, _sid, _dep}, _never_opened?), do: true
+  def counts?({:priority_update, _sid, _payload}, _never_opened?), do: true
 
-  def counts?({:window_update, sid, _increment}, streams),
-    do: sid != 0 and not is_map_key(streams, sid)
+  def counts?({:window_update, sid, _increment}, never_opened?),
+    do: sid != 0 and never_opened?.(sid)
 
-  def counts?(_frame, _streams), do: false
+  def counts?(_frame, _never_opened?), do: false
 
   @doc """
   Spend `count` frames. `{:ok, allowance}` while the bucket holds them,
