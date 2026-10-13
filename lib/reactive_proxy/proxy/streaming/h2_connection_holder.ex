@@ -2949,6 +2949,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   # this holder grants (at most 4 MiB a stream, 16 MiB the connection): the credit is
   # the backpressure, not the socket (see the RECEIVE-SIDE BACKPRESSURE
   # INVARIANT above), and DATA past a window is refused when it is handled.
+  # Frames that are not DATA (PING, SETTINGS, PRIORITY, empty frames) are
+  # bounded by the control-frame allowance instead (`charge_control_frames/2`).
   defp set_active(socket, :tls), do: :ssl.setopts(socket, active: true)
   defp set_active(socket, :tcp), do: :inet.setopts(socket, active: true)
 

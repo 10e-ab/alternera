@@ -796,8 +796,10 @@ filled, and the 30-second send timeout took the connection down with
 every stream on it. The mailbox does not grow without bound: the upstream
 can send no more `DATA` than the receive windows the holder grants allow
 (at most 4 MiB a stream and 16 MiB the connection), and the holder widens them only
-for bytes its callers acknowledge. A send that does time out is logged as
-an error, with the number of streams it closed.
+for bytes its callers acknowledge. The other frames an upstream sends are
+bounded by the holder's control-frame allowance: past it the connection
+ends (<<control-frames>>). A send that does time out is logged as an
+error, with the number of streams it closed.
 
 A client can also stop a response without blocking any write, by keeping
 its HTTP/2 flow-control window closed. The response bytes then wait in the
@@ -874,6 +876,7 @@ uses. A reset of a stream that has already finished is not counted. The
 reset that finds the allowance empty still releases its stream, and then
 the connection ends with `GOAWAY(ENHANCE_YOUR_CALM)`.
 
+[[control-frames]]
 ==== Control frames
 
 The receive windows bound how much `DATA` a peer can send, at either hop.
