@@ -34,6 +34,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
     H2AcquireCoordinator,
     H2AlpnCache,
     H2Connector,
+    H2ControlFrameAllowance,
     H2FlowControl,
     H2FrameRouter,
     H2HolderSupervisor,
@@ -107,6 +108,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   @h2_no_error 0x0
   @h2_refused_stream 0x7
   @h2_cancel 0x8
+  # RFC 9113 §7: the answer to an upstream past its control-frame allowance.
+  @h2_enhance_your_calm 0xB
 
   # ── public types ─────────────────────────────────────────────────────────
 
@@ -1100,6 +1103,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
           streams: %{},
           # %{caller_monitor_ref => upstream_stream_id} — for caller-death cleanup
           caller_monitors: %{},
+          # What the upstream may send that makes us write or moves nothing
+          # along (PING, SETTINGS, empty DATA, PRIORITY, …); see
+          # `charge_control_frames/2`. Tests lower it through `opts`.
+          control_frames: H2ControlFrameAllowance.new(opts),
           peer_max_concurrent_streams: peer_max_concurrent_streams,
           load: load,
           peer_max_frame_size:
@@ -1489,7 +1496,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       when tag in [:tcp, :ssl] do
     case H2FrameRouter.feed(state.router, data) do
       {:ok, frames, new_router} ->
-        state = %{state | router: new_router}
+        {empty_continuations, new_router} = H2FrameRouter.take_empty_continuations(new_router)
+
+        state =
+          %{state | router: new_router}
+          |> charge_control_frames(empty_continuations)
 
         # Stop processing the batch as soon as a fatal frame sets `closing?`.
         # A HPACK decode error / unsupported CONTINUATION already sent GOAWAY,
@@ -1502,7 +1513,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
             if Map.get(acc, :closing?, false) do
               {:halt, acc}
             else
-              {:cont, handle_frame(frame, acc)}
+              {:cont, handle_upstream_frame(frame, acc)}
             end
           end)
 
@@ -1673,6 +1684,51 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
       release_stream_after_end(state, sid)
     else
       state
+    end
+  end
+
+  # A frame off the socket: charged to the control-frame allowance first when
+  # it is one the allowance counts, then handled unless that ended the
+  # connection. Frames replayed at init are the connector's handshake batch
+  # and go straight to `handle_frame/2`.
+  defp handle_upstream_frame(frame, state) do
+    state =
+      if H2ControlFrameAllowance.counts?(frame, &never_opened?(state, &1)),
+        do: charge_control_frames(state, 1),
+        else: state
+
+    if Map.get(state, :closing?, false), do: state, else: handle_frame(frame, state)
+  end
+
+  # A stream id this holder has not opened: ours are odd and allocated in
+  # order, so an even id or one at or past `next_upstream_id` is idle.
+  defp never_opened?(state, sid),
+    do: rem(sid, 2) == 0 or sid >= state.next_upstream_id
+
+  # Nothing else bounds these frames: DATA is held to the receive windows we
+  # grant, but every PING and SETTINGS makes us write an ACK, and an empty
+  # DATA, a PRIORITY or a WINDOW_UPDATE for a stream never opened costs a parse
+  # and a dispatch for nothing. The forward door dials arbitrary origins, so
+  # past the allowance the upstream is told GOAWAY(ENHANCE_YOUR_CALM) and the
+  # connection ends with every stream on it.
+  defp charge_control_frames(state, count) do
+    case H2ControlFrameAllowance.charge(state.control_frames, count) do
+      {:ok, allowance} ->
+        %{state | control_frames: allowance}
+
+      :spent ->
+        Logger.error(
+          "[H2ConnectionHolder] upstream #{inspect(state.host)}:#{inspect(state.port)} sent more " <>
+            "PING/SETTINGS/empty frames than the allowance of " <>
+            "#{H2ControlFrameAllowance.describe(state.control_frames)} — " <>
+            "GOAWAY(ENHANCE_YOUR_CALM), closing #{map_size(state.streams)} stream(s)"
+        )
+
+        send_frame(state, encode_goaway(0, @h2_enhance_your_calm))
+
+        state
+        |> broadcast_close({:protocol_error, :control_frame_flood})
+        |> Map.put(:closing?, true)
     end
   end
 
@@ -2893,6 +2949,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolder do
   # this holder grants (at most 4 MiB a stream, 16 MiB the connection): the credit is
   # the backpressure, not the socket (see the RECEIVE-SIDE BACKPRESSURE
   # INVARIANT above), and DATA past a window is refused when it is handled.
+  # Frames that are not DATA (PING, SETTINGS, PRIORITY, empty frames) are
+  # bounded by the control-frame allowance instead (`charge_control_frames/2`).
   defp set_active(socket, :tls), do: :ssl.setopts(socket, active: true)
   defp set_active(socket, :tcp), do: :inet.setopts(socket, active: true)
 

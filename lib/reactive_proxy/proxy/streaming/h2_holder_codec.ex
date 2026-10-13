@@ -33,6 +33,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     ExchangeHeads,
     H1Grammar,
     H2ConnectionHolder,
+    H2ControlFrameAllowance,
     H2FlowControl,
     H2FrameRouter,
     H2HostOverride,
@@ -218,6 +219,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     * `:reset_burst`, `:reset_refill_per_second` — the allowance for client
       resets of open streams (see `reset_allowance/0`); tests pass small
       values.
+    * `:control_frame_burst`, `:control_frame_refill_per_second` — the
+      allowance for frames that make us write or carry no progress (see
+      `H2ControlFrameAllowance`); tests pass small values.
     * `:prefix_bytes` — bytes already consumed from the inbound socket
       before this codec was invoked (e.g. the dispatcher already read
       the H2 preface and possibly some frames after it). Replayed
@@ -438,6 +442,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         Keyword.get(opts, :reset_refill_per_second, @reset_refill_per_second),
       reset_tokens_milli: 1_000 * Keyword.get(opts, :reset_burst, @reset_burst),
       reset_tokens_at: System.monotonic_time(:millisecond),
+      # PING, SETTINGS, empty DATA, PRIORITY, … from the client (see
+      # `charge_control_frames/2`).
+      control_frames: H2ControlFrameAllowance.new(opts),
       # Per-stream request-body floor for the streams this codec reads itself
       # (see `arm_body_floor/4`): idle bound = the tenant's read timeout, as
       # the bridge translator uses; rate floor = the tenant's setting.
@@ -1063,8 +1070,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
     case H2FrameRouter.feed(state.router, data) do
       {:ok, frames, router} ->
-        state = %{state | router: router}
-        Enum.reduce(frames, state, &handle_inbound_frame/2)
+        {empty_continuations, router} = H2FrameRouter.take_empty_continuations(router)
+
+        state =
+          %{state | router: router}
+          |> charge_control_frames(empty_continuations)
+
+        Enum.reduce(frames, state, &charge_and_handle_inbound_frame/2)
 
       {:error, reason} ->
         # RFC 9113 §4.2: a frame of an invalid LENGTH is FRAME_SIZE_ERROR, not
@@ -1080,6 +1092,41 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
         send_inbound_goaway(state, code)
         close(state, {:inbound_parse_error, reason})
+    end
+  end
+
+  defp charge_and_handle_inbound_frame(frame, %{open?: true} = state) do
+    state =
+      if H2ControlFrameAllowance.counts?(frame, &idle_stream?(state, &1)),
+        do: charge_control_frames(state, 1),
+        else: state
+
+    handle_inbound_frame(frame, state)
+  end
+
+  defp charge_and_handle_inbound_frame(_frame, state), do: state
+
+  # The frames DATA's receive window does not bound: every PING and SETTINGS
+  # makes us write an ACK, and an empty DATA, a PRIORITY, a WINDOW_UPDATE for
+  # a stream never opened or an empty CONTINUATION costs a parse and a dispatch
+  # for nothing (CVE-2019-9512, -9515, -9518). Past the allowance the
+  # connection ends with GOAWAY(ENHANCE_YOUR_CALM), as for resets.
+  defp charge_control_frames(%{open?: false} = state, _count), do: state
+
+  defp charge_control_frames(state, count) do
+    case H2ControlFrameAllowance.charge(state.control_frames, count) do
+      {:ok, allowance} ->
+        %{state | control_frames: allowance}
+
+      :spent ->
+        Logger.error(
+          "[H2HolderCodec] client #{state.client_ip} sent more PING/SETTINGS/empty frames " <>
+            "than the allowance of #{H2ControlFrameAllowance.describe(state.control_frames)} " <>
+            "— GOAWAY(ENHANCE_YOUR_CALM)"
+        )
+
+        state = send_inbound_goaway(state, @h2_enhance_your_calm)
+        close(state, {:protocol_error, :control_frame_flood})
     end
   end
 

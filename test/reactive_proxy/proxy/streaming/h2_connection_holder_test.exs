@@ -2,7 +2,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
   use ExUnit.Case, async: true
   import Bitwise, only: [|||: 2]
 
-  alias ReactiveProxy.Proxy.Streaming.{H2ConnectionHolder, H2FrameRouter, H2HpackCodecPair}
+  alias ReactiveProxy.Proxy.Streaming.{
+    H2ConnectionHolder,
+    H2ControlFrameAllowance,
+    H2FrameRouter,
+    H2HpackCodecPair
+  }
 
   # ── helpers ────────────────────────────────────────────────────────────
 
@@ -976,6 +981,175 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ConnectionHolderTest do
       _ = H2ConnectionHolder.capacity(holder)
       refute_received {:h2_stream, ^ref, {:rst_stream, _}}
       assert Process.alive?(holder)
+    end
+  end
+
+  describe "control-frame allowance" do
+    @enhance_your_calm 0xB
+    @ping <<1, 2, 3, 4, 5, 6, 7, 8>>
+
+    defp send_ping(peer), do: :ok = :gen_tcp.send(peer, encode_frame(0x6, 0, 0, @ping))
+
+    defp open_get(holder, peer) do
+      {:ok, %{upstream_stream_id: sid, ref: ref}} =
+        H2ConnectionHolder.open_stream(holder, @get, true)
+
+      {{:headers, ^sid, true, true, _block}, ps} = recv_one_frame(peer, peer_state())
+      {sid, ref, ps}
+    end
+
+    defp expect_ping_ack(peer, ps) do
+      {frame, ps} = recv_one_frame(peer, ps)
+      assert {:ping, true, @ping} = frame
+      ps
+    end
+
+    defp assert_flood_close(holder, holder_ref, peer, ps) do
+      {frame, _ps} = recv_one_frame(peer, ps)
+      assert {:goaway, 0, @enhance_your_calm, _debug} = frame
+
+      assert_receive {:h2_holder, ^holder, {:closed, {:protocol_error, :control_frame_flood}}},
+                     1_000
+
+      assert_receive {:DOWN, ^holder_ref, :process, _, :normal}, 2_000
+    end
+
+    test "the allowance is a burst of 1000, refilled at 100 a second" do
+      assert H2ControlFrameAllowance.defaults() == %{burst: 1_000, refill_per_second: 100}
+    end
+
+    test "PINGs inside the burst are answered; the next one ends the connection" do
+      {holder, peer} =
+        loopback_pair_with_holder(control_frame_burst: 3, control_frame_refill_per_second: 0)
+
+      holder_ref = Process.monitor(holder)
+      {_sid, _ref, ps} = open_get(holder, peer)
+
+      ps =
+        Enum.reduce(1..3, ps, fn _, ps ->
+          send_ping(peer)
+          expect_ping_ack(peer, ps)
+        end)
+
+      send_ping(peer)
+      assert_flood_close(holder, holder_ref, peer, ps)
+    end
+
+    test "SETTINGS, empty DATA, PRIORITY and a WINDOW_UPDATE for a stream never opened count" do
+      {holder, peer} =
+        loopback_pair_with_holder(control_frame_burst: 4, control_frame_refill_per_second: 0)
+
+      holder_ref = Process.monitor(holder)
+      {sid, ref, ps} = open_get(holder, peer)
+
+      _ =
+        send_peer_headers(
+          peer,
+          H2HpackCodecPair.new(4096, 4096),
+          sid,
+          [{":status", "200"}],
+          false
+        )
+
+      :ok =
+        :gen_tcp.send(peer, [
+          encode_frame(0x4, 0, 0, <<>>),
+          encode_frame(0x0, 0, sid, <<>>),
+          encode_frame(0x2, 0, sid, <<0::1, 0::31, 15::8>>),
+          # `sid + 2` is the next id the holder would allocate: never opened.
+          encode_frame(0x8, 0, sid + 2, <<0::1, 100::31>>)
+        ])
+
+      {frame, ps} = recv_one_frame(peer, ps)
+      assert {:settings, true, _} = frame
+      assert_receive {:h2_stream, ^ref, {:data, "", false}}, 1_000
+      assert Process.alive?(holder)
+
+      :ok = :gen_tcp.send(peer, encode_frame(0x2, 0, sid, <<0::1, 0::31, 15::8>>))
+      assert_flood_close(holder, holder_ref, peer, ps)
+    end
+
+    test "empty CONTINUATION frames count" do
+      {holder, peer} =
+        loopback_pair_with_holder(control_frame_burst: 3, control_frame_refill_per_second: 0)
+
+      holder_ref = Process.monitor(holder)
+      {sid, _ref, ps} = open_get(holder, peer)
+
+      {:ok, block, _} =
+        H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), [{":status", "200"}])
+
+      # Four empty fragments, the last with END_HEADERS: one past the burst.
+      :ok =
+        :gen_tcp.send(peer, [
+          encode_frame(0x1, 0, sid, block),
+          encode_frame(0x9, 0, sid, <<>>),
+          encode_frame(0x9, 0, sid, <<>>),
+          encode_frame(0x9, 0, sid, <<>>),
+          encode_frame(0x9, 0x4, sid, <<>>)
+        ])
+
+      assert_flood_close(holder, holder_ref, peer, ps)
+    end
+
+    test "frames that make progress, and late WINDOW_UPDATEs for a closed stream, are not counted" do
+      {holder, peer} =
+        loopback_pair_with_holder(control_frame_burst: 1, control_frame_refill_per_second: 0)
+
+      # A stream that has finished: the peer may still credit it.
+      {closed_sid, closed_ref, ps} = open_get(holder, peer)
+
+      peer_hpack =
+        send_peer_headers(
+          peer,
+          H2HpackCodecPair.new(4096, 4096),
+          closed_sid,
+          [{":status", "204"}],
+          true
+        )
+
+      assert_receive {:h2_stream, ^closed_ref, {:headers, _, true}}, 1_000
+
+      {:ok, %{upstream_stream_id: sid, ref: ref}} =
+        H2ConnectionHolder.open_stream(holder, @get, true)
+
+      {{:headers, ^sid, true, true, _block}, _ps} = recv_one_frame(peer, ps)
+      _ = send_peer_headers(peer, peer_hpack, sid, [{":status", "200"}], false)
+
+      for _ <- 1..5 do
+        :ok =
+          :gen_tcp.send(peer, [
+            encode_frame(0x6, 0x1, 0, @ping),
+            encode_frame(0x4, 0x1, 0, <<>>),
+            encode_frame(0x8, 0, 0, <<0::1, 100::31>>),
+            encode_frame(0x8, 0, sid, <<0::1, 100::31>>),
+            encode_frame(0x8, 0, closed_sid, <<0::1, 100::31>>),
+            encode_frame(0x0, 0, sid, "x")
+          ])
+      end
+
+      send_peer_data(peer, sid, "y", true)
+
+      for _ <- 1..5, do: assert_receive({:h2_stream, ^ref, {:data, "x", false}}, 1_000)
+      assert_receive {:h2_stream, ^ref, {:data, "y", true}}, 1_000
+      assert Process.alive?(holder)
+    end
+
+    test "the allowance refills with time" do
+      {holder, peer} =
+        loopback_pair_with_holder(control_frame_burst: 1, control_frame_refill_per_second: 2)
+
+      holder_ref = Process.monitor(holder)
+      {_sid, _ref, ps} = open_get(holder, peer)
+
+      send_ping(peer)
+      ps = expect_ping_ack(peer, ps)
+      Process.sleep(600)
+      send_ping(peer)
+      ps = expect_ping_ack(peer, ps)
+
+      send_ping(peer)
+      assert_flood_close(holder, holder_ref, peer, ps)
     end
   end
 

@@ -113,6 +113,20 @@ defmodule ReactiveProxy.Proxy.Streaming.H2FrameRouterTest do
       assert [{:headers, 3, true, true, <<0x82, 0x83, 0x84>>}] = feed_all(bin)
     end
 
+    test "counts empty CONTINUATION fragments until they are taken" do
+      bin =
+        frame(@headers, 0, 1, <<0x82>>) <>
+          frame(@continuation, 0, 1, <<>>) <>
+          frame(@continuation, 0, 1, <<0x83>>) <>
+          frame(@continuation, @flag_end_headers, 1, <<>>)
+
+      {:ok, [{:headers, 1, false, true, <<0x82, 0x83>>}], state} =
+        H2FrameRouter.feed(H2FrameRouter.new(), bin)
+
+      assert {2, state} = H2FrameRouter.take_empty_continuations(state)
+      assert {0, _state} = H2FrameRouter.take_empty_continuations(state)
+    end
+
     test "buffers a partial header-block sequence across feed/2 calls" do
       state = H2FrameRouter.new()
 

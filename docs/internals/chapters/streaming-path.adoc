@@ -796,8 +796,10 @@ filled, and the 30-second send timeout took the connection down with
 every stream on it. The mailbox does not grow without bound: the upstream
 can send no more `DATA` than the receive windows the holder grants allow
 (at most 4 MiB a stream and 16 MiB the connection), and the holder widens them only
-for bytes its callers acknowledge. A send that does time out is logged as
-an error, with the number of streams it closed.
+for bytes its callers acknowledge. The other frames an upstream sends are
+bounded by the holder's control-frame allowance: past it the connection
+ends (<<control-frames>>). A send that does time out is logged as an
+error, with the number of streams it closed.
 
 A client can also stop a response without blocking any write, by keeping
 its HTTP/2 flow-control window closed. The response bytes then wait in the
@@ -873,6 +875,38 @@ working on: a burst of 1,000, refilled at 33 a second, the figures nghttp2
 uses. A reset of a stream that has already finished is not counted. The
 reset that finds the allowance empty still releases its stream, and then
 the connection ends with `GOAWAY(ENHANCE_YOUR_CALM)`.
+
+[[control-frames]]
+==== Control frames
+
+The receive windows bound how much `DATA` a peer can send, at either hop.
+Nothing bounds the other frames, and some of them cost us a write: every
+`PING` and every `SETTINGS` without the ACK flag must be answered with an
+ACK. Others cost a parse and a dispatch and move nothing along: `DATA` with
+an empty payload and no `END_STREAM`, `PRIORITY`, `PRIORITY_UPDATE`, a
+`WINDOW_UPDATE` for a stream that was never opened, and a `CONTINUATION`
+with an empty fragment. The forward door dials arbitrary origins, so the holder
+is as exposed to this as the codec is to its clients.
+
+Both therefore keep a per-connection allowance for these frames,
+`H2ControlFrameAllowance`: a burst of 1,000, refilled at 100 a second.
+That covers a peer that pings or changes `SETTINGS` in a run, such as
+gRPC's bandwidth probe pinging once per read burst, and a peer that keeps
+doing so for the life of the connection; a flood runs at thousands a
+second. An empty `CONTINUATION` never leaves `H2FrameRouter`, which keeps
+a count of them that its owner reads after each `feed`. The frame that
+finds the allowance empty is not handled. The connection ends with
+`GOAWAY(ENHANCE_YOUR_CALM)` and an error in the log. At the codec, that
+connection is the client's. At the holder, it is the upstream connection,
+and every stream on it gets `{:closed, {:protocol_error, :control_frame_flood}}`.
+The `PING` and `SETTINGS` ACKs, `WINDOW_UPDATE` on the connection or on a
+tracked stream, and `DATA` with a payload are not counted. Nor is a
+`WINDOW_UPDATE` for a stream already closed: a peer still credits what it
+read as a stream ends, and a browser's last one for a response often
+arrives after our `END_STREAM`, so on a busy connection those alone would
+outrun the refill. They cost a lookup each and are ignored. The codec's
+idle-stream rule already ends the connection on a `WINDOW_UPDATE` for a
+stream never opened, so in practice only the holder counts them.
 
 ==== Header list size
 
