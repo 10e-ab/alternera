@@ -560,8 +560,13 @@ defmodule ReactiveProxy.Testing.LoadTestSetup do
           {:released, :abandoned} ->
             Logger.warning("Load Test reverse door: a timed-out setup was torn down")
 
-          {:error, message} ->
+          # A fixture may fail with a reason that is not text; the caller
+          # interpolates it into a log line.
+          {:error, message} when is_binary(message) ->
             send(parent, {:reverse_failed, self(), message})
+
+          {:error, reason} ->
+            send(parent, {:reverse_failed, self(), inspect(reason)})
 
           other ->
             send(parent, {:reverse_failed, self(), inspect(other)})
