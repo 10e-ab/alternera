@@ -214,18 +214,9 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyLimitsTest do
       assert get_in(execution, ["summary", "error", "status"]) == 413
       assert H.recorded!(ctx, refused.test_id).status_code == 413
 
-      if h1?(ctx) and not chunked? do
-        # Pins D-9 (spec 047): over HTTP/1.1 a body whose content-length is
-        # over the limit is answered 413 at the head and the connection is
-        # closed at once, without draining the upload; the close resets the
-        # connection under a client still sending, which can lose the 413.
-        # Flip to `assert refused.status == 413` when the H1 refusal
-        # half-closes and drains (RFC 9112 §9.6), task chip task_d3c8ed81.
-        assert refused.status == 413 or refused.send_error != nil,
-               "#{label}: D-9 changed: #{inspect(refused.status)} #{inspect(refused.error)}"
-      else
-        assert refused.status == 413, "#{label}: #{inspect(refused.status)} #{inspect(refused.error)}"
-      end
+      # Over HTTP/1.1 the proxy lingers after the 413 and drains the upload
+      # (D-9, fixed), so a client still sending reads the answer.
+      assert refused.status == 413, "#{label}: #{inspect(refused.status)} #{inspect(refused.error)}"
 
       if h1?(ctx) and refused.status == 413 do
         assert PipelineClient.header(refused, "connection") == "close", "#{label}: #{inspect(refused.headers)}"

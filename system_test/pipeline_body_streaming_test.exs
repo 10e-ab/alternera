@@ -25,16 +25,13 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyStreamingTest do
       skipped with that reason.
     * B-26 (forward door): an HTTP/1.0 client cannot take a chunked
       answer, so a response within the pipeline's hold is held and sent
-      with a length. One over the hold is relayed as the upstream framed
-      it, chunked: D-11, pinned.
+      with a length. One over the hold goes through untouched, never
+      chunked (D-11, fixed).
     * B-27: the upstream drops the connection after a streamed 10 MiB
       request began: the proxy does not retry it (the upstream sees the
       request once).
     * D-10: the same append in a pipeline with `body_max_bytes: 0` (no
-      limit) holds the body instead of streaming it; pinned.
-
-  The streaming pipelines set no body limit: a stream is never measured
-  against one, and a limit of 0 holds today (D-10).
+      limit) streams too: nothing can be over an unlimited limit.
 
   Every test ends with `ProxyProbe.await_baseline!/3`.
 
@@ -240,14 +237,13 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyStreamingTest do
 
       # Over the hold (no pipeline limit, so the tenant's 1 MiB cap) the
       # steps are bypassed and the upstream's chunked answer is relayed.
-      {status, headers, _body} = http10_get(PipelineClient.new_test_id(), "#{upstream}/stream-append/gen/#{size}/56/binary")
+      {status, headers, body} = http10_get(PipelineClient.new_test_id(), "#{upstream}/stream-append/gen/#{size}/56/binary")
       assert status == 200
 
-      # Pins D-11 (spec 047): an HTTP/1.0 client is sent
-      # `Transfer-Encoding: chunked` (RFC 9112 §6.1 MUST NOT), with or
-      # without a pipeline. Flip to `refute Map.has_key?(headers,
-      # "transfer-encoding")` when task chip task_84a20fa3 lands.
-      assert headers["transfer-encoding"] == "chunked", "#{ctx.label}: D-11 changed: #{inspect(headers)}"
+      # RFC 9112 §6.1: no Transfer-Encoding toward an HTTP/1.0 client (D-11,
+      # fixed); the bypassed body arrives as the upstream sent it.
+      refute Map.has_key?(headers, "transfer-encoding"), "#{ctx.label}: #{inspect(headers)}"
+      assert BodyGen.sha256_of(body) == BodyGen.sha256(size, 56, :binary)
 
       settle(ctx)
     end
@@ -271,7 +267,7 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyStreamingTest do
     settle(ctx)
   end
 
-  test "D-10: an append under body_max_bytes 0 holds instead of streaming", ctx do
+  test "D-10: an append under body_max_bytes 0 streams", ctx do
     size = 3 * @mib
 
     request =
@@ -291,11 +287,8 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyStreamingTest do
 
     assert echo(request)["body_sha256"] == hex(appended_sha(size, 58))
 
-    # Pins D-10 (spec 047): a limit of 0 (none) refuses by default, and a
-    # refusing hold never streams, so the body is held and spooled though
-    # nothing can be over the limit. Flip to "streamed" when task chip
-    # task_06bd5481 lands.
-    assert %{"status" => "applied"} = get_in(execution, ["summary", "body", "request"])
+    # No limit means nothing to refuse, so the append streams (D-10, fixed).
+    assert %{"status" => "streamed"} = get_in(execution, ["summary", "body", "request"])
 
     settle(ctx)
   end
