@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Testing.PipelineProfiles do
   @moduledoc """
   The pipeline profiles of the load harness: named sets of pipelines the
-  load test installs on the load tenant before a run and removes after it,
+  load test installs on the load tenant before a run and disables after it,
   so the same traffic is measured with and without pipeline work and in
   both evaluation modes (spec 047, FR-062 to FR-068).
 
@@ -11,11 +11,17 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
 
   Every pipeline is named `LOADTEST PROFILE <profile> <part>`, matches
   every host and every path, and is created with the system actor.
-  `install/4` first removes any such pipeline, creates the profile, then
-  applies the mode and invalidates the tenant's pipeline caches.
-  `remove_all/1` undoes it, including the `LOADTEST_KEY` variable of the
+  `install/4` first deletes every such pipeline (the disabled leftovers of
+  earlier runs and any enabled ones, of any profile), creates the profile,
+  then applies the mode and invalidates the tenant's pipeline caches.
+  `remove_all/1` ends a run: it DISABLES the profile pipelines instead of
+  deleting them, so the pipeline executions the run recorded (which hold
+  only the pipeline id) still resolve to a name and an Edit link in the
+  Pipeline Executions modal. It deletes the `LOADTEST_KEY` variable of the
   `secrets` profile and the `LOADTEST PROFILE caller` proxy user the
-  `request_step` profile acts as, and leaves the tenant interpreted.
+  `request_step` profile acts as, and leaves the tenant interpreted. A
+  disabled pipeline matches nothing: the interpreted cache lists enabled
+  pipelines only, and the compiler drops disabled ones.
 
   Both calls change the tenant, so both are refused with
   `{:error, :test_mode_disabled}` unless `:test_mode_enabled` is on, the
@@ -85,6 +91,10 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   Installs `profile` on the tenant in `mode` (`"interpreted"` or
   `"compiled"`, or the atom).
 
+  Deletes the tenant's existing `LOADTEST PROFILE` pipelines first (the
+  disabled ones `remove_all/1` left and any enabled ones), so they never
+  accumulate and names never collide.
+
   Returns the ids of the pipelines it created and the compiled version it
   activated (nil in interpreted mode). Options: `service_url:` for the
   `request_step` profile.
@@ -114,14 +124,15 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   end
 
   @doc """
-  Deletes every `LOADTEST PROFILE` pipeline of the tenant, the `LOADTEST_KEY`
+  Disables every `LOADTEST PROFILE` pipeline of the tenant (they are kept,
+  so recorded executions still name them), deletes the `LOADTEST_KEY`
   variable and the `LOADTEST PROFILE caller` proxy user, puts the tenant
   back into interpreted mode and clears its pipeline caches.
   """
   @spec remove_all(String.t()) :: :ok | {:error, term()}
   def remove_all(tenant_id) do
     with :ok <- test_mode(),
-         :ok <- remove_pipelines(tenant_id),
+         :ok <- disable_pipelines(tenant_id),
          :ok <- remove_support(tenant_id),
          {:ok, nil} <- apply_mode(tenant_id, :interpreted) do
       :ok
@@ -246,23 +257,51 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   ## Removal
 
   defp remove_pipelines(tenant_id) do
+    each_profile_pipeline(tenant_id, fn pipeline ->
+      case Ash.destroy(pipeline, actor: SystemActor.new(), tenant: tenant_id) do
+        :ok ->
+          :ok
+
+        {:error, error} ->
+          Logger.error(
+            "PipelineProfiles: cannot delete pipeline #{pipeline.name}: #{inspect(error)}"
+          )
+
+          {:error, {:delete_pipeline, pipeline.name, error}}
+      end
+    end)
+  end
+
+  # Kept, not deleted: the pipeline executions of the run hold only the
+  # pipeline id. The update action clears the pipeline caches; a disabled
+  # pipeline is out of `list_enabled_pipelines_by_tenant` (interpreted) and
+  # the compiler's `enabled != false` filter (compiled).
+  defp disable_pipelines(tenant_id) do
+    each_profile_pipeline(tenant_id, fn
+      %{enabled: false} ->
+        :ok
+
+      pipeline ->
+        case Ash.update(pipeline, %{enabled: false}, actor: SystemActor.new(), tenant: tenant_id) do
+          {:ok, _pipeline} ->
+            :ok
+
+          {:error, error} ->
+            Logger.error(
+              "PipelineProfiles: cannot disable pipeline #{pipeline.name}: #{inspect(error)}"
+            )
+
+            {:error, {:disable_pipeline, pipeline.name, error}}
+        end
+    end)
+  end
+
+  defp each_profile_pipeline(tenant_id, fun) do
     case Ash.read(Pipeline, actor: SystemActor.new(), tenant: tenant_id) do
       {:ok, pipelines} ->
         pipelines
         |> Enum.filter(&String.starts_with?(&1.name, @name_prefix))
-        |> Enum.reduce_while(:ok, fn pipeline, :ok ->
-          case Ash.destroy(pipeline, actor: SystemActor.new(), tenant: tenant_id) do
-            :ok ->
-              {:cont, :ok}
-
-            {:error, error} ->
-              Logger.error(
-                "PipelineProfiles: cannot delete pipeline #{pipeline.name}: #{inspect(error)}"
-              )
-
-              {:halt, {:error, {:delete_pipeline, pipeline.name, error}}}
-          end
-        end)
+        |> each_ok(fun)
 
       {:error, error} ->
         Logger.error("PipelineProfiles: cannot list pipelines: #{inspect(error)}")

@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Accounts.ProxyUser
+  alias ReactiveProxy.Pipelines.Engine
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.Storage
   alias ReactiveProxy.ScopedEnv
@@ -25,6 +26,12 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
 
   defp pipelines(tenant_id) do
     Pipeline |> Ash.read!(actor: SystemActor.new(), tenant: tenant_id) |> Enum.map(& &1.name)
+  end
+
+  defp pipeline_states(tenant_id) do
+    Pipeline
+    |> Ash.read!(actor: SystemActor.new(), tenant: tenant_id)
+    |> Map.new(&{&1.name, &1.enabled})
   end
 
   defp active_version(tenant_id) do
@@ -85,7 +92,11 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
 
       assert :ok = PipelineProfiles.remove_all(tenant_id)
 
-      assert pipelines(tenant_id) == []
+      # Kept, disabled: recorded executions still resolve the pipeline.
+      assert length(pipelines(tenant_id)) == length(ids)
+      assert Enum.all?(Map.values(pipeline_states(tenant_id)), &(&1 == false))
+
+      assert Engine.tenant_pipelines(tenant_id) == []
       assert variable_keys(tenant_id) == []
       assert caller_names(tenant_id) == []
       assert active_version(tenant_id) == nil
@@ -100,7 +111,24 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
              PipelineProfiles.install(tenant_id, "script", :compiled)
 
     assert Enum.all?(pipelines(tenant_id), &String.starts_with?(&1, "LOADTEST PROFILE script"))
+    assert length(pipelines(tenant_id)) == 2
+    assert Enum.all?(Map.values(pipeline_states(tenant_id)), & &1)
     assert :ok = PipelineProfiles.remove_all(tenant_id)
+  end
+
+  test "remove_all disables the profile pipelines and the next install deletes them",
+       %{tenant_id: tenant_id} do
+    assert {:ok, _} = PipelineProfiles.install(tenant_id, "script", "interpreted")
+    assert :ok = PipelineProfiles.remove_all(tenant_id)
+    assert :ok = PipelineProfiles.remove_all(tenant_id)
+
+    assert [{"LOADTEST PROFILE script body", false}, {"LOADTEST PROFILE script header", false}] =
+             tenant_id |> pipeline_states() |> Enum.sort()
+
+    assert {:ok, %{pipeline_ids: [_]}} =
+             PipelineProfiles.install(tenant_id, "headers", "interpreted")
+
+    assert pipeline_states(tenant_id) == %{"LOADTEST PROFILE headers" => true}
   end
 
   test "an unknown profile and an unknown mode are errors", %{tenant_id: tenant_id} do

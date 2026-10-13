@@ -357,7 +357,8 @@ pipelines. `load_test.exs` installs the profile over RPC with
 protocol, and the run aborts with exit 1 if that fails: numbers taken
 without the setup they are labelled with would be filed under the wrong
 name. Every profile pipeline is named `LOADTEST PROFILE …`, matches every
-host and path, and `install/4` removes the previous profile first. The
+host and path, and `install/4` first deletes every `LOADTEST PROFILE`
+pipeline the tenant has (the disabled leftovers of earlier runs included). The
 profiles are `none` (no pipelines, the baseline), `headers`,
 `json_transform`, `script` (a head-only script, and a second pipeline
 that reads `req.body` when the client sends `x-loadtest-variant: body`),
@@ -399,7 +400,10 @@ SNI, use one mock port, and send no proxy credentials. Only `http`,
 
 The end of a run removes the profile through
 `LoadTestSetup.reset_tenant_settings/0`, which now also calls
-`PipelineProfiles.remove_all/1` (it leaves the tenant interpreted) and puts
+`PipelineProfiles.remove_all/1` (it disables the profile pipelines instead
+of deleting them, so the executions the run recorded, which hold only a
+pipeline id, still show a name and an Edit link; it deletes the variable
+and the proxy user and leaves the tenant interpreted) and puts
 the held-bytes budget back to its configured value
 (`PipelineProbe.reset_budget_limit/1`). Both happen on the Load Test
 tenant's reset only: profiles are installed there alone, the budget is the

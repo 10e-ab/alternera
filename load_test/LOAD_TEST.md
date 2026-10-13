@@ -287,8 +287,9 @@ the Observatory's protocol, is `pl-<profile>-<door>-<mode>-<protocol>`, for
 example `pl-json_transform-reverse-compiled-http2`; the report also carries
 `door`, `pipeline_profile`, `mode` and `compiled_version`. The profile is
 installed over RPC before the scenarios (the run aborts if that fails) and
-removed by the tenant reset at the end. The wrapper also resets the tenant
-in an `EXIT` trap, so a failed or interrupted run leaves no profile behind.
+disabled (not deleted, so the run's pipeline executions still name
+them) by the tenant reset at the end; the next install deletes them. The wrapper also resets the
+tenant in an `EXIT` trap, so a failed or interrupted run leaves no profile behind.
 Use `-M get,post` so the body profiles have request bodies to work on.
 
 | Profile | What it does |

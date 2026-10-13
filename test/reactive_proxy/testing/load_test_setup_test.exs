@@ -25,7 +25,7 @@ defmodule ReactiveProxy.Testing.LoadTestSetupTest do
     %{tenant_id: create_tenant().id}
   end
 
-  test "the Load Test tenant's reset removes the pipeline profile and leaves the tenant interpreted" do
+  test "the Load Test tenant's reset disables the pipeline profile and leaves the tenant interpreted" do
     tenant_id = create_tenant(%{name: "Load Test"}).id
 
     assert {:ok, %{pipeline_ids: [_ | _], compiled_version: version}} =
@@ -35,7 +35,9 @@ defmodule ReactiveProxy.Testing.LoadTestSetupTest do
 
     assert {:ok, _tenant} = LoadTestSetup.reset_tenant_settings(tenant_id)
 
-    assert Ash.read!(Pipeline, actor: SystemActor.new(), tenant: tenant_id) == []
+    pipelines = Ash.read!(Pipeline, actor: SystemActor.new(), tenant: tenant_id)
+    assert pipelines != []
+    assert Enum.all?(pipelines, &(&1.enabled == false))
 
     refute Ash.get!(ReactiveProxy.Accounts.Tenant, tenant_id, authorize?: false).body_transformations_enabled
 
