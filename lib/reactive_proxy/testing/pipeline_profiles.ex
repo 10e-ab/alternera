@@ -132,6 +132,7 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   return json.encode(records)
   """
   @default_neighbours 24
+  @profile_priority 100
   @neighbour_priority 50
   @neighbour_resources ~w(orders customers invoices products users payments carts shipments
                           reviews inventory coupons reports)
@@ -535,7 +536,8 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
         %{
           name: "#{@name_prefix} #{name}",
           enabled: true,
-          priority: 1,
+          # The default: the neighbours (priority 50) are tried before it.
+          priority: @profile_priority,
           tenant_id: tenant_id,
           conditions: []
         },

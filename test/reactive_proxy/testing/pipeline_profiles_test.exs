@@ -34,6 +34,9 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
   @routes ~w(/fast /json /list /medium /small /payload /upload)
   @neighbours 24
 
+  defp all_pipelines(tenant_id),
+    do: Ash.read!(Pipeline, actor: SystemActor.new(), tenant: tenant_id)
+
   defp pipeline(tenant_id, name) do
     Pipeline
     |> Ash.read!(actor: SystemActor.new(), tenant: tenant_id)
@@ -305,6 +308,12 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
     assert matched(tenant_id, "GET", "load.test", "/payload/10") == [
              "LOADTEST PROFILE headers /payload"
            ]
+
+    # The neighbours sort first, so the matcher checks them on every request.
+    priorities = tenant_id |> all_pipelines() |> Map.new(&{&1.name, &1.priority})
+    assert priorities["LOADTEST PROFILE headers /fast"] == 100
+    assert priorities["LOADTEST PROFILE neighbour 1"] == 50
+    assert priorities["LOADTEST PROFILE neighbour 2"] == 50
 
     assert matched(tenant_id, "GET", "localhost", "/fast") == []
     assert matched(tenant_id, "GET", "load.test", "/other") == []
