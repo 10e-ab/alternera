@@ -1,0 +1,83 @@
+# Bootstrap system test environment
+Code.require_file("system_test/support/system_test_bootstrap.ex")
+ReactiveProxy.SystemTest.Bootstrap.start()
+Code.require_file("system_test/support/pipeline_matrix.ex")
+
+ExUnit.start(autorun: false)
+
+defmodule ReactiveProxy.SystemTest.PipelineFailTest do
+  @moduledoc """
+  The Fail plugin through the live proxy (spec 047, T052: FR-014), in every
+  door × evaluation mode × HTTP/1.1, h2c and HTTP/2:
+
+    1. Its type, its message template and its status reach On error as
+       `${error.type}`, `${error.message}` and `${error.status}`, and the
+       execution row records the step failed with that type.
+    2. Unhandled, the exchange fails closed: 502 with
+       `{"error":"pipeline_failed"}` for a JSON client and
+       `<error>pipeline_failed</error>` for an XML one; nothing internal is
+       shown.
+
+  A Fail after a streamed response head (H1 close, H2 reset) needs a
+  streaming response step and is covered with the streaming cases of G4.
+
+  Run with: ./system_test/run_system_test.sh system_test/pipeline_fail_test.exs
+  """
+
+  alias ReactiveProxy.SystemTest.PipelineMatrix
+
+  use ExUnit.Case,
+    async: false,
+    parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c, :http2])
+
+  alias ReactiveProxy.SystemTest.PipelineClient
+  alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
+
+  @moduletag :system_test
+
+  setup_all ctx do
+    ctx = PipelineMatrix.setup!(ctx, "ST047 Fail")
+
+    H.create_pipeline!(ctx, "handled", "/fail-handled", %{
+      on_receive: [Map.put(H.fail("not_found", "no route for ${method} ${path}", %{"status" => 404}), "id", "fail-step")],
+      on_error: [H.respond("${error.status}", "${error.type}|${error.message}|${error.status}")]
+    })
+
+    H.create_pipeline!(ctx, "closed", "/fail-closed", %{
+      on_receive: [H.fail("internal_detail", "secret internal reason")]
+    })
+
+    {:ok, ctx}
+  end
+
+  test "1. type, message and status reach On error", ctx do
+    response = PipelineMatrix.send!(ctx, path: "/fail-handled/echo")
+
+    assert response.status == 404, "#{ctx.label}: #{response.status} #{inspect(response.error)}"
+    assert response.body == "not_found|no route for GET /fail-handled/echo|404"
+
+    execution = H.execution!(ctx, response.test_id)
+    H.assert_outcome(execution, "fail-step", "failed", error_type: "not_found")
+  end
+
+  test "2. unhandled, it fails closed as JSON or XML", ctx do
+    json = PipelineMatrix.send!(ctx, path: "/fail-closed/echo", headers: [{"accept", "application/json"}])
+    xml = PipelineMatrix.send!(ctx, path: "/fail-closed/echo", headers: [{"accept", "application/xml"}])
+
+    assert json.status == 502, "#{ctx.label}: #{json.status} #{inspect(json.error)}"
+    assert json.body == ~s({"error":"pipeline_failed"})
+    assert PipelineClient.header(json, "content-type") =~ "json"
+
+    assert xml.status == 502
+    assert xml.body =~ "<error>pipeline_failed</error>"
+    assert PipelineClient.header(xml, "content-type") =~ "xml"
+
+    for response <- [json, xml] do
+      refute response.body =~ "secret internal reason"
+      refute response.body =~ "internal_detail"
+    end
+  end
+end
+
+%{failures: failures} = ExUnit.run()
+System.halt(min(failures, 1))

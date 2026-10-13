@@ -1,14 +1,14 @@
 # Bootstrap system test environment
 Code.require_file("system_test/support/system_test_bootstrap.ex")
-Code.require_file("system_test/support/protocol_request_helper.ex")
-Code.require_file("system_test/support/pipeline_scenario_helper.ex")
 ReactiveProxy.SystemTest.Bootstrap.start()
+Code.require_file("system_test/support/pipeline_matrix.ex")
 
 ExUnit.start(autorun: false)
 
 defmodule ReactiveProxy.SystemTest.PipelineCallTest do
   @moduledoc """
-  Calling a pipeline through the live proxy (quickstart §6):
+  Calling a pipeline through the live proxy, in every door × evaluation
+  mode × HTTP/1.1, h2c and HTTP/2 (spec 047, T045; quickstart §6 of 043):
 
     1. A Call pipeline step runs "tax"'s On receive: the upstream sees its
        header.
@@ -18,97 +18,68 @@ defmodule ReactiveProxy.SystemTest.PipelineCallTest do
        On error answers with the type.
     4. Deleting a called pipeline is refused while it is called.
 
-  Pipelines are named `Test: Call …`, swept on entry and exit (callers
-  first: a called pipeline cannot be deleted before them).
+  "tax" never matches traffic on its own: its path prefix is never sent.
+  The sweep deletes callers first.
 
   Run with: ./system_test/run_system_test.sh system_test/pipeline_call_test.exs
   """
 
-  use ExUnit.Case, async: false
+  alias ReactiveProxy.SystemTest.PipelineMatrix
+
+  use ExUnit.Case,
+    async: false,
+    parameterize: PipelineMatrix.rows(protocols: [:http1, :h2c, :http2])
 
   alias ReactiveProxy.SystemTest.PipelineScenarioHelper, as: H
-  alias ReactiveProxy.SystemTest.SystemTestHelper
 
   @moduletag :system_test
 
-  setup_all do
-    {:ok, ctx: H.setup_context!("Test: Call")}
-  end
+  setup_all ctx do
+    ctx = PipelineMatrix.setup!(ctx, "ST047 Call")
 
-  # "tax" never matches traffic on its own: its path prefix is never sent.
-  defp tax!(ctx) do
-    H.create_pipeline!(ctx, "tax #{System.unique_integer([:positive])}", "/never-sent", %{
-      on_receive: [H.set_header("X-Tax", "1")]
+    tax = H.create_pipeline!(ctx, "tax", "/never-sent", %{on_receive: [H.set_header("X-Tax", "1")]})
+
+    H.create_pipeline!(ctx, "caller step", "/call-step", %{on_receive: [H.call(tax)]})
+
+    H.create_pipeline!(ctx, "caller script", "/call-script", %{
+      on_receive: [
+        H.script(~s|pipeline.call("#{tax}") return "seen:" .. req.headers["x-tax"]|, %{
+          "target" => %{"in" => "request_headers", "name" => "X-Script"}
+        })
+      ]
     })
+
+    loop = H.create_pipeline!(ctx, "loop", "/call-loop", %{on_error: [H.respond(508, "${error.type}")]})
+    update!(ctx, loop, %{on_receive: [H.call(loop)]})
+
+    {:ok, Map.put(ctx, :tax, tax)}
   end
 
-  defp call(id), do: %{"plugin" => "call", "settings" => %{"pipeline_id" => id}}
-
-  defp echo(path, header) do
-    {:ok, _} = TestServer.start(scheme: :http)
-    parent = self()
-
-    TestServer.add(path,
-      via: :get,
-      to: fn conn ->
-        send(parent, {:seen, Plug.Conn.get_req_header(conn, header)})
-        Plug.Conn.send_resp(conn, 200, "ok")
-      end
-    )
+  defp upstream_saw(ctx, response, header) do
+    assert response.status == 200, "#{ctx.label}: #{response.status} #{inspect(response.error)}"
+    Jason.decode!(response.body)["headers"][header]
   end
 
-  test "1. a Call pipeline step", %{ctx: ctx} do
-    tax = tax!(ctx)
-    H.create_pipeline!(ctx, "caller step", "/call-step", %{on_receive: [call(tax)]})
-    echo("/call-step", "x-tax")
-
-    {response, _} = SystemTestHelper.make_proxy_request(to: TestServer.url("/call-step"))
-    assert response.status == 200
-    assert_receive {:seen, ["1"]}, 5_000
+  test "1. a Call pipeline step", ctx do
+    response = PipelineMatrix.send!(ctx, path: "/call-step/echo")
+    assert upstream_saw(ctx, response, "x-tax") == ["1"]
   end
 
-  test "2. pipeline.call from a script", %{ctx: ctx} do
-    tax = tax!(ctx)
-
-    script = %{
-      "plugin" => "script",
-      "settings" => %{
-        "source" => ~s|pipeline.call("#{tax}") return "seen:" .. req.headers["x-tax"]|,
-        "target" => %{"in" => "request_headers", "name" => "X-Script"}
-      }
-    }
-
-    H.create_pipeline!(ctx, "caller script", "/call-script", %{on_receive: [script]})
-    echo("/call-script", "x-script")
-
-    {response, _} = SystemTestHelper.make_proxy_request(to: TestServer.url("/call-script"))
-    assert response.status == 200
-    assert_receive {:seen, ["seen:1"]}, 5_000
+  test "2. pipeline.call from a script", ctx do
+    response = PipelineMatrix.send!(ctx, path: "/call-script/echo")
+    assert upstream_saw(ctx, response, "x-script") == ["seen:1"]
   end
 
-  test "3. a self-call ends in depth_exceeded", %{ctx: ctx} do
-    id =
-      H.create_pipeline!(ctx, "loop", "/call-loop", %{
-        on_error: [H.respond(508, "${error.type}")]
-      })
+  test "3. a self-call ends in depth_exceeded", ctx do
+    response = PipelineMatrix.send!(ctx, path: "/call-loop/echo")
 
-    update!(ctx, id, %{on_receive: [call(id)]})
-
-    {response, _} =
-      SystemTestHelper.make_proxy_request(to: "http://localhost:#{H.unused_port()}/call-loop")
-
-    assert response.status == 508
+    assert response.status == 508, "#{ctx.label}: #{response.status} #{inspect(response.error)}"
     assert response.body == "depth_exceeded"
   end
 
-  test "4. a called pipeline is not deleted", %{ctx: ctx} do
-    tax = tax!(ctx)
-    H.create_pipeline!(ctx, "guard caller", "/call-guard", %{on_receive: [call(tax)]})
-
-    url = "#{H.api_base()}/tenants/#{ctx.tenant.id}/pipelines/#{tax}"
-
-    {:ok, %{status: status, body: body}} =
-      Req.delete(url, headers: auth(ctx), retry: false)
+  test "4. a called pipeline is not deleted", ctx do
+    url = "#{H.api_base()}/tenants/#{ctx.tenant.id}/pipelines/#{ctx.tax}"
+    {:ok, %{status: status, body: body}} = Req.delete(url, headers: auth(ctx), retry: false)
 
     assert status in 400..499
     assert inspect(body) =~ "is called by"
@@ -125,10 +96,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCallTest do
   end
 
   defp auth(ctx),
-    do: [
-      {"authorization", "Bearer #{ctx.api_key}"},
-      {"content-type", "application/vnd.api+json"}
-    ]
+    do: [{"authorization", "Bearer #{ctx.api_key}"}, {"content-type", "application/vnd.api+json"}]
 end
 
 %{failures: failures} = ExUnit.run()
