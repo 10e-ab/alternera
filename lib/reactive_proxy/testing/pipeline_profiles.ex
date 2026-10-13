@@ -187,10 +187,14 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   # `TestController.deactivate_compiled/2` and `compile_and_activate/2` do.
   # The caches are cleared FIRST in compiled mode: the clearing unloads the
   # tenant's compiled module, and it must not undo the activation.
+  # `Storage.set_active_version/2` logs its own failure; a mode it could not
+  # set fails the install or removal, which `install/4` and `remove_all/1`
+  # log with the profile.
   defp apply_mode(tenant_id, :interpreted) do
-    Storage.set_active_version(tenant_id, nil)
-    invalidate_caches(tenant_id)
-    {:ok, nil}
+    with {:ok, _status} <- set_active_version(tenant_id, nil) do
+      invalidate_caches(tenant_id)
+      {:ok, nil}
+    end
   end
 
   defp apply_mode(tenant_id, :compiled) do
@@ -198,15 +202,23 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
 
     with :ok <- CompilationSupervisor.compile_tenant(tenant_id, async: false),
          {:ok, %{module_version: version}} when is_integer(version) <-
-           Storage.get_compilation_status(tenant_id) do
-      Storage.set_active_version(tenant_id, version)
+           Storage.get_compilation_status(tenant_id),
+         {:ok, _status} <- set_active_version(tenant_id, version) do
       Pipelines.Evaluator.invalidate_eval_mode_cache(tenant_id)
       Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant_id)
       Pipelines.Engine.clear_cache(tenant_id)
       {:ok, version}
     else
       {:ok, status} -> {:error, {:no_compiled_version, status}}
+      {:error, {:active_version, _reason}} = error -> error
       {:error, reason} -> {:error, {:compile_failed, reason}}
+    end
+  end
+
+  defp set_active_version(tenant_id, version) do
+    case Storage.set_active_version(tenant_id, version) do
+      {:ok, status} -> {:ok, status}
+      {:error, reason} -> {:error, {:active_version, reason}}
     end
   end
 
