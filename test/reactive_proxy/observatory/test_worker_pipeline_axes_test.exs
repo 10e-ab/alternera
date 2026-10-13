@@ -8,8 +8,6 @@ defmodule ReactiveProxy.Observatory.TestWorkerPipelineAxesTest do
 
   import ExUnit.CaptureLog
 
-  require Logger
-
   alias ReactiveProxy.Observatory
   alias ReactiveProxy.Observatory.TestWorker
 
