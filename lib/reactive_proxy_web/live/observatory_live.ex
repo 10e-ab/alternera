@@ -1315,7 +1315,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # value is validated again by `parse_trend_axes_params/1` on the patch.
   def handle_event("change_trend_axis", %{"axis" => axis} = params, socket)
       when axis in ~w(door profile mode) do
-    url_params = Map.put(socket.assigns.url_params, "trend_" <> axis, params["value"] || "")
+    # `option`, not `value`: LiveView sends the button's own (empty) value
+    # under that key, which would turn every pill into Any.
+    url_params = Map.put(socket.assigns.url_params, "trend_" <> axis, params["option"] || "")
     {:noreply, push_patch(socket, to: build_observatory_uri(url_params))}
   end
 
@@ -4159,7 +4161,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       type="button"
       phx-click="change_trend_axis"
       phx-value-axis={@axis}
-      phx-value-value={@value}
+      phx-value-option={@value}
       id={"trend-#{@axis}-#{if @value == "", do: "any", else: String.replace(@value, ":", "-")}"}
       class={[
         "px-3 py-1 text-xs rounded-full",
