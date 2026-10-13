@@ -65,7 +65,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
   (`Matcher.node_matches?/2`), or `otherwise`. The branch is decided the
   first time the choice is reached and recorded in the exchange
   (`decisions`), so the body phase follows the branch the head phase
-  took. `try` runs its steps; a failure in them runs the first catch whose
+  took. A choice after a body step waits for the body (`waits?`): the
+  head phase passes it and the body phase decides it, as a Respond or
+  Fail after a body step runs there. `try` runs its steps; a failure in them runs the first catch whose
   error types and conditions match, in the phase the failure happened in.
   A catch that does not answer ends in `continue` (the steps after the try
   run) or `propagate` (the error goes on to the enclosing try, or out). A
@@ -357,7 +359,16 @@ defmodule ReactiveProxy.Pipelines.Runner do
     {step, body_seen?}
   end
 
+  # A choice after a body step waits for the body (`waits?`): the head
+  # phase passes it, the body phase decides it on the variables the body
+  # steps before it wrote, as a Respond or Fail after a body step runs in
+  # the body phase. Its branches are prepared knowing it (`ctx.waiting`),
+  # so a step that only runs on the head is marked `stranded`. On error
+  # runs in the one phase of the error: its choices never wait.
   defp prepare_choice(node, path, ctx, body_seen?) do
+    waits? = body_seen? and ctx.section != :on_error
+    ctx = if waits?, do: Map.put(ctx, :waiting, true), else: ctx
+
     {branches, body_seen?} =
       node
       |> node_get("branches")
@@ -379,6 +390,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
        path: path,
        section: ctx.section,
        disabled: Node.disabled?(node),
+       waits?: waits?,
        branches: branches,
        otherwise: otherwise
      }, body_seen?}
@@ -446,15 +458,35 @@ defmodule ReactiveProxy.Pipelines.Runner do
       end
 
     step =
-      Map.merge(base, %{
+      base
+      |> Map.merge(%{
         path: path,
         section: ctx.section,
         policy: policy(node),
         timeout_ms: timeout_ms(node)
       })
+      |> stranded(ctx)
 
     {step, body_seen? or body_phase?(step, ctx.direction)}
   end
+
+  @stranded_reason "the choice it is in waits for the body, and this step runs on the head"
+
+  @doc "Why a step inside a choice that waits for the body does not run."
+  @spec stranded_reason() :: String.t()
+  def stranded_reason, do: @stranded_reason
+
+  # A step inside a choice that waits for the body which cannot run in the
+  # body phase (a Rewrite, a Configuration) would never run: it is recorded
+  # skipped with the reason (`visit_step/2`). A save refuses it
+  # (`SectionsCheck`); this covers one stored before.
+  defp stranded(step, %{waiting: true, direction: direction}) do
+    if Map.get(step, :needs, []) != [] and not body_phase?(step, direction),
+      do: Map.put(step, :stranded, @stranded_reason),
+      else: step
+  end
+
+  defp stranded(step, _ctx), do: step
 
   defp body_phase?(step, "request"), do: :request_body in Map.get(step, :needs, [])
   defp body_phase?(step, "response"), do: :response_body in Map.get(step, :needs, [])
@@ -1272,34 +1304,43 @@ defmodule ReactiveProxy.Pipelines.Runner do
           | {:hold, String.t()}
   def plan_body(pipelines, phase, exchange, content_type \\ nil)
       when phase in [:request_body, :response_body] do
-    if phase == :request_body and keep_request_body?(pipelines) do
-      {:hold, "a response step reads the request body"}
-    else
-      exchange = exchange |> fresh_phase() |> Map.put(:stream_plan, [])
+    cond do
+      phase == :request_body and keep_request_body?(pipelines) ->
+        {:hold, "a response step reads the request body"}
 
-      result =
-        run_phase(pipelines, phase, exchange, fn frame ->
-          Map.merge(frame, %{body: nil, content_type: content_type})
-        end)
+      Enum.any?(pipelines, &waiting_choice?(&1, phase)) ->
+        {:hold, "a choice waits for the body"}
 
-      {plan, exchange} = Map.pop(result.exchange, :stream_plan)
+      true ->
+        plan_stream(pipelines, phase, exchange, content_type)
+    end
+  end
 
-      case {result.status, plan} do
-        {_status, {:hold, reason}} ->
-          {:hold, reason}
+  defp plan_stream(pipelines, phase, exchange, content_type) do
+    exchange = exchange |> fresh_phase() |> Map.put(:stream_plan, [])
 
-        {:cont, filters} ->
-          {:stream,
-           %{
-             filters: Enum.reverse(filters),
-             outcomes: result.outcomes,
-             exchange: exchange,
-             content_type: if(result.content_type != content_type, do: result.content_type)
-           }}
+    result =
+      run_phase(pipelines, phase, exchange, fn frame ->
+        Map.merge(frame, %{body: nil, content_type: content_type})
+      end)
 
-        {status, _filters} ->
-          {:hold, "the body phase ended #{status} while planning"}
-      end
+    {plan, exchange} = Map.pop(result.exchange, :stream_plan)
+
+    case {result.status, plan} do
+      {_status, {:hold, reason}} ->
+        {:hold, reason}
+
+      {:cont, filters} ->
+        {:stream,
+         %{
+           filters: Enum.reverse(filters),
+           outcomes: result.outcomes,
+           exchange: exchange,
+           content_type: if(result.content_type != content_type, do: result.content_type)
+         }}
+
+      {status, _filters} ->
+        {:hold, "the body phase ended #{status} while planning"}
     end
   end
 
@@ -1831,6 +1872,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp visit_choice(%{disabled: true} = node, frame),
     do: {:cont, record_container(frame, node, :disabled, %{})}
 
+  # The head phase passes a choice that waits for the body without deciding
+  # it or entering a branch; a catch decides at once, in its one phase.
+  defp visit_choice(%{waits?: true} = _node, %{handler?: false} = frame)
+       when frame.phase in [:request, :response],
+       do: {:cont, frame}
+
   defp visit_choice(node, frame) do
     key = {frame.scope, node.id || node.path}
 
@@ -1991,6 +2038,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
           head_phase?(frame) ->
             {:cont, record(frame, outcome(step, frame, :skipped, %{}, nil))}
+
+          Map.has_key?(step, :stranded) ->
+            {:cont, record(frame, outcome(step, frame, :skipped, %{reason: step.stranded}, nil))}
 
           true ->
             {:cont, frame}
@@ -2766,11 +2816,30 @@ defmodule ReactiveProxy.Pipelines.Runner do
       Enum.any?(section_steps(pipeline, phase), fn step ->
         asks_for?(step, phase) and
           (Map.get(step, :any_phase?) == true or (not bodiless? and body_required?(step)))
-      end)
+      end) or waiting_choice?(pipeline, phase)
     end)
   end
 
   def runs_unheld?(_pipelines, _phase, _opts), do: false
+
+  # Whether a section holds a choice that waits for the body: it is decided
+  # only in the body phase, which must run for it (held or not) and cannot
+  # stream past it.
+  defp waiting_choice?(pipeline, phase) when phase in [:request_body, :response_body] do
+    pipeline |> section_nodes(phase) |> Enum.any?(&waits_within?/1)
+  end
+
+  defp waiting_choice?(_pipeline, _phase), do: false
+
+  defp waits_within?(%{type: :choice, waits?: true}), do: true
+
+  defp waits_within?(%{type: :choice} = node),
+    do: Enum.any?(Enum.flat_map(node.branches, & &1.steps) ++ node.otherwise, &waits_within?/1)
+
+  defp waits_within?(%{type: :try} = node),
+    do: Enum.any?(node.steps ++ Enum.flat_map(node.catches, & &1.steps), &waits_within?/1)
+
+  defp waits_within?(_step), do: false
 
   defp body_required?(%{module: module, opts: opts}) do
     Code.ensure_loaded?(module) and function_exported?(module, :body_required?, 1) and

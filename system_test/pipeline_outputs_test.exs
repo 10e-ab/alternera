@@ -12,13 +12,14 @@ defmodule ReactiveProxy.SystemTest.PipelineOutputsTest do
     1. Validate with On mismatch: Fail and an `errors` row: the step fails,
        the errors ride on the error, and On error (which runs in the body
        phase the error happened in) answers 422 with them; a valid body
-       goes upstream. A Choice after a body step is decided on the head,
-       before the body is checked, so On error is the place to answer.
+       goes upstream.
     2. Validate with On mismatch: Continue: the errors are written to a
        variable and a Respond after the step (which waits for the body)
        answers with them.
     3. A Script sets named values in its `outputs` table; Output rows write
        them to variables a Respond step reads.
+    4. Validate with On mismatch: Continue and a Choice after it: the choice
+       waits for the body (052), so it sees `valid` and answers 422.
     2. A Script sets named values in its `outputs` table; Output rows write
        them to variables a Respond step reads.
 
@@ -128,6 +129,58 @@ defmodule ReactiveProxy.SystemTest.PipelineOutputsTest do
 
     assert response.status == 200
     assert %{"valid" => false, "errors" => [%{"path" => "$"}]} = Jason.decode!(response.body)
+  end
+
+  test "4. Validate continue: a Choice after it waits for the body and answers 422", %{
+    ctx: ctx
+  } do
+    with_body_transformations(ctx)
+    {:ok, _} = TestServer.start()
+    TestServer.add("/routed", via: :post, to: &Plug.Conn.send_resp(&1, 201, "created"))
+
+    invalid = %{"type" => "var", "name" => "order_valid", "operator" => "equals", "value" => "false"}
+
+    H.create_pipeline!(ctx, "validate choice", "/routed", %{
+      on_receive: [
+        validate("continue", [
+          %{"output" => "valid", "to" => %{"in" => "vars", "name" => "order_valid"}},
+          errors_row()
+        ]),
+        %{
+          "type" => "choice",
+          "id" => "on-validity",
+          "branches" => [
+            %{
+              "when" => [invalid],
+              "steps" => [
+                H.respond(422, ~s({"errors":${var.order_errors}}), %{
+                  "content_type" => "application/json"
+                })
+              ]
+            }
+          ]
+        }
+      ]
+    })
+
+    {bad, _} =
+      SystemTestHelper.make_proxy_request(
+        method: :post,
+        to: TestServer.url("/routed"),
+        body: ~s({"qty": 2})
+      )
+
+    assert bad.status == 422
+    assert %{"errors" => [%{"path" => "$"}]} = Jason.decode!(bad.body)
+
+    {good, _} =
+      SystemTestHelper.make_proxy_request(
+        method: :post,
+        to: TestServer.url("/routed"),
+        body: ~s({"sku": "a-7"})
+      )
+
+    assert good.status == 201
   end
 
   test "3. A Script's outputs go to variables a Respond reads", %{ctx: ctx} do

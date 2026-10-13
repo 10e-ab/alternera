@@ -72,6 +72,28 @@ defmodule ReactiveProxy.Pipelines.SectionsCheckTest do
     assert message =~ "on_send step shape: Transform: To row 1: "
   end
 
+  test "a head-only step inside a choice that waits for the body is refused" do
+    body_step = %{
+      "id" => "check",
+      "plugin" => "validate",
+      "settings" => %{"schema" => %{"type" => "object"}}
+    }
+
+    var = %{"type" => "var", "name" => "x", "operator" => "exists"}
+
+    waiting = %{
+      "id" => "after-body",
+      "type" => "choice",
+      "branches" => [%{"when" => [var], "steps" => [Map.put(@header, "id", "tag")]}]
+    }
+
+    assert [message] = messages(check(%{"on_receive" => [body_step, waiting]}))
+    assert message =~ "on_receive step tag: this step runs on the head"
+
+    # Before the body step the choice is decided on the head: no refusal.
+    assert {:ok, _} = check(%{"on_receive" => [waiting, body_step]})
+  end
+
   test "Configuration only in On receive" do
     config = %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 3000}}
     assert {:ok, _} = check(%{"on_receive" => [config]})

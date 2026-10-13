@@ -192,8 +192,9 @@ conditions all hold runs, or else the **Otherwise** steps, when there
 are any, or else nothing. A new branch starts with no condition: pick
 one from **Add condition...**.
 The steps after the choice run either way. Branch conditions are the
-pipeline's [conditions](#conditions) without the body ones (a branch is
-decided before any body is read), plus four of their own. A **Request
+pipeline's [conditions](#conditions) without the body ones (read a body
+value into a variable with a body step and branch on the variable),
+plus four of their own. A **Request
 Headers** condition reads the request's headers in every section, On
 send and On error too; to branch on what the upstream answered, use
 **Response Header**.
@@ -213,7 +214,19 @@ answered, so a response condition does not hold.
 
 The branch is decided when the choice is first reached and kept for the
 exchange, so a body step inside a branch runs in the branch the head
-phase chose.
+phase chose. A choice after a body step (a Validate, a Transform or
+Script on the body, a Request reading or writing it), at any depth
+before it in the section, **waits for the body**, as a Respond or Fail
+after a body step does: it is decided once the body steps before it have
+run, so it sees the variables they wrote. Everything in its branches
+then runs in the body phase, and a step that only works on the head (a
+Rewrite, a Configuration) is refused there on save: move it before the
+body step, or write the header with a Transform. Such a choice still
+decides when the proxy does not hold the body (body transformations off,
+over the cap): the body steps before it are skipped, so it sees their
+variables unset. A section with a choice that waits holds its body
+rather than streaming it. In On error a choice never waits: On error
+runs in the one phase of the error.
 
 ```json
 {"type": "choice", "id": "choice-1",
@@ -1815,12 +1828,11 @@ failed and what the schema asked for, never a value from the body.
   ]}}
 ```
 
-The step after it sees both: a Respond after it (which waits for the
-body, as a Respond after a body step does) can answer with
-`{"valid": ${var.order_valid}, "errors": ${var.order_errors}}`, a later
-pipeline or On send can branch on them. A [Choice](#choice-and-try) in
-the same section cannot: a choice is decided on the head, before the
-body is checked. To answer only a mismatch, keep **Fail**: the rows are
+The steps after it see both. A [Choice](#choice-and-try) after it waits
+for the body, so a branch on **Variable** `order_valid` equals `false`
+can answer 422 with `{"errors": ${var.order_errors}}` while valid
+bodies go on; a Respond after it can answer with both, and a later
+pipeline or On send can branch on them too. Under **Fail** the rows are
 not written, since the step fails, but their values go with the error,
 and [On error](#on-error) runs in the body phase the error happened in,
 so it can answer 422 with `{"errors": ${error.outputs.order_errors}}`.

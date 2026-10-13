@@ -939,6 +939,24 @@ or path, so the body phase of the section follows the branch the head
 phase took even when a step changed what the condition read. The outcome
 is `:branched` with `branch` (an index, `"otherwise"` or nil).
 
+A choice after a body step waits for the body, as a Respond or Fail
+does: `prepare_choice/4` sets `waits?` when `body_seen?` holds at its
+place (any body step before it in the section, at any depth, taken
+branch or not), except in On error, whose walk runs in the error's one
+phase. The head walk passes a waiting choice without deciding it or
+entering a branch (`visit_choice/2`, unless `handler?`: a catch decides
+at once), so the body walk decides it on the variables the body steps
+wrote (`subject/1` reads the body phase's). Its branches are prepared
+with `ctx.waiting`: a step there that cannot run in the body phase (no
+body callback: Rewrite, Configuration) is marked `stranded` and, in the
+body walk, recorded `:skipped` with `Runner.stranded_reason/0` instead
+of passing silently; `SectionsCheck` refuses one at save by preparing
+the sections and looking for that mark, so the save and the walk agree.
+`runs_unheld?/3` counts a waiting choice, so the walk without a body
+runs to decide it when the codec holds none, and `plan_body/4` holds a
+section with one (`"a choice waits for the body"`): the streaming plan
+walks choices to decide them before the body has arrived.
+
 A `try` runs its `steps`; a failure that ends that walk (a `fail`
 step's, or one propagated from a nested try or a call) runs the first
 catch whose `errors` (a list of type slugs; empty, absent or `"*"` takes

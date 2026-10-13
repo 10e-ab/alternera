@@ -182,6 +182,86 @@ defmodule ReactiveProxy.Pipelines.ChoiceTest do
     assert Runner.run_body([p], :request_body, "x", nil, exchange).body == "xA"
   end
 
+  describe "a choice after a body step waits for the body" do
+    defp validate_continue,
+      do: %{
+        "plugin" => "validate",
+        "settings" => %{
+          "schema" => %{"type" => "object", "required" => ["sku"]},
+          "on_invalid" => "continue",
+          "targets" => [%{"output" => "valid", "to" => %{"in" => "vars", "name" => "ok"}}]
+        }
+      }
+
+    defp invalid,
+      do: %{"type" => "var", "name" => "ok", "operator" => "equals", "value" => "false"}
+
+    defp respond(status),
+      do: %{"plugin" => "respond", "settings" => %{"status" => status, "body" => "x"}}
+
+    defp request_then_body(pipeline, body) do
+      head = Runner.run_request(pipeline, @request)
+      {head, Runner.run_body([pipeline], :request_body, body, nil, Runner.exchange(head.message))}
+    end
+
+    test "the head phase passes it; the body phase decides it on what the body step wrote" do
+      p = pipeline(%{on_receive: [validate_continue(), choice([{[invalid()], [respond(422)]}])]})
+      assert [%{waits?: true}] = Enum.filter(p.on_receive, &match?(%{type: :choice}, &1))
+
+      {head, bad} = request_then_body(p, ~s({"qty":1}))
+      assert head.status == :cont
+      refute Enum.any?(head.outcomes, &match?(%{type: :choice}, &1))
+      assert bad.status == :respond
+      assert bad.answer.status == 422
+
+      assert Enum.any?(
+               List.flatten(bad.outcomes),
+               &match?(%{type: :choice, outcome: :branched, branch: 0}, &1)
+             )
+
+      {_head, good} = request_then_body(p, ~s({"sku":"a"}))
+      assert good.status == :cont
+    end
+
+    test "a choice with no body step before it is decided on the head, as before" do
+      p = pipeline(%{on_receive: [choice([{[header_is("X-Type", "a")], [set("X-B", "a")]}])]})
+      assert [%{waits?: false}] = p.on_receive
+      assert Runner.run_request(p, with_header("X-Type", "a")).message.headers["X-B"] == "a"
+    end
+
+    test "a head-only step inside a waiting choice is recorded skipped with the reason" do
+      p =
+        pipeline(%{on_receive: [validate_continue(), choice([{[invalid()], [set("X-B", "a")]}])]})
+
+      {_head, body} = request_then_body(p, ~s({"qty":1}))
+      reason = Runner.stranded_reason()
+
+      assert Enum.any?(
+               List.flatten(body.outcomes),
+               &match?(%{outcome: :skipped, summary: %{reason: ^reason}}, &1)
+             )
+    end
+
+    test "the body runs without being held for it, and never streams past it" do
+      p = pipeline(%{on_receive: [validate_continue(), choice([{[invalid()], [respond(422)]}])]})
+      assert Runner.runs_unheld?([p], :request_body)
+
+      assert {:hold, "a choice waits for the body"} =
+               Runner.plan_body([p], :request_body, Runner.exchange(@request))
+    end
+
+    test "in On error a choice never waits" do
+      p =
+        pipeline(%{
+          on_receive: [],
+          on_error: [validate_continue(), choice([{[invalid()], [respond(422)]}])]
+        })
+
+      assert [%{type: :choice, waits?: false}] =
+               Enum.filter(p.on_error.request, &match?(%{type: :choice}, &1))
+    end
+  end
+
   test "a disabled choice skips everything in it" do
     node = choice([{[], [set("X-Branch", "a")]}]) |> Map.put("enabled", false)
     result = Runner.run_request(pipeline(%{on_receive: [node, set("X-After", "1")]}), @request)
