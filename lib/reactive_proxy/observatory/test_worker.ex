@@ -2353,7 +2353,8 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   mode, or `[nil]` for a run that names none of `doors`,
   `pipeline_profiles` and `modes` (today's run). Profile `none` gets one
   mode, interpreted, since mode changes nothing without pipelines; unknown
-  names are dropped. Each entry carries the report label
+  names (a typo, or a profile a later release renamed, in a saved schedule)
+  are dropped with a warning. Each entry carries the report label
   `pl-<profile>-<door>-<mode>-<protocol>` (`run_label/2`). Public for tests.
   """
   def pipeline_axes(args) do
@@ -2376,10 +2377,17 @@ defmodule ReactiveProxy.Observatory.TestWorker do
   defp names(args, key, valid, default) do
     case Map.get(args, key) do
       list when is_list(list) and list != [] ->
-        case Enum.filter(list, &(&1 in valid)) do
-          [] -> default
-          kept -> kept
+        {kept, unknown} = Enum.split_with(list, &(&1 in valid))
+
+        if unknown != [] do
+          Logger.warning(
+            "Observatory: unknown #{key} #{inspect(unknown)} dropped from a load run " <>
+              "(known: #{Enum.join(valid, ", ")})" <>
+              if(kept == [], do: "; running #{inspect(default)} instead", else: "")
+          )
         end
+
+        if kept == [], do: default, else: kept
 
       _absent ->
         default
