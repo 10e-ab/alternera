@@ -25,14 +25,14 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
   | `pipelines_applied` | boolean | last | its column | `from_engine/3` |
   | `compiled_pipelines_version`, `pipeline_evaluation_time_us`, `pipeline_evaluation_mode` | integer, integer, atom | last | their columns | `from_engine/3` |
   | `record_execution` | boolean | last | no (gates `pipeline_executions` rows) | `from_engine/3` |
-
-  The engine's facts take the last value: the engine runs again on the
-  body when a body condition decides (`Pipelines.BodyMatch`), and its
-  second outcome replaces the first.
   | `test_matching_time_us` | integer | sum | its column | the door, per test lookup |
   | `test_matching_mode` | atom | last | its column | the door, per test lookup |
   | `target_rewritten` | boolean | or | no (`forwarded_url` is set exactly then) | the door, from `Proxy.ForwardedTarget.moved?/2` |
   | `answered_by` | `"pipeline"` | once | its column | `Streaming.LocalAnswer.put_recording/2` |
+
+  The engine's facts take the last value: the engine runs again on the
+  body when a body condition decides (`Pipelines.BodyMatch`), and its
+  second outcome replaces the first.
 
   What the door knows of the exchange's identity rather than of what
   happened to it stays the door's: the record id and the secret token it

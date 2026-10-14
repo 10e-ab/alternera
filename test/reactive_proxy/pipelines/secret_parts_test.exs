@@ -89,6 +89,84 @@ defmodule ReactiveProxy.Pipelines.SecretPartsTest do
     end
   end
 
+  describe "every plugin" do
+    # A step can only stamp a part it reports: an exchange that names no
+    # part is never searched for a token (`WireSecrets`). These two guard
+    # against a plugin that writes a secret without saying where.
+
+    test "has a rule of its own" do
+      for module <- ReactiveProxy.Plugins.all() do
+        id = module.__plugin__().id
+
+        assert id in SecretParts.known_plugins(),
+               "plugin #{id} has no rule in Pipelines.SecretParts: decide which parts it " <>
+                 "can write a secret into (`secret`) and which it writes (`writes`)"
+      end
+    end
+
+    # Settings that put a secret reference wherever each plugin takes a
+    # template, so its own `templates/1` says whether it takes a secret.
+    @secret_settings %{
+      "rewrite" => %{
+        "rewrites" => [
+          %{"type" => "headers", "set" => %{"X-Key" => "{{secret.TOKEN}}"}},
+          %{"type" => "query", "add" => %{"k" => "{{secret.TOKEN}}"}}
+        ]
+      },
+      "transform" => %{
+        "actions" => [%{"action" => "json_set", "field" => "t", "value" => "{{secret.TOKEN}}"}]
+      },
+      "script" => %{"source" => ~s[return tenant.secret("TOKEN")]},
+      "map" => %{},
+      "validate" => %{},
+      "request" => %{
+        "url" => "http://svc/{{secret.TOKEN}}",
+        "headers" => [%{"name" => "X", "value" => "{{secret.TOKEN}}"}]
+      },
+      "respond" => %{"status" => 200, "body" => "{{secret.TOKEN}}"},
+      "fail" => %{"type" => "x", "message" => "{{secret.TOKEN}}"},
+      "configuration" => %{},
+      "call" => %{}
+    }
+
+    test "that takes a secret in a template names a part it lands in" do
+      checked =
+        for module <- ReactiveProxy.Plugins.all(), direction <- ["request", "response"] do
+          id = module.__plugin__().id
+          settings = Map.fetch!(@secret_settings, id) |> Map.put("direction", direction)
+
+          takes_secret? =
+            function_exported?(module, :templates, 1) and
+              Enum.any?(module.templates(settings), fn {text, kind} ->
+                kind == :secret and text =~ "{{secret."
+              end)
+
+          refs = Runner.var_refs(module, settings)
+          parts = SecretParts.of(id, settings, direction, refs)
+
+          # A Request step's secret goes into its call, a child exchange that
+          # starts with the parts (`of_call/3`), never into this one.
+          if takes_secret? and id != "request" do
+            assert parts.secret != [],
+                   "#{id} (#{direction}) takes a secret in a template but SecretParts names no part"
+
+            {id, direction}
+          end
+        end
+
+      # The settings above do reach the plugins that write secrets.
+      for expected <- [
+            {"rewrite", "request"},
+            {"transform", "request"},
+            {"transform", "response"},
+            {"script", "request"},
+            {"script", "response"}
+          ] do
+        assert expected in checked, "#{inspect(expected)} was not checked: #{inspect(checked)}"
+      end
+    end
+  end
+
   describe "of_call/3" do
     test "a call carries its own secret parts, and its caller's whole request once the caller holds one" do
       assert SecretParts.of_call("http://x/{{secret.TOKEN}}", ["plain"], []) == [:url]

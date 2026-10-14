@@ -44,6 +44,15 @@ defmodule ReactiveProxy.Pipelines.SecretParts do
   @typedoc "A step's parts: see the moduledoc."
   @type t :: %{secret: [atom()], writes: [atom()]}
 
+  # The plugins this module has a rule for. A plugin missing here writes
+  # every part (fail-safe), and `SecretPartsTest` fails until someone
+  # decides its parts.
+  @known ~w(rewrite transform script map validate request respond fail configuration call)
+
+  @doc "The plugin ids this module has a rule of their own for."
+  @spec known_plugins() :: [String.t()]
+  def known_plugins, do: @known
+
   @doc """
   The parts of a step of plugin `id`, with stored `settings`, in
   `direction` (`"request"`, `"response"`, or nil for both), whose settings
