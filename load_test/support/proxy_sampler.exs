@@ -242,6 +242,8 @@ defmodule LoadTest.ProxySampler do
       max_process_memory_process: heaviest && heaviest.name,
       peak_buffer_queued: peak_buffers(samples, :queued),
       peak_buffer_mailbox: peak_buffers(samples, :mailbox),
+      # A probe without the key (an older proxy build) reads as 0.
+      peak_recording_tasks: peak(samples, &Map.get(&1, :recording_tasks, 0)),
       peak_held_bytes: peak(samples, &held(&1, :held_bytes)),
       peak_held_claims: peak(samples, &held(&1, :claims))
     }
@@ -481,6 +483,10 @@ defmodule LoadTest.ProxySampler do
         "     recording queue  " <>
           Enum.map_join(queued, ", ", fn {label, n} -> "#{label} #{n} rows" end)
       )
+    end
+
+    if (s[:peak_recording_tasks] || 0) > 0 do
+      IO.puts("     recording tasks  peak #{s.peak_recording_tasks} in flight")
     end
   end
 

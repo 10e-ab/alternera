@@ -179,7 +179,10 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
 
   Returns the ids of the pipelines it created and the compiled version it
   activated (nil in interpreted mode). Options: `service_url:` for the
-  `request_step` profile.
+  `request_step` profile; `record_execution: false` compiles the version
+  with execution recording off (`Pipelines.Compiler.record_execution_option/1`),
+  so the run writes no `pipeline_executions` rows — compiled mode only,
+  since interpreted evaluation always records.
   """
   @spec install(String.t(), String.t(), mode(), keyword()) ::
           {:ok, %{pipeline_ids: [String.t()], compiled_version: integer() | nil}}
@@ -188,11 +191,13 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
     with :ok <- test_mode(),
          {:ok, profile} <- check_profile(profile),
          {:ok, mode} <- check_mode(mode),
+         # Before anything is created: a refusal later leaves the profile installed.
+         :ok <- check_record_execution(mode, Keyword.get(opts, :record_execution, true)),
          :ok <- remove_pipelines(tenant_id),
          :ok <- remove_support(tenant_id),
          {:ok, ids} <- create_profile_or_undo(tenant_id, profile, opts),
          :ok <- put_body_transformations(tenant_id, profile in @body_profiles),
-         {:ok, version} <- apply_mode(tenant_id, mode) do
+         {:ok, version} <- apply_mode(tenant_id, mode, opts) do
       {:ok, %{pipeline_ids: ids, compiled_version: version}}
     else
       {:error, reason} = error ->
@@ -216,7 +221,7 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
     with :ok <- test_mode(),
          :ok <- disable_pipelines(tenant_id),
          :ok <- remove_support(tenant_id),
-         {:ok, nil} <- apply_mode(tenant_id, :interpreted) do
+         {:ok, nil} <- apply_mode(tenant_id, :interpreted, []) do
       :ok
     else
       {:error, reason} = error ->
@@ -283,17 +288,23 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   # `Storage.set_active_version/2` logs its own failure; a mode it could not
   # set fails the install or removal, which `install/4` and `remove_all/1`
   # log with the profile.
-  defp apply_mode(tenant_id, :interpreted) do
+  defp apply_mode(tenant_id, :interpreted, _opts) do
     with {:ok, _status} <- set_active_version(tenant_id, nil) do
       invalidate_caches(tenant_id)
       {:ok, nil}
     end
   end
 
-  defp apply_mode(tenant_id, :compiled) do
+  defp apply_mode(tenant_id, :compiled, opts) do
     invalidate_caches(tenant_id)
 
-    with :ok <- CompilationSupervisor.compile_tenant(tenant_id, async: false),
+    compiler_options = %{record_execution: Keyword.get(opts, :record_execution, true)}
+
+    with :ok <-
+           CompilationSupervisor.compile_tenant(tenant_id,
+             async: false,
+             compiler_options: compiler_options
+           ),
          {:ok, %{module_version: version}} when is_integer(version) <-
            Storage.get_compilation_status(tenant_id),
          {:ok, _status} <- set_active_version(tenant_id, version) do
@@ -307,6 +318,11 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
       {:error, reason} -> {:error, {:compile_failed, reason}}
     end
   end
+
+  # Interpreted evaluation always records (`Pipelines.Evaluator`); a run that
+  # asks for no execution rows there would silently get them.
+  defp check_record_execution(:interpreted, false), do: {:error, :interpreted_always_records}
+  defp check_record_execution(_mode, _record?), do: :ok
 
   defp set_active_version(tenant_id, version) do
     case Storage.set_active_version(tenant_id, version) do

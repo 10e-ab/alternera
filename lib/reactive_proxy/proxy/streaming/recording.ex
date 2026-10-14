@@ -1059,11 +1059,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   bookkeeping, from which the recorder also writes the pipeline
   executions, the test decision window (absent when the request never
   reached matching, nil / `:skipped` on the row), and `metadata`, the facts
-  the column of that name keeps (`ExchangeMetadata.facts/1`). Every
+  the column of that name keeps (`ExchangeMetadata.facts/1`), with the
+  pipelines' time (`ExchangeMetadata.put_pipeline_time/1`). Every
   recording path takes them from here (`Streaming.WebsocketUpgrade` too).
   """
   @spec exchange_fields(ExchangeMetadata.t()) :: map()
   def exchange_fields(%ExchangeMetadata{} = meta) do
+    meta = ExchangeMetadata.put_pipeline_time(meta)
+
     %{
       pipelines_applied: meta.pipelines_applied,
       matching_pipelines: meta.pipelines,

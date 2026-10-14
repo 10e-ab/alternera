@@ -153,4 +153,68 @@ defmodule ReactiveProxy.Pipelines.StepOutcomesTest do
              summary: %{changed: true}
            }
   end
+
+  describe "step_time/1" do
+    test "adds up every step's time by the phase it ran in, calls included" do
+      steps = [
+        # A request step that ran again on the response head and the body.
+        %{
+          path: "on_receive/0",
+          phase: :request,
+          time_us: 5,
+          response: %{phase: :response, outcome: :applied, time_us: 7},
+          response_body: %{phase: :response_body, outcome: :streamed, time_us: 2_000}
+        },
+        # A call step charges nothing itself; the steps it called do.
+        %{
+          path: "on_receive/1",
+          phase: :request,
+          time_us: 0,
+          calls: [
+            %{path: "on_receive/0", phase: :request, time_us: 11},
+            %{
+              path: "on_receive/1",
+              phase: :request,
+              time_us: 3,
+              calls: [%{phase: :request, time_us: 1}]
+            }
+          ]
+        },
+        %{
+          path: "on_receive/2",
+          phase: :request,
+          request_body: %{phase: :request_body, time_us: 40}
+        },
+        # An On send step, and a container, which records no time.
+        %{path: "on_send/0", phase: :response, time_us: 9},
+        %{path: "on_receive/3", phase: :request, type: :choice}
+      ]
+
+      other = pipeline("q", [%{path: "on_receive/0", phase: :request, time_us: 100}])
+
+      assert StepOutcomes.step_time([pipeline("p", steps), other, %{id: "no data"}]) == %{
+               request: 120,
+               request_body: 40,
+               response: 16,
+               response_body: 2_000
+             }
+    end
+
+    test "no pipelines, no time" do
+      assert StepOutcomes.step_time([]) ==
+               %{request: 0, request_body: 0, response: 0, response_body: 0}
+    end
+  end
+
+  test "summary/1 keeps the step's time" do
+    outcome = %{
+      path: "on_receive/0",
+      phase: :request,
+      plugin: "rewrite",
+      outcome: :applied,
+      time_us: 12
+    }
+
+    assert StepOutcomes.summary(outcome).time_us == 12
+  end
 end

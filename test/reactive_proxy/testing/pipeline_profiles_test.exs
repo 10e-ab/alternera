@@ -281,6 +281,18 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
     assert pipelines(tenant_id) == []
   end
 
+  # Interpreted evaluation always records, so the run would get rows it
+  # asked not to; refused before any pipeline is created.
+  test "execution recording off is refused in interpreted mode, installing nothing",
+       %{tenant_id: tenant_id} do
+    assert {:error, :interpreted_always_records} =
+             PipelineProfiles.install(tenant_id, "headers", "interpreted",
+               record_execution: false
+             )
+
+    assert pipelines(tenant_id) == []
+  end
+
   test "both calls are refused with test mode off", %{tenant_id: tenant_id} do
     ScopedEnv.put_test_override(:test_mode_enabled, false)
 

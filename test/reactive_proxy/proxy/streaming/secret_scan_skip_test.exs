@@ -151,6 +151,14 @@ defmodule ReactiveProxy.Proxy.Streaming.SecretScanSkipTest do
     response
   end
 
+  # A pipeline applied, so the row records where its time went, at both doors.
+  defp without_pipeline_time(metadata) do
+    {time, rest} = Map.pop(metadata, "pipeline_time")
+    assert %{"match" => match, "request" => request, "response" => response} = time
+    assert Enum.all?([match, request, response], &(is_integer(&1) and &1 >= 0))
+    rest
+  end
+
   defp recv_all(sock, acc \\ <<>>) do
     case :gen_tcp.recv(sock, 0, 2_000) do
       {:ok, bytes} -> recv_all(sock, acc <> bytes)
@@ -166,7 +174,7 @@ defmodule ReactiveProxy.Proxy.Streaming.SecretScanSkipTest do
       assert h1_get(tenant) =~ "200 OK"
       row = await_row(tenant.id)
 
-      assert row.metadata == %{}
+      assert without_pipeline_time(row.metadata) == %{}
       assert row.headers["X-Key"] == "plain" or row.headers["x-key"] == "plain"
       assert searches() == []
     end
@@ -180,7 +188,7 @@ defmodule ReactiveProxy.Proxy.Streaming.SecretScanSkipTest do
       assert h1_get(tenant) =~ "200 OK"
       row = await_row(tenant.id)
 
-      assert row.metadata == %{"secrets" => ["request_headers"]}
+      assert without_pipeline_time(row.metadata) == %{"secrets" => ["request_headers"]}
       key = row.headers["X-Key"] || row.headers["x-key"]
       assert key == "{{secret.TOKEN}}"
       assert searches() != []
@@ -212,7 +220,7 @@ defmodule ReactiveProxy.Proxy.Streaming.SecretScanSkipTest do
       assert h2_get(tenant) == "200"
       row = await_row(tenant.id)
 
-      assert row.metadata == %{}
+      assert without_pipeline_time(row.metadata) == %{}
       assert searches() == []
     end
 
@@ -225,7 +233,7 @@ defmodule ReactiveProxy.Proxy.Streaming.SecretScanSkipTest do
       assert h2_get(tenant) == "200"
       row = await_row(tenant.id)
 
-      assert row.metadata == %{"secrets" => ["request_headers"]}
+      assert without_pipeline_time(row.metadata) == %{"secrets" => ["request_headers"]}
       assert row.headers["x-key"] == "{{secret.TOKEN}}"
       assert searches() != []
     end

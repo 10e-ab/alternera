@@ -41,6 +41,24 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
     def describe(_settings), do: "halter"
   end
 
+  defmodule Sleeper do
+    use ReactiveProxy.Plugin,
+      id: "sleeper",
+      name: "Sleeper",
+      description: "Takes 5 ms on the request.",
+      feature: nil
+
+    def init(_settings), do: {:ok, %{}}
+
+    def request(request, _opts, _context) do
+      Process.sleep(5)
+      {:cont, request}
+    end
+
+    def editor, do: __MODULE__
+    def describe(_settings), do: "sleeper"
+  end
+
   @request %{method: "GET", host: "api.example.com", url: "http://api.example.com/", headers: %{}}
 
   defp pipeline(sections, name \\ "p1") do
@@ -367,6 +385,29 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
       assert result.directives == %{}
       assert result.message.headers["X-A"] == "1"
       assert outcomes(result) == [:unlicensed, :applied]
+    end
+
+    # The time a step ran goes on its outcome, applied or failed, as it
+    # comes off the pipeline's budget (`StepOutcomes.step_time/1` sums it).
+    test "each outcome carries the time its step ran" do
+      %{on_receive: [rewrite]} = Runner.prepare(%{on_receive: [header_step("X-A", "1")]})
+
+      pipeline =
+        pipeline(%{
+          on_receive: [rewrite, raw(Sleeper), raw(Boom, %{policy: :continue})]
+        })
+
+      capture_log(fn ->
+        assert %Result{outcomes: [applied, slept, failed]} =
+                 Runner.run_request(pipeline, @request)
+
+        assert %{outcome: :applied, time_us: us} = applied
+        assert is_integer(us) and us >= 0
+        assert %{outcome: :applied, time_us: slept_us} = slept
+        assert slept_us >= 5_000
+        assert %{outcome: :failed, time_us: failed_us} = failed
+        assert is_integer(failed_us) and failed_us >= 0
+      end)
     end
 
     test "each outcome carries the plugin id and its summary" do

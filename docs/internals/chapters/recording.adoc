@@ -110,7 +110,8 @@ written by `ExchangeMetadata.facts/1` with only the facts that were set:
 `secrets`, the parts a pipeline step left a secret reference in
 (<<interception>>); `body`, how its bodies went through the pipelines
 (held or streamed per side, from `BodyRewrite.record_on/3`, and `spooled`
-when a held body went to a file); `test_kind`, `mock` or `spy`. A plain
+when a held body went to a file); `test_kind`, `mock` or `spy`;
+`pipeline_time`, where the pipelines' time went (Timing, below). A plain
 exchange, and every row recorded before the column, holds `{}`; readers go
 through `ExchangeMetadata.get/2`, which reads the struct and the stored map
 alike. A fact that a filter needs an index on gets a column of its own;
@@ -465,7 +466,23 @@ instead, the value drifts to whenever the capture happened and the measured
 request duration inflates.
 
 Two more columns time a stage rather than the exchange.
-`pipeline_evaluation_time_us` is the pipeline engine's window.
+`pipeline_evaluation_time_us` is the pipeline engine's window: host check,
+pipeline lookup, matching and the steps on the request head. The steps
+that run later are timed one by one: `Pipelines.Runner` puts each step's
+own time on its outcome (`time_us`, what it charged to the pipeline's
+budget, so a Call step records 0 and the steps it called record theirs,
+and a streamed step records its filter's time over the whole body), and
+`StepOutcomes.summary/1` keeps it in the execution summary.
+`Streaming.Recording.exchange_fields/1` sums them once every phase has
+run (`ExchangeMetadata.put_pipeline_time/1`, through
+`StepOutcomes.step_time/1`) into the `pipeline_time` fact of the
+`metadata` column, set only when a pipeline applied: `match`, the
+engine's window less the request-head steps run in it; `request`, the
+steps on the request head and body; `response`, the steps on the
+response head and body, On send and On error steps counted in the phase
+they ran in. The wait for a held body is in none of them. A request
+phase that `Pipelines.BodyMatch` ran provisionally and then ran again on
+the body counts once, the second run's.
 `test_matching_time_us` is the test decision window: the sum of every
 `TestMatcher` lookup the codec made for the request, from the head match
 (both passes of `Testing.BodyMatch.decide/3` when the body may decide) to

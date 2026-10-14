@@ -55,6 +55,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                                     "response steps are not included; their times are in " <>
                                     "the pipeline executions (Show)."
 
+  # What each piece of an exchange's `pipeline_time` metadata covers
+  # (`ExchangeMetadata`), for the expanded row's title.
+  @pipeline_time_explanation "Where the pipelines' time went. Matching: host check, " <>
+                               "pipeline lookup, matching and the cascade's bookkeeping. " <>
+                               "Request: the steps on the request head and body. Response: " <>
+                               "the steps on the response head and body, On send and On " <>
+                               "error steps included. Waiting for a held body is in none of them."
+
   @doc "Group keys accepted by the `details_collapsed` URL param / group toggle events."
   def details_groups, do: @details_groups
 
@@ -513,6 +521,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           pipelines_applied={Map.get(exchange, :pipelines_applied, false)}
           pipeline_mode={Map.get(exchange, :pipeline_evaluation_mode)}
           pipeline_time={Map.get(exchange, :pipeline_evaluation_time_us)}
+          pipeline_time_pieces={pipeline_time_pieces(exchange)}
           compiled_pipelines_version={Map.get(exchange, :compiled_pipelines_version)}
           exchange_id={Map.get(exchange, :id)}
           target={@target}
@@ -1307,6 +1316,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         loaded_or_nil(exchange, :pipeline_evaluation_mode, &normalize_pipeline_mode/1)
       )
       |> assign(:time, loaded_or_nil(exchange, :pipeline_evaluation_time_us, & &1))
+      |> assign(:pieces, pipeline_time_pieces(exchange))
       |> assign(:version, loaded_or_nil(exchange, :compiled_pipelines_version, & &1))
       |> assign(:changes, Map.get(exchange, :pipeline_changes))
       |> assign(
@@ -1338,15 +1348,27 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             ]}>
               {@mode |> pipeline_mode_label() |> String.upcase()}
             </span>
-            <%!-- Same quantity as the table's Pipelines badge: the
-                  request-head pass (host check, pipeline lookup,
-                  matching and the request-head steps). Body steps and
-                  On send steps run later and are not in it; their
-                  per-step times are in the pipeline executions.
-                  Labelled so a few µs here is not read as the cost
-                  of the whole pipeline. --%>
+            <%!-- Where the pipelines' time went (`pipeline_time` in the
+                  row's metadata): matching, the request steps and the
+                  response steps, each labelled; the table's Pipelines
+                  badge shows their sum. --%>
             <span
-              :if={@time}
+              :if={@pieces}
+              id={"exchange-pipeline-time-#{@exchange.id}"}
+              class="text-gray-500 dark:text-gray-300"
+              title={pipeline_time_explanation()}
+            >
+              {pipeline_time_pieces_text(@pieces, " · ")}
+            </span>
+            <%!-- A row recorded before `pipeline_time`, or without it:
+                  the request-head pass (host check, pipeline lookup,
+                  matching and the request-head steps), as the table's
+                  badge shows it. Body steps and On send steps run later
+                  and are not in it; their per-step times are in the
+                  pipeline executions. Labelled so a few µs here is not
+                  read as the cost of the whole pipeline. --%>
+            <span
+              :if={!@pieces && @time}
               id={"exchange-pipeline-head-time-#{@exchange.id}"}
               class="text-gray-500 dark:text-gray-300"
               title={pipeline_head_time_explanation()}
@@ -1979,6 +2001,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   # sets, in a fixed order.
   defp metadata_lines(metadata) do
     [
+      metadata_pipeline_time_line(complete_pipeline_time(metadata)),
       metadata_secrets_line(ExchangeMetadata.get(metadata, :secrets)),
       metadata_body_line(ExchangeMetadata.get(metadata, :body)),
       metadata_test_kind_line(ExchangeMetadata.get(metadata, :test_kind))
@@ -2008,6 +2031,48 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp body_fact_label(:response_held), do: "response held"
   defp body_fact_label(:response_streamed), do: "response streamed"
   defp body_fact_label(:spooled), do: "spooled to disk"
+
+  defp metadata_pipeline_time_line(nil), do: nil
+
+  defp metadata_pipeline_time_line(pieces),
+    do: "Pipeline time: " <> pipeline_time_pieces_text(pieces, ", ")
+
+  @doc """
+  The row's `pipeline_time` (`ExchangeMetadata`): `%{match:, request:,
+  response:}` in µs when a pipeline applied and the row was recorded with
+  it, else nil (an older row, or metadata not loaded).
+  """
+  @spec pipeline_time_pieces(map()) :: %{atom() => non_neg_integer()} | nil
+  def pipeline_time_pieces(exchange) when is_map(exchange) do
+    case Map.get(exchange, :metadata) do
+      %Ash.NotLoaded{} -> nil
+      metadata -> complete_pipeline_time(metadata)
+    end
+  end
+
+  # A `pipeline_time` with all three pieces, or nil.
+  defp complete_pipeline_time(metadata) do
+    case ExchangeMetadata.get(metadata, :pipeline_time) do
+      %{match: match, request: request, response: response} = pieces
+      when is_integer(match) and is_integer(request) and is_integer(response) ->
+        pieces
+
+      _ ->
+        nil
+    end
+  end
+
+  defp pipeline_time_total(%{match: match, request: request, response: response}),
+    do: match + request + response
+
+  # `matching 5μs<sep>request 3μs<sep>response 2.89ms`.
+  defp pipeline_time_pieces_text(pieces, separator) do
+    Enum.map_join(
+      [matching: pieces.match, request: pieces.request, response: pieces.response],
+      separator,
+      fn {label, us} -> "#{label} #{format_evaluation_time(us)}" end
+    )
+  end
 
   defp metadata_test_kind_line(nil), do: nil
   defp metadata_test_kind_line(kind), do: "Test: #{kind}"
@@ -2405,13 +2470,34 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   """
   attr :pipelines_applied, :boolean, required: true
   attr :pipeline_mode, :atom, default: nil
-  attr :pipeline_time, :integer, default: nil
+
+  attr :pipeline_time, :integer,
+    default: nil,
+    doc: "the request-head pass (`pipeline_evaluation_time_us`), shown when no pieces are"
+
+  attr :pipeline_time_pieces, :map,
+    default: nil,
+    doc: "`pipeline_time_pieces/1`: when set, the badge shows their sum and the title names them"
+
   attr :compiled_pipelines_version, :integer, default: nil
   attr :exchange_id, :string, default: nil
   attr :target, :any, default: nil
   attr :compact, :boolean, default: false, doc: "smaller, beside outcome pills"
 
   def pipelines_applied_badge(assigns) do
+    pieces = assigns.pipeline_time_pieces
+
+    assigns =
+      assigns
+      |> assign(
+        :shown_time,
+        if(pieces, do: pipeline_time_total(pieces), else: assigns.pipeline_time)
+      )
+      |> assign(
+        :title,
+        pipeline_mode_title(assigns.pipeline_mode, assigns.compiled_pipelines_version, pieces)
+      )
+
     ~H"""
     <%= if @pipelines_applied do %>
       <div class="flex items-center gap-1 text-xs">
@@ -2439,10 +2525,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             @pipeline_mode == nil &&
               "bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-800"
           ]}
-          title={pipeline_mode_title(@pipeline_mode, @compiled_pipelines_version)}
+          title={@title}
         >
           <.icon name="hero-cog-8-tooth" class="w-3 h-3" />
-          <span :if={@pipeline_time}>{format_evaluation_time(@pipeline_time)}</span>
+          <span :if={@shown_time}>{format_evaluation_time(@shown_time)}</span>
         </button>
       </div>
     <% end %>
@@ -2450,13 +2536,18 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   end
 
   defp pipeline_head_time_explanation, do: @pipeline_head_time_explanation
+  defp pipeline_time_explanation, do: @pipeline_time_explanation
 
-  # Tooltip for the table badge. `pipeline_evaluation_time_us` is the
-  # request-head pass only — host check, pipeline-list lookup (interpreted
-  # only), mode resolution, matching and the steps that run on the request
-  # head. Body steps and On send steps are not in it; their `time_us` is in
-  # the pipeline executions.
-  defp pipeline_mode_title(mode, version) do
+  # Tooltip for the table badge. With the row's `pipeline_time` pieces the
+  # badge shows their sum, and the tooltip names each: `Pipelines 2.9ms:
+  # matching 5μs, request 3μs, response 2.89ms`. Without them (a row
+  # recorded before the metadata) the badge shows
+  # `pipeline_evaluation_time_us`, the request-head pass only — host check,
+  # pipeline-list lookup (interpreted only), mode resolution, matching and
+  # the steps that run on the request head — and the tooltip says so: body
+  # steps and On send steps are not in it; their `time_us` is in the
+  # pipeline executions.
+  defp pipeline_mode_title(mode, version, pieces) do
     mode = normalize_pipeline_mode(mode)
     parts = []
 
@@ -2472,7 +2563,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
     parts = if version, do: ["Version: v#{version}" | parts], else: parts
 
-    parts = [@pipeline_head_time_explanation | parts]
+    time_part =
+      if pieces,
+        do:
+          "Pipelines #{format_evaluation_time(pipeline_time_total(pieces))}: " <>
+            pipeline_time_pieces_text(pieces, ", "),
+        else: @pipeline_head_time_explanation
+
+    parts = [time_part | parts]
 
     parts |> Enum.reverse() |> Enum.join(" · ")
   end

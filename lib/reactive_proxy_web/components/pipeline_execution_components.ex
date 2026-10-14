@@ -1354,7 +1354,12 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         |> Enum.map(fn {step, position} ->
           plugin = detail(step, :plugin)
           outcome = to_string(detail(step, :outcome) || "unknown")
-          response = phase_outcome(detail(step, :response))
+
+          response =
+            case phase_outcome(detail(step, :response)) do
+              nil -> nil
+              outcome -> Map.put(outcome, :time, phase_time(detail(step, :response)))
+            end
 
           bodies =
             for side <- [:request, :response],
@@ -1372,6 +1377,8 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
           type = detail(step, :type)
           summary = detail(step, :summary)
+          time_us = step_time_us(step)
+          calls = List.wrap(detail(step, :calls)) |> Enum.filter(&is_map/1)
 
           body_summaries =
             for side <- [:request, :response],
@@ -1386,12 +1393,19 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             section: to_string(detail(step, :section) || section_of(detail(step, :path)) || ""),
             note: container_note(outcome, step),
             error_type: detail(step, :error_type),
-            calls: List.wrap(detail(step, :calls)) |> Enum.filter(&is_map/1),
+            calls: calls,
+            # A Call step records 0; its callees record their own time.
+            time:
+              if(time_us != nil and not (calls != [] and time_us == 0),
+                do: format_time_us(time_us)
+              ),
+            phase: detail(step, :phase),
             step_id: step_id(detail(step, :id)),
             description: step_description(assigns.descriptions, detail(step, :id)),
             outcome: step_badge(outcome, Enum.reject([response | bodies], &is_nil/1)),
             summary:
               summary
+              |> without_own_time(time_us)
               |> without_would_call()
               |> without_internal()
               |> shown_summary()
@@ -1450,6 +1464,18 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             outcome_class(row.outcome)
           ]}>
             {row.outcome}
+          </span>
+          <%!-- The step's own time in the phase its entry records (the
+                request head, mostly); later phases show theirs on their
+                own lines below. --%>
+          <span
+            :if={row.time}
+            id={"#{@id}-#{row.position}-time"}
+            data-step-time
+            title={step_time_title(row.phase)}
+            class="font-mono text-xs text-gray-500 dark:text-gray-300"
+          >
+            {row.time}
           </span>
           <span
             :if={row.note}
@@ -1546,6 +1572,14 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           <span class={["ml-1 px-1.5 py-0.5 rounded font-medium", outcome_class(row.response.outcome)]}>
             {row.response.outcome}
           </span>
+          <span
+            :if={row.response.time}
+            data-step-time
+            title={step_time_title("response")}
+            class="ml-1 font-mono text-gray-500 dark:text-gray-300"
+          >
+            {row.response.time}
+          </span>
           <p :if={row.response.error} class="mt-1 text-red-700 dark:text-red-400 break-all">
             {row.response.error}
           </p>
@@ -1559,6 +1593,14 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           <span class="text-gray-600 dark:text-gray-300">{body_label(body.side)}</span>
           <span class={["ml-1 px-1.5 py-0.5 rounded font-medium", outcome_class(body.outcome)]}>
             {body.outcome}
+          </span>
+          <span
+            :if={body.time}
+            data-step-time
+            title={step_time_title("#{body.side}_body")}
+            class="ml-1 font-mono text-gray-500 dark:text-gray-300"
+          >
+            {body.time}
           </span>
           <span :if={body.reason} class="ml-1 text-gray-500 dark:text-gray-300">
             ({body.reason})
@@ -1858,11 +1900,16 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   # What a body phase's plugin recorded (`Pipelines.StepOutcomes` puts it in
   # the entry's `summary`): the skip reason, when the entry has none of its
   # own, and the other entries as `key: value` (a Map step's `items`, a
-  # Script step's `time_us`). An empty `skipped` says nothing.
+  # Script step's `time_us`). An empty `skipped` says nothing. The phase's
+  # own time (`time_us` on the entry, the step's whole run) is `time`; when
+  # it is there, a Script's summary `time_us` (the Lua run alone) is
+  # dropped rather than shown as a second number.
   defp body_details(%{} = recorded) do
+    time_us = step_time_us(recorded)
+
     summary =
       case detail(recorded, :summary) do
-        %{} = summary -> summary
+        %{} = summary -> without_own_time(summary, time_us)
         _ -> %{}
       end
 
@@ -1878,7 +1925,44 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
     reason = detail(recorded, :reason) || detail(summary, :reason)
 
-    %{reason: reason && to_string(reason), entries: entries}
+    %{reason: reason && to_string(reason), entries: entries, time: phase_time(recorded)}
+  end
+
+  # A step entry's own time (`time_us`, `Pipelines.StepOutcomes`), or nil
+  # for an entry recorded before steps were timed (or a container).
+  defp step_time_us(%{} = entry) do
+    case detail(entry, :time_us) do
+      us when is_integer(us) -> us
+      _ -> nil
+    end
+  end
+
+  defp step_time_us(_entry), do: nil
+
+  defp phase_time(entry) do
+    case step_time_us(entry) do
+      nil -> nil
+      us -> format_time_us(us)
+    end
+  end
+
+  defp format_time_us(us), do: body_summary_value("time_us", us)
+
+  # A summary without its `time_us` when the entry has its own time: a
+  # Script records the Lua run there, the entry the whole step.
+  defp without_own_time(%{} = summary, us) when is_integer(us),
+    do: Map.drop(summary, [:time_us, "time_us"])
+
+  defp without_own_time(summary, _us), do: summary
+
+  defp step_time_title(phase) do
+    case to_string(phase || "") do
+      "request" -> "This step's own time on the request head"
+      "request_body" -> "This step's own time on the request body"
+      "response" -> "This step's own time on the response head"
+      "response_body" -> "This step's own time on the response body"
+      _ -> "This step's own time"
+    end
   end
 
   defp body_summary_value("time_us", us) when is_integer(us) and us >= 1000,
