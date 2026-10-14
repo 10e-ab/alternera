@@ -82,6 +82,10 @@ defmodule ReactiveProxy.Pipelines.SecretPartsTest do
     end
 
     test "a plugin this module does not know writes every part of its direction" do
+      # With no secret in its settings too: it may reach one without a template.
+      assert SecretParts.of("future", %{}, "response", @none) ==
+               SecretParts.of("future", %{}, "response", @secret)
+
       assert SecretParts.of("future", %{}, "response", @secret) == %{
                secret: [:response_headers, :response_body, :variables],
                writes: [:response_headers, :response_body, :variables]

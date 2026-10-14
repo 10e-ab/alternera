@@ -119,6 +119,11 @@ defmodule ReactiveProxy.Pipelines.SecretParts do
     end
   end
 
+  # A plugin this module has no rule for may reach a secret without a
+  # template (a plugin that says `tenant_vars?/1` gets the exchange's token
+  # whatever its settings hold): every part it writes.
+  defp secret(id, _settings, _direction, _refs, writes) when id not in @known, do: writes
+
   defp secret(_id, _settings, _direction, :unknown, writes), do: writes
   defp secret(_id, _settings, _direction, %{secret: []}, _writes), do: []
   defp secret(_id, _settings, _direction, _refs, writes), do: writes
