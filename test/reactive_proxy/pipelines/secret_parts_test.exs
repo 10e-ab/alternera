@@ -167,6 +167,24 @@ defmodule ReactiveProxy.Pipelines.SecretPartsTest do
     end
   end
 
+  describe "the runner's exchange" do
+    test "takes the parts of the request phase's state and of the request both" do
+      request = %{
+        method: "GET",
+        url: "http://x/",
+        headers: %{},
+        secrets: [:url],
+        pipeline_state: %{decisions: %{}, budgets: %{}, secrets: []}
+      }
+
+      assert Runner.exchange(request).secrets == [:url]
+
+      both = put_in(request, [:pipeline_state, :secrets], [:request_headers])
+      assert Runner.exchange(both).secrets == [:request_headers, :url]
+      assert Runner.exchange(nil).secrets == []
+    end
+  end
+
   describe "of_call/3" do
     test "a call carries its own secret parts, and its caller's whole request once the caller holds one" do
       assert SecretParts.of_call("http://x/{{secret.TOKEN}}", ["plain"], []) == [:url]

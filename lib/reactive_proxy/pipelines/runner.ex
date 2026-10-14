@@ -953,7 +953,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
       # The parts the steps left a stamped secret reference in so far: the
       # request phase's ride its state; a Request step's call arrives with
       # its caller's (`ExchangeMetadata`, the door puts them on the request).
-      secrets: Map.get(state, :secrets) || Map.get(request, :secrets) || []
+      # Both, since `[]` is truthy: neither may hide the other.
+      secrets: Enum.uniq(Map.get(state, :secrets, []) ++ (Map.get(request, :secrets) || []))
     }
   end
 
