@@ -177,7 +177,7 @@ flowchart TB
     end
     subgraph ISLAND["RecordingAndCleanupSupervisor · one_for_one"]
         direction LR
-        I1["StreamBuffer"] ~~~ I2["ExchangeBuffer<br/>WebSocket buffers<br/>TestExecutionBuffer"] ~~~ I3["StreamBufferMetrics<br/>PerformanceMetrics<br/>RecordingBufferDepth"] ~~~ I4["SocketMonitor<br/>PassthroughStatsCollector"] ~~~ I5["WebSocketRecorder<br/>SessionStatsSweeper<br/>SessionCleanupWorker"] ~~~ I6["ConnectionCleanupWorker<br/>TempFileCleanup"]
+        I1["StreamBuffer"] ~~~ I2["ExecutionBuffer<br/>ExchangeBuffer<br/>WebSocket buffers<br/>TestExecutionBuffer"] ~~~ I3["StreamBufferMetrics<br/>PerformanceMetrics<br/>RecordingBufferDepth"] ~~~ I4["SocketMonitor<br/>PassthroughStatsCollector"] ~~~ I5["WebSocketRecorder<br/>SessionStatsSweeper<br/>SessionCleanupWorker"] ~~~ I6["ConnectionCleanupWorker<br/>TempFileCleanup"]
     end
     PS -.->|"a crash in the island restarts one child; only an exhausted 30-in-10 s budget escalates into the row above"| ISLAND
 ....
@@ -276,13 +276,16 @@ Its children:
 | Batches high-frequency events for LiveView subscribers. UI-only and
   drop-tolerant by design.
 
-| `ExchangeBuffer`, `WebSocketSessionBuffer`, `WebSocketMessageBuffer`,
-  `Testing.TestExecutionBuffer`
+| `Pipelines.ExecutionBuffer`, `ExchangeBuffer`, `WebSocketSessionBuffer`,
+  `WebSocketMessageBuffer`, `Testing.TestExecutionBuffer`
 | The recording buffers (<<recording>>): ETS tables with a flusher each,
-  for exchanges, WebSocket sessions and messages, and test executions.
-  Their tables are owned by `RecordingBufferTables`. Only `ExchangeBuffer`
-  is behind a flag, `:exchange_buffer_enabled`, on by default and off in
-  the test suite so recorder writes stay on the test's sandbox connection.
+  for pipeline executions, exchanges, WebSocket sessions and messages, and
+  test executions. Their tables are owned by `RecordingBufferTables`. The
+  first two are behind flags, `:pipeline_execution_buffer_enabled` and
+  `:exchange_buffer_enabled`, on by default and off in the test suite so
+  recorder writes stay on the test's sandbox connection. The execution
+  buffer starts first so it stops last: the executions `ExchangeBuffer`
+  queues while it drains at shutdown are still written.
 
 | `Telemetry.StreamBufferMetrics`
 | Metrics for the stream buffer. Its table is owned by

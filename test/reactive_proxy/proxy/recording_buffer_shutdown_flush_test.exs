@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Proxy.RecordingBufferShutdownFlushTest do
 
   import Ecto.Query
 
+  alias ReactiveProxy.Pipelines.ExecutionBuffer
   alias ReactiveProxy.Proxy.ExchangeBuffer
   alias ReactiveProxy.Proxy.RecordingAndCleanupSupervisor
   alias ReactiveProxy.Proxy.RecordingBufferTables
@@ -24,7 +25,13 @@ defmodule ReactiveProxy.Proxy.RecordingBufferShutdownFlushTest do
   alias ReactiveProxy.Testing.TestExecutionBuffer
   alias ReactiveProxy.TrafficRepo
 
-  @buffers [ExchangeBuffer, WebSocketMessageBuffer, WebSocketSessionBuffer, TestExecutionBuffer]
+  @buffers [
+    ExchangeBuffer,
+    ExecutionBuffer,
+    WebSocketMessageBuffer,
+    WebSocketSessionBuffer,
+    TestExecutionBuffer
+  ]
 
   describe "every buffer" do
     test "declares a child spec with the shared shutdown budget, not the 5s default" do

@@ -17,10 +17,10 @@ this chapter describes the pipeline as it stands.
 | Builds the exchange row from what a codec captured and routes it to the
   buffer or, failing that, to a direct insert.
 
-| `Proxy.ExchangeBuffer`, `Proxy.WebSocketMessageBuffer`, `Proxy.WebSocketSessionBuffer`, `Testing.TestExecutionBuffer`
-| ETS buffers with a flusher each. The first two drain in bounded, parallel
-  batches; the session buffer switches to batching by rate, and the test
-  buffer flushes its whole table sequentially.
+| `Proxy.ExchangeBuffer`, `Pipelines.ExecutionBuffer`, `Proxy.WebSocketMessageBuffer`, `Proxy.WebSocketSessionBuffer`, `Testing.TestExecutionBuffer`
+| ETS buffers with a flusher each. The first three drain in bounded,
+  parallel batches; the session buffer switches to batching by rate, and
+  the test buffer flushes its whole table sequentially.
 
 | `Proxy.RecordingBufferTables`
 | Owns every buffer's ETS table so parked rows survive a flusher crash.
@@ -138,9 +138,11 @@ process alive, no restart and nothing logged. So an independent interval
 retry back-off three times over) it logs the stall at error level and
 restarts the chain. Each pass cancels any other pending tick, so a
 restarted chain never runs beside a surviving one, and an unexpected
-message is logged rather than crashing the flusher. Each buffer also has a `terminate/2` that drains
-one last time, `ExchangeBuffer` and `WebSocketMessageBuffer` until a pass
-makes no progress and the other two a single pass. All four trap exits,
+message is logged rather than crashing the flusher. `ExecutionBuffer`
+has the same watchdog. Each buffer also has a `terminate/2` that drains
+one last time, `ExchangeBuffer`, `ExecutionBuffer` and
+`WebSocketMessageBuffer` until a pass makes no progress and the other two
+a single pass. All five trap exits,
 which is what lets a supervisor `:shutdown` reach that callback at all,
 and each declares a child spec whose `shutdown:` is the shared
 `RecordingBufferTables.shutdown_budget_ms/0` (30 seconds by default,
@@ -159,6 +161,7 @@ policy about what the pipeline does, not durability across a hard kill.
 | Buffer | Idle interval | Rows per insert | Concurrent inserts | Rows per pass
 
 | `ExchangeBuffer` | 100 ms | 100 | 10 | 5000
+| `ExecutionBuffer` | 100 ms | 100 | 4 | 5000
 | `WebSocketMessageBuffer` | 50 ms | 200 | 10 | 5000
 | `TestExecutionBuffer` | 200 ms | 50 | | 
 |===
@@ -230,7 +233,7 @@ serially, in the buffer process.
 
 === Backpressure
 
-One buffer has it, `WebSocketMessageBuffer`; the other three have none,
+One buffer has it, `WebSocketMessageBuffer`; the other four have none,
 by measurement rather than by omission. A producer's cost is one
 `:ets.insert` into a public table. The flusher drains in bounded parallel
 batches, drains again immediately while a backlog remains, and backs off
@@ -277,7 +280,8 @@ and the others do not because one WebSocket peer can produce rows at wire
 speed for as long as it likes, while an HTTP exchange is one row per
 request that an upstream answered.
 
-For `ExchangeBuffer`, `WebSocketSessionBuffer` and `TestExecutionBuffer`
+For `ExchangeBuffer`, `ExecutionBuffer`, `WebSocketSessionBuffer` and
+`TestExecutionBuffer`
 nothing on the ingest path checks the table's size, and no codec waits
 for a flusher. The tripwire there is `Telemetry.RecordingBufferDepth`,
 which samples every buffer's ETS depth and mailbox each second and logs a
@@ -285,7 +289,7 @@ throttled warning past 5,000 rows. It observes only. A deployment that
 logs that warning for one of them repeatedly under sustained load, not
 bursts, is the trigger for giving it the same watermark.
 
-The consequence for those three is that a database outage costs memory,
+The consequence for those four is that a database outage costs memory,
 not traffic: inserts fail transiently, the flusher keeps the rows and
 retries, the tables grow at the ingest rate, and everything drains when
 the database returns. For WebSocket messages an outage costs memory up to
@@ -302,7 +306,8 @@ on a bounded ladder of four sleeps totalling 1.6 seconds (`[50, 150, 400,
 1000]` ms, `config :reactive_proxy, :recording_retry, direct_backoffs_ms`).
 An unbounded ladder there would pin one sleeping process per unrecorded
 row for the length of an outage. `ConnectionRecorder`,
-`CertificateErrorRecorder`, pipeline executions and an exchange that falls
+`CertificateErrorRecorder`, pipeline executions when their buffer is not
+running, and an exchange that falls
 back from the buffer run off a spawned writer and take the whole ladder.
 Two callers deliberately take none of it and attempt exactly once, because
 they run where sleeping costs someone else: an exchange carrying a
@@ -1303,7 +1308,28 @@ leg separately.
 * `CertificateErrorRecorder` inserts directly with `insert_all`.
 * Pipeline executions are written after the exchange row, one row per
   applied pipeline, into the partitioned `pipeline_executions` table
-  (<<interception>>).
+  (<<interception>>), through `Pipelines.ExecutionBuffer`, batched across
+  exchanges like the exchange rows. Until it existed each exchange's
+  executions went out as one unlinked task and one `insert_all`; measured
+  on `script:full` compiled at the heavy https tier, that cost about 15%
+  of the throughput and 40% of the proxy's CPU per request. The records go
+  into its table built (`Engine.build_execution_records/3`), because an
+  exchange's executions are redacted together: a variable one pipeline
+  wrote from a redacted response header is redacted in every execution
+  that shows it, so a flush chunk must never split them. `ExchangeBuffer`
+  builds them in the task of the chunk that inserted the exchange rows,
+  off its own process, and queues them once those rows are durable; a row
+  that landed through the salvage, and the recorder's direct path, build
+  theirs where they are saved. A durable execution is broadcast on the
+  tenant's `:pipeline_executions` stream unless `StreamBuffer.fresh?/1`
+  says it waited too long. The buffer starts before `ExchangeBuffer` in
+  the recording island, so it stops after it and the executions
+  `ExchangeBuffer` queues while it drains at shutdown are still written.
+  With it switched off (`pipeline_execution_buffer_enabled: false`, the
+  test suite; `PIPELINE_EXECUTION_BUFFER_ENABLED=false` at runtime), or
+  its table gone, an exchange's executions go out from a task of their own
+  through `RecordingRetry.insert_with_retry/3`, salvaging row by row when
+  the batch is poison.
 * `PassthroughStatsCollector` aggregates tunnel statistics in ETS and
   flushes periodically; hourly and daily rollups run in an Oban worker so
   they happen once per cluster rather than once per node.

@@ -57,6 +57,7 @@ defmodule ReactiveProxy.Proxy.RecordingAndCleanupSupervisor do
         # subscription on ANY restart of this process, island or not).
         ReactiveProxy.StreamBuffer
       ] ++
+        execution_buffer_child() ++
         exchange_buffer_child() ++
         websocket_session_buffer_child() ++
         websocket_message_buffer_child() ++
@@ -120,6 +121,19 @@ defmodule ReactiveProxy.Proxy.RecordingAndCleanupSupervisor do
     # silently change the child set mid-run when config flips).
     if ReactiveProxy.Licensing.feature_enabled_at_boot?(:metrics) do
       [ReactiveProxy.Telemetry.PerformanceMetrics]
+    else
+      []
+    end
+  end
+
+  # Before ExchangeBuffer on purpose: children stop in reverse order, so this
+  # stops after it, and the executions ExchangeBuffer queues while it drains
+  # at shutdown are still written. Off (the test suite) leaves
+  # `Pipelines.Engine` writing each exchange's executions from a task.
+  defp execution_buffer_child do
+    if Application.get_env(:reactive_proxy, :pipeline_execution_buffer_enabled, true) do
+      buffer_config = Application.get_env(:reactive_proxy, :pipeline_execution_buffer, [])
+      [{ReactiveProxy.Pipelines.ExecutionBuffer, buffer_config}]
     else
       []
     end
