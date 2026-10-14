@@ -286,6 +286,88 @@ defmodule ReactiveProxy.Pipelines.SecretPartsTest do
       assert exchange.secrets == [:url, :request_headers]
     end
 
+    # Whatever a step stamps, wherever it lands, the exchange names that
+    # part: an exchange that names no part is never searched for a token
+    # (`WireSecrets`), so an unnamed part would be recorded with one. Every
+    # Rewrite type, with the secret in every string field it takes; a key
+    # that does not resolve secrets stamps nothing, and the test still holds
+    # the day it starts to.
+    @stamp ~r/secret\.TOKEN(\.|%2E)[A-Za-z0-9_-]{22}/
+    @rewrites [
+      %{"type" => "headers", "set" => %{"X-A" => "{{secret.TOKEN}}"}},
+      %{"type" => "headers", "add" => %{"X-B" => "{{secret.TOKEN}}"}},
+      %{"type" => "headers", "modify" => %{"X-In" => "{{secret.TOKEN}}"}},
+      %{"type" => "query", "add" => %{"k" => "{{secret.TOKEN}}"}},
+      %{"type" => "query", "modify" => %{"k" => "{{secret.TOKEN}}"}},
+      %{"type" => "path", "action" => "prefix", "value" => "/{{secret.TOKEN}}"},
+      %{"type" => "prefix", "add" => "/{{secret.TOKEN}}"},
+      %{"type" => "rewrite", "new_path" => "/{{secret.TOKEN}}"},
+      %{"type" => "rewrite_host", "target_host" => "{{secret.TOKEN}}.example.com"},
+      %{"type" => "rewrite_url", "target_url" => "http://up.example.com/{{secret.TOKEN}}"}
+    ]
+
+    defp stamped_parts(message) do
+      url = [
+        message[:url],
+        message[:path],
+        message[:query_string],
+        message[:host],
+        message[:query_params]
+      ]
+
+      [url: url, request_headers: [message[:headers]]]
+      |> Enum.filter(fn {_part, values} ->
+        inspect(values, limit: :infinity, printable_limit: :infinity) =~ @stamp
+      end)
+      |> Enum.map(&elem(&1, 0))
+    end
+
+    for rewrite <- @rewrites do
+      @rewrite rewrite
+      test "a Rewrite #{rewrite["type"]} (#{rewrite |> Map.drop(["type"]) |> Map.keys() |> Enum.join(",")}) names every part it stamps",
+           %{tenant: tenant} do
+        p = pipeline(tenant, %{on_receive: [step("rewrite", %{"rewrites" => [@rewrite]})]})
+
+        %{message: message, exchange: exchange} =
+          Runner.run_request(p, request(tenant, WireSecrets.new_token()))
+
+        for part <- stamped_parts(message) do
+          assert part in exchange.secrets,
+                 "#{inspect(@rewrite)} stamped the #{part} but the exchange names #{inspect(exchange.secrets)}"
+        end
+
+        # Header and query values resolve secrets today: they must stamp, so
+        # this is not a test that passes by stamping nothing.
+        if @rewrite["type"] in ["headers", "query"] do
+          assert stamped_parts(message) != [], "#{inspect(@rewrite)} stamped nothing"
+        end
+      end
+    end
+
+    test "a Script's tenant.secret is stamped and named; without the exchange's token, neither",
+         %{tenant: tenant} do
+      script =
+        step("script", %{
+          "language" => "lua",
+          "source" => ~s[return tenant.secret("TOKEN")],
+          "target" => %{"in" => "request_headers", "name" => "X-Script"}
+        })
+
+      p = pipeline(tenant, %{on_receive: [script]})
+
+      %{message: message, exchange: exchange} =
+        Runner.run_request(p, request(tenant, WireSecrets.new_token()))
+
+      assert stamped_parts(message) == [:request_headers]
+      assert :request_headers in exchange.secrets
+
+      # The token a step stamps with is the one its scope carries, and only
+      # the runner puts one there: with none, nothing is stamped or named.
+      %{message: message, exchange: exchange} = Runner.run_request(p, request(tenant, nil))
+      assert stamped_parts(message) == []
+      assert exchange.secrets == []
+    end
+
     test "a step prepared before the parts existed counts as writing every part", %{
       tenant: tenant
     } do

@@ -2680,7 +2680,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # The parts of the exchange this step can leave a stamped secret
   # reference in (`SecretParts`): its own references' parts when it runs
   # with the exchange's token, and every part it writes once the exchange
-  # holds one, which it may copy. A step prepared before the lists existed
+  # holds one, which it may copy. A stamp needs the token, and the only one
+  # a step can reach is the scope `with_tenant_vars/3` put in its context
+  # (`TenantVars.value/4`, a Script's `tenant.secret` included): a step
+  # without it stamps nothing. A step prepared before the lists existed
   # (a pipelines module compiled then) counts as writing every part.
   defp note_secret_parts(frame, step, context) do
     parts = Map.get(step, :secret_parts) || SecretParts.unknown()
