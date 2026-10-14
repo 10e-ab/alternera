@@ -109,7 +109,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
           echoed on the spy response when present (parity with the H1→H1
           path's `request_test_seq/1`).
         * `:applied_pipelines` — list of applied pipelines (the subset
-          of `parsed.pipeline_meta.applied_pipelines` that carry
+          of `parsed.metadata.pipelines` that carry
           `response_transformations`). Mirrors the H1→H1 path's
           `maybe_apply_response_transformations/4`: header mutations
           are applied to the final H1 response header list before the
@@ -2815,7 +2815,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       # (`answer_in_place/4`), and the upstream's status; nil otherwise.
       pipeline_stop: state.pipeline_stop,
       on_error_stop: state.on_error_stop,
-      upstream_status: state.upstream_status
+      upstream_status: state.upstream_status,
+      # The parts the response steps left a stamped secret reference in
+      # (`ExchangeMetadata`'s `secrets`), which ran here and not in the owner.
+      response_secrets: Map.get(state.exchange, :secrets, [])
     }
 
     keep_alive_override =

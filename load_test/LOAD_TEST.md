@@ -278,7 +278,7 @@ tenant for the run:
 
 | Option | Values |
 |---|---|
-| `--pipeline-profile <p>` | `none` (default), `headers`, `transform:stream`, `transform:full`, `script:stream`, `script:full`, `branching`, `request_step`, `secrets`, `large_body:request` |
+| `--pipeline-profile <p>` | `none` (default), `headers`, `transform:stream`, `transform:full`, `script:stream`, `script:full`, `branching`, `request_step`, `secrets`, `secrets:body`, `large_body:request` |
 | `--door <d>` | `forward` (default) or `reverse`. The reverse door takes `http`, `https` and `http2` only |
 | `--mode <m>` | `interpreted` (default) or `compiled`; `none` is always interpreted |
 
@@ -321,6 +321,7 @@ are tried first and never match: 12 on the same host under
 | `branching` | A three-way choice on a header and a Fail inside a try that fires on about 1 request in 10 |
 | `request_step` | A Request step to the first mock's `/health`, its status into a header |
 | `secrets` | The secret `LOADTEST_KEY` into a request header and a query parameter |
+| `secrets:body` | The secret `LOADTEST_KEY` into the request body and the response body: Prepend `[{"lk":"{{secret.LOADTEST_KEY}}"},` and Append `]` on both sides, streamed. The mock gets the value; the client gets the reference. Use `-M get,post` |
 | `large_body:request` | A Request step sends each held upload on to the mock |
 
 With `-P large`, the body profiles use tables of their own under the

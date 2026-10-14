@@ -44,16 +44,17 @@ defmodule ReactiveProxy.Proxy.BodySpool do
 
   @doc """
   The exchange's spool threshold: a Configuration step's
-  `spool_threshold_bytes` (`pipeline_meta.overrides`, the directives of the
-  matched pipelines) when one set it, else the tenant's
+  `spool_threshold_bytes` (the `directives` of the exchange's
+  `ExchangeMetadata`, merged from the matched pipelines) when one set it,
+  else the tenant's
   (`Settings.get_spool_threshold_bytes/1`). Every codec reads it here.
   """
   @spec threshold(map() | nil, String.t() | nil) :: pos_integer()
-  def threshold(%{overrides: %{spool_threshold_bytes: bytes}}, _tenant_id)
+  def threshold(%{directives: %{spool_threshold_bytes: bytes}}, _tenant_id)
       when is_integer(bytes),
       do: bytes
 
-  def threshold(_pipeline_meta, tenant_id), do: Settings.get_spool_threshold_bytes(tenant_id)
+  def threshold(_metadata, tenant_id), do: Settings.get_spool_threshold_bytes(tenant_id)
 
   @doc """
   A new, empty spool. Options: `:exchange_id` and `:side` (the record id

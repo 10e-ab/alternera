@@ -10,7 +10,7 @@ defmodule ReactiveProxy.SystemTest.BridgeH1ToH2PipelineParityTest do
   H1→H2 bridge response path that the spy-injection work uncovered.
 
     1. **`pipelines_applied` / `applied_pipeline_ids` recording.** The H1→H1
-       `do_emit_recording/4` thread `parsed.pipeline_meta` into the
+       `do_emit_recording/4` thread `parsed.metadata` into the
        recording context so `http_exchanges` rows show which pipelines
        fired. `emit_bridge_recording/4` used to omit this; now it
        mirrors the H1→H1 ctx shape.

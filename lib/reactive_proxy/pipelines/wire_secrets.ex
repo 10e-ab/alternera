@@ -32,6 +32,16 @@ defmodule ReactiveProxy.Pipelines.WireSecrets do
   through `unstamp/1` or `unstamp_term/1`, which leaves `{{secret.NAME}}`.
   A place that missed it would show a dead token, never a value.
 
+  Nothing searches an exchange that holds no stamp. The exchange says
+  which of its parts a step left one in (`Proxy.ExchangeMetadata`'s
+  `secrets`, set by `Pipelines.Runner` from `Pipelines.SecretParts`, no
+  text searched): the recorder's prepared request carries it as
+  `metadata` (`unstamp_exchange/2`), a door's test request as `:secrets`
+  (`unstamp_request/1`), and one that names no part comes back as it
+  was. One that names a part is searched whole, since a step that copies
+  a value can carry a stamp into a part no step wrote a secret to. A map
+  that does not say is searched.
+
   Nothing the proxy sends the client holds it either. A response is never
   resolved; what a step writes toward the client is unstamped where it
   leaves the steps: an answer (Respond, a Script's, On error's) and a held
@@ -68,6 +78,7 @@ defmodule ReactiveProxy.Pipelines.WireSecrets do
   """
 
   alias ReactiveProxy.Pipelines.TenantVars
+  alias ReactiveProxy.Proxy.ExchangeMetadata
 
   @token_bytes 16
 
@@ -140,8 +151,15 @@ defmodule ReactiveProxy.Pipelines.WireSecrets do
   unstamped (`unstamp_term/1`): the URL, path, query and headers, and the
   body. What a mock or test is matched against, so a condition holding
   `{{secret.NAME}}` compares with what the step's setting wrote.
+
+  A door's request says which parts of its exchange a step left a stamped
+  reference in (`:secrets`, `Proxy.ExchangeMetadata`): one that says none
+  comes back as it is, without a search. One that does not say (a request
+  built elsewhere) is searched.
   """
   @spec unstamp_request(map()) :: map()
+  def unstamp_request(%{secrets: []} = request), do: request
+
   def unstamp_request(request) when is_map(request) do
     Enum.reduce(@request_fields, request, fn field, acc ->
       case acc do
@@ -164,6 +182,32 @@ defmodule ReactiveProxy.Pipelines.WireSecrets do
     do: %{response | headers: unstamp_term(headers)}
 
   def unstamp_response(response), do: response
+
+  @doc """
+  A recorder's prepared request and its response, unstamped
+  (`unstamp_term/1`, `unstamp_response/1`), unless the exchange's metadata
+  says no step left a stamped reference in any part of it
+  (`Proxy.ExchangeMetadata`'s `secrets`, which the prepared request
+  carries as `metadata`): then both come back as they are, unsearched. A
+  prepared request without metadata (a tunnel's, built before any
+  pipeline could run) is searched.
+
+  Which parts hold one is not used to search less: a step that copies a
+  value (a Transform from a header into the body) can carry a stamp into
+  a part no step wrote a secret to, so an exchange that holds one is
+  searched whole.
+  """
+  @spec unstamp_exchange(map(), map() | nil) :: {map(), map() | nil}
+  def unstamp_exchange(prepared_request, response) do
+    if stamped?(prepared_request),
+      do: {unstamp_term(prepared_request), unstamp_response(response)},
+      else: {prepared_request, response}
+  end
+
+  defp stamped?(%{metadata: %{} = metadata}),
+    do: ExchangeMetadata.get(metadata, :secrets) != []
+
+  defp stamped?(_prepared_request), do: true
 
   defp marks do
     case :persistent_term.get(@marks_key, nil) do

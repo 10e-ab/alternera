@@ -119,7 +119,7 @@ if opts[:help] do
     --pipeline-profile <p>  Run with a pipeline profile installed on the Load Test tenant:
                        none (default), headers, transform:stream, transform:full,
                        script:stream, script:full, branching, request_step, secrets,
-                       large_body:request
+                       secrets:body, large_body:request
     --mode <m>         interpreted (default) or compiled; profile none is always interpreted
                        With any of the three, the report label is pl-<profile>-<door>-<mode>-<protocol>
     --held-budget-mb <n>  Run with the proxy's held-bytes budget cut to n MiB (put back after)

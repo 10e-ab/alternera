@@ -136,8 +136,12 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   def find_match_measured(request, tenant_id, opts \\ []) do
     started = System.monotonic_time(:microsecond)
 
+    # Stripped of its secret stamps only when a test is evaluated: a host
+    # with no tests is answered from the request as it came.
     {result, mode} =
-      TestMatcher.find_matching_test_with_mode(WireSecrets.unstamp_request(request), tenant_id)
+      TestMatcher.find_matching_test_with_mode(request, tenant_id,
+        prepare: &WireSecrets.unstamp_request/1
+      )
 
     lookup_us = System.monotonic_time(:microsecond) - started
     pass = Keyword.get(opts, :pass, 1)

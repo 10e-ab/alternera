@@ -354,9 +354,16 @@ spins until the response arrives.
   (how long the proxy took to decide which mock or spy, if any, answers
   the request, every lookup added together; the tooltip says how it was
   answered: compiled, interpreted, or no host tests when no test names
-  the host; absent when a pipeline answered first) and **Retries**
-  (upstream attempts before this response; shown only when there were
-  any).
+  the host; absent when a pipeline answered first), **Metadata** and
+  **Retries** (upstream attempts before this response; shown only when
+  there were any). **Metadata** is what the proxy noted about the
+  exchange as it handled it, shown only when there is something: which
+  parts of it a pipeline step wrote a secret into (**Secrets written
+  to**: URL, request headers or body, response headers or body,
+  variables), how its bodies went through the pipelines (**Body**: held
+  whole or streamed, per side, and spooled to disk when a held body was
+  larger than the spool threshold) and whether a mock or a spy was its
+  test (**Test**). Exchanges recorded before this field existed show none.
 - **Pipelines** — when pipelines applied: **Applied Pipelines**, the
   pipelines that matched, with the evaluation mode (**COMPILED** or
   **INTERPRETED**), the request-head time and the compiled pipelines
@@ -621,7 +628,9 @@ A secret a pipeline step sends (`{{secret.NAME}}`, see
 its reference wherever the step put it, whether redaction is on or off:
 the proxy puts the value in only as it writes the request to the
 upstream, after the recording has taken the request; the tenant's lists
-still apply to everything else.
+still apply to everything else. The exchange's **Metadata** says which
+parts a step wrote a secret into, and
+[**Secret Written To**](search.md#advanced-search) finds them.
 
 Body redaction has one limit: a body spilled to a file and larger than
 32 MiB is stored exactly as the upstream sent it, because it is never

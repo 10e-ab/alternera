@@ -58,6 +58,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       :upstream,
       :on_error,
       :parent_exchange_id,
+      :metadata,
       :request_headers,
       :response_headers,
       :query_params,
@@ -148,6 +149,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :upstream,
         :on_error,
         :parent_exchange_id,
+        # What happened to the exchange (`Proxy.ExchangeMetadata`)
+        :metadata,
         :response_headers,
         :response_text_body,
         :response_binary_body,
@@ -905,6 +908,22 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       public? true
 
       description "The exchange whose pipeline's Request step made this call."
+    end
+
+    # What happened to the exchange, as the code that made it true recorded
+    # it (`Proxy.ExchangeMetadata`, the vocabulary): the parts of the
+    # exchange a pipeline step left a stamped secret reference in
+    # (`secrets`), how its bodies went through the pipelines (`body`), and
+    # whether a mock answered it or a spy watched it (`test_kind`). Only the
+    # facts that were set are stored: `{}` for an exchange none of them
+    # happened to, and for every row recorded before the column. Read it
+    # through `ExchangeMetadata.get/2`.
+    attribute :metadata, :map do
+      allow_nil? false
+      default %{}
+      public? true
+
+      description ~s{What happened to the exchange, by fact, only those that were set: "secrets", the parts a pipeline step left a secret reference in ("url", "request_headers", "request_body", "response_headers", "response_body", "variables"); "body", how its bodies went through the pipelines ("request_held", "request_streamed", "response_held", "response_streamed", "spooled"); "test_kind", "mock" when a mock answered it or "spy" when a spy watched it. An empty map when none was set, and on rows recorded before this field.}
     end
 
     attribute :client_ip, :string do

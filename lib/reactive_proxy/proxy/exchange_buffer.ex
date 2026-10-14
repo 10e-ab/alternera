@@ -486,6 +486,9 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
       on_error: Map.get(exchange, :on_error),
       # The monitor's "called by" link and the child-call filter.
       parent_exchange_id: Map.get(exchange, :parent_exchange_id),
+      # What the exchange's metadata records (`Proxy.ExchangeMetadata`):
+      # the detail's Metadata field and the test badge's kind.
+      metadata: Map.get(exchange, :metadata, %{}),
       # Traffic direction (feature 026): lets the monitor's live-stream
       # handler apply the direction filter and render the in/out badge
       # without a DB round-trip. Builders that predate the field omit it —
@@ -528,7 +531,11 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
     tenant_id = exchange.tenant_id
 
     if matching_pipelines != [] do
-      Pipelines.Engine.save_pipeline_executions(matching_pipelines, exchange.id, tenant_id)
+      # The recorder's rows (`Engine.execution_rows/2`), already free of
+      # the exchange's token.
+      Pipelines.Engine.save_pipeline_executions(matching_pipelines, exchange.id, tenant_id,
+        unstamped: true
+      )
     end
   end
 

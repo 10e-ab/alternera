@@ -5,6 +5,7 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswerTest do
   """
   use ExUnit.Case, async: true
 
+  alias ReactiveProxy.Proxy.ExchangeMetadata
   alias ReactiveProxy.Proxy.Streaming.LocalAnswer
 
   describe "for_stop/1" do
@@ -139,29 +140,26 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswerTest do
   describe "request_stop/1" do
     test "the cascade's answer or failure" do
       stop = %{status: :respond, answer: %{status: 200}}
-      assert LocalAnswer.request_stop(%{result: stop}) == stop
-      assert LocalAnswer.request_stop(%{result: %{status: :cont}}) == nil
-      assert LocalAnswer.request_stop(%{result: nil}) == nil
-      assert LocalAnswer.request_stop(nil) == nil
+      assert LocalAnswer.request_stop(%ExchangeMetadata{result: stop}) == stop
+      assert LocalAnswer.request_stop(%ExchangeMetadata{result: %{status: :cont}}) == nil
+      assert LocalAnswer.request_stop(%ExchangeMetadata{}) == nil
     end
   end
 
   describe "put_recording/2" do
     test "an answer marks the exchange answered by a pipeline" do
-      meta = %{applied_pipelines: [], matching_pipelines: []}
       stop = %{status: :respond, answer: %{status: 200}, handled_by: nil, step_id: "r"}
-      assert %{answered_by: "pipeline"} = LocalAnswer.put_recording(meta, stop)
+      assert %{answered_by: "pipeline"} = LocalAnswer.put_recording(%ExchangeMetadata{}, stop)
     end
 
     test "a failure does not" do
-      meta = %{applied_pipelines: [], matching_pipelines: []}
       stop = %{status: :error, error: nil, handled_by: nil}
-      refute Map.has_key?(LocalAnswer.put_recording(meta, stop), :answered_by)
+      assert LocalAnswer.put_recording(%ExchangeMetadata{}, stop).answered_by == nil
     end
 
-    test "nil meta and nil stop pass through" do
-      assert LocalAnswer.put_recording(nil, %{status: :respond}) == nil
-      assert LocalAnswer.put_recording(%{a: 1}, nil) == %{a: 1}
+    test "a nil stop passes the metadata through" do
+      meta = %ExchangeMetadata{pipelines_applied: true}
+      assert LocalAnswer.put_recording(meta, nil) == meta
     end
   end
 end

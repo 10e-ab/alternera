@@ -49,6 +49,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   alias ReactiveProxy.Pipelines.StepOutcomes
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.BodySpool
+  alias ReactiveProxy.Proxy.ExchangeMetadata
   alias ReactiveProxy.Proxy.HeldBytesBudget
   alias ReactiveProxy.Proxy.Streaming.LocalAnswer
   alias ReactiveProxy.Settings.Defaults
@@ -710,6 +711,27 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   end
 
   @doc """
+  A side's body outcome on the exchange's metadata: on the executions of
+  the applied pipelines (`record_outcome/3`), and as how the body went
+  through them (`ExchangeMetadata`'s `body`): held whole for its steps, or
+  streamed through them. A skipped body phase says nothing of the body.
+  """
+  @spec record_on(ExchangeMetadata.t(), side(), outcome()) :: ExchangeMetadata.t()
+  def record_on(%ExchangeMetadata{} = meta, side, outcome) do
+    meta
+    |> ExchangeMetadata.update_pipelines(&record_outcome(&1, side, outcome))
+    |> ExchangeMetadata.add(:body, body_facts(side, outcome))
+  end
+
+  defp body_facts(side, {status, _outcomes}) when status in [:applied, :unchanged],
+    do: [if(side == :request, do: :request_held, else: :response_held)]
+
+  defp body_facts(side, {:streamed, _outcomes}),
+    do: [if(side == :request, do: :request_streamed, else: :response_streamed)]
+
+  defp body_facts(_side, {:skipped, _reason}), do: []
+
+  @doc """
   Records what became of one side's body in the execution data the
   recorder writes, for every pipeline in `pipelines` with a step that
   asked for that side. `outcome` is what `rewrite/6` returned for
@@ -758,22 +780,15 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   """
   @spec record_stream_failure(map() | nil, side(), %{outcomes: list()}, Runner.stream_failure()) ::
           {map() | nil, term()}
-  def record_stream_failure(pipeline_meta, side, plan, failure) do
+  def record_stream_failure(%ExchangeMetadata{} = meta, side, plan, failure) do
     {outcomes, stop} = Runner.stream_failed(plan.outcomes, failure)
 
-    pipeline_meta =
-      case pipeline_meta do
-        %{} = meta ->
-          meta
-          |> Map.update(:applied_pipelines, [], &record_outcome(&1, side, {:streamed, outcomes}))
-          |> Map.update(:matching_pipelines, [], &record_outcome(&1, side, {:streamed, outcomes}))
-          |> LocalAnswer.put_recording(stop)
+    meta =
+      meta
+      |> record_on(side, {:streamed, outcomes})
+      |> LocalAnswer.put_recording(stop)
 
-        nil ->
-          nil
-      end
-
-    {pipeline_meta, stream_failure_termination(side, failure)}
+    {meta, stream_failure_termination(side, failure)}
   end
 
   defp stream_failure_termination(side, %{error: error} = failure) do
@@ -851,9 +866,9 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   the pipelines. `Streaming.Recording` hands it to the recorder.
   """
   @spec put_rewritten(map(), :request | :response, binary(), String.t() | nil) :: map()
-  def put_rewritten(pipeline_meta, side, body, content_type) when is_map(pipeline_meta) do
+  def put_rewritten(%ExchangeMetadata{} = meta, side, body, content_type) do
     entry = %{body: body, content_type: content_type}
-    Map.update(pipeline_meta, :rewritten_bodies, %{side => entry}, &Map.put(&1, side, entry))
+    %{meta | rewritten_bodies: Map.put(meta.rewritten_bodies, side, entry)}
   end
 
   defp rewritable(coding) when coding in @rewritable_codings, do: :ok

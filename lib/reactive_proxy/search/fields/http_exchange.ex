@@ -22,6 +22,7 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
   import Ash.Expr
   require Logger
 
+  alias ReactiveProxy.Proxy.ExchangeMetadata
   alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Search.FieldOps
   alias ReactiveProxy.Search.MaskedSearch
@@ -325,6 +326,24 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
 
   def apply_condition(query, "pipelines_applied", operator, value, negate),
     do: FieldOps.apply_boolean_field(query, :pipelines_applied, operator, value, negate)
+
+  # A part a pipeline step left a secret reference in (`metadata.secrets`,
+  # `Proxy.ExchangeMetadata`), or `any` part. An exchange recorded before
+  # the column, or one no step wrote a secret into, holds none: a negated
+  # match keeps it.
+  def apply_condition(query, "secrets", operator, value, negate)
+      when operator in ["eq", "not_eq"] do
+    case secrets_condition(value) do
+      {:ok, matches} ->
+        if FieldOps.negated?(operator, negate),
+          do: filter(query, not (^matches)),
+          else: filter(query, ^matches)
+
+      :error ->
+        Logger.warning("Search: secrets is not a part of an exchange: #{inspect(value)}")
+        if FieldOps.negated?(operator, negate), do: query, else: filter(query, false)
+    end
+  end
 
   def apply_condition(query, "test_result", operator, value, negate),
     do: apply_test_result_field(query, operator, value, negate)
@@ -1015,6 +1034,7 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
       "proxy_user_id",
       "connection_id",
       "parent_exchange_id",
+      "secrets",
       "proxy_user_name",
       "proxy_user",
       "headers",
@@ -1047,6 +1067,31 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
       "auth_ip"
     ] or is_map_key(@load_test_tag_headers, field)
   end
+
+  @secret_part_names Enum.map(ExchangeMetadata.secret_parts(), &Atom.to_string/1)
+
+  defp secrets_condition("any"),
+    do:
+      {:ok,
+       expr(
+         fragment(
+           "jsonb_array_length(COALESCE(? -> 'secrets', '[]'::jsonb)) > 0",
+           ^ref(:metadata)
+         )
+       )}
+
+  defp secrets_condition(part) when part in @secret_part_names,
+    do:
+      {:ok,
+       expr(
+         fragment(
+           "jsonb_exists(COALESCE(? -> 'secrets', '[]'::jsonb), ?)",
+           ^ref(:metadata),
+           ^part
+         )
+       )}
+
+  defp secrets_condition(_other), do: :error
 
   @impl true
   def default_field, do: "url"
@@ -1249,6 +1294,21 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
         type: :string,
         operators: [:contains, :not_contains, :eq, :not_eq],
         label: "Reverse Site ID"
+      },
+      "secrets" => %{
+        type: :enum,
+        operators: [:eq, :not_eq],
+        values: ["any" | Enum.map(ExchangeMetadata.secret_parts(), &Atom.to_string/1)],
+        value_labels: %{
+          "any" => "Any part",
+          "url" => "URL",
+          "request_headers" => "Request headers",
+          "request_body" => "Request body",
+          "response_headers" => "Response headers",
+          "response_body" => "Response body",
+          "variables" => "Variables"
+        },
+        label: "Secret Written To"
       },
       "parent_exchange_id" => %{
         type: :string,

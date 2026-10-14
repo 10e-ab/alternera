@@ -686,18 +686,26 @@ defmodule ReactiveProxy.Pipelines.Engine do
   exchange several copies of the tenant's pipeline definitions. A pipeline
   without execution data (a preview, an older payload) is left out, as
   `save_pipeline_executions/3` leaves it out. Idempotent.
+
+  A step's summary can hold a secret reference it stamped with the
+  exchange's token; the row keeps it as the setting writes it
+  (`Pipelines.WireSecrets`). `unstamped: true` says the caller's pipelines
+  are already free of the token: the recorder's are, its prepared request
+  was unstamped whole, or held none (`WireSecrets.unstamp_exchange/2`), so
+  they are not searched again.
   """
-  @spec execution_rows([map()]) :: [%{id: term(), execution_data: map()}]
-  def execution_rows(applied_pipelines) when is_list(applied_pipelines) do
-    # A step's summary can hold a secret reference it stamped with the
-    # exchange's token; the row keeps it as the setting writes it
-    # (`Pipelines.WireSecrets`).
+  @spec execution_rows([map()], keyword()) :: [%{id: term(), execution_data: map()}]
+  def execution_rows(applied_pipelines, opts \\ [])
+
+  def execution_rows(applied_pipelines, opts) when is_list(applied_pipelines) do
+    unstamp = if Keyword.get(opts, :unstamped, false), do: & &1, else: &WireSecrets.unstamp_term/1
+
     for %{execution_data: %{} = data} = pipeline <- applied_pipelines do
-      %{id: Map.get(pipeline, :id), execution_data: WireSecrets.unstamp_term(data)}
+      %{id: Map.get(pipeline, :id), execution_data: unstamp.(data)}
     end
   end
 
-  def execution_rows(_other), do: []
+  def execution_rows(_other, _opts), do: []
 
   @doc """
   Saves pipeline executions after an exchange has been created, so they
@@ -707,17 +715,19 @@ defmodule ReactiveProxy.Pipelines.Engine do
   # `HttpExchangeRecorder.record_failed_exchange_async/6` — so the write can be
   # awaited. Every production caller ignores it; tests monitor it instead of
   # sleeping a guess at how long the unlinked Task needs.
-  def save_pipeline_executions(matching_pipelines, exchange_id, tenant_id)
+  def save_pipeline_executions(matching_pipelines, exchange_id, tenant_id, opts \\ [])
+
+  def save_pipeline_executions(matching_pipelines, exchange_id, tenant_id, opts)
       when is_list(matching_pipelines) do
     # Only the rows cross into the task: the closure copies what it holds.
-    rows = execution_rows(matching_pipelines)
+    rows = execution_rows(matching_pipelines, opts)
 
     RecordingTasks.start(fn ->
       bulk_create_pipeline_executions(rows, exchange_id, tenant_id)
     end)
   end
 
-  def save_pipeline_executions(_, _, _), do: :ok
+  def save_pipeline_executions(_, _, _, _), do: :ok
 
   defp bulk_create_pipeline_executions(matching_pipelines, exchange_id, tenant_id) do
     now = DateTime.utc_now()

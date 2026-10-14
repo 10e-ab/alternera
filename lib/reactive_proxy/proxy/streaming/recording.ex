@@ -75,6 +75,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.BodyTee
   alias ReactiveProxy.Proxy.CredentialRedaction
+  alias ReactiveProxy.Proxy.ExchangeMetadata
   alias ReactiveProxy.Proxy.ForwardedTarget
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
@@ -186,7 +187,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
           optional(:alpn_protocol) => binary() | nil,
           optional(:stream_id) => pos_integer() | nil,
           optional(:multiplexed?) => boolean(),
-          optional(:client_protocol) => binary()
+          optional(:client_protocol) => binary(),
+          optional(:metadata) => ExchangeMetadata.t()
         }
 
   @doc """
@@ -1051,6 +1053,30 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
   defp completed?(ctx), do: is_nil(termination(ctx))
 
+  @doc """
+  The fields of a recorder's prepared request that come from the
+  exchange's metadata (`ExchangeMetadata`): the pipeline engine's
+  bookkeeping, from which the recorder also writes the pipeline
+  executions, the test decision window (absent when the request never
+  reached matching, nil / `:skipped` on the row), and `metadata`, the facts
+  the column of that name keeps (`ExchangeMetadata.facts/1`). Every
+  recording path takes them from here (`Streaming.WebsocketUpgrade` too).
+  """
+  @spec exchange_fields(ExchangeMetadata.t()) :: map()
+  def exchange_fields(%ExchangeMetadata{} = meta) do
+    %{
+      pipelines_applied: meta.pipelines_applied,
+      matching_pipelines: meta.pipelines,
+      compiled_pipelines_version: meta.compiled_pipelines_version,
+      pipeline_evaluation_time_us: meta.pipeline_evaluation_time_us,
+      pipeline_evaluation_mode: meta.pipeline_evaluation_mode,
+      record_execution: meta.record_execution,
+      metadata: ExchangeMetadata.facts(meta)
+    }
+    |> maybe_put(:test_matching_time_us, meta.test_matching_time_us)
+    |> maybe_put(:test_matching_mode, meta.test_matching_mode)
+  end
+
   # What happened to the upstream (`http_exchanges.upstream`). An upstream
   # failure is the termination's, whoever answered after it (a dial that
   # failed before an HTTP/2 stream was promoted is answered on the local
@@ -1060,7 +1086,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   # before the dial. Otherwise a completed exchange was called, or replaced
   # when a pipeline answered over it. Nil when the client or the proxy ended
   # the exchange otherwise: the termination says how.
-  defp upstream_outcome(ctx, pipeline_meta) do
+  defp upstream_outcome(ctx, meta) do
     case {termination(ctx), Map.get(ctx, :upstream_called, true)} do
       {{:upstream_aborted, _reason}, _called?} ->
         "failed"
@@ -1072,7 +1098,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         "not_called"
 
       {nil, true} ->
-        if Map.get(pipeline_meta, :answered_by) == "pipeline", do: "replaced", else: "called"
+        if meta.answered_by == "pipeline", do: "replaced", else: "called"
 
       _other ->
         nil
@@ -1083,10 +1109,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   # executions the stop was recorded on (`StepOutcomes.record_stop/2`, the
   # engine's request-phase summary): `handled_by` names the pipeline whose
   # On error ran, `answered_by` beside it says it answered.
-  defp on_error_outcome(pipeline_meta) do
+  defp on_error_outcome(meta) do
     summaries =
-      pipeline_meta
-      |> Map.get(:matching_pipelines, [])
+      meta.pipelines
       |> Enum.map(&get_in(&1, [Access.key(:execution_data, %{}), Access.key(:summary, %{})]))
 
     cond do
@@ -1276,7 +1301,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
     client_ip = Map.get(ctx, :client_ip) || "127.0.0.1"
 
-    pipeline_meta = Map.get(ctx, :pipeline_meta) || %{}
+    meta = Map.get(ctx, :metadata) || %ExchangeMetadata{}
 
     recorded_url = acc.request_url || build_url(scheme, authority, clean_path)
 
@@ -1308,16 +1333,6 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         auth_method: stringify_auth_method(Map.get(ctx, :auth_method)),
         auth_ip: client_ip,
         client_protocol: Map.get(ctx, :client_protocol, "HTTP/2"),
-        # Rule-engine bookkeeping threaded from the H2 holder via
-        # `ctx.pipeline_meta`. Without this, streaming-path exchanges
-        # record `pipelines_applied=false` and nil mode even when the
-        # engine ran. Mirrors `ByteFaithfulForward.stash_pipeline_meta/3`.
-        pipelines_applied: Map.get(pipeline_meta, :pipelines_applied, false),
-        matching_pipelines: Map.get(pipeline_meta, :matching_pipelines, []),
-        compiled_pipelines_version: Map.get(pipeline_meta, :compiled_pipelines_version),
-        pipeline_evaluation_time_us: Map.get(pipeline_meta, :pipeline_evaluation_time_us),
-        pipeline_evaluation_mode: Map.get(pipeline_meta, :pipeline_evaluation_mode),
-        record_execution: Map.get(pipeline_meta, :record_execution, false),
         original_body_size: request_original_size,
         inbound_connection_id: Map.get(ctx, :inbound_connection_id),
         # Traffic direction (feature 026). Reverse-ingress codecs put
@@ -1328,12 +1343,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         reverse_site_id: Map.get(ctx, :reverse_site_id),
         request_trailing_headers: []
       }
+      # What the exchange's metadata says (`ExchangeMetadata`): the
+      # engine's bookkeeping, the test decision window, and the facts the
+      # `metadata` column keeps.
+      |> Map.merge(exchange_fields(meta))
       |> maybe_put(:first_byte_response_time_us, first_byte_response_time_us)
-      # The request's test decision window and how it was answered, set by
-      # the codec's test lookups; absent (nil / `:skipped` on the row) when
-      # the request never reached matching.
-      |> maybe_put(:test_matching_time_us, Map.get(pipeline_meta, :test_matching_time_us))
-      |> maybe_put(:test_matching_mode, Map.get(pipeline_meta, :test_matching_mode))
       |> maybe_put(:request_body_received_us, request_body_received_us)
       # Realizing a truncated-inline capture drops the pre-baked storage map
       # (the recorder must re-run decompression/redaction), so the fact that
@@ -1362,17 +1376,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       # The bodies a rule rewrote, decoded, so the exchange can show the body
       # before and after the rules; the recorder stores them next to the
       # originals (`HttpExchangeRecorder`, `rewritten_bodies`).
-      |> maybe_put(:rewritten_bodies, rewritten_bodies(pipeline_meta, ctx))
+      |> maybe_put(:rewritten_bodies, rewritten_bodies(meta, ctx))
       # Where a pipeline sent the request, when not where the client asked
       # (`Proxy.ForwardedTarget`).
       |> maybe_put(:forwarded_url, forwarded_url)
       |> maybe_put(:forwarded_host, forwarded_host)
       # A pipeline answered the exchange itself (`Streaming.LocalAnswer`).
-      |> maybe_put(:answered_by, Map.get(pipeline_meta, :answered_by))
+      |> maybe_put(:answered_by, meta.answered_by)
       # What happened to the upstream, and whether a pipeline's On error ran:
       # the monitor's badge and filters, without joining the executions.
-      |> maybe_put(:upstream, upstream_outcome(ctx, pipeline_meta))
-      |> maybe_put(:on_error, on_error_outcome(pipeline_meta))
+      |> maybe_put(:upstream, upstream_outcome(ctx, meta))
+      |> maybe_put(:on_error, on_error_outcome(meta))
       # The exchange whose pipeline's Request step made this call; only
       # `Proxy.ForwardCall` sets the ctx key.
       |> maybe_put(:parent_exchange_id, Map.get(ctx, :parent_exchange_id))
@@ -1381,8 +1395,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       # as the forwarded ones are above.
       |> maybe_put(
         :original_request,
-        pipeline_meta
-        |> Map.get(:original_request)
+        meta.original_request
         |> OriginalRequest.for_storage(fn headers ->
           headers
           |> DataRedactor.redact_headers(ctx.tenant_id)
@@ -1395,7 +1408,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       # the recorded response headers are.
       |> maybe_put(
         :original_response,
-        OriginalResponse.for_storage(Map.get(pipeline_meta, :original_response), fn headers ->
+        OriginalResponse.for_storage(meta.original_response, fn headers ->
           headers
           |> Enum.reject(fn {name, _value} -> String.starts_with?(name, ":") end)
           |> headers_to_map()
@@ -1767,10 +1780,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   # An exchange whose bodies carry credentials has them redacted field by
   # field (`CredentialRedaction`); a rewritten copy would carry them in the
   # clear, so none is kept.
-  defp rewritten_bodies(_pipeline_meta, %{redact_credentials: true}), do: nil
+  defp rewritten_bodies(_meta, %{redact_credentials: true}), do: nil
 
-  defp rewritten_bodies(pipeline_meta, _ctx) do
-    case Map.get(pipeline_meta, :rewritten_bodies) do
+  defp rewritten_bodies(meta, _ctx) do
+    case meta.rewritten_bodies do
       %{} = bodies when map_size(bodies) > 0 -> linked_bodies(bodies)
       _ -> nil
     end

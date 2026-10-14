@@ -95,7 +95,8 @@ rewrites the host or the scheme moves the WebSocket dial, through the
 client-SSRF guard like any dial; on a reverse site `WebSocketUpgrade` pins
 the dial to the site's fixed upstream whatever a pipeline rewrote. The
 handshake's exchange row carries what the pipelines did, the fields
-`Recording` copies from `pipeline_meta` on any request, so the pipeline
+every recording takes from the exchange's metadata
+(`Recording.exchange_fields/1`), so the pipeline
 executions are written when the pipelines ask for them; and a spy the
 handshake matched is evaluated against the answer the client got, the
 `101` or a declined upgrade's status, headers and relayed body, and leaves
@@ -853,7 +854,7 @@ before the step; under `fail` it ends the walk. The exchange is the request's `i
 are the id the exchange row is recorded under: the H1 pool forwarder
 mints it when it reads the request head (`exchange_record_id`, kept
 across a pool retry), the holder codec when a stream's HEADERS arrive
-(the stream's `record_id` in `pending_pipeline_meta`), and each puts it
+(the stream's `record_id` in its `pending_meta` entry), and each puts it
 in the pipeline request as `id`. The codec hands the same id to mock and
 spy matching and records the stream under it on every path, mock,
 forwarded, bridged or refused, so the log line, the telemetry, a mock's
@@ -1555,12 +1556,13 @@ The exchange is carried as follows:
   request's `:call_depth` (0 unless the door read a depth off the
   request, <<request-steps>>); a stop of the request phase is
   not carried (the codec reads it from `:pipeline_result`), and each later
-  phase starts with none. Each codec puts it in its per-exchange
-  `pipeline_meta` under `:exchange` whenever a pipeline applied: `H1PoolForwarder` on `parsed`,
-  `H2HolderCodec` in the pending meta until the stream opens upstream and
-  in the stream entry after, the H1→H2 bridge translator on its state
-  (handed over by the H1 forwarder at start), and `MockResponseSteps` in
-  the meta it is given.
+  phase starts with none. Each codec keeps it in the exchange's metadata
+  (`Proxy.ExchangeMetadata`, its `exchange` field) whenever a pipeline
+  applied: `H1PoolForwarder` on `parsed.metadata`, `H2HolderCodec` in the
+  pending entry until the stream opens upstream and in the stream entry
+  after, the H1→H2 bridge translator on its state (handed over by the H1
+  forwarder at start), and `MockResponseSteps` in the metadata it is
+  given.
 * `Runner.run_body/5` and `Runner.run_response/3` take and return it, and
   `BodyRewrite.rewrite/7` and `ResponsePipelineTransforms.apply_recorded/4`
   pass it through for the codecs; the four-, two- and six-argument
@@ -1753,20 +1755,74 @@ are read once per request that carries a reference
 (`TenantVars.scope/2`, an ETS read); a request without `{{secret.`
 costs one `:binary.match/2` per head or body.
 
+*Which parts hold one.* An exchange says which of its parts a step left
+a stamped reference in: `secrets` in its metadata (`Proxy.ExchangeMetadata`),
+any of `url`, `request_headers`, `request_body`, `response_headers`,
+`response_body` and `variables`. Nothing searches text to find out. When
+a step is prepared, `Pipelines.SecretParts.of/4` names two lists for it
+from its plugin, its settings and its direction: the parts its own
+`{{secret.NAME}}` references can land in (none for a step whose settings
+name no secret, for Respond and Fail, for a response-direction Rewrite
+and for a Request step, whose references go into its call), and every
+part it writes at all. When the step runs, `Runner`'s
+`note_secret_parts/3` adds the first list when the step's scope carries
+the exchange's token, and the second when the exchange already holds a
+secret, since a step that copies a value (a Transform from a header into
+the body, a Rewrite from a variable) can carry the stamp anywhere it
+writes. Both are supersets of what one run does; a step of a pipelines
+module compiled before the lists existed counts as writing every part,
+until the tenant compiles again. The parts ride the request phase's state
+across the cascade (`pipeline_state.secrets`), the runner's exchange in
+the later phases, and the H1→H2 translator's summary
+(`response_secrets`); every codec site that keeps the runner's exchange
+adds them to the metadata (`ExchangeMetadata.update_exchange/2`). A
+Request step's call starts with the parts it carries
+(`SecretParts.of_call/3`: its own URL and headers when they name a
+secret, and its whole request when its caller holds one) through
+`forward_call.secrets`; a call that does not say counts its whole
+request. The row records the parts in `http_exchanges.metadata`.
+
 *Where the token comes off.* Nothing the proxy keeps or shows holds the
 token: `WireSecrets.unstamp_term/1` puts every stamped reference back to
-`{{secret.NAME}}` in the request the recorder takes
-(`HttpExchangeRecorder.record_exchange_async/4`,
-`build_and_record_async/4`, `record_failed_exchange_async/7`), the
-pending row (`Recording`), the execution rows
-(`Engine.execution_rows/1`), a played step's saved output
-(`StepOutputs.entry/2`) and the preview's result (`Preview.run/3`). The
-request a mock or test is matched against is unstamped by
-`WireSecrets.unstamp_request/1` in `TestExecutor` (`execute_timed/2`,
-`find_match/2`, `find_match_measured/3`, `execute_matched/5`), so a
-condition holding `{{secret.NAME}}` still matches. A term without a
-reference comes back untouched, without allocating. A place that missed
-the strip would show a dead token, never a value.
+`{{secret.NAME}}` in the request the recorder takes, the pending row
+(`Recording`), the execution rows (`Engine.execution_rows/2`), a played
+step's saved output (`StepOutputs.entry/2`) and the preview's result
+(`Preview.run/3`). The request a mock or test is matched against is
+unstamped by `WireSecrets.unstamp_request/1` in `TestExecutor`
+(`execute_timed/2`, `find_match/2`, `find_match_measured/3`,
+`execute_matched/5`), so a condition holding `{{secret.NAME}}` still
+matches. A term without a reference comes back untouched, without
+allocating. A place that missed the strip would show a dead token, never
+a value.
+
+Where the exchange's parts are known, an exchange that holds none is not
+searched at all: the recorder's `record_exchange_async/4` and
+`build_and_record_async/4` go through `WireSecrets.unstamp_exchange/2`,
+which takes the prepared request's `metadata` and returns both as they
+came when it names no part, and the execution rows built from that
+prepared request are not searched again (`unstamped: true`). The door's
+test request carries `:secrets` (H1 from `parsed.metadata`, H2 from the
+stream's pending entry, found by its exchange id), and
+`unstamp_request/1` returns a request whose `:secrets` is `[]` as it
+is. One that holds a stamp is stripped only when a test is evaluated:
+`TestExecutor.find_match_measured/3` hands the strip to
+`TestMatcher.find_matching_test_with_mode/3` as `prepare:`, which runs it
+only when the host no-match cache said nothing and the tenant's host index
+names a test for the request's host: both read the host alone, and a
+request whose host has no tests matches nothing, stripped or not. Measured under load before that
+(2026-10-14, a header and a query secret on every request of a tenant
+with no tests), the strip's allocation set the recorded test matching to
+about 150 µs at p50 against 2 µs for the same traffic without a secret. One that names a part is searched whole, not only there: the copies
+above make the parts a statement of where a step wrote, not of where its
+stamp ended up. A map that does not say (a tunnel's prepared request,
+`record_failed_exchange_async/7`'s, `run_test_executor/4`'s own
+request) is searched. The pending row, a played step and the preview,
+built on demand, are searched always. Each search costs one
+`:binary.match/2` with the five marks compiled once
+(`:binary.compile_pattern/1`, in `:persistent_term`) per text: given the
+list, `:binary.match/2` built its search structure on every call, about
+7 µs a string against 0.3 µs, and every request a test was matched
+against and every recorded exchange went through it.
 
 Nothing the proxy sends the client holds it either: a response is
 never resolved, and every write a step makes toward the client is
@@ -1849,9 +1905,10 @@ fetch and the evaluation agree on it.
 The request carries bookkeeping either way, the evaluation mode and
 time, the compiled version, `record_execution` and `directives`, the
 merged directives of the pipelines that fired. The codecs copy them into
-`pipeline_meta`, the directives as `pipeline_meta.overrides`, which is
-what the forwarders read (<<streaming-path>>); it is `%{}` unless a
-Configuration step matched on a licensed installation.
+the exchange's metadata (`ExchangeMetadata.from_engine/3`), the
+directives as its `directives`, which is what the forwarders read
+(<<streaming-path>>); it is `%{}` unless a Configuration step matched on
+a licensed installation.
 
 Which pipelines fired is written after the exchange is recorded, as one
 row per applied pipeline in the partitioned `pipeline_executions` table,
@@ -2287,7 +2344,7 @@ A held body is kept in memory up to the exchange's spool threshold and
 past it in a file (`Proxy.BodySpool`, below), so a hold's size is not
 bounded by memory. The threshold is `BodySpool.threshold/2`: a
 Configuration step's `spool_threshold_bytes` when one set it
-(`pipeline_meta.overrides`, 65,536 to 1,073,741,824), else the tenant's
+(the metadata's `directives`, 65,536 to 1,073,741,824), else the tenant's
 `spool_threshold_bytes` (`Settings.get_spool_threshold_bytes/1`, default
 `Defaults.spool_threshold_bytes/0`, 1 MiB, and never below
 `Defaults.spool_threshold_min_bytes/0`, 64 KiB, the inline threshold
@@ -2573,7 +2630,7 @@ arrived. A spy's assertions are the exception on the response side: they
 run after the rewrite, so its test execution holds the result of
 evaluating the rewritten body. The rewritten body is recorded too, decoded, so the monitor and a
 pipeline execution can show the body before and after the pipelines: the
-codec puts it in `pipeline_meta` with `BodyRewrite.put_rewritten/4` (the H1→H2
+codec puts it in the exchange's metadata with `BodyRewrite.put_rewritten/4` (the H1→H2
 translator returns it on its summary as `response_rewritten_body`),
 `Streaming.Recording` passes it on, and
 `HttpExchangeRecorder.store_rewritten_bodies/3` hands it to
@@ -2617,7 +2674,7 @@ client's scheme, authority and path, the same identity mock and spy
 matching use (`with_original_identity/2`). Where the request went is
 recorded apart, in `http_exchanges.forwarded_url` and `forwarded_host`
 (`Proxy.ForwardedTarget`), for a request whose target or `Host` a
-pipeline changed: the codec sets `pipeline_meta.target_rewritten?` when
+pipeline changed: the codec sets the metadata's `target_rewritten` when
 the engine's output names another URL than its input
 (`HttpUtils.build_url/1`, as `transformed_url` is read) or another `Host`
 (`ForwardedTarget.moved?/2`), and passes the dialed address to
@@ -2656,7 +2713,7 @@ it says the forwarded URL is not recorded.
 For a
 request the pipelines changed (a `:transformed` decision), the codec
 also puts the engine's input, the head as the client sent it, into
-`pipeline_meta.original_request` (`Proxy.OriginalRequest`): the H1 pool
+the metadata's `original_request` (`Proxy.OriginalRequest`): the H1 pool
 forwarder in `handle_pipeline_decision/3`, the holder codec in
 `pipeline_outcome/3`. `Streaming.Recording` redacts its headers as it
 redacts the forwarded ones (`DataRedactor.redact_headers/2`, credential
@@ -2674,11 +2731,11 @@ codec's `maybe_apply_response_transformations/3` passes a block without
 translator receive trailers apart from the head and never hand them to
 the steps.
 When the steps changed them, the codec puts the headers it handed to the
-steps into `pipeline_meta.original_response` (`Proxy.OriginalResponse`):
+steps into the metadata's `original_response` (`Proxy.OriginalResponse`):
 the H1 pool forwarder in `maybe_apply_response_transformations/4`, the
 holder codec in `maybe_apply_response_transformations/3`, the H1-to-H2
 translator on its summary (`response_original_h1_headers`), which
-`emit_bridge_recording/4` moves into the pipeline meta, and
+`emit_bridge_recording/4` moves into the metadata, and
 `MockResponseSteps.apply/4` for a mock's answer, with the mock's headers.
 `Streaming.Recording` drops pseudo-headers and redacts them as it redacts
 the returned ones, and the recorder stores them in

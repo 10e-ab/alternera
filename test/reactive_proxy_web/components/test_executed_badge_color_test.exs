@@ -104,6 +104,25 @@ defmodule ReactiveProxyWeb.Components.TestExecutedBadgeColorTest do
     refute html =~ "bg-orange-100"
   end
 
+  test "the row's recorded kind names the badge over the loaded test's", %{tenant: tenant} do
+    # A mock-typed test whose exchange was recorded as a spy reads as a spy:
+    # the kind no longer depends on the test as it is now.
+    test = create_test!(tenant, :mock)
+
+    html =
+      render_component(&HttpExchangeComponents.test_executed_badge/1,
+        test_executed: true,
+        test_id: test.id,
+        tenant_id: tenant.id,
+        test_assertion_failed: true,
+        test_kind: :spy
+      )
+
+    assert html =~ "bg-red-700"
+    refute html =~ "bg-orange-100"
+    assert html =~ "Spy"
+  end
+
   test "a mock flagged on the exchange is orange even without an execution row", %{tenant: tenant} do
     # The exchange carries `test_assertion_failed` directly; the badge must not
     # need the execution row to colour it.

@@ -173,7 +173,7 @@ show_usage() {
     echo "                              listener through a load-reverse.test site (http, https, http2)"
     echo "  --pipeline-profile <name>   none (default), headers, transform:stream, transform:full,"
     echo "                              script:stream, script:full, branching, request_step, secrets,"
-    echo "                              large_body:request"
+    echo "                              secrets:body, large_body:request"
     echo "  --mode interpreted|compiled Evaluation mode for the profile (default interpreted)"
     echo "  --held-budget-mb <n>        Cut the held-bytes budget to n MiB for the run (L-3)"
     echo "  --abort-ratio <r>           With -P large and POST/PUT: abort this share of uploads (L-4)"

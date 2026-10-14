@@ -299,4 +299,52 @@ defmodule ReactiveProxy.Pipelines.WireSecretsTest do
       assert WireSecrets.resolve_head(line, block, tenant.id, nil) == {:ok, line, block}
     end
   end
+
+  describe "an exchange that says which parts hold a stamp" do
+    setup %{token: token} do
+      stamped = WireSecrets.stamp("TOKEN", token)
+      %{stamped: stamped}
+    end
+
+    test "a request whose parts are none comes back as it is, unsearched", %{stamped: stamped} do
+      # Holding a stamp anyway shows nothing searched it: the request says
+      # none is there, and the producer is the one who would know.
+      request = %{url: "http://x/a", headers: %{"x" => stamped}, secrets: []}
+      assert WireSecrets.unstamp_request(request) === request
+    end
+
+    test "a request with a part, or that does not say, is searched whole", %{stamped: stamped} do
+      for request <- [
+            %{url: "http://x/a", headers: %{"x" => stamped}, secrets: [:url]},
+            %{url: "http://x/a", headers: %{"x" => stamped}}
+          ] do
+        assert WireSecrets.unstamp_request(request).headers == %{"x" => "{{secret.TOKEN}}"}
+      end
+    end
+
+    test "a recorded exchange whose metadata names no part is not searched", %{stamped: stamped} do
+      prepared = %{url: "http://x/a", headers: %{"x" => stamped}, metadata: %{}}
+      response = %{headers: %{"y" => stamped}}
+
+      assert WireSecrets.unstamp_exchange(prepared, response) == {prepared, response}
+    end
+
+    test "a recorded exchange whose metadata names a part, or that has none, is unstamped whole",
+         %{stamped: stamped} do
+      response = %{headers: %{"y" => stamped}}
+
+      for prepared <- [
+            %{
+              headers: %{"x" => "a"},
+              body: stamped,
+              metadata: %{"secrets" => ["request_headers"]}
+            },
+            %{headers: %{"x" => "a"}, body: stamped}
+          ] do
+        {request, response} = WireSecrets.unstamp_exchange(prepared, response)
+        assert request.body == "{{secret.TOKEN}}"
+        assert response.headers == %{"y" => "{{secret.TOKEN}}"}
+      end
+    end
+  end
 end

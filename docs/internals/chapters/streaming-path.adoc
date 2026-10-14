@@ -195,7 +195,7 @@ whether this exchange bridges. Bridging is on when the tenant sets
 `outbound_protocol_preference` names HTTP/2, or when it is required
 because the tenant's outbound set has no HTTP/1.1 variant. A
 `protocol_preference` override, set by a Configuration step of a matched
-pipeline and read from `pipeline_meta.overrides` (<<interception>>),
+pipeline and read from the exchange metadata's `directives` (<<interception>>),
 replaces the tenant
 preference in that decision for its one request, and nothing more: the
 outbound set, the bridge control and the policy check below still apply,

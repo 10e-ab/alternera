@@ -101,6 +101,7 @@ defmodule ReactiveProxy.Plugins.Request do
   require Logger
 
   alias ReactiveProxy.Pipelines.Body
+  alias ReactiveProxy.Pipelines.SecretParts
   alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Pipelines.Targets
   alias ReactiveProxy.Pipelines.WireSecrets
@@ -815,8 +816,15 @@ defmodule ReactiveProxy.Plugins.Request do
          proxy_user_id: opts.proxy_user_id,
          parent_exchange_id: exchange_id(view),
          # The secret references in the call are stamped with this exchange's
-         # token; the call's exchange resolves them with it (`ForwardCall`).
+         # token; the call's exchange resolves them with it (`ForwardCall`),
+         # and starts out knowing which of its parts hold them.
          secret_token: secret_token(view),
+         secrets:
+           SecretParts.of_call(
+             opts.origin <> opts.path,
+             Enum.map(opts.headers, fn {_name, value} -> value end),
+             Map.get(context, :secrets, [])
+           ),
          depth: Map.get(context, :call_depth, 0) + 1
        }}
     end
