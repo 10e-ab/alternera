@@ -6331,6 +6331,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       parsed
       |> record_step_outcomes(:response, Map.get(summary, :response_step_outcomes, %{}))
       |> update_meta(&ExchangeMetadata.add(&1, :secrets, Map.get(summary, :response_secrets, [])))
+      |> update_meta(&ExchangeMetadata.put_phase_us(&1, Map.get(summary, :pipeline_phase_us)))
 
     parsed =
       case Map.get(summary, :response_original_h1_headers) do

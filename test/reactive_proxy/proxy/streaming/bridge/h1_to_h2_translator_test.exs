@@ -515,6 +515,40 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       :gen_tcp.close(sock)
     end
 
+    # The response phases run here, not in the owner: what they cost rides
+    # home on the summary, with the request body's the exchange brought.
+    test "the summary carries what each phase cost the door" do
+      tenant = transforming_tenant()
+      exchange = Runner.charge_phase(Runner.exchange(%{headers: %{}}), :request_body, 5)
+
+      header = %{
+        "plugin" => "rewrite",
+        "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"X-A" => "1"}}]}
+      }
+
+      {sock, ref} =
+        start_rewriting_translator(tenant, [%{"action" => "replace", "value" => "rewritten"}],
+          steps: [header],
+          exchange: exchange
+        )
+
+      recv_until(sock, "rewritten", 5_000)
+
+      assert_receive {:h1_to_h2_translator, ^ref,
+                      {:exchange_done,
+                       %{
+                         pipeline_phase_us: %{
+                           request_body: 5,
+                           response: response,
+                           response_body: response_body
+                         }
+                       }}},
+                     5_000
+
+      assert is_integer(response) and is_integer(response_body)
+      :gen_tcp.close(sock)
+    end
+
     test "a body over the tenant's cap but under a pipeline's limit is rewritten" do
       tenant = transforming_tenant(%{body_inspect_max_bytes: 4})
 

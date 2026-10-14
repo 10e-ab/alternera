@@ -2,16 +2,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   @moduledoc """
   LiveComponent for the Metrics tab in the Proxy Monitor.
 
-  Seven sections, in the order an operator asks the questions (FR-013):
+  Eight sections, in the order an operator asks the questions (FR-013):
 
     1. **Traffic** — how much? (aggregated)
     2. **Hosts** — how much, to whom? (recorded connections, per host)
     3. **Speed** — how fast? (aggregated)
-    4. **Front doors** — is ingress healthy? (aggregated + this node's live window)
-    5. **Outbound** — are upstream connections healthy? (aggregated counters +
+    4. **Pipelines** — what do the pipelines cost? (aggregated, tenant figures
+       plus one row per pipeline)
+    5. **Front doors** — is ingress healthy? (aggregated + this node's live window)
+    6. **Outbound** — are upstream connections healthy? (aggregated counters +
        node-local live pool/budget/memory reads)
-    6. **WebSocket** — is relaying healthy? (aggregated)
-    7. **Recording** — is the pipeline keeping up? (aggregated + live)
+    7. **WebSocket** — is relaying healthy? (aggregated)
+    8. **Recording** — is the pipeline keeping up? (aggregated + live)
 
   Every section carries a **source badge** (FR-016a). Three kinds exist and
   they are not interchangeable:
@@ -38,6 +40,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   use ReactiveProxyWeb, :live_component
   require Logger
 
+  alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
   alias ReactiveProxy.Proxy.HeldBytesBudget
   alias ReactiveProxy.Proxy.HostTrafficSummary
@@ -84,6 +87,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   @summary_sort_fields ~w(host connections bytes_sent bytes_received bytes_total)a
   @summary_default_sort_field :bytes_total
   @summary_default_sort_direction :desc
+
+  # The Pipelines section's per-pipeline table, under a prefix of its own for
+  # the same reason. Default sort is the match count, busiest pipeline first.
+  @pipelines_name_param "pipelines_name"
+  @pipelines_sort_param "pipelines_sort"
+  @pipelines_sort_dir_param "pipelines_sort_dir"
+  @pipelines_page_param "pipelines_page"
+  @pipelines_sort_fields ~w(name matched failed request_avg request_p95 response_avg response_p95 executions_written)a
+  @pipelines_default_sort_field :matched
+  @pipelines_default_sort_direction :desc
 
   embed_templates "metrics_tab_content.html"
 
@@ -133,6 +146,27 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       end
     )
     |> derive(
+      :pipelines_view,
+      [
+        :pipeline_rows,
+        :pipelines_search,
+        :pipelines_sort_field,
+        :pipelines_sort_direction,
+        :pipelines_page,
+        :pools_per_page
+      ],
+      fn a ->
+        pipelines_page_view(
+          a.pipeline_rows,
+          a.pipelines_search,
+          a.pipelines_sort_field,
+          a.pipelines_sort_direction,
+          a.pipelines_page,
+          a.pools_per_page
+        )
+      end
+    )
+    |> derive(
       :pools_view,
       [:tenant_pools, :host_search, :sort_field, :sort_direction, :pools_page, :pools_per_page],
       &pools_view/1
@@ -174,6 +208,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     {"websocket_throughput", "WebSocket", "hero-arrows-right-left"},
     {"ssl_handshake", "TLS Handshake", "hero-lock-closed"},
     {"proxy_overhead", "Proxy Overhead", "hero-funnel"},
+    {"pipeline_cost", "Pipelines", "hero-adjustments-horizontal"},
     {"recording_depth", "Recording Queue", "hero-circle-stack"},
     {"queue_pressure", "Queues", "hero-queue-list"},
     {"pools", "Pools", "hero-square-3-stack-3d"},
@@ -241,6 +276,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         "authentication, pipeline matching and steps, test matching. Average " <>
         "per minute, weighted by request count across nodes; the tooltip " <>
         "shows the worst node's p95.",
+    "pipeline_cost" =>
+      "Average time per exchange a pipeline applied to, by part: matching, the " <>
+        "request phases and the response phases (a held body's decoding and " <>
+        "encoding included). Weighted by those exchanges across nodes; the " <>
+        "tooltip shows the worst node's p95. A minute with no such exchange is " <>
+        "a gap.",
     "recording_depth" =>
       "Rows captured but not yet written to the database, one line per " <>
         "recording buffer — the deepest each queue got within the minute. " <>
@@ -342,6 +383,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
      |> assign(:summary_page, 1)
      |> assign(:summary_sort_field, @summary_default_sort_field)
      |> assign(:summary_sort_direction, @summary_default_sort_direction)
+     # Per-pipeline rows (snapshot-backed, follow the node picker). Each row
+     # carries the pipeline's name, read with the rows.
+     |> assign(:pipeline_rows, [])
+     |> assign(:pipeline_rows_loaded?, false)
+     |> assign(:pipelines_search, "")
+     |> assign(:pipelines_page, 1)
+     |> assign(:pipelines_sort_field, @pipelines_default_sort_field)
+     |> assign(:pipelines_sort_direction, @pipelines_default_sort_direction)
      |> assign(:last_refresh, System.system_time(:second))
      |> assign(:paused_at, nil)
      # Time range filter
@@ -544,6 +593,33 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     {:ok, socket}
   end
 
+  # The three tables' search, sort and page, read back from the URL: the
+  # pools, the Hosts summary and the per-pipeline table.
+  defp assign_table_params(socket, assigns) do
+    socket
+    |> assign(:host_search, assigns[:initial_pools_host] || "")
+    |> assign(:sort_field, parse_sort_field(assigns[:initial_pools_sort]))
+    |> assign(:sort_direction, parse_sort_direction(assigns[:initial_pools_sort_dir]))
+    |> assign(:pools_page, SafeParams.to_page(assigns[:initial_pools_page]))
+    |> assign(:summary_search, assigns[:initial_summary_host] || "")
+    |> assign(:summary_sort_field, parse_summary_sort_field(assigns[:initial_summary_sort]))
+    |> assign(
+      :summary_sort_direction,
+      parse_summary_sort_direction(assigns[:initial_summary_sort_dir])
+    )
+    |> assign(:summary_page, SafeParams.to_page(assigns[:initial_summary_page]))
+    |> assign(:pipelines_search, assigns[:initial_pipelines_name] || "")
+    |> assign(
+      :pipelines_sort_field,
+      parse_pipelines_sort_field(assigns[:initial_pipelines_sort])
+    )
+    |> assign(
+      :pipelines_sort_direction,
+      parse_pipelines_sort_direction(assigns[:initial_pipelines_sort_dir])
+    )
+    |> assign(:pipelines_page, SafeParams.to_page(assigns[:initial_pipelines_page]))
+  end
+
   # Reset on every entry to the tab (see TabVisit), so the table's search,
   # sort and page are read back from the URL each time, as the other tabs do.
   defp maybe_initialize(socket, assigns) do
@@ -586,17 +662,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       |> assign(:time_range_minutes, time_range_minutes)
       |> assign(:timeline_graph, initial_timeline_graph)
       |> select_node(presence(assigns[:initial_timeline_node]))
-      |> assign(:host_search, assigns[:initial_pools_host] || "")
-      |> assign(:sort_field, parse_sort_field(assigns[:initial_pools_sort]))
-      |> assign(:sort_direction, parse_sort_direction(assigns[:initial_pools_sort_dir]))
-      |> assign(:pools_page, SafeParams.to_page(assigns[:initial_pools_page]))
-      |> assign(:summary_search, assigns[:initial_summary_host] || "")
-      |> assign(:summary_sort_field, parse_summary_sort_field(assigns[:initial_summary_sort]))
-      |> assign(
-        :summary_sort_direction,
-        parse_summary_sort_direction(assigns[:initial_summary_sort_dir])
-      )
-      |> assign(:summary_page, SafeParams.to_page(assigns[:initial_summary_page]))
+      |> assign_table_params(assigns)
       |> load_pool_data()
       |> load_metrics()
       |> load_timeline_data()
@@ -630,6 +696,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     case validate_atom(value || "", @valid_sort_directions) do
       {:ok, direction} -> direction
       :error -> @summary_default_sort_direction
+    end
+  end
+
+  defp parse_pipelines_sort_field(value) do
+    case validate_atom(value || "", @pipelines_sort_fields) do
+      {:ok, field} -> field
+      :error -> @pipelines_default_sort_field
+    end
+  end
+
+  defp parse_pipelines_sort_direction(value) do
+    case validate_atom(value || "", @valid_sort_directions) do
+      {:ok, direction} -> direction
+      :error -> @pipelines_default_sort_direction
     end
   end
 
@@ -812,6 +892,60 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     |> assign(:perf_reload_after, System.monotonic_time(:second) + @perf_reload_interval_s)
     |> assign(:last_refresh, System.system_time(:second))
     |> load_host_summary(from, to)
+    |> load_pipeline_rows(from, to)
+  end
+
+  # The per-pipeline rows, off the render path like the Hosts table: same
+  # window and node as the tiles, and the tenant's pipeline names read with
+  # them so a row names its pipeline. Without a tenant there are no
+  # pipelines to read.
+  defp load_pipeline_rows(socket, from, to) do
+    tenant_id = socket.assigns.tenant_id
+
+    if tenant_id && connected?(socket) do
+      node = socket.assigns.metrics_node
+
+      start_async(socket, :load_pipeline_rows, fn ->
+        metrics =
+          PerformanceMetrics.get_pipeline_metrics(tenant_id, from: from, to: to, node: node)
+
+        names = pipeline_names(tenant_id)
+        Enum.map(metrics, &Map.put(&1, :name, pipeline_row_name(&1.pipeline_id, names)))
+      end)
+    else
+      socket
+    end
+  end
+
+  # id => name for every pipeline of the tenant, read as the snapshot tables
+  # are (system actor, scoped by the tenant). A failed read leaves every row
+  # named as deleted, which is wrong, so it is logged.
+  defp pipeline_names(tenant_id) do
+    Pipeline
+    |> Ash.Query.select([:id, :name])
+    |> Ash.read(actor: SystemActor.new(), tenant: tenant_id)
+    |> case do
+      {:ok, pipelines} ->
+        Map.new(pipelines, &{&1.id, &1.name})
+
+      {:error, error} ->
+        Logger.error(
+          "[MetricsTab] Failed to read pipeline names for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        %{}
+    end
+  end
+
+  @doc """
+  The name a per-pipeline row shows: the pipeline's, or "Deleted pipeline"
+  and the first 8 characters of its id when the tenant no longer has it.
+  """
+  def pipeline_row_name(pipeline_id, names) do
+    case Map.get(names, pipeline_id) do
+      nil -> "Deleted pipeline #{String.slice(to_string(pipeline_id), 0, 8)}"
+      name -> name
+    end
   end
 
   # Three GROUP BYs over the connection tables, off the render path: the
@@ -1006,6 +1140,49 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     end
   end
 
+  # The Pipelines section's table: same shape again, under its own prefix.
+  def handle_event("search_pipelines", %{"pipelines_name" => search}, socket) do
+    socket =
+      socket
+      |> assign(:pipelines_search, search)
+      |> assign(:pipelines_page, 1)
+      |> sync_pipelines_page()
+
+    notify_parent({:url_params_changed, %{@pipelines_name_param => search}})
+
+    {:noreply, socket}
+  end
+
+  def handle_event("change_pipelines_page", %{"page" => page}, socket) do
+    {:noreply,
+     socket
+     |> assign(:pipelines_page, SafeParams.to_page(page))
+     |> sync_pipelines_page()}
+  end
+
+  def handle_event("sort_pipelines", %{"field" => field, "direction" => direction}, socket) do
+    with {:ok, field_atom} <- validate_atom(field, @pipelines_sort_fields),
+         {:ok, dir_atom} <- validate_atom(direction, @valid_sort_directions) do
+      socket =
+        socket
+        |> assign(:pipelines_sort_field, field_atom)
+        |> assign(:pipelines_sort_direction, dir_atom)
+        |> assign(:pipelines_page, 1)
+        |> sync_pipelines_page()
+
+      notify_parent({:url_params_changed, pipelines_sort_params(field_atom, dir_atom)})
+
+      {:noreply, socket}
+    else
+      :error ->
+        Logger.warning(
+          "Ignoring pipelines sort on #{inspect(field)} #{inspect(direction)}: not a sortable column"
+        )
+
+        {:noreply, socket}
+    end
+  end
+
   # "" is the option naming an earlier window the range's ‹ › stepped back
   # to: nothing to change.
   def handle_event("change_time_range", %{"time_range" => ""}, socket), do: {:noreply, socket}
@@ -1187,6 +1364,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   def handle_async(:load_host_summary, {:exit, reason}, socket) do
     Logger.error("Host summary load crashed: #{inspect(reason)}")
     {:noreply, host_summary_failed(socket)}
+  end
+
+  def handle_async(:load_pipeline_rows, {:ok, rows}, socket) do
+    {:noreply,
+     socket
+     |> assign(:pipeline_rows, rows)
+     |> assign(:pipeline_rows_loaded?, true)
+     |> sync_pipelines_page()}
+  end
+
+  # A crashed read keeps the previous rows: a pipeline that ran must not
+  # vanish from the table because one reload failed.
+  def handle_async(:load_pipeline_rows, {:exit, reason}, socket) do
+    Logger.error("[MetricsTab] Per-pipeline metrics load crashed: #{inspect(reason)}")
+    {:noreply, assign(socket, :pipeline_rows_loaded?, true)}
   end
 
   def handle_async(:load_timeline, {:ok, {:ok, result}}, socket) do
@@ -1454,6 +1646,59 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
       @summary_sort_dir_param => Atom.to_string(direction)
     }
 
+  defp pipelines_sort_params(@pipelines_default_sort_field, @pipelines_default_sort_direction),
+    do: %{@pipelines_sort_param => "", @pipelines_sort_dir_param => ""}
+
+  defp pipelines_sort_params(field, direction),
+    do: %{
+      @pipelines_sort_param => Atom.to_string(field),
+      @pipelines_sort_dir_param => Atom.to_string(direction)
+    }
+
+  # As `sync_summary_page/1`, for the per-pipeline table.
+  defp sync_pipelines_page(socket) do
+    total_count =
+      socket.assigns.pipeline_rows
+      |> filtered_pipelines(socket.assigns.pipelines_search)
+      |> length()
+
+    page =
+      min(socket.assigns.pipelines_page, total_pages(total_count, socket.assigns.pools_per_page))
+
+    send(
+      self(),
+      {:row_expansion,
+       {:expansion_changed,
+        %{@pipelines_page_param => if(page > 1, do: to_string(page), else: "")}}}
+    )
+
+    assign(socket, :pipelines_page, page)
+  end
+
+  @doc "Narrows the per-pipeline rows to names containing the search, any case."
+  def filtered_pipelines(rows, ""), do: rows
+
+  def filtered_pipelines(rows, search) do
+    search_lower = String.downcase(search)
+    Enum.filter(rows, &String.contains?(String.downcase(&1.name), search_lower))
+  end
+
+  @doc "Filters, sorts and pages the per-pipeline rows for one render."
+  def pipelines_page_view(rows, search, sort_field, sort_direction, page, per_page) do
+    sorted =
+      rows
+      |> filtered_pipelines(search)
+      |> sorted_pools(sort_field, sort_direction)
+
+    total_count = length(sorted)
+
+    %{
+      rows: paginated_pools(sorted, page, per_page),
+      total_count: total_count,
+      total_pages: total_pages(total_count, per_page)
+    }
+  end
+
   # As `sync_pools_page/1`, for the Hosts table: the rows change on every
   # reload of the range, so the page is clamped to what there is and
   # republished through the plain-merge path.
@@ -1527,6 +1772,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
     %{
       traffic: section_state(num(perf, :total_requests) > 0, perf_count),
+      pipelines:
+        section_state(
+          num(perf, :pipeline_exchanges) + num(perf, :pipeline_executions_written) > 0,
+          perf_count
+        ),
       speed:
         section_state(
           num(perf, :latency_samples) + num(perf, :checkout_samples) +
@@ -2058,11 +2308,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   attr :title, :string, required: true
   attr :avg, :any, required: true
   attr :p95, :any, required: true
+  attr :tooltip, :string, default: nil, doc: "Title attribute on the card's heading."
+
+  attr :p95_worst, :any,
+    default: :none,
+    doc: "The worst minute's p95, shown under the rows as the latency cards show it."
+
+  attr :rest, :global
 
   def overhead_card(assigns) do
     ~H"""
-    <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3">
-      <h4 class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider mb-2">
+    <div
+      class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-3"
+      {@rest}
+    >
+      <h4
+        class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider mb-2"
+        title={@tooltip}
+      >
         {@title}
       </h4>
       <div class="space-y-1">
@@ -2074,8 +2337,23 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
           tone="text-yellow-700 dark:text-yellow-400"
         />
       </div>
+      <p :if={@p95_worst != :none} class="mt-2 text-xs text-gray-600 dark:text-gray-300">
+        Worst minute P95: {format_microseconds(@p95_worst)}
+      </p>
     </div>
     """
+  end
+
+  @doc """
+  The share of the window's requests a pipeline applied to, as a tile hint,
+  or nil when nothing was served.
+  """
+  def pipeline_share_hint(perf) do
+    total = num(perf, :total_requests)
+
+    if total > 0 do
+      "#{format_percent(num(perf, :pipeline_exchanges) / total * 100)} of requests"
+    end
   end
 
   # ------------------------------------------------------------------
@@ -2437,13 +2715,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   end
 
   defp lacks_samples_for?("proxy_overhead", perf), do: num(perf, :total_requests) == 0
+  defp lacks_samples_for?("pipeline_cost", perf), do: num(perf, :pipeline_exchanges) == 0
 
   defp lacks_samples_for?(_graph_type, _perf), do: false
 
   @doc """
   Shapes snapshot rows into timeline buckets for one series (data-model §5).
 
-  `requests_per_sec`, `response_time`, `proxy_overhead`, `errors_refusals`,
+  `requests_per_sec`, `response_time`, `proxy_overhead`, `pipeline_cost`, `errors_refusals`,
   `websocket_throughput` and `ssl_handshake` read `PerformanceMetricSnapshot`
   rows; `recording_depth` reads `SystemMetricSnapshot` rows. Durations stay in
   microseconds — the chart formats them.
@@ -2497,6 +2776,26 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         auth_p95: measured(merged, :overhead_auth_p95, :total_requests),
         pipelines_p95: measured(merged, :overhead_routing_p95, :total_requests),
         tests_p95: measured(merged, :overhead_test_matching_p95, :total_requests)
+      }
+    end)
+  end
+
+  # Gated on the exchanges a pipeline applied to: a minute with none timed
+  # nothing, and its 0.0 columns must draw a gap, not a 0μs floor.
+  def format_snapshots_as_buckets("pipeline_cost", snapshots) do
+    snapshots
+    |> group_by_minute()
+    |> Enum.map(fn {at, rows} ->
+      merged = PerformanceMetrics.merge_node_rows(rows)
+
+      %{
+        t: DateTime.to_iso8601(at),
+        match: measured(merged, :pipeline_match_avg, :pipeline_exchanges),
+        request: measured(merged, :pipeline_request_avg, :pipeline_exchanges),
+        response: measured(merged, :pipeline_response_avg, :pipeline_exchanges),
+        match_p95: measured(merged, :pipeline_match_p95, :pipeline_exchanges),
+        request_p95: measured(merged, :pipeline_request_p95, :pipeline_exchanges),
+        response_p95: measured(merged, :pipeline_response_p95, :pipeline_exchanges)
       }
     end)
   end

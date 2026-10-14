@@ -365,8 +365,12 @@ once a page is on screen.
 The table pages 20 rows at a time with **Previous**, **Page N** and
 **Next**, and the columns are the monitor's; the **Test** badge here is
 a plain pill whose tooltip sends you to the monitor for the details.
-**Timestamp**, **URL**, **Method**, **Status** and **Time** sort the
-list, newest first by default; re-running **Search** keeps the sort and
+**Timestamp**, **URL**, **Method**, **Status**, **Time** and
+**Pipelines** sort the list, newest first by default; **Pipelines**
+sorts by the pipelines' execution time, the second of the two times its
+badge shows. An exchange recorded with pipelines before the proxy
+recorded where their time went has no execution time, and sorts first
+when descending, as a pending exchange does under **Time**; re-running **Search** keeps the sort and
 collapses the expanded rows. Column sorting is available only when the
 matching set is known to hold at most the installation's threshold
 (100,000 rows unless `sort_row_threshold` is configured otherwise).
@@ -415,6 +419,7 @@ is ignored.
 | **Headers**, **Query Parameters**       | contains and does not contain search the text of the request and response headers, or the query string; equals and not equals take a **Key** and a **Value**: both for an exact pair (header names case-insensitive), the key alone for presence, the value alone for a substring anywhere |
 | **Request Body**, **Response Body**     | contains, does not contain, over bodies stored inline |
 | **Response Time (ms)**, **Request Body Size**, **Response Body Size** | equals, not equals, greater/less than (or equal). Response time is in milliseconds, whole or fractional (1.5 is 1500 microseconds), and is compared against the stored microsecond value; sizes are whole bytes |
+| **Pipeline Match Time (ms)**, **Pipeline Execution Time (ms)** | equals, not equals, greater/less than (or equal), in milliseconds like **Response Time**; most values are under a millisecond, so a fraction (0.5) is the usual threshold. Match is host check, lookup and matching, and covers an exchange no pipeline applied to as well; execution is the request and response phases of the applied pipelines, held bodies included, and is 0 when none applied. An exchange recorded with pipelines before the proxy recorded where their time went has the engine's whole request-head time as its match and no execution time, so no execution condition matches it |
 | **Client Protocol**, **Upstream Protocol** | equals, not equals, in, not in                    |
 | **Test Result**                         | equals, not equals, in, not in — success, failure or error of any execution recorded for the exchange, spy or mock |
 | **Test Executed**, **Pipelines Applied**    | equals true or false                                 |
@@ -533,7 +538,8 @@ by dragging when there is more than one. Removing every key gives a flat
 list. Hosts are lower-cased and an exchange without one files under
 **(no host)**. **Sort page by** orders the rows inside the groups by
 **Time** (newest first by default), **Host**, **Path**, **URL**,
-**Method** or **Status** (ascending by default).
+**Method**, **Status**, **Pipeline match** or **Pipeline execution**
+(ascending by default).
 
 A group header shows its value, a red badge counting responses of 400
 and up, and the total in grey; a last-level group with a single exchange

@@ -310,6 +310,7 @@ defmodule ReactiveProxy.Pipelines.ExecutionBuffer do
 
   defp durable(id, record, at) do
     :ets.delete(@buffer_table, id)
+    Engine.execution_written(record)
     if StreamBuffer.fresh?(at), do: Engine.broadcast_execution(record)
   end
 

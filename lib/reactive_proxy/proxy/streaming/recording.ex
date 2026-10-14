@@ -919,6 +919,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     # whole tab dark.
     emit_total_request_telemetry(acc, ctx)
 
+    # What the pipelines cost this exchange, for the Metrics tab's
+    # Pipelines section. Counted like the request: every served exchange
+    # a pipeline applied to, before the recording gate.
+    emit_pipeline_telemetry(ctx)
+
     # Honor the tenant's rate-limit gate on SUCCESS recordings only.
     # `check_http_limit/1` returns `{:ok, :record}` and increments the
     # per-window counters; on manual pause or threshold breach it
@@ -998,6 +1003,32 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     # Telemetry must never break forwarding/recording.
     _ -> :ok
   end
+
+  # `[:reactive_proxy, :pipelines, :exchange]`: the exchange's
+  # `pipeline_time` as measurements, and each applied pipeline's own share
+  # (`ExchangeMetadata.pipeline_costs/1`) in the metadata.
+  defp emit_pipeline_telemetry(%{tenant_id: tenant_id, metadata: %ExchangeMetadata{} = meta})
+       when is_binary(tenant_id) do
+    case ExchangeMetadata.put_pipeline_time(meta) do
+      %ExchangeMetadata{pipeline_time: %{match: match, request: request, response: response}} =
+          meta ->
+        :telemetry.execute(
+          [:reactive_proxy, :pipelines, :exchange],
+          %{match_us: match, request_us: request, response_us: response},
+          %{tenant_id: tenant_id, pipelines: ExchangeMetadata.pipeline_costs(meta)}
+        )
+
+      _no_pipeline ->
+        :ok
+    end
+  rescue
+    # Telemetry must never break forwarding/recording.
+    e ->
+      Logger.error("[Streaming.Recording] pipeline telemetry failed: #{inspect(e)}")
+      :ok
+  end
+
+  defp emit_pipeline_telemetry(_ctx), do: :ok
 
   # Response-outcome bucket for the per-tenant 2xx/3xx/4xx/5xx counters
   # (feature 033, contract C3). `:none` covers an exchange that never got a

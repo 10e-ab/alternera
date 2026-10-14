@@ -161,6 +161,12 @@ defmodule ReactiveProxy.Accounts.TenantDeletionTest do
 
       seed_row!("cleanup_stats", tenant.id, %{"cleanup_date" => Date.utc_today()})
 
+      seed_row!("pipeline_metric_snapshots", tenant.id, %{
+        "pipeline_id" => Ecto.UUID.dump!(Ecto.UUID.generate()),
+        "node" => "test@127.0.0.1",
+        "snapshot_at" => DateTime.utc_now()
+      })
+
       for table <- ~w(pipelines_versions tests_versions) do
         seed_row!(table, tenant.id, %{
           "version_action_type" => "create",
@@ -194,11 +200,12 @@ defmodule ReactiveProxy.Accounts.TenantDeletionTest do
       assert purged["cleanup_stats"] == 1
       assert purged["pipelines_versions"] == 1
       assert purged["tests_versions"] == 1
+      assert purged["pipeline_metric_snapshots"] == 1
       assert purged["tenants_versions"] >= 1
       assert purged[default] == 1
 
       for table <-
-            ~w(scenario_executions reverse_site_hostnames cleanup_stats pipelines_versions tests_versions) do
+            ~w(scenario_executions reverse_site_hostnames cleanup_stats pipelines_versions tests_versions pipeline_metric_snapshots) do
         assert count(table, tenant.id) == 0, table
       end
 

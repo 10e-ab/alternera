@@ -110,6 +110,31 @@ tenant table is partitioned and dropped per tenant, while the system table
 is not partitioned and is swept against the installation-wide default
 (<<background-jobs>>).
 
+A third scope holds what each pipeline costs: the accumulator keys it by
+`{tenant_id, pipeline_id}` and the aggregator keeps those windows beside
+the tenants', flushing each to `pipeline_metric_snapshots`, one row per
+pipeline that applied or had an execution written in the minute, per
+node. Two events feed the pipeline figures. `Streaming.Recording` emits
+`[:reactive_proxy, :pipelines, :exchange]` next to the request event, so
+before the recording gate and only for an exchange a pipeline applied
+to, with the exchange's `pipeline_time` (<<recording>>) as measurements
+and each pipeline's own share in the metadata
+(`ExchangeMetadata.pipeline_costs/1`: its steps' own time per side, and
+whether its execution failed). The tenant row takes the exchange's three
+parts, `pipeline_match_*`, `pipeline_request_*` and
+`pipeline_response_*`, weighted by `pipeline_exchanges`, an exact count
+rather than the reservoir's, as `reverse_handshakes` weights its own
+series. The pipeline row takes the pipeline's share, which leaves out
+the phase work around the steps: decoding a held body is the
+exchange's, shared by every pipeline that applied, and cannot be split
+between them. `Pipelines.Engine.execution_written/1` emits
+`[:reactive_proxy, :pipelines, :execution, :written]` wherever an
+execution row becomes durable, from `Pipelines.ExecutionBuffer` or from
+the direct insert, so a row counts once it is in the table:
+`pipeline_executions_written` on the tenant row, `executions_written` on
+the pipeline's. That count is the recording cost no per-exchange time
+carries; the record is built and written off the request path.
+
 Some signals are sampled, not counted. Every 500 ms a tick reads the
 queue depths (accept-worker mailboxes, H1 checkout queues, H2 active
 streams, the database pool queue) and the runtime's CPU, load, memory and
@@ -328,6 +353,19 @@ row per tenant and interval by construction. `system_metric_snapshots` is
 a plain table with no tenant column. Both tables carry `node`; the tenant
 table's is nullable only because rows older than the column have an
 unknown writer and are not backfilled with a guess.
+
+`pipeline_metric_snapshots` is a plain table with a `tenant_id` column
+and an index on `(tenant_id, id)`, read through Ash's attribute
+multitenancy, with a UUIDv7 id the range read bounds as the other two
+tables do. Its rows are active pipelines times nodes per minute, orders
+of magnitude below the traffic tables, so it is not a partition family.
+That leaves the partition worker unable to drop it with the tenant's
+performance metrics, and `DataCleanupWorker` deletes its rows by id
+against the same retention, `performance_metrics_retention` counted in
+the tenant's partition periods (`Partition.Period.retention_cutoff/2`;
+0 keeps them). `TenantDeletion` purges it with the tenant. `pipeline_id`
+carries no foreign key, so a deleted pipeline keeps its history and the
+Metrics tab names it as deleted.
 
 `snapshot_at` is the *start* of the interval. The flush derives it by
 subtracting the measured elapsed time from the clock instead of stamping

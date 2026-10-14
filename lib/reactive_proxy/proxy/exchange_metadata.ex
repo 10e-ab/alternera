@@ -23,6 +23,7 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
   | `body` | set of `t:body_fact/0` | union | yes | `Streaming.BodyRewrite.record_on/3`, with each body phase's outcome; `:spooled` the door, when it records an exchange whose held body went to a file |
   | `test_kind` | `:mock` or `:spy` | last | yes | the door, when a mock answered or a spy was selected |
   | `pipeline_time` | `t:pipeline_time/0` | last | yes | `put_pipeline_time/1`, when the exchange is recorded and a pipeline applied |
+  | `pipeline_phase_us` | `t:Pipelines.Runner.phase_us/0` | last | no (goes into `pipeline_time`) | `put_exchange/2`, from the runner's exchange; the H1 door from the bridge translator's summary |
   | `pipelines_applied` | boolean | last | its column | `from_engine/3` |
   | `compiled_pipelines_version`, `pipeline_evaluation_time_us`, `pipeline_evaluation_mode` | integer, integer, atom | last | their columns | `from_engine/3` |
   | `record_execution` | boolean | last | no (gates `pipeline_executions` rows) | `from_engine/3` |
@@ -84,10 +85,14 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
   @typedoc """
   Where the pipelines' time went, in µs: `match` is the engine's request
   window less the steps run in it (host check, lookup, matching and the
-  cascade's bookkeeping), `request` the steps on the request head and
-  body, `response` the steps on the response head and body (On send and
-  On error steps in the phase they ran in). Waiting for a held body is in
-  none of them.
+  cascade's bookkeeping), `request` the steps on the request head and the
+  request body phase, `response` the response head phase and the response
+  body phase. A phase the door ran around the steps counts whole
+  (`pipeline_phase_us`): the response head phase with its header views,
+  a held body's phase with decoding and encoding it. A streamed body, or
+  a phase run without a span (On error), counts its steps' own time.
+  Waiting for a held body is in none of them, nor is the execution's
+  recording.
   """
   @type pipeline_time :: %{
           match: non_neg_integer(),
@@ -108,6 +113,11 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
     body: %{type: {:set, @body_facts}, merge: :union, persist: true},
     test_kind: %{type: {:enum, [:mock, :spy]}, merge: :last, persist: true},
     pipeline_time: %{type: {:map, [:match, :request, :response]}, merge: :last, persist: true},
+    pipeline_phase_us: %{
+      type: {:map, [:request_body, :response, :response_body]},
+      merge: :last,
+      persist: false
+    },
     pipelines_applied: %{type: :boolean, merge: :last, persist: false},
     compiled_pipelines_version: %{type: :integer, merge: :last, persist: false},
     pipeline_evaluation_time_us: %{type: :integer, merge: :last, persist: false},
@@ -123,6 +133,7 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
             body: [],
             test_kind: nil,
             pipeline_time: nil,
+            pipeline_phase_us: nil,
             pipelines_applied: false,
             compiled_pipelines_version: nil,
             pipeline_evaluation_time_us: nil,
@@ -224,8 +235,19 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
   def put_exchange(%__MODULE__{} = meta, nil), do: %{meta | exchange: nil}
 
   def put_exchange(%__MODULE__{} = meta, exchange) when is_map(exchange) do
-    %{meta | exchange: exchange} |> add(:secrets, Map.get(exchange, :secrets, []))
+    %{meta | exchange: exchange}
+    |> add(:secrets, Map.get(exchange, :secrets, []))
+    |> put_phase_us(Map.get(exchange, :phase_us))
   end
+
+  @doc """
+  What the door spent on the phases it ran around the steps
+  (`Pipelines.Runner.charge_phase/3`), as the runner's exchange carries
+  it; nil leaves it as it was.
+  """
+  @spec put_phase_us(t(), Runner.phase_us() | nil) :: t()
+  def put_phase_us(%__MODULE__{} = meta, nil), do: meta
+  def put_phase_us(%__MODULE__{} = meta, %{} = spent), do: put(meta, :pipeline_phase_us, spent)
 
   @doc """
   Replaces the runner's exchange only when one is held (a pipeline
@@ -250,24 +272,56 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
   def update_pipelines(%__MODULE__{} = meta, fun), do: %{meta | pipelines: fun.(meta.pipelines)}
 
   @doc """
-  Sets `pipeline_time` from the pipelines' execution data
-  (`Pipelines.StepOutcomes.step_time/1`) and the engine's request window
-  (`pipeline_evaluation_time_us`), once every phase has run. Nothing when
-  no pipeline applied.
+  Sets `pipeline_time` from the engine's request window
+  (`pipeline_evaluation_time_us`), what the door spent on the later phases
+  (`pipeline_phase_us`) and, for a phase without a span, its steps' own
+  time from the execution data (`Pipelines.StepOutcomes.step_time/1`),
+  once every phase has run. Nothing when no pipeline applied.
   """
   @spec put_pipeline_time(t()) :: t()
   def put_pipeline_time(%__MODULE__{pipelines_applied: true} = meta) do
     steps = StepOutcomes.step_time(meta.pipelines)
     window = meta.pipeline_evaluation_time_us || 0
 
+    spent = meta.pipeline_phase_us || %{}
+    phase = fn name -> Map.get(spent, name) || Map.fetch!(steps, name) end
+
     put(meta, :pipeline_time, %{
       match: max(window - steps.request, 0),
-      request: steps.request + steps.request_body,
-      response: steps.response + steps.response_body
+      request: steps.request + phase.(:request_body),
+      response: phase.(:response) + phase.(:response_body)
     })
   end
 
   def put_pipeline_time(%__MODULE__{} = meta), do: meta
+
+  @doc """
+  Each applied pipeline's own share of the exchange, for the per-pipeline
+  metrics: its steps' own time on the request side (head and body) and the
+  response side, and whether its execution failed. The phases' cost around
+  the steps (`pipeline_phase_us`) is the exchange's, shared by every
+  pipeline, so it is in `pipeline_time` and in none of these.
+  """
+  @spec pipeline_costs(t()) :: [
+          %{
+            id: String.t(),
+            request_us: non_neg_integer(),
+            response_us: non_neg_integer(),
+            failed?: boolean()
+          }
+        ]
+  def pipeline_costs(%__MODULE__{pipelines: pipelines}) do
+    for %{id: id} = pipeline <- pipelines, is_binary(id) do
+      steps = StepOutcomes.step_time([pipeline])
+
+      %{
+        id: id,
+        request_us: steps.request + steps.request_body,
+        response_us: steps.response + steps.response_body,
+        failed?: match?(%{execution_data: %{success: false}}, pipeline)
+      }
+    end
+  end
 
   @doc "A mock that answered the exchange (`:mock`) or a spy selected for it (`:spy`)."
   @spec put_test_kind(t(), :mock | :spy) :: t()

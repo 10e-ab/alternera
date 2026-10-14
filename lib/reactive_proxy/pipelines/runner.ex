@@ -237,7 +237,21 @@ defmodule ReactiveProxy.Pipelines.Runner do
           optional(:call_depth) => non_neg_integer(),
           optional(:error) => Error.t() | nil,
           optional(:stop) => map() | nil,
-          optional(:secrets) => [ExchangeMetadata.secret_part()]
+          optional(:secrets) => [ExchangeMetadata.secret_part()],
+          optional(:phase_us) => phase_us()
+        }
+
+  @typedoc """
+  What the door spent on each phase it ran around the steps, in µs
+  (`charge_phase/3`): the response head phase
+  (`Streaming.ResponsePipelineTransforms`) and each held body phase
+  (`Streaming.BodyRewrite.rewrite/7`, decoding and encoding included).
+  nil for a phase the door did not run that way.
+  """
+  @type phase_us :: %{
+          request_body: non_neg_integer() | nil,
+          response: non_neg_integer() | nil,
+          response_body: non_neg_integer() | nil
         }
 
   @typedoc """
@@ -1269,6 +1283,21 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # A phase starts with no stop: the one in the exchange is the last
   # phase's, which the codec has acted on.
   defp fresh_phase(exchange), do: %{normalize_exchange(exchange) | stop: nil}
+
+  @doc """
+  Adds `us` to what the exchange's `phase` cost the door (`t:phase_us/0`).
+  A phase run twice (a spy's buffered body after the rewrite) is summed.
+  """
+  @spec charge_phase(exchange(), :request_body | :response | :response_body, integer()) ::
+          exchange()
+  def charge_phase(exchange, phase, us)
+      when is_map(exchange) and phase in [:request_body, :response, :response_body] and
+             is_integer(us) do
+    spent =
+      Map.get(exchange, :phase_us) || %{request_body: nil, response: nil, response_body: nil}
+
+    Map.put(exchange, :phase_us, Map.update!(spent, phase, &((&1 || 0) + max(us, 0))))
+  end
 
   @typedoc """
   One step's part of a streamed body (`plan_body/4`); `step` names the step

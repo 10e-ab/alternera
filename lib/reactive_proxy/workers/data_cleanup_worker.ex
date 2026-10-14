@@ -46,8 +46,10 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.CompiledVersionPruner
   alias ReactiveProxy.Monitoring.CleanupStats
+  alias ReactiveProxy.Partition.Period
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Settings.Defaults
+  alias ReactiveProxy.Telemetry.PipelineMetricSnapshot
   alias ReactiveProxy.Telemetry.SystemMetricSnapshot
   alias ReactiveProxy.Workers.PartitionCleanupWorker
 
@@ -327,9 +329,33 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     # is handled by PartitionCleanupWorker which drops entire partitions instantly.
     #
     # DataCleanupWorker only handles non-partitioned cleanup tasks.
-    with {:ok, stats} <- cleanup_old_notifications(tenant, stats) do
+    with {:ok, stats} <- cleanup_old_notifications(tenant, stats),
+         {:ok, stats} <- prune_pipeline_metric_snapshots(tenant, stats) do
       prune_compiled_versions(tenant, stats)
     end
+  end
+
+  # `pipeline_metric_snapshots` is a plain table, so the partition worker
+  # cannot drop it with the tenant's performance metrics: its rows go by the
+  # same retention, counted in the same periods (`Partition.Period`), here.
+  # Addressed by the time-ordered UUIDv7 id, as the range reads are.
+  defp prune_pipeline_metric_snapshots(%{performance_metrics_retention: 0}, stats),
+    do: {:ok, Map.put(stats, :pipeline_metric_snapshots_deleted, 0)}
+
+  defp prune_pipeline_metric_snapshots(tenant, stats) do
+    interval = Tenant.effective_partition_interval(tenant)
+    cutoff = Period.retention_cutoff(tenant.performance_metrics_retention, interval)
+    cutoff_id = UUIDv7.from_datetime(DateTime.new!(cutoff, ~T[00:00:00], "Etc/UTC"))
+
+    deleted =
+      delete_in_batches(
+        PipelineMetricSnapshot,
+        expr(id < ^cutoff_id),
+        tenant.id,
+        "pipeline metric snapshots"
+      )
+
+    {:ok, Map.put(stats, :pipeline_metric_snapshots_deleted, deleted)}
   end
 
   # Generic batched deletion helper

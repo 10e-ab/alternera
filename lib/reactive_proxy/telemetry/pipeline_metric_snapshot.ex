@@ -1,0 +1,207 @@
+defmodule ReactiveProxy.Telemetry.PipelineMetricSnapshot do
+  @moduledoc """
+  One pipeline's cost for one minute on one node: how many exchanges it
+  applied to, how many of its executions failed and were written, and its
+  steps' own time on the request and the response side. Written by
+  `Telemetry.PerformanceMetrics` at each flush, one row per pipeline that
+  applied or had an execution written in the interval, beside the tenant's
+  `PerformanceMetricSnapshot`. The Metrics tab's per-pipeline table reads it
+  (`PerformanceMetrics.get_pipeline_metrics/2`).
+
+  The step times are the pipeline's own: what the door spends around the
+  steps of a phase (decoding a held body, encoding it) is the exchange's,
+  shared by every pipeline that applied, and is in the tenant row's
+  `pipeline_request_*` and `pipeline_response_*` series instead.
+
+  A plain table, not a partition family: the rows are active pipelines times
+  nodes per minute, orders of magnitude below the traffic tables. Pruned
+  per tenant against `performance_metrics_retention` by `DataCleanupWorker`,
+  and emptied with the tenant by `TenantDeletion`. `pipeline_id` has no
+  foreign key, so a deleted pipeline keeps its history.
+  """
+
+  use Ash.Resource,
+    domain: ReactiveProxy.Telemetry,
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer]
+
+  alias ReactiveProxy.Partition.UUIDv7
+
+  postgres do
+    table "pipeline_metric_snapshots"
+    repo ReactiveProxy.Repo
+
+    custom_indexes do
+      index [:tenant_id, :id]
+    end
+  end
+
+  code_interface do
+    domain ReactiveProxy.Telemetry
+    define :create
+    define :for_tenant_in_range, action: :for_tenant_in_range
+  end
+
+  actions do
+    defaults [:read, :destroy]
+
+    create :create do
+      primary? true
+
+      accept [
+        :pipeline_id,
+        :node,
+        :snapshot_at,
+        :interval_seconds,
+        :matched,
+        :failed,
+        :executions_written,
+        :request_avg,
+        :request_p95,
+        :response_avg,
+        :response_p95
+      ]
+    end
+
+    read :for_tenant_in_range do
+      description "A tenant's pipeline snapshots within a time range"
+
+      argument :from_time, :utc_datetime_usec do
+        allow_nil? false
+      end
+
+      # `:utc_datetime_usec` for the reason `PerformanceMetricSnapshot`
+      # gives: a second-truncated upper bound hides the newest row.
+      argument :to_time, :utc_datetime_usec do
+        allow_nil? true
+      end
+
+      prepare fn query, _context ->
+        from_time = Ash.Query.get_argument(query, :from_time)
+        to_time = Ash.Query.get_argument(query, :to_time)
+
+        query =
+          Ash.Query.do_filter(query, id: [greater_than_or_equal: UUIDv7.from_datetime(from_time)])
+
+        if to_time,
+          do: Ash.Query.do_filter(query, id: [less_than_or_equal: UUIDv7.upper_bound(to_time)]),
+          else: query
+      end
+
+      prepare build(sort: [id: :asc])
+    end
+  end
+
+  policies do
+    policy action_type(:read) do
+      authorize_if always()
+    end
+
+    policy action_type(:create) do
+      authorize_if always()
+    end
+
+    policy action_type(:destroy) do
+      authorize_if always()
+    end
+  end
+
+  # Without this, `Ash.read(..., tenant: tenant_id)` would return every
+  # tenant's rows (test/reactive_proxy/multitenancy_invariant_test.exs).
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
+  attributes do
+    # Range reads filter on `id` against UUIDv7 bounds, so it must be one.
+    uuid_v7_primary_key :id
+
+    attribute :tenant_id, :uuid do
+      allow_nil? false
+      public? true
+    end
+
+    attribute :pipeline_id, :uuid do
+      allow_nil? false
+      public? true
+      description "The pipeline; no foreign key, so a deleted pipeline keeps its history"
+    end
+
+    attribute :node, :string do
+      allow_nil? false
+      public? true
+      constraints min_length: 1
+      description "Node.self() — distinguishes rows in a multi-instance installation"
+    end
+
+    attribute :snapshot_at, :utc_datetime_usec do
+      allow_nil? false
+      public? true
+      description "Start time of this snapshot interval"
+    end
+
+    attribute :interval_seconds, :integer do
+      allow_nil? false
+      default 60
+      public? true
+      constraints min: 1
+    end
+
+    attribute :matched, :integer do
+      allow_nil? false
+      default 0
+      public? true
+      constraints min: 0
+      description "Served exchanges the pipeline applied to"
+    end
+
+    attribute :failed, :integer do
+      allow_nil? false
+      default 0
+      public? true
+      constraints min: 0
+      description "Of those, the ones whose execution failed"
+    end
+
+    attribute :executions_written, :integer do
+      allow_nil? false
+      default 0
+      public? true
+      constraints min: 0
+      description "Execution rows written for the pipeline"
+    end
+
+    attribute :request_avg, :float do
+      allow_nil? false
+      default 0.0
+      public? true
+      constraints min: 0
+      description "Average of its steps' own time on the request side, µs"
+    end
+
+    attribute :request_p95, :float do
+      allow_nil? false
+      default 0.0
+      public? true
+      constraints min: 0
+    end
+
+    attribute :response_avg, :float do
+      allow_nil? false
+      default 0.0
+      public? true
+      constraints min: 0
+      description "Average of its steps' own time on the response side, µs"
+    end
+
+    attribute :response_p95, :float do
+      allow_nil? false
+      default 0.0
+      public? true
+      constraints min: 0
+    end
+
+    timestamps()
+  end
+end

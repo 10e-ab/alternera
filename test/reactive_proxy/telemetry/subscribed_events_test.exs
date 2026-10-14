@@ -80,7 +80,15 @@ defmodule ReactiveProxy.Telemetry.SubscribedEventsTest do
     [:reactive_proxy, :ssl, :upstream_handshake]
   ]
 
-  @contract_events @group_a ++ @group_b ++ @group_c
+  # ── Pipeline cost: what the pipelines cost an exchange they applied to
+  # (`Streaming.Recording`) and each execution row written
+  # (`Pipelines.Engine.execution_written/1`).
+  @pipeline_cost [
+    [:reactive_proxy, :pipelines, :exchange],
+    [:reactive_proxy, :pipelines, :execution, :written]
+  ]
+
+  @contract_events @group_a ++ @group_b ++ @group_c ++ @pipeline_cost
 
   # ── Group D: explicitly dead — a representative sample. Any of these
   # reappearing means a deleted subsystem's subscription came back.

@@ -77,6 +77,7 @@ defmodule ReactiveProxy.Pipelines.ExecutionBufferTest do
   end
 
   test "a poison row is quarantined and its batchmates land", ctx do
+    attach_written_telemetry(ctx.tenant.id)
     exchange_id = insert_exchange!(ctx.tenant.id)
 
     good = matching_pipeline(ctx.pipeline)
@@ -94,6 +95,11 @@ defmodule ReactiveProxy.Pipelines.ExecutionBufferTest do
     assert log =~ "salvaging row-by-row"
     assert execution_count(exchange_id) == 1
     assert queued([exchange_id]) == 0
+
+    # The metrics count the row that landed, and not the one that did not.
+    pipeline_id = ctx.pipeline.id
+    assert_received {:written, %{pipeline_id: ^pipeline_id}}
+    refute_received {:written, _}
   end
 
   test "a parent's :shutdown drains the table before the buffer exits", ctx do
@@ -213,6 +219,23 @@ defmodule ReactiveProxy.Pipelines.ExecutionBufferTest do
     @table
     |> :ets.tab2list()
     |> Enum.count(fn {_id, {record, _at, _mono}} -> MapSet.member?(ids, record.exchange_id) end)
+  end
+
+  # `Pipelines.Engine.execution_written/1`, once per durable row.
+  defp attach_written_telemetry(tenant_id) do
+    test_pid = self()
+    id = "execution-buffer-written-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach(
+      id,
+      [:reactive_proxy, :pipelines, :execution, :written],
+      fn _event, _measurements, meta, _ ->
+        if meta.tenant_id == tenant_id, do: send(test_pid, {:written, meta})
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(id) end)
   end
 
   defp attach_insert_telemetry do

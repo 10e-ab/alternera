@@ -792,7 +792,10 @@ defmodule ReactiveProxy.Pipelines.Engine do
       # a conflict-skipped row as durable, so a replay is a no-op and not a
       # loss. The broadcast is still owed either way.
       {:ok, _count} ->
-        Enum.each(db_records, &broadcast_execution/1)
+        Enum.each(db_records, fn record ->
+          execution_written(record)
+          broadcast_execution(record)
+        end)
 
       # One row the database — or the client-side encoder — will never accept
       # must not take its batchmates with it. The buffered writers salvage a
@@ -830,7 +833,11 @@ defmodule ReactiveProxy.Pipelines.Engine do
       log_prefix: "[Pipelines.Engine]",
       insert: &RecordingRetry.insert_classified(&1, &2, repo: repo),
       row_subject: fn _id -> "insert of 1 pipeline executions for exchange #{exchange_id}" end,
-      durable: fn id -> broadcast_execution(Map.fetch!(by_id, id)) end
+      durable: fn id ->
+        record = Map.fetch!(by_id, id)
+        execution_written(record)
+        broadcast_execution(record)
+      end
     })
 
     :ok
@@ -878,6 +885,25 @@ defmodule ReactiveProxy.Pipelines.Engine do
 
   defp dump_uuid(nil), do: nil
   defp dump_uuid(uuid) when is_binary(uuid), do: Ecto.UUID.dump!(uuid)
+
+  @doc """
+  Counts a durable execution record (`build_execution_records/3`) for the
+  metrics: `[:reactive_proxy, :pipelines, :execution, :written]` with its
+  tenant and pipeline (`Telemetry.PerformanceMetrics`). Called wherever a
+  row becomes durable, buffered (`Pipelines.ExecutionBuffer`) or not, so a
+  row counts once it is in the table and never before.
+  """
+  @spec execution_written(map()) :: :ok
+  def execution_written(db_record) do
+    :telemetry.execute(
+      [:reactive_proxy, :pipelines, :execution, :written],
+      %{count: 1},
+      %{
+        tenant_id: Ecto.UUID.load!(db_record.tenant_id),
+        pipeline_id: load_uuid(db_record.pipeline_id)
+      }
+    )
+  end
 
   @doc """
   Puts a durable execution record (`build_execution_records/3`) on its

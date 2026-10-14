@@ -184,6 +184,17 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadataTest do
     end
   end
 
+  describe "Runner.charge_phase/3" do
+    test "sums what one phase cost, leaving the others unset" do
+      exchange =
+        Runner.exchange(nil)
+        |> Runner.charge_phase(:response_body, 5)
+        |> Runner.charge_phase(:response_body, 7)
+
+      assert exchange.phase_us == %{request_body: nil, response: nil, response_body: 12}
+    end
+  end
+
   describe "put_pipeline_time/1" do
     defp applied(steps, window) do
       %ExchangeMetadata{
@@ -227,6 +238,28 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadataTest do
         applied([%{phase: :request, time_us: 70}], 60) |> ExchangeMetadata.put_pipeline_time()
 
       assert meta.pipeline_time == %{match: 0, request: 70, response: 0}
+    end
+
+    test "a phase the door timed counts whole, in place of its steps' own time" do
+      meta =
+        applied(
+          [
+            %{phase: :request, time_us: 30, request_body: %{phase: :request_body, time_us: 50}},
+            %{phase: :response, time_us: 6, response_body: %{phase: :response_body, time_us: 70}}
+          ],
+          40
+        )
+        |> ExchangeMetadata.put_exchange(
+          Runner.exchange(nil)
+          |> Runner.charge_phase(:request_body, 400)
+          |> Runner.charge_phase(:response, 20)
+        )
+        |> ExchangeMetadata.put_pipeline_time()
+
+      # The response body ran without a span (streamed): its steps' time.
+      assert meta.pipeline_time == %{match: 10, request: 430, response: 90}
+      assert meta.pipeline_phase_us == %{request_body: 400, response: 20, response_body: nil}
+      refute Map.has_key?(ExchangeMetadata.facts(meta), "pipeline_phase_us")
     end
 
     test "nothing when no pipeline applied" do

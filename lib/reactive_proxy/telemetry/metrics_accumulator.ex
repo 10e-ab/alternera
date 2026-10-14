@@ -54,7 +54,12 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulator do
   @sample_cap 10_000
   @shard_cap_key {__MODULE__, :shard_cap}
 
-  @type scope :: String.t() | :system
+  @typedoc """
+  Whose window a value lands in: a tenant's (its id), the installation's
+  (`:system`), or one pipeline's within a tenant (`{tenant_id,
+  pipeline_id}`).
+  """
+  @type scope :: String.t() | :system | {String.t(), String.t()}
 
   @doc "Create the table. Idempotent; called from `Application.start/2`."
   @spec init() :: :ok

@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Monitoring.CleanupStats
   alias ReactiveProxy.Settings.Defaults
+  alias ReactiveProxy.Telemetry.PipelineMetricSnapshot
   alias ReactiveProxy.Telemetry.SystemMetricSnapshot
   alias ReactiveProxy.UUIDv7TestHelper
   alias ReactiveProxy.Workers.DataCleanupWorker
@@ -208,6 +209,59 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
              "Expected tenant2 (#{tenant2.id}) to have cleanup stats after cron run"
     end
 
+    # A plain table, so the partition worker that prunes the tenant's
+    # performance metrics never reaches it: the per-tenant job applies the
+    # same retention to it.
+    test "prunes pipeline_metric_snapshots past the tenant's metrics retention" do
+      tenant =
+        Tenant
+        |> Ash.Changeset.for_create(:create, %{
+          name: "Pipeline metrics retention",
+          # Two of the tenant's partition periods, weeks unless licensed
+          # otherwise (`Tenant.effective_partition_interval/1`).
+          performance_metrics_retention: 2
+        })
+        |> Ash.create!(authorize?: false)
+
+      stale = pipeline_snapshot_at!(tenant.id, DateTime.add(DateTime.utc_now(), -20, :day))
+      fresh = pipeline_snapshot_at!(tenant.id, DateTime.add(DateTime.utc_now(), -5, :day))
+
+      assert {:ok, stats} =
+               DataCleanupWorker.perform(%Oban.Job{
+                 args: %{"tenant_id" => tenant.id, "manual_trigger" => true}
+               })
+
+      assert stats.pipeline_metric_snapshots_deleted == 1
+
+      ids =
+        PipelineMetricSnapshot
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
+        |> Enum.map(& &1.id)
+
+      assert ids == [fresh]
+      refute stale in ids
+    end
+
+    test "keeps every pipeline_metric_snapshot when the retention is 0 (forever)" do
+      tenant =
+        Tenant
+        |> Ash.Changeset.for_create(:create, %{
+          name: "Pipeline metrics forever",
+          performance_metrics_retention: 0
+        })
+        |> Ash.create!(authorize?: false)
+
+      old = pipeline_snapshot_at!(tenant.id, DateTime.add(DateTime.utc_now(), -400, :day))
+
+      assert {:ok, %{pipeline_metric_snapshots_deleted: 0}} =
+               DataCleanupWorker.perform(%Oban.Job{
+                 args: %{"tenant_id" => tenant.id, "manual_trigger" => true}
+               })
+
+      assert [%{id: ^old}] =
+               Ash.read!(PipelineMetricSnapshot, authorize?: false, tenant: tenant.id)
+    end
+
     test "prunes system_metric_snapshots past the installation retention default" do
       # Feature 033: this table is installation-global and UNPARTITIONED, so
       # PartitionCleanupWorker (which prunes by dropping per-tenant partitions)
@@ -230,6 +284,24 @@ defmodule ReactiveProxy.Integration.DataCleanupTest do
 
     # Rows are pruned by their UUIDv7 id (time-ordered), so the id — not
     # `snapshot_at` — is what has to be backdated.
+    defp pipeline_snapshot_at!(tenant_id, datetime) do
+      snapshot =
+        PipelineMetricSnapshot
+        |> Ash.Changeset.for_create(:create, %{
+          pipeline_id: Ecto.UUID.generate(),
+          node: "test@127.0.0.1",
+          snapshot_at: datetime,
+          interval_seconds: 60
+        })
+        |> Ash.Changeset.force_change_attribute(
+          :id,
+          UUIDv7TestHelper.uuid7_from_datetime(datetime)
+        )
+        |> Ash.create!(authorize?: false, tenant: tenant_id)
+
+      snapshot.id
+    end
+
     defp system_snapshot_at!(datetime) do
       snapshot =
         SystemMetricSnapshot

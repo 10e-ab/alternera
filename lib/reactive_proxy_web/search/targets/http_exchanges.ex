@@ -231,6 +231,10 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
       :executed_test_id,
       :test_execution_id,
       :test_assertion_failed,
+      # The pipelines' time in two halves (calculations over `metadata`):
+      # the in-memory sort of a scan reads them off the row like a column.
+      :pipeline_match_us,
+      :pipeline_execution_us,
       proxy_user:
         Ash.Query.select(ReactiveProxy.Accounts.ProxyUser, [:id, :username, :display_name])
     ]
@@ -325,7 +329,10 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   # -- sort --
 
   @impl true
-  def sort_fields, do: ~w(id requested_at method url status_code response_time_us)a
+  def sort_fields,
+    do:
+      ~w(id requested_at method url status_code response_time_us pipeline_match_us pipeline_execution_us)a
+
   # Always allowed (indexed / cheap) even when the result set is too large
   # for general column sorting. Must be a subset of sort_fields/0.
   @impl true
@@ -348,7 +355,9 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
       {:path, "Path"},
       {:url, "URL"},
       {:method, "Method"},
-      {:status, "Status"}
+      {:status, "Status"},
+      {:pipeline_match, "Pipeline match"},
+      {:pipeline_execution, "Pipeline execution"}
     ]
   end
 
@@ -395,6 +404,12 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   # Pending exchanges (nil status) sort as the maximum status value: last in
   # the default ascending direction, first when the direction is flipped.
   def tree_leaf_sort_key(:status, exchange), do: exchange.status_code || 1_000_000
+  # A row whose time is unknown (nil) sorts as the largest, as the table's
+  # sort does.
+  def tree_leaf_sort_key(:pipeline_match, exchange), do: unknown_last(exchange.pipeline_match_us)
+
+  def tree_leaf_sort_key(:pipeline_execution, exchange),
+    do: unknown_last(exchange.pipeline_execution_us)
 
   @impl true
   def tree_error?(%{status_code: code}) when is_integer(code), do: code >= 400
@@ -961,4 +976,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
       _ -> query
     end
   end
+
+  defp unknown_last(nil), do: {1, nil}
+  defp unknown_last(us), do: {0, us}
 end

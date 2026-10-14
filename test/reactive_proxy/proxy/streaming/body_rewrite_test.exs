@@ -476,4 +476,56 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
                [{"Content-Type", "a/b"}]
     end
   end
+
+  # The exchange's `pipeline_time` counts a held body's phase whole, so the
+  # phase charges what it cost to the exchange it hands back.
+  describe "rewrite/7 charges the phase to the exchange" do
+    test "a rewritten request body charges the request body phase" do
+      assert {:ok, "hi!", "hi!", _outcomes, nil, exchange} =
+               BodyRewrite.rewrite(
+                 "hi",
+                 nil,
+                 100,
+                 pipelines(@append),
+                 :request,
+                 nil,
+                 Runner.exchange(nil)
+               )
+
+      assert %{request_body: us, response: nil, response_body: nil} = exchange.phase_us
+      assert is_integer(us) and us >= 0
+    end
+
+    test "an unchanged response body charges the response body phase, added to what was there" do
+      exchange = Runner.charge_phase(Runner.exchange(nil), :response_body, 1_000_000)
+      json = [%{"action" => "json_remove", "field" => "missing"}]
+
+      assert {:unchanged, _outcomes, exchange} =
+               BodyRewrite.rewrite(
+                 ~s({"a":1}),
+                 nil,
+                 100,
+                 pipelines(json),
+                 :response,
+                 nil,
+                 exchange
+               )
+
+      assert exchange.phase_us.response_body >= 1_000_000
+      assert exchange.phase_us.request_body == nil
+    end
+
+    test "a skipped body charges nothing: no exchange comes back" do
+      assert {:skip, _reason} =
+               BodyRewrite.rewrite(
+                 "x",
+                 "compress",
+                 100,
+                 pipelines(@append),
+                 :request,
+                 nil,
+                 Runner.exchange(nil)
+               )
+    end
+  end
 end

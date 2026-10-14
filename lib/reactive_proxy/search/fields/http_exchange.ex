@@ -201,6 +201,20 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
         milliseconds_to_us(value)
       )
 
+  # The pipelines' time in two halves (calculations over `metadata` on
+  # `Proxy.HttpExchange`), labelled in milliseconds and stored in
+  # microseconds like the response time; most of it is under a millisecond,
+  # so a fraction (0.5) is the usual value.
+  def apply_condition(query, field, operator, value, _negate)
+      when field in ["pipeline_match_us", "pipeline_execution_us"],
+      do:
+        FieldOps.apply_numeric_comparison(
+          query,
+          String.to_existing_atom(field),
+          operator,
+          milliseconds_to_us(value)
+        )
+
   def apply_condition(query, "request_body_size", operator, value, _negate),
     do: FieldOps.apply_numeric_comparison(query, :request_body_size, operator, value)
 
@@ -1042,6 +1056,8 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
       "request_body",
       "response_body",
       "response_time_us",
+      "pipeline_match_us",
+      "pipeline_execution_us",
       "request_body_size",
       "response_body_size",
       "client_protocol",
@@ -1169,6 +1185,16 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
         type: :integer,
         operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
         label: "Response Time (ms)"
+      },
+      "pipeline_match_us" => %{
+        type: :integer,
+        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+        label: "Pipeline Match Time (ms)"
+      },
+      "pipeline_execution_us" => %{
+        type: :integer,
+        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+        label: "Pipeline Execution Time (ms)"
       },
       "request_body_size" => %{
         type: :integer,

@@ -503,6 +503,7 @@
             />
             <.overhead_card
               title="Pipelines"
+              tooltip="Pipeline time before the upstream call only. The Pipelines section below has the full cost, request and response phases included."
               avg={@perf_metrics.overhead_routing_avg}
               p95={@perf_metrics.overhead_routing_p95}
             />
@@ -518,7 +519,222 @@
   </div>
 
   <%!-- ============================================================
-       4. FRONT DOORS — "is ingress healthy?"
+       4. PIPELINES — "what do the pipelines cost?"
+       ============================================================ --%>
+  <div
+    id="metrics-section-pipelines"
+    data-metrics-section="pipelines"
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
+  >
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
+        <div>
+          <h3 class="text-lg font-medium text-gray-900 dark:text-white">Pipelines</h3>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+            What pipelines cost the exchanges they applied to. Match is the host check, lookup and
+            matching; Request is the request-head steps and the request body phase; Response is the
+            response head and body phases. A held body's phase counts whole, decoding and encoding
+            included.
+          </p>
+        </div>
+        <div class="flex items-center gap-2">
+          <.section_state_badge state={@states.pipelines} />
+          <.source_badge source={:aggregated} />
+        </div>
+      </div>
+
+      <.section_empty
+        :if={@states.pipelines == :no_data}
+        message="No pipeline activity has been recorded in this window yet."
+      />
+
+      <div :if={@states.pipelines != :no_data} class="space-y-6">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div data-pipelines-tile="exchanges">
+            <.stat_tile
+              label="Exchanges with pipelines"
+              value={__MODULE__.format_number(Map.get(@perf_metrics, :pipeline_exchanges) || 0)}
+              hint={__MODULE__.pipeline_share_hint(@perf_metrics)}
+            />
+          </div>
+          <div data-pipelines-tile="executions">
+            <.stat_tile
+              label="Executions written"
+              value={
+                __MODULE__.format_number(
+                  Map.get(@perf_metrics, :pipeline_executions_written) || 0
+                )
+              }
+              hint="pipeline execution records saved"
+            />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <.overhead_card
+            data-pipelines-tile="match"
+            title="Match"
+            tooltip="Host check, pipeline lookup and matching, per exchange a pipeline applied to."
+            avg={Map.get(@perf_metrics, :pipeline_match_avg)}
+            p95={Map.get(@perf_metrics, :pipeline_match_p95)}
+            p95_worst={Map.get(@perf_metrics, :pipeline_match_p95_worst)}
+          />
+          <.overhead_card
+            data-pipelines-tile="request"
+            title="Request"
+            tooltip="Request-head steps plus the request body phase, per exchange a pipeline applied to."
+            avg={Map.get(@perf_metrics, :pipeline_request_avg)}
+            p95={Map.get(@perf_metrics, :pipeline_request_p95)}
+            p95_worst={Map.get(@perf_metrics, :pipeline_request_p95_worst)}
+          />
+          <.overhead_card
+            data-pipelines-tile="response"
+            title="Response"
+            tooltip="Response head and body phases, per exchange a pipeline applied to."
+            avg={Map.get(@perf_metrics, :pipeline_response_avg)}
+            p95={Map.get(@perf_metrics, :pipeline_response_p95)}
+            p95_worst={Map.get(@perf_metrics, :pipeline_response_p95_worst)}
+          />
+        </div>
+
+        <div :if={@tenant_id} id="metrics-pipelines-table-block">
+          <div class="flex items-center justify-between mb-2 gap-2 flex-wrap">
+            <div>
+              <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                Per pipeline
+                <span
+                  :if={@pipeline_rows != []}
+                  class="ml-1 font-normal text-gray-500 dark:text-gray-300"
+                >
+                  ({@pipelines_view.total_count} pipelines)
+                </span>
+              </h4>
+              <p class="text-xs text-gray-500 dark:text-gray-300">
+                Request and Response here are each pipeline's own steps; the shared work around
+                the steps is in the figures above.
+              </p>
+            </div>
+            <div :if={@pipeline_rows != []} class="w-64">
+              <form
+                id="metrics-pipelines-search-form"
+                phx-change="search_pipelines"
+                phx-target={@myself}
+              >
+                <input
+                  type="text"
+                  name="pipelines_name"
+                  value={@pipelines_search}
+                  aria-label="Search pipelines"
+                  placeholder="Search pipelines..."
+                  phx-debounce="300"
+                  class="block w-full px-3 py-2 rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 text-sm dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:placeholder-gray-400"
+                />
+              </form>
+            </div>
+          </div>
+
+          <div :if={!@pipeline_rows_loaded?} class="py-6 text-center">
+            <p class="text-sm text-gray-500 dark:text-gray-300">Reading per-pipeline figures…</p>
+          </div>
+
+          <div :if={@pipeline_rows_loaded? and @pipeline_rows == []} data-pipelines-empty>
+            <.section_empty message="No pipeline applied to an exchange in this window." />
+          </div>
+
+          <div :if={@pipeline_rows != []}>
+            <.reactive_simple_table
+              id="pipelines-metrics-table"
+              rows={@pipelines_view.rows}
+              row_id={& &1.pipeline_id}
+              empty_message="No pipelines match your search"
+              sort_field={@pipelines_sort_field}
+              sort_direction={@pipelines_sort_direction}
+              sort_event="sort_pipelines"
+              sort_target={@myself}
+            >
+              <:col
+                :let={row}
+                label="Pipeline"
+                field={:name}
+                sortable={true}
+                class="flex-1 min-w-0"
+              >
+                <span class="truncate" title={row.pipeline_id}>{row.name}</span>
+              </:col>
+              <:col
+                :let={row}
+                label="Matched"
+                field={:matched}
+                sortable={true}
+                class="w-28 flex justify-end"
+              >
+                <span class="font-medium tabular-nums">{__MODULE__.format_number(row.matched)}</span>
+              </:col>
+              <:col
+                :let={row}
+                label="Failed"
+                field={:failed}
+                sortable={true}
+                class="w-24 flex justify-end"
+              >
+                <span class="tabular-nums">{__MODULE__.format_number(row.failed)}</span>
+              </:col>
+              <:col
+                :let={row}
+                label="Request (avg, p95)"
+                field={:request_avg}
+                sortable={true}
+                class="w-44 flex justify-end"
+              >
+                <span class="font-mono tabular-nums">
+                  {__MODULE__.format_microseconds(row.request_avg)}, {__MODULE__.format_microseconds(
+                    row.request_p95
+                  )}
+                </span>
+              </:col>
+              <:col
+                :let={row}
+                label="Response (avg, p95)"
+                field={:response_avg}
+                sortable={true}
+                class="w-44 flex justify-end"
+              >
+                <span class="font-mono tabular-nums">
+                  {__MODULE__.format_microseconds(row.response_avg)}, {__MODULE__.format_microseconds(
+                    row.response_p95
+                  )}
+                </span>
+              </:col>
+              <:col
+                :let={row}
+                label="Executions written"
+                field={:executions_written}
+                sortable={true}
+                class="w-36 flex justify-end"
+              >
+                <span class="tabular-nums">
+                  {__MODULE__.format_number(row.executions_written)}
+                </span>
+              </:col>
+            </.reactive_simple_table>
+
+            <.reactive_pagination
+              :if={@pipelines_view.total_pages > 1}
+              current_page={@pipelines_page}
+              total_pages={@pipelines_view.total_pages}
+              total_count={@pipelines_view.total_count}
+              per_page={@pools_per_page}
+              page_event="change_pipelines_page"
+              target={@myself}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <%!-- ============================================================
+       5. FRONT DOORS — "is ingress healthy?"
        ============================================================ --%>
   <div
     id="metrics-section-front-doors"
@@ -732,7 +948,7 @@
   </div>
 
   <%!-- ============================================================
-       5. OUTBOUND — "are upstream connections healthy?"
+       6. OUTBOUND — "are upstream connections healthy?"
        ============================================================ --%>
   <div
     id="metrics-section-outbound"
@@ -1404,7 +1620,7 @@
   </div>
 
   <%!-- ============================================================
-       6. WEBSOCKET — "is relaying healthy?"
+       7. WEBSOCKET — "is relaying healthy?"
        ============================================================ --%>
   <div
     id="metrics-section-websocket"
@@ -1494,7 +1710,7 @@
   </div>
 
   <%!-- ============================================================
-       7. RECORDING — "is the pipeline keeping up?"
+       8. RECORDING — "is the pipeline keeping up?"
        ============================================================ --%>
   <div
     id="metrics-section-recording"

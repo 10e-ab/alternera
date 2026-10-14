@@ -125,7 +125,7 @@ page instead.
 | **Protocol**  | Client protocol → upstream protocol, e.g. HTTP/2 → HTTP/1.1           |
 | **Time**      | Response time; a live counter while the exchange is pending; muted on a terminated exchange, where it measures the tear-down rather than the upstream |
 | **Size**      | Request and response body sizes; ✂️ when a body was truncated, 🗜️ when it was stored decompressed; on a terminated exchange "↓ delivered / advertised" |
-| **Pipelines** | Whether pipelines acted on the exchange, with the evaluation mode and the time its pipelines took (matching, request and response steps together; the tooltip splits it); the badge opens the exchange's pipeline executions and [what they changed](#what-the-pipelines-changed). Under it, [what happened to the upstream](#what-happened-to-the-upstream) when it was not simply called, and **On error** when a pipeline's On error ran |
+| **Pipelines** | Whether pipelines acted on the exchange, with the evaluation mode and the time its pipelines took as two figures, matching and then execution (the request and response phases, a held body's decoding and encoding included); the tooltip splits execution into request and response, and each step's own time is in the executions; the badge opens the exchange's pipeline executions and [what they changed](#what-the-pipelines-changed). Under it, [what happened to the upstream](#what-happened-to-the-upstream) when it was not simply called, and **On error** when a pipeline's On error ran |
 | **Test**      | Whether a test matched, and whether its assertions passed; links to the execution |
 
 Columns drop out as the window narrows: **Dir** and **Protocol** first,
