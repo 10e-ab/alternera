@@ -256,16 +256,30 @@ defmodule ReactiveProxy.Pipelines.ExecutionBuffer do
 
   defp select_batch(max_rows) do
     case :ets.select(@buffer_table, [{{:"$1", :"$2"}, [], [{{:"$1", :"$2"}}]}], max_rows) do
-      # As ExchangeBuffer's: a row in any other shape (one queued before a
-      # code reload changed it) must not crash a flush task and take its
-      # batchmates' insert with it.
-      {rows, _continuation} -> Enum.filter(rows, &match?({_id, {%{}, _at, _mono}}, &1))
+      {rows, _continuation} -> Enum.filter(rows, &insertable?/1)
       :"$end_of_table" -> []
     end
   rescue
     ArgumentError ->
       Logger.error("[ExecutionBuffer] buffer table missing on select; nothing drained")
       []
+  end
+
+  # A row in any other shape (one queued before a code reload changed it)
+  # can never be inserted. Kept, it would crash no flush but sit in the table
+  # for good, holding the flusher at its retry back-off; it is quarantined
+  # as a poison row is: logged at error level and removed.
+  defp insertable?({_id, {%{}, _at, _mono}}), do: true
+
+  defp insertable?({id, value}) do
+    Logger.error(
+      "[ExecutionBuffer] QUARANTINED row #{inspect(id)} — not a queued execution " <>
+        "(#{inspect(value, limit: 5)}) and will NOT be recorded"
+    )
+
+    :ets.delete(@buffer_table, id)
+    emit_error_telemetry(:malformed_row_quarantined)
+    false
   end
 
   defp apply_result(batch, {:ok, _inserted}, duration, state) do

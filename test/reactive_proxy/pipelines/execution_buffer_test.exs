@@ -112,6 +112,26 @@ defmodule ReactiveProxy.Pipelines.ExecutionBufferTest do
     assert execution_count(exchange_id) == 1
   end
 
+  test "a row in another shape is quarantined, not retried for good", ctx do
+    exchange_id = insert_exchange!(ctx.tenant.id)
+    stale = make_ref()
+    :ets.insert(@table, {stale, {%{}, DateTime.utc_now()}})
+
+    await_task(
+      Engine.save_pipeline_executions(
+        [matching_pipeline(ctx.pipeline)],
+        exchange_id,
+        ctx.tenant.id
+      )
+    )
+
+    log = capture_log(fn -> assert {:ok, _flushed} = ExecutionBuffer.flush() end)
+
+    assert log =~ "QUARANTINED"
+    assert :ets.lookup(@table, stale) == []
+    assert execution_count(exchange_id) == 1
+  end
+
   # ExchangeBuffer's path: built in its chunk task, queued from its flusher.
   test "records built already are queued in the caller", ctx do
     exchange_id = insert_exchange!(ctx.tenant.id)
