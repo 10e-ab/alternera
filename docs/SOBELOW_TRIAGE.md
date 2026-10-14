@@ -1,12 +1,15 @@
 # Sobelow Low-Threshold Triage
 
-**Date**: 2026-08-10 (baseline extended 2026-08-11; second pass 2026-09-26)
+**Date**: 2026-08-10 (baseline extended 2026-08-11; second pass 2026-09-26;
+third pass 2026-10-14)
 **Scope**: all 196 findings from the weekly low-threshold audit
 (`.github/workflows/sobelow-audit.yml`, scan of 2026-08-09, issue #62), then
-the 113 call sites added by 2026-09-26 (issue #87)
+the 113 call sites added by 2026-09-26 (issue #87), then the 40 added by
+2026-10-14 (issue #203)
 **Outcome**: first pass 194 false positives and 2 genuine vulnerabilities;
-second pass 111 false positives and 2 genuine vulnerabilities. All four are
-fixed — see "Genuine findings" and "Second pass (2026-09-26)".
+second pass 111 false positives and 2 genuine vulnerabilities, all four
+fixed — see "Genuine findings" and "Second pass (2026-09-26)". Third pass 40
+false positives — see "Third pass (2026-10-14)".
 
 This supersedes the 2026-02-14 scan snapshot (since deleted), whose "likely
 false positive" claims were never verified call-site by call-site.
@@ -287,3 +290,44 @@ write-time check.
   time over `docs/user/*.md`. The test body readers sit behind the containment
   checks above.
 
+## Third pass (2026-10-14)
+
+Issue #203 listed the 22 findings of the 2026-10-11 scan beyond the
+baseline; by 2026-10-14 there were 40, all false positives. The 15
+baseline entries the scan no longer reports were dropped with them: the
+pre-D-15 PEM writes in `reverse_proxy/site_cache.ex`, the CA key writes
+that moved from `certificate_manager.ex` into
+`CertificateHelper.write_private_key_file!/2`, and the
+`rules_compiler.ex` and `tests_compiler.ex` call sites that were renamed
+or rewritten.
+
+- **Atoms (12)** — `:"#{side}_…"` field names where `side` is `:request`
+  or `:response`: a `when side in [:request, :response]` guard
+  (`RecordedBody.read/2`) or literal call sites and
+  `for side <- [:request, :response]` (`ExchangeSnapshot`,
+  `ExchangeChanges`, `PipelineExecutionComponents`). `Matching.Heads`
+  builds `:prefilter_equals` / `:prefilter_starts_with` from the literal
+  ops `url_path_prefilter/3` returns. `PerformanceMetrics` takes `pct`
+  from `@latency_groups`. `Pipelines.Compiler` is the renamed
+  `rules_compiler.ex` (see "Worth knowing" above).
+- **Body handles (7)** — `Pipelines.Body` reads, links and removes the
+  path of a `{:file, path, size}` handle. Only `BodyTee` and
+  `Proxy.BodySpool` make one, from `BodyStorage.generate_file_path/4`; a
+  handle is an Erlang tuple, which nothing decoded from a request, a row
+  or JSON can produce.
+- **Body storage writes and reads (7)** — `BodyTee`'s overflow file and
+  `RewrittenBodies.store/4` come from `BodyStorage.generate_file_path/4`;
+  `RewrittenBodies.read_entry/2` reads a row's path only after
+  `BodyStorage.within_tenant_storage?/2`. `H2HolderCodec.mock_body_binary/1`
+  reads the `{:stream_file, …}` path `TestExecutor` hands it, after the
+  same check (finding 4).
+- **Pipeline preview (6)** — `PreviewUpstream.body_file/2` is the body
+  storage root plus the UUID-cast tenant and pipeline ids and a literal
+  file name, never a path the saved entry names; the temp file is that
+  path plus a unique integer.
+- **Certificates and endpoint files (8)** — `write_private_key_file!/2`
+  takes the CA key path built under `ssl_base_dir` from UUID-validated
+  tenant and certificate ids; `prune_leaves/2` removes names it listed
+  from that directory with `File.ls!/1`; the endpoint provisioner's paths
+  are its storage directory plus module-attribute file names; `SiteCache`
+  removes the literal `ssl_certs_dir/reverse` directory.

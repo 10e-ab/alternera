@@ -3,14 +3,17 @@
 # after triaging the diff; see docs/SOBELOW_TRIAGE.md.
 CI.System: Command Injection via `System` function|lib/reactive_proxy/conformance/h2spec_runner.ex|path
 CI.System: Command Injection via `System` function|lib/reactive_proxy/observatory/process_tree.ex|executable
+DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/matching/heads.ex|op
+DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/pipelines/compiler.ex|clean_tenant_id and version
 DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/proxy/proxy_helpers.ex|key
+DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/proxy/recorded_body.ex|side and suffix
 DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/proxy/streaming/h1_dialer.ex|index
 DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/proxy/streaming/pool_stats.ex|key
 DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/proxy/streaming/termination.ex|Elixir.Enum
-DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/routing_rules/rules_compiler.ex|clean_tenant_id and version
 DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/telemetry/performance_metrics.ex|group
 DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/telemetry/performance_metrics.ex|group
 DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/telemetry/performance_metrics.ex|group
+DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/telemetry/performance_metrics.ex|pct
 DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/telemetry/performance_metrics.ex|pct
 DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/telemetry/performance_metrics.ex|pct
 DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/telemetry/performance_metrics.ex|pct
@@ -22,16 +25,22 @@ DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/telemetry/performanc
 DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/telemetry/performance_metrics.ex|prefix
 DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/telemetry/proxy_monitor_metrics.ex|connection_type
 DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/telemetry/proxy_monitor_metrics.ex|metadata
+DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/testing/exchange_snapshot.ex|side
+DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/testing/exchange_snapshot.ex|side
+DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/testing/exchange_snapshot.ex|side
+DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/testing/exchange_snapshot.ex|side
 DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/testing/tests_compiler.ex|clean_tenant_id and version
-DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/testing/tests_compiler.ex|op
 DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy/workers/partition_cleanup_worker.ex|base
+DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy_web/components/exchange_changes.ex|side
+DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy_web/components/exchange_changes.ex|side
+DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy_web/components/exchange_changes.ex|side
+DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy_web/components/pipeline_execution_components.ex|side
 DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy_web/live/proxy_monitor/metrics_tab.ex|prefix
 DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy_web/live/shared/pagination.ex|prefix
 DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy_web/live/shared/pagination.ex|prefix
 DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy_web/live/shared/pagination.ex|prefix
 DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy_web/live/tenant_show/storage_tab.ex|key
 DOS.BinToAtom: Unsafe atom interpolation|lib/reactive_proxy_web/live/tenant_show/storage_tab.ex|key
-DOS.StringToAtom: Unsafe `String.to_atom`|lib/reactive_proxy/routing_rules/rules_compiler.ex|operator
 DOS.StringToAtom: Unsafe `String.to_atom`|lib/reactive_proxy/stream_buffer.ex|Elixir.List
 DOS.StringToAtom: Unsafe `String.to_atom`|lib/reactive_proxy/stream_types.ex|Elixir.List
 DOS.StringToAtom: Unsafe `String.to_atom`|lib/reactive_proxy/stream_types.ex|tenant_id_str
@@ -47,7 +56,6 @@ DOS.StringToAtom: Unsafe `String.to_atom`|lib/reactive_proxy/stream_types.ex|ten
 DOS.StringToAtom: Unsafe `String.to_atom`|lib/reactive_proxy/stream_types.ex|tenant_id_str
 DOS.StringToAtom: Unsafe `String.to_atom`|lib/reactive_proxy/stream_types.ex|tenant_id_str
 DOS.StringToAtom: Unsafe `String.to_atom`|lib/reactive_proxy/testing/tests_compiler.ex|key
-DOS.StringToAtom: Unsafe `String.to_atom`|lib/reactive_proxy/testing/tests_compiler.ex|operator
 DOS.StringToAtom: Unsafe `String.to_atom`|lib/reactive_proxy_web/live/observatory_live.ex|active_tab
 RCE.CodeModule: Code Execution in `Code.eval_file`|lib/reactive_proxy/release.ex|seed_script
 SQL.Query: SQL injection|lib/reactive_proxy/accounts/proxy_ip_address.ex|sql
@@ -81,13 +89,13 @@ SQL.Query: SQL injection|lib/reactive_proxy_web/live/tenant_show_live.ex|sql
 SQL.Query: SQL injection|lib/reactive_proxy_web/live/tenant_show_live.ex|sql
 SQL.Query: SQL injection|lib/reactive_proxy_web/live/tenant_show_live.ex|sql
 SQL.Query: SQL injection|lib/reactive_proxy_web/live/tenant_show_live.ex|stmt
-Traversal.FileModule: Directory Traversal in `File.chmod!`|lib/reactive_proxy/ssl/certificate_manager.ex|ca_key_path
-Traversal.FileModule: Directory Traversal in `File.chmod!`|lib/reactive_proxy/ssl/certificate_manager.ex|ca_key_path
+Traversal.FileModule: Directory Traversal in `File.chmod!`|lib/reactive_proxy/ssl/certificate_helper.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.chmod!`|lib/reactive_proxy/ssl/certificate_helper.ex|path
 Traversal.FileModule: Directory Traversal in `File.chmod!`|lib/reactive_proxy/ssl/endpoint_certificate_provisioner.ex|dir
 Traversal.FileModule: Directory Traversal in `File.chmod!`|lib/reactive_proxy/ssl/endpoint_certificate_provisioner.ex|tmp
 Traversal.FileModule: Directory Traversal in `File.chmod`|lib/reactive_proxy/download/maven_runner.ex|Elixir.Path
-Traversal.FileModule: Directory Traversal in `File.chmod`|lib/reactive_proxy/reverse_proxy/site_cache.ex|keyfile
-Traversal.FileModule: Directory Traversal in `File.chmod`|lib/reactive_proxy/reverse_proxy/site_cache.ex|reverse_certs_dir
+Traversal.FileModule: Directory Traversal in `File.chmod`|lib/reactive_proxy/pipelines/preview_upstream.ex|tmp
+Traversal.FileModule: Directory Traversal in `File.chmod`|lib/reactive_proxy/proxy/body_tee.ex|path
 Traversal.FileModule: Directory Traversal in `File.chmod`|lib/reactive_proxy/ssl/leaf_certificate_minter.ex|dir
 Traversal.FileModule: Directory Traversal in `File.chmod`|lib/reactive_proxy/ssl/leaf_certificate_minter.ex|key_file
 Traversal.FileModule: Directory Traversal in `File.chmod`|lib/reactive_proxy/ssl/leaf_certificate_minter.ex|path
@@ -97,6 +105,8 @@ Traversal.FileModule: Directory Traversal in `File.cp!`|lib/reactive_proxy/downl
 Traversal.FileModule: Directory Traversal in `File.cp!`|lib/reactive_proxy/download/maven_runner.ex|source
 Traversal.FileModule: Directory Traversal in `File.cp`|lib/reactive_proxy/testing/test.ex|destination
 Traversal.FileModule: Directory Traversal in `File.cp`|lib/reactive_proxy/testing/test.ex|source_path
+Traversal.FileModule: Directory Traversal in `File.ln`|lib/reactive_proxy/pipelines/body.ex|link
+Traversal.FileModule: Directory Traversal in `File.ln`|lib/reactive_proxy/pipelines/body.ex|path
 Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/reactive_proxy/application.ex|log_dir
 Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/reactive_proxy/conformance/autobahn_runner.ex|paths
 Traversal.FileModule: Directory Traversal in `File.mkdir_p!`|lib/reactive_proxy/conformance/autobahn_runner.ex|paths
@@ -126,11 +136,13 @@ Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/reactive_proxy/b
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/reactive_proxy/body_storage.ex|path
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/reactive_proxy/body_storage.ex|storage_dir
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/reactive_proxy/mcp/proxy_tools.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/reactive_proxy/pipelines/preview_upstream.ex|Elixir.Path
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/reactive_proxy/proxy/websocket_recorder.ex|dir
-Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/reactive_proxy/reverse_proxy/site_cache.ex|reverse_certs_dir
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/reactive_proxy/ssl/leaf_certificate_minter.ex|dir
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/reactive_proxy/streaming_body_collector.ex|base_path
 Traversal.FileModule: Directory Traversal in `File.mkdir_p`|lib/reactive_proxy/testing/test.ex|Elixir.Path
+Traversal.FileModule: Directory Traversal in `File.open!`|lib/reactive_proxy/pipelines/body.ex|path
+Traversal.FileModule: Directory Traversal in `File.open!`|lib/reactive_proxy/pipelines/body.ex|path
 Traversal.FileModule: Directory Traversal in `File.open`|lib/reactive_proxy/data_masker.ex|file_path
 Traversal.FileModule: Directory Traversal in `File.open`|lib/reactive_proxy/proxy/body_tee.ex|path
 Traversal.FileModule: Directory Traversal in `File.open`|lib/reactive_proxy/proxy/connect.ex|file_path
@@ -142,6 +154,7 @@ Traversal.FileModule: Directory Traversal in `File.read!`|lib/reactive_proxy/con
 Traversal.FileModule: Directory Traversal in `File.read!`|lib/reactive_proxy/conformance/h2spec_runner.ex|paths
 Traversal.FileModule: Directory Traversal in `File.read!`|lib/reactive_proxy/conformance/http11_probe_runner.ex|paths
 Traversal.FileModule: Directory Traversal in `File.read!`|lib/reactive_proxy/conformance/testssl_runner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.read!`|lib/reactive_proxy/pipelines/body.ex|path
 Traversal.FileModule: Directory Traversal in `File.read!`|lib/reactive_proxy_web/live/tenant_show/certificates_tab.ex|cert
 Traversal.FileModule: Directory Traversal in `File.read!`|lib/reactive_proxy_web/user_docs/builder.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/body_storage.ex|file_path
@@ -163,12 +176,16 @@ Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/obse
 Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/observatory/test_worker.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/observatory/test_worker.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/observatory/test_worker.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/pipelines/preview_upstream.ex|file
 Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/proxy/connect.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/proxy/http_exchange_recorder.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/proxy/rewritten_bodies.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/proxy/rewritten_bodies.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/proxy/secure_ingress.ex|certfile
 Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/proxy/secure_ingress.ex|certfile
 Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/proxy/secure_ingress.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/proxy/streaming/h1_pool_forwarder.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/proxy/streaming/h2_holder_codec.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/proxy/streaming/recording.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/proxy/tls_info_extractor.ex|cert_file
 Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/ssl/certificate_bundle_builder.ex|cert_path
@@ -178,6 +195,8 @@ Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/ssl/
 Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/ssl/certificate_helper.ex|key_file
 Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/ssl/certificate_manager.ex|path
 Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/ssl/certificate_manager.ex|path
+Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/ssl/endpoint_certificate_provisioner.ex|paths
+Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/ssl/endpoint_certificate_provisioner.ex|paths
 Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/ssl/leaf_certificate_minter.ex|paths
 Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/ssl/leaf_certificate_minter.ex|paths
 Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy/ssl/tenant_ca_key_migration.ex|path
@@ -187,17 +206,22 @@ Traversal.FileModule: Directory Traversal in `File.read`|lib/reactive_proxy_web/
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/reactive_proxy/accounts/tenant_deletion.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/reactive_proxy/body_storage.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/reactive_proxy/partition/file_cleanup.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/reactive_proxy/reverse_proxy/site_cache.ex|dir
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/reactive_proxy/ssl/certificate_manager.ex|cert_dir
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/reactive_proxy/ssl/leaf_certificate_minter.ex|dir
 Traversal.FileModule: Directory Traversal in `File.rm_rf`|lib/reactive_proxy/ssl/leaf_certificate_minter.ex|dir
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/pipelines/body.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/pipelines/body.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/pipelines/preview_upstream.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/pipelines/preview_upstream.ex|tmp
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/proxy/body_tee.ex|path
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/proxy/body_tee.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/proxy/body_tee.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/proxy/body_tee.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/proxy/body_tee.ex|tee
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/proxy/credential_redaction.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/proxy/http_exchange_recorder.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/proxy/streaming/recording.ex|path
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/reverse_proxy/site_cache.ex|keyfile
-Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/reverse_proxy/site_cache.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/ssl/certificate_helper.ex|cert_file
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/ssl/certificate_manager.ex|cert_file
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/ssl/certificate_manager.ex|config_file
@@ -206,6 +230,7 @@ Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/ssl/ce
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/ssl/certificate_manager.ex|csr_file
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/ssl/certificate_manager.ex|file
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/ssl/certificate_manager.ex|key_file
+Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/ssl/certificate_manager.ex|path
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/ssl/endpoint_certificate_provisioner.ex|tmp
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/streaming_body_collector.ex|collector
 Traversal.FileModule: Directory Traversal in `File.rm`|lib/reactive_proxy/streaming_body_collector.ex|temp_path
@@ -242,10 +267,10 @@ Traversal.FileModule: Directory Traversal in `File.write!`|lib/reactive_proxy/do
 Traversal.FileModule: Directory Traversal in `File.write!`|lib/reactive_proxy/download/maven_runner.ex|path
 Traversal.FileModule: Directory Traversal in `File.write!`|lib/reactive_proxy/ssl/certificate_helper.ex|cert_file
 Traversal.FileModule: Directory Traversal in `File.write!`|lib/reactive_proxy/ssl/certificate_helper.ex|config_file
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/reactive_proxy/ssl/certificate_helper.ex|path
+Traversal.FileModule: Directory Traversal in `File.write!`|lib/reactive_proxy/ssl/certificate_helper.ex|path
 Traversal.FileModule: Directory Traversal in `File.write!`|lib/reactive_proxy/ssl/certificate_manager.ex|ca_cert_path
 Traversal.FileModule: Directory Traversal in `File.write!`|lib/reactive_proxy/ssl/certificate_manager.ex|ca_cert_path
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/reactive_proxy/ssl/certificate_manager.ex|ca_key_path
-Traversal.FileModule: Directory Traversal in `File.write!`|lib/reactive_proxy/ssl/certificate_manager.ex|ca_key_path
 Traversal.FileModule: Directory Traversal in `File.write!`|lib/reactive_proxy/ssl/certificate_manager.ex|config_file
 Traversal.FileModule: Directory Traversal in `File.write!`|lib/reactive_proxy/ssl/endpoint_certificate_provisioner.ex|tmp
 Traversal.FileModule: Directory Traversal in `File.write!`|lib/reactive_proxy/testing/load_test_setup.ex|key_file
@@ -253,9 +278,9 @@ Traversal.FileModule: Directory Traversal in `File.write`|lib/reactive_proxy/bod
 Traversal.FileModule: Directory Traversal in `File.write`|lib/reactive_proxy/conformance/autobahn_runner.ex|path
 Traversal.FileModule: Directory Traversal in `File.write`|lib/reactive_proxy/conformance/http_garden_runner.ex|path
 Traversal.FileModule: Directory Traversal in `File.write`|lib/reactive_proxy/mcp/proxy_tools.ex|file_path
+Traversal.FileModule: Directory Traversal in `File.write`|lib/reactive_proxy/pipelines/preview_upstream.ex|tmp
+Traversal.FileModule: Directory Traversal in `File.write`|lib/reactive_proxy/proxy/rewritten_bodies.ex|path
 Traversal.FileModule: Directory Traversal in `File.write`|lib/reactive_proxy/proxy/websocket_recorder.ex|file_path
-Traversal.FileModule: Directory Traversal in `File.write`|lib/reactive_proxy/reverse_proxy/site_cache.ex|certfile
-Traversal.FileModule: Directory Traversal in `File.write`|lib/reactive_proxy/reverse_proxy/site_cache.ex|keyfile
 Traversal.FileModule: Directory Traversal in `File.write`|lib/reactive_proxy/ssl/leaf_certificate_minter.ex|path
 Traversal.FileModule: Directory Traversal in `File.write`|lib/reactive_proxy/ssl/leaf_certificate_minter.ex|paths
 Traversal.FileModule: Directory Traversal in `File.write`|lib/reactive_proxy/ssl/leaf_certificate_minter.ex|paths
