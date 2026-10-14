@@ -83,6 +83,14 @@ defmodule ReactiveProxy.Pipelines.WireSecrets do
   @raw_mark "{{secret."
   @encoded_marks ["%7B%7Bsecret.", "%7b%7bsecret.", "%7B%7bsecret.", "%7b%7Bsecret."]
   @marks [@raw_mark | @encoded_marks]
+  # `:binary.match/2` given the list builds its search structure on every
+  # call, about 7 µs, against 0.3 µs for the pattern compiled once; every
+  # string of every request a test is matched against and of every exchange
+  # recorded goes through it. A compiled pattern is a reference, which an
+  # attribute cannot hold, so it is kept in `:persistent_term`, under a key
+  # that names the marks: a reloaded module with other marks compiles its
+  # own instead of using a stale one.
+  @marks_key {__MODULE__, :marks, :erlang.phash2(@marks)}
 
   @type token :: String.t() | nil
   @type scope :: TenantVars.scope() | nil
@@ -108,7 +116,7 @@ defmodule ReactiveProxy.Pipelines.WireSecrets do
   """
   @spec unstamp(binary()) :: binary()
   def unstamp(text) when is_binary(text) do
-    if :binary.match(text, @marks) == :nomatch do
+    if :binary.match(text, marks()) == :nomatch do
       text
     else
       text
@@ -157,7 +165,19 @@ defmodule ReactiveProxy.Pipelines.WireSecrets do
 
   def unstamp_response(response), do: response
 
-  defp marked?(text) when is_binary(text), do: :binary.match(text, @marks) != :nomatch
+  defp marks do
+    case :persistent_term.get(@marks_key, nil) do
+      nil ->
+        pattern = :binary.compile_pattern(@marks)
+        :persistent_term.put(@marks_key, pattern)
+        pattern
+
+      pattern ->
+        pattern
+    end
+  end
+
+  defp marked?(text) when is_binary(text), do: :binary.match(text, marks()) != :nomatch
   defp marked?([head | tail]), do: marked?(head) or marked?(tail)
   defp marked?(%_{} = struct), do: struct |> Map.from_struct() |> marked?()
 
