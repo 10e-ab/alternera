@@ -453,26 +453,33 @@ defmodule ReactiveProxy.Plugins.Request do
         backoff = Map.get(retry, "backoff", "none")
         on = Map.get(retry, "on", ["5xx", "connection", "timeout"])
 
-        cond do
-          not (is_integer(max) and max in 1..@max_attempts) ->
-            {:error, "retry max_attempts is 1 to #{@max_attempts}"}
-
-          not (is_integer(delay) and delay in 0..@max_delay_ms) ->
-            {:error, "retry delay_ms is 0 to #{@max_delay_ms}"}
-
-          backoff not in @backoffs ->
-            {:error, "retry backoff is one of #{Enum.join(@backoffs, ", ")}"}
-
-          not (is_list(on) and Enum.all?(on, &(&1 in @retry_on))) ->
-            {:error, "retry on lists outcomes of #{Enum.join(@retry_on, ", ")}"}
-
-          true ->
-            {:ok, %{max_attempts: max, delay_ms: delay, backoff: backoff, on: on}}
+        with :ok <- check_max_attempts(max),
+             :ok <- check_delay(delay),
+             :ok <- check_backoff(backoff),
+             :ok <- check_retry_on(on) do
+          {:ok, %{max_attempts: max, delay_ms: delay, backoff: backoff, on: on}}
         end
 
       _ ->
         {:error, "retry is an object"}
     end
+  end
+
+  defp check_max_attempts(max) when is_integer(max) and max in 1..@max_attempts, do: :ok
+  defp check_max_attempts(_max), do: {:error, "retry max_attempts is 1 to #{@max_attempts}"}
+
+  defp check_delay(delay) when is_integer(delay) and delay in 0..@max_delay_ms, do: :ok
+  defp check_delay(_delay), do: {:error, "retry delay_ms is 0 to #{@max_delay_ms}"}
+
+  defp check_backoff(backoff) when backoff in @backoffs, do: :ok
+
+  defp check_backoff(_backoff),
+    do: {:error, "retry backoff is one of #{Enum.join(@backoffs, ", ")}"}
+
+  defp check_retry_on(on) do
+    if is_list(on) and Enum.all?(on, &(&1 in @retry_on)),
+      do: :ok,
+      else: {:error, "retry on lists outcomes of #{Enum.join(@retry_on, ", ")}"}
   end
 
   ## The runner's view of the step

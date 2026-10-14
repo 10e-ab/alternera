@@ -376,40 +376,38 @@ defmodule ReactiveProxy.Pipelines.WireSecrets do
       end)
       |> Enum.uniq()
 
-    case names do
-      [] ->
+    case resolve_secrets(names, scope, render) do
+      {:ok, values} when values == %{} ->
         {:ok, text}
 
-      names ->
-        Enum.reduce_while(names, {:ok, %{}}, fn name, {:ok, values} ->
-          case TenantVars.secret_value(name, scope) do
-            {:ok, value} ->
-              case render.(name, value) do
-                {:ok, rendered} -> {:cont, {:ok, Map.put(values, name, rendered)}}
-                {:error, _reason} = error -> {:halt, error}
-              end
+      {:ok, values} ->
+        {:ok,
+         Regex.replace(pattern, text, fn
+           whole, name, ^token -> Map.get(values, name, whole)
+           whole, _name, _other_token -> whole
+         end)}
 
-            :unknown ->
-              {:cont, {:ok, values}}
+      error ->
+        error
+    end
+  end
 
-            {:error, _reason} = error ->
-              {:halt, error}
-          end
-        end)
-        |> case do
-          {:ok, values} when values == %{} ->
-            {:ok, text}
+  # The rendered value of every name `scope` resolves as a secret; a name it
+  # does not know is left out, the first failure halts.
+  defp resolve_secrets(names, scope, render) do
+    Enum.reduce_while(names, {:ok, %{}}, fn name, {:ok, values} ->
+      case resolve_secret(name, scope, render) do
+        {:ok, rendered} -> {:cont, {:ok, Map.put(values, name, rendered)}}
+        :unknown -> {:cont, {:ok, values}}
+        {:error, _reason} = error -> {:halt, error}
+      end
+    end)
+  end
 
-          {:ok, values} ->
-            {:ok,
-             Regex.replace(pattern, text, fn
-               whole, name, ^token -> Map.get(values, name, whole)
-               whole, _name, _other_token -> whole
-             end)}
-
-          error ->
-            error
-        end
+  defp resolve_secret(name, scope, render) do
+    case TenantVars.secret_value(name, scope) do
+      {:ok, value} -> render.(name, value)
+      other -> other
     end
   end
 

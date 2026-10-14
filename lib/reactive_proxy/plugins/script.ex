@@ -927,6 +927,13 @@ defmodule ReactiveProxy.Plugins.Script do
         {:ok, body, %{time_us: elapsed, target: Location.describe(target)},
          %{writes: [{target, value}]}}
 
+      failure ->
+        settle_failure(failure, limits, context)
+    end
+  end
+
+  defp settle_failure(result, limits, context) do
+    case result do
       {:skip, reason} ->
         {:skip, reason}
 
