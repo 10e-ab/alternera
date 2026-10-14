@@ -736,8 +736,8 @@ endif::[]
 * `TestRun` and `TestResult` hold the history; a conformance run stores
   its per-case outcomes as results and a diff against the previous run of
   the same suite and target. `StuckRunCleanupWorker` fails runs pending
-  for five minutes or running for 130 minutes, and cancels the Oban job at
-  135. Neither stops the process: failing the row and cancelling
+  for five minutes or running for 130 minutes, and cancels the Oban job
+  at 135. Neither stops the process: failing the row and cancelling
   the job only fix the record; it is `TestWorker`'s own 120-minute port
   timeout that kills the process tree first (the system suite itself
   takes about 80 minutes at 3,000 tests). A

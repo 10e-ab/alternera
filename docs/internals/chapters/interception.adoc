@@ -1946,11 +1946,13 @@ request, and not at all when no pipeline fired. The recorder hands on
 only each applied pipeline's `id` and `execution_data`
 (`Engine.execution_rows/1`), not the prepared pipeline it rides on: the
 exchange buffer's table and the writing task copy what they are given,
-and the rows never read the sections. `save_pipeline_executions/3` writes the rows of one
-exchange in an unlinked task as one raw `TrafficRepo` insert through
-`RecordingRetry.insert_with_retry/3`, salvaging row by row when the batch
-is poison, and broadcasts each durable row on the tenant's
-`:pipeline_executions` stream. The table has no foreign keys, which a
+and the rows never read the sections. `save_pipeline_executions/4` builds,
+in an unlinked task, the records of one exchange together (`build_execution_records/3`, the
+summaries redacted for the tenant) and queues them on
+`Pipelines.ExecutionBuffer`, which inserts them in batches across
+exchanges and broadcasts each durable row on the tenant's
+`:pipeline_executions` stream; without the buffer they go out from an
+unlinked task (<<recording>>). The table has no foreign keys, which a
 partitioned table cannot carry (<<recording>>).
 
 Compiled pipeline evaluation degrades rather than fails. A version whose

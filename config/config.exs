@@ -390,6 +390,15 @@ config :reactive_proxy,
     flush_interval_ms: 100,
     flush_batch_size: 100
   ],
+  # Pipeline executions through Pipelines.ExecutionBuffer: batched inserts
+  # across exchanges, parked in crash-surviving ETS until durable. Off writes
+  # each exchange's executions from a task of their own (the test suite).
+  pipeline_execution_buffer_enabled: true,
+  pipeline_execution_buffer: [
+    flush_interval_ms: 100,
+    flush_batch_size: 100,
+    flush_concurrency: 4
+  ],
   # WebSocket message buffer - batches WS message inserts
   websocket_message_buffer: [
     flush_interval_ms: 50,

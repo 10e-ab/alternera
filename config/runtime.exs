@@ -256,6 +256,12 @@ if env = System.get_env("EXCHANGE_BUFFER_ENABLED") do
   config :reactive_proxy, exchange_buffer_enabled: env == "true"
 end
 
+# Pipeline executions through Pipelines.ExecutionBuffer (on by default);
+# false writes each exchange's executions from a task of their own.
+if env = System.get_env("PIPELINE_EXECUTION_BUFFER_ENABLED") do
+  config :reactive_proxy, pipeline_execution_buffer_enabled: env == "true"
+end
+
 # Web sign-in throttle (Accounts.SignInThrottle; on by default). "false" turns
 # off both the per-address and per-account limits, for installations that
 # rate-limit sign-in in front of the app. Not applied under test, where

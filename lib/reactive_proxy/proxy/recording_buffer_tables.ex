@@ -25,6 +25,7 @@ defmodule ReactiveProxy.Proxy.RecordingBufferTables do
 
   @buffer_modules [
     ReactiveProxy.Proxy.ExchangeBuffer,
+    ReactiveProxy.Pipelines.ExecutionBuffer,
     ReactiveProxy.Proxy.WebSocketMessageBuffer,
     ReactiveProxy.Proxy.WebSocketSessionBuffer,
     ReactiveProxy.Testing.TestExecutionBuffer,

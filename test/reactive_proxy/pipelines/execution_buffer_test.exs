@@ -1,0 +1,286 @@
+defmodule ReactiveProxy.Pipelines.ExecutionBufferTest do
+  @moduledoc """
+  `Pipelines.ExecutionBuffer` writes pipeline executions in batches across
+  exchanges, as `ExchangeBuffer` writes the exchanges: records are queued
+  built, leave the table only when durable or quarantined, are broadcast
+  once durable, and are drained on a parent's `:shutdown`.
+  """
+  # async: false — runs the node-wide ExecutionBuffer (its named process and
+  # ETS table) and attaches a global :telemetry handler.
+  use ReactiveProxy.DataCase, async: false
+
+  @moduletag :use_traffic_repo
+
+  import ExUnit.CaptureLog
+  import Ecto.Query
+  import ReactiveProxy.TestHelpers, only: [create_tenant: 1]
+
+  alias ReactiveProxy.PipelineFactory
+  alias ReactiveProxy.Pipelines.Engine
+  alias ReactiveProxy.Pipelines.ExecutionBuffer
+  alias ReactiveProxy.Proxy.RecordingRetry
+
+  @table :pipeline_execution_buffer
+
+  setup do
+    for mod <- [RecordingRetry, ExecutionBuffer], do: Logger.put_module_level(mod, :warning)
+
+    on_exit(fn ->
+      for mod <- [RecordingRetry, ExecutionBuffer], do: Logger.delete_module_level(mod)
+    end)
+
+    # Passes only when the test asks (`flush/0`), so what one pass writes is known.
+    Process.flag(:trap_exit, true)
+    {:ok, pid} = ExecutionBuffer.start_link(flush_interval_ms: 60_000)
+    # Linked to the test, which it outlives by trapping: it may already be gone.
+    on_exit(fn ->
+      try do
+        GenServer.stop(pid)
+      catch
+        :exit, _gone -> :ok
+      end
+    end)
+
+    tenant = create_tenant(%{})
+    pipeline = PipelineFactory.insert_pipeline(%{tenant_id: tenant.id})
+    %{tenant: tenant, pipeline: pipeline, buffer: pid}
+  end
+
+  test "one pass writes the executions of many exchanges in one insert, then broadcasts each",
+       ctx do
+    stream_type = ReactiveProxy.StreamTypes.pipeline_executions(ctx.tenant.id)
+    ReactiveProxy.StreamBuffer.subscribe([stream_type], self(), [])
+    on_exit(fn -> ReactiveProxy.StreamBuffer.unsubscribe(self()) end)
+    attach_insert_telemetry()
+
+    exchanges = for _ <- 1..3, do: insert_exchange!(ctx.tenant.id)
+
+    for exchange_id <- exchanges do
+      rows = [matching_pipeline(ctx.pipeline), matching_pipeline(ctx.pipeline)]
+
+      await_task(Engine.save_pipeline_executions(rows, exchange_id, ctx.tenant.id))
+    end
+
+    assert queued(exchanges) == 6
+    assert {:ok, flushed} = ExecutionBuffer.flush()
+    assert flushed >= 6
+
+    # One insert carried every exchange's rows (the batch holds 100).
+    assert_received {:insert, %{count: count}}
+    assert count >= 6
+    refute_received {:insert, _}
+    assert queued(exchanges) == 0
+    for exchange_id <- exchanges, do: assert(execution_count(exchange_id) == 2)
+
+    assert_receive {:stream_batch, ^stream_type, batch}, 3_000
+    assert Enum.count(batch.messages, &match?({:pipeline_execution, _}, &1)) == 6
+  end
+
+  test "a poison row is quarantined and its batchmates land", ctx do
+    exchange_id = insert_exchange!(ctx.tenant.id)
+
+    good = matching_pipeline(ctx.pipeline)
+    # A key that is not valid UTF-8 in a jsonb column: the encoder refuses it
+    # on every attempt (F8, docs/CONFORMANCE_FINDINGS.md).
+    poison = matching_pipeline(ctx.pipeline, %{summary: %{"broken\x85" => true}})
+
+    log =
+      capture_log(fn ->
+        await_task(Engine.save_pipeline_executions([good, poison], exchange_id, ctx.tenant.id))
+
+        assert {:ok, _flushed} = ExecutionBuffer.flush()
+      end)
+
+    assert log =~ "salvaging row-by-row"
+    assert execution_count(exchange_id) == 1
+    assert queued([exchange_id]) == 0
+  end
+
+  test "a parent's :shutdown drains the table before the buffer exits", ctx do
+    exchange_id = insert_exchange!(ctx.tenant.id)
+
+    await_task(
+      Engine.save_pipeline_executions(
+        [matching_pipeline(ctx.pipeline)],
+        exchange_id,
+        ctx.tenant.id
+      )
+    )
+
+    pid = ctx.buffer
+    Process.exit(pid, :shutdown)
+    assert_receive {:EXIT, ^pid, :shutdown}, 5_000
+
+    assert execution_count(exchange_id) == 1
+  end
+
+  test "a row in another shape is quarantined, not retried for good", ctx do
+    exchange_id = insert_exchange!(ctx.tenant.id)
+    stale = make_ref()
+    :ets.insert(@table, {stale, {%{}, DateTime.utc_now()}})
+
+    await_task(
+      Engine.save_pipeline_executions(
+        [matching_pipeline(ctx.pipeline)],
+        exchange_id,
+        ctx.tenant.id
+      )
+    )
+
+    log = capture_log(fn -> assert {:ok, _flushed} = ExecutionBuffer.flush() end)
+
+    assert log =~ "QUARANTINED"
+    assert :ets.lookup(@table, stale) == []
+    assert execution_count(exchange_id) == 1
+  end
+
+  # ExchangeBuffer's path: built in its chunk task, queued from its flusher.
+  test "records built already are queued in the caller", ctx do
+    exchange_id = insert_exchange!(ctx.tenant.id)
+
+    records =
+      Engine.build_execution_records(
+        [matching_pipeline(ctx.pipeline)],
+        exchange_id,
+        ctx.tenant.id
+      )
+
+    assert {:ok, :buffered} = Engine.save_execution_records(records, exchange_id)
+    assert queued([exchange_id]) == 1
+    assert {:ok, _flushed} = ExecutionBuffer.flush()
+    assert execution_count(exchange_id) == 1
+  end
+
+  test "without the buffer the executions go out from a task of their own", ctx do
+    GenServer.stop(ctx.buffer)
+    refute ExecutionBuffer.available?()
+
+    exchange_id = insert_exchange!(ctx.tenant.id)
+
+    assert {:ok, task} =
+             Engine.save_pipeline_executions(
+               [matching_pipeline(ctx.pipeline)],
+               exchange_id,
+               ctx.tenant.id
+             )
+
+    ref = Process.monitor(task)
+    assert_receive {:DOWN, ^ref, :process, ^task, _reason}, 5_000
+    assert execution_count(exchange_id) == 1
+  end
+
+  # A variable one pipeline wrote from a redacted response header is
+  # redacted in another pipeline's execution too, which is why an exchange's
+  # records are built together and queued built.
+  test "records are built together per exchange: a header variable is redacted in each",
+       ctx do
+    tenant =
+      ctx.tenant
+      |> Ash.Changeset.for_update(:update, %{redaction_enabled: true, redact_headers: ["secret"]},
+        authorize?: false
+      )
+      |> Ash.update!(authorize?: false)
+
+    ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+    marked =
+      matching_pipeline(ctx.pipeline, %{
+        summary: %{steps: [%{summary: %{header_vars: %{"cookie_var" => "secret"}}}]}
+      })
+
+    other =
+      matching_pipeline(ctx.pipeline, %{summary: %{steps: [%{vars: %{"cookie_var" => "c=1"}}]}})
+
+    [_marked, recorded] =
+      Engine.build_execution_records([marked, other], Uniq.UUID.uuid7(), tenant.id)
+
+    assert [%{vars: %{"cookie_var" => redacted}}] = recorded.summary.steps
+    assert redacted == ReactiveProxy.DataRedactor.redacted_value()
+  end
+
+  # The records are built in a task of their own (the caller may be a
+  # connection process), which queues them on the buffer before it exits.
+  defp await_task({:ok, task}) do
+    ref = Process.monitor(task)
+    assert_receive {:DOWN, ^ref, :process, ^task, :normal}, 5_000
+  end
+
+  # The table is the node's: a task another test started can queue into it
+  # while this one runs, so count only these exchanges' rows.
+  defp queued(exchange_ids) do
+    ids = MapSet.new(exchange_ids, &Ecto.UUID.dump!/1)
+
+    @table
+    |> :ets.tab2list()
+    |> Enum.count(fn {_id, {record, _at, _mono}} -> MapSet.member?(ids, record.exchange_id) end)
+  end
+
+  defp attach_insert_telemetry do
+    test_pid = self()
+    id = "execution-buffer-test-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach(
+      id,
+      [:reactive_proxy, :pipeline_execution_buffer, :insert],
+      fn _event, measurements, _meta, _ -> send(test_pid, {:insert, measurements}) end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(id) end)
+  end
+
+  defp matching_pipeline(pipeline, overrides \\ %{}) do
+    execution_data =
+      Map.merge(
+        %{
+          pipeline_id: pipeline.id,
+          request_id: "req-#{System.unique_integer([:positive])}",
+          method: "GET",
+          original_url: "https://api.example.com/x",
+          transformed_url: "https://backend.example.com/x",
+          conditions_matched: true,
+          summary: %{},
+          execution_time_us: 42,
+          success: true,
+          error_message: nil
+        },
+        overrides
+      )
+
+    %{id: pipeline.id, execution_data: execution_data}
+  end
+
+  # The executions reference their exchange, so it must exist on the
+  # connection they are written through (`Engine.traffic_repo/0`).
+  defp insert_exchange!(tenant_id) do
+    id = Uniq.UUID.uuid7()
+    now = DateTime.utc_now()
+
+    record = %{
+      id: Ecto.UUID.dump!(id),
+      tenant_id: Ecto.UUID.dump!(tenant_id),
+      method: "GET",
+      url: "https://api.example.com/x",
+      status_code: 200,
+      request_headers: %{},
+      response_headers: %{},
+      query_params: %{},
+      requested_at: now,
+      responded_at: now,
+      created_at: now,
+      direction: "forward"
+    }
+
+    {1, _} = Engine.traffic_repo().insert_all("http_exchanges", [record])
+    id
+  end
+
+  defp execution_count(exchange_id) do
+    Engine.traffic_repo().one(
+      from(r in "pipeline_executions",
+        where: r.exchange_id == type(^exchange_id, :binary_id),
+        select: count()
+      )
+    )
+  end
+end

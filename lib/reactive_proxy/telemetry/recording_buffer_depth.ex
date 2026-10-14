@@ -33,6 +33,8 @@ defmodule ReactiveProxy.Telemetry.RecordingBufferDepth do
   # {label, registered process module, ETS buffer table}
   @buffers [
     {:exchange_buffer, ReactiveProxy.Proxy.ExchangeBuffer, :exchange_buffer},
+    {:pipeline_execution_buffer, ReactiveProxy.Pipelines.ExecutionBuffer,
+     :pipeline_execution_buffer},
     {:websocket_message_buffer, ReactiveProxy.Proxy.WebSocketMessageBuffer,
      :websocket_message_buffer},
     {:websocket_session_buffer, ReactiveProxy.Proxy.WebSocketSessionBuffer,

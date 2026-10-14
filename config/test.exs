@@ -38,6 +38,10 @@ config :reactive_proxy, observatory_seed_local_target: false
 # tests that start the buffer themselves.
 config :reactive_proxy, exchange_buffer_enabled: false
 
+# The execution buffer likewise: off, Pipelines.Engine writes each exchange's
+# executions from a task on the test's sandbox allowance.
+config :reactive_proxy, pipeline_execution_buffer_enabled: false
+
 # A real ladder for direct recording writers, zeroed: the retries actually run,
 # so the suite exercises the production shape, but no test pays wall-clock for
 # them. The failure that used to make this expensive — DBConnection.Ownership-

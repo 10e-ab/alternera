@@ -708,13 +708,14 @@ defmodule ReactiveProxy.Pipelines.Engine do
   def execution_rows(_other, _opts), do: []
 
   @doc """
-  Saves pipeline executions after an exchange has been created, so they
-  carry its id. One bulk insert per exchange.
+  Saves the pipeline executions of an exchange whose row is durable, so they
+  carry its id. Its callers are the paths that did not build the records
+  already (`HttpExchangeRecorder`'s direct insert, which may run on the
+  connection process, and `ExchangeBuffer`'s salvage), so the building
+  (`build_execution_records/3`, redaction included) runs in an unlinked
+  task, which queues them on `Pipelines.ExecutionBuffer` or, without it,
+  inserts them. Returns `RecordingTasks.start/1`'s `{:ok, pid}`.
   """
-  # Hands back `RecordingTasks.start/1`'s `{:ok, pid}` — same shape as
-  # `HttpExchangeRecorder.record_failed_exchange_async/6` — so the write can be
-  # awaited. Every production caller ignores it; tests monitor it instead of
-  # sleeping a guess at how long the unlinked Task needs.
   def save_pipeline_executions(matching_pipelines, exchange_id, tenant_id, opts \\ [])
 
   def save_pipeline_executions(matching_pipelines, exchange_id, tenant_id, opts)
@@ -723,45 +724,75 @@ defmodule ReactiveProxy.Pipelines.Engine do
     rows = execution_rows(matching_pipelines, opts)
 
     RecordingTasks.start(fn ->
-      bulk_create_pipeline_executions(rows, exchange_id, tenant_id)
+      records = build_execution_records(rows, exchange_id, tenant_id)
+
+      with true <- Pipelines.ExecutionBuffer.available?(),
+           :ok <- Pipelines.ExecutionBuffer.enqueue(records) do
+        :ok
+      else
+        _unbuffered -> insert_direct(records, exchange_id)
+      end
     end)
   end
 
   def save_pipeline_executions(_, _, _, _), do: :ok
 
-  defp bulk_create_pipeline_executions(matching_pipelines, exchange_id, tenant_id) do
-    now = DateTime.utc_now()
+  @doc """
+  Writes one exchange's execution records (`build_execution_records/3`).
+  With `Pipelines.ExecutionBuffer` running they are queued for its batched
+  insert, `{:ok, :buffered}`; when it is not, or its table is gone, one
+  unlinked task inserts them, `RecordingTasks.start/1`'s `{:ok, pid}` (tests
+  monitor it instead of sleeping a guess at how long the write needs).
+  `:ok` when there is nothing to write.
+  """
+  @spec save_execution_records([map()], String.t() | nil) ::
+          :ok | {:ok, :buffered} | {:ok, pid()} | {:error, term()}
+  def save_execution_records([], _exchange_id), do: :ok
 
-    # A variable one pipeline wrote from a response header is redacted as
-    # that header in every execution that shows it (`StepVars.header_marks/1`).
-    marks =
-      matching_pipelines
-      |> Enum.map(&get_in(&1, [Access.key(:execution_data), Access.key(:summary)]))
-      |> StepVars.header_marks()
-
-    # Build all execution records, skipping pipelines without execution_data
-    {db_records, broadcast_records} =
-      matching_pipelines
-      |> Enum.map(&build_execution_record(&1, exchange_id, tenant_id, now, marks))
-      |> Enum.reject(&is_nil/1)
-      |> Enum.unzip()
-
-    if db_records != [] do
-      insert_pipeline_executions(db_records, broadcast_records, exchange_id, tenant_id)
+  def save_execution_records(records, exchange_id) when is_list(records) do
+    with true <- Pipelines.ExecutionBuffer.available?(),
+         :ok <- Pipelines.ExecutionBuffer.enqueue(records) do
+      {:ok, :buffered}
+    else
+      _unbuffered -> RecordingTasks.start(fn -> insert_direct(records, exchange_id) end)
     end
   end
 
-  # Runs inside the unlinked Task above, so retrying with backoff blocks
-  # nothing. Before this the bare insert_all raised a pool `queue_timeout`
-  # straight through the Task, and every pipeline execution for the exchange
+  @doc """
+  The `pipeline_executions` records of one exchange's applied pipelines
+  (`execution_rows/2`), ready for `insert_all`: a fresh UUIDv7 id each, the
+  summary redacted for the tenant. A variable one pipeline wrote from a
+  response header is redacted as that header in every execution that shows
+  it (`StepVars.header_marks/1`), so the records of one exchange are built
+  together. A pipeline without execution data is left out.
+  """
+  @spec build_execution_records([map()], String.t() | nil, String.t()) :: [map()]
+  def build_execution_records(rows, exchange_id, tenant_id) when is_list(rows) do
+    now = DateTime.utc_now()
+
+    marks =
+      rows
+      |> Enum.map(&get_in(&1, [Access.key(:execution_data), Access.key(:summary)]))
+      |> StepVars.header_marks()
+
+    rows
+    |> Enum.map(&build_execution_record(&1, exchange_id, tenant_id, now, marks))
+    |> Enum.reject(&is_nil/1)
+  end
+
+  # Runs inside an unlinked task, so retrying with backoff blocks nothing.
+  # Before the retry the bare insert_all raised a pool `queue_timeout`
+  # straight through the task, and every pipeline execution for the exchange
   # vanished with it (docs/WS_RECORDER_DROP_RETHINK.md).
-  defp insert_pipeline_executions(db_records, broadcast_records, exchange_id, tenant_id) do
+  defp insert_direct([], _exchange_id), do: :ok
+
+  defp insert_direct(db_records, exchange_id) do
     case RecordingRetry.insert_with_retry("pipeline_executions", db_records, repo: traffic_repo()) do
       # Any {:ok, _} means the rows are in the table: insert_with_retry/3 counts
       # a conflict-skipped row as durable, so a replay is a no-op and not a
       # loss. The broadcast is still owed either way.
       {:ok, _count} ->
-        Enum.each(broadcast_records, &broadcast_pipeline_execution(&1, tenant_id))
+        Enum.each(db_records, &broadcast_execution/1)
 
       # One row the database — or the client-side encoder — will never accept
       # must not take its batchmates with it. The buffered writers salvage a
@@ -769,59 +800,52 @@ defmodule ReactiveProxy.Pipelines.Engine do
       # direct writer owes the same guarantee, and an exchange that matched
       # several pipelines routinely sends several rows.
       {:error, :poison, error} ->
-        salvage_pipeline_executions(db_records, broadcast_records, exchange_id, tenant_id, error)
+        salvage_direct(db_records, exchange_id, error)
 
       {:error, class, error} ->
-        log_lost_pipeline_executions(length(db_records), exchange_id, class, error)
+        RecordingRetry.log_lost_row(
+          "[Pipelines.Engine]",
+          "insert of #{length(db_records)} pipeline executions for exchange #{exchange_id}",
+          class,
+          error
+        )
     end
   end
 
   # Insert one at a time so the good rows land and only the genuinely bad ones
-  # are reported lost. Each row is broadcast only once it is durable.
-  #
-  # The loop itself is RecordingRetry's — `salvage_direct/2` is the same
-  # policy the buffers salvage a poison batch with, minus the overdue/keep
-  # machinery a writer with no buffer table has no use for. One row-by-row
-  # policy, one place to change it.
-  defp salvage_pipeline_executions(db_records, broadcast_records, exchange_id, tenant_id, error) do
+  # are reported lost. Each row is broadcast only once it is durable. The loop
+  # is RecordingRetry's (`salvage_direct/2`), the policy the buffers salvage a
+  # poison batch with.
+  defp salvage_direct(db_records, exchange_id, error) do
     Logger.warning(
       "[Pipelines.Engine] Bulk insert of #{length(db_records)} pipeline executions for exchange " <>
         "#{exchange_id} was rejected (#{Exception.message(error)}) — salvaging row-by-row"
     )
 
-    broadcasts =
-      db_records
-      |> Enum.zip(broadcast_records)
-      |> Map.new(fn {db_record, broadcast_record} -> {db_record.id, broadcast_record} end)
-
-    rows = Enum.map(db_records, &{&1.id, &1, nil})
+    by_id = Map.new(db_records, &{&1.id, &1})
     repo = traffic_repo()
 
-    RecordingRetry.salvage_direct(rows, %{
+    RecordingRetry.salvage_direct(Enum.map(db_records, &{&1.id, &1, nil}), %{
       table: "pipeline_executions",
       log_prefix: "[Pipelines.Engine]",
       insert: &RecordingRetry.insert_classified(&1, &2, repo: repo),
       row_subject: fn _id -> "insert of 1 pipeline executions for exchange #{exchange_id}" end,
-      durable: fn id -> broadcast_pipeline_execution(Map.fetch!(broadcasts, id), tenant_id) end
+      durable: fn id -> broadcast_execution(Map.fetch!(by_id, id)) end
     })
 
     :ok
   end
 
-  defp log_lost_pipeline_executions(count, exchange_id, class, error) do
-    RecordingRetry.log_lost_row(
-      "[Pipelines.Engine]",
-      "insert of #{count} pipeline executions for exchange #{exchange_id}",
-      class,
-      error
-    )
-  end
-
-  # Pipeline executions are written from an unlinked `Task`, so a process-dictionary
-  # override (the `Timeline.repo/0` trick) cannot reach it. Application env can:
-  # tests point this at the sandboxed main `Repo` so the write is visible to the
-  # reads that assert on it. Same escape hatch as `:search_repo`.
-  defp traffic_repo do
+  @doc """
+  The repo execution records are inserted through: `TrafficRepo`, or what
+  `config :reactive_proxy, :traffic_repo` names. The writes run in unlinked
+  tasks and in `Pipelines.ExecutionBuffer`, where a process-dictionary
+  override (the `Timeline.repo/0` trick) cannot reach; tests point this at
+  the sandboxed main `Repo` so the write is visible to the reads that
+  assert on it. Same escape hatch as `:search_repo`.
+  """
+  @spec traffic_repo() :: module()
+  def traffic_repo do
     Application.get_env(:reactive_proxy, :traffic_repo, TrafficRepo)
   end
 
@@ -831,11 +855,10 @@ defmodule ReactiveProxy.Pipelines.Engine do
         nil
 
       execution_data ->
-        execution_id = Uniq.UUID.uuid7()
         summary = StepVars.redact_summary(execution_data[:summary] || %{}, tenant_id, marks)
 
-        db_record = %{
-          id: Ecto.UUID.dump!(execution_id),
+        %{
+          id: Ecto.UUID.dump!(Uniq.UUID.uuid7()),
           tenant_id: Ecto.UUID.dump!(tenant_id),
           exchange_id: if(exchange_id, do: Ecto.UUID.dump!(exchange_id), else: nil),
           pipeline_id: dump_uuid(execution_data[:pipeline_id]),
@@ -850,34 +873,27 @@ defmodule ReactiveProxy.Pipelines.Engine do
           error_message: execution_data[:error_message],
           inserted_at: now
         }
-
-        # Build a map for broadcasting (with string UUIDs for JSON serialization)
-        broadcast_record = %{
-          id: execution_id,
-          tenant_id: tenant_id,
-          exchange_id: exchange_id,
-          pipeline_id: execution_data[:pipeline_id],
-          request_id: execution_data[:request_id],
-          method: execution_data[:method],
-          original_url: execution_data[:original_url],
-          transformed_url: execution_data[:transformed_url],
-          conditions_matched: execution_data[:conditions_matched],
-          summary: summary,
-          execution_time_us: execution_data[:execution_time_us],
-          success: execution_data[:success],
-          error_message: execution_data[:error_message],
-          inserted_at: now
-        }
-
-        {db_record, broadcast_record}
     end
   end
 
   defp dump_uuid(nil), do: nil
   defp dump_uuid(uuid) when is_binary(uuid), do: Ecto.UUID.dump!(uuid)
 
-  defp broadcast_pipeline_execution(execution, tenant_id) do
-    tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(tenant_id)
+  @doc """
+  Puts a durable execution record (`build_execution_records/3`) on its
+  tenant's `:pipeline_executions` stream, with its ids as strings.
+  """
+  @spec broadcast_execution(map()) :: :ok
+  def broadcast_execution(db_record) do
+    execution = %{
+      db_record
+      | id: Ecto.UUID.load!(db_record.id),
+        tenant_id: Ecto.UUID.load!(db_record.tenant_id),
+        exchange_id: load_uuid(db_record.exchange_id),
+        pipeline_id: load_uuid(db_record.pipeline_id)
+    }
+
+    tenant_id_str = ReactiveProxy.StreamTypes.normalize_tenant_id(execution.tenant_id)
     stream_type = ReactiveProxy.StreamTypes.pipeline_executions(tenant_id_str)
 
     ReactiveProxy.StreamBuffer.add_message(
@@ -885,5 +901,10 @@ defmodule ReactiveProxy.Pipelines.Engine do
       {:pipeline_execution, execution},
       %{tenant_id: tenant_id_str}
     )
+
+    :ok
   end
+
+  defp load_uuid(nil), do: nil
+  defp load_uuid(uuid), do: Ecto.UUID.load!(uuid)
 end

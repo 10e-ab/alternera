@@ -302,7 +302,8 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
               start = System.monotonic_time(:microsecond)
               db_records = Enum.map(batch, fn {_id, {db_record, _e, _o, _t}} -> db_record end)
               result = RecordingRetry.insert_classified("http_exchanges", db_records)
-              {batch, result, System.monotonic_time(:microsecond) - start}
+              duration = System.monotonic_time(:microsecond) - start
+              {batch, result, duration, execution_records(batch, result)}
             end,
             max_concurrency: concurrency,
             ordered: false,
@@ -311,8 +312,8 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
           |> Enum.to_list()
 
         Enum.reduce(results, {0, state}, fn
-          {:ok, {batch, result, duration}}, {total, acc} ->
-            {flushed, acc} = apply_flush_result(batch, result, duration, acc)
+          {:ok, {batch, result, duration, executions}}, {total, acc} ->
+            {flushed, acc} = apply_flush_result(batch, result, duration, executions, acc)
             {total + flushed, acc}
 
           {:exit, reason}, {total, acc} ->
@@ -351,9 +352,25 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
       []
   end
 
+  # The execution records of the batch's exchanges, built in the chunk's
+  # task (`Pipelines.Engine.build_execution_records/3`: redaction, ids), so
+  # this process only queues them once the exchange rows are durable. Nothing
+  # is built for a batch that failed: its rows go to the salvage, and each
+  # durable one has its records built in a task of their own
+  # (`Pipelines.Engine.save_pipeline_executions/4`).
+  defp execution_records(batch, {:ok, _inserted}) do
+    for {id, {_db_record, exchange, opts, _ts}} <- batch,
+        rows = Keyword.get(opts, :matching_pipelines, []),
+        rows != [],
+        into: %{},
+        do: {id, Pipelines.Engine.build_execution_records(rows, exchange.id, exchange.tenant_id)}
+  end
+
+  defp execution_records(_batch, _failed), do: %{}
+
   # Apply one chunk's insert RESULT — the DB round-trip already ran in the Task.
   # Rows leave the buffer table only when durably inserted or quarantined.
-  defp apply_flush_result(batch, insert_result, duration, state) do
+  defp apply_flush_result(batch, insert_result, duration, executions, state) do
     batch_size = length(batch)
 
     buffer_latencies =
@@ -368,7 +385,7 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
       {:ok, _inserted} ->
         Enum.each(batch, fn {id, {_db_record, exchange, opts, _ts}} ->
           :ets.delete(@buffer_table, id)
-          handle_post_insert(exchange, opts)
+          handle_post_insert(exchange, opts, Map.get(executions, id))
         end)
 
         emit_insert_telemetry(:bulk, batch_size, duration)
@@ -393,7 +410,7 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
       durable: fn id ->
         {_db_record, exchange, opts, _ts} = Map.fetch!(by_id, id)
         :ets.delete(@buffer_table, id)
-        handle_post_insert(exchange, opts)
+        handle_post_insert(exchange, opts, nil)
       end,
       discard: fn id -> :ets.delete(@buffer_table, id) end,
       telemetry: &emit_error_telemetry/1
@@ -404,7 +421,9 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
     Enum.map(batch, fn {id, {db_record, _exchange, _opts, ts}} -> {id, db_record, ts} end)
   end
 
-  defp handle_post_insert(exchange, opts) do
+  # `executions`: the exchange's execution records when its chunk built
+  # them, nil when they are still to build.
+  defp handle_post_insert(exchange, opts, executions) do
     tenant_id = exchange.tenant_id
 
     # Broadcast completed exchange
@@ -414,7 +433,7 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
     maybe_create_test_execution(exchange, opts)
 
     # Save pipeline executions if present
-    maybe_save_pipeline_executions(exchange, opts)
+    maybe_save_pipeline_executions(exchange, opts, executions)
   end
 
   # Live-tail freshness gate — see StreamBuffer.fresh?/1: exchanges landing long
@@ -526,7 +545,10 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
     end
   end
 
-  defp maybe_save_pipeline_executions(exchange, opts) do
+  defp maybe_save_pipeline_executions(exchange, _opts, [_ | _] = records),
+    do: Pipelines.Engine.save_execution_records(records, exchange.id)
+
+  defp maybe_save_pipeline_executions(exchange, opts, _unbuilt) do
     matching_pipelines = Keyword.get(opts, :matching_pipelines, [])
     tenant_id = exchange.tenant_id
 
