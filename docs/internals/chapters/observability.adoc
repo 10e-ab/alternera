@@ -124,7 +124,11 @@ whether its execution failed). The tenant row takes the exchange's three
 parts, `pipeline_match_*`, `pipeline_request_*` and
 `pipeline_response_*`, weighted by `pipeline_exchanges`, an exact count
 rather than the reservoir's, as `reverse_handshakes` weights its own
-series. The pipeline row takes the pipeline's share, which leaves out
+series. A pipeline's two series keep at most 1,000 samples a minute rather
+than 10,000, since a tenant may have many busy pipelines and a p95 per
+pipeline needs no more; the window's rotation clears every scope's
+samples, so an idle pipeline holds none. The pipeline row takes the
+pipeline's share, which leaves out
 the phase work around the steps: decoding a held body is the
 exchange's, shared by every pipeline that applied, and cannot be split
 between them. `Pipelines.Engine.execution_written/1` emits
