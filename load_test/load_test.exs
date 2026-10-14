@@ -57,6 +57,9 @@
       door: :string,
       pipeline_profile: :string,
       mode: :string,
+      # on (default) or off: whether the compiled profile writes a
+      # pipeline_executions row per applied pipeline (compiled mode only).
+      record_execution: :string,
       # Settled ceilings: what the pipelines may still hold once the run is
       # over. Exceeding one fails the run (exit 1).
       max_held_bytes_settled: :integer,
@@ -122,6 +125,9 @@ if opts[:help] do
                        secrets:body, large_body:request
     --mode <m>         interpreted (default) or compiled; profile none is always interpreted
                        With any of the three, the report label is pl-<profile>-<door>-<mode>-<protocol>
+    --record-execution on|off  off compiles the profile without execution recording, so the
+                       run writes no pipeline_executions rows (compiled mode only; the label
+                       gains -noexec)
     --held-budget-mb <n>  Run with the proxy's held-bytes budget cut to n MiB (put back after)
     --abort-ratio <r>  -P large with POST/PUT: abort this share (0.0-1.0) of uploads halfway
     --slow-reader-ms <n>  -P large: through the proxy, pause n ms after each read of a download
@@ -497,6 +503,29 @@ pipeline_mode =
         System.halt(2)
   end
 
+record_execution? =
+  case {opts[:record_execution], pipeline_profile, pipeline_mode} do
+    {nil, _profile, _mode} ->
+      true
+
+    {"on", _profile, _mode} ->
+      true
+
+    {"off", "none", _mode} ->
+      IO.puts("Error: --record-execution off needs a --pipeline-profile.") && System.halt(2)
+
+    {"off", _profile, "interpreted"} ->
+      IO.puts("Error: --record-execution off needs --mode compiled; interpreted always records.") &&
+        System.halt(2)
+
+    {"off", _profile, "compiled"} ->
+      false
+
+    {other, _profile, _mode} ->
+      IO.puts("Error: Invalid --record-execution '#{other}'. Must be on or off.") &&
+        System.halt(2)
+  end
+
 # The reverse listener takes plain HTTP/1.1 and TLS (HTTP/1.1 or h2); a
 # CONNECT, h2c or a bridge chosen by the client's protocol has no meaning there.
 if door == :reverse and protocol not in [:http, :https, :http2] do
@@ -516,7 +545,8 @@ LoadTest.Setup.configure_slow_reader_ms(opts[:slow_reader_ms] || 0)
 pipeline_label =
   if pipeline_axes?,
     do:
-      "pl-#{String.replace(pipeline_profile, ":", "_")}-#{door}-#{pipeline_mode}-#{opts[:protocol]}"
+      "pl-#{String.replace(pipeline_profile, ":", "_")}-#{door}-#{pipeline_mode}" <>
+        "#{if record_execution?, do: "", else: "-noexec"}-#{opts[:protocol]}"
 
 # Identity-mode startup (FR-051/FR-054):
 #   :ip    — verify the 127.0.0.4 loopback alias exists (source-IP identity)
@@ -1371,6 +1401,7 @@ defmodule LoadTest.Runner do
       door: Keyword.get(opts, :door, :forward),
       pipeline_profile: Keyword.get(opts, :pipeline_profile, "none"),
       pipeline_mode: Keyword.get(opts, :pipeline_mode, "interpreted"),
+      record_execution: Keyword.get(opts, :record_execution, true),
       held_budget_mb: Keyword.get(opts, :held_budget_mb)
     }
   end
@@ -1452,7 +1483,7 @@ defmodule LoadTest.Runner do
              tenant_id,
              cfg.pipeline_profile,
              cfg.pipeline_mode,
-             [service_url: service_url, host: host]
+             [service_url: service_url, host: host, record_execution: cfg.record_execution]
            ],
            120_000
          ) do
@@ -1549,6 +1580,7 @@ defmodule LoadTest.Runner do
       door: to_string(cfg.door),
       pipeline_profile: cfg.pipeline_profile,
       mode: cfg.pipeline_mode,
+      record_execution: cfg.record_execution,
       compiled_version: cfg[:compiled_version]
     }
   end
@@ -3299,6 +3331,7 @@ run_status =
     door: door,
     pipeline_profile: pipeline_profile,
     pipeline_mode: pipeline_mode,
+    record_execution: record_execution?,
     held_budget_mb: opts[:held_budget_mb],
     replicates: opts[:replicates] || 1,
     sampler_enabled: opts[:no_sampler] != true,

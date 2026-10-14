@@ -35,6 +35,7 @@ defmodule ReactiveProxy.Testing.LoadTestProbe do
   """
 
   alias ReactiveProxy.Proxy.ConnectionTracker
+  alias ReactiveProxy.Proxy.RecordingTasks
   alias ReactiveProxy.Telemetry.RecordingBufferDepth
   alias ReactiveProxy.Testing.PipelineProbe
 
@@ -54,6 +55,7 @@ defmodule ReactiveProxy.Testing.LoadTestProbe do
           run_queue: non_neg_integer(),
           connections: non_neg_integer(),
           buffers: %{optional(atom()) => %{queued: non_neg_integer(), mailbox: non_neg_integer()}},
+          recording_tasks: non_neg_integer(),
           max_mailbox: non_neg_integer(),
           top_mailboxes: [process_entry()],
           max_process_memory: non_neg_integer(),
@@ -97,6 +99,9 @@ defmodule ReactiveProxy.Testing.LoadTestProbe do
       run_queue: :erlang.statistics(:total_run_queue_lengths_all),
       connections: ConnectionTracker.count(),
       buffers: RecordingBufferDepth.sample(),
+      # Unlinked recording writers running right now (pipeline executions,
+      # connection rows, the buffer fallbacks): the direct write path's depth.
+      recording_tasks: RecordingTasks.in_flight(),
       max_mailbox: max_value(top_mailboxes),
       top_mailboxes: top_mailboxes,
       max_process_memory: max_value(top_memory),

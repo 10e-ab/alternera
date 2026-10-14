@@ -175,6 +175,8 @@ show_usage() {
     echo "                              script:stream, script:full, branching, request_step, secrets,"
     echo "                              secrets:body, large_body:request"
     echo "  --mode interpreted|compiled Evaluation mode for the profile (default interpreted)"
+    echo "  --record-execution on|off   off compiles the profile without execution recording:"
+    echo "                              no pipeline_executions rows (compiled only; label gains -noexec)"
     echo "  --held-budget-mb <n>        Cut the held-bytes budget to n MiB for the run (L-3)"
     echo "  --abort-ratio <r>           With -P large and POST/PUT: abort this share of uploads (L-4)"
     echo "  --slow-reader-ms <n>        With -P large: pause n ms after each read through the proxy (L-5)"
@@ -292,7 +294,7 @@ while [[ $# -gt 0 ]]; do
             REPLICATES="$2"
             shift 2
             ;;
-        --door|--pipeline-profile|--mode|--held-budget-mb|--abort-ratio|--slow-reader-ms)
+        --door|--pipeline-profile|--mode|--record-execution|--held-budget-mb|--abort-ratio|--slow-reader-ms)
             PIPELINE_ARGS="$PIPELINE_ARGS $1 $2"
             shift 2
             ;;
