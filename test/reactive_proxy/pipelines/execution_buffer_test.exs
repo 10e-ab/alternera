@@ -5,6 +5,8 @@ defmodule ReactiveProxy.Pipelines.ExecutionBufferTest do
   built, leave the table only when durable or quarantined, are broadcast
   once durable, and are drained on a parent's `:shutdown`.
   """
+  # async: false — runs the node-wide ExecutionBuffer (its named process and
+  # ETS table) and attaches a global :telemetry handler.
   use ReactiveProxy.DataCase, async: false
 
   @moduletag :use_traffic_repo
