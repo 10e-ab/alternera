@@ -27,7 +27,9 @@ defmodule ReactiveProxy.HostPattern.ReportUnusableTest do
 
     assert first =~ entry
     assert first =~ "reported once per node"
-    assert second == ""
+    # capture_log takes every process's lines: another test's warning may
+    # land in it, so look for this entry rather than for silence.
+    refute second =~ entry
     assert other =~ "Other subject"
   end
 
@@ -38,7 +40,7 @@ defmodule ReactiveProxy.HostPattern.ReportUnusableTest do
     second = capture_log(fn -> refute HostPattern.match?(pattern, "a.example", nil) end)
 
     assert first =~ pattern
-    assert second == ""
+    refute second =~ pattern
   end
 
   test "split_host/1 trims a host the port parser does not take apart" do
