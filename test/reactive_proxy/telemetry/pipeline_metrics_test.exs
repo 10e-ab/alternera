@@ -12,8 +12,6 @@ defmodule ReactiveProxy.Telemetry.PipelineMetricsTest do
   """
   use ReactiveProxy.DataCase, async: false
 
-  require Logger
-
   import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
   import ReactiveProxy.TestHelpers
 
