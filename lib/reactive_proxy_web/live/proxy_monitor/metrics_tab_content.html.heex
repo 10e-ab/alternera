@@ -611,7 +611,7 @@
               </h4>
               <p class="text-xs text-gray-500 dark:text-gray-300">
                 Request and Response here are each pipeline's own steps; the shared work around
-                the steps is in the figures above.
+                the steps is in the figures above. Each p95 is the worst minute's in the range.
               </p>
             </div>
             <div :if={@pipeline_rows != []} class="w-64">
@@ -697,7 +697,12 @@
                 sortable={true}
                 class="w-32 flex justify-end"
               >
-                <span class="tabular-nums">{__MODULE__.format_microseconds(row.request_p95)}</span>
+                <span
+                  class="tabular-nums"
+                  title="The worst minute's p95 in the range: a percentile cannot be rebuilt across minutes"
+                >
+                  {__MODULE__.format_microseconds(row.request_p95)}
+                </span>
               </:col>
               <:col
                 :let={row}
@@ -715,7 +720,12 @@
                 sortable={true}
                 class="w-32 flex justify-end"
               >
-                <span class="tabular-nums">{__MODULE__.format_microseconds(row.response_p95)}</span>
+                <span
+                  class="tabular-nums"
+                  title="The worst minute's p95 in the range: a percentile cannot be rebuilt across minutes"
+                >
+                  {__MODULE__.format_microseconds(row.response_p95)}
+                </span>
               </:col>
               <:col
                 :let={row}

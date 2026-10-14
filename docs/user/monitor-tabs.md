@@ -445,7 +445,9 @@ The cards, top to bottom:
   the range: how many exchanges it **Matched**, how many of its
   executions **Failed**, its own steps' time as **Request avg**,
   **Request p95**, **Response avg** and **Response p95**, and the
-  **Executions** written for it. The four times leave out the work
+  **Executions** written for it. Each p95 there is the worst minute's in
+  the range, since a percentile cannot be rebuilt across minutes. The
+  four times leave out the work
   around the steps, which the exchange shares between its pipelines and
   which is in the figures above them. A pipeline that has since been
   deleted keeps the name it had, marked **(deleted)**; one deleted before
