@@ -545,7 +545,7 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
   end
 
   defp maybe_save_pipeline_executions(exchange, _opts, [_ | _] = records),
-    do: Pipelines.Engine.save_execution_records(records, exchange.id, exchange.tenant_id)
+    do: Pipelines.Engine.save_execution_records(records, exchange.id)
 
   defp maybe_save_pipeline_executions(exchange, opts, _unbuilt) do
     matching_pipelines = Keyword.get(opts, :matching_pipelines, [])

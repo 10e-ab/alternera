@@ -123,7 +123,7 @@ defmodule ReactiveProxy.Pipelines.ExecutionBufferTest do
         ctx.tenant.id
       )
 
-    assert {:ok, :buffered} = Engine.save_execution_records(records, exchange_id, ctx.tenant.id)
+    assert {:ok, :buffered} = Engine.save_execution_records(records, exchange_id)
     assert queued([exchange_id]) == 1
     assert {:ok, _flushed} = ExecutionBuffer.flush()
     assert execution_count(exchange_id) == 1

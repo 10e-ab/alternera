@@ -11,7 +11,7 @@ defmodule ReactiveProxy.Pipelines.ExecutionBuffer do
   tier, those writes cost about 15% of the throughput and 40% of the
   proxy's CPU per request.
 
-  Producers (`Pipelines.Engine.save_execution_records/3`) write each built
+  Producers (`Pipelines.Engine.save_execution_records/2`) write each built
   record straight into a public ETS table, one row per execution keyed by
   its id; there is no GenServer hop on the way in. The records come built:
   an exchange's are redacted together (`Engine.build_execution_records/3`,
@@ -250,6 +250,9 @@ defmodule ReactiveProxy.Pipelines.ExecutionBuffer do
 
   defp select_batch(max_rows) do
     case :ets.select(@buffer_table, [{{:"$1", :"$2"}, [], [{{:"$1", :"$2"}}]}], max_rows) do
+      # As ExchangeBuffer's: a row in any other shape (one queued before a
+      # code reload changed it) must not crash a flush task and take its
+      # batchmates' insert with it.
       {rows, _continuation} -> Enum.filter(rows, &match?({_id, {%{}, _at, _mono}}, &1))
       :"$end_of_table" -> []
     end

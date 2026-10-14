@@ -745,11 +745,11 @@ defmodule ReactiveProxy.Pipelines.Engine do
   monitor it instead of sleeping a guess at how long the write needs).
   `:ok` when there is nothing to write.
   """
-  @spec save_execution_records([map()], String.t() | nil, String.t()) ::
+  @spec save_execution_records([map()], String.t() | nil) ::
           :ok | {:ok, :buffered} | {:ok, pid()} | {:error, term()}
-  def save_execution_records([], _exchange_id, _tenant_id), do: :ok
+  def save_execution_records([], _exchange_id), do: :ok
 
-  def save_execution_records(records, exchange_id, _tenant_id) when is_list(records) do
+  def save_execution_records(records, exchange_id) when is_list(records) do
     with true <- Pipelines.ExecutionBuffer.available?(),
          :ok <- Pipelines.ExecutionBuffer.enqueue(records) do
       {:ok, :buffered}
