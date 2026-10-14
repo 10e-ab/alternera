@@ -421,6 +421,38 @@ defmodule LoadTest.ProxySampler do
     end
   end
 
+  defp print_settled(%{settled_growth_mb: _} = s) do
+    IO.puts(
+      "     after cleanup    #{s.settled_total_mb} MB total (#{signed(s.settled_growth_mb)} vs baseline), " <>
+        "deepest mailbox #{s.settled_max_mailbox}"
+    )
+
+    case s[:settled_buffer_queued] |> Kernel.||(%{}) |> Enum.filter(fn {_l, n} -> n > 0 end) do
+      [] ->
+        :ok
+
+      still_queued ->
+        IO.puts(
+          "     ⚠ still queued    " <>
+            Enum.map_join(still_queued, ", ", fn {label, n} -> "#{label} #{n} rows" end) <>
+            " — the proxy had not finished recording when this was read, so the" <>
+            " figures incl. deferred work are a lower bound"
+        )
+    end
+  end
+
+  defp print_settled(_s), do: :ok
+
+  defp print_held(s) do
+    if Map.get(s, :peak_held_bytes, 0) > 0 or Map.has_key?(s, :settled_held_bytes) do
+      IO.puts(
+        "     held bodies      peak #{mb(s.peak_held_bytes)} MB in #{s.peak_held_claims} claims; " <>
+          "after cleanup #{s[:settled_held_bytes] || "?"} bytes, #{s[:settled_held_claims] || "?"} claims, " <>
+          "#{s[:settled_spool_files_left] || "?"} spool files left"
+      )
+    end
+  end
+
   @doc "Print a summary under a scenario's result table."
   def print(nil), do: :ok
 
@@ -433,25 +465,7 @@ defmodule LoadTest.ProxySampler do
         "processes #{s.peak_processes_mb} MB, ets #{s.peak_ets_mb} MB"
     )
 
-    if Map.has_key?(s, :settled_growth_mb) do
-      IO.puts(
-        "     after cleanup    #{s.settled_total_mb} MB total (#{signed(s.settled_growth_mb)} vs baseline), " <>
-          "deepest mailbox #{s.settled_max_mailbox}"
-      )
-
-      case s[:settled_buffer_queued] |> Kernel.||(%{}) |> Enum.filter(fn {_l, n} -> n > 0 end) do
-        [] ->
-          :ok
-
-        still_queued ->
-          IO.puts(
-            "     ⚠ still queued    " <>
-              Enum.map_join(still_queued, ", ", fn {label, n} -> "#{label} #{n} rows" end) <>
-              " — the proxy had not finished recording when this was read, so the" <>
-              " figures incl. deferred work are a lower bound"
-          )
-      end
-    end
+    print_settled(s)
 
     IO.puts(
       "     deepest mailbox  #{s.max_mailbox}#{named(s.max_mailbox_process, s.max_mailbox)}"
@@ -466,14 +480,7 @@ defmodule LoadTest.ProxySampler do
         "run queue #{s.peak_run_queue}"
     )
 
-    if Map.get(s, :peak_held_bytes, 0) > 0 or Map.has_key?(s, :settled_held_bytes) do
-      IO.puts(
-        "     held bodies      peak #{mb(s.peak_held_bytes)} MB in #{s.peak_held_claims} claims; " <>
-          "after cleanup #{s[:settled_held_bytes] || "?"} bytes, #{s[:settled_held_claims] || "?"} claims, " <>
-          "#{s[:settled_spool_files_left] || "?"} spool files left"
-      )
-    end
-
+    print_held(s)
     print_cpu(s)
 
     queued = s.peak_buffer_queued |> Enum.filter(fn {_label, n} -> n > 0 end)

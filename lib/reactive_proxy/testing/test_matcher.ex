@@ -761,16 +761,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
         {{:ok, test, match_info}, :interpreted}
 
       {:ok, test_data, match_info} when is_map(test_data) ->
-        # Serve straight from the compiled module when it baked everything
-        # the downstream path needs; otherwise fall back to a DB read.
-        if servable_from_compiled_data?(test_data) do
-          Logger.debug("[TestMatcher] Using inline compiled data for test #{test_data.id}")
-
-          {{:ok, test_data, Map.put(match_info, :inline_response, true)}, :compiled}
-        else
-          Logger.debug("[TestMatcher] Compiled match found, fetching full test #{test_data.id}")
-          {fetch_test_by_id(test_data.id, tenant_id, match_info), :compiled}
-        end
+        {compiled_match(test_data, tenant_id, match_info), :compiled}
 
       {:error, :no_host_tests} ->
         # Compiled module confirmed: this host has no tests at all. Safe to
@@ -791,22 +782,38 @@ defmodule ReactiveProxy.Testing.TestMatcher do
       {:fallback, :interpreted} ->
         # No compiled module — use interpreted matching.
         Logger.debug("[TestMatcher] Using interpreted test matching")
-        {result, cacheable?} = find_test_by_conditions(request, tenant_id)
+        interpreted_match(request, tenant_id, host, effective_mock_version, gen)
+    end
+  end
 
-        case result do
-          {:error, miss} when miss in [:no_host_tests, :no_tests] and cacheable? ->
-            Logger.debug("[TestMatcher] No interpreted tests for host #{host}")
-            cache_host_no_match(tenant_id, host, effective_mock_version, gen)
-            {result, :no_host_tests}
+  # Serve straight from the compiled module when it baked everything
+  # the downstream path needs; otherwise fall back to a DB read.
+  defp compiled_match(test_data, tenant_id, match_info) do
+    if servable_from_compiled_data?(test_data) do
+      Logger.debug("[TestMatcher] Using inline compiled data for test #{test_data.id}")
+      {:ok, test_data, Map.put(match_info, :inline_response, true)}
+    else
+      Logger.debug("[TestMatcher] Compiled match found, fetching full test #{test_data.id}")
+      fetch_test_by_id(test_data.id, tenant_id, match_info)
+    end
+  end
 
-          {:error, miss} when miss in [:no_host_tests, :no_tests] ->
-            # Nothing was evaluated, but the index answers this host in map
-            # lookups: report the mode, cache nothing.
-            {result, :no_host_tests}
+  defp interpreted_match(request, tenant_id, host, effective_mock_version, gen) do
+    {result, cacheable?} = find_test_by_conditions(request, tenant_id)
 
-          _ ->
-            {result, :interpreted}
-        end
+    case result do
+      {:error, miss} when miss in [:no_host_tests, :no_tests] and cacheable? ->
+        Logger.debug("[TestMatcher] No interpreted tests for host #{host}")
+        cache_host_no_match(tenant_id, host, effective_mock_version, gen)
+        {result, :no_host_tests}
+
+      {:error, miss} when miss in [:no_host_tests, :no_tests] ->
+        # Nothing was evaluated, but the index answers this host in map
+        # lookups: report the mode, cache nothing.
+        {result, :no_host_tests}
+
+      _ ->
+        {result, :interpreted}
     end
   end
 

@@ -48,6 +48,12 @@ defmodule ReactiveProxy.SystemTest.ProxyProbe do
   """
   def log_dir, do: Path.join(rpc!(File, :cwd!, []), "logs")
 
+  @doc "The size of `path` on the proxy node, 0 when it is missing."
+  def file_size(path), do: rpc!(@probe, :file_size, [path])
+
+  @doc "What `path` on the proxy node holds past `offset`."
+  def read_from(path, offset), do: rpc!(@probe, :read_from, [path, offset])
+
   @doc """
   The directory the proxy spools `tenant_id`'s held bodies to today (the
   tenant's date directory in the body store), as the proxy node sees it:

@@ -135,7 +135,8 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyCleanupTest do
       ProxyProbe.kill_body_holder!()
       Task.await(upload, 60_000)
 
-      assert File.exists?(orphan.path),
+      # The spool lives on the proxy's node; ask there, not this one.
+      assert ProxyProbe.call!(File, :exists?, [orphan.path]),
              "#{ctx.label}: the killed holder's spool file went with it"
 
       assert Enum.any?(new_spool_files(ctx), &(&1.path == orphan.path))
@@ -191,10 +192,15 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyCleanupTest do
   # A copy of `path` in the tenant's date directory `days` ago, its mtime
   # two hours back. Returns the copy's path.
   defp copy_into_old_date_dir!(ctx, path, days) do
-    dir =
-      ReactiveProxy.BodyStorage
-      |> ProxyProbe.call!(:date_dir, [ctx.tenant.id, Date.add(ProxyProbe.proxy_today(), -days)])
-      |> Path.expand()
+    # The date directory is relative to the proxy's working directory:
+    # expanded there, not against this node's.
+    relative =
+      ProxyProbe.call!(ReactiveProxy.BodyStorage, :date_dir, [
+        ctx.tenant.id,
+        Date.add(ProxyProbe.proxy_today(), -days)
+      ])
+
+    dir = ProxyProbe.call!(Path, :expand, [relative])
 
     copy = Path.join(dir, Path.basename(path))
     :ok = ProxyProbe.call!(File, :mkdir_p, [dir])

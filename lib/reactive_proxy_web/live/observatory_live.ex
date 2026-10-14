@@ -552,24 +552,26 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp target_filter_param(value) when is_binary(value), do: value
   defp target_filter_param(_value), do: ""
 
+  @time_range_params [:time_range, :time_at, :date_from, :date_to]
+  @trend_params [
+    :protocols,
+    :scenarios,
+    :payloads,
+    :methods,
+    :trend_door,
+    :trend_profile,
+    :trend_mode,
+    :show_direct
+  ]
+
+  defp any_changed?(parsed, assigns, keys),
+    do: Enum.any?(keys, &(Map.fetch!(parsed, &1) != Map.fetch!(assigns, &1)))
+
   defp detect_param_changes(parsed, assigns) do
     initial_load = not assigns.trends_initialized?
 
-    time_range_changed =
-      parsed.time_range != assigns.time_range or
-        parsed.time_at != assigns.time_at or
-        parsed.date_from != assigns.date_from or
-        parsed.date_to != assigns.date_to
-
-    trend_params_changed =
-      parsed.protocols != assigns.protocols or
-        parsed.scenarios != assigns.scenarios or
-        parsed.payloads != assigns.payloads or
-        parsed.methods != assigns.methods or
-        parsed.trend_door != assigns.trend_door or
-        parsed.trend_profile != assigns.trend_profile or
-        parsed.trend_mode != assigns.trend_mode or
-        parsed.show_direct != assigns.show_direct
+    time_range_changed = any_changed?(parsed, assigns, @time_range_params)
+    trend_params_changed = any_changed?(parsed, assigns, @trend_params)
 
     tab_changed = parsed.active_tab != assigns.active_tab
 
@@ -782,27 +784,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         {:noreply, put_flash(socket, :error, "A load test is already running")}
 
       true ->
-        # The same axes rules as a load schedule (`load_pipeline_axes/2`).
-        case load_pipeline_axes(preset, load_axes_params(socket.assigns)) do
-          {:ok, axes} ->
-            load_config =
-              preset
-              |> load_run_config(protocols, payloads, methods, socket.assigns)
-              |> Map.merge(axes)
-
-            case enqueue_pull_worker(socket, "load", load_config) do
-              {:ok, _job} ->
-                {:noreply, assign(socket, load_running?: true, show_load_selector: false)}
-
-              {:error, reason} ->
-                Logger.error("Observatory: failed to enqueue load test: #{inspect(reason)}")
-                {:noreply, put_flash(socket, :error, "Failed to start load tests")}
-            end
-
-          {:error, message} ->
-            Logger.warning("Observatory: load trigger refused: #{message}")
-            {:noreply, put_flash(socket, :error, message)}
-        end
+        start_load_run(socket, preset, protocols, payloads, methods)
     end
   end
 
@@ -2098,20 +2080,46 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       "cron_schedule" => schedule.cron_schedule,
       "test_type" => to_string(schedule.test_type),
       "target_id" => schedule.target_id || "",
-      "preset" => Map.get(options, "preset") || "",
-      "protocols" => Map.get(options, "protocols") || [],
-      "payloads" => Map.get(options, "payloads") || ["small"],
-      "methods" => Map.get(options, "methods") || ["get"],
-      "warmup" => to_string(Map.get(options, "warmup") || "1"),
-      "multiplier" => to_string(Map.get(options, "multiplier") || "1"),
-      "doors" => Map.get(options, "doors") || [],
-      "pipeline_profiles" => Map.get(options, "pipeline_profiles") || [],
-      "modes" => Map.get(options, "modes") || [],
+      "preset" => option_or(options, "preset", ""),
+      "protocols" => option_or(options, "protocols", []),
+      "payloads" => option_or(options, "payloads", ["small"]),
+      "methods" => option_or(options, "methods", ["get"]),
+      "warmup" => to_string(option_or(options, "warmup", "1")),
+      "multiplier" => to_string(option_or(options, "multiplier", "1")),
+      "doors" => option_or(options, "doors", []),
+      "pipeline_profiles" => option_or(options, "pipeline_profiles", []),
+      "modes" => option_or(options, "modes", []),
       "suites" => schedule_suites(schedule),
-      "protocol" => Map.get(options, "protocol") || "http1",
+      "protocol" => option_or(options, "protocol", "http1"),
       "enabled" => to_string(schedule.enabled)
     }
   end
+
+  defp start_load_run(socket, preset, protocols, payloads, methods) do
+    # The same axes rules as a load schedule (`load_pipeline_axes/2`).
+    case load_pipeline_axes(preset, load_axes_params(socket.assigns)) do
+      {:ok, axes} ->
+        load_config =
+          preset
+          |> load_run_config(protocols, payloads, methods, socket.assigns)
+          |> Map.merge(axes)
+
+        case enqueue_pull_worker(socket, "load", load_config) do
+          {:ok, _job} ->
+            {:noreply, assign(socket, load_running?: true, show_load_selector: false)}
+
+          {:error, reason} ->
+            Logger.error("Observatory: failed to enqueue load test: #{inspect(reason)}")
+            {:noreply, put_flash(socket, :error, "Failed to start load tests")}
+        end
+
+      {:error, message} ->
+        Logger.warning("Observatory: load trigger refused: #{message}")
+        {:noreply, put_flash(socket, :error, message)}
+    end
+  end
+
+  defp option_or(options, key, default), do: Map.get(options, key) || default
 
   defp schedule_attrs_from_params(params) do
     test_type =

@@ -7465,105 +7465,149 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         )
 
       {:error, reason} ->
-        # The ALPN fallback engages the bridge, so the tenant's `:disabled`
-        # kill-switch applies here too — a `:disabled` stream can only reach
-        # this point via the holder path (the dispatch `:disabled` clause
-        # refuses every stream for which the bridge would be selected), and
-        # it must not bridge through the back door when ALPN says the
-        # upstream only speaks HTTP/1.1.
-        if (alpn_fallback_eligible?(reason) or exhausted_fallback?(state.tenant_id, reason)) and
-             bridge_h2_to_h1_setting(state.tenant_id) != :disabled do
-          # A fresh ALPN discovery is worth one info line; a cache-served
-          # answer (`H2AlpnCache`) would repeat it per request to an
-          # H1-only upstream — keep those at debug.
-          case reason do
-            {:alpn_no_h2_cached, cached_reason} ->
-              Logger.debug(
-                "[H2HolderCodec] upstream known no-h2 (cached #{inspect(cached_reason)}); " <>
-                  "bridging to H1 for #{host}:#{port}"
-              )
+        handle_holder_open_failure(
+          state,
+          inbound_sid,
+          decoded_headers,
+          end_stream?,
+          claimed?,
+          {host, port, scheme},
+          reason
+        )
+    end
+  end
 
-            :h2_connections_exhausted ->
-              Logger.info(
-                "[H2HolderCodec] every HTTP/2 connection to #{host}:#{port} is at the " <>
-                  "tenant's connection limit and full; bridging to H1 (http2_fallback_to_http1)"
-              )
+  defp handle_holder_open_failure(
+         state,
+         inbound_sid,
+         decoded_headers,
+         end_stream?,
+         claimed?,
+         {host, port, scheme},
+         reason
+       ) do
+    # The ALPN fallback engages the bridge, so the tenant's `:disabled`
+    # kill-switch applies here too — a `:disabled` stream can only reach
+    # this point via the holder path (the dispatch `:disabled` clause
+    # refuses every stream for which the bridge would be selected), and
+    # it must not bridge through the back door when ALPN says the
+    # upstream only speaks HTTP/1.1.
+    if (alpn_fallback_eligible?(reason) or exhausted_fallback?(state.tenant_id, reason)) and
+         bridge_h2_to_h1_setting(state.tenant_id) != :disabled do
+      log_h1_fallback(reason, host, port)
 
-            _fresh ->
-              Logger.info(
-                "[H2HolderCodec] upstream did not negotiate h2 (#{inspect(reason)}); " <>
-                  "falling back to H2→H1 bridge for #{host}:#{port}"
-              )
-          end
+      open_bridged_h2_to_h1_stream(
+        state,
+        inbound_sid,
+        decoded_headers,
+        end_stream?,
+        claimed?,
+        host,
+        port,
+        scheme
+      )
+    else
+      refuse_holder_open(
+        state,
+        inbound_sid,
+        decoded_headers,
+        end_stream?,
+        claimed?,
+        {host, port, scheme},
+        reason
+      )
+    end
+  end
 
-          open_bridged_h2_to_h1_stream(
-            state,
-            inbound_sid,
-            decoded_headers,
-            end_stream?,
-            claimed?,
-            host,
-            port,
-            scheme
-          )
-        else
-          Logger.warning("[H2HolderCodec] open_upstream_stream failed: #{inspect(reason)}")
-          # The claim was made but never tied to a stream record — release it now.
-          if claimed?, do: StreamBudget.release_stream(state.tenant_id)
+  # A fresh ALPN discovery is worth one info line; a cache-served
+  # answer (`H2AlpnCache`) would repeat it per request to an
+  # H1-only upstream — keep those at debug.
+  defp log_h1_fallback(reason, host, port) do
+    case reason do
+      {:alpn_no_h2_cached, cached_reason} ->
+        Logger.debug(
+          "[H2HolderCodec] upstream known no-h2 (cached #{inspect(cached_reason)}); " <>
+            "bridging to H1 for #{host}:#{port}"
+        )
 
-          # `:no_capacity` / `:goaway` mean WE are refusing the stream (or
-          # upstream is shutting down). RFC 7540 REFUSED_STREAM is the
-          # correct H2-layer signal — clients may safely retry on a fresh
-          # stream. Anything else is "upstream is unreachable", which is a
-          # 502 in HTTP semantics; Mint surfaces RST_STREAM as a stream
-          # error (no `:status` response), so without this path the client
-          # has to time out instead of getting a clean gateway error.
-          case reason do
-            r when r in [:no_capacity, :goaway, :h2_connections_exhausted] ->
-              # Refused before promotion into `state.streams`: rebind so the RST's
-              # byte accounting is kept (returning the pre-RST state dropped it),
-              # and drop the dispatch-stashed `pending_meta` entry — parity
-              # with the other refuse-before-promote sites, else this leaks one
-              # full-header entry per refusal on the long-lived inbound connection.
-              state = count_refusal(state, to_string(r))
-              state = send_inbound_rst(state, inbound_sid, h2_internal_error_for(r))
-              drop_pending_meta(state, inbound_sid)
+      :h2_connections_exhausted ->
+        Logger.info(
+          "[H2HolderCodec] every HTTP/2 connection to #{host}:#{port} is at the " <>
+            "tenant's connection limit and full; bridging to H1 (http2_fallback_to_http1)"
+        )
 
-            _ ->
-              # Operator visibility — parity with `H1PoolForwarder`'s early-
-              # failure paths: emit an `http_exchanges` row for the 502 (the
-              # monitor is otherwise blind to upstream-unreachable failures on
-              # H2 inbound), and a `certificate_errors` row when the failure
-              # was a TLS handshake error (expired/self-signed/unknown-CA).
-              maybe_record_upstream_tls_error(state, host, port, reason)
+      _fresh ->
+        Logger.info(
+          "[H2HolderCodec] upstream did not negotiate h2 (#{inspect(reason)}); " <>
+            "falling back to H2→H1 bridge for #{host}:#{port}"
+        )
+    end
+  end
 
-              failure_body = upstream_failure_body(host, port, reason)
-              pending = pending_meta_for(state, inbound_sid)
+  defp refuse_holder_open(
+         state,
+         inbound_sid,
+         decoded_headers,
+         end_stream?,
+         claimed?,
+         {host, port, scheme},
+         reason
+       ) do
+    Logger.warning("[H2HolderCodec] open_upstream_stream failed: #{inspect(reason)}")
+    # The claim was made but never tied to a stream record — release it now.
+    if claimed?, do: StreamBudget.release_stream(state.tenant_id)
 
-              case on_error_stop(
-                     pending.metadata,
-                     failure_type(reason),
-                     502,
-                     failure_body,
-                     reason
-                   ) do
-                {:answered, stop, outcomes} ->
-                  state
-                  |> put_pending_response_outcomes(inbound_sid, outcomes)
-                  |> serve_pipeline_answer(inbound_sid, decoded_headers, end_stream?, stop)
+    # `:no_capacity` / `:goaway` mean WE are refusing the stream (or
+    # upstream is shutting down). RFC 7540 REFUSED_STREAM is the
+    # correct H2-layer signal — clients may safely retry on a fresh
+    # stream. Anything else is "upstream is unreachable", which is a
+    # 502 in HTTP semantics; Mint surfaces RST_STREAM as a stream
+    # error (no `:status` response), so without this path the client
+    # has to time out instead of getting a clean gateway error.
+    case reason do
+      r when r in [:no_capacity, :goaway, :h2_connections_exhausted] ->
+        # Refused before promotion into `state.streams`: rebind so the RST's
+        # byte accounting is kept (returning the pre-RST state dropped it),
+        # and drop the dispatch-stashed `pending_meta` entry — parity
+        # with the other refuse-before-promote sites, else this leaks one
+        # full-header entry per refusal on the long-lived inbound connection.
+        state = count_refusal(state, to_string(r))
+        state = send_inbound_rst(state, inbound_sid, h2_internal_error_for(r))
+        drop_pending_meta(state, inbound_sid)
 
-                not_answered ->
-                  state
-                  |> record_pending_handler(inbound_sid, not_answered)
-                  |> refuse_unreachable(
-                    inbound_sid,
-                    decoded_headers,
-                    {host, port, scheme},
-                    reason,
-                    failure_body
-                  )
-              end
-          end
+      _ ->
+        # Operator visibility — parity with `H1PoolForwarder`'s early-
+        # failure paths: emit an `http_exchanges` row for the 502 (the
+        # monitor is otherwise blind to upstream-unreachable failures on
+        # H2 inbound), and a `certificate_errors` row when the failure
+        # was a TLS handshake error (expired/self-signed/unknown-CA).
+        maybe_record_upstream_tls_error(state, host, port, reason)
+
+        failure_body = upstream_failure_body(host, port, reason)
+        pending = pending_meta_for(state, inbound_sid)
+
+        case on_error_stop(
+               pending.metadata,
+               failure_type(reason),
+               502,
+               failure_body,
+               reason
+             ) do
+          {:answered, stop, outcomes} ->
+            state
+            |> put_pending_response_outcomes(inbound_sid, outcomes)
+            |> serve_pipeline_answer(inbound_sid, decoded_headers, end_stream?, stop)
+
+          not_answered ->
+            state
+            |> record_pending_handler(inbound_sid, not_answered)
+            |> refuse_unreachable(
+              inbound_sid,
+              decoded_headers,
+              {host, port, scheme},
+              reason,
+              failure_body
+            )
         end
     end
   end

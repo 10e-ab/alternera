@@ -324,12 +324,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   end
 
   def handle_event("update_ws_message_filters", params, socket) do
-    incoming =
-      params
-      |> Map.get("ws_message_filters", %{})
-      # "" is the option naming an earlier window the range's ‹ › stepped
-      # back to: the range stays as it is.
-      |> then(&if(&1["time_range"] == "", do: Map.delete(&1, "time_range"), else: &1))
+    incoming = incoming_ws_message_filters(params)
 
     filters = Map.merge(socket.assigns.ws_message_filters, incoming)
 
@@ -345,82 +340,23 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
     # the one on show included, which the select names differently while
     # stepped back — leaves any earlier window the range's ‹ › stepped to.
     range_picked? = Map.has_key?(incoming, "time_range")
+    time_range_changed = range_picked? and time_range_changed?(socket, filters)
+    {filters, socket} = leave_stepped_window(range_picked?, filters, socket)
 
-    time_range_changed =
-      range_picked? and
-        (filters["time_range"] != socket.assigns.ws_message_filters["time_range"] or
-           socket.assigns.time_anchor != nil)
+    # For text inputs, use debounce (unless clearing or time_range changed)
+    should_debounce =
+      has_text_input_changes?(socket.assigns.ws_message_filters, filters) and
+        not is_clearing and not time_range_changed
 
-    {filters, socket} =
-      if range_picked?,
-        do: {Map.delete(filters, "time_at"), assign(socket, :time_anchor, nil)},
-        else: {filters, socket}
+    cond do
+      # Switching to "custom" — fill defaults and show date inputs
+      time_range_changed and filters["time_range"] == "custom" ->
+        {:noreply, switch_to_custom_range(socket, filters)}
 
-    # Switching to "custom" — fill defaults and show date inputs
-    if time_range_changed and filters["time_range"] == "custom" do
-      timezone = socket.assigns[:timezone] || "UTC"
+      should_debounce ->
+        {:noreply, debounce_ws_message_filters(socket, filters)}
 
-      {date_from, date_to} =
-        FilterHelpers.default_custom_date_range(
-          filters["date_from"],
-          filters["date_to"],
-          timezone
-        )
-
-      filters =
-        filters
-        |> Map.put("date_from", date_from)
-        |> Map.put("date_to", date_to)
-
-      socket =
-        socket
-        |> assign(:ws_message_filter_ref, nil)
-        |> assign(:ws_message_filters, filters)
-        |> assign(:date_from, date_from)
-        |> assign(:date_to, date_to)
-        |> assign(:filter_errors, %{})
-        |> assign(:ws_message_filter_timer, nil)
-
-      notify_parent({:url_params_changed, Map.put(filters_to_url_params(filters), "time_at", "")})
-      {:noreply, socket}
-    else
-      # For text inputs, use debounce (unless clearing or time_range changed)
-      should_debounce =
-        has_text_input_changes?(socket.assigns.ws_message_filters, filters) and
-          not is_clearing and not time_range_changed
-
-      if should_debounce do
-        # Debounce text inputs by 300ms for data loading, but run validation immediately
-        # so errors appear as the user types without waiting for the debounce to fire.
-        filter_errors =
-          validate_ws_message_filters(filters)
-          |> then(fn errors ->
-            if filters["time_range"] == "custom" do
-              FilterHelpers.validate_date_range_fields(
-                errors,
-                filters["date_from"],
-                filters["date_to"]
-              )
-            else
-              errors
-            end
-          end)
-
-        ref = make_ref()
-
-        timer =
-          Process.send_after(self(), {:apply_ws_message_filters, __MODULE__, filters, ref}, 300)
-
-        socket =
-          socket
-          |> assign(:ws_message_filters, filters)
-          |> assign(:filter_errors, filter_errors)
-          |> assign(:ws_message_filter_timer, timer)
-          |> assign(:ws_message_filter_ref, ref)
-          |> assign(:loading, true)
-
-        {:noreply, socket}
-      else
+      true ->
         # Apply filters immediately for dropdowns, clearing, or time_range changes
         # Invalidate any pending debounce so a stale timer can't overwrite
         socket =
@@ -429,7 +365,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
           |> apply_filters_immediately(filters)
 
         {:noreply, socket}
-      end
     end
   end
 
@@ -628,6 +563,81 @@ defmodule ReactiveProxyWeb.ProxyMonitor.WebSocketMessagesTab do
 
   # The button only shows on a JSON payload, so a payload that will not
   # prettify is a defect worth a line in the log.
+  # "" is the option naming an earlier window the range's ‹ › stepped
+  # back to: the range stays as it is.
+  defp incoming_ws_message_filters(params) do
+    case Map.get(params, "ws_message_filters", %{}) do
+      %{"time_range" => ""} = incoming -> Map.delete(incoming, "time_range")
+      incoming -> incoming
+    end
+  end
+
+  defp time_range_changed?(socket, filters) do
+    filters["time_range"] != socket.assigns.ws_message_filters["time_range"] or
+      socket.assigns.time_anchor != nil
+  end
+
+  defp leave_stepped_window(true, filters, socket),
+    do: {Map.delete(filters, "time_at"), assign(socket, :time_anchor, nil)}
+
+  defp leave_stepped_window(false, filters, socket), do: {filters, socket}
+
+  defp switch_to_custom_range(socket, filters) do
+    timezone = socket.assigns[:timezone] || "UTC"
+
+    {date_from, date_to} =
+      FilterHelpers.default_custom_date_range(
+        filters["date_from"],
+        filters["date_to"],
+        timezone
+      )
+
+    filters =
+      filters
+      |> Map.put("date_from", date_from)
+      |> Map.put("date_to", date_to)
+
+    notify_parent({:url_params_changed, Map.put(filters_to_url_params(filters), "time_at", "")})
+
+    socket
+    |> assign(:ws_message_filter_ref, nil)
+    |> assign(:ws_message_filters, filters)
+    |> assign(:date_from, date_from)
+    |> assign(:date_to, date_to)
+    |> assign(:filter_errors, %{})
+    |> assign(:ws_message_filter_timer, nil)
+  end
+
+  # Debounce text inputs by 300ms for data loading, but run validation immediately
+  # so errors appear as the user types without waiting for the debounce to fire.
+  defp debounce_ws_message_filters(socket, filters) do
+    filter_errors =
+      validate_ws_message_filters(filters)
+      |> then(fn errors ->
+        if filters["time_range"] == "custom" do
+          FilterHelpers.validate_date_range_fields(
+            errors,
+            filters["date_from"],
+            filters["date_to"]
+          )
+        else
+          errors
+        end
+      end)
+
+    ref = make_ref()
+
+    timer =
+      Process.send_after(self(), {:apply_ws_message_filters, __MODULE__, filters, ref}, 300)
+
+    socket
+    |> assign(:ws_message_filters, filters)
+    |> assign(:filter_errors, filter_errors)
+    |> assign(:ws_message_filter_timer, timer)
+    |> assign(:ws_message_filter_ref, ref)
+    |> assign(:loading, true)
+  end
+
   defp prettify_with_nested(record_id, payload) do
     case JsonFormatter.prettify_json_with_nested(payload, true) do
       {:ok, expanded} ->

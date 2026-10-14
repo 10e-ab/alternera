@@ -210,26 +210,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
   """
   @spec suggested_name(map(), [map()]) :: String.t()
   def suggested_name(row, rows) do
-    base =
-      case row do
-        %{"output" => "body"} ->
-          "response"
-
-        %{"output" => "headers", "key" => key} when is_binary(key) and key != "" ->
-          "request_" <> safe(key)
-
-        %{"output" => output} when output in ["headers", "status"] ->
-          "request_" <> output
-
-        %{"output" => output, "key" => key} when is_binary(output) and is_binary(key) ->
-          if String.trim(key) == "", do: safe(output), else: safe(key)
-
-        %{"output" => output} when is_binary(output) ->
-          safe(output)
-
-        _ ->
-          "response"
-      end
+    base = suggested_base(row)
 
     taken = for %{"to" => %{"in" => "vars", "name" => name}} <- rows, do: name
 
@@ -239,6 +220,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
     |> then(&Stream.concat([base], &1))
     |> Enum.find(&(&1 not in taken))
   end
+
+  defp suggested_base(%{"output" => "body"}), do: "response"
+
+  defp suggested_base(%{"output" => "headers", "key" => key}) when is_binary(key) and key != "",
+    do: "request_" <> safe(key)
+
+  defp suggested_base(%{"output" => output}) when output in ["headers", "status"],
+    do: "request_" <> output
+
+  defp suggested_base(%{"output" => output, "key" => key})
+       when is_binary(output) and is_binary(key),
+       do: if(String.trim(key) == "", do: safe(output), else: safe(key))
+
+  defp suggested_base(%{"output" => output}) when is_binary(output), do: safe(output)
+  defp suggested_base(_row), do: "response"
 
   defp safe(text),
     do: text |> String.trim() |> String.downcase() |> String.replace(~r/[^A-Za-z0-9_]/, "_")

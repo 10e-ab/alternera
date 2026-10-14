@@ -831,7 +831,6 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
   def execution_stop(assigns) do
     own_id = to_string(Map.get(assigns.execution, :pipeline_id) || "")
-    name = fn id -> if to_string(id) == own_id, do: "this pipeline", else: "pipeline #{id}" end
 
     answered = execution_context(assigns.execution, :answered_by)
     error = execution_context(assigns.execution, :error)
@@ -839,35 +838,11 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
     lines =
       [
-        case answered do
-          %{} = by ->
-            step = detail(by, :step_id)
-            pipeline = detail(by, :pipeline_id)
-
-            {:answered,
-             "Answered by #{if step, do: "step #{step}", else: "a step"}" <>
-               if(pipeline && to_string(pipeline) != own_id,
-                 do: " of #{name.(pipeline)}",
-                 else: ""
-               )}
-
-          _ ->
-            nil
-        end,
-        case error do
-          %{} = error ->
-            step = detail(error, :step_id)
-            status = detail(error, :status)
-
-            {:error,
-             "Error #{detail(error, :type) || "failed"}: #{detail(error, :message)}" <>
-               if(step, do: " (step #{step})", else: "") <>
-               if(status, do: ", status #{status}", else: "")}
-
-          _ ->
-            nil
-        end,
-        if(handled, do: {:handled, "Handled by the On error of #{name.(handled)}"})
+        answered_line(answered, own_id),
+        error_line(error),
+        if(handled,
+          do: {:handled, "Handled by the On error of #{stop_pipeline_name(handled, own_id)}"}
+        )
       ]
       |> Enum.reject(&is_nil/1)
 
@@ -889,6 +864,35 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     </ul>
     """
   end
+
+  defp answered_line(%{} = by, own_id) do
+    step = detail(by, :step_id)
+    pipeline = detail(by, :pipeline_id)
+
+    {:answered,
+     "Answered by #{if step, do: "step #{step}", else: "a step"}" <>
+       if(pipeline && to_string(pipeline) != own_id,
+         do: " of #{stop_pipeline_name(pipeline, own_id)}",
+         else: ""
+       )}
+  end
+
+  defp answered_line(_answered, _own_id), do: nil
+
+  defp error_line(%{} = error) do
+    step = detail(error, :step_id)
+    status = detail(error, :status)
+
+    {:error,
+     "Error #{detail(error, :type) || "failed"}: #{detail(error, :message)}" <>
+       if(step, do: " (step #{step})", else: "") <>
+       if(status, do: ", status #{status}", else: "")}
+  end
+
+  defp error_line(_error), do: nil
+
+  defp stop_pipeline_name(id, own_id),
+    do: if(to_string(id) == own_id, do: "this pipeline", else: "pipeline #{id}")
 
   @doc """
   An expanded row of the Executions tab, laid out like the Pipeline
@@ -1351,75 +1355,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         assigns.steps
         |> Enum.filter(&is_map/1)
         |> Enum.with_index(1)
-        |> Enum.map(fn {step, position} ->
-          plugin = detail(step, :plugin)
-          outcome = to_string(detail(step, :outcome) || "unknown")
-
-          response =
-            case phase_outcome(detail(step, :response)) do
-              nil -> nil
-              outcome -> Map.put(outcome, :time, phase_time(detail(step, :response)))
-            end
-
-          bodies =
-            for side <- [:request, :response],
-                recorded = ExchangeChanges.step_body_outcome(step, side),
-                body = phase_outcome(recorded),
-                body != nil,
-                do:
-                  body
-                  |> Map.merge(body_details(recorded))
-                  |> Map.put(:side, side)
-                  |> Map.put(
-                    :would_call,
-                    would_call(detail(recorded, :summary), assigns.proxy_user_names)
-                  )
-
-          type = detail(step, :type)
-          summary = detail(step, :summary)
-          time_us = step_time_us(step)
-          calls = List.wrap(detail(step, :calls)) |> Enum.filter(&is_map/1)
-
-          body_summaries =
-            for side <- [:request, :response],
-                recorded = ExchangeChanges.step_body_outcome(step, side),
-                is_map(recorded),
-                do: detail(recorded, :summary)
-
-          %{
-            position: position,
-            name: if(type, do: container_name(type), else: step_plugin_name(plugin)),
-            depth: depth(detail(step, :path)),
-            section: to_string(detail(step, :section) || section_of(detail(step, :path)) || ""),
-            note: container_note(outcome, step),
-            error_type: detail(step, :error_type),
-            calls: calls,
-            # A Call step records 0; its callees record their own time.
-            time:
-              if(time_us != nil and not (calls != [] and time_us == 0),
-                do: format_time_us(time_us)
-              ),
-            phase: detail(step, :phase),
-            step_id: step_id(detail(step, :id)),
-            description: step_description(assigns.descriptions, detail(step, :id)),
-            outcome: step_badge(outcome, Enum.reject([response | bodies], &is_nil/1)),
-            summary:
-              summary
-              |> without_own_time(time_us)
-              |> without_would_call()
-              |> without_internal()
-              |> shown_summary()
-              |> shown_urls(assigns.vars_scope),
-            outside?: is_nil(type) and outside_plugin?(plugin),
-            saved_output: saved_output([summary | body_summaries]),
-            would_call: would_call(summary, assigns.proxy_user_names),
-            error: detail(step, :error),
-            skipped: List.wrap(detail(step, :skipped_entries)),
-            response: response,
-            bodies: bodies,
-            vars: shown_vars(step, assigns.vars_scope, marks)
-          }
-        end)
+        |> Enum.map(fn {step, position} -> step_outcome_row(step, position, assigns, marks) end)
       )
 
     ~H"""
@@ -1638,6 +1574,84 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     </div>
     """
   end
+
+  # One step of `step_outcomes/1`: what its row shows.
+  defp step_outcome_row(step, position, assigns, marks) do
+    plugin = detail(step, :plugin)
+    outcome = to_string(detail(step, :outcome) || "unknown")
+
+    response = step_response_outcome(step)
+    bodies = step_body_outcomes(step, assigns.proxy_user_names)
+
+    type = detail(step, :type)
+    summary = detail(step, :summary)
+    time_us = step_time_us(step)
+    calls = List.wrap(detail(step, :calls)) |> Enum.filter(&is_map/1)
+
+    body_summaries =
+      for side <- [:request, :response],
+          recorded = ExchangeChanges.step_body_outcome(step, side),
+          is_map(recorded),
+          do: detail(recorded, :summary)
+
+    %{
+      position: position,
+      name: step_row_name(type, plugin),
+      depth: depth(detail(step, :path)),
+      section: to_string(detail(step, :section) || section_of(detail(step, :path)) || ""),
+      note: container_note(outcome, step),
+      error_type: detail(step, :error_type),
+      calls: calls,
+      time: step_row_time(time_us, calls),
+      phase: detail(step, :phase),
+      step_id: step_id(detail(step, :id)),
+      description: step_description(assigns.descriptions, detail(step, :id)),
+      outcome: step_badge(outcome, Enum.reject([response | bodies], &is_nil/1)),
+      summary:
+        summary
+        |> without_own_time(time_us)
+        |> without_would_call()
+        |> without_internal()
+        |> shown_summary()
+        |> shown_urls(assigns.vars_scope),
+      outside?: is_nil(type) and outside_plugin?(plugin),
+      saved_output: saved_output([summary | body_summaries]),
+      would_call: would_call(summary, assigns.proxy_user_names),
+      error: detail(step, :error),
+      skipped: List.wrap(detail(step, :skipped_entries)),
+      response: response,
+      bodies: bodies,
+      vars: shown_vars(step, assigns.vars_scope, marks)
+    }
+  end
+
+  defp step_response_outcome(step) do
+    case phase_outcome(detail(step, :response)) do
+      nil -> nil
+      outcome -> Map.put(outcome, :time, phase_time(detail(step, :response)))
+    end
+  end
+
+  defp step_body_outcomes(step, proxy_user_names) do
+    for side <- [:request, :response],
+        recorded = ExchangeChanges.step_body_outcome(step, side),
+        body = phase_outcome(recorded),
+        body != nil,
+        do:
+          body
+          |> Map.merge(body_details(recorded))
+          |> Map.put(:side, side)
+          |> Map.put(:would_call, would_call(detail(recorded, :summary), proxy_user_names))
+  end
+
+  defp step_row_name(nil, plugin), do: step_plugin_name(plugin)
+  defp step_row_name(false, plugin), do: step_plugin_name(plugin)
+  defp step_row_name(type, _plugin), do: container_name(type)
+
+  # A Call step records 0; its callees record their own time.
+  defp step_row_time(nil, _calls), do: nil
+  defp step_row_time(0, [_ | _]), do: nil
+  defp step_row_time(time_us, _calls), do: format_time_us(time_us)
 
   defp stated?(row, controls_for),
     do: row.outside? and row.step_id != nil and controls_for?(controls_for, row.step_id)

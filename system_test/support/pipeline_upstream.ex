@@ -277,26 +277,32 @@ defmodule ReactiveProxy.SystemTest.PipelineUpstream do
         conn
 
       true ->
-        conn = Plug.Conn.send_chunked(conn, status)
-        reset_after = int_param(conn, "reset_after")
-        stall = {int_param(conn, "stall_after"), int_param(conn, "stall_ms") || 0}
-
-        body = bytes |> BodyGen.stream(seed, kind) |> truncate(int_param(conn, "truncate"))
-
-        {conn, _sent} =
-          Enum.reduce_while(body, {conn, 0}, fn chunk, {conn, sent} ->
-            if reset_after && sent >= reset_after, do: reset!(conn)
-            stall(stall, sent, byte_size(chunk))
-
-            case Plug.Conn.chunk(conn, chunk) do
-              {:ok, conn} -> {:cont, {conn, sent + byte_size(chunk)}}
-              {:error, _closed} -> {:halt, {conn, sent}}
-            end
-          end)
-
+        conn = send_chunked_body(conn, status, bytes, seed, kind)
         mark(log, conn, :sent_done_at)
         conn
     end
+  end
+
+  # A chunked answer, reset, stalled or truncated where the query asks.
+  defp send_chunked_body(conn, status, bytes, seed, kind) do
+    conn = Plug.Conn.send_chunked(conn, status)
+    reset_after = int_param(conn, "reset_after")
+    stall = {int_param(conn, "stall_after"), int_param(conn, "stall_ms") || 0}
+
+    body = bytes |> BodyGen.stream(seed, kind) |> truncate(int_param(conn, "truncate"))
+
+    {conn, _sent} =
+      Enum.reduce_while(body, {conn, 0}, fn chunk, {conn, sent} ->
+        if reset_after && sent >= reset_after, do: reset!(conn)
+        stall(stall, sent, byte_size(chunk))
+
+        case Plug.Conn.chunk(conn, chunk) do
+          {:ok, conn} -> {:cont, {conn, sent + byte_size(chunk)}}
+          {:error, _closed} -> {:halt, {conn, sent}}
+        end
+      end)
+
+    conn
   end
 
   defp truncate(stream, nil), do: stream

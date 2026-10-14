@@ -410,25 +410,7 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
 
     cond do
       room <= 0 ->
-        # Wait for WINDOW_UPDATE; whatever else arrives (an early answer)
-        # is kept for the read.
-        case Mint.HTTP.recv(state.conn, 0, @recv_timeout) do
-          {:ok, conn, responses} ->
-            state = %{state | conn: conn, early: Enum.reverse(responses, state.early)}
-
-            if early_done?(state.early, state.ref),
-              do: {:halt, state},
-              else: send_chunk(state, chunk)
-
-          {:error, conn, reason, responses} ->
-            {:halt,
-             %{
-               state
-               | conn: conn,
-                 early: Enum.reverse(responses, state.early),
-                 send_error: reason
-             }}
-        end
+        wait_for_window(state, chunk)
 
       byte_size(chunk) > room ->
         <<now::binary-size(^room), later::binary>> = chunk
@@ -443,6 +425,28 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
           {:ok, conn} -> {:cont, %{state | conn: conn, sent: state.sent + byte_size(chunk)}}
           {:error, conn, reason} -> {:halt, %{state | conn: conn, send_error: reason}}
         end
+    end
+  end
+
+  defp wait_for_window(state, chunk) do
+    # Wait for WINDOW_UPDATE; whatever else arrives (an early answer)
+    # is kept for the read.
+    case Mint.HTTP.recv(state.conn, 0, @recv_timeout) do
+      {:ok, conn, responses} ->
+        state = %{state | conn: conn, early: Enum.reverse(responses, state.early)}
+
+        if early_done?(state.early, state.ref),
+          do: {:halt, state},
+          else: send_chunk(state, chunk)
+
+      {:error, conn, reason, responses} ->
+        {:halt,
+         %{
+           state
+           | conn: conn,
+             early: Enum.reverse(responses, state.early),
+             send_error: reason
+         }}
     end
   end
 

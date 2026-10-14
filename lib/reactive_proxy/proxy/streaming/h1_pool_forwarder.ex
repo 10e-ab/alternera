@@ -6068,33 +6068,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       |> prebuffered_chunks()
       |> Enum.reduce_while(
         {H1ChunkedDecoder.new(unwrap: true), {:ok, state, rec_acc, %{paused?: false}}},
-        fn chunk, {dec, fed} ->
-          case H1ChunkedDecoder.feed(dec, chunk) do
-            {:more, body, dec} ->
-              case feed_entity(fed, handle, body, at) do
-                {:ok, _, _, _} = fed -> {:cont, {dec, fed}}
-                stopped -> {:halt, stopped}
-              end
-
-            {:done, body, _leftover, trailers} ->
-              case feed_entity(fed, handle, body, at) do
-                {:ok, state, rec_acc, _bp} -> {:halt, {:done, state, rec_acc, trailers}}
-                stopped -> {:halt, stopped}
-              end
-
-            other ->
-              {:halt, {:decode_error, other}}
-          end
-        end
+        fn chunk, {dec, fed} -> feed_prebuffered_chunk(dec, fed, chunk, handle, at) end
       )
 
     case result do
       {:done, state, rec_acc, request_trailers} ->
-        case request_trailers do
-          [] -> :ok = feed_body(handle, <<>>, true)
-          trailers -> :ok = feed_trailers(handle, trailers)
-        end
-
+        :ok = finish_prebuffered_chunked(handle, request_trailers)
         {:ok, state, rec_acc}
 
       {:done_early, _state, _rec_acc, _summary} = stopped ->
@@ -6115,6 +6094,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {:error, :invalid_prebuffered_body, state, rec_acc}
     end
   end
+
+  # One re-chunked piece of a prebuffered chunked body through the decoder
+  # and on to the translator, as a `reduce_while` step.
+  defp feed_prebuffered_chunk(dec, fed, chunk, handle, at) do
+    case H1ChunkedDecoder.feed(dec, chunk) do
+      {:more, body, dec} ->
+        case feed_entity(fed, handle, body, at) do
+          {:ok, _, _, _} = fed -> {:cont, {dec, fed}}
+          stopped -> {:halt, stopped}
+        end
+
+      {:done, body, _leftover, trailers} ->
+        case feed_entity(fed, handle, body, at) do
+          {:ok, state, rec_acc, _bp} -> {:halt, {:done, state, rec_acc, trailers}}
+          stopped -> {:halt, stopped}
+        end
+
+      other ->
+        {:halt, {:decode_error, other}}
+    end
+  end
+
+  defp finish_prebuffered_chunked(handle, []), do: feed_body(handle, <<>>, true)
+  defp finish_prebuffered_chunked(handle, trailers), do: feed_trailers(handle, trailers)
 
   # Entity bytes of a prebuffered body to the translator, 64 KiB at a time,
   # each piece only once the translator is not holding the upload paused:
@@ -6896,81 +6899,92 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {:ok, decision, state}
 
       {:error, :pool_full} ->
-        emit_checkout_full(state, parsed)
+        answer_pool_full(state, parsed, started_us)
 
-        # Name WHICH capacity gate fired — pool-full, stream-budget, and
-        # connect-gate 503s were previously indistinguishable on the wire
-        # and in the monitor.
-        failure_body =
-          "Service unavailable - HTTP/1.1 connection pool for " <>
-            "#{parsed.host}:#{parsed.port} is exhausted, retry shortly"
-
-        acc = start_recording(state, parsed)
-
-        case on_error_answer(
-               state,
-               parsed,
-               acc,
-               "unavailable",
-               503,
-               failure_body,
-               termination_for_status(503)
-             ) do
-          {:answered, status} ->
-            emit_request_stop(state, parsed, started_us, status, :ok)
-
-          {:none, parsed} ->
-            emit_failure_recording(state, parsed, acc, 503, failure_body)
-            send_error(state, 503, failure_body)
-            emit_request_stop(state, parsed, started_us, nil, {:error, :pool_full})
-        end
-
-        {:ok, :close, state}
-
-      {:error, {:retry_exhausted, _} = reason} ->
-        # Every attempt hit a transient transport error at send-request
-        # time (e.g. H1 forced against an H2-only upstream — socket
-        # closes immediately). Inner phases returned `:retry` without
-        # emitting a recording, expecting the next attempt to succeed.
-        # When retries run out, no row was ever written — fill that gap
-        # here so operators see the 502 in the monitor.
-        Logger.warning("[H1PoolForwarder] transaction failed: #{failure_text(reason)}")
-        {:retry_exhausted, inner} = reason
-        failure_body = upstream_502_body(parsed, inner)
-        acc = start_recording(state, parsed)
-
-        case on_error_answer(state, parsed, acc, failure_type(inner), 502, failure_body, inner) do
-          {:answered, status} ->
-            emit_request_stop(state, parsed, started_us, status, :ok)
-            {:ok, :close, state}
-
-          {:none, parsed} ->
-            emit_failure_recording(state, parsed, acc, 502, failure_body, termination: inner)
-            send_error_safe(state, 502, failure_body)
-            emit_request_stop(state, parsed, started_us, nil, {:error, reason})
-            {:error, reason}
-        end
+      {:error, {:retry_exhausted, inner} = reason} ->
+        answer_retry_exhausted(state, parsed, started_us, reason, inner)
 
       {:error, reason} ->
-        # Keep at warning. If upstream goes from "1% transient closes"
-        # to "30% closes", operators need to see that — the rate is the
-        # signal, not the absence of warnings. Aggregation belongs in
-        # telemetry, not in log filtering.
-        Logger.warning("[H1PoolForwarder] transaction failed: #{failure_text(reason)}")
-        # Inner phase functions emit the failure recording with the
-        # captured-so-far accumulator (headers + any partial body) before
-        # returning the error here. Do NOT re-emit at this layer — that
-        # would double-record. The body matches what the inner phase
-        # recorded: both derive from the same `reason` via
-        # `request_failure_status/1` + `request_failure_body/2`.
-        case request_failure_status(reason) do
-          :none -> :ok
-          status -> send_error_safe(state, status, request_failure_body(parsed, reason))
-        end
+        answer_transaction_error(state, parsed, started_us, reason)
+    end
+  end
 
+  defp answer_pool_full(state, parsed, started_us) do
+    emit_checkout_full(state, parsed)
+
+    # Name WHICH capacity gate fired — pool-full, stream-budget, and
+    # connect-gate 503s were previously indistinguishable on the wire
+    # and in the monitor.
+    failure_body =
+      "Service unavailable - HTTP/1.1 connection pool for " <>
+        "#{parsed.host}:#{parsed.port} is exhausted, retry shortly"
+
+    acc = start_recording(state, parsed)
+
+    case on_error_answer(
+           state,
+           parsed,
+           acc,
+           "unavailable",
+           503,
+           failure_body,
+           termination_for_status(503)
+         ) do
+      {:answered, status} ->
+        emit_request_stop(state, parsed, started_us, status, :ok)
+
+      {:none, parsed} ->
+        emit_failure_recording(state, parsed, acc, 503, failure_body)
+        send_error(state, 503, failure_body)
+        emit_request_stop(state, parsed, started_us, nil, {:error, :pool_full})
+    end
+
+    {:ok, :close, state}
+  end
+
+  defp answer_retry_exhausted(state, parsed, started_us, reason, inner) do
+    # Every attempt hit a transient transport error at send-request
+    # time (e.g. H1 forced against an H2-only upstream — socket
+    # closes immediately). Inner phases returned `:retry` without
+    # emitting a recording, expecting the next attempt to succeed.
+    # When retries run out, no row was ever written — fill that gap
+    # here so operators see the 502 in the monitor.
+    Logger.warning("[H1PoolForwarder] transaction failed: #{failure_text(reason)}")
+    failure_body = upstream_502_body(parsed, inner)
+    acc = start_recording(state, parsed)
+
+    case on_error_answer(state, parsed, acc, failure_type(inner), 502, failure_body, inner) do
+      {:answered, status} ->
+        emit_request_stop(state, parsed, started_us, status, :ok)
+        {:ok, :close, state}
+
+      {:none, parsed} ->
+        emit_failure_recording(state, parsed, acc, 502, failure_body, termination: inner)
+        send_error_safe(state, 502, failure_body)
         emit_request_stop(state, parsed, started_us, nil, {:error, reason})
         {:error, reason}
     end
+  end
+
+  defp answer_transaction_error(state, parsed, started_us, reason) do
+    # Keep at warning. If upstream goes from "1% transient closes"
+    # to "30% closes", operators need to see that — the rate is the
+    # signal, not the absence of warnings. Aggregation belongs in
+    # telemetry, not in log filtering.
+    Logger.warning("[H1PoolForwarder] transaction failed: #{failure_text(reason)}")
+    # Inner phase functions emit the failure recording with the
+    # captured-so-far accumulator (headers + any partial body) before
+    # returning the error here. Do NOT re-emit at this layer — that
+    # would double-record. The body matches what the inner phase
+    # recorded: both derive from the same `reason` via
+    # `request_failure_status/1` + `request_failure_body/2`.
+    case request_failure_status(reason) do
+      :none -> :ok
+      status -> send_error_safe(state, status, request_failure_body(parsed, reason))
+    end
+
+    emit_request_stop(state, parsed, started_us, nil, {:error, reason})
+    {:error, reason}
   end
 
   # Client-facing 502 body carrying the concrete upstream failure. Inner
@@ -7142,74 +7156,85 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {:retry, reason}
 
       {:error, {:tls_connect_failed, :connect_gate_timeout}, _conn} ->
-        # TLS connect gate shed — the node is at its outbound-handshake
-        # concurrency bound. A load-shed, not a TLS/certificate failure:
-        # no certificate_errors row, and the client gets the SAME retryable
-        # 503 the pool_full path sends — send_error/2 carries the
-        # Retry-After header (retry_after_headers/1 is its single source;
-        # send_inbound_status would silently omit it). A 502 via
-        # handle_tls_failure would read as an upstream fault and file a
-        # bogus cert error.
-        failure_body =
-          "Service unavailable - outbound TLS handshake concurrency " <>
-            "limit reached, retry shortly"
-
-        case on_error_answer(
-               state,
-               parsed,
-               acc,
-               "unavailable",
-               503,
-               failure_body,
-               termination_for_status(503)
-             ) do
-          {:answered, status} ->
-            {:close, {:close, state, status}}
-
-          {:none, parsed} ->
-            emit_failure_recording(state, parsed, acc, 503, failure_body)
-            send_error(state, 503, failure_body)
-            {:close, {:close, state, 503}}
-        end
+        answer_connect_gate_shed(state, parsed, acc)
 
       {:error, {:tls_connect_failed, _} = reason, _conn} ->
         handle_tls_failure(state, parsed, acc, reason)
 
       {:error, reason, _conn} ->
-        # Drain the request body before recording so `request_body_size`
-        # reflects what the client uploaded — early-failure paths
-        # (connect refused, etc.) otherwise record body_size=0 even
-        # when the client streamed megabytes. For the prebuffer path the
-        # body is already in `parsed.prebuffered_body` (NOT on the socket
-        # anymore) — draining would consume the next pipelined request, so
-        # capture the buffered bytes directly instead.
-        acc =
-          case parsed do
-            %{prebuffered_body: raw_body} ->
-              capture_request_body(
-                acc,
-                recordable_request_body(parsed, raw_body),
-                # Upload finished at prebuffer time; the failed dial that
-                # brought us here is not upload time.
-                Map.get(parsed, :body_received_mono)
-              )
+        answer_upstream_send_failure(state, parsed, acc, reason)
+    end
+  end
 
-            _ ->
-              {_outcome, acc, _state} = drain_request_body_to_acc(state, parsed, acc)
-              acc
-          end
+  defp answer_connect_gate_shed(state, parsed, acc) do
+    # TLS connect gate shed — the node is at its outbound-handshake
+    # concurrency bound. A load-shed, not a TLS/certificate failure:
+    # no certificate_errors row, and the client gets the SAME retryable
+    # 503 the pool_full path sends — send_error/2 carries the
+    # Retry-After header (retry_after_headers/1 is its single source;
+    # send_inbound_status would silently omit it). A 502 via
+    # handle_tls_failure would read as an upstream fault and file a
+    # bogus cert error.
+    failure_body =
+      "Service unavailable - outbound TLS handshake concurrency " <>
+        "limit reached, retry shortly"
 
-        failure_body = upstream_502_body(parsed, reason)
+    case on_error_answer(
+           state,
+           parsed,
+           acc,
+           "unavailable",
+           503,
+           failure_body,
+           termination_for_status(503)
+         ) do
+      {:answered, status} ->
+        {:close, {:close, state, status}}
 
-        case on_error_answer(state, parsed, acc, failure_type(reason), 502, failure_body, reason) do
-          {:answered, status} ->
-            {:close, {:close, state, status}}
+      {:none, parsed} ->
+        emit_failure_recording(state, parsed, acc, 503, failure_body)
+        send_error(state, 503, failure_body)
+        {:close, {:close, state, 503}}
+    end
+  end
 
-          {:none, parsed} ->
-            # `run_transaction`'s error arm sends the same string on the wire.
-            emit_failure_recording(state, parsed, acc, 502, failure_body, termination: reason)
-            {:error, reason}
-        end
+  defp answer_upstream_send_failure(state, parsed, acc, reason) do
+    # Drain the request body before recording so `request_body_size`
+    # reflects what the client uploaded — early-failure paths
+    # (connect refused, etc.) otherwise record body_size=0 even
+    # when the client streamed megabytes. For the prebuffer path the
+    # body is already in `parsed.prebuffered_body` (NOT on the socket
+    # anymore) — draining would consume the next pipelined request, so
+    # capture the buffered bytes directly instead.
+    acc = capture_failed_request_body(state, parsed, acc)
+
+    failure_body = upstream_502_body(parsed, reason)
+
+    case on_error_answer(state, parsed, acc, failure_type(reason), 502, failure_body, reason) do
+      {:answered, status} ->
+        {:close, {:close, state, status}}
+
+      {:none, parsed} ->
+        # `run_transaction`'s error arm sends the same string on the wire.
+        emit_failure_recording(state, parsed, acc, 502, failure_body, termination: reason)
+        {:error, reason}
+    end
+  end
+
+  defp capture_failed_request_body(state, parsed, acc) do
+    case parsed do
+      %{prebuffered_body: raw_body} ->
+        capture_request_body(
+          acc,
+          recordable_request_body(parsed, raw_body),
+          # Upload finished at prebuffer time; the failed dial that
+          # brought us here is not upload time.
+          Map.get(parsed, :body_received_mono)
+        )
+
+      _ ->
+        {_outcome, acc, _state} = drain_request_body_to_acc(state, parsed, acc)
+        acc
     end
   end
 
