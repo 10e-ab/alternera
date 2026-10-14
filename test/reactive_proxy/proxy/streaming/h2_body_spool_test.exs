@@ -194,7 +194,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodySpoolTest do
 
   # A Configuration step's `spool_threshold_bytes` replaces the tenant's
   # for the requests its pipeline matches (`BodySpool.threshold/2`, read
-  # from `pipeline_meta.overrides`): here 64 KiB under the tenant's 1 MiB.
+  # from the exchange metadata's `directives`): here 64 KiB under the
+  # tenant's 1 MiB.
   describe "a Configuration step's spool threshold" do
     test "spools a request body under the tenant's threshold", ctx do
       update_settings(ctx.tenant, %{body_transformations_enabled: true})

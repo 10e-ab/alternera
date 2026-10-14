@@ -1,0 +1,218 @@
+defmodule ReactiveProxy.Pipelines.SecretPartsTest do
+  @moduledoc """
+  The parts of an exchange a step can leave a stamped secret reference in
+  (`Pipelines.SecretParts`), decided from its plugin, settings and
+  direction when the step is prepared, and noted by the runner as the step
+  runs (`ExchangeMetadata`'s `secrets`).
+  """
+  use ReactiveProxy.DataCase, async: true
+
+  import ReactiveProxy.TenantVarFixtures
+  import ReactiveProxy.TestHelpers, only: [create_tenant: 0]
+
+  alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Pipelines.SecretParts
+  alias ReactiveProxy.Pipelines.WireSecrets
+
+  @secret %{plain: [], secret: ["TOKEN"]}
+  @none %{plain: [], secret: []}
+
+  defp rewrite(type, key, value),
+    do: %{"rewrites" => [%{"type" => type, key => %{"X-Key" => value}}]}
+
+  describe "of/4" do
+    test "a Rewrite's header value with a secret writes the request headers" do
+      settings = rewrite("headers", "set", "{{secret.TOKEN}}")
+
+      assert SecretParts.of("rewrite", settings, "request", @secret) ==
+               %{secret: [:request_headers], writes: [:request_headers]}
+    end
+
+    test "a Rewrite's query value with a secret writes the URL" do
+      settings = rewrite("query", "add", "{{secret.TOKEN}}")
+      assert SecretParts.of("rewrite", settings, "request", @secret).secret == [:url]
+    end
+
+    test "a Rewrite with no secret stamps nothing, but writes what it rewrites" do
+      settings = rewrite("headers", "set", "{{PLAIN}}")
+      assert SecretParts.of("rewrite", settings, "request", @none).secret == []
+      assert SecretParts.of("rewrite", settings, "request", @none).writes == [:request_headers]
+    end
+
+    test "a response Rewrite never stamps (it keeps secrets from the client)" do
+      settings = rewrite("headers", "set", "{{secret.TOKEN}}")
+
+      assert SecretParts.of("rewrite", settings, "response", @secret) ==
+               %{secret: [], writes: [:response_headers]}
+    end
+
+    test "a Transform writes its target, or its own body" do
+      on_body = %{"actions" => [%{"action" => "json_set", "value" => "{{secret.TOKEN}}"}]}
+
+      assert SecretParts.of("transform", on_body, "response", @secret).secret ==
+               [:response_body, :variables]
+
+      to_header = Map.put(on_body, "target", %{"in" => "request_headers", "name" => "X"})
+
+      assert SecretParts.of("transform", to_header, "request", @secret).secret ==
+               [:request_headers, :variables]
+    end
+
+    test "a Script stamps where its target is, when it reads a secret, even by a computed name" do
+      literal = %{"source" => ~s[return tenant.secret("TOKEN")]}
+      dynamic = %{"source" => ~s[return tenant.secret(name)], "target" => %{"in" => "query"}}
+      plain = %{"source" => ~s[return "x"]}
+
+      assert SecretParts.of("script", literal, "request", @none).secret ==
+               [:request_body, :variables]
+
+      assert SecretParts.of("script", dynamic, "request", @none).secret == [:url, :variables]
+      assert SecretParts.of("script", plain, "request", @none).secret == []
+    end
+
+    test "Respond, Fail and a Request step stamp nothing in this exchange" do
+      for id <- ["respond", "fail", "request"] do
+        assert SecretParts.of(id, %{}, "request", @secret).secret == []
+      end
+    end
+
+    test "settings whose references cannot be read count as writing a secret" do
+      settings = %{"actions" => []}
+      assert SecretParts.of("transform", settings, "request", :unknown).secret != []
+    end
+
+    test "a plugin this module does not know writes every part of its direction" do
+      assert SecretParts.of("future", %{}, "response", @secret) == %{
+               secret: [:response_headers, :response_body, :variables],
+               writes: [:response_headers, :response_body, :variables]
+             }
+    end
+  end
+
+  describe "of_call/3" do
+    test "a call carries its own secret parts, and its caller's whole request once the caller holds one" do
+      assert SecretParts.of_call("http://x/{{secret.TOKEN}}", ["plain"], []) == [:url]
+
+      assert SecretParts.of_call("http://x/a", ["Bearer {{secret.TOKEN}}"], []) == [
+               :request_headers
+             ]
+
+      assert SecretParts.of_call("http://x/a", [], []) == []
+
+      assert SecretParts.of_call("http://x/a", [], [:variables]) ==
+               [:variables, :url, :request_headers, :request_body]
+    end
+  end
+
+  describe "the runner" do
+    setup do
+      tenant = create_tenant()
+      create_variable(tenant.id, "TOKEN", "s3cr3t-value", secret: true)
+      %{tenant: tenant}
+    end
+
+    defp pipeline(tenant, sections) do
+      Map.merge(
+        %{id: "p", name: "parts", tenant_id: tenant.id},
+        Runner.prepare(sections, %{tenant_id: tenant.id, pipeline_id: "p", pipeline_name: "parts"})
+      )
+    end
+
+    defp request(tenant, token),
+      do: %{
+        method: "GET",
+        url: "http://api.example.com/x",
+        path: "/x",
+        query_string: "",
+        host: "api.example.com",
+        headers: %{"x-in" => "x"},
+        tenant_id: tenant.id,
+        secret_token: token
+      }
+
+    defp step(plugin, settings), do: %{"plugin" => plugin, "settings" => settings}
+
+    defp secrets_after(tenant, steps, token \\ WireSecrets.new_token()) do
+      %{exchange: exchange} =
+        Runner.run_request(pipeline(tenant, %{on_receive: steps}), request(tenant, token))
+
+      exchange.secrets
+    end
+
+    test "a step that writes a secret into a header says so", %{tenant: tenant} do
+      header = step("rewrite", rewrite("headers", "set", "{{secret.TOKEN}}"))
+      assert secrets_after(tenant, [header]) == [:request_headers]
+    end
+
+    test "an exchange no step wrote a secret into holds none", %{tenant: tenant} do
+      assert secrets_after(tenant, [step("rewrite", rewrite("headers", "set", "plain"))]) == []
+    end
+
+    test "without the exchange's token a secret reference is not stamped, and not counted", %{
+      tenant: tenant
+    } do
+      header = step("rewrite", rewrite("headers", "set", "{{secret.TOKEN}}"))
+      assert secrets_after(tenant, [header], nil) == []
+    end
+
+    test "a value copied from a variable holding a secret is followed", %{tenant: tenant} do
+      to_var =
+        step("transform", %{
+          "direction" => "request",
+          "source" => %{"in" => "request_headers", "name" => "X-In"},
+          "target" => %{"in" => "vars", "name" => "tok"},
+          "actions" => [%{"action" => "replace", "value" => "{{secret.TOKEN}}"}]
+        })
+
+      copy = step("rewrite", rewrite("headers", "set", "${var.tok}"))
+
+      assert secrets_after(tenant, [to_var, copy]) == [:variables, :request_headers]
+    end
+
+    test "the parts ride the request phase's state across a cascade", %{tenant: tenant} do
+      token = WireSecrets.new_token()
+
+      first =
+        pipeline(tenant, %{
+          on_receive: [step("rewrite", rewrite("query", "add", "{{secret.TOKEN}}"))]
+        })
+
+      %{message: request} = Runner.run_request(first, request(tenant, token))
+      assert Runner.exchange(request).secrets == [:url]
+
+      second =
+        pipeline(tenant, %{on_receive: [step("rewrite", rewrite("headers", "set", "plain"))]})
+
+      %{exchange: exchange} = Runner.run_request(second, request)
+
+      # The second pipeline writes the headers while the exchange holds a
+      # secret: what it writes could carry one, so the headers count too.
+      assert exchange.secrets == [:url, :request_headers]
+    end
+
+    test "a step prepared before the parts existed counts as writing every part", %{
+      tenant: tenant
+    } do
+      header = step("rewrite", rewrite("headers", "set", "{{secret.TOKEN}}"))
+      p = pipeline(tenant, %{on_receive: [header]})
+
+      assert :url in secrets_after_prepared(tenant, drop_parts(p))
+    end
+
+    # The prepared pipeline as a build from before the lists embeds it.
+    defp drop_parts(%_{} = struct), do: struct
+
+    defp drop_parts(%{} = map),
+      do: map |> Map.delete(:secret_parts) |> Map.new(fn {k, v} -> {k, drop_parts(v)} end)
+
+    defp drop_parts(list) when is_list(list), do: Enum.map(list, &drop_parts/1)
+    defp drop_parts(other), do: other
+
+    defp secrets_after_prepared(tenant, pipeline) do
+      %{exchange: exchange} =
+        Runner.run_request(pipeline, request(tenant, WireSecrets.new_token()))
+
+      exchange.secrets
+    end
+  end
+end

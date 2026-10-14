@@ -132,6 +132,8 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       # "pipeline" when a pipeline answered the exchange (Respond, On error).
       answered_by: ex["answered_by"],
       original_response: ex["original_response"],
+      # String-keyed, as stored (`Proxy.ExchangeMetadata.facts/1`).
+      metadata: ex["metadata"] || %{},
       test_executed: ex["test_executed"] || false,
       executed_test_id: ex["executed_test_id"],
       test_execution_id: ex["test_execution_id"],

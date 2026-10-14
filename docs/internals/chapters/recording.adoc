@@ -93,7 +93,28 @@ Request step's call is recorded like any forward exchange, with
 of the same name, set only by the forwarder serving a `Proxy.ForwardCall`;
 nil on every other row; partial index on `(tenant_id,
 parent_exchange_id)`), and its id is the one `ForwardCall` minted
-(<<request-steps>>). The row's UUIDv7 primary key is not minted here: the codec
+(<<request-steps>>).
+
+What is known of the exchange travels with it as one struct,
+`Proxy.ExchangeMetadata`, which each door creates with the request head
+(`parsed.metadata` in `H1PoolForwarder`, the pending and stream entries'
+`metadata` in `H2HolderCodec`) and hands the recording as `ctx.metadata`:
+the engine's outcome and bookkeeping, the test decision window, what the
+later phases share, and facts its producers set. The struct declares
+every key, its type and its merge rule, and refuses any other
+(`ReactiveProxy.Metadata`). `Streaming.Recording.exchange_fields/1` turns
+it into the prepared request's fields on every recording path, the
+WebSocket upgrade's too. The facts that have no column of their own go
+into `http_exchanges.metadata` (jsonb, `NOT NULL DEFAULT '{}'`, no index),
+written by `ExchangeMetadata.facts/1` with only the facts that were set:
+`secrets`, the parts a pipeline step left a secret reference in
+(<<interception>>); `body`, how its bodies went through the pipelines
+(held or streamed per side, from `BodyRewrite.record_on/3`, and `spooled`
+when a held body went to a file); `test_kind`, `mock` or `spy`. A plain
+exchange, and every row recorded before the column, holds `{}`; readers go
+through `ExchangeMetadata.get/2`, which reads the struct and the stored map
+alike. A fact that a filter needs an index on gets a column of its own;
+the facts stay in the map. The row's UUIDv7 primary key is not minted here: the codec
 generated it when it first saw the request head (the H1 forwarder when it
 reads the head, the holder codec when a stream's HEADERS arrive, before
 the pipelines run), which is what lets the pending broadcast and the
@@ -343,7 +364,7 @@ keep the umask's mode.
 The codecs pick the overflow strategy when the recording starts, after
 the request phase has run, with `BodyStorage.overflow_strategy_for/3`: a
 Configuration step's `large_body_recording` from the matched pipelines'
-directives (`pipeline_meta.overrides`, `:spill_to_file` for `file`,
+directives (the exchange metadata's `directives`, `:spill_to_file` for `file`,
 `:truncate` for `truncate`) decides first, so one pipeline can record a
 host's large bodies whole, or cut a listed host's; otherwise the URL's
 host against the tenant's list. An exchange no pipeline matched, or one
@@ -457,10 +478,11 @@ index or the interpreted host pre-filter said no before any evaluation,
 and `skipped` with a nil time when the request never reached matching (the
 pipelines answered it, an auto-mock mutation, a stream or request refused
 before dispatch, a tenant-less request). The H1 forwarder and the H2 codec
-add each lookup into `pipeline_meta` (`add_test_matching`), which starts
-at nil / `skipped`; `Streaming.Recording.do_emit/2` copies the two keys
-into the prepared request, and the recorder writes `skipped` where none
-arrived. A matcher that raised adds nothing, so its request records as
+add each lookup into the exchange's metadata (`add_test_matching`,
+`Proxy.ExchangeMetadata`, which both doors create with the request head),
+which starts at nil / `skipped`; `Streaming.Recording.exchange_fields/1`
+copies the two facts into the prepared request, and the recorder writes
+`skipped` where none arrived. A matcher that raised adds nothing, so its request records as
 never matched.
 
 === Redaction and masking

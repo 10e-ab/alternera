@@ -13,6 +13,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias Phoenix.HTML.Safe
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.Proxy.ExchangeMetadata
   alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.RecordCache
@@ -532,6 +533,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           exchange_id={Map.get(exchange, :id)}
           tenant_id={@tenant_id}
           test_assertion_failed={Map.get(exchange, :test_assertion_failed, false)}
+          test_kind={ExchangeMetadata.get(Map.get(exchange, :metadata), :test_kind)}
           show_details={Map.get(assigns, :show_test_details, true)}
           return_to={@return_to}
         />
@@ -1134,6 +1136,21 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 >
                   {format_evaluation_time(@response.test_matching_time_us)}
                 </p>
+              </.details_field>
+
+              <%!-- The exchange's recorded facts (ExchangeMetadata), one line
+                    per fact that was set. Rows recorded before the column
+                    and most exchanges have none, and show no field. --%>
+              <.details_field
+                :if={metadata_lines(Map.get(@response, :metadata)) != []}
+                label="Metadata"
+              >
+                <div
+                  id={"exchange-metadata-#{@response.id || @request.id}"}
+                  class="text-sm text-gray-600 dark:text-gray-300"
+                >
+                  <p :for={line <- metadata_lines(Map.get(@response, :metadata))}>{line}</p>
+                </div>
               </.details_field>
 
               <.details_field
@@ -1958,6 +1975,43 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp format_evaluation_time(_), do: "-"
 
+  # The Timing section's Metadata lines: one per fact the row's metadata
+  # sets, in a fixed order.
+  defp metadata_lines(metadata) do
+    [
+      metadata_secrets_line(ExchangeMetadata.get(metadata, :secrets)),
+      metadata_body_line(ExchangeMetadata.get(metadata, :body)),
+      metadata_test_kind_line(ExchangeMetadata.get(metadata, :test_kind))
+    ]
+    |> Enum.reject(&is_nil/1)
+  end
+
+  defp metadata_secrets_line([]), do: nil
+
+  defp metadata_secrets_line(parts),
+    do: "Secrets written to: " <> Enum.map_join(parts, ", ", &secret_part_label/1)
+
+  defp secret_part_label(:url), do: "URL"
+  defp secret_part_label(:request_headers), do: "request headers"
+  defp secret_part_label(:request_body), do: "request body"
+  defp secret_part_label(:response_headers), do: "response headers"
+  defp secret_part_label(:response_body), do: "response body"
+  defp secret_part_label(:variables), do: "variables"
+
+  defp metadata_body_line([]), do: nil
+
+  defp metadata_body_line(facts),
+    do: "Body: " <> Enum.map_join(facts, ", ", &body_fact_label/1)
+
+  defp body_fact_label(:request_held), do: "request held"
+  defp body_fact_label(:request_streamed), do: "request streamed"
+  defp body_fact_label(:response_held), do: "response held"
+  defp body_fact_label(:response_streamed), do: "response streamed"
+  defp body_fact_label(:spooled), do: "spooled to disk"
+
+  defp metadata_test_kind_line(nil), do: nil
+  defp metadata_test_kind_line(kind), do: "Test: #{kind}"
+
   # The title of the Timing section's Test matching value.
   defp test_matching_mode_title(mode) do
     label =
@@ -2200,6 +2254,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       request_body_received_us: Map.get(ex, :request_body_received_us),
       test_matching_time_us: loaded_or_nil(ex, :test_matching_time_us, & &1),
       test_matching_mode: loaded_or_nil(ex, :test_matching_mode, & &1),
+      # The recorded facts the Timing section's Metadata field lists.
+      metadata: loaded_or_nil(ex, :metadata, & &1),
       responded_at: ex.responded_at,
       headers: ex.response_headers || %{},
       trailing_headers: Map.get(ex, :response_trailing_headers) || %{},
@@ -2239,6 +2295,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         request_body_received_us: Map.get(ex, :request_body_received_us),
         test_matching_time_us: loaded_or_nil(ex, :test_matching_time_us, & &1),
         test_matching_mode: loaded_or_nil(ex, :test_matching_mode, & &1),
+        # The recorded facts the Timing section's Metadata field lists.
+        metadata: loaded_or_nil(ex, :metadata, & &1),
         responded_at: Map.get(ex, :responded_at),
         headers: Map.get(ex, :response_headers, %{}),
         trailing_headers: Map.get(ex, :response_trailing_headers, %{}),
@@ -2794,6 +2852,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :exchange_id, :string, default: nil
   attr :tenant_id, :string, default: nil
   attr :test_assertion_failed, :boolean, default: false
+
+  attr :test_kind, :atom,
+    default: nil,
+    doc: """
+    `:mock` or `:spy`, from the row's metadata (`ExchangeMetadata`), when it
+    was recorded with it. It names the badge's kind without loading the test.
+    """
+
   attr :show_details, :boolean, default: true
   attr :return_to, :string, default: nil
 
@@ -2810,7 +2876,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         {nil, nil}
       end
 
-    assigns = assigns |> assign(:test, test) |> assign(:test_execution, test_execution)
+    assigns =
+      assigns
+      |> assign(:test, test)
+      |> assign(:test_execution, test_execution)
+      |> assign(:kind, assigns.test_kind || (test && test.type))
 
     ~H"""
     <%= if @test_executed && @test_id && is_binary(@test_id) do %>
@@ -2831,15 +2901,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               phx-click={%JS{}}
               class={[
                 "inline-flex items-center px-2 py-0.5 rounded-full font-medium transition-colors",
-                test_result_badge_classes(@test.type, @test_execution.execution_result)
+                test_result_badge_classes(@kind, @test_execution.execution_result)
               ]}
-              title={test_result_badge_title(@test.type, @test_execution.execution_result)}
+              title={test_result_badge_title(@kind, @test_execution.execution_result)}
             >
               <.icon
-                name={test_result_badge_icon(@test.type, @test_execution.execution_result)}
+                name={test_result_badge_icon(@kind, @test_execution.execution_result)}
                 class="w-3 h-3 mr-1"
               />
-              {String.capitalize(to_string(@test.type))}
+              {String.capitalize(to_string(@kind))}
             </.link>
           </div>
         <% else %>
@@ -2852,12 +2922,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 phx-click={%JS{}}
                 class={[
                   "inline-flex items-center px-2 py-0.5 rounded-full font-medium transition-colors",
-                  test_result_badge_classes(@test.type, :failure)
+                  test_result_badge_classes(@kind, :failure)
                 ]}
-                title={test_result_badge_title(@test.type, :failure)}
+                title={test_result_badge_title(@kind, :failure)}
               >
-                <.icon name={test_result_badge_icon(@test.type, :failure)} class="w-3 h-3 mr-1" />
-                {String.capitalize(to_string(@test.type))}
+                <.icon name={test_result_badge_icon(@kind, :failure)} class="w-3 h-3 mr-1" />
+                {String.capitalize(to_string(@kind))}
               </.link>
             </div>
           <% else %>
@@ -2868,40 +2938,36 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 data-no-expand="true"
                 phx-click={%JS{}}
                 class="inline-flex items-center px-2 py-0.5 rounded-full font-medium bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
-                title={"View #{@test.type} test details"}
+                title={"View #{@kind} test details"}
               >
                 <.icon name="hero-beaker" class="w-3 h-3 mr-1" />
-                {String.capitalize(to_string(@test.type))}
+                {String.capitalize(to_string(@kind))}
               </.link>
             </div>
           <% end %>
         <% end %>
       <% else %>
         <%!-- Search view - simple indicator without loading details.
-             This branch deliberately does not load the test, so it cannot know
-             whether the exchange was SERVED by a mock (assertions are advisory
-             there) or scored by a spy (assertions are the result). Orange says
-             "assertions failed" without claiming which — red here would report
-             a mock that answered correctly as a failure. --%>
+             This branch deliberately does not load the test. The row's
+             metadata names the kind when the row was recorded with it: a mock
+             with failed assertions was still SERVED (orange, the beaker), a
+             spy with failed assertions failed (the solid red pill). A row
+             recorded without it cannot tell a mock from a spy, so orange says
+             "assertions failed" without claiming which — red there would
+             report a mock that answered correctly as a failure. --%>
         <div class="flex flex-col gap-0.5 text-xs">
           <span
+            id={@exchange_id && "test-badge-#{@exchange_id}"}
             class={[
               "inline-flex items-center px-2 py-0.5 rounded-full font-medium",
-              if(@test_assertion_failed,
-                do: "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200",
-                else: "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
-              )
+              search_test_badge_classes(@test_kind, @test_assertion_failed)
             ]}
-            title={
-              if @test_assertion_failed,
-                do: "Test executed - assertions failed. Open it in the monitor for details.",
-                else: "Test executed"
-            }
+            title={search_test_badge_title(@test_kind, @test_assertion_failed)}
           >
             <.icon
-              name={if @test_assertion_failed, do: "hero-exclamation-circle", else: "hero-beaker"}
+              name={search_test_badge_icon(@test_kind, @test_assertion_failed)}
               class="w-3 h-3 mr-1"
-            /> Test
+            /> {search_test_badge_label(@test_kind)}
           </span>
         </div>
       <% end %>
@@ -2962,6 +3028,44 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       true -> "hero-exclamation-circle"
     end
   end
+
+  # The search view's badge, which knows the kind only from the row's
+  # metadata. With a kind, a failed assertion reads as the detailed badge's
+  # does (orange for a mock, the solid red pill for a spy), without its hover
+  # colours: the span is no link. Without one, orange stays neutral.
+  defp search_test_badge_classes(kind, true = _failed?) when kind in [:mock, :spy] do
+    if mock_assertions_failed?(kind, :failure),
+      do: "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200",
+      else: "bg-red-700 text-white dark:bg-red-400 dark:text-gray-950"
+  end
+
+  defp search_test_badge_classes(_kind, true = _failed?),
+    do: "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
+
+  defp search_test_badge_classes(_kind, _failed?),
+    do: "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
+
+  defp search_test_badge_icon(kind, true = _failed?) when kind in [:mock, :spy],
+    do: test_result_badge_icon(kind, :failure)
+
+  defp search_test_badge_icon(_kind, true = _failed?), do: "hero-exclamation-circle"
+  defp search_test_badge_icon(_kind, _failed?), do: "hero-beaker"
+
+  defp search_test_badge_label(:mock), do: "Mock"
+  defp search_test_badge_label(:spy), do: "Spy"
+  defp search_test_badge_label(_kind), do: "Test"
+
+  defp search_test_badge_title(:mock, true = _failed?),
+    do: "Mock served, but its request assertions failed. Open it in the monitor for details."
+
+  defp search_test_badge_title(:spy, true = _failed?),
+    do: "Spy assertions failed. Open it in the monitor for details."
+
+  defp search_test_badge_title(_kind, true = _failed?),
+    do: "Test executed - assertions failed. Open it in the monitor for details."
+
+  defp search_test_badge_title(kind, _failed?),
+    do: "#{search_test_badge_label(kind)} executed"
 
   defp test_result_badge_title(type, result) do
     label = String.capitalize(to_string(type))

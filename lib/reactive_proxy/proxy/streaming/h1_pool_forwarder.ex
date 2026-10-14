@@ -49,6 +49,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
   alias ReactiveProxy.Proxy.ConnectionRecorder
   alias ReactiveProxy.Proxy.ConnectionTracker
+  alias ReactiveProxy.Proxy.ExchangeMetadata
   alias ReactiveProxy.Proxy.ForwardCall
   alias ReactiveProxy.Proxy.ForwardedTarget
   alias ReactiveProxy.Proxy.HeldBytesBudget
@@ -631,7 +632,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # A pipeline that answered the request (a Respond step, On error),
         # or failed it with nothing to answer, ends it here: no mock is
         # consulted and no upstream is dialled (`Streaming.LocalAnswer`).
-        case LocalAnswer.request_stop(Map.get(parsed, :pipeline_meta)) do
+        case LocalAnswer.request_stop(meta_of(parsed)) do
           nil -> dispatch_after_pipelines(apply_request_overrides(state, parsed), parsed)
           stop -> serve_pipeline_answer(state, parsed, stop, :drain)
         end
@@ -639,7 +640,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   # Per-request configuration overrides from the matched pipelines
-  # (`parsed.pipeline_meta.overrides`, the licence-gated directives merged
+  # (`parsed.metadata.directives`, the licence-gated directives merged
   # by `Pipelines.Runner.merge_directives/1`). The timeout is the only one that lives on
   # `state`, because the sites that read it have no `parsed` in scope; the
   # protocol preference and the retry policy are read from `parsed` where
@@ -656,12 +657,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     %{state | effective_read_timeout_ms: timeout_ms}
   end
 
-  defp request_override(parsed, key) do
-    case get_in(parsed, [:pipeline_meta, :overrides]) do
-      %{} = overrides -> Map.get(overrides, key)
-      _ -> nil
-    end
-  end
+  defp request_override(parsed, key), do: Map.get(meta_of(parsed).directives, key)
 
   # The post-mock-check forwarding tail. Extracted so the URL/header-only
   # mock-served branch and the no-mock branch share one implementation.
@@ -781,32 +777,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     do: add_test_matching(parsed, lookup_us, mode)
 
   # Every lookup made for the request adds its time; the mode is the last
-  # one's. Held in `parsed.pipeline_meta`, which every recording site
-  # threads into the exchange row. A matcher that raised (nil mode) adds
-  # nothing: the request records as one that never reached matching.
+  # one's. Held in `parsed.metadata`, which every recording site threads
+  # into the exchange row. A matcher that raised (nil mode) adds nothing:
+  # the request records as one that never reached matching.
   defp add_test_matching(parsed, _lookup_us, nil), do: parsed
 
-  defp add_test_matching(%{pipeline_meta: %{} = meta} = parsed, lookup_us, mode) do
-    so_far = Map.get(meta, :test_matching_time_us) || 0
-
-    meta =
-      meta
-      |> Map.put(:test_matching_time_us, so_far + lookup_us)
-      |> Map.put(:test_matching_mode, mode)
-
-    %{parsed | pipeline_meta: meta}
-  end
-
-  # Every parsed request that reaches test matching carries pipeline_meta
-  # (build_pipeline_meta/2 seeds it); one without it would record the
-  # exchange as never matched, so say so rather than drop the time quietly.
   defp add_test_matching(parsed, lookup_us, mode) do
-    Logger.warning(
-      "[H1PoolForwarder] test-matching time (#{lookup_us} µs, #{inspect(mode)}) not recorded: " <>
-        "the request carries no pipeline_meta"
-    )
-
-    parsed
+    update_meta(parsed, fn meta ->
+      meta
+      |> ExchangeMetadata.put(:test_matching_time_us, lookup_us)
+      |> ExchangeMetadata.put(:test_matching_mode, mode)
+    end)
   end
 
   defp dispatch_head_match(state, parsed, {:read_body, _lookup_us, _mode}) do
@@ -893,7 +874,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:spy, spy_info, state, parsed} ->
         # `parsed` has no `:spy_info` key from `parse_request_head/1`,
         # so map-update syntax would raise KeyError — use Map.put.
-        forward_after_mock_check(state, Map.put(parsed, :spy_info, spy_info))
+        parsed =
+          parsed |> Map.put(:spy_info, spy_info) |> put_test_kind(:spy, spy_test_id(spy_info))
+
+        forward_after_mock_check(state, parsed)
 
       {:no_mock, state, parsed} ->
         forward_after_mock_check(state, parsed)
@@ -978,7 +962,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           {_rule_outcome, parsed} = apply_pipelines_with_body(state, parsed, match_body)
           state = apply_request_overrides(state, parsed)
 
-          case LocalAnswer.request_stop(Map.get(parsed, :pipeline_meta)) do
+          case LocalAnswer.request_stop(meta_of(parsed)) do
             nil -> after_pipelines_with_body(state, parsed, raw_body, match_body)
             stop -> serve_pipeline_answer(state, parsed, stop, {:read, raw_body})
           end
@@ -1015,7 +999,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     state = apply_request_overrides(state, parsed)
 
     cond do
-      stop = LocalAnswer.request_stop(Map.get(parsed, :pipeline_meta)) ->
+      stop = LocalAnswer.request_stop(meta_of(parsed)) ->
         serve_pipeline_answer(state, parsed, stop, :drain)
 
       # As in `dispatch_after_pipelines/2`: only a mutation the client may send.
@@ -1111,25 +1095,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     {_kind, answer} = LocalAnswer.for_stop(stop)
     report_fail_closed(state, stop)
 
-    meta =
-      case Map.get(parsed, :pipeline_meta) do
-        %{} = meta ->
-          meta
-          |> LocalAnswer.put_recording(stop)
-          |> Map.put(
-            :original_response,
-            OriginalResponse.replaced(
-              upstream_headers_of(meta) ||
-                restore_response_header_case(parsed, upstream_headers),
-              upstream_status
-            )
-          )
+    parsed =
+      update_meta(parsed, fn meta ->
+        %{
+          LocalAnswer.put_recording(meta, stop)
+          | original_response:
+              OriginalResponse.replaced(
+                upstream_headers_of(meta) ||
+                  restore_response_header_case(parsed, upstream_headers),
+                upstream_status
+              )
+        }
+      end)
 
-        nil ->
-          nil
-      end
-
-    parsed = if meta, do: Map.put(parsed, :pipeline_meta, meta), else: parsed
     body = if answer_has_body?(parsed.method, answer.status), do: answer.body, else: <<>>
 
     bytes =
@@ -1178,11 +1156,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # record without an answer; the answered row keeps it beside the
   # pipeline's answer.
   defp on_error_answer(state, parsed, acc, type, status, message, termination) do
-    meta = Map.get(parsed, :pipeline_meta)
-    applied = (meta && Map.get(meta, :applied_pipelines)) || []
+    meta = meta_of(parsed)
+    applied = meta.pipelines
 
     case applied != [] and
-           Runner.upstream_failure(applied, type, message, status, Map.get(meta, :exchange)) do
+           Runner.upstream_failure(applied, type, message, status, meta.exchange) do
       {:respond, answer, handled} ->
         parsed
         |> record_handler(applied, handled)
@@ -1204,7 +1182,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp record_handler(parsed, applied, handled) do
     parsed
     |> record_step_outcomes(:response, handler_outcomes(applied, handled))
-    |> Map.update!(:pipeline_meta, &LocalAnswer.put_recording(&1, handled.summary))
+    |> update_meta(&LocalAnswer.put_recording(&1, handled.summary))
   end
 
   defp answer_upstream_failure(parsed, state, acc, answer, termination) do
@@ -1270,7 +1248,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # what the recorder writes. An answer runs every applied pipeline's On
   # response, which may answer or fail in turn.
   defp pipeline_answer_after_steps(state, parsed, stop) do
-    meta = Map.get(parsed, :pipeline_meta)
+    meta = meta_of(parsed)
 
     {meta, stop, answer} =
       case LocalAnswer.for_stop(stop) do
@@ -1284,7 +1262,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
               label: "H1PoolForwarder"
             )
 
-          case LocalAnswer.for_stop(Runner.stop(meta && Map.get(meta, :exchange))) do
+          case LocalAnswer.for_stop(Runner.stop(meta.exchange)) do
             nil -> {meta, stop, %{answer | headers: headers, body: body}}
             {_kind, second} -> {meta, Runner.stop(meta.exchange), second}
           end
@@ -1294,8 +1272,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       end
 
     report_fail_closed(state, stop)
-    meta = LocalAnswer.put_recording(meta, stop)
-    parsed = if meta, do: Map.put(parsed, :pipeline_meta, meta), else: parsed
+    parsed = Map.put(parsed, :metadata, LocalAnswer.put_recording(meta, stop))
     {parsed, answer.status, answer.headers, answer.body}
   end
 
@@ -1334,11 +1311,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     ctx = put_reverse_recording_ctx(ctx, state)
 
-    ctx =
-      case Map.get(parsed, :pipeline_meta) do
-        nil -> ctx
-        pipeline_meta -> Map.put(ctx, :pipeline_meta, pipeline_meta)
-      end
+    ctx = Map.put(ctx, :metadata, recording_meta(parsed))
 
     ctx =
       if termination,
@@ -1447,7 +1420,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # Returns `{:ok, state, parsed}`, or `:failed` when the body could not be
   # read at all (answered and recorded by `fail_request_body_read/4`).
   defp transform_request_body(state, parsed) do
-    applied = get_in(parsed, [:pipeline_meta, :applied_pipelines]) || []
+    applied = meta_of(parsed).pipelines
 
     case BodyRewrite.pipelines_for(applied, :request) do
       [] ->
@@ -1579,7 +1552,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     [
       exchange_id: exchange_record_id(parsed),
       side: side,
-      threshold: BodySpool.threshold(Map.get(parsed, :pipeline_meta), state.tenant_id),
+      threshold: BodySpool.threshold(meta_of(parsed), state.tenant_id),
       tenant_id: state.tenant_id,
       url: "#{parsed.host}#{parsed.target}",
       content_type: header_value(headers || parsed.headers, "content-type")
@@ -1742,15 +1715,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # on the wire yet: the body is read and rewritten before `forward/2`.
   defp keep_original_request(parsed, _state, nil), do: parsed
 
-  defp keep_original_request(%{pipeline_meta: %{original_request: %{}}} = parsed, _state, _type),
-    do: parsed
+  defp keep_original_request(parsed, state, _type) do
+    case meta_of(parsed) do
+      %{original_request: %{}} ->
+        parsed
 
-  defp keep_original_request(%{pipeline_meta: %{} = pipeline_meta} = parsed, state, _type) do
-    original = state |> build_pipeline_request(parsed) |> OriginalRequest.from_pipeline_request()
-    %{parsed | pipeline_meta: Map.put(pipeline_meta, :original_request, original)}
+      meta ->
+        original =
+          state |> build_pipeline_request(parsed) |> OriginalRequest.from_pipeline_request()
+
+        Map.put(parsed, :metadata, %{meta | original_request: original})
+    end
   end
-
-  defp keep_original_request(parsed, _state, _type), do: parsed
 
   # Forward `new_entity` in place of the body the client sent, framed by a
   # Content-Length: Transfer-Encoding goes, Content-Length is set (its name
@@ -1793,36 +1769,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp put_rewritten_meta(parsed, side, {:inline, body}, content_type),
     do: put_rewritten_meta(parsed, side, body, content_type)
 
-  defp put_rewritten_meta(parsed, side, body, content_type) do
-    case Map.get(parsed, :pipeline_meta) do
-      %{} = pipeline_meta ->
-        Map.put(
-          parsed,
-          :pipeline_meta,
-          BodyRewrite.put_rewritten(pipeline_meta, side, body, content_type)
-        )
-
-      nil ->
-        parsed
-    end
-  end
+  defp put_rewritten_meta(parsed, side, body, content_type),
+    do: update_meta(parsed, &BodyRewrite.put_rewritten(&1, side, body, content_type))
 
   defp record_request_body_outcome(parsed, outcome),
     do: record_body_outcome(parsed, :request, outcome)
 
   defp record_body_outcome(parsed, side, outcome) do
-    case Map.get(parsed, :pipeline_meta) do
-      %{} = pipeline_meta ->
-        pipeline_meta =
-          pipeline_meta
-          |> Map.update(:applied_pipelines, [], &BodyRewrite.record_outcome(&1, side, outcome))
-          |> Map.update(:matching_pipelines, [], &BodyRewrite.record_outcome(&1, side, outcome))
-
-        Map.put(parsed, :pipeline_meta, pipeline_meta)
-
-      nil ->
-        parsed
-    end
+    update_meta(parsed, &BodyRewrite.record_on(&1, side, outcome))
   end
 
   # The request's entity body (chunked framing removed, content coding
@@ -2490,8 +2444,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # The exchange's record id, minted when the head was read: a failing
       # pipeline step's log line and telemetry name the exchange by it.
       id: Map.get(parsed, :exchange_record_id),
-      # What the steps stamp their secret references with (`TenantVars`).
+      # What the steps stamp their secret references with (`TenantVars`),
+      # and the parts that hold such a reference so far: a test is matched
+      # against the request without searching it for one when none does
+      # (`WireSecrets.unstamp_request/1`).
       secret_token: Map.get(parsed, :secret_token),
+      secrets: meta_of(parsed).secrets,
       method: parsed.method,
       url:
         "#{scheme}://#{parsed.host}:#{parsed.port}#{full_path_for_url(raw_target, clean_path, query_string)}",
@@ -2692,9 +2650,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     status = response.status || 200
     mock_body = resolve_mock_body(response.body)
 
-    {pipeline_meta, headers, served_body} =
+    {meta, headers, served_body} =
       MockResponseSteps.apply(
-        Map.get(parsed, :pipeline_meta),
+        meta_of(parsed),
         mock_resp_headers_list(response.headers),
         mock_body,
         tenant_id: state.tenant_id,
@@ -2704,10 +2662,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         label: "H1PoolForwarder"
       )
 
-    parsed =
-      if pipeline_meta, do: Map.put(parsed, :pipeline_meta, pipeline_meta), else: parsed
-
-    {parsed, status, headers, served_body, mock_body}
+    {Map.put(parsed, :metadata, meta), status, headers, served_body, mock_body}
   end
 
   # Drain the request body into a recording accumulator for a mock-served
@@ -2842,14 +2797,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     ctx = put_reverse_recording_ctx(ctx, state)
 
-    # Parity with do_emit_recording: thread pipeline_meta so a mock fired BY a
+    # Parity with do_emit_recording: thread the metadata so a mock fired BY a
     # pipeline records `pipelines_applied: true` (+ applied_pipeline_ids)
     # instead of falsely reporting no rules ran.
-    ctx =
-      case Map.get(parsed, :pipeline_meta) do
-        nil -> ctx
-        pipeline_meta -> Map.put(ctx, :pipeline_meta, pipeline_meta)
-      end
+    ctx = Map.put(ctx, :metadata, recording_meta(parsed))
 
     result = Recording.emit(acc, ctx)
     dispatch_auto_mock(result, state, parsed)
@@ -2863,6 +2814,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     meta = Map.get(mock_response, :metadata) || %{}
 
     parsed
+    |> put_test_kind(:mock, Map.get(meta, :test_id))
     |> Map.put(:executed_test_id, Map.get(meta, :test_id))
     |> Map.put(:mock_test_execution_id, Map.get(meta, :test_execution_id))
     |> Map.put(:mock_test_assertion_failed, Map.get(meta, :assertion_failed, false))
@@ -2956,12 +2908,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         parsed =
           mutated_req
           |> pipeline_request_to_h1_parsed(parsed, input)
-          |> stash_pipeline_meta(mutated_req, applied)
-          |> put_in([:pipeline_meta, :original_request], original)
-          |> put_in(
-            [:pipeline_meta, :target_rewritten?],
-            ForwardedTarget.moved?(input, mutated_req)
-          )
+          |> put_engine_outcome(mutated_req, applied)
+          |> update_meta(fn meta ->
+            %{meta | original_request: original}
+            |> ExchangeMetadata.put(:target_rewritten, ForwardedTarget.moved?(input, mutated_req))
+          end)
 
         {:transformed, parsed}
 
@@ -2970,7 +2921,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # response-only transformation. Stash the meta so the recording
         # gets `pipelines_applied`/`matching_pipelines` and the response path can
         # apply `response_transformations`.
-        {:unchanged, stash_pipeline_meta(parsed, tracked, applied)}
+        {:unchanged, put_engine_outcome(parsed, tracked, applied)}
     end
   end
 
@@ -3340,52 +3291,45 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end)
   end
 
-  # Stash the rule-engine bookkeeping on `parsed` so `do_emit_recording`
-  # threads it into the recording (`pipelines_applied` / `matching_pipelines`) and
-  # the response path can apply `response_transformations`. Mirrors
-  # `H2HolderCodec.build_pipeline_meta/2` + `stash_pending_pipeline_meta/4`.
-  defp stash_pipeline_meta(parsed, tracked, applied) do
-    Map.put(parsed, :pipeline_meta, build_pipeline_meta(tracked, applied))
+  # The engine's outcome on the exchange's metadata
+  # (`ExchangeMetadata.from_engine/3`), so `do_emit_recording` records it
+  # (`pipelines_applied`, the applied pipelines) and the later phases run
+  # the applied pipelines' steps. As `H2HolderCodec.pipeline_outcome/4`.
+  defp put_engine_outcome(parsed, tracked, applied),
+    do: update_meta(parsed, &ExchangeMetadata.from_engine(&1, tracked, applied))
+
+  # The exchange's metadata (`ExchangeMetadata`), minted with the head
+  # (`read_request_head/1`); an empty one for a parse that never got there.
+  defp meta_of(parsed), do: Map.get(parsed, :metadata) || %ExchangeMetadata{}
+
+  defp update_meta(parsed, fun), do: Map.put(parsed, :metadata, fun.(meta_of(parsed)))
+
+  # The metadata the recording takes: a body held for the pipelines that
+  # went to a file (`held_bodies`, released after the emit) says so.
+  defp recording_meta(parsed) do
+    case Map.get(parsed, :held_bodies, []) do
+      [] -> meta_of(parsed)
+      _files -> ExchangeMetadata.add(meta_of(parsed), :body, :spooled)
+    end
   end
 
-  defp build_pipeline_meta(tracked, applied_pipelines) do
-    %{
-      pipelines_applied: applied_pipelines != [],
-      matching_pipelines: applied_pipelines,
-      applied_pipelines: applied_pipelines,
-      compiled_pipelines_version: Map.get(tracked || %{}, :compiled_pipelines_version),
-      pipeline_evaluation_time_us: Map.get(tracked || %{}, :pipeline_evaluation_time_us),
-      pipeline_evaluation_mode: Map.get(tracked || %{}, :pipeline_evaluation_mode),
-      # The request's test decision window, added to by every test lookup
-      # made for it (`add_test_matching/3`). A request the pipelines answer
-      # never reaches matching and keeps nil / `:skipped`.
-      test_matching_time_us: nil,
-      test_matching_mode: :skipped,
-      record_execution: Map.get(tracked || %{}, :record_execution, false),
-      # The directives of the matched pipelines' Configuration steps, merged
-      # earliest-first (`Pipelines.Runner.merge_directives/1`): `%{}` unless a
-      # step sets one AND the plugin's feature is licensed.
-      overrides: Map.get(tracked || %{}, :directives) || %{},
-      # What the later phases share (`Pipelines.Runner.exchange/1`): the
-      # variables, the runner's decisions and budgets and, when the
-      # request phase answered or failed, its `stop`. Held whenever a
-      # pipeline applied.
-      exchange: if(applied_pipelines != [], do: Runner.exchange(tracked)),
-      # The cascade's answer or failure (`Runner.finish_cascade/2`), nil
-      # when the steps let the request go on.
-      result: Map.get(tracked || %{}, :pipeline_result)
-    }
-  end
+  # A mock that answered or a spy selected for the request, when it names a
+  # test: the monitor's badge says which without loading the test.
+  defp put_test_kind(parsed, _kind, nil), do: parsed
+
+  defp put_test_kind(parsed, kind, _test_id),
+    do: update_meta(parsed, &ExchangeMetadata.put_test_kind(&1, kind))
+
+  defp spy_test_id(%{test_id: id}), do: id
+  defp spy_test_id(_spy_info), do: nil
 
   # The exchange the later phases share, or an empty one when no step uses
   # it; `put_exchange/2` keeps it only where one is held.
-  defp exchange_of(parsed),
-    do: get_in(parsed, [:pipeline_meta, :exchange]) || Runner.exchange(nil)
+  defp exchange_of(parsed), do: ExchangeMetadata.exchange(meta_of(parsed))
 
-  defp put_exchange(%{pipeline_meta: %{exchange: %{}} = pipeline_meta} = parsed, exchange),
-    do: %{parsed | pipeline_meta: %{pipeline_meta | exchange: exchange}}
-
-  defp put_exchange(parsed, _exchange), do: parsed
+  # The parts its steps wrote secrets into go on the metadata either way.
+  defp put_exchange(parsed, exchange),
+    do: update_meta(parsed, &ExchangeMetadata.update_exchange(&1, exchange))
 
   # T102 (response side): apply add/set/remove/modify response-header
   # transformations from applied rules to the upstream response head.
@@ -3404,7 +3348,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # rewritten, and `parsed` carrying the steps' response outcomes for the
   # pipeline executions (`Pipelines.StepOutcomes`).
   defp maybe_apply_response_transformations(parsed, status, resp_headers, raw_resp_head) do
-    applied = get_in(parsed, [:pipeline_meta, :applied_pipelines]) || []
+    applied = meta_of(parsed).pipelines
 
     {new_headers, outcomes, exchange} =
       ResponsePipelineTransforms.apply_recorded(
@@ -3462,66 +3406,46 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   # A step changed the status: the upstream's head is kept whole.
   defp put_original_status(parsed, headers, status) do
-    case Map.get(parsed, :pipeline_meta) do
-      %{} = pipeline_meta ->
-        original =
-          OriginalResponse.replaced(
-            upstream_headers_of(pipeline_meta) || restore_response_header_case(parsed, headers),
-            status
-          )
+    update_meta(parsed, fn meta ->
+      original =
+        OriginalResponse.replaced(
+          upstream_headers_of(meta) || restore_response_header_case(parsed, headers),
+          status
+        )
 
-        Map.put(parsed, :pipeline_meta, Map.put(pipeline_meta, :original_response, original))
-
-      nil ->
-        parsed
-    end
+      %{meta | original_response: original}
+    end)
   end
 
   # A body step's content type: the headers before it are the original
   # unless a response step already kept the upstream's.
-  defp keep_original_response(
-         %{pipeline_meta: %{original_response: %{}}} = parsed,
-         _before_headers,
-         _after_headers
-       ),
-       do: parsed
-
-  defp keep_original_response(parsed, before_headers, after_headers),
-    do: put_original_response(parsed, before_headers, after_headers)
+  defp keep_original_response(parsed, before_headers, after_headers) do
+    case meta_of(parsed) do
+      %{original_response: %{}} -> parsed
+      _none -> put_original_response(parsed, before_headers, after_headers)
+    end
+  end
 
   # The upstream's headers, kept for the recording when a response step
   # changed them (`Proxy.OriginalResponse`), with the names in the
   # upstream's casing like the recorded ones.
   defp put_original_response(parsed, before_headers, after_headers) do
-    case {Map.get(parsed, :pipeline_meta),
-          OriginalResponse.changed(
-            restore_response_header_case(parsed, before_headers),
-            restore_response_header_case(parsed, after_headers)
-          )} do
-      {%{} = pipeline_meta, %{} = original} ->
-        Map.put(parsed, :pipeline_meta, Map.put(pipeline_meta, :original_response, original))
-
-      _ ->
-        parsed
+    case OriginalResponse.changed(
+           restore_response_header_case(parsed, before_headers),
+           restore_response_header_case(parsed, after_headers)
+         ) do
+      %{} = original -> update_meta(parsed, &%{&1 | original_response: original})
+      _ -> parsed
     end
   end
 
-  # Both lists the recorder may read carry the executions.
+  # The applied pipelines carry the executions the recorder writes.
   defp record_step_outcomes(parsed, _phase, outcomes) when outcomes == %{}, do: parsed
 
   defp record_step_outcomes(parsed, phase, outcomes) do
-    case Map.get(parsed, :pipeline_meta) do
-      %{} = pipeline_meta ->
-        pipeline_meta =
-          pipeline_meta
-          |> Map.update(:applied_pipelines, [], &StepOutcomes.record(&1, phase, outcomes))
-          |> Map.update(:matching_pipelines, [], &StepOutcomes.record(&1, phase, outcomes))
-
-        Map.put(parsed, :pipeline_meta, pipeline_meta)
-
-      nil ->
-        parsed
-    end
+    update_meta(parsed, fn meta ->
+      ExchangeMetadata.update_pipelines(meta, &StepOutcomes.record(&1, phase, outcomes))
+    end)
   end
 
   # `lowercased_name => original_case_name` for the upstream's response
@@ -4005,6 +3929,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           # Minted after the client's head was read, so the client cannot
           # know it.
           |> Map.put(:secret_token, secret_token_for(state))
+          # What is known of the exchange (`ExchangeMetadata`): a Request
+          # step's call starts out knowing which parts carry its caller's
+          # stamped secret references.
+          |> Map.put(:metadata, ExchangeMetadata.new(secrets: forward_call_secrets(state)))
 
         {:ok, parsed, %{forward_call_id_used(state) | recv_buffer: rest}}
 
@@ -4026,6 +3954,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     do: token
 
   defp secret_token_for(_state), do: WireSecrets.new_token()
+
+  # The parts a Request step's call carries its caller's stamped references
+  # in; a call that does not say may carry them anywhere in its request.
+  defp forward_call_secrets(%{forward_call: %{secrets: parts}}) when is_list(parts), do: parts
+
+  defp forward_call_secrets(%{forward_call: %{}}),
+    do: [:url, :request_headers, :request_body]
+
+  defp forward_call_secrets(_state), do: []
 
   defp forward_call_id_used(%{forward_call: %{exchange_id: _} = call} = state),
     do: %{state | forward_call: Map.delete(call, :exchange_id)}
@@ -5634,7 +5571,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
            # inbound. Only rules with `:response_transformations` need to
            # flow — but cheaper to forward the full list and let the
            # translator filter than to filter here twice.
-           applied_pipelines: get_in(parsed, [:pipeline_meta, :applied_pipelines]) || [],
+           applied_pipelines: meta_of(parsed).pipelines,
            # What the response phases share with the request's
            # (`Pipelines.Runner.exchange/1`), after the request body phase.
            exchange: exchange_of(parsed),
@@ -6391,7 +6328,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       end
 
     parsed =
-      record_step_outcomes(parsed, :response, Map.get(summary, :response_step_outcomes, %{}))
+      parsed
+      |> record_step_outcomes(:response, Map.get(summary, :response_step_outcomes, %{}))
+      |> update_meta(&ExchangeMetadata.add(&1, :secrets, Map.get(summary, :response_secrets, [])))
 
     parsed =
       case Map.get(summary, :response_original_h1_headers) do
@@ -6455,29 +6394,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # answered an upstream failure the upstream sent no response, so there
   # is none to keep.
   defp put_bridge_stop(parsed, summary) do
-    case {Map.get(summary, :pipeline_stop), Map.get(parsed, :pipeline_meta)} do
-      {%{upstream_failure: true} = stop, %{} = meta} ->
-        Map.put(parsed, :pipeline_meta, LocalAnswer.put_recording(meta, stop))
+    meta = meta_of(parsed)
 
-      {%{} = stop, %{} = meta} ->
+    case Map.get(summary, :pipeline_stop) do
+      %{upstream_failure: true} = stop ->
+        Map.put(parsed, :metadata, LocalAnswer.put_recording(meta, stop))
+
+      %{} = stop ->
         original =
           OriginalResponse.replaced(
             upstream_headers_of(meta) || Map.get(summary, :response_original_h1_headers) || [],
             Map.get(summary, :upstream_status)
           )
 
-        meta = meta |> LocalAnswer.put_recording(stop) |> Map.put(:original_response, original)
-        Map.put(parsed, :pipeline_meta, meta)
+        Map.put(parsed, :metadata, %{
+          LocalAnswer.put_recording(meta, stop)
+          | original_response: original
+        })
 
       # An On error that ran on the upstream failure and did not answer.
-      {nil, %{} = meta} ->
+      nil ->
         case Map.get(summary, :on_error_stop) do
           nil -> parsed
-          stop -> Map.put(parsed, :pipeline_meta, LocalAnswer.put_recording(meta, stop))
+          stop -> Map.put(parsed, :metadata, LocalAnswer.put_recording(meta, stop))
         end
-
-      _ ->
-        parsed
     end
   end
 
@@ -6559,8 +6499,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # alongside `bridge_ctx`, mirroring the H1→H1 `do_emit_recording`
   # path:
   #
-  #   * `:pipeline_meta` — `pipelines_applied` / `matching_pipelines` /
-  #     `applied_pipelines` from `parsed.pipeline_meta`, so bridged exchanges
+  #   * `:metadata` — the exchange's `ExchangeMetadata` (the applied
+  #     pipelines, the secret parts…) from `parsed.metadata`, so bridged exchanges
   #     show the same rule-engine bookkeeping in `http_exchanges` as
   #     the regular pool path.
   #   * `:spy_test_info` — built from `summary.spy_result` (the
@@ -6571,11 +6511,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp build_bridge_recording_ctx(state, parsed, summary, _failure?) do
     ctx = bridge_ctx(state, parsed)
 
-    ctx =
-      case Map.get(parsed, :pipeline_meta) do
-        nil -> ctx
-        pipeline_meta -> Map.put(ctx, :pipeline_meta, pipeline_meta)
-      end
+    ctx = Map.put(ctx, :metadata, recording_meta(parsed))
 
     ctx =
       case Map.get(summary, :spy_result) do
@@ -7669,7 +7605,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         {:spy_and_continue, spy_info} ->
           # Body-matcher spy: upgrade spy_info (or replace the HEADERS-
           # time spy) with the version that saw the request body.
-          Map.put(parsed, :spy_info, Map.put(spy_info, :pipeline_request, pipeline_request))
+          parsed
+          |> Map.put(:spy_info, Map.put(spy_info, :pipeline_request, pipeline_request))
+          |> put_test_kind(:spy, spy_test_id(spy_info))
 
         _ ->
           parsed
@@ -8156,11 +8094,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # The runner logged the step's failure as an error; the codec's own
   # lines after it name the reason short (`failure_text/1`).
   defp streamed_failed(parsed, plan, side, failure) do
-    {meta, termination} =
-      BodyRewrite.record_stream_failure(Map.get(parsed, :pipeline_meta), side, plan, failure)
-
-    parsed = if meta, do: Map.put(parsed, :pipeline_meta, meta), else: parsed
-    {parsed, termination}
+    {meta, termination} = BodyRewrite.record_stream_failure(meta_of(parsed), side, plan, failure)
+    {Map.put(parsed, :metadata, meta), termination}
   end
 
   # A reason for the log: a streamed step's failure by its kind and its
@@ -8705,7 +8640,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # is off; no body; a 206, whose body is a part of a representation; an
   # event stream, which never ends). A skip is noted on the pipeline execution.
   defp response_body_rewrite(state, parsed, conn, status, resp_headers) do
-    applied = get_in(parsed, [:pipeline_meta, :applied_pipelines]) || []
+    applied = meta_of(parsed).pipelines
 
     case BodyRewrite.pipelines_for(applied, :response) do
       [] ->
@@ -9370,7 +9305,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # applies the reverse site's `:rewrite` Host policy at send time
   # (`reverse_upstream_headers_block/2`), the H1→H2 bridge does not.
   defp put_forwarded_target(state, parsed, leg) do
-    if get_in(parsed, [:pipeline_meta, :target_rewritten?]) == true do
+    if meta_of(parsed).target_rewritten do
       scheme = state |> upstream_scheme_for(parsed) |> to_string()
       path = upstream_path_and_query(parsed.target)
 
@@ -9426,7 +9361,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp overflow_strategy_for(nil, _url, _parsed), do: :truncate
 
   defp overflow_strategy_for(tenant_id, url, parsed) when is_binary(tenant_id) do
-    BodyStorage.overflow_strategy_for(url, tenant_id, Map.get(parsed, :pipeline_meta))
+    BodyStorage.overflow_strategy_for(url, tenant_id, meta_of(parsed))
   end
 
   defp header_value(headers, name) do
@@ -9649,20 +9584,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       termination_phase: phase
     }
     |> put_reverse_recording_ctx(state)
-    |> put_pipeline_meta(parsed)
+    |> Map.put(:metadata, recording_meta(parsed))
   end
 
   # A synthesized 502/504 still names the rules that shaped the request, as
   # the success and bridge-failure emits do: with a rule's `timeout_ms` or
   # `retry_policy` override the rule is the reason for the status, and a row
-  # without `applied_pipeline_ids` hides that from the monitor. Sites that fail
-  # before the rule engine ran carry no `pipeline_meta` and record none.
-  defp put_pipeline_meta(ctx, parsed) do
-    case Map.get(parsed, :pipeline_meta) do
-      nil -> ctx
-      pipeline_meta -> Map.put(ctx, :pipeline_meta, pipeline_meta)
-    end
-  end
+  # without `applied_pipeline_ids` hides that from the monitor.
 
   # An internal-token replay can opt out of being recorded as a new exchange.
   # The flag rides in `auth_info`; absent ⇒ record (normal traffic). Read by
@@ -9793,11 +9721,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # Thread rule-engine bookkeeping (pipelines_applied / matching_pipelines) and,
     # when a spy ran this request, the assertion result so the recorder
     # writes a `test_executions` row (T098). Mirrors the H2 holder emit.
-    ctx =
-      case Map.get(parsed, :pipeline_meta) do
-        nil -> ctx
-        pipeline_meta -> Map.put(ctx, :pipeline_meta, pipeline_meta)
-      end
+    ctx = Map.put(ctx, :metadata, recording_meta(parsed))
 
     ctx =
       case build_spy_test_info(acc) do

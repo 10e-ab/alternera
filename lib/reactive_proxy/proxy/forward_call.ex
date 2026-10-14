@@ -311,6 +311,11 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
         exchange_id: exchange_id,
         parent_exchange_id: Map.get(call, :parent_exchange_id),
         secret_token: Map.get(call, :secret_token),
+        # The parts the call carries its caller's stamped references in
+        # (`Pipelines.SecretParts.of_call/3`): the call's exchange starts
+        # with them. A call that does not say (one not made by a Request
+        # step) may carry them anywhere in its request.
+        secrets: Map.get(call, :secrets, :unknown),
         report: {self(), ref}
       }
     ]

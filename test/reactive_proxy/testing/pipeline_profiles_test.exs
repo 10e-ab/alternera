@@ -82,14 +82,14 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
     ProxyUser |> Ash.read!(authorize?: false, tenant: tenant_id) |> Enum.map(& &1.display_name)
   end
 
-  test "profiles/0 lists the ten profiles" do
+  test "profiles/0 lists the eleven profiles" do
     assert PipelineProfiles.profiles() ==
              ~w(none headers transform:stream transform:full script:stream script:full
-                branching request_step secrets large_body:request)
+                branching request_step secrets secrets:body large_body:request)
   end
 
   for profile <- ~w(none headers transform:stream transform:full script:stream script:full
-                    branching request_step secrets large_body:request),
+                    branching request_step secrets secrets:body large_body:request),
       mode <- ["interpreted", "compiled"] do
     test "#{profile} installs and removes cleanly #{mode}", %{tenant_id: tenant_id} do
       profile = unquote(profile)
@@ -115,7 +115,7 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
         assert length(neighbours) == @neighbours
       end
 
-      assert profile == "secrets" == "LOADTEST_KEY" in variable_keys(tenant_id)
+      assert profile in ["secrets", "secrets:body"] == "LOADTEST_KEY" in variable_keys(tenant_id)
 
       assert profile in ["request_step", "large_body:request"] ==
                "LOADTEST PROFILE caller" in caller_names(tenant_id)
@@ -123,7 +123,7 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
       # Body steps run only with the tenant's body transformations on.
       assert Ash.get!(ReactiveProxy.Accounts.Tenant, tenant_id, authorize?: false).body_transformations_enabled ==
                profile in ~w(transform:stream transform:full script:stream script:full
-                             large_body:request)
+                             large_body:request secrets:body)
 
       if mode == "compiled" do
         assert is_integer(version)

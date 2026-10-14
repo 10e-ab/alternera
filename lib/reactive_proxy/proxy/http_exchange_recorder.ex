@@ -184,8 +184,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   Otherwise, recording is async to not block the proxy response.
   """
   def record_exchange_async(prepared_request, response, response_time_us, retry_count \\ 0) do
-    prepared_request = WireSecrets.unstamp_term(prepared_request)
-    response = WireSecrets.unstamp_response(response)
+    {prepared_request, response} = WireSecrets.unstamp_exchange(prepared_request, response)
     # Rate limit check is now done earlier in the request flow (before broadcast)
     # This function is only called when recording is allowed
 
@@ -258,9 +257,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     # so the persisted `http_exchanges` row has correct storage metadata.
     # The secret references the steps stamped with the exchange's token are
     # kept as the settings write them (`Pipelines.WireSecrets`): the view,
-    # the row and a mock made from them never hold the token.
-    prepared_request = WireSecrets.unstamp_term(prepared_request)
-    response = WireSecrets.unstamp_response(response)
+    # the row and a mock made from them never hold the token. An exchange
+    # whose metadata says no step left one is not searched for one.
+    {prepared_request, response} = WireSecrets.unstamp_exchange(prepared_request, response)
     record_id = prepared_request.record_id
     exchange = build_thin_view(prepared_request, response, response_time_us, retry_count)
 
@@ -720,10 +719,12 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         "Creating PipelineExecution records for #{length(prepared_request.matching_pipelines)} rules"
       )
 
+      # The prepared request came through `WireSecrets.unstamp_exchange/2`.
       Pipelines.Engine.save_pipeline_executions(
         prepared_request.matching_pipelines,
         exchange.id,
-        tenant_id
+        tenant_id,
+        unstamped: true
       )
     else
       # Skip PipelineExecution creation when no rules matched or recording disabled
@@ -763,7 +764,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     opts =
       if should_record && prepared_request[:matching_pipelines] &&
            prepared_request.matching_pipelines != [] do
-        case Pipelines.Engine.execution_rows(prepared_request.matching_pipelines) do
+        # The prepared request came through `WireSecrets.unstamp_exchange/2`.
+        case Pipelines.Engine.execution_rows(prepared_request.matching_pipelines, unstamped: true) do
           [] -> opts
           rows -> Keyword.put(opts, :matching_pipelines, rows)
         end
@@ -1407,6 +1409,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       # test matching records nil / :skipped.
       test_matching_time_us: Map.get(prepared_request, :test_matching_time_us),
       test_matching_mode: Map.get(prepared_request, :test_matching_mode) || :skipped,
+      # What the exchange's metadata says (`Proxy.ExchangeMetadata.facts/1`):
+      # `%{}` when nothing it records happened.
+      metadata: Map.get(prepared_request, :metadata) || %{},
       # Test execution tracking (for spy tests)
       test_executed: has_test_execution?(prepared_request),
       executed_test_id: get_executed_test_id(prepared_request),
@@ -1482,6 +1487,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       # test matching records nil / :skipped.
       test_matching_time_us: Map.get(prepared_request, :test_matching_time_us),
       test_matching_mode: Map.get(prepared_request, :test_matching_mode) || :skipped,
+      # What the exchange's metadata says (`Proxy.ExchangeMetadata.facts/1`):
+      # `%{}` when nothing it records happened.
+      metadata: Map.get(prepared_request, :metadata) || %{},
       # Test execution tracking (for spy tests)
       test_executed: has_test_execution?(prepared_request),
       executed_test_id: get_executed_test_id(prepared_request),
@@ -2007,6 +2015,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     # the keys anyway, for the same key-homogeneity reason as `direction`.
     |> Map.update(:test_matching_mode, nil, &atom_to_string/1)
     |> Map.put_new(:test_matching_time_us, nil)
+    # A NOT NULL jsonb column, `{}` by default: a builder that predates it
+    # writes the default, so batched rows stay key-homogeneous.
+    |> Map.put_new(:metadata, %{})
     |> Map.update(:request_storage_type, nil, &atom_to_string/1)
     |> Map.update(:response_storage_type, nil, &atom_to_string/1)
     # Traffic direction (feature 026). Normalized HERE, on every

@@ -1,0 +1,248 @@
+defmodule ReactiveProxy.Proxy.ExchangeMetadata do
+  @moduledoc """
+  What is known about one HTTP exchange, from the moment its request head
+  is read until its row is recorded: one struct both forward doors carry
+  (`H1PoolForwarder` on `parsed.metadata`, `H2HolderCodec` on the pending
+  and stream entries), the pipelines read and add to, and
+  `Streaming.Recording` turns into the row.
+
+  The code that makes a thing true states it; nothing downstream infers a
+  fact by scanning text or probing for a blob. A fact that is not set is
+  false, empty or nil, so a consumer that finds it unset can skip its work
+  exactly: that is why every producer of a fact is named here.
+
+  ## Facts
+
+  Set-only, merged by the rule given (`ReactiveProxy.Metadata`). The
+  **persisted** ones are what `facts/1` writes to `http_exchanges.metadata`
+  when set; the others have a column of their own, or are never recorded.
+
+  | Fact | Type | Merge | Persisted | Set by |
+  |---|---|---|---|---|
+  | `secrets` | set of `t:secret_part/0` | union | yes | `Pipelines.Runner` (`Pipelines.SecretParts`): each part a step that ran could write a tenant secret reference into, stamped with `secret_token`; a ForwardCall child starts with its call's |
+  | `body` | set of `t:body_fact/0` | union | yes | `Streaming.BodyRewrite.record_on/3`, with each body phase's outcome; `:spooled` the door, when it records an exchange whose held body went to a file |
+  | `test_kind` | `:mock` or `:spy` | last | yes | the door, when a mock answered or a spy was selected |
+  | `pipelines_applied` | boolean | last | its column | `from_engine/3` |
+  | `compiled_pipelines_version`, `pipeline_evaluation_time_us`, `pipeline_evaluation_mode` | integer, integer, atom | last | their columns | `from_engine/3` |
+  | `record_execution` | boolean | last | no (gates `pipeline_executions` rows) | `from_engine/3` |
+
+  The engine's facts take the last value: the engine runs again on the
+  body when a body condition decides (`Pipelines.BodyMatch`), and its
+  second outcome replaces the first.
+  | `test_matching_time_us` | integer | sum | its column | the door, per test lookup |
+  | `test_matching_mode` | atom | last | its column | the door, per test lookup |
+  | `target_rewritten` | boolean | or | no (`forwarded_url` is set exactly then) | the door, from `Proxy.ForwardedTarget.moved?/2` |
+  | `answered_by` | `"pipeline"` | once | its column | `Streaming.LocalAnswer.put_recording/2` |
+
+  What the door knows of the exchange's identity rather than of what
+  happened to it stays the door's: the record id and the secret token it
+  minted with the head, the arrival times, and the direction, site and
+  parent it reads off its connection when it records.
+
+  ## State
+
+  What the doors and the runner need while the exchange is in flight,
+  replaced phase by phase, never merged and never written to the
+  `metadata` column: `pipelines` (the matched pipelines with their
+  execution data, from which `applied_pipeline_ids` and the
+  `pipeline_executions` rows are recorded), `directives` (the matched
+  Configuration steps' settings), `exchange` (`Pipelines.Runner`'s
+  exchange, while a pipeline applied), `result` (the request cascade's
+  answer or failure), `original_request`, `original_response` and
+  `rewritten_bodies` (recorded in columns of their own).
+  """
+
+  alias ReactiveProxy.Metadata
+  alias ReactiveProxy.Pipelines.Runner
+
+  @secret_parts [
+    :url,
+    :request_headers,
+    :request_body,
+    :response_headers,
+    :response_body,
+    :variables
+  ]
+  @body_facts [:request_held, :request_streamed, :response_held, :response_streamed, :spooled]
+
+  @typedoc """
+  Where a step can have written a tenant secret reference: the request's
+  URL (path and query), its headers or body, the response's headers or
+  body, or the exchange's variables, from which a later step may copy it
+  anywhere.
+  """
+  @type secret_part ::
+          :url
+          | :request_headers
+          | :request_body
+          | :response_headers
+          | :response_body
+          | :variables
+
+  @typedoc """
+  How a body went through the pipelines: held whole for their steps, or
+  streamed through them, per side; `:spooled` when a body held for them
+  went to disk.
+  """
+  @type body_fact ::
+          :request_held | :request_streamed | :response_held | :response_streamed | :spooled
+
+  @facts %{
+    secrets: %{type: {:set, @secret_parts}, merge: :union, persist: true},
+    body: %{type: {:set, @body_facts}, merge: :union, persist: true},
+    test_kind: %{type: {:enum, [:mock, :spy]}, merge: :last, persist: true},
+    pipelines_applied: %{type: :boolean, merge: :last, persist: false},
+    compiled_pipelines_version: %{type: :integer, merge: :last, persist: false},
+    pipeline_evaluation_time_us: %{type: :integer, merge: :last, persist: false},
+    pipeline_evaluation_mode: %{type: :atom, merge: :last, persist: false},
+    record_execution: %{type: :boolean, merge: :last, persist: false},
+    test_matching_time_us: %{type: :integer, merge: :sum, persist: false},
+    test_matching_mode: %{type: :atom, merge: :last, persist: false},
+    target_rewritten: %{type: :boolean, merge: :or, persist: false},
+    answered_by: %{type: {:enum, ["pipeline"]}, merge: :once, persist: false}
+  }
+
+  defstruct secrets: [],
+            body: [],
+            test_kind: nil,
+            pipelines_applied: false,
+            compiled_pipelines_version: nil,
+            pipeline_evaluation_time_us: nil,
+            pipeline_evaluation_mode: nil,
+            record_execution: false,
+            test_matching_time_us: nil,
+            test_matching_mode: :skipped,
+            target_rewritten: false,
+            answered_by: nil,
+            # state
+            pipelines: [],
+            directives: %{},
+            exchange: nil,
+            result: nil,
+            original_request: nil,
+            original_response: nil,
+            rewritten_bodies: %{}
+
+  @type t :: %__MODULE__{}
+
+  @doc "The parts `secrets` names."
+  @spec secret_parts() :: [secret_part()]
+  def secret_parts, do: @secret_parts
+
+  @doc "The members of `body`."
+  @spec body_facts() :: [body_fact()]
+  def body_facts, do: @body_facts
+
+  @doc """
+  The metadata of an exchange whose head was just read; `opts` sets facts
+  it starts with (a Request step's call starts with its caller's
+  `secrets`, `Proxy.ForwardCall`).
+  """
+  @spec new(keyword()) :: t()
+  def new(opts \\ []) do
+    Enum.reduce(opts, %__MODULE__{}, fn {key, value}, meta -> put(meta, key, value) end)
+  end
+
+  @doc "Sets one fact by its merge rule; raises on a key or value outside the vocabulary."
+  @spec put(t(), atom(), term()) :: t()
+  def put(%__MODULE__{} = meta, key, value), do: Metadata.put(meta, @facts, key, value)
+
+  @doc "Adds one member or a list of members to the set fact `key` (`secrets`, `body`)."
+  @spec add(t(), :secrets | :body, atom() | [atom()]) :: t()
+  def add(%__MODULE__{} = meta, key, members), do: Metadata.add(meta, @facts, key, members)
+
+  @doc "The facts of `right` merged into `left`; the state is `right`'s."
+  @spec merge(t(), t()) :: t()
+  def merge(%__MODULE__{} = left, %__MODULE__{} = right) do
+    left
+    |> Metadata.merge(right, @facts)
+    |> Map.merge(Map.take(right, state_keys()))
+  end
+
+  @doc "The persisted facts that are set, for `http_exchanges.metadata`: `%{}` when none is."
+  @spec facts(t()) :: %{String.t() => term()}
+  def facts(%__MODULE__{} = meta), do: Metadata.facts(meta, @facts)
+
+  @doc """
+  A fact of a struct, or of a recorded row's `metadata` map (string keys,
+  as the database returns it); its default when not set.
+  """
+  @spec get(t() | map() | nil, atom()) :: term()
+  def get(meta, key), do: Metadata.get(meta, __MODULE__, @facts, key)
+
+  @doc """
+  Fills in the outcome of the request phase's pipelines (`Pipelines.Engine`):
+  `tracked` is the request the engine returned, `applied` the pipelines that
+  applied. The runner's exchange is kept only when one did, and the parts
+  its steps wrote secrets into are added to `secrets`.
+  """
+  @spec from_engine(t(), map() | nil, [map()]) :: t()
+  def from_engine(%__MODULE__{} = meta, tracked, applied) do
+    tracked = tracked || %{}
+    exchange = if applied != [], do: Runner.exchange(tracked)
+
+    meta =
+      meta
+      |> put(:pipelines_applied, applied != [])
+      |> put(:compiled_pipelines_version, Map.get(tracked, :compiled_pipelines_version))
+      |> put(:pipeline_evaluation_time_us, Map.get(tracked, :pipeline_evaluation_time_us))
+      |> put(:pipeline_evaluation_mode, Map.get(tracked, :pipeline_evaluation_mode))
+      |> put(:record_execution, Map.get(tracked, :record_execution, false) == true)
+
+    %{
+      meta
+      | pipelines: applied,
+        directives: Map.get(tracked, :directives) || %{},
+        result: Map.get(tracked, :pipeline_result)
+    }
+    |> put_exchange(exchange)
+  end
+
+  @doc """
+  Replaces the runner's exchange (nil keeps none), and adds the parts its
+  steps wrote secrets into to `secrets`.
+  """
+  @spec put_exchange(t(), Runner.exchange() | nil) :: t()
+  def put_exchange(%__MODULE__{} = meta, nil), do: %{meta | exchange: nil}
+
+  def put_exchange(%__MODULE__{} = meta, exchange) when is_map(exchange) do
+    %{meta | exchange: exchange} |> add(:secrets, Map.get(exchange, :secrets, []))
+  end
+
+  @doc """
+  Replaces the runner's exchange only when one is held (a pipeline
+  applied), adding the parts its steps wrote secrets into either way.
+  """
+  @spec update_exchange(t(), Runner.exchange()) :: t()
+  def update_exchange(%__MODULE__{exchange: %{}} = meta, exchange),
+    do: put_exchange(meta, exchange)
+
+  def update_exchange(%__MODULE__{} = meta, exchange) when is_map(exchange),
+    do: add(meta, :secrets, Map.get(exchange, :secrets, []))
+
+  def update_exchange(%__MODULE__{} = meta, _exchange), do: meta
+
+  @doc "The runner's exchange, or an empty one when none is held."
+  @spec exchange(t()) :: Runner.exchange()
+  def exchange(%__MODULE__{exchange: %{} = exchange}), do: exchange
+  def exchange(%__MODULE__{}), do: Runner.exchange(nil)
+
+  @doc "Maps the matched pipelines (their execution data, outcomes and stops)."
+  @spec update_pipelines(t(), ([map()] -> [map()])) :: t()
+  def update_pipelines(%__MODULE__{} = meta, fun), do: %{meta | pipelines: fun.(meta.pipelines)}
+
+  @doc "A mock that answered the exchange (`:mock`) or a spy selected for it (`:spy`)."
+  @spec put_test_kind(t(), :mock | :spy) :: t()
+  def put_test_kind(%__MODULE__{} = meta, kind), do: put(meta, :test_kind, kind)
+
+  defp state_keys,
+    do: [
+      :pipelines,
+      :directives,
+      :exchange,
+      :result,
+      :original_request,
+      :original_response,
+      :rewritten_bodies
+    ]
+end

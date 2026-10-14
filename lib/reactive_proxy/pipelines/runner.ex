@@ -125,6 +125,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Pipelines.Runner.Result
+  alias ReactiveProxy.Pipelines.SecretParts
   alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Pipelines.StepOutputs
@@ -134,6 +135,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Plugins.Script.Sandbox
+  alias ReactiveProxy.Proxy.ExchangeMetadata
   alias ReactiveProxy.Proxy.Streaming.H1Grammar
   alias ReactiveProxy.Proxy.Streaming.LocalAnswer
   alias ReactiveProxy.Settings
@@ -234,7 +236,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
           optional(:budgets) => map(),
           optional(:call_depth) => non_neg_integer(),
           optional(:error) => Error.t() | nil,
-          optional(:stop) => map() | nil
+          optional(:stop) => map() | nil,
+          optional(:secrets) => [ExchangeMetadata.secret_part()]
         }
 
   @typedoc """
@@ -622,6 +625,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
               do: Enum.uniq(needs ++ within_direction(exported, ctx.direction)),
               else: needs
 
+          refs = var_refs(module, settings)
+
           %{
             plugin: id,
             id: step_id,
@@ -645,8 +650,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
             # Whether the step reads the tenant's variables: a reference in
             # a setting that takes one, or a name only known at run time.
             tenant_vars?:
-              not TenantVars.none?(var_refs(module, settings)) or
-                optional_flag(module, :tenant_vars?, opts),
+              not TenantVars.none?(refs) or optional_flag(module, :tenant_vars?, opts),
+            # The parts of the exchange the step can leave a stamped secret
+            # reference in, so the exchange says so without a scan
+            # (`SecretParts`, `note_secret_parts/2`).
+            secret_parts: SecretParts.of(id, settings, ctx.direction, refs),
             call?: id == "call"
           }
           |> with_saved_output(module, step_id, identity)
@@ -921,7 +929,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
       budgets: %{},
       call_depth: 0,
       error: nil,
-      stop: nil
+      stop: nil,
+      secrets: []
     }
   end
 
@@ -940,7 +949,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
       # (`Proxy.ForwardCall.depth_header/0`).
       call_depth: Map.get(request, :call_depth, 0),
       error: nil,
-      stop: nil
+      stop: nil,
+      # The parts the steps left a stamped secret reference in so far: the
+      # request phase's ride its state; a Request step's call arrives with
+      # its caller's (`ExchangeMetadata`, the door puts them on the request).
+      secrets: Map.get(state, :secrets) || Map.get(request, :secrets) || []
     }
   end
 
@@ -1059,7 +1072,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # The runner's state rides on the request between the pipelines of the
   # request phase and into the exchange (`exchange/1`).
   defp with_state(request, frame) do
-    state = %{decisions: frame.ex.decisions, budgets: frame.ex.budgets}
+    state = %{
+      decisions: frame.ex.decisions,
+      budgets: frame.ex.budgets,
+      secrets: Map.get(frame.ex, :secrets, [])
+    }
+
     Map.put(request, :pipeline_state, state)
   end
 
@@ -2145,6 +2163,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
       })
       |> with_tenant_vars(step, frame)
 
+    # Before the step's outcome: a step that failed half-way may have
+    # written what it meant to.
+    frame = note_secret_parts(frame, step, context)
+    context = Map.put(context, :secrets, frame.ex.secrets)
+
     started = System.monotonic_time(:microsecond)
     {outcome, called_us} = step |> call_step(context, frame) |> pop_called_us()
     elapsed_us = System.monotonic_time(:microsecond) - started
@@ -2652,6 +2675,25 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   defp with_tenant_vars(context, _step, _frame), do: context
+
+  # The parts of the exchange this step can leave a stamped secret
+  # reference in (`SecretParts`): its own references' parts when it runs
+  # with the exchange's token, and every part it writes once the exchange
+  # holds one, which it may copy. A step prepared before the lists existed
+  # (a pipelines module compiled then) counts as writing every part.
+  defp note_secret_parts(frame, step, context) do
+    parts = Map.get(step, :secret_parts) || SecretParts.unknown()
+    held = Map.get(frame.ex, :secrets, [])
+    token? = match?(%{token: token} when is_binary(token), Map.get(context, :tenant_vars))
+
+    added =
+      if(token?, do: parts.secret, else: []) ++ if(held != [], do: parts.writes, else: [])
+
+    case Enum.reject(added, &(&1 in held)) do
+      [] -> frame
+      new -> %{frame | ex: Map.put(frame.ex, :secrets, held ++ Enum.uniq(new))}
+    end
+  end
 
   # ── body phases ────────────────────────────────────────────────────────
 

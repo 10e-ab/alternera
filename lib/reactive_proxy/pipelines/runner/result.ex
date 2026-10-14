@@ -53,7 +53,7 @@ defmodule ReactiveProxy.Pipelines.Runner.Result do
 
   @doc """
   The part of a result the codecs act on, as it travels in a request's
-  `:pipeline_result` and in `pipeline_meta.result`: `status`, `answer`,
+  `:pipeline_result` and in `ExchangeMetadata`'s `result`: `status`, `answer`,
   `error`, the id of the pipeline (and step) it happened in, and
   `handled_by`, the pipeline whose On error answered (nil here: a walk's
   own result was not handled).

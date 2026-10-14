@@ -9,6 +9,7 @@ defmodule ReactiveProxy.BodyStorageOverflowStrategyTest do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Proxy.ExchangeMetadata
 
   @url "https://api.example.com/customers"
 
@@ -29,10 +30,10 @@ defmodule ReactiveProxy.BodyStorageOverflowStrategyTest do
     |> Ash.update!(authorize?: false)
   end
 
-  defp meta(strategy), do: %{overrides: %{large_body_recording: strategy}}
+  defp meta(strategy), do: %ExchangeMetadata{directives: %{large_body_recording: strategy}}
 
   test "without an override the tenant's list decides", %{tenant: tenant} do
-    assert BodyStorage.overflow_strategy_for(@url, tenant.id, %{overrides: %{}}) == :truncate
+    assert BodyStorage.overflow_strategy_for(@url, tenant.id, %ExchangeMetadata{}) == :truncate
     assert BodyStorage.overflow_strategy_for(@url, tenant.id, nil) == :truncate
 
     listing(tenant, ["api.example.com"])

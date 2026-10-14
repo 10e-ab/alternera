@@ -54,6 +54,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
 
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
+  alias ReactiveProxy.Proxy.ExchangeMetadata
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchangeRecorder
   alias ReactiveProxy.Proxy.HttpUtils
@@ -1846,28 +1847,15 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   end
 
   # The pipelines ran on the handshake before it got here, and what they did
-  # belongs on its row as on any request's: the fields `Recording` copies
-  # from `ctx.pipeline_meta`, from which the recorder also writes the
-  # pipeline executions when the pipelines ask for them. Without them a
-  # pipeline could change a handshake and leave no trace.
+  # belongs on its row as on any request's: the fields every recording takes
+  # from the exchange's metadata (`Recording.exchange_fields/1`), from which
+  # the recorder also writes the pipeline executions when the pipelines ask
+  # for them. Without them a pipeline could change a handshake and leave no
+  # trace.
   defp put_pipeline_fields(prepared_request, parsed) do
-    case Map.get(parsed, :pipeline_meta) do
-      %{} = pipeline_meta ->
-        Map.merge(prepared_request, %{
-          pipelines_applied: Map.get(pipeline_meta, :pipelines_applied, false),
-          matching_pipelines: Map.get(pipeline_meta, :matching_pipelines, []),
-          compiled_pipelines_version: Map.get(pipeline_meta, :compiled_pipelines_version),
-          pipeline_evaluation_time_us: Map.get(pipeline_meta, :pipeline_evaluation_time_us),
-          pipeline_evaluation_mode: Map.get(pipeline_meta, :pipeline_evaluation_mode),
-          # Matched on the handshake by the H1 forwarder before the upgrade;
-          # nil / `:skipped` when it never got that far.
-          test_matching_time_us: Map.get(pipeline_meta, :test_matching_time_us),
-          test_matching_mode: Map.get(pipeline_meta, :test_matching_mode) || :skipped,
-          record_execution: Map.get(pipeline_meta, :record_execution, false)
-        })
-
-      _ ->
-        prepared_request
+    case Map.get(parsed, :metadata) do
+      %ExchangeMetadata{} = meta -> Map.merge(prepared_request, Recording.exchange_fields(meta))
+      _none -> prepared_request
     end
   end
 

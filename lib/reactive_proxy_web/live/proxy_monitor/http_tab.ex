@@ -2976,7 +2976,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       :response_advertised_bytes,
       # Feature 043: the exchange whose pipeline's Request step made this
       # call — the live "Calls of" filter matches on it.
-      :parent_exchange_id
+      :parent_exchange_id,
+      # The exchange's recorded facts (ExchangeMetadata): the detail's
+      # Metadata field and the test badge's kind.
+      :metadata
     ]
   end
 

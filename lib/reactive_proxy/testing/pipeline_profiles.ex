@@ -63,6 +63,21 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   `large_body:request` holds the request body for a Request step and sends
   it on unchanged.
 
+  ## The secret profiles
+
+  Two profiles write the tenant secret `LOADTEST_KEY` (a fresh value per
+  install) into the exchange, so a run measures what a stamped reference
+  costs (`Proxy.ExchangeMetadata`'s `secrets`: the exchange is searched for
+  the token where it is kept or shown, and the value goes in only at the
+  upstream write) against the same traffic without one:
+
+    * `secrets`: a Rewrite sets the request header `X-Loadtest-Key` and
+      adds the query parameter `lkey`;
+    * `secrets:body`: Transforms Prepend `[{"lk":"{{secret.LOADTEST_KEY}}"},`
+      and Append `]` on the request body (a POST, PUT or PATCH) and on the
+      response body, both streamed. The upstream gets the value; the
+      client gets the reference, never the value.
+
   ## The traffic a profile reacts to
 
   The load clients send these headers, so the profiles do work on most of
@@ -109,7 +124,8 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   # `body_transformations_enabled` is on for them and off for the others, so
   # a run measures what its profile says (a body step on a tenant with it
   # off is skipped, "body transformations are off for this tenant").
-  @body_profiles ~w(transform:stream transform:full script:stream script:full large_body:request)
+  @body_profiles ~w(transform:stream transform:full script:stream script:full large_body:request
+                   secrets:body)
   @caller_name "#{@name_prefix} caller"
 
   # The script profiles' sources, per side (`"req"` or `"res"`): the stream
@@ -145,7 +161,7 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   @default_service_url "http://localhost:9999/health"
 
   @profiles ~w(none headers transform:stream transform:full script:stream script:full
-               branching request_step secrets large_body:request)
+               branching request_step secrets secrets:body large_body:request)
 
   @type mode :: :interpreted | :compiled | String.t()
 
@@ -444,9 +460,9 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
 
   defp create_profile(_tenant_id, "none", _opts), do: {:ok, []}
 
-  defp create_profile(tenant_id, "secrets", opts) do
+  defp create_profile(tenant_id, profile, opts) when profile in ["secrets", "secrets:body"] do
     with :ok <- create_secret(tenant_id) do
-      create_all(tenant_id, definitions("secrets", nil, opts), opts)
+      create_all(tenant_id, definitions(profile, nil, opts), opts)
     end
   end
 
@@ -749,6 +765,20 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
          ]
        }}
     ]
+  end
+
+  # The same array as `transform:stream`, with the secret in the element
+  # the steps put first: streamed on both sides.
+  defp definitions("secrets:body", _caller, _opts) do
+    ref = "{{secret.#{@secret_key}}}"
+
+    wrap =
+      transform([
+        %{"action" => "prepend", "value" => ~s([{"lk":"#{ref}"},)},
+        %{"action" => "append", "value" => "]"}
+      ])
+
+    [{"secrets body", %{on_receive: [wrap], on_send: [wrap]}}]
   end
 
   # L-7: the held body (no limit, so spooled past the threshold) is the

@@ -1006,6 +1006,9 @@ defmodule ReactiveProxyWeb.TestController do
       on_error: ex.on_error,
       # The exchange whose pipeline's Request step made this call, if any.
       parent_exchange_id: ex.parent_exchange_id,
+      # What happened to the exchange (`Proxy.ExchangeMetadata`): the parts a
+      # step wrote a secret into, how its bodies went, its test's kind.
+      metadata: ex.metadata,
       query_params: ex.query_params,
       # Use status_code from DB, return as 'status' for API
       status: ex.status_code,

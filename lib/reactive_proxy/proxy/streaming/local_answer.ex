@@ -32,6 +32,7 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
 
   alias ReactiveProxy.MediaType
   alias ReactiveProxy.Pipelines.StepOutcomes
+  alias ReactiveProxy.Proxy.ExchangeMetadata
 
   @fail_closed_status 502
   @fail_closed_body ~s({"error":"pipeline_failed"})
@@ -172,30 +173,27 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
   end
 
   @doc """
-  The pipeline meta with what the recorder writes for a stop: the stop on
-  the executions of the applied pipelines, and `answered_by: "pipeline"`
-  for an answer. A nil meta stays nil.
+  The exchange's metadata with what the recorder writes for a stop: the
+  stop on the executions of the applied pipelines, and `answered_by:
+  "pipeline"` for an answer.
   """
-  @spec put_recording(map() | nil, map() | nil) :: map() | nil
-  def put_recording(nil, _stop), do: nil
-  def put_recording(pipeline_meta, nil), do: pipeline_meta
+  @spec put_recording(ExchangeMetadata.t(), map() | nil) :: ExchangeMetadata.t()
+  def put_recording(%ExchangeMetadata{} = meta, nil), do: meta
 
-  def put_recording(pipeline_meta, stop) do
-    pipeline_meta =
-      pipeline_meta
-      |> Map.update(:applied_pipelines, [], &StepOutcomes.record_stop(&1, stop))
-      |> Map.update(:matching_pipelines, [], &StepOutcomes.record_stop(&1, stop))
+  def put_recording(%ExchangeMetadata{} = meta, stop) do
+    meta = ExchangeMetadata.update_pipelines(meta, &StepOutcomes.record_stop(&1, stop))
 
     case stop do
-      %{status: :respond} -> Map.put(pipeline_meta, :answered_by, "pipeline")
-      _ -> pipeline_meta
+      %{status: :respond} -> ExchangeMetadata.put(meta, :answered_by, "pipeline")
+      _ -> meta
     end
   end
 
-  @doc "The request phase's stop the meta carries (`Runner.finish_cascade/2`), or nil."
-  @spec request_stop(map() | nil) :: map() | nil
-  def request_stop(%{result: %{status: status} = stop}) when status in [:respond, :error],
-    do: stop
+  @doc "The request phase's stop the metadata carries (`Runner.finish_cascade/2`), or nil."
+  @spec request_stop(ExchangeMetadata.t()) :: map() | nil
+  def request_stop(%ExchangeMetadata{result: %{status: status} = stop})
+      when status in [:respond, :error],
+      do: stop
 
-  def request_stop(_pipeline_meta), do: nil
+  def request_stop(%ExchangeMetadata{}), do: nil
 end

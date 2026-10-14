@@ -339,7 +339,8 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
         assert result.message ==
                  Map.put(@request, :pipeline_state, %{
                    decisions: %{},
-                   budgets: result.message.pipeline_state.budgets
+                   budgets: result.message.pipeline_state.budgets,
+                   secrets: []
                  })
 
         assert [%{outcome: :failed}] = result.outcomes

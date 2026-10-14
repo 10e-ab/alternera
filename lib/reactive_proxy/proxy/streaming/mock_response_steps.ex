@@ -36,6 +36,7 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
 
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.StepOutcomes
+  alias ReactiveProxy.Proxy.ExchangeMetadata
   alias ReactiveProxy.Proxy.OriginalResponse
   alias ReactiveProxy.Proxy.Streaming.BodyRewrite
   alias ReactiveProxy.Proxy.Streaming.ExchangeHeads
@@ -44,8 +45,8 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
   @type headers :: [{String.t(), String.t()}]
 
   @doc """
-  Applies the response steps of `pipeline_meta`'s applied pipelines to a
-  mock response. Returns `{pipeline_meta, headers, body}`: the headers and
+  Applies the response steps of the exchange metadata's applied pipelines
+  (`ExchangeMetadata`) to a mock response. Returns `{metadata, headers, body}`: the headers and
   body to send, and the meta to record. Without applied pipelines, or
   without a body in memory, the response comes back as it was.
 
@@ -55,36 +56,35 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
   """
   @spec apply(map() | nil, headers(), binary() | term(), keyword()) ::
           {map() | nil, headers(), binary() | term()}
-  def apply(%{applied_pipelines: [_ | _] = applied} = pipeline_meta, headers, body, opts)
+  def apply(%ExchangeMetadata{pipelines: [_ | _] = applied} = meta, headers, body, opts)
       when is_binary(body) do
     {new_headers, outcomes, exchange} =
-      ResponsePipelineTransforms.apply_recorded(headers, applied, exchange_of(pipeline_meta))
+      ResponsePipelineTransforms.apply_recorded(headers, applied, exchange_of(meta))
 
-    pipeline_meta =
-      pipeline_meta
+    meta =
+      meta
       |> update_pipelines(&StepOutcomes.record(&1, :response, outcomes))
       |> put_exchange(exchange)
 
     # A head step that answered or failed ends the phase: no body step
     # runs, and the codec sends what the stop says.
-    {pipeline_meta, final_headers, body} =
+    {meta, final_headers, body} =
       case Runner.stop(exchange) do
-        nil -> rewrite_body(pipeline_meta, new_headers, body, opts)
-        _stop -> {pipeline_meta, new_headers, body}
+        nil -> rewrite_body(meta, new_headers, body, opts)
+        _stop -> {meta, new_headers, body}
       end
 
-    {put_original_response(pipeline_meta, headers, final_headers), final_headers, body}
+    {put_original_response(meta, headers, final_headers), final_headers, body}
   end
 
-  def apply(pipeline_meta, headers, body, _opts), do: {pipeline_meta, headers, body}
+  def apply(meta, headers, body, _opts), do: {meta, headers, body}
 
-  defp exchange_of(pipeline_meta), do: Map.get(pipeline_meta, :exchange) || Runner.exchange(nil)
+  defp exchange_of(meta), do: ExchangeMetadata.exchange(meta)
 
-  # Kept only where the meta holds one (a step uses it).
-  defp put_exchange(%{exchange: %{}} = pipeline_meta, exchange),
-    do: %{pipeline_meta | exchange: exchange}
-
-  defp put_exchange(pipeline_meta, _exchange), do: pipeline_meta
+  # Kept only where the metadata holds one (a step uses it); the parts its
+  # steps wrote secrets into go on the metadata either way.
+  defp put_exchange(meta, exchange),
+    do: ExchangeMetadata.update_exchange(meta, exchange)
 
   defp head_changes(before, after_phase) do
     case {before.response, after_phase.response} do
@@ -96,39 +96,39 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
     end
   end
 
-  defp rewrite_body(pipeline_meta, headers, body, opts) do
-    case BodyRewrite.pipelines_for(pipeline_meta.applied_pipelines, :response) do
+  defp rewrite_body(meta, headers, body, opts) do
+    case BodyRewrite.pipelines_for(meta.pipelines, :response) do
       [] ->
-        {pipeline_meta, headers, body}
+        {meta, headers, body}
 
       pipelines ->
         case skip_reason(headers, body, opts) do
           nil ->
-            run_rewrite(pipeline_meta, pipelines, headers, body, opts)
+            run_rewrite(meta, pipelines, headers, body, opts)
 
           # Nothing to check; only a Respond or Fail after a body step runs,
           # and the caller answers from the exchange's stop.
           "response has no body" = reason ->
-            without_body(pipeline_meta, pipelines, headers, body, reason, &BodyRewrite.bodiless/5)
+            without_body(meta, pipelines, headers, body, reason, &BodyRewrite.bodiless/5)
 
           # A step that requires the body (Validate) fails instead of being
           # skipped; the caller answers from the exchange's stop.
           reason ->
-            without_body(pipeline_meta, pipelines, headers, body, reason, &BodyRewrite.unheld/5)
+            without_body(meta, pipelines, headers, body, reason, &BodyRewrite.unheld/5)
         end
     end
   end
 
-  defp without_body(pipeline_meta, pipelines, headers, body, reason, run) do
+  defp without_body(meta, pipelines, headers, body, reason, run) do
     content_type = header_value(headers, "content-type")
 
-    case run.(pipelines, :response, reason, content_type, exchange_of(pipeline_meta)) do
+    case run.(pipelines, :response, reason, content_type, exchange_of(meta)) do
       {:skip, reason} ->
-        {record_outcome(pipeline_meta, {:skipped, reason}), headers, body}
+        {record_outcome(meta, {:skipped, reason}), headers, body}
 
       {:unchanged, outcomes, exchange} ->
         meta =
-          pipeline_meta
+          meta
           |> record_outcome({:unchanged, outcomes})
           |> put_exchange(exchange)
 
@@ -157,19 +157,19 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
     end
   end
 
-  defp run_rewrite(pipeline_meta, pipelines, headers, body, opts) do
+  defp run_rewrite(meta, pipelines, headers, body, opts) do
     encoding = header_value(headers, "content-encoding")
     content_type = header_value(headers, "content-type")
     # `cap` is the tenant's; a pipeline's body limit raises it
     # (`BodyRewrite.hold_cap/3`). The mock's whole body is in hand already.
     hold = BodyRewrite.hold_cap(pipelines, :response, Keyword.fetch!(opts, :cap))
-    exchange = exchange_of(pipeline_meta)
+    exchange = exchange_of(meta)
     head_opts = [lowercase_names: Keyword.get(opts, :lowercase_names, false)]
 
     case BodyRewrite.rewrite(body, encoding, hold, pipelines, :response, content_type, exchange) do
       {:ok, new_body, rewritten, outcomes, new_type, new_exchange} ->
-        pipeline_meta =
-          pipeline_meta
+        meta =
+          meta
           |> record_outcome({:applied, outcomes})
           |> BodyRewrite.put_rewritten(:response, rewritten, new_type || content_type)
           |> put_exchange(new_exchange)
@@ -179,16 +179,16 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
           |> BodyRewrite.put_content_type(new_type)
           |> ExchangeHeads.apply(head_changes(exchange, new_exchange), head_opts)
 
-        {pipeline_meta, headers, new_body}
+        {meta, headers, new_body}
 
       {:unchanged, outcomes, new_exchange} ->
-        pipeline_meta =
-          pipeline_meta
+        meta =
+          meta
           |> record_outcome({:unchanged, outcomes})
           |> put_exchange(new_exchange)
 
-        {pipeline_meta,
-         ExchangeHeads.apply(headers, head_changes(exchange, new_exchange), head_opts), body}
+        {meta, ExchangeHeads.apply(headers, head_changes(exchange, new_exchange), head_opts),
+         body}
 
       {:skip, reason} ->
         Logger.info(
@@ -196,24 +196,19 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
             "transformation skipped: #{reason}"
         )
 
-        {record_outcome(pipeline_meta, {:skipped, reason}), headers, body}
+        {record_outcome(meta, {:skipped, reason}), headers, body}
     end
   end
 
-  defp record_outcome(pipeline_meta, outcome),
-    do: update_pipelines(pipeline_meta, &BodyRewrite.record_outcome(&1, :response, outcome))
+  defp record_outcome(meta, outcome),
+    do: BodyRewrite.record_on(meta, :response, outcome)
 
-  # Both lists the recorder may read carry the executions.
-  defp update_pipelines(pipeline_meta, fun) do
-    pipeline_meta
-    |> Map.update(:applied_pipelines, [], fun)
-    |> Map.update(:matching_pipelines, [], fun)
-  end
+  defp update_pipelines(meta, fun), do: ExchangeMetadata.update_pipelines(meta, fun)
 
-  defp put_original_response(pipeline_meta, before_headers, after_headers) do
+  defp put_original_response(meta, before_headers, after_headers) do
     case OriginalResponse.changed(before_headers, after_headers) do
-      nil -> pipeline_meta
-      original -> Map.put(pipeline_meta, :original_response, original)
+      nil -> meta
+      original -> %{meta | original_response: original}
     end
   end
 

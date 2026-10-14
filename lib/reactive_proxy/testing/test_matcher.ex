@@ -680,10 +680,18 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   The mode is recorded on the exchange (`test_matching_mode`) next to the
   time the lookup took.
+
+  `prepare:` is applied to the request only when a test could match it:
+  after the host no-match cache said nothing, and when the tenant's host
+  index names a test for the request's host. Both read the host (and the
+  version overrides) alone, so a request whose host has no tests is never
+  prepared, and preparing it could not change the answer: no test matches
+  either way. `TestExecutor` passes the strip of the request's secret
+  stamps (`WireSecrets.unstamp_request/1`), which allocates.
   """
-  @spec find_matching_test_with_mode(map(), term()) ::
+  @spec find_matching_test_with_mode(map(), term(), keyword()) ::
           {{:ok, map(), map()} | {:error, term()}, :compiled | :interpreted | :no_host_tests}
-  def find_matching_test_with_mode(request, tenant_id) do
+  def find_matching_test_with_mode(request, tenant_id, opts \\ []) do
     host = request[:host] || ""
 
     # Extract version overrides from auth_info (if present)
@@ -707,8 +715,34 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
       :not_cached ->
         # Not cached, do full evaluation
-        do_find_matching_test(request, tenant_id, host, version_overrides, effective_mock_version)
+        do_find_matching_test(
+          prepared(request, tenant_id, Keyword.get(opts, :prepare)),
+          tenant_id,
+          host,
+          version_overrides,
+          effective_mock_version
+        )
     end
+  end
+
+  # The request `prepare` makes, when a test of the tenant could match its
+  # host; as it came otherwise. An index that cannot be read prepares it.
+  defp prepared(request, _tenant_id, nil), do: request
+
+  defp prepared(request, tenant_id, prepare) do
+    index = load_host_index(tenant_id)
+
+    if not Index.empty?(index) and Index.any_for?(index, HttpUtils.get_host_from_request(request)),
+      do: prepare.(request),
+      else: request
+  rescue
+    error ->
+      Logger.error(
+        "[TestMatcher] Could not load the host index for tenant #{tenant_id}: " <>
+          "#{inspect(error)}; the request is prepared"
+      )
+
+      prepare.(request)
   end
 
   defp do_find_matching_test(request, tenant_id, host, version_overrides, effective_mock_version) do

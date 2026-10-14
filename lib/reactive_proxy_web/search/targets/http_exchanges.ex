@@ -62,7 +62,17 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
     :termination_phase,
     :termination_reason,
     :response_delivered_bytes,
-    :response_advertised_bytes
+    :response_advertised_bytes,
+    # Feature 043: a pipeline's own answer and the exchange whose Request
+    # step made this call; what happened to the upstream and whether On
+    # error ran. The outcome pills read them.
+    :answered_by,
+    :upstream,
+    :on_error,
+    :parent_exchange_id,
+    # The exchange's recorded facts (ExchangeMetadata): the detail's
+    # Metadata field and the test badge's kind.
+    :metadata
   ]
 
   # Fields a headers / query-params / body filter needs loaded to match on.

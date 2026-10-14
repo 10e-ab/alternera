@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Accounts.TenantSpoolThresholdTest do
 
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Proxy.BodySpool
+  alias ReactiveProxy.Proxy.ExchangeMetadata
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SettingsCache
@@ -72,10 +73,10 @@ defmodule ReactiveProxy.Accounts.TenantSpoolThresholdTest do
       {:ok, _} = save(tenant, %{spool_threshold_bytes: 131_072})
       reload_cache(tenant)
 
-      assert BodySpool.threshold(%{overrides: %{spool_threshold_bytes: 262_144}}, tenant.id) ==
-               262_144
+      configured = %ExchangeMetadata{directives: %{spool_threshold_bytes: 262_144}}
+      assert BodySpool.threshold(configured, tenant.id) == 262_144
 
-      assert BodySpool.threshold(%{overrides: %{}}, tenant.id) == 131_072
+      assert BodySpool.threshold(%ExchangeMetadata{}, tenant.id) == 131_072
       assert BodySpool.threshold(nil, tenant.id) == 131_072
     end
   end

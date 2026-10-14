@@ -1,0 +1,186 @@
+defmodule ReactiveProxy.Proxy.ExchangeMetadataTest do
+  @moduledoc """
+  The exchange's metadata vocabulary (`Proxy.ExchangeMetadata`, through
+  `ReactiveProxy.Metadata`): declared facts only, each merged by its rule,
+  and one persisted form that holds only what was set.
+  """
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Proxy.ExchangeMetadata
+
+  describe "put/3" do
+    test "refuses a fact the vocabulary does not declare" do
+      assert_raise ArgumentError, ~r/not a declared fact/, fn ->
+        ExchangeMetadata.put(%ExchangeMetadata{}, :pipelines, [])
+      end
+
+      assert_raise ArgumentError, ~r/not a declared fact/, fn ->
+        ExchangeMetadata.put(%ExchangeMetadata{}, :secret_stamped, true)
+      end
+    end
+
+    test "refuses a value outside the fact's type" do
+      assert_raise ArgumentError, ~r/does not take/, fn ->
+        ExchangeMetadata.put(%ExchangeMetadata{}, :pipelines_applied, "yes")
+      end
+
+      assert_raise ArgumentError, ~r/does not take/, fn ->
+        ExchangeMetadata.put(%ExchangeMetadata{}, :test_kind, :stub)
+      end
+    end
+
+    test "a set takes members of its vocabulary only" do
+      meta = ExchangeMetadata.add(%ExchangeMetadata{}, :secrets, [:url, :request_headers])
+      assert meta.secrets == [:url, :request_headers]
+
+      assert_raise ArgumentError, fn -> ExchangeMetadata.add(meta, :secrets, :cookies) end
+      assert_raise ArgumentError, fn -> ExchangeMetadata.add(meta, :answered_by, "pipeline") end
+    end
+
+    test "each fact merges by its rule" do
+      meta =
+        %ExchangeMetadata{}
+        |> ExchangeMetadata.add(:secrets, :url)
+        |> ExchangeMetadata.add(:secrets, [:request_body, :url])
+        |> ExchangeMetadata.put(:test_matching_time_us, 4)
+        |> ExchangeMetadata.put(:test_matching_time_us, 6)
+        |> ExchangeMetadata.put(:test_matching_mode, :compiled)
+        |> ExchangeMetadata.put(:test_matching_mode, :interpreted)
+        |> ExchangeMetadata.put(:target_rewritten, true)
+        |> ExchangeMetadata.put(:target_rewritten, false)
+        |> ExchangeMetadata.put(:answered_by, "pipeline")
+        |> ExchangeMetadata.put(:answered_by, "pipeline")
+
+      assert meta.secrets == [:url, :request_body]
+      assert meta.test_matching_time_us == 10
+      assert meta.test_matching_mode == :interpreted
+      assert meta.target_rewritten
+      assert meta.answered_by == "pipeline"
+    end
+
+    test "a once fact set twice to different values is a programming error" do
+      meta = ExchangeMetadata.put(%ExchangeMetadata{}, :answered_by, "pipeline")
+
+      # The enum has one value, so a conflict is a type error first.
+      assert_raise ArgumentError, fn -> ExchangeMetadata.put(meta, :answered_by, "mock") end
+    end
+  end
+
+  describe "facts/1" do
+    test "a plain exchange keeps nothing" do
+      assert ExchangeMetadata.facts(%ExchangeMetadata{}) == %{}
+
+      plain =
+        ExchangeMetadata.from_engine(
+          %ExchangeMetadata{},
+          %{compiled_pipelines_version: 3, pipeline_evaluation_mode: :compiled},
+          []
+        )
+
+      assert ExchangeMetadata.facts(plain) == %{}
+    end
+
+    test "only the persisted facts that were set, string-keyed" do
+      meta =
+        %ExchangeMetadata{}
+        |> ExchangeMetadata.add(:secrets, [:request_headers, :variables])
+        |> ExchangeMetadata.add(:body, :spooled)
+        |> ExchangeMetadata.put_test_kind(:mock)
+        |> ExchangeMetadata.put(:pipelines_applied, true)
+
+      assert ExchangeMetadata.facts(meta) == %{
+               "secrets" => ["request_headers", "variables"],
+               "body" => ["spooled"],
+               "test_kind" => "mock"
+             }
+
+      assert meta |> ExchangeMetadata.facts() |> Jason.encode!() |> Jason.decode!() ==
+               ExchangeMetadata.facts(meta)
+    end
+  end
+
+  describe "get/2" do
+    test "reads a struct and a row's map alike, with the atoms back" do
+      meta =
+        %ExchangeMetadata{}
+        |> ExchangeMetadata.add(:secrets, :response_body)
+        |> ExchangeMetadata.put_test_kind(:spy)
+
+      row = meta |> ExchangeMetadata.facts() |> Jason.encode!() |> Jason.decode!()
+
+      for source <- [meta, row] do
+        assert ExchangeMetadata.get(source, :secrets) == [:response_body]
+        assert ExchangeMetadata.get(source, :test_kind) == :spy
+        assert ExchangeMetadata.get(source, :body) == []
+      end
+    end
+
+    test "a row recorded before the column, or without the fact, reads the default" do
+      assert ExchangeMetadata.get(%{}, :secrets) == []
+      assert ExchangeMetadata.get(nil, :secrets) == []
+      assert ExchangeMetadata.get(%{"secrets" => nil}, :test_kind) == nil
+    end
+
+    test "a member a later version wrote is left out, not raised on" do
+      assert ExchangeMetadata.get(%{"secrets" => ["url", "cookies"]}, :secrets) == [:url]
+    end
+  end
+
+  describe "the engine's outcome and the runner's exchange" do
+    test "from_engine/3 keeps the exchange only when a pipeline applied" do
+      tracked = %{pipeline_state: %{secrets: [:url]}, directives: %{timeout_ms: 1000}}
+
+      none = ExchangeMetadata.from_engine(%ExchangeMetadata{}, tracked, [])
+      assert none.exchange == nil
+      refute none.pipelines_applied
+      assert none.directives == %{timeout_ms: 1000}
+
+      applied = ExchangeMetadata.from_engine(%ExchangeMetadata{}, tracked, [%{id: "p"}])
+      assert applied.pipelines_applied
+      assert applied.pipelines == [%{id: "p"}]
+      assert applied.exchange.secrets == [:url]
+      assert applied.secrets == [:url]
+    end
+
+    test "a second run of the engine replaces its facts" do
+      first =
+        ExchangeMetadata.from_engine(%ExchangeMetadata{}, %{pipeline_evaluation_time_us: 5}, [])
+
+      second =
+        ExchangeMetadata.from_engine(first, %{pipeline_evaluation_time_us: 9}, [%{id: "p"}])
+
+      assert second.pipeline_evaluation_time_us == 9
+      assert second.pipelines_applied
+    end
+
+    test "update_exchange/2 adds the parts either way, keeps an exchange only where one is" do
+      exchange = %{Runner.exchange(nil) | secrets: [:response_headers]}
+
+      without = ExchangeMetadata.update_exchange(%ExchangeMetadata{}, exchange)
+      assert without.exchange == nil
+      assert without.secrets == [:response_headers]
+
+      held = %ExchangeMetadata{exchange: Runner.exchange(nil)}
+      assert ExchangeMetadata.update_exchange(held, exchange).exchange == exchange
+    end
+
+    test "merge/2 unions the facts and takes the right-hand state" do
+      left =
+        %ExchangeMetadata{}
+        |> ExchangeMetadata.put(:test_matching_time_us, 3)
+        |> ExchangeMetadata.add(:secrets, :url)
+
+      right =
+        %ExchangeMetadata{pipelines: [%{id: "p"}]}
+        |> ExchangeMetadata.add(:secrets, :request_body)
+        |> ExchangeMetadata.put(:pipelines_applied, true)
+
+      merged = ExchangeMetadata.merge(left, right)
+      assert merged.test_matching_time_us == 3
+      assert merged.secrets == [:url, :request_body]
+      assert merged.pipelines_applied
+      assert merged.pipelines == [%{id: "p"}]
+    end
+  end
+end

@@ -94,7 +94,7 @@ defmodule ReactiveProxy.Observatory do
   @load_doors ~w(forward reverse)
   @pipeline_modes ~w(interpreted compiled)
   @pipeline_profiles ~w(none headers transform:stream transform:full script:stream script:full
-                        branching request_step secrets large_body:request)
+                        branching request_step secrets secrets:body large_body:request)
 
   # The protocols the reverse door takes (`load_test.exs` exits 2 on others).
   @reverse_door_protocols ~w(http https http2)
