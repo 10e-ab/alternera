@@ -532,7 +532,10 @@ run row's primary key — plus one `x-load-test-<key>` header per key of
 the scenario context `load_test.exs` sets between scenarios
 (`protocol`, `scenario`, `size`, `concurrency`, `methods`, and for a run
 with pipeline axes `door`, `pipeline-profile` and `pipeline-mode`, from
-`pipeline_tags/1`). Setting the
+`pipeline_tags/1`). Warmup rounds set the same context with
+`scenario` set to `warmup`, `methods` set to `get` and the run's own `size`
+(warmup always sends small GETs), then clear it before the
+first measured scenario. Setting the
 context calls `:persistent_term.put/2`, which triggers a global GC, so it
 happens between scenarios and never on the per-request path. The four
 standalone scenarios under `load_test/scenarios/` build their request

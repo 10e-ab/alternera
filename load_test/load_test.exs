@@ -1726,6 +1726,18 @@ defmodule LoadTest.Runner do
     if proxy_available do
       IO.puts("   └─ Warming up proxy...")
 
+      # Warmup traffic carries the run's axes like any scenario, under the
+      # scenario name "warmup", so Search can find it (`load_test_scenario
+      # eq warmup`) or exclude it, and pipeline runs can tell it apart by
+      # profile. `size` is the run's, not the warmup's: warmup always sends
+      # small GETs, which `methods` says.
+      set_scenario_context("warmup", warmup_concurrency, %{
+        protocol: protocol,
+        payload_mode: cfg.payload_mode,
+        http_methods: [:get],
+        pipeline_tags: pipeline_tags(cfg)
+      })
+
       run_scenario(
         protocol,
         warmup_concurrency,
@@ -1738,6 +1750,8 @@ defmodule LoadTest.Runner do
         [:get],
         :small
       )
+
+      Common.set_scenario_context(nil)
     else
       IO.puts("   └─ Skipping warmup (proxy not available)")
     end

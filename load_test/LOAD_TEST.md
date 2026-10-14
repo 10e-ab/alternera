@@ -128,6 +128,8 @@ The warmup uses settings from:
 
 Warmup results are not included in the final metrics.
 
+Warmup requests carry the run's `x-load-test-*` headers with `x-load-test-scenario: warmup`, so Search can find them (**Load Test Scenario** equals `warmup`) or leave them out.
+
 ### Replicates: comparing two builds
 
 One run of a scenario is not a measurement. The same scenario against the

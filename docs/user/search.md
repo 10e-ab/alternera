@@ -456,7 +456,10 @@ typing a header name.
 
 Scenarios 1–5 send their name (`Light load` through `Overload`), which
 is why **Load Test Scenario** offers contains as well as equals — the
-Observatory's own **Scenarios** column numbers them instead. Size was
+Observatory's own **Scenarios** column numbers them instead. Warmup
+rounds (`-w`) send `warmup` as their scenario, with the run's protocol,
+size and pipeline values, so **Load Test Scenario** equals `warmup`
+finds a run's warmup traffic and not equals `warmup` leaves it out. Size was
 sent as `x-load-test-payload` until it was renamed to match the
 Observatory's own label; **Load Test Size** matches both spellings, so
 runs recorded before the rename stay findable.
