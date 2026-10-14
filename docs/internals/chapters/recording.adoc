@@ -1319,8 +1319,9 @@ leg separately.
   that shows it, so a flush chunk must never split them. `ExchangeBuffer`
   builds them in the task of the chunk that inserted the exchange rows,
   off its own process, and queues them once those rows are durable; a row
-  that landed through the salvage, and the recorder's direct path, build
-  theirs where they are saved. A durable execution is broadcast on the
+  that landed through the salvage, and the recorder's direct path, which
+  may run on the connection process, build theirs in a task of their own
+  that queues them. A durable execution is broadcast on the
   tenant's `:pipeline_executions` stream unless `StreamBuffer.fresh?/1`
   says it waited too long. The buffer starts before `ExchangeBuffer` in
   the recording island, so it stops after it and the executions

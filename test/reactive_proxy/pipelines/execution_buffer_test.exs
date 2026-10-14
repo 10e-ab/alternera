@@ -3,9 +3,7 @@ defmodule ReactiveProxy.Pipelines.ExecutionBufferTest do
   `Pipelines.ExecutionBuffer` writes pipeline executions in batches across
   exchanges, as `ExchangeBuffer` writes the exchanges: records are queued
   built, leave the table only when durable or quarantined, are broadcast
-  once durable, and are drained on a parent's `:shutdown`. With the buffer
-  running, `Engine.save_pipeline_executions/4` queues instead of starting
-  a task per exchange.
+  once durable, and are drained on a parent's `:shutdown`.
   """
   use ReactiveProxy.DataCase, async: false
 
@@ -58,8 +56,7 @@ defmodule ReactiveProxy.Pipelines.ExecutionBufferTest do
     for exchange_id <- exchanges do
       rows = [matching_pipeline(ctx.pipeline), matching_pipeline(ctx.pipeline)]
 
-      assert {:ok, :buffered} =
-               Engine.save_pipeline_executions(rows, exchange_id, ctx.tenant.id)
+      await_task(Engine.save_pipeline_executions(rows, exchange_id, ctx.tenant.id))
     end
 
     assert :ets.info(@table, :size) == 6
@@ -84,8 +81,7 @@ defmodule ReactiveProxy.Pipelines.ExecutionBufferTest do
 
     log =
       capture_log(fn ->
-        assert {:ok, :buffered} =
-                 Engine.save_pipeline_executions([good, poison], exchange_id, ctx.tenant.id)
+        await_task(Engine.save_pipeline_executions([good, poison], exchange_id, ctx.tenant.id))
 
         assert {:ok, 1} = ExecutionBuffer.flush()
       end)
@@ -98,17 +94,35 @@ defmodule ReactiveProxy.Pipelines.ExecutionBufferTest do
   test "a parent's :shutdown drains the table before the buffer exits", ctx do
     exchange_id = insert_exchange!(ctx.tenant.id)
 
-    assert {:ok, :buffered} =
-             Engine.save_pipeline_executions(
-               [matching_pipeline(ctx.pipeline)],
-               exchange_id,
-               ctx.tenant.id
-             )
+    await_task(
+      Engine.save_pipeline_executions(
+        [matching_pipeline(ctx.pipeline)],
+        exchange_id,
+        ctx.tenant.id
+      )
+    )
 
     pid = ctx.buffer
     Process.exit(pid, :shutdown)
     assert_receive {:EXIT, ^pid, :shutdown}, 5_000
 
+    assert execution_count(exchange_id) == 1
+  end
+
+  # ExchangeBuffer's path: built in its chunk task, queued from its flusher.
+  test "records built already are queued in the caller", ctx do
+    exchange_id = insert_exchange!(ctx.tenant.id)
+
+    records =
+      Engine.build_execution_records(
+        [matching_pipeline(ctx.pipeline)],
+        exchange_id,
+        ctx.tenant.id
+      )
+
+    assert {:ok, :buffered} = Engine.save_execution_records(records, exchange_id, ctx.tenant.id)
+    assert :ets.info(@table, :size) == 1
+    assert {:ok, 1} = ExecutionBuffer.flush()
     assert execution_count(exchange_id) == 1
   end
 
@@ -157,6 +171,13 @@ defmodule ReactiveProxy.Pipelines.ExecutionBufferTest do
 
     assert [%{vars: %{"cookie_var" => redacted}}] = recorded.summary.steps
     assert redacted == ReactiveProxy.DataRedactor.redacted_value()
+  end
+
+  # The records are built in a task of their own (the caller may be a
+  # connection process), which queues them on the buffer before it exits.
+  defp await_task({:ok, task}) do
+    ref = Process.monitor(task)
+    assert_receive {:DOWN, ^ref, :process, ^task, :normal}, 5_000
   end
 
   defp attach_insert_telemetry do

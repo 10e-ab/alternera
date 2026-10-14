@@ -709,25 +709,30 @@ defmodule ReactiveProxy.Pipelines.Engine do
 
   @doc """
   Saves the pipeline executions of an exchange whose row is durable, so they
-  carry its id: builds their records (`build_execution_records/3`) and hands
-  them to `save_execution_records/3`.
+  carry its id. Its callers are the paths that did not build the records
+  already (`HttpExchangeRecorder`'s direct insert, which may run on the
+  connection process, and `ExchangeBuffer`'s salvage), so the building
+  (`build_execution_records/3`, redaction included) runs in an unlinked
+  task, which queues them on `Pipelines.ExecutionBuffer` or, without it,
+  inserts them. Returns `RecordingTasks.start/1`'s `{:ok, pid}`.
   """
   def save_pipeline_executions(matching_pipelines, exchange_id, tenant_id, opts \\ [])
 
   def save_pipeline_executions(matching_pipelines, exchange_id, tenant_id, opts)
       when is_list(matching_pipelines) do
+    # Only the rows cross into the task: the closure copies what it holds.
     rows = execution_rows(matching_pipelines, opts)
 
-    if Pipelines.ExecutionBuffer.available?() do
-      rows
-      |> build_execution_records(exchange_id, tenant_id)
-      |> save_execution_records(exchange_id, tenant_id)
-    else
-      # Built in the task, as the insert is: the caller may be a codec.
-      RecordingTasks.start(fn ->
-        rows |> build_execution_records(exchange_id, tenant_id) |> insert_direct(exchange_id)
-      end)
-    end
+    RecordingTasks.start(fn ->
+      records = build_execution_records(rows, exchange_id, tenant_id)
+
+      with true <- Pipelines.ExecutionBuffer.available?(),
+           :ok <- Pipelines.ExecutionBuffer.enqueue(records) do
+        :ok
+      else
+        _unbuffered -> insert_direct(records, exchange_id)
+      end
+    end)
   end
 
   def save_pipeline_executions(_, _, _, _), do: :ok

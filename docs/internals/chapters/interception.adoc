@@ -1943,8 +1943,8 @@ request, and not at all when no pipeline fired. The recorder hands on
 only each applied pipeline's `id` and `execution_data`
 (`Engine.execution_rows/1`), not the prepared pipeline it rides on: the
 exchange buffer's table and the writing task copy what they are given,
-and the rows never read the sections. `save_pipeline_executions/4` builds
-the records of one exchange together (`build_execution_records/3`, the
+and the rows never read the sections. `save_pipeline_executions/4` builds,
+in an unlinked task, the records of one exchange together (`build_execution_records/3`, the
 summaries redacted for the tenant) and queues them on
 `Pipelines.ExecutionBuffer`, which inserts them in batches across
 exchanges and broadcasts each durable row on the tenant's

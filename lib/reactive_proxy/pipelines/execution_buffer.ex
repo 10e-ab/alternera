@@ -84,7 +84,8 @@ defmodule ReactiveProxy.Pipelines.ExecutionBuffer do
   @spec enqueue([map()]) :: :ok | :error
   def enqueue(records) when is_list(records) do
     at = DateTime.utc_now()
-    :ets.insert(@buffer_table, Enum.map(records, &{&1.id, {&1, at}}))
+    mono = System.monotonic_time(:millisecond)
+    :ets.insert(@buffer_table, Enum.map(records, &{&1.id, {&1, at, mono}}))
     :ok
   rescue
     ArgumentError ->
@@ -102,7 +103,8 @@ defmodule ReactiveProxy.Pipelines.ExecutionBuffer do
   # Created and owned by RecordingBufferTables, so queued rows survive a crash here.
   def ets_table_specs do
     [
-      # {id, {db_record, queued_at}}
+      # {id, {db_record, queued_at, queued_mono_ms}}: the wall clock gates the
+      # live-tail broadcast, the monotonic time ages the row for the retry policy
       {@buffer_table,
        [:named_table, :public, :set, {:write_concurrency, true}, {:read_concurrency, true}]}
     ]
@@ -215,7 +217,7 @@ defmodule ReactiveProxy.Pipelines.ExecutionBuffer do
         |> Task.async_stream(
           fn batch ->
             start = System.monotonic_time(:microsecond)
-            records = Enum.map(batch, fn {_id, {record, _at}} -> record end)
+            records = Enum.map(batch, fn {_id, {record, _at, _mono}} -> record end)
             result = RecordingRetry.insert_classified("pipeline_executions", records, repo: repo)
             {batch, result, System.monotonic_time(:microsecond) - start}
           end,
@@ -248,7 +250,7 @@ defmodule ReactiveProxy.Pipelines.ExecutionBuffer do
 
   defp select_batch(max_rows) do
     case :ets.select(@buffer_table, [{{:"$1", :"$2"}, [], [{{:"$1", :"$2"}}]}], max_rows) do
-      {rows, _continuation} -> Enum.filter(rows, &match?({_id, {%{}, _at}}, &1))
+      {rows, _continuation} -> Enum.filter(rows, &match?({_id, {%{}, _at, _mono}}, &1))
       :"$end_of_table" -> []
     end
   rescue
@@ -258,7 +260,7 @@ defmodule ReactiveProxy.Pipelines.ExecutionBuffer do
   end
 
   defp apply_result(batch, {:ok, _inserted}, duration, state) do
-    Enum.each(batch, fn {id, {record, at}} -> durable(id, record, at) end)
+    Enum.each(batch, fn {id, {record, at, _mono}} -> durable(id, record, at) end)
     emit_insert_telemetry(length(batch), duration)
     {length(batch), %{state | flushes: state.flushes + 1}}
   end
@@ -272,26 +274,20 @@ defmodule ReactiveProxy.Pipelines.ExecutionBuffer do
       log_prefix: "[ExecutionBuffer]",
       insert: &RecordingRetry.insert_classified(&1, &2, repo: Engine.traffic_repo()),
       durable: fn id ->
-        {record, at} = Map.fetch!(by_id, id)
+        {record, at, _mono} = Map.fetch!(by_id, id)
         durable(id, record, at)
       end,
       discard: fn id -> :ets.delete(@buffer_table, id) end,
       telemetry: &emit_error_telemetry/1
     }
 
-    rows = Enum.map(batch, fn {id, {record, _at}} -> {id, record, queued_mono(by_id, id)} end)
+    rows = Enum.map(batch, fn {id, {record, _at, mono}} -> {id, record, mono} end)
     {RecordingRetry.handle_failed_batch(class, error, rows, ctx), state}
   end
 
   defp durable(id, record, at) do
     :ets.delete(@buffer_table, id)
     if StreamBuffer.fresh?(at), do: Engine.broadcast_execution(record)
-  end
-
-  # RecordingRetry ages a row by monotonic ms; the queue time is wall clock.
-  defp queued_mono(by_id, id) do
-    {_record, at} = Map.fetch!(by_id, id)
-    System.monotonic_time(:millisecond) - DateTime.diff(DateTime.utc_now(), at, :millisecond)
   end
 
   defp schedule_flush(interval), do: Process.send_after(self(), :flush_tick, interval)
