@@ -352,13 +352,12 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
       []
   end
 
-  # Apply one chunk's insert RESULT — the DB round-trip already ran in the Task.
-  # Rows leave the buffer table only when durably inserted or quarantined.
   # The execution records of the batch's exchanges, built in the chunk's
   # task (`Pipelines.Engine.build_execution_records/3`: redaction, ids), so
   # this process only queues them once the exchange rows are durable. Nothing
-  # is built for a batch that failed: its rows go to the salvage, whose
-  # durable rows build theirs in `handle_post_insert/3`.
+  # is built for a batch that failed: its rows go to the salvage, and each
+  # durable one has its records built in a task of their own
+  # (`Pipelines.Engine.save_pipeline_executions/4`).
   defp execution_records(batch, {:ok, _inserted}) do
     for {id, {_db_record, exchange, opts, _ts}} <- batch,
         rows = Keyword.get(opts, :matching_pipelines, []),
@@ -369,6 +368,8 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
 
   defp execution_records(_batch, _failed), do: %{}
 
+  # Apply one chunk's insert RESULT — the DB round-trip already ran in the Task.
+  # Rows leave the buffer table only when durably inserted or quarantined.
   defp apply_flush_result(batch, insert_result, duration, executions, state) do
     batch_size = length(batch)
 
