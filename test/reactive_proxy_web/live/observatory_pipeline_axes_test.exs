@@ -42,7 +42,7 @@ defmodule ReactiveProxyWeb.ObservatoryPipelineAxesTest do
 
       json =
         load_run(
-          %{door: "reverse", pipeline_profile: "json_transform", pipeline_mode: "compiled"},
+          %{door: "reverse", pipeline_profile: "transform:full", pipeline_mode: "compiled"},
           200.0
         )
 
@@ -61,7 +61,7 @@ defmodule ReactiveProxyWeb.ObservatoryPipelineAxesTest do
       assert has_element?(
                view,
                "#run-axes-#{ctx.json.id}",
-               "json_transform · reverse · compiled"
+               "transform:full · reverse · compiled"
              )
 
       assert has_element?(view, "#run-axes-#{ctx.headers.id}", "headers · forward · interpreted")
@@ -70,7 +70,7 @@ defmodule ReactiveProxyWeb.ObservatoryPipelineAxesTest do
 
     test "the run page and Compare name the axes of a pipeline run", ctx do
       {:ok, show, _html} = live(ctx.conn, "/observatory/runs/#{ctx.json.id}")
-      assert has_element?(show, "#run-pipeline-axes", "json_transform · reverse · compiled")
+      assert has_element?(show, "#run-pipeline-axes", "transform:full · reverse · compiled")
 
       {:ok, plain_show, _html} = live(ctx.conn, "/observatory/runs/#{ctx.plain.id}")
       refute has_element?(plain_show, "#run-pipeline-axes")
@@ -78,7 +78,7 @@ defmodule ReactiveProxyWeb.ObservatoryPipelineAxesTest do
       {:ok, compare, _html} =
         live(ctx.conn, "/observatory/compare?run1=#{ctx.plain.id}&run2=#{ctx.json.id}")
 
-      assert has_element?(compare, "#compare-axes-#{ctx.json.id}", "json_transform")
+      assert has_element?(compare, "#compare-axes-#{ctx.json.id}", "transform:full")
       refute has_element?(compare, "#compare-axes-#{ctx.plain.id}")
     end
 
@@ -90,7 +90,7 @@ defmodule ReactiveProxyWeb.ObservatoryPipelineAxesTest do
       assert html =~ ctx.headers.id
 
       filtered =
-        render_change(view, "update_filters", %{"filters" => %{"profile" => "json_transform"}})
+        render_change(view, "update_filters", %{"filters" => %{"profile" => "transform:full"}})
 
       assert filtered =~ ctx.json.id
       refute filtered =~ ctx.plain.id
@@ -122,7 +122,7 @@ defmodule ReactiveProxyWeb.ObservatoryPipelineAxesTest do
       load_run(%{}, 100.0)
 
       load_run(
-        %{door: "reverse", pipeline_profile: "json_transform", pipeline_mode: "compiled"},
+        %{door: "reverse", pipeline_profile: "transform:full", pipeline_mode: "compiled"},
         200.0
       )
 
@@ -150,12 +150,12 @@ defmodule ReactiveProxyWeb.ObservatoryPipelineAxesTest do
       {:ok, view, _html} =
         live(
           conn,
-          "/observatory?tab=load&trends_collapsed=false&show_direct=false&trend_profile=json_transform"
+          "/observatory?tab=load&trends_collapsed=false&show_direct=false&trend_profile=transform:full"
         )
 
       render(view)
 
-      assert has_element?(view, "#trend-profile-json_transform.bg-blue-500")
+      assert has_element?(view, "#trend-profile-transform-full.bg-blue-500")
 
       assert_push_event(view, "observatory:data", %{
         chart_id: "response-time-chart",
@@ -187,7 +187,7 @@ defmodule ReactiveProxyWeb.ObservatoryPipelineAxesTest do
 
       assert Enum.sort(names_after_click) == [
                "http/Light (headers · forward · compiled) Avg",
-               "http/Light (json_transform · reverse · compiled) Avg"
+               "http/Light (transform:full · reverse · compiled) Avg"
              ]
     end
   end

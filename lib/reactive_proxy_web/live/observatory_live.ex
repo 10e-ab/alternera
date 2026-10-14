@@ -6121,7 +6121,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   defp run_schedule_name(_run), do: nil
 
   # A load schedule's pipeline workload in the schedules list: the preset's
-  # name, or its custom axes ("json_transform, headers · forward, reverse ·
+  # name, or its custom axes ("transform:full, headers · forward, reverse ·
   # interpreted, compiled"). Nil for a plain load run and the other types.
   defp schedule_options_summary(%Schedule{test_type: :load, options: %{"preset" => preset}})
        when is_binary(preset) and preset != "",

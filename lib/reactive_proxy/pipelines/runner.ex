@@ -1262,6 +1262,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
           state: term(),
           bytes_in: non_neg_integer(),
           bytes_out: non_neg_integer(),
+          time_us: non_neg_integer(),
           client?: boolean(),
           step: map()
         }
@@ -1404,7 +1405,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
   @doc """
   Finishes the filters: what goes out after the body (each filter's last
   piece, passed through the filters after it), and each filter's summary
-  with the bytes it took and gave, by its key (`stream_outcomes/2`).
+  with the bytes it took and gave and `time_us`, the time spent in its
+  plugin (`stream_init/2`, every `stream_chunk/2` and `stream_finish/1`;
+  waiting for the body is not counted), by its key (`stream_outcomes/2`).
   `{:error, failure}` when a filter cannot finish (a body that ended early).
   """
   @spec stream_finish([stream_filter()]) ::
@@ -1413,13 +1416,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
     filters
     |> Enum.reduce_while({[], <<>>}, fn filter, {summaries, input} ->
       with {mid, filter} <- feed(filter, input),
-           {:ok, last, summary} <- finish_filter(filter) do
+           {:ok, last, summary, finish_us} <- finish_filter(filter) do
         last = filter |> client_piece(last) |> IO.iodata_to_binary()
 
         summary =
           Map.merge(summary, %{
             bytes_in: filter.bytes_in,
-            bytes_out: filter.bytes_out + byte_size(last)
+            bytes_out: filter.bytes_out + byte_size(last),
+            time_us: filter.time_us + finish_us
           })
 
         {:cont, {[{filter.key, summary} | summaries], mid <> last}}
@@ -1502,7 +1506,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp feed(filter, <<>>), do: {<<>>, filter}
 
   defp feed(filter, input) do
-    case filter.module.stream_chunk(input, filter.state) do
+    {us, result} = :timer.tc(fn -> filter.module.stream_chunk(input, filter.state) end)
+
+    case result do
       {:ok, out, state} ->
         out = IO.iodata_to_binary(out)
 
@@ -1511,7 +1517,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
            filter
            | state: state,
              bytes_in: filter.bytes_in + byte_size(input),
-             bytes_out: filter.bytes_out + byte_size(out)
+             bytes_out: filter.bytes_out + byte_size(out),
+             time_us: filter.time_us + us
          }}
 
       {:error, type, message} ->
@@ -1520,8 +1527,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   defp finish_filter(filter) do
-    case filter.module.stream_finish(filter.state) do
-      {:ok, _last, _summary} = done -> done
+    {us, result} = :timer.tc(fn -> filter.module.stream_finish(filter.state) end)
+
+    case result do
+      {:ok, last, summary} -> {:ok, last, summary, us}
       {:error, type, message} -> {:error, stream_failure(filter, type, message)}
     end
   end
@@ -2704,9 +2713,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
           |> Map.put(:content_type, frame.content_type)
           |> with_view(step, fn -> body_view(frame, nil) end)
 
-        step.module
-        |> apply_plugin(:stream_init, [step.opts, context])
-        |> planned(step, frame, plan)
+        {us, started} =
+          :timer.tc(fn -> apply_plugin(step.module, :stream_init, [step.opts, context]) end)
+
+        planned(started, step, frame, plan, us)
 
       {:holds, reason} ->
         label = "step #{Map.get(step, :id) || Map.get(step, :path)} (#{step.plugin})"
@@ -2715,26 +2725,28 @@ defmodule ReactiveProxy.Pipelines.Runner do
     end
   end
 
-  defp planned({:ok, first, state}, step, frame, plan),
-    do: plan_filter(step, frame, plan, first, state)
+  # `init_us`: the time `stream_init/2` took, the first part of the step's
+  # `time_us` (`stream_finish/1` adds the rest).
+  defp planned({:ok, first, state}, step, frame, plan, init_us),
+    do: plan_filter(step, frame, plan, first, state, init_us)
 
-  defp planned({:ok, first, state, %{content_type: type}}, step, frame, plan) do
+  defp planned({:ok, first, state, %{content_type: type}}, step, frame, plan, init_us) do
     case ReactiveProxy.Plugin.check_content_type(type) do
       :ok ->
-        plan_filter(step, %{frame | content_type: type}, plan, first, state)
+        plan_filter(step, %{frame | content_type: type}, plan, first, state, init_us)
 
       {:error, reason} ->
         {:failed, step_error(step, frame, "invalid_content_type", reason), frame}
     end
   end
 
-  defp planned({:error, type, message}, step, frame, _plan),
+  defp planned({:error, type, message}, step, frame, _plan, _init_us),
     do: {:failed, step_error(step, frame, type, message), frame}
 
-  defp planned({:skip, reason}, step, frame, _plan),
+  defp planned({:skip, reason}, step, frame, _plan, _init_us),
     do: {:skip, frame, outcome(step, frame, :skipped, %{reason: reason}, nil)}
 
-  defp plan_filter(step, frame, plan, first, state) do
+  defp plan_filter(step, frame, plan, first, state, init_us) do
     filter = %{
       # Unique by construction: it ties the filter's summary back to its
       # outcome (`stream_outcomes/2`) whatever the step's path.
@@ -2744,6 +2756,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       state: state,
       bytes_in: 0,
       bytes_out: 0,
+      time_us: init_us,
       client?: frame.phase == :response_body,
       step: failure_identity(step, frame)
     }

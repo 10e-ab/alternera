@@ -6,8 +6,18 @@ defmodule ReactiveProxy.Observatory.TestWorkerPipelineAxesTest do
   """
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureLog
+
   alias ReactiveProxy.Observatory
   alias ReactiveProxy.Observatory.TestWorker
+
+  # The test config logs nothing (`level: :none`); TestWorker's warnings are
+  # let through for the call.
+  defp warnings(fun) do
+    Logger.put_module_level(TestWorker, :warning)
+    on_exit(fn -> Logger.delete_module_level(TestWorker) end)
+    capture_log([level: :warning], fun)
+  end
 
   describe "pipeline_axes/1" do
     test "a run without pipeline keys has one axis, nil: today's run" do
@@ -28,15 +38,35 @@ defmodule ReactiveProxy.Observatory.TestWorkerPipelineAxesTest do
              ]
     end
 
-    test "unknown names are dropped, and a list left empty falls back to the default" do
-      axes =
-        TestWorker.pipeline_axes(%{
-          "doors" => ["sideways"],
-          "pipeline_profiles" => ["headers", "made_up"],
-          "modes" => ["compiled"]
-        })
+    test "unknown names are dropped with a warning, and a list left empty falls back to the default" do
+      log =
+        warnings(fn ->
+          axes =
+            TestWorker.pipeline_axes(%{
+              "doors" => ["sideways"],
+              "pipeline_profiles" => ["headers", "made_up"],
+              "modes" => ["compiled"]
+            })
 
-      assert axes == [%{door: "forward", profile: "headers", mode: "compiled"}]
+          assert axes == [%{door: "forward", profile: "headers", mode: "compiled"}]
+        end)
+
+      assert log =~ ~s(unknown doors ["sideways"])
+      assert log =~ ~s(running ["forward"] instead)
+      assert log =~ ~s(unknown pipeline_profiles ["made_up"])
+    end
+
+    # A schedule saved before the body profiles were renamed still names the
+    # old ones: it runs the baseline, and says so.
+    test "a removed profile name falls back to none, with a warning" do
+      log =
+        warnings(fn ->
+          assert TestWorker.pipeline_axes(%{"pipeline_profiles" => ["json_transform"]}) == [
+                   %{door: "forward", profile: "none", mode: "interpreted"}
+                 ]
+        end)
+
+      assert log =~ ~s(unknown pipeline_profiles ["json_transform"])
     end
   end
 
@@ -46,8 +76,8 @@ defmodule ReactiveProxy.Observatory.TestWorkerPipelineAxesTest do
     end
 
     test "a pipeline run is labelled as load_test.exs names its report" do
-      axes = %{door: "reverse", profile: "large_body:hold", mode: "compiled"}
-      assert TestWorker.run_label("http2", axes) == "pl-large_body_hold-reverse-compiled-http2"
+      axes = %{door: "reverse", profile: "script:full", mode: "compiled"}
+      assert TestWorker.run_label("http2", axes) == "pl-script_full-reverse-compiled-http2"
     end
   end
 
@@ -66,7 +96,7 @@ defmodule ReactiveProxy.Observatory.TestWorkerPipelineAxesTest do
 
       assert expanded["scenarios"] == "1"
       assert expanded["doors"] == ["forward", "reverse"]
-      assert expanded["pipeline_profiles"] == ["none", "headers", "json_transform"]
+      assert expanded["pipeline_profiles"] == ["none", "headers", "transform:full"]
     end
 
     test "no preset names scenarios: its runs take the configured ones, like any load run" do

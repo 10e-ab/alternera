@@ -13,7 +13,7 @@ defmodule ReactiveProxy.Observatory.TestRunPipelineAxesTest do
           type: :load,
           trigger: :manual,
           door: "reverse",
-          pipeline_profile: "large_body:hold",
+          pipeline_profile: "script:stream",
           pipeline_mode: "compiled"
         },
         actor: @actor
@@ -21,7 +21,7 @@ defmodule ReactiveProxy.Observatory.TestRunPipelineAxesTest do
 
     reread = Ash.get!(TestRun, run.id, actor: @actor)
     assert reread.door == "reverse"
-    assert reread.pipeline_profile == "large_body:hold"
+    assert reread.pipeline_profile == "script:stream"
     assert reread.pipeline_mode == "compiled"
   end
 

@@ -117,8 +117,9 @@ if opts[:help] do
     --door <d>         forward (default) or reverse: through the reverse listener and a
                        load-reverse.test site on the first mock port (http, https, http2 only)
     --pipeline-profile <p>  Run with a pipeline profile installed on the Load Test tenant:
-                       none (default), headers, json_transform, script, branching,
-                       request_step, secrets, large_body:hold, large_body:stream
+                       none (default), headers, transform:stream, transform:full,
+                       script:stream, script:full, branching, request_step, secrets,
+                       large_body:request
     --mode <m>         interpreted (default) or compiled; profile none is always interpreted
                        With any of the three, the report label is pl-<profile>-<door>-<mode>-<protocol>
     --held-budget-mb <n>  Run with the proxy's held-bytes budget cut to n MiB (put back after)
@@ -141,8 +142,8 @@ if opts[:help] do
     https_passthrough - HTTPS with passthrough (no recording to database)
 
   HTTP Methods (use -M to select):
-    get      - /fast, /json (small ~100B), /medium (~73KB response with -P medium)
-    post     - /small (~100B body), /medium (~73KB body with -P medium)
+    get      - /fast, /json, /list (small JSON arrays), /medium (~73KB response with -P medium)
+    post     - /small (~150B body), /medium (~73KB body with -P medium)
     put      - /small/:id, /medium/:id (with -P medium)
     patch    - /small/:id, /medium/:id (with -P medium)
     delete   - /small/:id (delete operations)
@@ -378,6 +379,7 @@ Code.require_file("support/common.exs", script_dir)
 Code.require_file("support/format.exs", script_dir)
 Code.require_file("support/replicates.exs", script_dir)
 Code.require_file("support/proxy_sampler.exs", script_dir)
+Code.require_file("support/json_payload.exs", script_dir)
 Code.require_file("support/mock_server.exs", script_dir)
 Code.require_file("support/websocket_mock_server.exs", script_dir)
 Code.require_file("support/connection_tracker.exs", script_dir)
@@ -1032,16 +1034,17 @@ defmodule LoadTest.Scenarios do
   end
 
   @doc "Get scenarios for a protocol and payload mode"
-  # Large-body pipeline profiles (spec 047, audit L table), in the Light…
-  # Overload names so a scenario's number stays the same in every report
-  # (FR-068). {name, file MB, concurrency, requests, ports}.
-  #   large_body:hold   — L-1: 2/10/50 MiB at c=16 and c=64, held and spooled;
-  #                       Peak is L-3's row (run it with --held-budget-mb 32).
-  #   large_body:stream — L-2: up to 100 MiB at c=8, streamed through an append.
+  # Body pipeline profiles at -P large (spec 047, audit L table), in the
+  # Light… Overload names so a scenario's number stays the same in every
+  # report (FR-068). {name, file MB, concurrency, requests, ports}.
+  #   transform:full, script:full — L-1: 2/10/50 MiB at c=16 and c=64, held
+  #                       and spooled; Peak is L-3's row (run it with
+  #                       --held-budget-mb 32).
+  #   transform:stream, script:stream — L-2: up to 100 MiB at c=8, streamed.
   #   large_body:request — L-7: a Request step sends each held upload (POST)
   #                       on to the mock; 10 MiB at c=16 is the Heavy row.
-  # L-5 is large_body:hold's Heavy row over http2 with --slow-reader-ms.
-  def for_profile_large(_protocol, "large_body:hold") do
+  # L-5 is a full profile's Heavy row over http2 with --slow-reader-ms.
+  def for_profile_large(_protocol, profile) when profile in ["transform:full", "script:full"] do
     [
       {"Light load", 2, 16, 64, 16},
       {"Medium load", 10, 16, 64, 16},
@@ -1051,7 +1054,8 @@ defmodule LoadTest.Scenarios do
     ]
   end
 
-  def for_profile_large(_protocol, "large_body:stream") do
+  def for_profile_large(_protocol, profile)
+      when profile in ["transform:stream", "script:stream"] do
     [
       {"Light load", 10, 8, 32, 8},
       {"Medium load", 50, 8, 16, 8},
@@ -1371,10 +1375,12 @@ defmodule LoadTest.Runner do
     }
   end
 
-  # The large-body profiles have tables of their own (L-1, L-2); every other
-  # run keeps the protocol's.
-  defp profile_scenarios(protocol, :large, "large_body:" <> _ = profile),
-    do: Scenarios.for_profile_large(protocol, profile)
+  # The body profiles have large tables of their own (L-1, L-2, L-7); every
+  # other run keeps the protocol's.
+  defp profile_scenarios(protocol, :large, profile)
+       when profile in ~w(transform:stream transform:full script:stream script:full
+                          large_body:request),
+       do: Scenarios.for_profile_large(protocol, profile)
 
   defp profile_scenarios(protocol, payload_mode, _profile),
     do: Scenarios.get_scenarios(protocol, payload_mode)
@@ -1434,12 +1440,20 @@ defmodule LoadTest.Runner do
       end
 
     service_url = "#{mock.scheme}://#{mock.host}:#{mock.port}/health"
+    # The profile pipelines match the host the traffic names, as a real
+    # pipeline names its API's host: the site's at the reverse door.
+    host = if site, do: site.host, else: LoadTest.Common.target_host()
 
     case :rpc.call(
            node,
            ReactiveProxy.Testing.PipelineProfiles,
            :install,
-           [tenant_id, cfg.pipeline_profile, cfg.pipeline_mode, [service_url: service_url]],
+           [
+             tenant_id,
+             cfg.pipeline_profile,
+             cfg.pipeline_mode,
+             [service_url: service_url, host: host]
+           ],
            120_000
          ) do
       {:ok, %{pipeline_ids: ids, compiled_version: version}} ->

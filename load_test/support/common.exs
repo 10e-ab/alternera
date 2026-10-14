@@ -749,7 +749,11 @@ defmodule LoadTest.Common do
   def display_integrity_metrics(direct, proxy) do
     if direct[:integrity_verified] || (proxy && proxy[:integrity_verified]) do
       IO.puts(String.duplicate("-", 80))
-      IO.puts("Payload Integrity Verification (SHA256):")
+
+      # Through the proxy a body pipeline profile rewrites the payload: its
+      # marks are checked there instead of its hash (LargeFileClient).
+      proxy_check = if LoadTest.Setup.profile_body_marks(), do: "marks", else: "SHA256"
+      IO.puts("Payload Integrity Verification (direct: SHA256, proxy: #{proxy_check}):")
 
       direct_status =
         if direct[:integrity_verified] do

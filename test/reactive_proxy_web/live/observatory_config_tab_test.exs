@@ -198,7 +198,7 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
       |> element("#load-preset-picker button[phx-value-preset='pipeline-large']")
       |> render_click()
 
-      assert has_element?(view, "#load-preset-summary", "large_body:hold")
+      assert has_element?(view, "#load-preset-summary", "transform:stream")
       assert has_element?(view, "#load-preset-summary", "compiled")
       # The protocol picker is optional with a preset: the run button stays live.
       refute has_element?(view, "#trigger-load-button[disabled]")
@@ -256,7 +256,7 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
       open_load_selector(view)
       only_protocols(view, ~w(http2))
 
-      for id <- ~w(load-profile-json_transform load-door-reverse load-mode-compiled) do
+      for id <- ~w(load-profile-transform-full load-door-reverse load-mode-compiled) do
         view |> element("##{id}") |> render_click()
       end
 
@@ -265,12 +265,12 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
 
       assert [job] = all_enqueued(worker: PullWorker)
       assert job.args["protocols"] == ["http2"]
-      assert job.args["pipeline_profiles"] == ["json_transform"]
+      assert job.args["pipeline_profiles"] == ["transform:full"]
       assert job.args["doors"] == ["reverse"]
       assert job.args["modes"] == ["compiled"]
 
       assert [axis] = TestWorker.pipeline_axes(job.args)
-      assert TestWorker.run_label("http2", axis) == "pl-json_transform-reverse-compiled-http2"
+      assert TestWorker.run_label("http2", axis) == "pl-transform_full-reverse-compiled-http2"
     end
 
     @tag :use_oban_repo
@@ -280,11 +280,11 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
       open_load_selector(view)
       only_protocols(view, ~w(http))
 
-      view |> element("#load-profile-large_body-hold") |> render_click()
+      view |> element("#load-profile-script-stream") |> render_click()
       view |> element("#trigger-load-button") |> render_click()
 
       assert [job] = all_enqueued(worker: PullWorker)
-      assert job.args["pipeline_profiles"] == ["large_body:hold"]
+      assert job.args["pipeline_profiles"] == ["script:stream"]
       assert job.args["doors"] == ["forward"]
       assert job.args["modes"] == ["interpreted", "compiled"]
     end
@@ -324,7 +324,7 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
       manual_oban!(view)
       open_load_selector(view)
 
-      view |> element("#load-profile-json_transform") |> render_click()
+      view |> element("#load-profile-transform-full") |> render_click()
       view |> element("#load-door-reverse") |> render_click()
       assert has_element?(view, "#load-pipeline-axes")
 
@@ -337,9 +337,9 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
       # Back to custom: the boxes return, unticked.
       view |> element("#load-preset-picker button[phx-value-preset='']") |> render_click()
       assert has_element?(view, "#load-pipeline-axes")
-      refute has_element?(view, "#load-profile-json_transform[checked]")
+      refute has_element?(view, "#load-profile-transform-full[checked]")
 
-      view |> element("#load-profile-json_transform") |> render_click()
+      view |> element("#load-profile-transform-full") |> render_click()
 
       view
       |> element("#load-preset-picker button[phx-value-preset='pipeline-smoke']")
@@ -361,7 +361,7 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
       open_load_selector(view)
       only_protocols(view, ~w(http2))
 
-      view |> element("#load-profile-json_transform") |> render_click()
+      view |> element("#load-profile-transform-full") |> render_click()
       view |> element("#load-door-reverse") |> render_click()
       # Both modes, ticked or by default.
       assert has_element?(view, "#trigger-load-button", "Run 2 Tests")
@@ -386,7 +386,7 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
       assert has_element?(view, "#trigger-load-button", "Run #{(reverse + all) * 4} Tests")
 
       # Profile "none" runs one mode only.
-      view |> element("#load-profile-json_transform") |> render_click()
+      view |> element("#load-profile-transform-full") |> render_click()
       view |> element("#load-profile-none") |> render_click()
       assert has_element?(view, "#trigger-load-button", "Run #{(reverse + all) * 2} Tests")
     end
@@ -435,7 +435,7 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
         }
       })
 
-      assert has_element?(view, "#schedule-preset-summary", "json_transform")
+      assert has_element?(view, "#schedule-preset-summary", "transform:full")
       refute has_element?(view, "#schedule-form input[name='schedule[protocols][]'][checked]")
       refute has_element?(view, "#schedule-pipeline-axes")
 
@@ -519,14 +519,14 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
           "cron_schedule" => "0 5 * * *",
           "target_id" => target.id,
           "protocols" => ["http"],
-          "pipeline_profiles" => ["json_transform", "headers"],
+          "pipeline_profiles" => ["transform:full", "headers"],
           "doors" => ["reverse", "forward"],
           "enabled" => "true"
         }
       })
 
       schedule = schedule_named!("Axes")
-      assert schedule.options["pipeline_profiles"] == ["headers", "json_transform"]
+      assert schedule.options["pipeline_profiles"] == ["headers", "transform:full"]
       assert schedule.options["doors"] == ["forward", "reverse"]
       assert schedule.options["modes"] == ["interpreted", "compiled"]
       assert schedule.options["protocols"] == ["http"]
@@ -535,7 +535,7 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
       assert has_element?(
                view,
                "#schedule-options-#{schedule.id}",
-               "headers, json_transform · forward, reverse · interpreted, compiled"
+               "headers, transform:full · forward, reverse · interpreted, compiled"
              )
 
       view |> element("#edit-schedule-#{schedule.id}") |> render_click()
@@ -543,7 +543,7 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
 
       assert has_element?(
                view,
-               "#schedule_pipeline_profiles input[value=json_transform][checked]"
+               "#schedule_pipeline_profiles input[value='transform:full'][checked]"
              )
 
       refute has_element?(view, "#schedule_pipeline_profiles input[value=script][checked]")

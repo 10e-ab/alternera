@@ -192,29 +192,32 @@ defmodule LoadTest.Setup do
   def configure_pipeline_profile(profile), do: :persistent_term.put(@profile_key, profile)
 
   @doc """
-  What the run's pipeline profile appends to every body it streams: the
-  `large_body:stream` profile's append (`"x"`), else nothing. The large-file
-  client's expected hash allows for it.
+  How the run's pipeline profile marks the bodies it rewrites
+  (`ReactiveProxy.Testing.PipelineProfiles`): `:one` for the Transform
+  profiles (a `{"lt":"req"}` / `{"lt":"res"}` element ahead of the array),
+  `:each` for the Script profiles (`"lt"` on every record), nil for a
+  profile that leaves bodies as they are. The large-file client checks
+  these marks instead of the payload's hash.
   """
-  def profile_body_suffix do
-    if :persistent_term.get(@profile_key, "none") == "large_body:stream", do: "x", else: ""
+  def profile_body_marks do
+    case :persistent_term.get(@profile_key, "none") do
+      "transform:" <> _ -> :one
+      "script:" <> _ -> :each
+      _other -> nil
+    end
   end
 
   @doc """
   The headers a request carries for the run's pipeline profile
   (`ReactiveProxy.Testing.PipelineProfiles`): `branching` picks one of its
   three branches at random and makes its Fail step fire on about 1 request
-  in 10; `script` runs its body-reading variant on about half. Other
-  profiles react to no header.
+  in 10. Other profiles react to no header.
   """
   def profile_headers do
     case :persistent_term.get(@profile_key, "none") do
       "branching" ->
         branch = [{"x-loadtest-branch", Enum.random(~w(a b c))}]
         if :rand.uniform(10) == 1, do: [{"x-loadtest-fail", "1"} | branch], else: branch
-
-      "script" ->
-        if :rand.uniform(2) == 1, do: [{"x-loadtest-variant", "body"}], else: []
 
       _other ->
         []

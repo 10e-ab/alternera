@@ -195,8 +195,8 @@ defmodule ReactiveProxy.Search.QueryBuilderLoadTestTagsTest do
   describe "load_test_door, load_test_pipeline_profile and load_test_pipeline_mode" do
     setup %{tenant: tenant} do
       for {slug, door, profile, mode} <- [
-            {"p-json-reverse-compiled", "reverse", "json_transform", "compiled"},
-            {"p-hold-forward-interpreted", "forward", "large_body:hold", "interpreted"}
+            {"p-json-reverse-compiled", "reverse", "transform:full", "compiled"},
+            {"p-hold-forward-interpreted", "forward", "script:stream", "interpreted"}
           ] do
         insert_exchange(tenant, slug, %{
           "x-load-test-run-id" => @run_a,
@@ -212,7 +212,7 @@ defmodule ReactiveProxy.Search.QueryBuilderLoadTestTagsTest do
     test "each axis matches its own header; untagged runs never match", %{tenant: tenant} do
       assert matching(tenant, "load_test_door", "eq", "reverse") == ["p-json-reverse-compiled"]
 
-      assert matching(tenant, "load_test_pipeline_profile", "eq", "large_body:hold") ==
+      assert matching(tenant, "load_test_pipeline_profile", "eq", "script:stream") ==
                ["p-hold-forward-interpreted"]
 
       assert matching(tenant, "load_test_pipeline_mode", "in", ["compiled", "interpreted"]) ==

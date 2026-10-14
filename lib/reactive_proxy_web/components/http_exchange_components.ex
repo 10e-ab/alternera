@@ -45,6 +45,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   # and must be kept in sync by hand.
   @details_groups ~w(request response client transport test_execution req_content timing pipelines resp_content)
 
+  # What an exchange's `pipeline_evaluation_time_us` covers, for the table
+  # badge's tooltip and the expanded row's title. `Pipelines.Evaluator`
+  # measures it around the request-head pass only; body and On send steps
+  # run later and carry their own `time_us` in the pipeline executions.
+  @pipeline_head_time_explanation "Request-head pipeline time: host check, pipeline lookup, " <>
+                                    "matching and the request-head steps. Body steps and " <>
+                                    "response steps are not included; their times are in " <>
+                                    "the pipeline executions (Show)."
+
   @doc "Group keys accepted by the `details_collapsed` URL param / group toggle events."
   def details_groups, do: @details_groups
 
@@ -440,7 +449,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       >
         <.direction_badge direction={Map.get(exchange, :direction, :forward)} />
       </:col>
-      <:col :let={exchange} label="Protocol" class="hidden 2xl:flex w-52">
+      <:col :let={exchange} label="Protocol" class="hidden 2xl:flex w-60">
         <div class="flex items-center gap-1">
           <.protocol_badge protocol={Map.get(exchange, :client_protocol, "HTTP/1.1")} />
           <span
@@ -1113,7 +1122,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
               <%!-- The request's test decision window: every test lookup
                     made for it, both passes when its body was matched.
-                    Formatted as the pipeline engine time is; how it was
+                    Formatted as the pipeline request-head time is; how it was
                     answered goes in the title. --%>
               <.details_field
                 :if={is_integer(Map.get(@response, :test_matching_time_us))}
@@ -1260,7 +1269,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :toggle_target, :any, default: nil
 
   # The collapsible Pipelines group of an expanded exchange: the pipelines
-  # that applied (mode, engine time, a Show link to the Pipeline Executions
+  # that applied (mode, request-head time, a Show link to the Pipeline Executions
   # modal, each pipeline with its id and an Edit link), then what they
   # changed (`ExchangeChanges.changes/1`, with a plain sub-label: the group
   # header already names the section).
@@ -1312,14 +1321,20 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             ]}>
               {@mode |> pipeline_mode_label() |> String.upcase()}
             </span>
-            <%!-- Same quantity as the table's Pipelines badge and as the
-                  executions view's Execution Time: the whole engine
-                  window for this request. Labelled here because a
-                  bare duration next to a mode badge reads as
-                  "matching time" and invites comparing it with the
-                  per-pipeline number. --%>
-            <span :if={@time} class="text-gray-500 dark:text-gray-300">
-              {format_evaluation_time(@time)} total pipeline engine time
+            <%!-- Same quantity as the table's Pipelines badge: the
+                  request-head pass (host check, pipeline lookup,
+                  matching and the request-head steps). Body steps and
+                  On send steps run later and are not in it; their
+                  per-step times are in the pipeline executions.
+                  Labelled so a few µs here is not read as the cost
+                  of the whole pipeline. --%>
+            <span
+              :if={@time}
+              id={"exchange-pipeline-head-time-#{@exchange.id}"}
+              class="text-gray-500 dark:text-gray-300"
+              title={pipeline_head_time_explanation()}
+            >
+              {format_evaluation_time(@time)} request head (matching and head steps)
             </span>
             <span :if={@version} class="text-gray-500 dark:text-gray-300">
               v{@version}
@@ -2376,10 +2391,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     """
   end
 
-  # Tooltip for the table badge. `pipeline_evaluation_time_us` is the TOTAL pipeline
-  # engine cost for the request — host check, pipeline-list lookup (interpreted
-  # only), mode resolution and evaluation. The executions view breaks that
-  # down further.
+  defp pipeline_head_time_explanation, do: @pipeline_head_time_explanation
+
+  # Tooltip for the table badge. `pipeline_evaluation_time_us` is the
+  # request-head pass only — host check, pipeline-list lookup (interpreted
+  # only), mode resolution, matching and the steps that run on the request
+  # head. Body steps and On send steps are not in it; their `time_us` is in
+  # the pipeline executions.
   defp pipeline_mode_title(mode, version) do
     mode = normalize_pipeline_mode(mode)
     parts = []
@@ -2396,12 +2414,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
     parts = if version, do: ["Version: v#{version}" | parts], else: parts
 
-    parts =
-      [
-        "Total pipeline engine time for this request (host check, pipeline lookup, " <>
-          "evaluation and transformations)"
-        | parts
-      ]
+    parts = [@pipeline_head_time_explanation | parts]
 
     parts |> Enum.reverse() |> Enum.join(" · ")
   end

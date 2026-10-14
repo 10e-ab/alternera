@@ -8,16 +8,17 @@ defmodule LoadTest.LargeFileClient do
   Tracks bytes transferred and calculates MB/s throughput.
   Works with HTTP, HTTPS, and HTTP/2 protocols.
 
-  Includes payload integrity verification using SHA256 streaming hash
-  to detect data corruption without storing the entire payload in memory.
+  The payload is a JSON array of exactly N MiB (`LoadTest.JsonPayload`),
+  the same bytes the mock serves and the uploads send. Its integrity is
+  checked as it streams, without holding it: by SHA-256 when the body
+  should arrive as it was sent, and by counting the marks a body pipeline
+  profile puts on it when one rewrites it (`LoadTest.Setup.profile_body_marks/0`).
   """
-
-  # The mock server generates this repeating 16-byte pattern
-  @payload_pattern <<0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15>>
 
   alias LoadTest.Common
   alias LoadTest.ConnectionTracker.Http1, as: Http1Tracker
   alias LoadTest.ConnectionTracker.Http2, as: Http2Tracker
+  alias LoadTest.JsonPayload
 
   # Environment variable support for remote testing
   @proxy_host System.get_env("PROXY_HOST", "127.0.0.1")
@@ -33,8 +34,8 @@ defmodule LoadTest.LargeFileClient do
   - verify_integrity: boolean (default: true) - compute SHA256 hash to verify payload integrity
   - methods: the HTTP methods to cycle through per request (default `[:get]`):
     GET downloads `/payload/<n>`; POST and PUT upload `n` MB of the same
-    pattern to `/upload`, streamed, which answers with what it received
-    (bytes and SHA-256), checked against what was sent (spec 047).
+    JSON array to `/upload`, streamed, which answers with what it received
+    (bytes, SHA-256, records, marks), checked against what was sent (spec 047).
   - abort_ratio: the share of uploads closed halfway (default 0.0): the
     client walks away mid-body, as L-4 needs. They count as done, marked
     `aborted`, and are left out of the integrity figures.
@@ -232,11 +233,17 @@ defmodule LoadTest.LargeFileClient do
          delay_ms,
          {verify_integrity, methods, abort_ratio}
        ) do
-    # Through the proxy a pipeline profile may change the body (the stream
-    # profile appends a suffix): the expected hash is of what the proxy
-    # should deliver, the same either way an upload or a download goes.
-    suffix = if mode == :proxy, do: LoadTest.Setup.profile_body_suffix(), else: ""
-    expected_hash = if verify_integrity, do: get_expected_hash(file_size_mb, suffix), else: nil
+    # Through the proxy a body pipeline profile rewrites the body both ways:
+    # what arrives is then checked by its marks, not by its hash.
+    marks = if mode == :proxy, do: LoadTest.Setup.profile_body_marks(), else: nil
+    size = file_size_mb * 1024 * 1024
+
+    expected =
+      cond do
+        not verify_integrity -> nil
+        marks == nil -> {:sha256, JsonPayload.sha256(size)}
+        true -> {:marks, marks, JsonPayload.record_count(size)}
+      end
 
     ctx = %{
       protocol: protocol,
@@ -246,10 +253,9 @@ defmodule LoadTest.LargeFileClient do
       mode: mode,
       delay_ms: delay_ms,
       verify_integrity: verify_integrity,
-      expected_hash: expected_hash,
+      expected: expected,
       methods: methods,
-      abort_ratio: abort_ratio,
-      suffix: suffix
+      abort_ratio: abort_ratio
     }
 
     Enum.reduce(1..count, {[], conn}, fn i, {results, conn} ->
@@ -272,7 +278,7 @@ defmodule LoadTest.LargeFileClient do
     start_time = System.monotonic_time(:millisecond)
 
     case download_file(conn, path, start_time, ctx) do
-      {:ok, conn, status_code, bytes_received, ttfb, actual_hash} ->
+      {:ok, conn, status_code, bytes_received, ttfb, digest} ->
         increment_reused(ctx.protocol)
 
         result =
@@ -282,7 +288,7 @@ defmodule LoadTest.LargeFileClient do
             bytes_received,
             ttfb,
             start_time,
-            actual_hash,
+            download_valid?(digest, ctx.expected),
             path,
             ctx
           )
@@ -326,10 +332,10 @@ defmodule LoadTest.LargeFileClient do
 
       {:ok, conn, status_code, body, ttfb} ->
         increment_reused(ctx.protocol)
-        actual_hash = upload_hash(body)
+        valid = upload_valid?(upload_answer(body), ctx.expected)
 
         result =
-          build_download_result(i, status_code, size, ttfb, start_time, actual_hash, path, ctx)
+          build_download_result(i, status_code, size, ttfb, start_time, valid, path, ctx)
 
         {[result | results], conn}
 
@@ -339,14 +345,50 @@ defmodule LoadTest.LargeFileClient do
     end
   end
 
-  # The mock's answer is `{"bytes":…,"sha256":"…"}`; a profile may have
-  # appended to it on the way back, so the hash is read out, not decoded.
-  defp upload_hash(body) do
-    case Regex.run(~r/"sha256":"([0-9a-f]{64})"/, body || "") do
-      [_, hex] -> Base.decode16!(hex, case: :lower)
+  # The mock's answer is `[{"bytes":…,"sha256":"…","records":…,"marks":…}]`;
+  # a body profile rewrites it on the way back (wraps it, or marks it), so
+  # the fields are read out, not decoded, and its own marks counted.
+  defp upload_answer(body) do
+    body = body || ""
+
+    %{
+      sha256:
+        case Regex.run(~r/"sha256":"([0-9a-f]{64})"/, body) do
+          [_, hex] -> Base.decode16!(hex, case: :lower)
+          _ -> nil
+        end,
+      records: field_integer(body, "records"),
+      marks: field_integer(body, "marks"),
+      response_marks: length(:binary.matches(body, ~s("lt":"res")))
+    }
+  end
+
+  defp field_integer(body, name) do
+    case Regex.run(~r/"#{name}":(\d+)/, body) do
+      [_, n] -> String.to_integer(n)
       _ -> nil
     end
   end
+
+  # nil when integrity is not checked. A body profile marks the request
+  # once (Transform wraps it) or on every record (Script), and the answer
+  # on the way back once either way (it is one element).
+  defp upload_valid?(_answer, nil), do: nil
+  defp upload_valid?(answer, {:sha256, hash}), do: answer.sha256 == hash
+
+  defp upload_valid?(answer, {:marks, per, records}),
+    do:
+      answer.records == records and answer.marks == marks_expected(per, records) and
+        answer.response_marks == 1
+
+  defp download_valid?(_digest, nil), do: nil
+  defp download_valid?(digest, {:sha256, hash}), do: digest.sha256 == hash
+
+  defp download_valid?(digest, {:marks, per, records}),
+    do: digest.marks == marks_expected(per, records)
+
+  defp marks_expected(:one, _records), do: 1
+  defp marks_expected(:each, records), do: records
 
   defp upload_file(nil, _method, _path, _size, _abort?, _ctx), do: {:error, nil, :no_connection}
 
@@ -355,7 +397,7 @@ defmodule LoadTest.LargeFileClient do
       proxy_auth_headers(ctx) ++
         Common.get_test_headers() ++
         [
-          {"content-type", "application/octet-stream"},
+          {"content-type", "application/json"},
           {"content-length", Integer.to_string(size)}
         ]
 
@@ -375,7 +417,7 @@ defmodule LoadTest.LargeFileClient do
     stop_at = if abort?, do: div(size, 2), else: size
 
     with {:ok, conn, ref} <- Mint.HTTP.request(conn, method, path, headers, :stream),
-         {:ok, conn, sent} <- send_pattern(conn, ref, 0, stop_at) do
+         {:ok, conn, sent} <- send_payload(conn, ref, {size, 0, <<>>}, 0, stop_at) do
       if abort? do
         {:ok, conn} = Mint.HTTP.close(conn)
         {:aborted, conn, sent}
@@ -402,30 +444,34 @@ defmodule LoadTest.LargeFileClient do
     end
   end
 
-  # The payload pattern, `stop_at` bytes of it, in 64 KiB writes; over HTTP/2
-  # each write waits for flow-control window.
-  defp send_pattern(conn, _ref, sent, stop_at) when sent >= stop_at, do: {:ok, conn, sent}
+  # The JSON payload, `stop_at` bytes of it, chunk after chunk; over HTTP/2
+  # each write takes no more than the flow-control window, so a write can
+  # end anywhere in a chunk and the next one goes on from there.
+  # `{size, next_chunk, pending}`: the payload, the chunk to cut next, and
+  # what is left of the current one.
+  defp send_payload(conn, _ref, _source, sent, stop_at) when sent >= stop_at,
+    do: {:ok, conn, sent}
 
-  defp send_pattern(conn, ref, sent, stop_at) do
-    size = min(@upload_chunk, stop_at - sent)
+  defp send_payload(conn, ref, {size, index, <<>>}, sent, stop_at),
+    do: send_payload(conn, ref, {size, index + 1, JsonPayload.chunk(size, index)}, sent, stop_at)
 
+  defp send_payload(conn, ref, {size, index, pending} = source, sent, stop_at) do
     case window(conn, ref) do
       :stream_gone ->
         {:error, conn, :stream_closed_mid_upload}
 
       0 ->
         case Mint.HTTP.recv(conn, 0, 60_000) do
-          {:ok, conn, _responses} -> send_pattern(conn, ref, sent, stop_at)
+          {:ok, conn, _responses} -> send_payload(conn, ref, source, sent, stop_at)
           {:error, conn, reason, _responses} -> {:error, conn, reason}
         end
 
       room ->
-        # The pattern continues where the last write stopped: a window can
-        # cut a write at any byte, not only on the 16-byte period.
-        piece = binary_part(pattern_chunk(), rem(sent, 16), min(size, room))
+        take = Enum.min([byte_size(pending), room, stop_at - sent])
+        <<piece::binary-size(^take), rest::binary>> = pending
 
         case Mint.HTTP.stream_request_body(conn, ref, piece) do
-          {:ok, conn} -> send_pattern(conn, ref, sent + byte_size(piece), stop_at)
+          {:ok, conn} -> send_payload(conn, ref, {size, index, rest}, sent + take, stop_at)
           {:error, conn, reason} -> {:error, conn, reason}
         end
     end
@@ -444,16 +490,13 @@ defmodule LoadTest.LargeFileClient do
 
   defp window(_conn, _ref), do: @upload_chunk
 
-  # One period longer than a write, so a write can start at any offset in it.
-  defp pattern_chunk, do: :binary.copy(@payload_pattern, div(@upload_chunk, 16) + 1)
-
   defp build_download_result(
          i,
          status_code,
          bytes_received,
          ttfb,
          start_time,
-         actual_hash,
+         valid,
          path,
          ctx
        ) do
@@ -463,7 +506,7 @@ defmodule LoadTest.LargeFileClient do
 
     if success? do
       {hash_valid, integrity_verified} =
-        if ctx.verify_integrity, do: {actual_hash == ctx.expected_hash, true}, else: {nil, false}
+        if ctx.expected, do: {valid, true}, else: {nil, false}
 
       %{
         status: :success,
@@ -723,8 +766,8 @@ defmodule LoadTest.LargeFileClient do
 
     case Mint.HTTP.request(conn, "GET", path, headers, nil) do
       {:ok, conn, ref} ->
-        # Initialize streaming hash for integrity verification (only if enabled)
-        hash_state = if verify_integrity, do: :crypto.hash_init(:sha256), else: nil
+        # Initialize the streaming check (hash and marks) only if enabled
+        hash_state = if verify_integrity, do: digest_init(), else: nil
         receive_download(conn, ref, start_time, 0, nil, hash_state, nil, 0)
 
       {:error, conn, reason} ->
@@ -847,7 +890,7 @@ defmodule LoadTest.LargeFileClient do
        do: {:ok, conn, status_code, bytes_received, ttfb || 0, nil, IO.iodata_to_binary(body)}
 
   defp finish_receive(conn, status_code, bytes_received, ttfb, hash_state, nil) do
-    final_hash = if hash_state, do: :crypto.hash_final(hash_state), else: nil
+    final_hash = if hash_state, do: digest_final(hash_state), else: nil
     {:ok, conn, status_code, bytes_received, ttfb || 0, final_hash}
   end
 
@@ -880,7 +923,7 @@ defmodule LoadTest.LargeFileClient do
          ref,
          start_time
        ) do
-    new_hash = if hash, do: :crypto.hash_update(hash, data), else: nil
+    new_hash = if hash, do: digest_update(hash, data), else: nil
     {conn, status, bytes + byte_size(data), ttfb || elapsed_ms(start_time), new_hash, done?}
   end
 
@@ -901,51 +944,19 @@ defmodule LoadTest.LargeFileClient do
   # Payload integrity verification
   # =============================================================================
 
-  @doc """
-  Computes the expected SHA256 hash for a payload of given size.
-  The payload is a repeating 16-byte pattern: <<0, 1, 2, ..., 15>>.
-  Uses streaming hash to avoid memory issues with large payloads.
-  """
-  def compute_expected_hash(size_bytes),
-    do: size_bytes |> pattern_hash_state() |> :crypto.hash_final()
+  # A download is hashed and its `"lt":"res"` marks counted as it streams;
+  # which of the two is checked depends on the profile (`download_valid?/2`).
+  defp digest_init,
+    do: %{sha256: :crypto.hash_init(:sha256), marks: JsonPayload.counter(~s("lt":"res"))}
 
-  defp pattern_hash_state(size_bytes) do
-    chunk_size = 64 * 1024
-    pattern_chunk = :binary.copy(@payload_pattern, div(chunk_size, 16))
+  defp digest_update(digest, data),
+    do: %{
+      sha256: :crypto.hash_update(digest.sha256, data),
+      marks: JsonPayload.count(digest.marks, data)
+    }
 
-    num_full_chunks = div(size_bytes, chunk_size)
-    remaining = rem(size_bytes, chunk_size)
-
-    # Compute hash in chunks
-    hash_state = :crypto.hash_init(:sha256)
-
-    hash_state =
-      Enum.reduce(1..num_full_chunks, hash_state, fn _, state ->
-        :crypto.hash_update(state, pattern_chunk)
-      end)
-
-    hash_state =
-      if remaining > 0 do
-        :crypto.hash_update(hash_state, binary_part(pattern_chunk, 0, remaining))
-      else
-        hash_state
-      end
-
-    hash_state
-  end
-
-  # No pre-seeded cache: `@expected_hashes` was always an empty map, so the
-  # lookup could only ever miss. Compute directly rather than pretend to cache.
-  defp get_expected_hash(size_mb, suffix) do
-    if suffix == "" do
-      compute_expected_hash(size_mb * 1024 * 1024)
-    else
-      (size_mb * 1024 * 1024)
-      |> pattern_hash_state()
-      |> :crypto.hash_update(suffix)
-      |> :crypto.hash_final()
-    end
-  end
+  defp digest_final(digest),
+    do: %{sha256: :crypto.hash_final(digest.sha256), marks: JsonPayload.total(digest.marks)}
 
   # =============================================================================
   # Protocol-aware tracker helpers
