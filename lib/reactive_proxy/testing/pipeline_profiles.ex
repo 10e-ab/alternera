@@ -191,11 +191,12 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
     with :ok <- test_mode(),
          {:ok, profile} <- check_profile(profile),
          {:ok, mode} <- check_mode(mode),
+         # Before anything is created: a refusal later leaves the profile installed.
+         :ok <- check_record_execution(mode, Keyword.get(opts, :record_execution, true)),
          :ok <- remove_pipelines(tenant_id),
          :ok <- remove_support(tenant_id),
          {:ok, ids} <- create_profile_or_undo(tenant_id, profile, opts),
          :ok <- put_body_transformations(tenant_id, profile in @body_profiles),
-         :ok <- check_record_execution(mode, Keyword.get(opts, :record_execution, true)),
          {:ok, version} <- apply_mode(tenant_id, mode, opts) do
       {:ok, %{pipeline_ids: ids, compiled_version: version}}
     else
