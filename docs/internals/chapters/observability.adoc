@@ -364,8 +364,10 @@ performance metrics, and `DataCleanupWorker` deletes its rows by id
 against the same retention, `performance_metrics_retention` counted in
 the tenant's partition periods (`Partition.Period.retention_cutoff/2`;
 0 keeps them). `TenantDeletion` purges it with the tenant. `pipeline_id`
-carries no foreign key, so a deleted pipeline keeps its history and the
-Metrics tab names it as deleted.
+carries no foreign key, so a deleted pipeline keeps its history; each row
+also records `pipeline_name`, read once per tenant at the flush, so the
+Metrics tab still names that history after the pipeline is gone, marked
+as deleted.
 
 `snapshot_at` is the *start* of the interval. The flush derives it by
 subtracting the measured elapsed time from the clock instead of stamping

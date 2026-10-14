@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Telemetry.PipelineMetricsTest do
   """
   use ReactiveProxy.DataCase, async: false
 
+  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Proxy.TrafficQuery
@@ -70,7 +71,11 @@ defmodule ReactiveProxy.Telemetry.PipelineMetricsTest do
     |> Map.new(&{&1.pipeline_id, &1})
   end
 
-  defp range, do: [from: DateTime.add(DateTime.utc_now(), -3_600), to: DateTime.utc_now()]
+  # A minute ahead, as `PerformanceMetricsV2Test` reads: the range reads
+  # bound the UUIDv7 id, and after a burst of inserts (another file's) an id
+  # can carry a time a little past the wall clock, which `to: now` drops.
+  defp range,
+    do: [from: DateTime.add(DateTime.utc_now(), -3_600), to: DateTime.add(DateTime.utc_now(), 60)]
 
   describe "a flush" do
     test "writes the tenant's pipeline columns and a row per pipeline", ctx do
@@ -99,6 +104,17 @@ defmodule ReactiveProxy.Telemetry.PipelineMetricsTest do
       assert rows[ctx.a].node == to_string(Node.self())
 
       assert %{matched: 1, failed: 1, executions_written: 1, request_avg: 20.0} = rows[ctx.b]
+    end
+
+    test "records each pipeline's name as it is, nil for one already gone", ctx do
+      pipeline = insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Checkout rewrite"})
+
+      exchange(ctx.tenant.id, {1, 2, 3}, [cost(pipeline.id, 2, 3), cost(ctx.a, 1, 1)])
+      flush!()
+
+      rows = pipeline_rows(ctx.tenant.id)
+      assert rows[pipeline.id].pipeline_name == "Checkout rewrite"
+      assert rows[ctx.a].pipeline_name == nil
     end
 
     test "counts a written row with no pipeline for the tenant alone", ctx do
@@ -138,6 +154,30 @@ defmodule ReactiveProxy.Telemetry.PipelineMetricsTest do
       end
 
       :ok
+    end
+
+    test "names a pipeline by the newest name its rows recorded", ctx do
+      for name <- ["Old name", "New name"] do
+        PipelineMetricSnapshot
+        |> Ash.Changeset.for_create(:create, %{
+          pipeline_id: ctx.b,
+          pipeline_name: name,
+          node: "node@a",
+          snapshot_at: DateTime.utc_now(),
+          matched: 1
+        })
+        |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+      end
+
+      metrics =
+        PerformanceMetrics.get_pipeline_metrics(
+          ctx.tenant.id,
+          range() ++ [include_current: false]
+        )
+
+      assert %{pipeline_name: "New name"} = Enum.find(metrics, &(&1.pipeline_id == ctx.b))
+      # The seeded rows of `a` recorded none.
+      assert %{pipeline_name: nil} = Enum.find(metrics, &(&1.pipeline_id == ctx.a))
     end
 
     test "folds a pipeline's minutes: weighted by matched, the worst minute's p95", ctx do

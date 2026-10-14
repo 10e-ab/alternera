@@ -910,7 +910,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
           PerformanceMetrics.get_pipeline_metrics(tenant_id, from: from, to: to, node: node)
 
         names = pipeline_names(tenant_id)
-        Enum.map(metrics, &Map.put(&1, :name, pipeline_row_name(&1.pipeline_id, names)))
+        Enum.map(metrics, &Map.put(&1, :name, pipeline_row_name(&1, names)))
       end)
     else
       socket
@@ -938,13 +938,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   end
 
   @doc """
-  The name a per-pipeline row shows: the pipeline's, or "Deleted pipeline"
-  and the first 8 characters of its id when the tenant no longer has it.
+  The name a per-pipeline row shows: the pipeline's as it is now; for one
+  the tenant no longer has, the name its snapshots recorded and
+  "(deleted)"; and "Deleted pipeline" with the first 8 characters of its id
+  when no snapshot recorded one either.
   """
-  def pipeline_row_name(pipeline_id, names) do
-    case Map.get(names, pipeline_id) do
-      nil -> "Deleted pipeline #{String.slice(to_string(pipeline_id), 0, 8)}"
-      name -> name
+  def pipeline_row_name(%{pipeline_id: pipeline_id} = row, names) do
+    case {Map.get(names, pipeline_id), Map.get(row, :pipeline_name)} do
+      {nil, nil} -> "Deleted pipeline #{String.slice(to_string(pipeline_id), 0, 8)}"
+      {nil, recorded} -> "#{recorded} (deleted)"
+      {name, _recorded} -> name
     end
   end
 

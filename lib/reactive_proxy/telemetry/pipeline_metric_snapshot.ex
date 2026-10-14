@@ -17,7 +17,9 @@ defmodule ReactiveProxy.Telemetry.PipelineMetricSnapshot do
   nodes per minute, orders of magnitude below the traffic tables. Pruned
   per tenant against `performance_metrics_retention` by `DataCleanupWorker`,
   and emptied with the tenant by `TenantDeletion`. `pipeline_id` has no
-  foreign key, so a deleted pipeline keeps its history.
+  foreign key, so a deleted pipeline keeps its history, and each row keeps
+  the pipeline's name as it was when the row was written (`pipeline_name`),
+  so that history still reads by name.
   """
 
   use Ash.Resource,
@@ -50,6 +52,7 @@ defmodule ReactiveProxy.Telemetry.PipelineMetricSnapshot do
 
       accept [
         :pipeline_id,
+        :pipeline_name,
         :node,
         :snapshot_at,
         :interval_seconds,
@@ -126,6 +129,13 @@ defmodule ReactiveProxy.Telemetry.PipelineMetricSnapshot do
       allow_nil? false
       public? true
       description "The pipeline; no foreign key, so a deleted pipeline keeps its history"
+    end
+
+    attribute :pipeline_name, :string do
+      allow_nil? true
+      public? true
+
+      description "The pipeline's name when the row was written; nil when it was already gone"
     end
 
     attribute :node, :string do

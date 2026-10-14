@@ -448,7 +448,9 @@ The cards, top to bottom:
   **Executions** written for it. The four times leave out the work
   around the steps, which the exchange shares between its pipelines and
   which is in the figures above them. A pipeline that has since been
-  deleted shows as **Deleted pipeline** and the start of its id. The
+  deleted keeps the name it had, marked **(deleted)**; one deleted before
+  its name was recorded shows as **Deleted pipeline** and the start of its
+  id. The
   table searches by name, sorts by any column (most matched first by
   default), pages 10 pipelines at a time, and keeps the search, the sort
   and the page in the URL.

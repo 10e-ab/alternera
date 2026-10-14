@@ -65,6 +65,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   """
 
   use GenServer
+  require Ash.Query
   require Logger
 
   alias ReactiveProxy.Proxy.AcceptWorkerSupervisor
@@ -366,7 +367,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   @doc """
   What each of a tenant's pipelines cost within a time range, one map per
   pipeline that applied or had an execution written in it, most matched
-  first: `pipeline_id`, `matched`, `failed`, `executions_written`, and
+  first: `pipeline_id`, `pipeline_name` (the newest name a row of the
+  range recorded, nil when none did), `matched`, `failed`,
+  `executions_written`, and
   `request_avg`/`request_p95`/`response_avg`/`response_p95`, its steps'
   own time per side in µs. Averages are weighted by `matched`; each p95 is
   the worst minute's, since a percentile of the merged population cannot be
@@ -407,6 +410,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp aggregate_pipeline_rows(pipeline_id, rows) do
     %{
       pipeline_id: pipeline_id,
+      # Rows come oldest first, this node's live minute (which has no name)
+      # last: the newest name recorded.
+      pipeline_name:
+        rows |> Enum.map(&Map.get(&1, :pipeline_name)) |> Enum.reject(&is_nil/1) |> List.last(),
       matched: sum_field(rows, :matched),
       failed: sum_field(rows, :failed),
       executions_written: sum_field(rows, :executions_written),
@@ -1908,14 +1915,23 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   # One row per pipeline that applied, or had an execution written, in the
-  # interval. A failed write is logged and costs that row alone.
+  # interval, with the pipeline's name as it is now (one read per tenant),
+  # so the row still reads by name once the pipeline is gone. A failed
+  # write is logged and costs that row alone.
   defp write_pipeline_snapshots(pipelines, snapshot_at, interval_seconds) do
+    names =
+      pipelines
+      |> Map.keys()
+      |> Enum.group_by(fn {tenant_id, _id} -> tenant_id end, fn {_tenant, id} -> id end)
+      |> Map.new(fn {tenant_id, ids} -> {tenant_id, pipeline_names(tenant_id, ids)} end)
+
     Enum.each(pipelines, fn {{tenant_id, pipeline_id}, window} ->
       attrs =
         window
         |> pipeline_snapshot_attrs()
         |> Map.merge(%{
           pipeline_id: pipeline_id,
+          pipeline_name: get_in(names, [tenant_id, pipeline_id]),
           node: to_string(Node.self()),
           snapshot_at: snapshot_at,
           interval_seconds: interval_seconds
@@ -1935,6 +1951,26 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
           )
       end
     end)
+  end
+
+  # id => name of the tenant's pipelines among `ids`; a pipeline deleted
+  # meanwhile has none. A failed read is logged and names nothing.
+  defp pipeline_names(tenant_id, ids) do
+    ReactiveProxy.Pipelines.Pipeline
+    |> Ash.Query.filter(id in ^ids)
+    |> Ash.Query.select([:id, :name])
+    |> Ash.read(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+    |> case do
+      {:ok, found} ->
+        Map.new(found, &{&1.id, &1.name})
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read pipeline names for tenant #{tenant_id}'s snapshots: #{inspect(error)}"
+        )
+
+        %{}
+    end
   end
 
   defp pipeline_snapshot_attrs(window) do

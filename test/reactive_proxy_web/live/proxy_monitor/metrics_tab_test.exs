@@ -2971,8 +2971,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
     test "pipeline_row_name/2 falls back to a deleted pipeline's short id" do
       id = "0192aaaa-bbbb-7ccc-8ddd-eeeeffff0000"
 
-      assert MetricsTab.pipeline_row_name(id, %{id => "Named"}) == "Named"
-      assert MetricsTab.pipeline_row_name(id, %{}) == "Deleted pipeline 0192aaaa"
+      row = %{pipeline_id: id, pipeline_name: nil}
+      assert MetricsTab.pipeline_row_name(row, %{id => "Named"}) == "Named"
+      assert MetricsTab.pipeline_row_name(row, %{}) == "Deleted pipeline 0192aaaa"
+
+      # The name the snapshots recorded, for a pipeline since deleted; the
+      # current name wins while it exists.
+      recorded = %{row | pipeline_name: "Checkout rewrite"}
+      assert MetricsTab.pipeline_row_name(recorded, %{}) == "Checkout rewrite (deleted)"
+      assert MetricsTab.pipeline_row_name(recorded, %{id => "Renamed"}) == "Renamed"
     end
   end
 
