@@ -114,9 +114,11 @@ defmodule ReactiveProxy.SystemTest.SSLMitmTest do
       assert HostnameMatcher.matches_pattern?("example.com", "*.example.com") == false
     end
 
-    test "wildcard does not match nested subdomains" do
-      # *.example.com should NOT match sub.www.example.com (multiple levels)
-      assert HostnameMatcher.matches_pattern?("sub.www.example.com", "*.example.com") == false
+    test "wildcard matches nested subdomains but never the apex" do
+      # *.example.com is a HostPattern suffix: every host below it at any
+      # depth, and not example.com itself.
+      assert HostnameMatcher.matches_pattern?("sub.www.example.com", "*.example.com") == true
+      assert HostnameMatcher.matches_pattern?("example.com", "*.example.com") == false
     end
 
     test "matches? convenience function with pattern list" do

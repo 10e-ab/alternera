@@ -2960,10 +2960,13 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     LiveOutput.finish_run(run_id)
   end
 
-  # 70 minutes — generous enough for any test run, prevents indefinite blocking
-  @port_timeout_ms 70 * 60 * 1_000
-  # Cap in-process accumulator at 500KB to match LiveOutput's @max_ets_bytes
-  @max_acc_bytes 500_000
+  # 120 minutes: the system suite runs about 80 minutes at 3,000 tests
+  # (2026-10), and this kills the process tree before StuckRunCleanupWorker
+  # fails the row at 130. Prevents indefinite blocking.
+  @port_timeout_ms 120 * 60 * 1_000
+  # Cap in-process accumulator at 2 MB to match LiveOutput's @max_ets_bytes
+  # (the system suite's log is about 1.1 MB at 3,000 tests, 2026-10).
+  @max_acc_bytes 2_000_000
   # Sentinel pattern emitted by run_load_test.sh / run_system_test.sh as the
   # last line before `exit`.  On macOS, BEAM helper processes (inet_gethost,
   # erl_child_setup) can keep the Port pipe's write-end open after the main

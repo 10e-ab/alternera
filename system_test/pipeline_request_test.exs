@@ -246,7 +246,7 @@ defmodule ReactiveProxy.SystemTest.PipelineRequestTest do
   end
 
   test "6. a branch and an answer read paths inside the variable the service's JSON went to",
-       %{ctx: ctx} do
+       ctx do
     {:ok, _} = TestServer.start()
 
     TestServer.add("/order",
@@ -265,7 +265,9 @@ defmodule ReactiveProxy.SystemTest.PipelineRequestTest do
       "value" => "shipped"
     }
 
-    H.create_pipeline!(ctx, "paths", "/reqsys-paths", %{
+    path = path(ctx, "reqsys-paths")
+
+    H.create_pipeline!(ctx, path, path, %{
       on_receive: [
         request_step(ctx, %{
           "url" => TestServer.url("/order"),
@@ -285,13 +287,13 @@ defmodule ReactiveProxy.SystemTest.PipelineRequestTest do
       ]
     })
 
-    {response, _} = SystemTestHelper.make_proxy_request(to: TestServer.url("/reqsys-paths"))
+    response = PipelineMatrix.send!(ctx, path: path <> "/echo")
 
-    assert response.status == 200
+    assert response.status == 200, "#{ctx.label}: #{response.status} #{inspect(response.error)}"
     assert response.body == "o-1 a-7"
   end
 
-  test "7. To rows write into paths of one variable, built field by field", %{ctx: ctx} do
+  test "7. To rows write into paths of one variable, built field by field", ctx do
     {:ok, _} = TestServer.start()
 
     TestServer.add("/stock",
@@ -306,7 +308,9 @@ defmodule ReactiveProxy.SystemTest.PipelineRequestTest do
       %{"output" => output, "to" => %{"in" => "vars", "name" => "ctx", "path" => path}}
     end
 
-    H.create_pipeline!(ctx, "path writes", "/reqsys-path-writes", %{
+    path = path(ctx, "reqsys-path-writes")
+
+    H.create_pipeline!(ctx, path, path, %{
       on_receive: [
         request_step(ctx, %{
           "url" => TestServer.url("/stock"),
@@ -316,9 +320,9 @@ defmodule ReactiveProxy.SystemTest.PipelineRequestTest do
       ]
     })
 
-    {response, _} = SystemTestHelper.make_proxy_request(to: TestServer.url("/reqsys-path-writes"))
+    response = PipelineMatrix.send!(ctx, path: path <> "/echo")
 
-    assert response.status == 200
+    assert response.status == 200, "#{ctx.label}: #{response.status} #{inspect(response.error)}"
 
     assert response.body ==
              ~s(202 3 {"upstream":{"status":202},"stock":{"sku":"a-7","left":3}})

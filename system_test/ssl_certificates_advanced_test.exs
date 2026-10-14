@@ -318,7 +318,9 @@ defmodule ReactiveProxy.SystemTest.SSLCertificatesAdvancedTest do
         {"www.example.com", "*.example.com", true},
         {"api.example.com", "*.example.com", true},
         {"example.com", "*.example.com", false},
-        {"sub.www.example.com", "*.example.com", false},
+        # A *.suffix wildcard matches every host below it at any depth
+        # (ReactiveProxy.HostPattern), never the suffix itself.
+        {"sub.www.example.com", "*.example.com", true},
         {"example.com", "example.com", true},
         {"www.google.com", "*.example.com", false}
       ]

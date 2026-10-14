@@ -15,9 +15,12 @@ defmodule ReactiveProxy.Observatory.LiveOutput do
 
   @table :observatory_live_output
   @pubsub ReactiveProxy.PubSub
-  # Stop accumulating in ETS beyond this size. Matches the raw_output cap in TestWorker.
-  # PubSub chunks are still broadcast regardless so live viewers see everything.
-  @max_ets_bytes 500_000
+  # Stop accumulating in ETS beyond this size. Matches the raw_output cap in
+  # TestWorker. PubSub chunks are still broadcast regardless so live viewers
+  # see everything; a viewer who opens the page later catches up from ETS
+  # only, so the cap must hold a whole run: the system suite's log is about
+  # 1.1 MB at 3,000 tests (2026-10) and was cut off halfway at 500 KB.
+  @max_ets_bytes 2_000_000
 
   @doc """
   Creates the ETS table. Called from application.ex at startup.

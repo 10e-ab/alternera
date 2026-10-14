@@ -962,7 +962,20 @@ header, `connection: close`, the `DATA` written as it comes, no
 terminator, trailers dropped, the connection closed after the stream
 ends), the rule the HTTP/1.1 codec follows for an H1 upstream. It does
 not own that socket. The forwarder keeps ownership, goes on reading the
-request body from it and feeds the translator chunk by chunk.
+request body from it and feeds the translator chunk by chunk. Two ways
+the upstream stream can vanish under that feed are not failures. A
+stream the holder released as refused (a `GOAWAY` whose `last_stream_id`
+is below it, or an upstream `RST_STREAM(REFUSED_STREAM)`) was never
+processed, so the translator opens it once more on a fresh holder when
+no response byte has been written and no request `DATA` has gone out
+(sent chunks are not retained; trailers are not either, so a
+trailer-terminated request is not replayed). And an upstream that
+answers in full before the request body has ended (RFC 9113 §8.1, a
+`303` to a `POST` whose body it never reads) has its stream released on
+the response's `END_STREAM`; the final `DATA` frame then finds no stream,
+and the translator drops it and completes the exchange with the response
+it already holds, instead of answering a 502 over a head still queued in
+its mailbox.
 `HeaderTranslator`
 and `TrailerTranslator` are the pure parts: pseudo-headers in and out,
 hop-by-hop headers dropped at the boundary, names lowercased on the H2

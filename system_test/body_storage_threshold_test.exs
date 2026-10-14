@@ -697,9 +697,16 @@ defmodule ReactiveProxy.SystemTest.BodyStorageThresholdTest do
       assert exchange.request_body_size == byte_size(over_threshold_payload)
     end
 
-    test "wildcard domain pattern matches correctly", %{tenant: tenant} do
-      # Test with wildcard pattern that should match localhost
-      {:ok, _} = SystemTestHelper.update_tenant_file_storage_domains(tenant, ["local*"])
+    test "a *.suffix entry covers hosts below it, never the apex, and a glob is refused",
+         %{tenant: tenant} do
+      # The list takes an exact host or a *.suffix wildcard (HostPattern's
+      # :exact and :suffix tiers); a glob such as local* is not a host.
+      assert {:error, {:api_error, 422, _}} =
+               SystemTestHelper.update_tenant_file_storage_domains(tenant, ["local*"])
+
+      # *.localhost matches every host below localhost at any depth and not
+      # localhost itself, so a request to localhost stays off the list.
+      {:ok, _} = SystemTestHelper.update_tenant_file_storage_domains(tenant, ["*.localhost"])
       Process.sleep(200)
 
       large_response = generate_large_payload(@large_payload_size)
@@ -721,10 +728,11 @@ defmodule ReactiveProxy.SystemTest.BodyStorageThresholdTest do
       exchange = SystemTestHelper.wait_for_exchange_by_test_id(tenant.id, test_id, timeout: 5000)
       assert exchange != nil
 
-      # Note: The current implementation uses String.ends_with? matching, not glob patterns
-      # So "local*" won't match "localhost" - it would need to be "localhost" or "*localhost"
-      # This test documents the current behavior - may need to be updated if pattern matching changes
-      Logger.info("Wildcard test result: storage_type=#{inspect(exchange.response_storage_type)}")
+      assert exchange.response_storage_type in [:inline_text, :inline_binary],
+             "Expected inline storage (truncated), got #{inspect(exchange.response_storage_type)}"
+
+      assert exchange.response_is_truncated == true,
+             "a *.localhost entry must not cover the apex host localhost"
     end
   end
 end

@@ -1129,6 +1129,62 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       Process.exit(upstream, :kill)
     end
 
+    # RFC 9113 §8.1: a server may answer in full before the request body has
+    # arrived (a 303 to a POST whose body it never reads). The holder then
+    # releases the stream on the response's END_STREAM, and the translator's
+    # final body send finds no stream. Before the fix that became a 502 with
+    # the real 303 unread in the mailbox (seen live 2026-10-14 in the
+    # status_code_edge_cases system test).
+    test "a complete response before the request body ended is served, not a 502" do
+      parent = self()
+
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, upstream_port} = :inet.port(listener)
+
+      upstream = spawn_link(fn -> scripted_early_answering_upstream(listener, parent) end)
+
+      {test_sock, server_sock} = loopback_pair()
+      :ok = :gen_tcp.controlling_process(server_sock, self())
+
+      request_line = {"POST", "/see-other", "HTTP/1.1"}
+
+      h1_headers = [
+        {"host", "127.0.0.1:#{upstream_port}"},
+        {"content-length", "4"}
+      ]
+
+      {:ok, handle} =
+        H1ToH2Translator.start(
+          server_sock,
+          request_line,
+          h1_headers,
+          {"127.0.0.1", upstream_port, :http},
+          tenant_id: Ecto.UUID.generate(),
+          request_end_stream?: false,
+          owner_pid: self()
+        )
+
+      ref = handle.ref
+
+      # The upstream has answered; give the holder time to dispatch the head
+      # and release the stream before the body's final frame is sent.
+      assert_receive {:upstream_answered}, 5_000
+      Process.sleep(200)
+
+      :ok = H1ToH2Translator.feed_body(handle, "data", true)
+
+      raw = recv_until(test_sock, "\r\n\r\n", 5_000)
+      assert String.starts_with?(raw, "HTTP/1.1 303")
+      assert raw =~ ~r/location: \/result/i
+
+      assert_receive {:h1_to_h2_translator, ^ref,
+                      {:exchange_done, %{status: 303, reason: :complete}}},
+                     5_000
+
+      :gen_tcp.close(test_sock)
+      Process.exit(upstream, :kill)
+    end
+
     test "refusal after trailers is NOT retried (trailers cannot be replayed)" do
       parent = self()
 
@@ -1307,6 +1363,33 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
 
     # Hold both sockets open until the test tears us down — closing early
     # would race a holder `{:closed, _}` broadcast into the exchange.
+    receive do
+      :never -> :ok
+    end
+  end
+
+  # Handshake, read the request HEADERS and answer at once with a complete
+  # 303 (HEADERS + END_STREAM) without waiting for the request body, then
+  # RST_STREAM(NO_ERROR) as RFC 9113 §8.1 allows.
+  defp scripted_early_answering_upstream(listener, parent) do
+    {:ok, s} = :gen_tcp.accept(listener, 5_000)
+    ps = h2_server_handshake(s)
+    {{:headers, sid, _es?, _eh?, _block}, _ps} = server_recv_frame_of_type(s, ps, :headers)
+
+    hpack = H2HpackCodecPair.new(4096, 4096)
+
+    {:ok, header_block, _hpack} =
+      H2HpackCodecPair.encode(hpack, [
+        {":status", "303"},
+        {"location", "/result"},
+        {"content-length", "0"}
+      ])
+
+    # HEADERS (END_HEADERS | END_STREAM), then RST_STREAM(NO_ERROR).
+    :ok = :gen_tcp.send(s, encode_frame(0x1, 0x5, sid, header_block))
+    :ok = :gen_tcp.send(s, encode_frame(0x3, 0, sid, <<0::32>>))
+    send(parent, {:upstream_answered})
+
     receive do
       :never -> :ok
     end

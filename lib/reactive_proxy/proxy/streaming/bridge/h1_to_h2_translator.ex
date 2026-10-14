@@ -884,28 +884,64 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         %{state | request_done?: true, request_data_sent?: true}
 
       {:error, :no_such_stream} = err ->
-        # The stream vanished between open and this send. If the holder
-        # released it as goaway-refused, its synthetic
-        # `{:rst_stream, REFUSED_STREAM}` was dispatched to us BEFORE this
-        # call was answered, so it is already in the mailbox — consume it as
-        # proof the upstream never processed the request (RFC 7540 §8.1.4:
-        # safe to retry). This final frame IS the whole unsent body (the
-        # retry guard requires no earlier chunk left), so replay it on a
-        # fresh holder. Any other cause of `:no_such_stream` (e.g. the
-        # upstream RST after processing) leaves no such evidence and takes
-        # the plain failure path below.
-        if consume_refused_stream_evidence(state) do
-          case try_refused_stream_retry(state, bytes) do
-            {:ok, state} -> state
-            :not_retryable -> fail_final_body_send(state, err)
-          end
-        else
-          fail_final_body_send(state, err)
-        end
+        final_send_without_stream(state, bytes, err)
 
       {:error, _} = err ->
         fail_final_body_send(state, err)
     end
+  end
+
+  # The stream vanished between open and the final send. Two causes are
+  # benign; anything else takes the plain failure path.
+  #
+  # If the holder released the stream as goaway-refused, its synthetic
+  # `{:rst_stream, REFUSED_STREAM}` was dispatched to us BEFORE the send
+  # was answered, so it is already in the mailbox — consume it as proof the
+  # upstream never processed the request (RFC 7540 §8.1.4: safe to retry).
+  # The final frame IS the whole unsent body (the retry guard requires no
+  # earlier chunk left), so replay it on a fresh holder.
+  #
+  # Or the upstream answered in full before the request body ended (RFC
+  # 9113 §8.1 — a server may send a complete response before the whole
+  # request arrives; a 303 to a POST whose body it does not read, say). The
+  # holder dispatched that response to us and released the stream. Either
+  # the loop already handled the whole response, or its head is still
+  # queued ahead of the send's reply. In both cases the request half is
+  # over — the upstream has no stream left to receive it on — and the
+  # exchange completes normally, not as a send failure.
+  defp final_send_without_stream(state, bytes, err) do
+    cond do
+      consume_refused_stream_evidence(state) ->
+        case try_refused_stream_retry(state, bytes) do
+          {:ok, state} -> state
+          :not_retryable -> fail_final_body_send(state, err)
+        end
+
+      state.response_done? ->
+        request_ended_by_early_response(state)
+
+      true ->
+        # Hand the queued head to the event loop now; the rest of the
+        # response follows from the mailbox in order.
+        case consume_early_response(state) do
+          {:ok, headers_event} ->
+            state
+            |> request_ended_by_early_response()
+            |> handle_outbound_event(headers_event)
+
+          :none ->
+            fail_final_body_send(state, err)
+        end
+    end
+  end
+
+  defp request_ended_by_early_response(state) do
+    Logger.debug(
+      "[H1ToH2Translator] upstream answered before the request body ended; " <>
+        "dropping the unsent final frame"
+    )
+
+    %{state | request_done?: true, request_data_sent?: true}
   end
 
   defp fail_final_body_send(state, {:error, reason}) do
@@ -956,6 +992,19 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       {:h2_stream, ^stream_ref, {:rst_stream, @h2_refused_stream}} -> true
     after
       0 -> false
+    end
+  end
+
+  # Non-blocking scan for a response head the holder dispatched for the
+  # CURRENT stream before releasing it (a complete response ahead of the
+  # request body). Consumed so the loop handles it exactly once, in order.
+  defp consume_early_response(state) do
+    stream_ref = state.stream_handle.ref
+
+    receive do
+      {:h2_stream, ^stream_ref, {:headers, _decoded, _end_stream?} = event} -> {:ok, event}
+    after
+      0 -> :none
     end
   end
 

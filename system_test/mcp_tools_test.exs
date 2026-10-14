@@ -22,6 +22,7 @@ defmodule ReactiveProxy.SystemTest.McpToolsTest do
   @moduletag :system_test
 
   alias ReactiveProxy.SystemTest.SystemTestHelper
+  alias ReactiveProxy.Testing.Variable
 
   @phoenix_port String.to_integer(System.get_env("PHOENIX_PORT", "4000"))
   @base_url "http://localhost:#{@phoenix_port}"
@@ -390,7 +391,7 @@ defmodule ReactiveProxy.SystemTest.McpToolsTest do
         )
 
       data = assert_mcp_success(resp)
-      assert data["value"] == "********"
+      assert data["value"] == Variable.masked_value()
       var_id = data["id"]
 
       # Cleanup via on_exit: an interrupted run must not leave an encrypted

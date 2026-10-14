@@ -84,6 +84,10 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   # (complexity is inherent to the flat field mapping with `||` defaults)
   # credo:disable-for-next-line Credo.Check.Refactor.CyclomaticComplexity
   defp struct_from_map(ex) do
+    # The termination atoms below go through String.to_existing_atom/1, and
+    # they only exist once the module whose constraints name them is loaded.
+    Code.ensure_loaded!(ReactiveProxy.Proxy.HttpExchange)
+
     struct(ReactiveProxy.Proxy.HttpExchange,
       id: ex["id"],
       tenant_id: ex["tenant_id"],
@@ -131,9 +135,16 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       pipeline_evaluation_time_us: ex["pipeline_evaluation_time_us"],
       # "pipeline" when a pipeline answered the exchange (Respond, On error).
       answered_by: ex["answered_by"],
+      original_request: ex["original_request"],
       original_response: ex["original_response"],
       # String-keyed, as stored (`Proxy.ExchangeMetadata.facts/1`).
       metadata: ex["metadata"] || %{},
+      rewritten_bodies: ex["rewritten_bodies"],
+      termination: parse_atom(ex["termination"]),
+      termination_reason: parse_atom(ex["termination_reason"]),
+      termination_phase: parse_atom(ex["termination_phase"]),
+      response_delivered_bytes: ex["response_delivered_bytes"],
+      response_advertised_bytes: ex["response_advertised_bytes"],
       test_executed: ex["test_executed"] || false,
       executed_test_id: ex["executed_test_id"],
       test_execution_id: ex["test_execution_id"],

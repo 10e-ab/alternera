@@ -1009,6 +1009,19 @@ defmodule ReactiveProxyWeb.TestController do
       # What happened to the exchange (`Proxy.ExchangeMetadata`): the parts a
       # step wrote a secret into, how its bodies went, its test's kind.
       metadata: ex.metadata,
+      # What a pipeline rewrote: the bodies, and the request / response
+      # heads as they were before a step changed them. Nil when nothing
+      # was rewritten. The pipeline system tests assert on these.
+      rewritten_bodies: ex.rewritten_bodies,
+      original_request: ex.original_request,
+      original_response: ex.original_response,
+      # How the exchange ended when the client did not get the whole
+      # response (`Proxy.Termination`), and how much of it was delivered.
+      termination: ex.termination,
+      termination_reason: ex.termination_reason,
+      termination_phase: ex.termination_phase,
+      response_delivered_bytes: ex.response_delivered_bytes,
+      response_advertised_bytes: ex.response_advertised_bytes,
       query_params: ex.query_params,
       # Use status_code from DB, return as 'status' for API
       status: ex.status_code,

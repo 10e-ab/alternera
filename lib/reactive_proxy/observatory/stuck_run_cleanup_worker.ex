@@ -4,7 +4,7 @@ defmodule ReactiveProxy.Observatory.StuckRunCleanupWorker do
 
   Runs every 5 minutes via cron. Marks as failed:
   - Runs in :pending for more than 5 minutes, unless they are QUEUED
-  - Runs in :running for more than 60 minutes
+  - Runs in :running for more than 130 minutes
 
   ⚠️ The queued exemption is load-bearing. Only one Observatory run executes at
   a time, so a run triggered behind a long one legitimately sits `:pending` for
@@ -16,7 +16,7 @@ defmodule ReactiveProxy.Observatory.StuckRunCleanupWorker do
   actually executing. A run marked queued with nothing running is not waiting
   for anything — it is stuck, and gets failed like any other.
 
-  Additionally cancels stale Oban jobs executing for more than 65 minutes
+  Additionally cancels stale Oban jobs executing for more than 135 minutes
   (intentionally staggered beyond the running timeout to allow normal cleanup first).
   """
 
@@ -31,7 +31,10 @@ defmodule ReactiveProxy.Observatory.StuckRunCleanupWorker do
   alias ReactiveProxy.Observatory.TestRun
 
   @pending_timeout_minutes 5
-  @running_timeout_minutes 60
+  # The system suite takes about 80 minutes at 3,000 tests (2026-10); a run
+  # that is still going at 130 is stuck, and TestWorker's 120-minute port
+  # timeout has already killed its process by then.
+  @running_timeout_minutes 130
 
   @impl Oban.Worker
   def perform(%Oban.Job{}) do
@@ -169,7 +172,7 @@ defmodule ReactiveProxy.Observatory.StuckRunCleanupWorker do
 
   # Note: Oban.cancel_job/1 only updates the job's DB state — it cannot terminate
   # an already-executing worker process. The actual process cleanup relies on the
-  # 70-minute port timeout in TestWorker.collect_port_output/3, which kills the
+  # 120-minute port timeout in TestWorker.collect_port_output/3, which kills the
   # OS process and returns. This cancellation prevents Oban from retrying the job
   # if it eventually returns, and keeps the jobs table clean.
   #
@@ -178,7 +181,7 @@ defmodule ReactiveProxy.Observatory.StuckRunCleanupWorker do
   defp cancel_stale_oban_jobs do
     import Ecto.Query
 
-    cutoff = DateTime.add(DateTime.utc_now(), -65, :minute)
+    cutoff = DateTime.add(DateTime.utc_now(), -135, :minute)
     instance_queues = ReactiveProxy.Observatory.instance_queue_like_pattern()
 
     stale_jobs =
