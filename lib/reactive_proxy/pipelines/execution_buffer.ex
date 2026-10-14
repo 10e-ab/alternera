@@ -88,8 +88,14 @@ defmodule ReactiveProxy.Pipelines.ExecutionBuffer do
     :ets.insert(@buffer_table, Enum.map(records, &{&1.id, {&1, at, mono}}))
     :ok
   rescue
-    ArgumentError ->
-      Logger.error("[ExecutionBuffer] buffer table missing on insert — executions not buffered")
+    # The table gone (its owner sits outside this process's supervision), or
+    # a row :ets refused: the caller writes the records directly.
+    error in ArgumentError ->
+      Logger.error(
+        "[ExecutionBuffer] executions not buffered, written directly instead: " <>
+          Exception.message(error)
+      )
+
       :error
   end
 
