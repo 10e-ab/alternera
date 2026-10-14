@@ -12,6 +12,8 @@ defmodule ReactiveProxy.Telemetry.PipelineMetricsTest do
   """
   use ReactiveProxy.DataCase, async: false
 
+  require Logger
+
   import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
   import ReactiveProxy.TestHelpers
 
@@ -115,6 +117,35 @@ defmodule ReactiveProxy.Telemetry.PipelineMetricsTest do
       rows = pipeline_rows(ctx.tenant.id)
       assert rows[pipeline.id].pipeline_name == "Checkout rewrite"
       assert rows[ctx.a].pipeline_name == nil
+    end
+
+    test "an exchange event without its times is logged and counts nothing", ctx do
+      # The test env logs nothing (`level: :none`); this module's error is
+      # the assertion.
+      Logger.put_module_level(PerformanceMetrics, :error)
+      on_exit(fn -> Logger.delete_module_level(PerformanceMetrics) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          :telemetry.execute(@exchange, %{match_us: 1}, %{
+            tenant_id: ctx.tenant.id,
+            pipelines: [cost(ctx.a, 1, 1)]
+          })
+
+          # A cost without `failed?` counts as not failed.
+          exchange(ctx.tenant.id, {1, 2, 3}, [%{id: ctx.a, request_us: 2, response_us: 3}])
+          flush!()
+        end)
+
+      assert log =~ "pipeline exchange event without its times"
+      assert tenant_row(ctx.tenant.id).pipeline_exchanges == 1
+      assert %{matched: 1, failed: 0} = pipeline_rows(ctx.tenant.id)[ctx.a]
+
+      # The handler is still attached: the next event is counted.
+      assert Enum.any?(
+               :telemetry.list_handlers([:reactive_proxy, :pipelines, :exchange]),
+               &(&1.id == "perf-metrics")
+             )
     end
 
     test "counts a written row with no pipeline for the tenant alone", ctx do

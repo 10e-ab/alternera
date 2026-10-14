@@ -3299,21 +3299,39 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp accumulate([:reactive_proxy, :pipelines, :apply, :stop], %{duration: d}, meta),
     do: with_tenant(meta, &MetricsAccumulator.sample(&1, :overhead_routing, d))
 
-  defp accumulate([:reactive_proxy, :pipelines, :exchange], m, meta) do
+  defp accumulate(
+         [:reactive_proxy, :pipelines, :exchange],
+         %{match_us: match, request_us: request, response_us: response},
+         meta
+       ) do
     with_tenant(meta, fn tenant_id ->
       MetricsAccumulator.count(tenant_id, :pipeline_exchanges)
-      MetricsAccumulator.sample(tenant_id, :pipeline_match, m.match_us)
-      MetricsAccumulator.sample(tenant_id, :pipeline_request, m.request_us)
-      MetricsAccumulator.sample(tenant_id, :pipeline_response, m.response_us)
+      MetricsAccumulator.sample(tenant_id, :pipeline_match, match)
+      MetricsAccumulator.sample(tenant_id, :pipeline_request, request)
+      MetricsAccumulator.sample(tenant_id, :pipeline_response, response)
 
-      for %{id: pipeline_id} = cost <- Map.get(meta, :pipelines, []), is_binary(pipeline_id) do
+      for %{id: pipeline_id, request_us: request_us, response_us: response_us} = cost <-
+            Map.get(meta, :pipelines, []),
+          is_binary(pipeline_id) do
         scope = {tenant_id, pipeline_id}
         MetricsAccumulator.count(scope, :matched)
-        if cost.failed?, do: MetricsAccumulator.count(scope, :failed)
-        MetricsAccumulator.sample(scope, :request, cost.request_us)
-        MetricsAccumulator.sample(scope, :response, cost.response_us)
+        if Map.get(cost, :failed?) == true, do: MetricsAccumulator.count(scope, :failed)
+        MetricsAccumulator.sample(scope, :request, request_us)
+        MetricsAccumulator.sample(scope, :response, response_us)
       end
     end)
+  end
+
+  # Without its three times the event is not one `Streaming.Recording`
+  # emits. Raising here would get the whole handler detached until the next
+  # flush re-attaches it, losing every other metric meanwhile: log it and
+  # count nothing.
+  defp accumulate([:reactive_proxy, :pipelines, :exchange], m, _meta) do
+    Logger.error(
+      "PerformanceMetrics: pipeline exchange event without its times: #{inspect(Map.keys(m))}"
+    )
+
+    :ok
   end
 
   defp accumulate([:reactive_proxy, :pipelines, :execution, :written], %{count: n}, meta) do
