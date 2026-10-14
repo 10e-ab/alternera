@@ -526,7 +526,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
         with_log(fn -> HttpTab.handle_async(:http_stats, {:exit, :killed}, dropped) end)
 
       assert result == {:noreply, dropped}
-      assert log == ""
+      # The capture is node-wide: another test's warning can land in it.
+      refute log =~ "[HTTP Tab]"
     end
 
     test "shows as a dash on every card", %{conn: conn, tenant: tenant} do

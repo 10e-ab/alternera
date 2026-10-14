@@ -409,7 +409,9 @@ defmodule ReactiveProxy.Pipelines.RunnerPlanBodyTest do
 
       {_first, filters} = Runner.stream_start(filters)
       {_out, filters} = Runner.stream_chunk(filters, "ab")
-      Process.sleep(20)
+      # Long beside the two 5 ms chunks, so a busy runner's slack on them
+      # cannot be mistaken for the wait being counted.
+      Process.sleep(100)
       {_out, filters} = Runner.stream_chunk(filters, "cd")
       {_last, summaries} = Runner.stream_finish(filters)
 
@@ -417,7 +419,7 @@ defmodule ReactiveProxy.Pipelines.RunnerPlanBodyTest do
                outcomes |> Runner.stream_outcomes(summaries) |> flat()
 
       assert time_us >= 10_000
-      assert time_us < 20_000
+      assert time_us < 100_000
       # The step's own time is its filter's, not the time it took to plan.
       assert outcome.time_us == time_us
     end
