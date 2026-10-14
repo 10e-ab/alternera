@@ -13,6 +13,13 @@ defmodule ReactiveProxy.MixProject do
       compilers: [:phoenix_live_view] ++ Mix.compilers(),
       listeners: [Phoenix.CodeReloader],
       consolidate_protocols: Mix.env() != :dev,
+      # Advisories reviewed and found not to apply; `mix hex.audit` and
+      # `mix deps.get` list them under "Ignored" instead of failing.
+      # CVE-2026-95105: Cloak's AES-CTR cipher is unauthenticated. The vault
+      # (config/runtime.exs) uses Cloak.Ciphers.AES.GCM for both its tags
+      # and nothing in the tree names the CTR cipher. No fixed release yet;
+      # drop this entry when Cloak ships one.
+      hex: [ignore_advisories: ["CVE-2026-95105"]],
       test_coverage: [tool: ExCoveralls],
       preferred_cli_env: [
         coveralls: :test,
