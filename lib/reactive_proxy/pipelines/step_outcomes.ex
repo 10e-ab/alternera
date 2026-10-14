@@ -24,7 +24,8 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
   alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Pipelines.StepVars
 
-  @entry_keys [:id, :path, :section, :phase, :type, :error_type, :branch, :caught]
+  @entry_keys [:id, :path, :section, :phase, :type, :error_type, :branch, :caught, :time_us]
+  @phases [:request, :request_body, :response, :response_body]
 
   @doc """
   Records `outcomes` (pipeline key → that pipeline's outcomes for `phase`,
@@ -118,7 +119,9 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
   One outcome as an execution summary records it (`Pipelines.Runner`'s
   outcome, the keys a recording keeps): the step id (absent for a step
   without one), `path`, `section`, `phase`, the plugin (or `type` for a
-  container), the outcome, the plugin's summary, the error and its type,
+  container), the outcome, `time_us` (the step's own time, its calls'
+  excluded; absent for a container and a step that did not run), the
+  plugin's summary, the error and its type,
   a choice's `branch`, a try's `caught`, a call's nested `calls`, the
   entries a lenient load skipped, and the variables after a step that
   wrote (a value over `StepVars.recorded_bytes/0` cut, `StepVars.cut/1`;
@@ -162,6 +165,44 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
       _outcome -> base
     end
   end
+
+  @doc """
+  The step time the pipelines' execution data records, in µs, by the phase
+  each step ran in (`request`, `request_body`, `response`, `response_body`):
+  every entry's `time_us`, the later phases' sub-entries and the calls
+  nested in them included. A pipeline without execution data adds nothing.
+  """
+  @spec step_time([map()]) :: %{atom() => non_neg_integer()}
+  def step_time(pipelines) when is_list(pipelines) do
+    zero = Map.new(@phases, &{&1, 0})
+
+    for %{execution_data: %{summary: %{steps: steps}}} <- pipelines,
+        step <- steps,
+        reduce: zero,
+        do: (acc -> entry_time(step, acc))
+  end
+
+  defp entry_time(entry, acc) when is_map(entry) do
+    acc =
+      case entry do
+        %{phase: phase, time_us: us} when phase in @phases and is_integer(us) ->
+          Map.update!(acc, phase, &(&1 + us))
+
+        _entry ->
+          acc
+      end
+
+    acc = Enum.reduce(List.wrap(Map.get(entry, :calls)), acc, &entry_time/2)
+
+    Enum.reduce(@phases, acc, fn phase, acc ->
+      case Map.get(entry, phase) do
+        %{} = later -> entry_time(later, acc)
+        _none -> acc
+      end
+    end)
+  end
+
+  defp entry_time(_entry, acc), do: acc
 
   # The entry for the outcome's node, by path; a node the request phase did
   # not visit gets an entry of its own.

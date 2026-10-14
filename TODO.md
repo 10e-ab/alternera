@@ -124,3 +124,11 @@ Ideas and features that might be worth exploring but aren't committed yet:
     at least as long as the longest pattern, run in the async commit task.
   - Documented in `docs/internals/chapters/recording.adoc` ("Redaction and
     masking").
+- [ ] Add pipeline metrics: what the pipelines cost per tenant and per
+  pipeline (matching, request and response step time, executions written),
+  beside the proxy metrics. The per-exchange time is in `metadata`; nothing
+  aggregates it yet.
+- [ ] Rename "the recording pipeline" (`docs/internals/chapters/recording.adoc`
+  title, `images/recording-pipeline.svg`) so it is not confused with the
+  user's pipelines (Pipelines, pipeline executions). Candidates: "the
+  recorder", "the recording path".

@@ -4,10 +4,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
   on screen: the expanded row's **Metadata** field, one line per fact that
   was set, and the search view's test badge, which names the kind (mock or
   spy) from the row's metadata without loading the test.
+
+  And where the pipelines' time went (`pipeline_time`): the table badge
+  shows the sum of matching, request and response and its tooltip names
+  each; the expanded row's Applied Pipelines line lists them. A row
+  recorded without it keeps the request-head time.
   """
   use ReactiveProxy.DataCase, async: true
 
   import Phoenix.LiveViewTest, only: [render_component: 2]
+  import ReactiveProxy.TestHelpers, only: [create_tenant: 1]
+  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
 
   alias ReactiveProxyWeb.Components.HttpExchangeComponents
 
@@ -74,6 +81,28 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
              ]
     end
 
+    test "names the pipeline time's pieces first" do
+      exchange =
+        exchange(%{
+          metadata: %{
+            "pipeline_time" => %{"match" => 5, "request" => 3, "response" => 2_889},
+            "test_kind" => "spy"
+          }
+        })
+
+      lines =
+        exchange
+        |> details()
+        |> metadata_field(exchange.id)
+        |> LazyHTML.query("p")
+        |> Enum.map(&LazyHTML.text/1)
+
+      assert lines == [
+               "Pipeline time: matching 5μs, request 3μs, response 2.89ms",
+               "Test: spy"
+             ]
+    end
+
     test "names the request headers and the spool" do
       exchange = exchange(%{metadata: %{"secrets" => ["request_headers"], "body" => ["spooled"]}})
       field = exchange |> details() |> metadata_field(exchange.id)
@@ -82,6 +111,101 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
       assert text =~ "request headers"
       assert text =~ "spooled"
       refute text =~ "Test:"
+    end
+  end
+
+  describe "the table's Pipelines badge" do
+    defp pipelines_badge(exchange) do
+      html =
+        render_component(&HttpExchangeComponents.pipelines_applied_badge/1,
+          pipelines_applied: true,
+          pipeline_mode: :compiled,
+          compiled_pipelines_version: 4,
+          pipeline_time: exchange.pipeline_evaluation_time_us,
+          pipeline_time_pieces: HttpExchangeComponents.pipeline_time_pieces(exchange),
+          exchange_id: exchange.id
+        )
+
+      [badge] =
+        html
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#pipelines-badge-#{exchange.id}")
+        |> Enum.to_list()
+
+      badge
+    end
+
+    defp title(badge), do: badge |> LazyHTML.attribute("title") |> hd()
+
+    test "shows matching + request + response and names them in the tooltip" do
+      badge =
+        pipelines_badge(
+          exchange(%{
+            pipeline_evaluation_time_us: 8,
+            metadata: %{"pipeline_time" => %{"match" => 5, "request" => 3, "response" => 2_889}}
+          })
+        )
+
+      assert badge |> LazyHTML.text() |> String.trim() == "2.9ms"
+
+      assert title(badge) ==
+               "Mode: Compiled · Version: v4 · " <>
+                 "Pipelines 2.9ms: matching 5μs, request 3μs, response 2.89ms"
+    end
+
+    test "without the pieces shows the request-head time, explained" do
+      badge = pipelines_badge(exchange(%{pipeline_evaluation_time_us: 8, metadata: %{}}))
+
+      assert badge |> LazyHTML.text() |> String.trim() == "8μs"
+      assert title(badge) =~ "Request-head pipeline time"
+      refute title(badge) =~ "matching 5"
+    end
+  end
+
+  describe "the Applied Pipelines line" do
+    defp applied(extra) do
+      tenant = create_tenant(%{})
+      pipeline = insert_pipeline(%{tenant_id: tenant.id, name: "Timed"})
+
+      exchange(
+        Map.merge(
+          %{
+            tenant_id: tenant.id,
+            pipelines_applied: true,
+            applied_pipeline_ids: [pipeline.id],
+            pipeline_evaluation_mode: :compiled,
+            pipeline_evaluation_time_us: 8
+          },
+          extra
+        )
+      )
+    end
+
+    test "lists the three pieces when the row has them" do
+      exchange =
+        applied(%{
+          metadata: %{"pipeline_time" => %{"match" => 5, "request" => 3, "response" => 2_889}}
+        })
+
+      doc = details(exchange)
+      [span] = doc |> LazyHTML.query("#exchange-pipeline-time-#{exchange.id}") |> Enum.to_list()
+
+      assert span |> LazyHTML.text() |> String.trim() ==
+               "matching 5μs · request 3μs · response 2.89ms"
+
+      assert span |> LazyHTML.attribute("title") |> hd() =~ "Matching: host check"
+      assert Enum.empty?(LazyHTML.query(doc, "#exchange-pipeline-head-time-#{exchange.id}"))
+    end
+
+    test "keeps the request-head time for a row without them" do
+      exchange = applied(%{metadata: %{}})
+      doc = details(exchange)
+
+      assert doc
+             |> LazyHTML.query("#exchange-pipeline-head-time-#{exchange.id}")
+             |> LazyHTML.text() =~ "8μs request head (matching and head steps)"
+
+      assert Enum.empty?(LazyHTML.query(doc, "#exchange-pipeline-time-#{exchange.id}"))
     end
   end
 

@@ -215,6 +215,76 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
     assert doc |> LazyHTML.query("#steps-4-request-body [data-body-summary]") |> Enum.count() == 0
   end
 
+  describe "each step's own time" do
+    test "a head-phase entry shows its time_us, live or from JSONB" do
+      doc =
+        render_steps([
+          %{plugin: "rewrite", phase: :request, outcome: :applied, summary: %{}, time_us: 12},
+          %{
+            "plugin" => "rewrite",
+            "phase" => "request",
+            "outcome" => "applied",
+            "summary" => %{},
+            "time_us" => 2_900,
+            "response" => %{"outcome" => "applied", "time_us" => 7}
+          }
+        ])
+
+      assert String.trim(text(doc, "#steps-1-time")) == "12 µs"
+      assert String.trim(text(doc, "#steps-2-time")) == "2.9 ms"
+
+      assert doc |> LazyHTML.query("#steps-2-time") |> LazyHTML.attribute("title") ==
+               ["This step's own time on the request head"]
+
+      assert text(doc, "#steps-2-response [data-step-time]") =~ "7 µs"
+    end
+
+    test "an entry recorded before steps were timed shows none" do
+      doc = render_steps([%{plugin: "rewrite", outcome: :applied, summary: %{}}])
+
+      assert doc |> LazyHTML.query("#steps-1-time") |> Enum.count() == 0
+      assert doc |> LazyHTML.query("[data-step-time]") |> Enum.count() == 0
+    end
+
+    test "a Call step's 0 is not shown; its callees show theirs" do
+      doc =
+        render_steps([
+          %{
+            plugin: "call",
+            phase: :request,
+            outcome: :called,
+            summary: %{},
+            time_us: 0,
+            calls: [%{plugin: "rewrite", phase: :request, outcome: :applied, time_us: 40}]
+          }
+        ])
+
+      assert doc |> LazyHTML.query("#steps-1-time") |> Enum.count() == 0
+      assert String.trim(text(doc, "#steps-1-calls-list-1-time")) == "40 µs"
+    end
+
+    test "a Script's summary time_us gives way to the step's own time" do
+      doc =
+        render_steps([
+          %{
+            plugin: "script",
+            phase: :request,
+            outcome: :applied,
+            summary: %{time_us: 5},
+            time_us: 9,
+            request_body: %{outcome: :applied, summary: %{time_us: 49_000}, time_us: 51_000}
+          }
+        ])
+
+      assert String.trim(text(doc, "#steps-1-time")) == "9 µs"
+      refute text(doc, "#steps-1") =~ "time_us"
+      assert String.trim(text(doc, "#steps-1-request-body [data-step-time]")) == "51.0 ms"
+
+      assert doc |> LazyHTML.query("#steps-1-request-body [data-body-summary]") |> Enum.count() ==
+               0
+    end
+  end
+
   describe "the tree" do
     test "containers show what they did; nodes are indented by depth; On error is marked" do
       doc =

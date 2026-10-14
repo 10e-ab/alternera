@@ -183,4 +183,56 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadataTest do
       assert merged.pipelines == [%{id: "p"}]
     end
   end
+
+  describe "put_pipeline_time/1" do
+    defp applied(steps, window) do
+      %ExchangeMetadata{
+        pipelines_applied: true,
+        pipeline_evaluation_time_us: window,
+        pipelines: [%{id: "p", execution_data: %{summary: %{steps: steps}}}]
+      }
+    end
+
+    test "matching is the engine's window less the request-head steps run in it" do
+      meta =
+        applied(
+          [
+            %{phase: :request, time_us: 30, request_body: %{phase: :request_body, time_us: 50}},
+            %{phase: :request, time_us: 20, response: %{phase: :response, time_us: 4}},
+            %{
+              phase: :response,
+              time_us: 6,
+              response_body: %{phase: :response_body, time_us: 2_889}
+            }
+          ],
+          58
+        )
+        |> ExchangeMetadata.put_pipeline_time()
+
+      assert meta.pipeline_time == %{match: 8, request: 100, response: 2_899}
+
+      assert ExchangeMetadata.facts(meta) == %{
+               "pipeline_time" => %{"match" => 8, "request" => 100, "response" => 2_899}
+             }
+
+      assert ExchangeMetadata.get(
+               %{"pipeline_time" => %{"match" => 8, "request" => 100, "response" => 2_899}},
+               :pipeline_time
+             ) ==
+               %{match: 8, request: 100, response: 2_899}
+    end
+
+    test "a window shorter than its steps' sum reads as no matching time" do
+      meta =
+        applied([%{phase: :request, time_us: 70}], 60) |> ExchangeMetadata.put_pipeline_time()
+
+      assert meta.pipeline_time == %{match: 0, request: 70, response: 0}
+    end
+
+    test "nothing when no pipeline applied" do
+      meta = ExchangeMetadata.put_pipeline_time(%ExchangeMetadata{pipeline_evaluation_time_us: 9})
+      assert meta.pipeline_time == nil
+      assert ExchangeMetadata.facts(meta) == %{}
+    end
+  end
 end

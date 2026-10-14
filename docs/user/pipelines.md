@@ -1653,7 +1653,10 @@ with `invalid_result`, with the message above. The step's
 left as it was. The [execution](#step-outcomes) records the type and the
 message, and the proxy's log names the tenant, the pipeline and the
 step, never the body. A script that returns nothing is skipped
-(`no_result`). When it ran, the step records its run time (`time_us`).
+(`no_result`). When it ran, the step records its run time (`time_us`),
+the script's run with the pipelines it called. The step's own time in
+the [execution](#step-outcomes) leaves those pipelines out and covers
+preparing the script's input and taking its result.
 
 ### The error a script handles
 
@@ -3010,6 +3013,11 @@ outcomes:
 | `streamed`    | The step changed the body as it passed, without holding it ([streaming](#streaming-the-body)); it shows the bytes it took and gave |
 | `disabled`    | The step is [disabled](#disabling-a-step); it did not run |
 
+Each step that ran shows the time it took in each phase it ran in. The
+pipelines a step called are not in its time: a Call step shows none,
+and the steps it called show theirs. A streamed step's time is what it
+spent on the body as it passed, not the time the body took to arrive.
+
 A step that also changed the response head shows that outcome on a
 **Response** line beneath it; a failed response step marks the execution
 as failed with its error, unless the request already did. A step that
@@ -3021,8 +3029,7 @@ For a pipeline with body transformations, the list also says per side
 whether they were **applied**, **streamed**, left the body **unchanged**
 or were **skipped** (with the reason), and names any action that was
 skipped. A
-body step's own line shows what its plugin recorded: a Script step its
-run time, and a skipped step its
+body step's own line shows what its plugin recorded: a skipped step its
 reason (`not_json`, `no_result`).
 The bodies themselves, as sent and after the pipelines, are under
 **Changes on this exchange**.

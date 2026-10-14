@@ -90,7 +90,9 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
     assert tracked.pipeline_evaluation_mode == :compiled
     assert tracked.headers["X-Shape"] == "1"
     assert tracked.directives == %{timeout_ms: 1_500}
-    assert applied |> Map.drop([:execution_data]) == matched
+    # The same but for the time each step took, which every run measures anew.
+    assert applied |> Map.drop([:execution_data]) |> untimed() == untimed(matched)
+    assert Enum.all?(applied.step_outcomes, &is_integer(&1.time_us))
   end
 
   test "a module compiled before the change still evaluates: its payload is rebuilt" do
@@ -232,4 +234,12 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
       assert result.module_name.evaluate_cascade(baked_request(%{path: "/other"})) == nil
     end
   end
+
+  defp untimed(pipeline),
+    do:
+      Map.update!(
+        pipeline,
+        :step_outcomes,
+        &Enum.map(&1, fn out -> Map.delete(out, :time_us) end)
+      )
 end

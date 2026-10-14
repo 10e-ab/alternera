@@ -125,7 +125,7 @@ page instead.
 | **Protocol**  | Client protocol → upstream protocol, e.g. HTTP/2 → HTTP/1.1           |
 | **Time**      | Response time; a live counter while the exchange is pending; muted on a terminated exchange, where it measures the tear-down rather than the upstream |
 | **Size**      | Request and response body sizes; ✂️ when a body was truncated, 🗜️ when it was stored decompressed; on a terminated exchange "↓ delivered / advertised" |
-| **Pipelines** | Whether pipelines acted on the exchange, with the evaluation mode and time; the badge opens the exchange's pipeline executions and [what they changed](#what-the-pipelines-changed). Under it, [what happened to the upstream](#what-happened-to-the-upstream) when it was not simply called, and **On error** when a pipeline's On error ran |
+| **Pipelines** | Whether pipelines acted on the exchange, with the evaluation mode and the time its pipelines took (matching, request and response steps together; the tooltip splits it); the badge opens the exchange's pipeline executions and [what they changed](#what-the-pipelines-changed). Under it, [what happened to the upstream](#what-happened-to-the-upstream) when it was not simply called, and **On error** when a pipeline's On error ran |
 | **Test**      | Whether a test matched, and whether its assertions passed; links to the execution |
 
 Columns drop out as the window narrows: **Dir** and **Protocol** first,
@@ -362,15 +362,20 @@ spins until the response arrives.
   to**: URL, request headers or body, response headers or body,
   variables), how its bodies went through the pipelines (**Body**: held
   whole or streamed, per side, and spooled to disk when a held body was
-  larger than the spool threshold) and whether a mock or a spy was its
-  test (**Test**). Exchanges recorded before this field existed show none.
+  larger than the spool threshold), whether a mock or a spy was its
+  test (**Test**) and where its pipelines' time went (**Pipeline time**).
+  Exchanges recorded before this field existed show none.
 - **Pipelines** — when pipelines applied: **Applied Pipelines**, the
   pipelines that matched, with the evaluation mode (**COMPILED** or
-  **INTERPRETED**), the request-head time and the compiled pipelines
-  version. The request-head time covers finding and matching the
-  pipelines and the steps on the request head; body steps and On send
-  steps run later and are not in it, and each records its own time in
-  the execution. **Show** opens every
+  **INTERPRETED**), the pipelines' time and the compiled pipelines
+  version. The time comes in three parts: **matching** (finding the
+  tenant's pipelines and matching them), **request** (the steps on the
+  request head and body) and **response** (the steps on the response
+  head and body, On send and On error included). The time the proxy
+  waits for a held body is in none of them. Each step also records its
+  own time in the execution. Exchanges recorded before the split show
+  the request-head time alone: matching and the request-head steps.
+  **Show** opens every
   pipeline execution for the exchange; **Edit** opens the pipeline. See
   [executions](pipelines.md#executions). **Outcome** says what a pipeline
   did to the upstream and whether its On error ran, naming the pipeline

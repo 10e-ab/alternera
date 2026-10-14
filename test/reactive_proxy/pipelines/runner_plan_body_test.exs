@@ -413,11 +413,13 @@ defmodule ReactiveProxy.Pipelines.RunnerPlanBodyTest do
       {_out, filters} = Runner.stream_chunk(filters, "cd")
       {_last, summaries} = Runner.stream_finish(filters)
 
-      assert [%{summary: %{time_us: time_us}}] =
+      assert [%{summary: %{time_us: time_us}} = outcome] =
                outcomes |> Runner.stream_outcomes(summaries) |> flat()
 
       assert time_us >= 10_000
       assert time_us < 20_000
+      # The step's own time is its filter's, not the time it took to plan.
+      assert outcome.time_us == time_us
     end
   end
 end

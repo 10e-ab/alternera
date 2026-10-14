@@ -1928,7 +1928,10 @@ window, repeated on every row of a cascade), and a `summary` of format 2
 (`"format" => 2`) holding `steps`, one entry per node the request phase
 visited, in execution order (`StepOutcomes.summary/1`): its `id` (when
 the prepared step has one), `path`, `section`, `plugin` (or `type` for a
-container), `outcome`, the plugin's own `summary`, `error` and
+container), `outcome`, `time_us` (the step's own time, as it was
+charged to the budget: a Call step's is 0 and its callees carry theirs, a
+streamed step's is its filter's over the whole body), the plugin's own
+`summary`, `error` and
 `error_type` for a failure, a choice's `branch`, a try's `caught`, a
 call's nested `calls`; next to them `answered_by`, `error` and
 `handled_by` from the cascade's stop, `cascaded`, `pipeline_order`, the

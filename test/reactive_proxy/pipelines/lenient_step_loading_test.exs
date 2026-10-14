@@ -219,7 +219,9 @@ defmodule ReactiveProxy.Pipelines.LenientStepLoadingTest do
           assert configuration_skipped =~ "retry_policy"
         end
 
-        assert compiled.step_outcomes == interpreted.step_outcomes
+        # Alike but for the time each step took, which every run measures anew.
+        assert untimed(compiled.step_outcomes) == untimed(interpreted.step_outcomes)
+        assert Enum.all?(compiled.step_outcomes, &is_integer(&1.time_us))
       end)
     end
   end
@@ -296,4 +298,6 @@ defmodule ReactiveProxy.Pipelines.LenientStepLoadingTest do
       result
     end
   end
+
+  defp untimed(outcomes), do: Enum.map(outcomes, &Map.delete(&1, :time_us))
 end

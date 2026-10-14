@@ -22,6 +22,7 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
   | `secrets` | set of `t:secret_part/0` | union | yes | `Pipelines.Runner` (`Pipelines.SecretParts`): each part a step that ran could write a tenant secret reference into, stamped with `secret_token`; a ForwardCall child starts with its call's |
   | `body` | set of `t:body_fact/0` | union | yes | `Streaming.BodyRewrite.record_on/3`, with each body phase's outcome; `:spooled` the door, when it records an exchange whose held body went to a file |
   | `test_kind` | `:mock` or `:spy` | last | yes | the door, when a mock answered or a spy was selected |
+  | `pipeline_time` | `t:pipeline_time/0` | last | yes | `put_pipeline_time/1`, when the exchange is recorded and a pipeline applied |
   | `pipelines_applied` | boolean | last | its column | `from_engine/3` |
   | `compiled_pipelines_version`, `pipeline_evaluation_time_us`, `pipeline_evaluation_mode` | integer, integer, atom | last | their columns | `from_engine/3` |
   | `record_execution` | boolean | last | no (gates `pipeline_executions` rows) | `from_engine/3` |
@@ -54,6 +55,7 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
 
   alias ReactiveProxy.Metadata
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Pipelines.StepOutcomes
 
   @secret_parts [
     :url,
@@ -80,6 +82,20 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
           | :variables
 
   @typedoc """
+  Where the pipelines' time went, in µs: `match` is the engine's request
+  window less the steps run in it (host check, lookup, matching and the
+  cascade's bookkeeping), `request` the steps on the request head and
+  body, `response` the steps on the response head and body (On send and
+  On error steps in the phase they ran in). Waiting for a held body is in
+  none of them.
+  """
+  @type pipeline_time :: %{
+          match: non_neg_integer(),
+          request: non_neg_integer(),
+          response: non_neg_integer()
+        }
+
+  @typedoc """
   How a body went through the pipelines: held whole for their steps, or
   streamed through them, per side; `:spooled` when a body held for them
   went to disk.
@@ -91,6 +107,7 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
     secrets: %{type: {:set, @secret_parts}, merge: :union, persist: true},
     body: %{type: {:set, @body_facts}, merge: :union, persist: true},
     test_kind: %{type: {:enum, [:mock, :spy]}, merge: :last, persist: true},
+    pipeline_time: %{type: {:map, [:match, :request, :response]}, merge: :last, persist: true},
     pipelines_applied: %{type: :boolean, merge: :last, persist: false},
     compiled_pipelines_version: %{type: :integer, merge: :last, persist: false},
     pipeline_evaluation_time_us: %{type: :integer, merge: :last, persist: false},
@@ -105,6 +122,7 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
   defstruct secrets: [],
             body: [],
             test_kind: nil,
+            pipeline_time: nil,
             pipelines_applied: false,
             compiled_pipelines_version: nil,
             pipeline_evaluation_time_us: nil,
@@ -230,6 +248,26 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
   @doc "Maps the matched pipelines (their execution data, outcomes and stops)."
   @spec update_pipelines(t(), ([map()] -> [map()])) :: t()
   def update_pipelines(%__MODULE__{} = meta, fun), do: %{meta | pipelines: fun.(meta.pipelines)}
+
+  @doc """
+  Sets `pipeline_time` from the pipelines' execution data
+  (`Pipelines.StepOutcomes.step_time/1`) and the engine's request window
+  (`pipeline_evaluation_time_us`), once every phase has run. Nothing when
+  no pipeline applied.
+  """
+  @spec put_pipeline_time(t()) :: t()
+  def put_pipeline_time(%__MODULE__{pipelines_applied: true} = meta) do
+    steps = StepOutcomes.step_time(meta.pipelines)
+    window = meta.pipeline_evaluation_time_us || 0
+
+    put(meta, :pipeline_time, %{
+      match: max(window - steps.request, 0),
+      request: steps.request + steps.request_body,
+      response: steps.response + steps.response_body
+    })
+  end
+
+  def put_pipeline_time(%__MODULE__{} = meta), do: meta
 
   @doc "A mock that answered the exchange (`:mock`) or a spy selected for it (`:spy`)."
   @spec put_test_kind(t(), :mock | :spy) :: t()
