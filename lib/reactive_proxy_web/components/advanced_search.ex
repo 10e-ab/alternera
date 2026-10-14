@@ -638,8 +638,13 @@ defmodule ReactiveProxyWeb.Components.AdvancedSearch do
   defp operators(fields, field), do: field_config(fields, field)[:operators] || []
   defp operator(op), do: op || "contains"
 
+  # By label: the catalogue is a map, and a map of more than 32 keys
+  # iterates in hash order, which put the picker in no order a reader could
+  # follow.
   defp field_options(fields, field) do
-    for {key, info} <- fields, do: {key, info.label, key == (field || "url")}
+    fields
+    |> Enum.sort_by(fn {_key, info} -> String.downcase(info.label) end)
+    |> Enum.map(fn {key, info} -> {key, info.label, key == (field || "url")} end)
   end
 
   defp operator_options(fields, field, op) do

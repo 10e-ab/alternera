@@ -2847,8 +2847,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
         |> render()
 
       assert row =~ "Checkout rewrite"
-      assert row =~ "1.5ms, 2.0ms"
-      assert row =~ "800μs, 950μs"
+
+      # One value per column.
+      for {col, value} <- [
+            {"request-avg", "1.5ms"},
+            {"request-p95", "2.0ms"},
+            {"response-avg", "800μs"},
+            {"response-p95", "950μs"}
+          ] do
+        assert view
+               |> element(
+                 "#pipelines-metrics-table [data-row-id='#{pipeline.id}'] [data-col-id='#{col}']"
+               )
+               |> render() =~ value
+      end
 
       gone =
         view

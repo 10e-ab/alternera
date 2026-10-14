@@ -1264,6 +1264,28 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
   # an Ash sort and filter work on them unchanged; load them to read them
   # off a row, as the search's in-memory sort does.
   calculations do
+    # The whole of it, what the table's Pipelines badge shows and its header
+    # sorts by: match, request and response. A row recorded with pipelines
+    # before `pipeline_time` existed has the engine's window, the time its
+    # badge shows; 0 when no pipeline applied.
+    calculate :pipeline_time_us,
+              :integer,
+              expr(
+                fragment(
+                  "CASE WHEN COALESCE(?, false) THEN COALESCE((?->'pipeline_time'->>'match')::bigint + (?->'pipeline_time'->>'request')::bigint + (?->'pipeline_time'->>'response')::bigint, ?) ELSE 0 END",
+                  pipelines_applied,
+                  metadata,
+                  metadata,
+                  metadata,
+                  pipeline_evaluation_time_us
+                )
+              ) do
+      public? true
+
+      description "Microseconds the pipelines took on the exchange: matching and the request " <>
+                    "and response phases; 0 when no pipeline applied."
+    end
+
     # The engine's window less its steps. A row without `pipeline_time`
     # (no pipeline applied, or recorded before the fact existed) has the
     # engine's window alone, which is all match when no step ran in it.

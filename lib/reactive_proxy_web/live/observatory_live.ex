@@ -4090,6 +4090,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                 load_test_tenant_id={@load_test_tenant_id}
                 system_test_tenant_id={@system_test_tenant_id}
                 timezone={@timezone}
+                search_range={search_range(assigns)}
               />
             </:expanded>
           </.reactive_expandable_table>
@@ -4230,6 +4231,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             run={@run}
             tenant_id={@system_test_tenant_id}
             timezone={@timezone}
+            search_range={@search_range}
             header_name="x-test-run-id"
             tenant_name="System Test"
           />
@@ -4456,6 +4458,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             run={@run}
             tenant_id={@load_test_tenant_id}
             timezone={@timezone}
+            search_range={@search_range}
             header_name="x-load-test-run-id"
             tenant_name="Load Test"
           />
@@ -7320,15 +7323,44 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
 
   # Returns {from_cutoff, to_cutoff} for time range filtering
   # from/to are DateTime or nil (nil means unbounded)
-  defp time_range_bounds(socket) do
-    case socket.assigns.time_range do
+  defp time_range_bounds(socket), do: range_bounds(socket.assigns)
+
+  # The page's time range as Search reads it from a URL, with the bounds it
+  # covers, for the run links (`ExchangeLink.build/5`): a link keeps the
+  # range the reader chose when it holds the run. nil without a range.
+  defp search_range(assigns) do
+    params =
+      case assigns.time_range do
+        "custom" ->
+          [
+            {"time_range", "custom"},
+            {"date_from", assigns.date_from},
+            {"date_to", assigns.date_to}
+          ]
+
+        range when range in [nil, ""] ->
+          []
+
+        range ->
+          case Periods.to_param(assigns.time_anchor) do
+            nil -> [{"time_range", range}]
+            at -> [{"time_range", range}, {"time_at", at}]
+          end
+      end
+
+    {from, to} = range_bounds(assigns)
+    %{params: params, from: from, to: to}
+  end
+
+  defp range_bounds(assigns) do
+    case assigns.time_range do
       # The shared parser, because this page's own copy required seconds: the
       # `datetime-local` inputs, the page's own default range and the chart
       # zoom all produce "2026-02-23T14:30", so both ends parsed to nil and a
       # custom range removed the time bound altogether.
       "custom" ->
-        {DatetimeHelpers.parse_datetime(socket.assigns.date_from, socket.assigns.timezone),
-         DatetimeHelpers.parse_datetime(socket.assigns.date_to, socket.assigns.timezone)}
+        {DatetimeHelpers.parse_datetime(assigns.date_from, assigns.timezone),
+         DatetimeHelpers.parse_datetime(assigns.date_to, assigns.timezone)}
 
       "" ->
         {nil, nil}
@@ -7337,15 +7369,15 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         {nil, nil}
 
       time_range ->
-        case {Periods.range_value(time_range), socket.assigns.time_anchor} do
+        case {Periods.range_value(time_range), assigns.time_anchor} do
           {nil, _anchor} ->
             {nil, nil}
 
           {range, nil} ->
-            {Periods.range_from(range, socket.assigns.timezone, DateTime.utc_now()), nil}
+            {Periods.range_from(range, assigns.timezone, DateTime.utc_now()), nil}
 
           {range, anchor} ->
-            Periods.bounds(range, anchor, socket.assigns.timezone, nil)
+            Periods.bounds(range, anchor, assigns.timezone, nil)
         end
     end
   end
@@ -8017,6 +8049,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   attr :header_name, :string, required: true
   attr :tenant_name, :string, required: true
 
+  attr :search_range, :map,
+    default: nil,
+    doc: "this page's time range for Search (`search_range/1`), kept when it holds the run"
+
   defp exchange_filter_link(%{tenant_id: tid} = assigns) when tid in [nil, ""] do
     ~H"""
     <div
@@ -8032,7 +8068,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     ~H"""
     <div class="pt-1">
       <.link
-        navigate={ExchangeLink.build(@run, @tenant_id, @timezone, @header_name)}
+        navigate={ExchangeLink.build(@run, @tenant_id, @timezone, @header_name, @search_range)}
         class="text-xs text-blue-600 dark:text-blue-400 hover:underline"
       >
         Filter HTTP exchanges by this run →

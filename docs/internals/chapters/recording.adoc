@@ -505,8 +505,10 @@ error run after the upstream failed) counts its steps' own time, through
 and neither is the execution's record, which is built and written off the
 request path. A request phase that `Pipelines.BodyMatch` ran
 provisionally and then ran again on the body counts once, the second
-run's. `Proxy.HttpExchange` reads the fact back as two calculations in
-SQL, `pipeline_match_us` (`match`, or `pipeline_evaluation_time_us` on a
+run's. `Proxy.HttpExchange` reads the fact back as three calculations in
+SQL: `pipeline_time_us`, the whole (the table badge's number, or
+`pipeline_evaluation_time_us` on a row with pipelines recorded before the
+fact), `pipeline_match_us` (`match`, or `pipeline_evaluation_time_us` on a
 row without the fact) and `pipeline_execution_us` (`request` plus
 `response`, 0 when no pipeline applied, nil on a row with pipelines
 recorded before the fact), so the search sorts and filters on them as on

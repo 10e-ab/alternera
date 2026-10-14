@@ -442,9 +442,10 @@ The cards, top to bottom:
   [pipeline time](recording.md#exchange-detail) is split into: matching,
   the request phases and the response phases, a held body's decoding and
   encoding included. **Per pipeline** lists each pipeline that applied in
-  the range: how many exchanges it matched, how many of its executions
-  failed and were written, and its own steps' **Request** and
-  **Response** time (average and P95). Those two leave out the work
+  the range: how many exchanges it **Matched**, how many of its
+  executions **Failed**, its own steps' time as **Request avg**,
+  **Request p95**, **Response avg** and **Response p95**, and the
+  **Executions** written for it. The four times leave out the work
   around the steps, which the exchange shares between its pipelines and
   which is in the figures above them. A pipeline that has since been
   deleted shows as **Deleted pipeline** and the start of its id. The

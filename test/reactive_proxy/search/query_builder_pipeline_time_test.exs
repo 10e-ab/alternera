@@ -84,23 +84,28 @@ defmodule ReactiveProxy.Search.QueryBuilderPipelineTimeTest do
   test "both fields are offered by the picker, labelled in milliseconds" do
     fields = QueryBuilder.supported_fields()
 
+    assert fields["pipeline_time_us"].label == "Pipeline Time (ms)"
     assert fields["pipeline_match_us"].label == "Pipeline Match Time (ms)"
     assert fields["pipeline_execution_us"].label == "Pipeline Execution Time (ms)"
   end
 
-  test "each row's halves", %{tenant: tenant} do
+  test "each row's whole and halves", %{tenant: tenant} do
     halves =
       []
       |> built()
-      |> Ash.Query.load([:pipeline_match_us, :pipeline_execution_us])
+      |> Ash.Query.load([:pipeline_time_us, :pipeline_match_us, :pipeline_execution_us])
       |> Ash.read!(authorize?: false, tenant: tenant.id)
-      |> Map.new(&{slug(&1), {&1.pipeline_match_us, &1.pipeline_execution_us}})
+      |> Map.new(
+        &{slug(&1), {&1.pipeline_time_us, &1.pipeline_match_us, &1.pipeline_execution_us}}
+      )
 
+    # Whole, match, execution. A legacy row's whole is the engine's window,
+    # what its badge shows.
     assert halves == %{
-             "none" => {3, 0},
-             "legacy" => {40, nil},
-             "slow-response" => {10, 1_000},
-             "slow-match" => {2_000, 5}
+             "none" => {0, 3, 0},
+             "legacy" => {40, 40, nil},
+             "slow-response" => {1_010, 10, 1_000},
+             "slow-match" => {2_005, 2_000, 5}
            }
   end
 
@@ -109,6 +114,13 @@ defmodule ReactiveProxy.Search.QueryBuilderPipelineTimeTest do
     assert matching(tenant, "pipeline_execution_us", "gt", "0") == ["slow-match", "slow-response"]
     assert matching(tenant, "pipeline_match_us", "gte", "1") == ["slow-match"]
     assert matching(tenant, "pipeline_match_us", "lt", "0.01") == ["none"]
+    assert matching(tenant, "pipeline_time_us", "gte", "1.01") == ["slow-match", "slow-response"]
+
+    assert matching(tenant, "pipeline_time_us", "gt", "0") == [
+             "legacy",
+             "slow-match",
+             "slow-response"
+           ]
   end
 
   test "sorts like a column, an unknown time first on desc as Postgres puts it",
@@ -121,6 +133,7 @@ defmodule ReactiveProxy.Search.QueryBuilderPipelineTimeTest do
       |> Enum.map(&slug/1)
     end
 
+    assert sorted.(:pipeline_time_us) == ["slow-match", "slow-response", "legacy", "none"]
     assert sorted.(:pipeline_execution_us) == ["legacy", "slow-response", "slow-match", "none"]
     assert sorted.(:pipeline_match_us) == ["slow-match", "legacy", "slow-response", "none"]
   end

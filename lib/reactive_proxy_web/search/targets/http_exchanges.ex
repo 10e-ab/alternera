@@ -231,8 +231,10 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
       :executed_test_id,
       :test_execution_id,
       :test_assertion_failed,
-      # The pipelines' time in two halves (calculations over `metadata`):
-      # the in-memory sort of a scan reads them off the row like a column.
+      # The pipelines' time, whole and in two halves (calculations over
+      # `metadata`): the in-memory sort of a scan reads them off the row
+      # like a column.
+      :pipeline_time_us,
       :pipeline_match_us,
       :pipeline_execution_us,
       proxy_user:
@@ -331,7 +333,8 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   @impl true
   def sort_fields,
     do:
-      ~w(id requested_at method url status_code response_time_us pipeline_match_us pipeline_execution_us)a
+      ~w(id requested_at method url status_code response_time_us pipeline_time_us pipeline_match_us
+           pipeline_execution_us)a
 
   # Always allowed (indexed / cheap) even when the result set is too large
   # for general column sorting. Must be a subset of sort_fields/0.

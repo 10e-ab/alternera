@@ -661,60 +661,72 @@
               >
                 <span class="truncate" title={row.pipeline_id}>{row.name}</span>
               </:col>
+              <%!-- One value per column, all the same width: two values under one
+                   header did not fit it, and the clipped header lost its start. --%>
               <:col
                 :let={row}
                 label="Matched"
                 field={:matched}
                 sortable={true}
-                class="w-28 flex justify-end"
+                class="w-32 flex justify-end"
               >
-                <span class="font-medium tabular-nums">{__MODULE__.format_number(row.matched)}</span>
+                <span class="tabular-nums">{__MODULE__.format_number(row.matched)}</span>
               </:col>
               <:col
                 :let={row}
                 label="Failed"
                 field={:failed}
                 sortable={true}
-                class="w-24 flex justify-end"
+                class="w-32 flex justify-end"
               >
                 <span class="tabular-nums">{__MODULE__.format_number(row.failed)}</span>
               </:col>
               <:col
                 :let={row}
-                label="Request (avg, p95)"
+                label="Request avg"
                 field={:request_avg}
                 sortable={true}
-                class="w-44 flex justify-end"
+                class="w-32 flex justify-end"
               >
-                <span class="font-mono tabular-nums">
-                  {__MODULE__.format_microseconds(row.request_avg)}, {__MODULE__.format_microseconds(
-                    row.request_p95
-                  )}
-                </span>
+                <span class="tabular-nums">{__MODULE__.format_microseconds(row.request_avg)}</span>
               </:col>
               <:col
                 :let={row}
-                label="Response (avg, p95)"
+                label="Request p95"
+                field={:request_p95}
+                sortable={true}
+                class="w-32 flex justify-end"
+              >
+                <span class="tabular-nums">{__MODULE__.format_microseconds(row.request_p95)}</span>
+              </:col>
+              <:col
+                :let={row}
+                label="Response avg"
                 field={:response_avg}
                 sortable={true}
-                class="w-44 flex justify-end"
+                class="w-32 flex justify-end"
               >
-                <span class="font-mono tabular-nums">
-                  {__MODULE__.format_microseconds(row.response_avg)}, {__MODULE__.format_microseconds(
-                    row.response_p95
-                  )}
-                </span>
+                <span class="tabular-nums">{__MODULE__.format_microseconds(row.response_avg)}</span>
               </:col>
               <:col
                 :let={row}
-                label="Executions written"
+                label="Response p95"
+                field={:response_p95}
+                sortable={true}
+                class="w-32 flex justify-end"
+              >
+                <span class="tabular-nums">{__MODULE__.format_microseconds(row.response_p95)}</span>
+              </:col>
+              <:col
+                :let={row}
+                label="Executions"
                 field={:executions_written}
                 sortable={true}
-                class="w-36 flex justify-end"
+                class="w-32 flex justify-end"
               >
-                <span class="tabular-nums">
-                  {__MODULE__.format_number(row.executions_written)}
-                </span>
+                <span class="tabular-nums" title="Execution records written for the pipeline">{__MODULE__.format_number(
+                  row.executions_written
+                )}</span>
               </:col>
             </.reactive_simple_table>
 

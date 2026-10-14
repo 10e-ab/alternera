@@ -1,7 +1,7 @@
 defmodule ReactiveProxyWeb.SearchPipelineTimeSortTest do
   @moduledoc """
-  The Pipelines column sorts by the pipelines' execution time
-  (`pipeline_execution_us`, a calculation over the exchange's metadata) the
+  The Pipelines column sorts by the pipelines' time, the number its badge
+  shows (`pipeline_time_us`, a calculation over the exchange's metadata) the
   way every other column sorts: over what a finished scan holds, in memory,
   and with one whole-set query once the count shows a paused scan's set to
   be small enough. The fixture makes the oldest row the slowest, so a scan
@@ -27,7 +27,7 @@ defmodule ReactiveProxyWeb.SearchPipelineTimeSortTest do
         current_tenant_id: tenant.id
       })
 
-    # Oldest first, execution time falling with recency: the slowest row
+    # Oldest first, pipeline time falling with recency: the slowest row
     # (r-1) is the oldest and the newest (r-32) the fastest.
     for i <- 1..@rows do
       exchange(tenant, "https://#{@marker}/r-#{i}", (@rows + 1 - i) * 100)
@@ -37,7 +37,7 @@ defmodule ReactiveProxyWeb.SearchPipelineTimeSortTest do
     {:ok, user: user}
   end
 
-  test "a finished scan sorts by execution time in memory, from the rows it holds", %{
+  test "a finished scan sorts by pipeline time in memory, from the rows it holds", %{
     conn: conn,
     user: user
   } do
@@ -50,7 +50,7 @@ defmodule ReactiveProxyWeb.SearchPipelineTimeSortTest do
     wait_until(view, & &1.scan_complete)
     assert has_element?(view, ~s(#{@header} [data-col-id="pipelines"][role="button"]))
 
-    render_click(view, "sort", %{"field" => "pipeline_execution_us", "direction" => "desc"})
+    render_click(view, "sort", %{"field" => "pipeline_time_us", "direction" => "desc"})
     assert url_order(view) == Enum.map(1..20, &"r-#{&1}")
     refute assigns(view).whole_set_sort_active
   end
@@ -71,7 +71,7 @@ defmodule ReactiveProxyWeb.SearchPipelineTimeSortTest do
     {:ok, view, _html} =
       live(
         log_in_user(conn, user),
-        "/search?url=#{@marker}&time_range=60&search_sort=pipeline_execution_us&search_dir=desc"
+        "/search?url=#{@marker}&time_range=60&search_sort=pipeline_time_us&search_dir=desc"
       )
 
     # The scan pauses one row short of r-1, the slowest; the whole-set query

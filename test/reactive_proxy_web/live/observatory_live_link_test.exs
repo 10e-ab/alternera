@@ -49,10 +49,19 @@ defmodule ReactiveProxyWeb.ObservatoryLiveLinkTest do
           "x-load-test-run-id"
         )
 
-      assert [condition] = decoded_conditions(url)
+      assert [condition, warmup] = decoded_conditions(url)
       assert condition["field"] == "load_test_run_id"
       assert condition["operator"] == "eq"
       assert condition["value"] == @run.id
+
+      # The warmup carries the run's id too; its cold starts are left out,
+      # in a row of its own the Search page can switch off.
+      assert %{
+               "field" => "load_test_scenario",
+               "operator" => "not_contains",
+               "value" => "warmup",
+               "enabled" => true
+             } = warmup
     end
 
     test "a header with no dedicated field keeps the generic headers eq {key, value} form" do
@@ -67,12 +76,12 @@ defmodule ReactiveProxyWeb.ObservatoryLiveLinkTest do
 
     test "both forms are conditions the search page actually accepts" do
       for header <- ["x-load-test-run-id", "x-test-run-id"] do
-        [condition] = decoded_conditions(ExchangeLink.build(@run, "t", "UTC", header))
+        conditions = decoded_conditions(ExchangeLink.build(@run, "t", "UTC", header))
 
         assert {:ok, :valid} =
                  QueryBuilder.validate_query(%{
                    "combinator" => "and",
-                   "conditions" => [condition]
+                   "conditions" => conditions
                  })
       end
     end
@@ -135,6 +144,76 @@ defmodule ReactiveProxyWeb.ObservatoryLiveLinkTest do
       params = ExchangeLink.time_range_params(run, "UTC") |> Map.new()
 
       assert params == %{"time_range" => ""}
+    end
+  end
+
+  # The link keeps the range the reader chose on the Observatory, and only
+  # brackets the run when that range misses it.
+  describe "the linking page's own range" do
+    defp time_params(url) do
+      url
+      |> URI.parse()
+      |> Map.fetch!(:query)
+      |> URI.decode_query()
+      |> Map.take(~w(time_range time_at date_from date_to))
+    end
+
+    test "is kept when it holds the run" do
+      current = %{params: [{"time_range", "60"}], from: ~U[2026-04-18 08:30:00Z], to: nil}
+
+      assert time_params(ExchangeLink.build(@run, "t", "UTC", "x-load-test-run-id", current)) ==
+               %{"time_range" => "60"}
+    end
+
+    test "is kept with its anchor, and a custom range with its dates" do
+      anchored = %{
+        params: [{"time_range", "1d"}, {"time_at", "2026-04-18"}],
+        from: ~U[2026-04-18 00:00:00Z],
+        to: ~U[2026-04-19 00:00:00Z]
+      }
+
+      assert time_params(ExchangeLink.build(@run, "t", "UTC", "x-load-test-run-id", anchored)) ==
+               %{"time_range" => "1d", "time_at" => "2026-04-18"}
+
+      custom = %{
+        params: [
+          {"time_range", "custom"},
+          {"date_from", "2026-04-18T08:00"},
+          {"date_to", "2026-04-18T10:00"}
+        ],
+        from: ~U[2026-04-18 08:00:00Z],
+        to: ~U[2026-04-18 10:00:00Z]
+      }
+
+      assert time_params(ExchangeLink.build(@run, "t", "UTC", "x-load-test-run-id", custom)) ==
+               %{
+                 "time_range" => "custom",
+                 "date_from" => "2026-04-18T08:00",
+                 "date_to" => "2026-04-18T10:00"
+               }
+    end
+
+    test "is replaced by the run's window when it misses the start or the end" do
+      bracket = %{
+        "time_range" => "custom",
+        "date_from" => "2026-04-18T08:59:55",
+        "date_to" => "2026-04-18T09:05:35"
+      }
+
+      starts_late = %{params: [{"time_range", "1"}], from: ~U[2026-04-18 09:01:00Z], to: nil}
+      ends_early = %{params: [{"time_range", "custom"}], from: nil, to: ~U[2026-04-18 09:04:00Z]}
+
+      for current <- [starts_late, ends_early] do
+        assert time_params(ExchangeLink.build(@run, "t", "UTC", "x-load-test-run-id", current)) ==
+                 bracket
+      end
+    end
+
+    test "is replaced when there is none" do
+      none = %{params: [], from: nil, to: nil}
+
+      assert %{"time_range" => "custom"} =
+               time_params(ExchangeLink.build(@run, "t", "UTC", "x-load-test-run-id", none))
     end
   end
 end

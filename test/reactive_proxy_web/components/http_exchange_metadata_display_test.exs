@@ -137,7 +137,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
 
     defp title(badge), do: badge |> LazyHTML.attribute("title") |> hd()
 
-    test "shows match and execution apart and names the pieces in the tooltip" do
+    test "shows the total and names match and execution in the tooltip" do
       badge =
         pipelines_badge(
           exchange(%{
@@ -146,11 +146,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
           })
         )
 
-      assert badge |> LazyHTML.text() |> String.split() |> Enum.join(" ") == "5μs · 2.89ms"
+      assert badge |> LazyHTML.text() |> String.trim() == "2.9ms"
 
       assert title(badge) ==
                "Mode: Compiled · Version: v4 · " <>
-                 "Match 5μs, execution 2.89ms (request 3μs, response 2.89ms)"
+                 "Pipelines 2.9ms: match 5μs, execution 2.89ms (request 3μs, response 2.89ms)"
     end
 
     test "without the pieces shows the request-head time, explained" do
