@@ -84,6 +84,7 @@ This means:
 
 - Use `mix precommit` alias when you are done with all changes and fix any pending issues
 - Use `mix test.changed` (`--list` to preview, `--base origin/main` for the whole branch) to run the tests that reference what changed; it takes seconds where the suite takes minutes. `mix precommit` runs it too; CI runs the full suite.
+- Test VMs run with `ELIXIR_ERL_OPTIONS="+sbwt none +sbwtdcpu none +sbwtdio none"` (CI job env, `scripts/run_parallel_tests.sh`, and the deploy user's `~/.bashrc` on the dev box): BEAM schedulers otherwise busy-wait and a suite pins every core between tests, starving the proxy container and the CI runner that share the 4-core host. Keep the three places in step.
 
 ### Recompiling after code changes
 

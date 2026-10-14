@@ -83,6 +83,11 @@ jobs:
       MIX_ENV: test
       DATABASE_HOST: postgres
       CONFIRM_DATA_LOSS: "yes"
+      # The runner shares its 4 cores with the proxy and with local runs.
+      # BEAM schedulers spin before they sleep, which shows as ~400% CPU in
+      # the gaps between tests and starves everything else on the box; the
+      # three flags make them sleep at once. A little slower, far quieter.
+      ELIXIR_ERL_OPTIONS: "+sbwt none +sbwtdcpu none +sbwtdio none"
 
     steps:
     - uses: actions/checkout@v7
