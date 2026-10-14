@@ -59,12 +59,15 @@ defmodule ReactiveProxy.Pipelines.ExecutionBufferTest do
       await_task(Engine.save_pipeline_executions(rows, exchange_id, ctx.tenant.id))
     end
 
-    assert :ets.info(@table, :size) == 6
-    assert {:ok, 6} = ExecutionBuffer.flush()
+    assert queued(exchanges) == 6
+    assert {:ok, flushed} = ExecutionBuffer.flush()
+    assert flushed >= 6
 
-    assert_received {:insert, %{count: 6}}
+    # One insert carried every exchange's rows (the batch holds 100).
+    assert_received {:insert, %{count: count}}
+    assert count >= 6
     refute_received {:insert, _}
-    assert :ets.info(@table, :size) == 0
+    assert queued(exchanges) == 0
     for exchange_id <- exchanges, do: assert(execution_count(exchange_id) == 2)
 
     assert_receive {:stream_batch, ^stream_type, batch}, 3_000
@@ -83,12 +86,12 @@ defmodule ReactiveProxy.Pipelines.ExecutionBufferTest do
       capture_log(fn ->
         await_task(Engine.save_pipeline_executions([good, poison], exchange_id, ctx.tenant.id))
 
-        assert {:ok, 1} = ExecutionBuffer.flush()
+        assert {:ok, _flushed} = ExecutionBuffer.flush()
       end)
 
     assert log =~ "salvaging row-by-row"
     assert execution_count(exchange_id) == 1
-    assert :ets.info(@table, :size) == 0
+    assert queued([exchange_id]) == 0
   end
 
   test "a parent's :shutdown drains the table before the buffer exits", ctx do
@@ -121,8 +124,8 @@ defmodule ReactiveProxy.Pipelines.ExecutionBufferTest do
       )
 
     assert {:ok, :buffered} = Engine.save_execution_records(records, exchange_id, ctx.tenant.id)
-    assert :ets.info(@table, :size) == 1
-    assert {:ok, 1} = ExecutionBuffer.flush()
+    assert queued([exchange_id]) == 1
+    assert {:ok, _flushed} = ExecutionBuffer.flush()
     assert execution_count(exchange_id) == 1
   end
 
@@ -178,6 +181,16 @@ defmodule ReactiveProxy.Pipelines.ExecutionBufferTest do
   defp await_task({:ok, task}) do
     ref = Process.monitor(task)
     assert_receive {:DOWN, ^ref, :process, ^task, :normal}, 5_000
+  end
+
+  # The table is the node's: a task another test started can queue into it
+  # while this one runs, so count only these exchanges' rows.
+  defp queued(exchange_ids) do
+    ids = MapSet.new(exchange_ids, &Ecto.UUID.dump!/1)
+
+    @table
+    |> :ets.tab2list()
+    |> Enum.count(fn {_id, {record, _at, _mono}} -> MapSet.member?(ids, record.exchange_id) end)
   end
 
   defp attach_insert_telemetry do
