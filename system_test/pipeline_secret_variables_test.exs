@@ -189,6 +189,14 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretVariablesBridgeTest do
     {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
 
     on_exit(fn ->
+      # The HTTP/1.1 inbound list drops `ws`/`wss`: left in place, it refuses
+      # case 6's upgrade (`:ws_not_allowed`) whenever that case runs later.
+      {:ok, _} =
+        SystemTestHelper.update_tenant_via_api(tenant.id, %{
+          allowed_inbound_protocols: tenant.allowed_inbound_protocols,
+          inbound_protocol_preference: tenant.inbound_protocol_preference
+        })
+
       tenant = SystemTestHelper.get_system_test_tenant()
       SystemTestHelper.update_tenant_outbound_protocol(tenant, :http1)
     end)

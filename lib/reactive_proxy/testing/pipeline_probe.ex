@@ -51,6 +51,37 @@ defmodule ReactiveProxy.Testing.PipelineProbe do
     end
   end
 
+  @doc """
+  The size of `path` on this node, 0 when it is missing: where a test starts
+  reading a log it then reads with `read_from/2`.
+  """
+  @spec file_size(String.t()) :: non_neg_integer()
+  def file_size(path) do
+    case File.stat(path) do
+      {:ok, %File.Stat{size: size}} -> size
+      {:error, _reason} -> 0
+    end
+  end
+
+  @doc """
+  What `path` on this node holds past `offset`: the lines a log gained while
+  a test ran, without moving the whole file over RPC.
+  """
+  @spec read_from(String.t(), non_neg_integer()) :: {:ok, binary()} | {:error, term()}
+  def read_from(path, offset) when is_integer(offset) and offset >= 0 do
+    with {:ok, file} <- :file.open(path, [:read, :binary, :raw]) do
+      try do
+        case :file.pread(file, offset, max(file_size(path) - offset, 0)) do
+          {:ok, data} -> {:ok, data}
+          :eof -> {:ok, ""}
+          {:error, _reason} = error -> error
+        end
+      after
+        :file.close(file)
+      end
+    end
+  end
+
   @doc "Count and total size of `spool_files/1`."
   @spec spool_summary(String.t() | :all) :: %{files: non_neg_integer(), bytes: non_neg_integer()}
   def spool_summary(tenant_id) do

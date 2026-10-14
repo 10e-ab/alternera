@@ -149,9 +149,10 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsSurfacesTest do
   end
 
   test "5. the proxy's log lines hold no secret value", ctx do
-    # The proxy node names its working directory; the logs are under it.
+    # The logs are on the proxy's node, under its working directory: sized
+    # and read there, not on this one.
     logs = Enum.map(~w(error.log debug.log), &Path.join(ProxyProbe.log_dir(), &1))
-    offsets = Map.new(logs, &{&1, size(&1)})
+    offsets = Map.new(logs, &{&1, ProxyProbe.file_size(&1)})
 
     # A failing exchange (undefined secret) and a working one (the secret sent).
     PipelineMatrix.send!(ctx, path: "/sf-undefined/echo")
@@ -166,23 +167,10 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsSurfacesTest do
     end
   end
 
-  defp size(path) do
-    case File.stat(path) do
-      {:ok, %{size: size}} -> size
-      {:error, _} -> 0
-    end
-  end
-
   defp read_from(path, offset) do
-    case File.open(path, [:read, :binary]) do
-      {:ok, file} ->
-        {:ok, _} = :file.position(file, offset)
-        data = IO.binread(file, :eof)
-        File.close(file)
-        if is_binary(data), do: data, else: ""
-
-      {:error, reason} ->
-        flunk("cannot read #{path}: #{inspect(reason)}")
+    case ProxyProbe.read_from(path, offset) do
+      {:ok, data} -> data
+      {:error, reason} -> flunk("cannot read #{path} on the proxy node: #{inspect(reason)}")
     end
   end
 end
