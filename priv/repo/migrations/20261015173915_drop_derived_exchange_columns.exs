@@ -48,6 +48,7 @@ defmodule ReactiveProxy.Repo.Migrations.DropDerivedExchangeColumns do
   (SELECT kv.value
    FROM jsonb_each_text(COALESCE(request_headers, '{}'::jsonb)) AS kv
    WHERE lower(kv.key) = 'user-agent'
+   ORDER BY kv.key COLLATE "C"
    LIMIT 1)
   """
 

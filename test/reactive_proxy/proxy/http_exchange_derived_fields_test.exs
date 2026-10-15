@@ -46,6 +46,22 @@ defmodule ReactiveProxy.Proxy.HttpExchangeDerivedFieldsTest do
     end
   end
 
+  # More than 32 keys, so the map iterates in hash order, not sorted.
+  test "two spellings: the calculation and user_agent/1 answer the same one", %{tenant: tenant} do
+    headers =
+      Map.new(1..40, &{"x-filler-#{&1}", "v"})
+      |> Map.merge(%{"user-agent" => "lower", "User-Agent" => "title", "USER-AGENT" => "upper"})
+
+    # "USER-AGENT" sorts first byte by byte.
+    assert HttpExchange.user_agent(headers) == "upper"
+    assert derived(tenant, %{request_headers: headers}).user_agent == "upper"
+  end
+
+  test "user_agent/1 is nil without the header or without headers" do
+    assert HttpExchange.user_agent(%{"accept" => "*/*"}) == nil
+    assert HttpExchange.user_agent(nil) == nil
+  end
+
   test "user_agent is nil when the request had none", %{tenant: tenant} do
     assert derived(tenant, %{request_headers: %{"accept" => "*/*"}}).user_agent == nil
     assert derived(tenant, %{request_headers: %{}}).user_agent == nil

@@ -89,7 +89,6 @@ defmodule ReactiveProxyWeb.TestController do
 
   import Ecto.Query
 
-  alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.SSL.TenantCertificate
   alias ReactiveProxy.Telemetry.PerformanceMetrics
@@ -1050,7 +1049,7 @@ defmodule ReactiveProxyWeb.TestController do
       # Derived from the row's own columns, as `HttpExchange`'s calculations
       # are: this projection reads the raw row through Ecto, where a
       # calculation is never loaded.
-      user_agent: HeaderUtils.get_header_case_insensitive(ex.request_headers, "user-agent"),
+      user_agent: HttpExchange.user_agent(ex.request_headers),
       auth_method: ex.auth_method,
       auth_ip: ex.auth_ip,
       requested_at: ex.requested_at,

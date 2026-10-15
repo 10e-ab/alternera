@@ -1267,12 +1267,14 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     end
 
     # `request_headers` keys are stored in the case the client sent them, so
-    # the lookup is case-insensitive.
+    # the lookup is case-insensitive. A map holding the header under two
+    # spellings answers the one whose key sorts first byte by byte, as
+    # `user_agent/1` does in Elixir, so the two never disagree.
     calculate :user_agent,
               :string,
               expr(
                 fragment(
-                  "(SELECT kv.value FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv WHERE lower(kv.key) = 'user-agent' LIMIT 1)",
+                  "(SELECT kv.value FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv WHERE lower(kv.key) = 'user-agent' ORDER BY kv.key COLLATE \"C\" LIMIT 1)",
                   request_headers
                 )
               ) do
@@ -1339,4 +1341,24 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
                     "exchange, steps and held bodies included; 0 when no pipeline applied."
     end
   end
+
+  @doc """
+  The `user_agent` calculation, in Elixir, for a caller that holds the
+  request headers already (masked ones, for an output that masks): the
+  value of the `user-agent` entry, whatever its case, or nil. A map holding
+  the header under two spellings answers the one whose key sorts first byte
+  by byte, as the calculation's `ORDER BY kv.key COLLATE "C"` does.
+  """
+  @spec user_agent(map() | nil) :: String.t() | nil
+  def user_agent(headers) when is_map(headers) do
+    headers
+    |> Enum.filter(fn {key, _value} -> String.downcase(to_string(key)) == "user-agent" end)
+    |> Enum.min_by(fn {key, _value} -> to_string(key) end, fn -> nil end)
+    |> case do
+      {_key, value} -> to_string(value)
+      nil -> nil
+    end
+  end
+
+  def user_agent(_headers), do: nil
 end
