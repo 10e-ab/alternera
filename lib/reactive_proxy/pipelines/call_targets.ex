@@ -42,9 +42,9 @@ defmodule ReactiveProxy.Pipelines.CallTargets do
   def fetch(_tenant_id, _target), do: :error
 
   defp cached(tenant_id) do
-    case :ets.lookup(:pipelines_cache, {tenant_id, :pipelines}) do
-      [{_key, pipelines}] -> pipelines
-      [] -> Engine.tenant_pipelines(tenant_id)
+    case Engine.cached_pipelines(tenant_id) do
+      :miss -> Engine.tenant_pipelines(tenant_id)
+      pipelines -> pipelines
     end
   end
 end

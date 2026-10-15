@@ -1079,8 +1079,14 @@ recording happens alongside the relay; see <<recording>>.
 `StreamBudget` is a per-tenant governor on concurrent in-flight upstream
 requests spanning both protocols: an HTTP/2 stream claims one slot, and so
 does one in-flight HTTP/1.1 request, so a tenant cannot escape its stream
-cap by switching protocols. Claims and releases are lock-free ETS
-operations from the caller's process. The budget is a governor rather than
+cap by switching protocols. Claims and releases run in the caller's
+process: each tenant's count is an `:atomics` counter, its reference in
+an ETS row written once and read by every claim. The count was the ETS
+row itself once, and every claim and release of a busy tenant queued on
+that row's lock, one in twenty for close to a millisecond. The tick that
+resets an idle tenant leaves its counter in place, at 0: a claim may hold
+the reference already, and a new counter would split the tenant's count
+between two. The budget is a governor rather than
 a hard wall: a claim over the limit is still admitted while a
 post-decrease grace window is open, or while the tenant's live H2
 connections collectively hold fewer streams than the
@@ -1131,8 +1137,10 @@ refusal and a warning is logged for at most one a second. The limit
 is the proxy setting `held_bytes_budget_bytes`
 (`REACTIVE_PROXY_HELD_BYTES_BUDGET_BYTES`), by default a quarter of the
 system's memory read from `:memsup` when the process starts, 1 GiB when
-that reads zero; 0 turns it off. Claims are ETS counter updates from the
-claiming process, the table reference kept in a `persistent_term`; this
+that reads zero; 0 turns it off. Claims are counted by the claiming
+process, the sum in an `:atomics` counter for the reason the stream
+budget's is and each claim a row of an ETS ledger under its own
+reference, the references kept in a `persistent_term`; this
 process monitors each claimant and gives a dead one's bytes back, and a
 release and the janitor both take the claim's ledger row, so a claim is
 given back once. `set_limit/2` replaces the limit of a running instance.

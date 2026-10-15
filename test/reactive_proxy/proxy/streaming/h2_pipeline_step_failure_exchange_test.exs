@@ -118,7 +118,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2PipelineStepFailureExchangeTest do
         tenant.id
       )
 
-    [{key, cached}] = :ets.lookup(:pipelines_cache, {tenant.id, :pipelines})
+    key = {tenant.id, :pipelines}
+    cached = Pipelines.Engine.cached_pipelines(tenant.id)
+    assert is_list(cached)
 
     identity = %{tenant_id: tenant.id, pipeline_id: pipeline.id, pipeline_name: "raises"}
 

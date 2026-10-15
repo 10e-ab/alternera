@@ -1,16 +1,13 @@
 defmodule ReactiveProxy.Telemetry.MetricsAccumulatorWindowTest do
   @moduledoc """
-  One reservoir must span the whole reporting window.
+  A window is read many times a minute (every read, every 5 s pool tick),
+  and every read takes what the accumulator holds. Each value must reach the
+  window exactly once, whichever read takes it: a histogram row is removed as
+  it is drained, and `PerformanceMetrics` adds it to the window.
 
-  `drain/0` used to remove the reservoir rows along with the counters, so
-  Algorithm R restarted from empty on every read — and reads happen several
-  times a minute (every `get_metrics`, every 5 s pool tick). Each read
-  therefore produced an independent sample of its own few seconds, which
-  `PerformanceMetrics` merged into a list it re-capped every time. A sample had
-  to survive every subsequent merge to reach the report, so the window
-  collapsed onto its most recent seconds: simulated with twelve equally-sized
-  drains, the last contributed 28.6% of the window and the first 1.6%, and a
-  p95 over a minute of drifting latency came out 25-35% wrong.
+  The duration series used to be reservoirs, copied rather than taken by a
+  read so that one reservoir spanned the window; histograms need neither the
+  copy nor a reset at rotation.
   """
 
   # async: false — clears and drains the global MetricsAccumulator table.
@@ -22,115 +19,54 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulatorWindowTest do
     MetricsAccumulator.init()
     MetricsAccumulator.clear()
 
-    # Deliberately does NOT touch the PerformanceMetrics singleton. Holding it
-    # across these tests looked like the obvious way to stop its window
-    # rotation clearing the reservoir mid-test, but `release_metrics/0`
-    # silently no-ops while the singleton is disabled and `:enable` does not
-    # clear the flag — so a hold taken here leaked into later files and made an
-    # unrelated CPU-baseline assertion fail. These tests work on the
+    # Deliberately does NOT touch the PerformanceMetrics singleton:
+    # `release_metrics/0` silently no-ops while the singleton is disabled, so
+    # a hold taken here leaked into later files. These tests work on the
     # accumulator directly instead.
     on_exit(&MetricsAccumulator.clear/0)
 
     :ok
   end
 
-  defp latencies(scope \\ "tenant-w") do
+  defp latency(scope \\ "tenant-w") do
     case MetricsAccumulator.drain() do
-      %{^scope => %{samples: %{latency: values}}} -> values
-      _ -> []
+      %{^scope => %{histograms: %{latency: histogram}}} -> histogram
+      _ -> %{}
     end
   end
 
-  describe "reading does not empty the reservoir" do
-    test "the same samples come back from read after read" do
-      for v <- 1..25, do: MetricsAccumulator.sample("tenant-w", :latency, v)
+  defp total(histogram), do: Enum.sum(for {_b, {n, _s}} <- histogram, do: n)
 
-      first = latencies()
-      assert length(first) == 25
+  test "a read takes the histogram: the next one sees only what came after" do
+    for v <- 1..25, do: MetricsAccumulator.histogram("tenant-w", :latency, v)
+    assert total(latency()) == 25
+    assert latency() == %{}
 
-      # Three more reads with no traffic in between must describe the same
-      # window, not an empty one. This is the whole fix in one assertion.
-      assert Enum.sort(latencies()) == Enum.sort(first)
-      assert Enum.sort(latencies()) == Enum.sort(first)
-      assert Enum.sort(latencies()) == Enum.sort(first)
-    end
-
-    test "counters are still emptied by the same read — the asymmetry is deliberate" do
-      MetricsAccumulator.count("tenant-w", :total_requests, 7)
-      MetricsAccumulator.sample("tenant-w", :latency, 1)
-
-      assert %{"tenant-w" => %{counts: %{total_requests: 7}}} = MetricsAccumulator.drain()
-
-      # Counter gone (exactness depends on take), sample still there.
-      drained = MetricsAccumulator.drain()
-      refute match?(%{"tenant-w" => %{counts: %{total_requests: _}}}, drained)
-      assert %{"tenant-w" => %{samples: %{latency: [1]}}} = drained
-    end
+    for v <- 1..5, do: MetricsAccumulator.histogram("tenant-w", :latency, v)
+    assert total(latency()) == 5
   end
 
-  describe "clear_samples/0" do
-    test "drops the reservoir so the next window starts empty" do
-      for v <- 1..25, do: MetricsAccumulator.sample("tenant-w", :latency, v)
-      assert length(latencies()) == 25
+  test "counters and histograms are taken by the same read" do
+    MetricsAccumulator.count("tenant-w", :total_requests, 7)
+    MetricsAccumulator.histogram("tenant-w", :latency, 1)
 
-      assert :ok = MetricsAccumulator.clear_samples()
-      assert latencies() == []
-    end
+    assert %{"tenant-w" => %{counts: %{total_requests: 7}, histograms: %{latency: _}}} =
+             MetricsAccumulator.drain()
 
-    test "a cleared reservoir refills at full rate, not at the old population's rate" do
-      # The `:seen` counts have to go with the values. Left behind, `sample/4`
-      # would still believe the reservoir held a full population and replace at
-      # `cap/seen`, so the new window would fill at a trickle instead of taking
-      # everything it is offered.
-      cap = MetricsAccumulator.sample_cap()
-      big = cap * 3
-
-      for v <- 1..big, do: MetricsAccumulator.sample("tenant-w", :latency, v)
-      MetricsAccumulator.clear_samples()
-
-      for v <- 1..20, do: MetricsAccumulator.sample("tenant-w", :latency, v)
-
-      # All 20 kept: well under the cap, so nothing should be sampled away.
-      assert length(latencies()) == 20
-    end
+    assert MetricsAccumulator.drain() == %{}
   end
 
-  describe "the window it feeds" do
-    test "early traffic keeps its share instead of being squeezed out by later reads" do
-      # Each round writes an equal number of samples tagged with its own round
-      # number and is then read, exactly as a 5 s tick reads the window. With
-      # equal rounds every round's fair share is 1/rounds. The old
-      # drain-and-remerge collapsed the early rounds to a small fraction of
-      # that; one reservoir over the whole run does not.
-      #
-      # Every sample goes to ONE shard. `sample/3` picks the calling scheduler's
-      # shard, and under load the test process migrates between schedulers: a
-      # shard written only in the early rounds is never replaced into again,
-      # so it hands back a full shard of round 0 and the window reads as ~45%
-      # round 0. The reservoir behaviour under test is per shard.
-      rounds = 40
-      shard = MetricsAccumulator.shard()
-      shard_cap = div(MetricsAccumulator.sample_cap(), :erlang.system_info(:schedulers))
-      per_round = shard_cap
+  test "values from every round of reads add up, the early ones included" do
+    rounds = 40
 
-      for round <- 0..(rounds - 1) do
-        for _ <- 1..per_round, do: MetricsAccumulator.sample("tenant-w", :latency, round, shard)
-        latencies()
+    added =
+      for round <- 1..rounds, reduce: %{} do
+        acc ->
+          for _ <- 1..100, do: MetricsAccumulator.histogram("tenant-w", :latency, round)
+          Map.merge(acc, latency(), fn _b, {n0, s0}, {n, s} -> {n0 + n, s0 + s} end)
       end
 
-      window = latencies()
-      first_round_share = Enum.count(window, &(&1 == 0)) / length(window)
-      fair = 1 / rounds
-
-      # Generously bounded so scheduler drift cannot flake it: the fair share
-      # is 2.5%, the old behaviour put round 0 far below 1%.
-      assert first_round_share > fair / 3,
-             "round 0 holds #{Float.round(first_round_share * 100, 2)}% of the window, " <>
-               "fair share is #{Float.round(fair * 100, 2)}% — early traffic is being " <>
-               "squeezed out, which is the bias this reservoir exists to avoid"
-
-      # And it is not over-represented either.
-      assert first_round_share < fair * 3
-    end
+    assert total(added) == rounds * 100
+    assert Enum.sum(for {_b, {_n, s}} <- added, do: s) == 100 * div(rounds * (rounds + 1), 2)
   end
 end

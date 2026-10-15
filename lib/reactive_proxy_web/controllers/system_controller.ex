@@ -629,6 +629,7 @@ defmodule ReactiveProxyWeb.SystemController do
       "body_inspect_max_bytes",
       "body_match_max_bytes",
       "spool_threshold_bytes",
+      "script_cache_max_entries",
       "streaming_h1_pool_size"
     ]
 

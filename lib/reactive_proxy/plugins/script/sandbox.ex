@@ -25,14 +25,25 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
 
   The VM checks `max_heap_size` only when the process collects garbage,
   and a string that Luerl doubles with `..` can grow in place, without a
-  collection. So a watchdog process, which starts the call process and
-  waits for it, also polls its heap and binaries every 10 ms and kills
-  it when they pass the limit. The watchdog kills it after the wall-clock
-  timeout too, and when the process that asked goes away first (a closed
-  connection), so no script outlives its request. It monitors rather than
-  links, so a call killed for its memory cannot take the request process
-  with it. What one library call can allocate at once is capped before it
-  happens (`Script.Limits`, a quarter of the limit).
+  collection. So the process that asked, which waits for the result
+  anyway, has the call process's heap and binaries read every 10 ms, by a
+  short-lived process that sends back their sum (the list of binaries is
+  copied into whoever reads it, and the process that asked is a
+  long-lived connection), and kills it when they pass the limit, and at
+  the wall-clock deadline too. It monitors rather than links, so a call killed for its memory
+  cannot take the request process with it. When the process that asked
+  goes away first (a closed connection), `Script.Reaper` kills the call
+  process, so no script outlives its request; it also kills one still
+  running 2 s past its deadline, which a request process that is gone, or
+  not scheduled, did not stop. What one library call can
+  allocate at once is capped before it happens (`Script.Limits`, a quarter
+  of the limit).
+
+  The call process sends its result straight to the process that asked.
+  A watchdog process per call did the polling before: its spawn, and the
+  result's hop through it, made every call wait for a scheduler twice
+  more, which on a busy node cost a Script call milliseconds for a few
+  tens of microseconds of work.
 
   A body is in the call as the `req.body` or `res.body` string; the limits
   count the bodies the call gets together ("body bytes" below). Each is
@@ -56,13 +67,15 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
   process that asked, never in the call process: the call process sends
   `{:call_pipeline, ref, pid, name}` and waits; the asking process, blocked
   in its receive for the result, runs the pipeline with the handler it
-  was given and replies `{ref, :call_reply, reply}`. The watchdog's clock
-  keeps running meanwhile, so a call counts against the step's time, and
-  a call asked for after the deadline is refused.
+  was given and replies `{ref, :call_reply, reply}`. The deadline holds
+  meanwhile, so a call counts against the step's time, and a call asked
+  for after the deadline is refused.
   """
 
   alias ReactiveProxy.Plugins.Script.Cache
   alias ReactiveProxy.Plugins.Script.Lua
+  alias ReactiveProxy.Plugins.Script.Reaper
+  alias ReactiveProxy.Plugins.Script.ReaperTable
 
   @timeout_ms 10_000
   @max_heap_floor_words 16 * 1024 * 1024
@@ -91,8 +104,10 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
   Runs the script `source` (hashed `hash`) within `env` (`Script.Lua.env/0`:
   the request and response it reads, the variables, the kind of result),
   in a limited process. `limits` overrides `:timeout_ms` and
-  `:max_heap_words` (tests use small ones) and `:cache` (the
-  `Script.Cache` to use).
+  `:max_heap_words` (tests use small ones), `:cache` (the
+  `Script.Cache` to use), `:tenant_id` (whose entries in it keep the
+  state; none for a call outside a tenant), `:reaper` (the
+  `Script.Reaper`) and `:reaper_table` (its `Script.ReaperTable`).
   """
   @spec run(String.t(), String.t(), Lua.env(), keyword()) :: result()
   def run(source, hash, env, limits \\ []) do
@@ -122,7 +137,7 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
     max_heap =
       Keyword.get_lazy(limits, :max_heap_words, fn -> max_heap_words(body_bytes) end)
 
-    cache = Keyword.get(limits, :cache, Cache)
+    cache = {Keyword.get(limits, :cache, Cache), Keyword.get(limits, :tenant_id)}
     max_bytes = max_heap * :erlang.system_info(:wordsize)
 
     spawn_opts = [
@@ -140,29 +155,128 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
     ref = make_ref()
     env = if calls, do: Map.put(env, :call, %{pid: caller, ref: ref}), else: env
     job = fn -> work(source, hash, env, cache, div(max_bytes, 4)) end
-    limits = %{timeout: timeout, max_bytes: max_bytes}
     deadline = System.monotonic_time(:millisecond) + timeout
 
-    {watchdog, watchdog_monitor} =
-      spawn_monitor(fn -> watch(caller, ref, job, spawn_opts, limits) end)
+    reaper = Keyword.get(limits, :reaper, Reaper)
+    reaper_table = Keyword.get(limits, :reaper_table, ReaperTable.table())
 
-    receive_result(ref, watchdog, watchdog_monitor, calls, deadline)
+    # The call process puts itself under the reaper before it runs anything:
+    # were this process to do it after the spawn, a kill between the two
+    # would leave a call nobody watches.
+    {worker, monitor} =
+      :erlang.spawn_opt(
+        fn ->
+          :ok = Reaper.watch(caller, self(), deadline, reaper, reaper_table)
+          send(caller, {ref, job.()})
+        end,
+        spawn_opts
+      )
+
+    # Where the memory readings come back (`measure/1`); closed when the call
+    # is settled, so a reading still on its way is dropped, not left in this
+    # process's mailbox.
+    meter = :erlang.alias()
+
+    call = %{
+      ref: ref,
+      worker: worker,
+      monitor: monitor,
+      deadline: deadline,
+      max_bytes: max_bytes,
+      meter: meter,
+      measuring?: false
+    }
+
+    result = await(call, calls)
+    :erlang.unalias(meter)
+    flush_meter(meter)
+    result
   end
 
-  defp receive_result(ref, watchdog, watchdog_monitor, calls, deadline) do
+  # The result, a pipeline call to serve, or the call process's end; every
+  # #{@poll_ms} ms in between, the deadline and the memory limit.
+  defp await(%{ref: ref, worker: worker, monitor: monitor, meter: meter} = call, calls) do
+    remaining = call.deadline - System.monotonic_time(:millisecond)
+
     receive do
       {^ref, result} ->
-        Process.demonitor(watchdog_monitor, [:flush])
+        Process.demonitor(monitor, [:flush])
         {result, calls && calls.state}
 
-      {:call_pipeline, ^ref, worker, name} ->
-        {reply, calls} = serve_call(calls, name, deadline)
-        send(worker, {ref, :call_reply, reply})
-        receive_result(ref, watchdog, watchdog_monitor, calls, deadline)
+      {:call_pipeline, ^ref, from, name} ->
+        {reply, calls} = serve_call(calls, name, call.deadline)
+        send(from, {ref, :call_reply, reply})
+        await(call, calls)
 
-      {:DOWN, ^watchdog_monitor, :process, ^watchdog, reason} ->
-        {{:error, {:crash, "the script's watchdog stopped: #{inspect(reason, limit: 5)}"}},
-         calls && calls.state}
+      {^meter, bytes} when bytes > call.max_bytes ->
+        {stop(call, :memory_limit), calls && calls.state}
+
+      {^meter, _bytes} ->
+        await(%{call | measuring?: false}, calls)
+
+      {:DOWN, ^monitor, :process, ^worker, :killed} ->
+        {killed_verdict(call), calls && calls.state}
+
+      {:DOWN, ^monitor, :process, ^worker, reason} ->
+        {{:error, {:crash, crash_message(reason)}}, calls && calls.state}
+    after
+      min(@poll_ms, max(remaining, 0)) -> tick(call, calls, remaining)
+    end
+  end
+
+  defp tick(call, calls, remaining) when remaining <= 0,
+    do: {stop(call, :timeout), calls && calls.state}
+
+  defp tick(%{measuring?: true} = call, calls, _remaining), do: await(call, calls)
+  defp tick(call, calls, _remaining), do: await(measure(call), calls)
+
+  # Killed by the VM for its heap, or by the reaper's sweep, which waits
+  # `Reaper.grace_ms/0` past the deadline (this process was not scheduled in
+  # time to stop the call itself): before then, only the VM kills.
+  defp killed_verdict(call) do
+    if System.monotonic_time(:millisecond) >= call.deadline + Reaper.grace_ms(),
+      do: :timeout,
+      else: :memory_limit
+  end
+
+  # The call process's memory is read by a process of its own, which sends
+  # back one number: `Process.info/2` copies a tuple per binary the call
+  # holds into whoever asks, and the process that asked is a long-lived
+  # connection. One reading at a time.
+  defp measure(%{worker: worker, meter: meter} = call) do
+    _ = spawn(fn -> send(meter, {meter, memory(worker)}) end)
+    %{call | measuring?: true}
+  end
+
+  defp flush_meter(meter) do
+    receive do
+      {^meter, _bytes} -> flush_meter(meter)
+    after
+      0 -> :ok
+    end
+  end
+
+  # Kills the call process and waits for it to be gone, then drops what it
+  # sent before it went (a result or a pipeline call arrives before its
+  # `:DOWN`): the process that asked is a long-lived connection, and a
+  # stray message would sit in its mailbox for good.
+  defp stop(%{ref: ref, worker: worker, monitor: monitor}, verdict) do
+    Process.exit(worker, :kill)
+
+    receive do
+      {:DOWN, ^monitor, :process, ^worker, _reason} -> :ok
+    end
+
+    flush_call(ref)
+    verdict
+  end
+
+  defp flush_call(ref) do
+    receive do
+      {^ref, _late} -> flush_call(ref)
+      {:call_pipeline, ^ref, _from, _name} -> flush_call(ref)
+    after
+      0 -> :ok
     end
   end
 
@@ -230,10 +344,12 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
   setup; default #{@timeout_ms}), `:max_heap_words` (default the floor,
   #{@max_heap_floor_words} words: a record's size is not known up front),
   `:idle_ms` (default #{@records_idle_ms}) after which a worker that got
-  no batch exits, `:cache`.
+  no batch exits, `:cache`, `:tenant_id`.
 
-  The process has the same `max_heap_size` and the same watchdog polling as
-  a single call (`run_with_calls/5`), monitors its caller, and goes back to
+  The process has the same `max_heap_size` as a single call
+  (`run_with_calls/5`) and the same #{@poll_ms} ms polling of its memory,
+  done by a watchdog of its own (one per streamed body, not per call),
+  monitors its caller, and goes back to
   the state just after setup every #{@records_per_reset} records, at the end of
   the batch that reaches it, so globals a script grows per record cannot
   grow without bound.
@@ -244,7 +360,7 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
     timeout = Keyword.get(limits, :timeout_ms, @timeout_ms)
     max_heap = Keyword.get(limits, :max_heap_words, @max_heap_floor_words)
     idle_ms = Keyword.get(limits, :idle_ms, @records_idle_ms)
-    cache = Keyword.get(limits, :cache, Cache)
+    cache = {Keyword.get(limits, :cache, Cache), Keyword.get(limits, :tenant_id)}
     max_bytes = max_heap * :erlang.system_info(:wordsize)
 
     spawn_opts = [
@@ -425,7 +541,7 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
 
   defp records_worker(caller, ref, {source, hash, env, cache}, max_string_bytes, idle_ms) do
     result =
-      case Cache.fetch(hash, source, cache) do
+      case fetch(hash, source, cache) do
         {:ok, prepared} -> Lua.setup_records(prepared, env, max_string_bytes)
         {:error, message} -> {:error, {:lua, message}}
       end
@@ -481,57 +597,6 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
     |> min(div(max_heap, 2))
   end
 
-  defp watch(caller, ref, job, spawn_opts, limits) do
-    caller_monitor = Process.monitor(caller)
-    watchdog = self()
-
-    {worker, worker_monitor} =
-      :erlang.spawn_opt(fn -> send(watchdog, {ref, job.()}) end, spawn_opts)
-
-    deadline = System.monotonic_time(:millisecond) + limits.timeout
-
-    await(%{
-      caller: caller,
-      caller_monitor: caller_monitor,
-      worker: worker,
-      worker_monitor: worker_monitor,
-      ref: ref,
-      deadline: deadline,
-      max_bytes: limits.max_bytes
-    })
-  end
-
-  defp await(%{ref: ref, worker: worker, worker_monitor: worker_monitor} = w) do
-    caller_monitor = w.caller_monitor
-    remaining = w.deadline - System.monotonic_time(:millisecond)
-
-    receive do
-      {^ref, result} ->
-        send(w.caller, {ref, result})
-
-      {:DOWN, ^worker_monitor, :process, ^worker, :killed} ->
-        send(w.caller, {ref, :memory_limit})
-
-      {:DOWN, ^worker_monitor, :process, ^worker, reason} ->
-        send(w.caller, {ref, {:error, {:crash, crash_message(reason)}}})
-
-      {:DOWN, ^caller_monitor, :process, _caller, _reason} ->
-        Process.exit(worker, :kill)
-    after
-      min(@poll_ms, max(remaining, 0)) ->
-        cond do
-          remaining <= 0 -> stop(w, :timeout)
-          memory(worker) > w.max_bytes -> stop(w, :memory_limit)
-          true -> await(w)
-        end
-    end
-  end
-
-  defp stop(w, result) do
-    Process.exit(w.worker, :kill)
-    send(w.caller, {w.ref, result})
-  end
-
   # The heap and the reference-counted binaries the worker holds, in
   # bytes: what `include_shared_binaries` counts, read without waiting for
   # a garbage collection.
@@ -546,8 +611,12 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
     end
   end
 
+  # The tenant's state from `Script.Cache`: the tenant is the owner whose
+  # limit keeps it.
+  defp fetch(hash, source, {cache, owner}), do: Cache.fetch(hash, source, cache, owner)
+
   defp work(source, hash, env, cache, max_string_bytes) do
-    case Cache.fetch(hash, source, cache) do
+    case fetch(hash, source, cache) do
       {:ok, prepared} ->
         if Map.get(env, :records),
           do: Lua.run_records(prepared, env, max_string_bytes),

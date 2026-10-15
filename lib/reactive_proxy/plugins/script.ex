@@ -614,7 +614,7 @@ defmodule ReactiveProxy.Plugins.Script do
   # long between batches too: one that left after its own idle time would
   # make the next batch wait out its timeout instead of failing at once.
   defp stream_limits(context) do
-    idle = [idle_ms: stream_total_ms(context)]
+    idle = [idle_ms: stream_total_ms(context), tenant_id: Map.get(context, :tenant_id)]
 
     case Map.get(context, :time_left_ms) do
       ms when is_integer(ms) and ms > 0 -> [timeout_ms: ms] ++ idle
@@ -818,6 +818,9 @@ defmodule ReactiveProxy.Plugins.Script do
           |> Map.put(:records_as, Map.get(opts, :records_as))
           |> Map.put(:omit, Map.get(opts, :omit)),
         else: env
+
+    # The tenant's script cache keeps the state.
+    limits = Keyword.put_new(limits, :tenant_id, Map.get(context, :tenant_id))
 
     # The step's time left is the sandbox's wall clock, unless a caller (a
     # test) set its own.

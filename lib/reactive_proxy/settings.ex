@@ -24,6 +24,7 @@ defmodule ReactiveProxy.Settings do
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Settings.Defaults
+  alias ReactiveProxy.SettingsCache
 
   # Delegate cache operations to internal SettingsCache GenServer
   defdelegate get_settings(tenant_id \\ nil), to: ReactiveProxy.SettingsCache
@@ -200,8 +201,7 @@ defmodule ReactiveProxy.Settings do
   Returns list of domains that are allowed to use file storage for large payloads (>64KB).
   """
   def get_save_large_payload_to_file_domains(tenant_id \\ nil) do
-    settings = get_settings(tenant_id)
-    Map.get(settings, :save_large_payload_to_file_domains, @default_empty_list)
+    SettingsCache.get_setting(tenant_id, :save_large_payload_to_file_domains, @default_empty_list)
   end
 
   # Protocol Control Settings
@@ -214,8 +214,7 @@ defmodule ReactiveProxy.Settings do
   Returns list of protocol atoms (e.g. [:http1, :https1, :h2c, :h2]).
   """
   def get_allowed_outbound_protocols(tenant_id) do
-    settings = get_settings(tenant_id)
-    Map.get(settings, :allowed_outbound_protocols, @default_outbound_protocols)
+    SettingsCache.get_setting(tenant_id, :allowed_outbound_protocols, @default_outbound_protocols)
   end
 
   @doc """
@@ -249,9 +248,7 @@ defmodule ReactiveProxy.Settings do
   See `docs/STREAMING_TENANT_SETTINGS.md` for tuning guidance.
   """
   def get_body_inspect_max_bytes(tenant_id) do
-    settings = get_settings(tenant_id)
-
-    case Map.get(settings, :body_inspect_max_bytes, 1_048_576) do
+    case SettingsCache.get_setting(tenant_id, :body_inspect_max_bytes, 1_048_576) do
       n when is_integer(n) -> min(n, Defaults.body_inspect_max_bytes_ceiling())
       _ -> 1_048_576
     end
@@ -266,7 +263,7 @@ defmodule ReactiveProxy.Settings do
   """
   @spec get_spool_threshold_bytes(String.t() | nil) :: pos_integer()
   def get_spool_threshold_bytes(tenant_id) do
-    case Map.get(get_settings(tenant_id), :spool_threshold_bytes) do
+    case SettingsCache.get_setting(tenant_id, :spool_threshold_bytes, nil) do
       n when is_integer(n) ->
         n
         |> max(Defaults.spool_threshold_min_bytes())
@@ -274,6 +271,20 @@ defmodule ReactiveProxy.Settings do
 
       _ ->
         Defaults.spool_threshold_bytes()
+    end
+  end
+
+  @doc """
+  The `script_cache_max_entries` of a tenant: how many prepared Script
+  states `Plugins.Script.Cache` keeps for it. The default
+  (`Defaults.script_cache_max_entries/0`, 256) when the setting is absent;
+  at most `Defaults.script_cache_max_entries_ceiling/0`.
+  """
+  @spec get_script_cache_max_entries(String.t() | nil) :: pos_integer()
+  def get_script_cache_max_entries(tenant_id) do
+    case SettingsCache.get_setting(tenant_id, :script_cache_max_entries, nil) do
+      n when is_integer(n) and n > 0 -> min(n, Defaults.script_cache_max_entries_ceiling())
+      _ -> Defaults.script_cache_max_entries()
     end
   end
 
@@ -305,8 +316,7 @@ defmodule ReactiveProxy.Settings do
   def body_transformations_enabled?(nil), do: false
 
   def body_transformations_enabled?(tenant_id) do
-    settings = get_settings(tenant_id)
-    Map.get(settings, :body_transformations_enabled, false) == true
+    SettingsCache.get_setting(tenant_id, :body_transformations_enabled, false) == true
   end
 
   @doc """
@@ -335,8 +345,7 @@ defmodule ReactiveProxy.Settings do
   Returns atom: :any, :same_only, :upgrade_only, or :explicit.
   """
   def get_protocol_bridging(tenant_id) do
-    settings = get_settings(tenant_id)
-    Map.get(settings, :protocol_bridging, :any)
+    SettingsCache.get_setting(tenant_id, :protocol_bridging, :any)
   end
 
   @doc """
@@ -390,7 +399,7 @@ defmodule ReactiveProxy.Settings do
   defp bridge_tenant_setting(nil, _key), do: nil
 
   defp bridge_tenant_setting(tenant_id, key) when is_binary(tenant_id) do
-    get_settings(tenant_id) |> Map.get(key)
+    SettingsCache.get_setting(tenant_id, key, nil)
   rescue
     e ->
       # Fail CLOSED on a cache crash: returning `nil` would let the cascade
@@ -414,30 +423,36 @@ defmodule ReactiveProxy.Settings do
   Returns list of bridge atoms (e.g. [:http1_http1, :http1_h2c]).
   """
   def get_allowed_protocol_bridges(tenant_id) do
-    settings = get_settings(tenant_id)
-    Map.get(settings, :allowed_protocol_bridges, @default_empty_list)
+    SettingsCache.get_setting(tenant_id, :allowed_protocol_bridges, @default_empty_list)
   end
 
   @doc """
   Get pre-computed MapSet of allowed inbound protocols for O(1) membership checks.
   """
   def get_allowed_inbound_protocols_set(tenant_id) do
-    settings = get_settings(tenant_id)
+    case SettingsCache.get_setting(tenant_id, :allowed_inbound_protocols_set, nil) do
+      nil ->
+        MapSet.new(
+          SettingsCache.get_setting(
+            tenant_id,
+            :allowed_inbound_protocols,
+            @default_inbound_protocols
+          )
+        )
 
-    Map.get_lazy(settings, :allowed_inbound_protocols_set, fn ->
-      MapSet.new(Map.get(settings, :allowed_inbound_protocols, @default_inbound_protocols))
-    end)
+      set ->
+        set
+    end
   end
 
   @doc """
   Get pre-computed MapSet of allowed outbound protocols for O(1) membership checks.
   """
   def get_allowed_outbound_protocols_set(tenant_id) do
-    settings = get_settings(tenant_id)
-
-    Map.get_lazy(settings, :allowed_outbound_protocols_set, fn ->
-      MapSet.new(Map.get(settings, :allowed_outbound_protocols, @default_outbound_protocols))
-    end)
+    case SettingsCache.get_setting(tenant_id, :allowed_outbound_protocols_set, nil) do
+      nil -> MapSet.new(get_allowed_outbound_protocols(tenant_id))
+      set -> set
+    end
   end
 
   @doc """
@@ -457,8 +472,7 @@ defmodule ReactiveProxy.Settings do
   Returns boolean.
   """
   def get_rate_limit_enabled(tenant_id) do
-    settings = get_settings(tenant_id)
-    Map.get(settings, :rate_limit_enabled, false)
+    SettingsCache.get_setting(tenant_id, :rate_limit_enabled, false)
   end
 
   # Monitor Settings
@@ -571,11 +585,8 @@ defmodule ReactiveProxy.Settings do
       16
   """
   def get_pool_setting(tenant_id, key) when key in @pool_setting_keys do
-    tenant_settings = get_settings(tenant_id)
-    defaults = Defaults.pool_defaults()
-
-    case Map.get(tenant_settings, key) do
-      nil -> Map.get(defaults, key)
+    case SettingsCache.get_setting(tenant_id, key, nil) do
+      nil -> Map.get(Defaults.pool_defaults(), key)
       value -> value
     end
   end
@@ -598,9 +609,7 @@ defmodule ReactiveProxy.Settings do
   Get a specific storage/buffer setting for a tenant with global default fallback.
   """
   def get_storage_setting(tenant_id, key) when key in @storage_setting_keys do
-    tenant_settings = get_settings(tenant_id)
-
-    case Map.get(tenant_settings, key) do
+    case SettingsCache.get_setting(tenant_id, key, nil) do
       nil -> storage_default(key)
       value -> value
     end

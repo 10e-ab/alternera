@@ -91,6 +91,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.StreamBuffer
   alias ReactiveProxy.StreamTypes
+  alias ReactiveProxy.Testing.TestMatcher
 
   defmodule Accumulator do
     @moduledoc false
@@ -1741,7 +1742,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   ]
 
   defp auto_mock_view_consumer?(headers) when is_list(headers) do
-    Enum.any?(headers, fn {k, _v} -> String.downcase(k) in @auto_mock_header_names end)
+    Enum.any?(headers, fn {k, _v} ->
+      TestMatcher.control_header_key?(k) and String.downcase(k) in @auto_mock_header_names
+    end)
   end
 
   # When `BodyTee` pre-bakes a `body_storage` map (file-spilled or

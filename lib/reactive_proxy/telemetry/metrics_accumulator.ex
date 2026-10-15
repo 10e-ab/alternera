@@ -26,24 +26,26 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulator do
   (2026-09-19), read 0.9% FEWER reductions per request but ~4% MORE scheduler
   time — time spent spinning on locks, which reductions do not count.
 
-  ## What is exact and what is sampled
+  ## Counters and histograms, no samples
 
-    * **Counters** (`count/3`, `rps/2`) are exact: `:ets.update_counter/4` is
-      atomic, and `drain/0` removes each row with `:ets.take/2`, so an
-      increment lands either in the drained value or in the next window.
-    * **Duration samples** (`sample/3`) are a uniform reservoir per scheduler
-      (Algorithm R), holding at most `sample_cap/0` values for the whole
-      REPORTING WINDOW — not per drain. `drain/0` copies them and
-      `clear_samples/0` drops them when the window rotates, so one reservoir
-      spans the minute the percentiles describe and is uniform over everything
-      that minute saw.
-      Percentiles and averages are computed from the reservoir, so they are
-      estimates once a series passes the cap, and a summary's sample count
-      stops at the cap. A drain racing a writer can drop or carry over a
-      handful of samples; nothing depends on them being exact.
-      The cap is per scheduler, so a series written from ONE process keeps
-      `sample_cap/0` divided by the scheduler count. Real traffic spreads and
-      approaches the whole cap.
+  Everything here is a counter row that `drain/0` takes, so every value lands
+  either in the drained figures or in the next ones, exactly once.
+
+    * **Counters** (`count/3`, `rps/2`): `:ets.update_counter/4` is atomic.
+    * **Histograms** (`histogram/3`) hold the duration series: a row per
+      bucket, four buckets to a doubling (`bucket/1`), holding how many
+      values fell in it and their sum. An average is exact; a percentile is
+      the mean of the bucket it falls in, within the bucket's width (about
+      19%), and `histogram_stats/1` summarises one.
+
+  The duration series were reservoir samples (Algorithm R, at most 10,000 a
+  minute per series) until 2026-10-15. A sample inserts a new row until its
+  reservoir is full and then overwrites one at random; a histogram value
+  updates a row that is there already. Measured under load, one pipeline
+  profile run per variant, one more reservoir series per request made every
+  write to this table about four times slower, counters included, and the
+  reservoirs needed their own reset at every window rotation; counters did
+  neither.
 
   The table is created once from `Application.start/2` (the
   `H1Connection.init_tls_gate/0` pattern) so it is owned by the application
@@ -51,16 +53,6 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulator do
   """
 
   @table :performance_metrics_accumulator
-  @sample_cap 10_000
-  @shard_cap_key {__MODULE__, :shard_cap}
-
-  # A pipeline's series (`{tenant_id, pipeline_id}` scopes) keep a tenth: a
-  # tenant has one window but may have a hundred busy pipelines, two series
-  # each, and a p95 per pipeline per minute needs a thousand samples, not
-  # ten thousand. Every scope's samples go at the window's rotation
-  # (`clear_samples/0`), so an idle pipeline holds none after it.
-  @pipeline_sample_cap 1_000
-  @pipeline_shard_cap_key {__MODULE__, :pipeline_shard_cap}
 
   @typedoc """
   Whose window a value lands in: a tenant's (its id), the installation's
@@ -82,62 +74,14 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulator do
       ])
     end
 
-    cache_shard_cap()
-    cache_pipeline_shard_cap()
-
     :ok
   end
-
-  @doc "Samples retained per series between two drains, all schedulers together."
-  @spec sample_cap() :: pos_integer()
-  def sample_cap, do: shard_cap() * :erlang.system_info(:schedulers)
-
-  @doc "`sample_cap/0` for a pipeline's series (a `{tenant_id, pipeline_id}` scope)."
-  @spec pipeline_sample_cap() :: pos_integer()
-  def pipeline_sample_cap, do: pipeline_shard_cap() * :erlang.system_info(:schedulers)
-
-  # The cap is split evenly: load spreads evenly enough over schedulers that a
-  # per-shard reservoir of cap/N is as good a sample as one shared reservoir.
-  #
-  # Read from `:persistent_term` rather than divided again per `sample/3`
-  # call: the scheduler count is fixed for the life of the VM, and `sample/3`
-  # runs several times per request. The lazy branch only fires when `init/0`
-  # has not run (a unit test touching the module directly); it caches so the
-  # `:persistent_term.put/2` global scan cannot happen twice.
-  defp shard_cap do
-    case :persistent_term.get(@shard_cap_key, nil) do
-      nil -> cache_shard_cap()
-      cap -> cap
-    end
-  end
-
-  defp cache_shard_cap do
-    cap = max(div(@sample_cap, :erlang.system_info(:schedulers)), 1)
-    :persistent_term.put(@shard_cap_key, cap)
-    cap
-  end
-
-  defp pipeline_shard_cap do
-    case :persistent_term.get(@pipeline_shard_cap_key, nil) do
-      nil -> cache_pipeline_shard_cap()
-      cap -> cap
-    end
-  end
-
-  defp cache_pipeline_shard_cap do
-    cap = max(div(@pipeline_sample_cap, :erlang.system_info(:schedulers)), 1)
-    :persistent_term.put(@pipeline_shard_cap_key, cap)
-    cap
-  end
-
-  defp cap_for({_tenant_id, _pipeline_id}), do: pipeline_shard_cap()
-  defp cap_for(_scope), do: shard_cap()
 
   @doc """
   The current scheduler's shard id.
 
   Public so a caller emitting several metrics in one non-yielding stretch can
-  resolve it once and hand it to `count/4`, `sample/4` and `rps/3` instead of
+  resolve it once and hand it to `count/4`, `histogram/4` and `rps/3` instead of
   paying the BIF in each of them — `PerformanceMetrics`'s `:total_request`
   clause does exactly that, five times per request.
   """
@@ -168,95 +112,98 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulator do
     :ok
   end
 
-  @doc "Offer one duration sample to a series' reservoir."
-  @spec sample(scope(), atom(), number()) :: :ok
-  def sample(scope, key, value), do: sample(scope, key, value, shard())
+  @doc """
+  Count `value` (a non-negative number) in a series' histogram: one
+  `:ets.update_counter/4` on the row of its bucket, adding 1 and the value.
+  """
+  @spec histogram(scope(), atom(), number()) :: :ok
+  def histogram(scope, key, value), do: histogram(scope, key, value, shard())
 
-  @doc "`sample/3` on an already-resolved shard."
-  @spec sample(scope(), atom(), number(), pos_integer()) :: :ok
-  def sample(scope, key, value, shard) do
-    cap = cap_for(scope)
-    row = {:seen, scope, key, shard}
-    seen = :ets.update_counter(@table, row, 1, {row, 0})
+  @doc "`histogram/3` on an already-resolved shard."
+  @spec histogram(scope(), atom(), number(), pos_integer()) :: :ok
+  def histogram(scope, key, value, shard) do
+    row = {:hist, scope, key, bucket(value), shard}
+    :ets.update_counter(@table, row, [{2, 1}, {3, round(value)}], {row, 0, 0})
+    :ok
+  end
 
-    cond do
-      seen <= cap ->
-        :ets.insert(@table, {{:sample, scope, key, shard, seen}, value})
+  @doc """
+  The bucket of `value`: 0 for anything under 1, else four buckets to a
+  doubling, `floor(4 * log2(value)) + 1` (1 µs is bucket 1, 2 µs bucket 5,
+  1 ms bucket 40, 1 s bucket 80).
+  """
+  @spec bucket(number()) :: non_neg_integer()
+  def bucket(value) when value < 1, do: 0
+  def bucket(value), do: floor(4 * :math.log2(value)) + 1
 
-      (slot = :rand.uniform(seen)) <= cap ->
-        :ets.insert(@table, {{:sample, scope, key, shard, slot}, value})
+  @doc """
+  Count, average and nearest-rank percentiles of a histogram drained by
+  `drain/0` (`%{bucket => {count, sum}}`), in the shape of a sample
+  series' summary. A percentile, and the maximum, is the mean of the
+  bucket it falls in.
+  """
+  @spec histogram_stats(%{optional(non_neg_integer()) => {non_neg_integer(), integer()}}) :: map()
+  def histogram_stats(histogram) when map_size(histogram) == 0,
+    do: %{count: 0, avg: 0.0, p50: 0.0, p95: 0.0, p99: 0.0, max: 0.0}
 
-      true ->
-        true
+  def histogram_stats(histogram) do
+    buckets = histogram |> Enum.reject(fn {_b, {n, _sum}} -> n == 0 end) |> Enum.sort()
+    count = Enum.reduce(buckets, 0, fn {_b, {n, _sum}}, acc -> acc + n end)
+    sum = Enum.reduce(buckets, 0, fn {_b, {_n, s}}, acc -> acc + s end)
+    mean = fn {n, s} -> s / n end
+    {_last, last} = List.last(buckets)
+
+    rank = fn quantile ->
+      target = max(round(count * quantile), 1)
+
+      Enum.reduce_while(buckets, 0, fn {_b, {n, _s} = cell}, seen ->
+        if seen + n >= target, do: {:halt, {:at, mean.(cell)}}, else: {:cont, seen + n}
+      end)
+      |> case do
+        {:at, value} -> value
+        _past_the_end -> mean.(last)
+      end
     end
 
-    :ok
+    %{
+      count: count,
+      avg: sum / count,
+      p50: rank.(0.50),
+      p95: rank.(0.95),
+      p99: rank.(0.99),
+      max: mean.(last)
+    }
   end
 
   @doc """
   Everything accumulated so far, per scope:
 
-      %{scope => %{counts: %{key => n}, samples: %{key => [value]}, rps: %{second => n}}}
+      %{scope => %{counts: %{key => n}, rps: %{second => n},
+                   histograms: %{key => %{bucket => {n, sum}}}}}
 
-  Counters and rps buckets are REMOVED as they are read — that is what makes
-  them exact across reads. Reservoir rows are only COPIED, and are cleared by
-  `clear_samples/0` when the reporting window rotates.
-
-  The asymmetry is the whole point. This runs several times a minute (every
-  read, every 5 s pool tick), and removing the reservoir each time restarted
-  Algorithm R from empty, so each read produced an independent sample of its
-  own few seconds rather than one sample of the window. `PerformanceMetrics`
-  then merged those into a list it re-capped on every absorb, so a sample had
-  to survive every subsequent absorb to reach the report: with twelve equal
-  drains in a minute the last contributed 28.6% of the window and the first
-  1.6%, a 17x spread, and a p95 over a minute of drifting latency came out
-  25-35% wrong. Reading without removing leaves ONE reservoir spanning the
-  window, which is uniform over the window's real population by construction.
+  Every row is REMOVED as it is read, so each drain hands over what came in
+  since the last one and the reader adds it to its window: a value is
+  counted once, whichever read takes it.
   """
   @spec drain() :: %{optional(scope()) => map()}
   def drain do
     @table
-    |> :ets.select([{{:"$1", :_}, [], [:"$1"]}])
-    |> Enum.reduce(%{}, fn key, acc ->
-      case key do
-        {:sample, _scope, _key, _shard, _slot} ->
-          case :ets.lookup(@table, key) do
-            [{^key, value}] -> fold(acc, key, value)
-            [] -> acc
-          end
-
-        # The reservoir's population count. Never read into a window and never
-        # removed here: `sample/4`'s replacement probability is derived from
-        # it, so taking it is exactly what reset the reservoir.
-        {:seen, _scope, _key, _shard} ->
-          acc
-
-        _counter_or_rps ->
-          case :ets.take(@table, key) do
-            [{^key, value}] -> fold(acc, key, value)
-            [] -> acc
-          end
-      end
-    end)
+    |> :ets.select([{{:"$1", :_}, [], [:"$1"]}, {{:"$1", :_, :_}, [], [:"$1"]}])
+    |> Enum.reduce(%{}, &drain_row/2)
   end
 
-  @doc """
-  Drop the reservoirs, so the next reporting window samples only its own
-  traffic. Call this wherever the window it fed is rotated.
+  defp drain_row({:hist, scope, series, bucket, _shard} = key, acc) do
+    case :ets.take(@table, key) do
+      [{^key, n, sum}] -> add_histogram(acc, scope, series, bucket, {n, sum})
+      [] -> acc
+    end
+  end
 
-  Deletes the `:seen` counts WITH the samples. Dropping the values while
-  leaving the counts would leave `sample/4` believing the reservoir was still
-  full, so it would replace at `cap/seen` — a rate tuned for a population it
-  no longer holds — and the new window would fill at a trickle.
-  """
-  @spec clear_samples() :: :ok
-  def clear_samples do
-    :ets.select_delete(@table, [
-      {{{:sample, :_, :_, :_, :_}, :_}, [], [true]},
-      {{{:seen, :_, :_, :_}, :_}, [], [true]}
-    ])
-
-    :ok
+  defp drain_row(counter_or_rps, acc) do
+    case :ets.take(@table, counter_or_rps) do
+      [{^counter_or_rps, value}] -> fold(acc, counter_or_rps, value)
+      [] -> acc
+    end
   end
 
   @doc "Discard everything accumulated so far."
@@ -269,17 +216,22 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulator do
   defp fold(acc, {:count, scope, key, _shard}, n), do: add_in_scope(acc, scope, :counts, key, n)
   defp fold(acc, {:rps, scope, second, _shard}, n), do: add_in_scope(acc, scope, :rps, second, n)
 
-  defp fold(acc, {:sample, scope, key, _shard, _slot}, value) do
-    scoped = Map.get(acc, scope, empty_scope())
-    samples = Map.update(scoped.samples, key, [value], &[value | &1])
-    Map.put(acc, scope, %{scoped | samples: samples})
-  end
-
   defp add_in_scope(acc, scope, field, key, value) do
     scoped = Map.get(acc, scope, empty_scope())
     summed = Map.update(Map.fetch!(scoped, field), key, value, &(&1 + value))
     Map.put(acc, scope, Map.put(scoped, field, summed))
   end
 
-  defp empty_scope, do: %{counts: %{}, samples: %{}, rps: %{}}
+  defp add_histogram(acc, scope, series, bucket, {n, sum}) do
+    scoped = Map.get(acc, scope, empty_scope())
+
+    histograms =
+      Map.update(scoped.histograms, series, %{bucket => {n, sum}}, fn histogram ->
+        Map.update(histogram, bucket, {n, sum}, fn {n0, s0} -> {n0 + n, s0 + sum} end)
+      end)
+
+    Map.put(acc, scope, %{scoped | histograms: histograms})
+  end
+
+  defp empty_scope, do: %{counts: %{}, rps: %{}, histograms: %{}}
 end

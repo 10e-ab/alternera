@@ -878,9 +878,20 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
       end
 
     if cache? and claim_host_verdict_slot(tenant_id),
-      do: :ets.insert(:pipelines_cache, {cache_key, result})
+      do: keep_host_verdict(tenant_id, cache_key, result)
 
     if result, do: :has_pipelines, else: :no_pipelines
+  end
+
+  # An interpreted verdict stands only while the index it came from does: a
+  # clear that ran since deleted the index (with the verdicts, in one
+  # `select_delete`), and a verdict written after it would outlive it.
+  defp keep_host_verdict(tenant_id, cache_key, result) do
+    :ets.insert(:pipelines_cache, {cache_key, result})
+
+    if get_evaluation_mode(tenant_id) == :interpreted and
+         :ets.lookup(:pipelines_cache, {tenant_id, :host_has_pipelines, :index}) == [],
+       do: :ets.delete_object(:pipelines_cache, {cache_key, result})
   end
 
   # The per-host verdicts are keyed by the host the client asked for, and a
@@ -908,9 +919,12 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
     end
   end
 
+  # Cached only from an index that was kept (`keep_host_index/4`).
   defp interpreted_host_check(tenant_id, host) do
-    index = host_index(tenant_id)
-    {check_pipelines_for_host_interpreted(index, host), HostPattern.Index.pattern_tier?(index)}
+    {index, kept?} = host_index(tenant_id)
+
+    {check_pipelines_for_host_interpreted(index, host),
+     kept? and HostPattern.Index.pattern_tier?(index)}
   end
 
   defp check_pipelines_for_host_interpreted(index, host),
@@ -924,20 +938,46 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
 
     case :ets.lookup(:pipelines_cache, key) do
       [{^key, index}] ->
-        index
+        {index, true}
 
       [] ->
+        pipelines = Pipelines.Engine.tenant_pipelines(tenant_id)
+
         index =
-          tenant_id
-          |> Pipelines.Engine.tenant_pipelines()
+          pipelines
           # The id, not the pipeline: the index is copied out of ETS on
           # every lookup.
           |> Enum.map(&{&1[:host_pattern], &1[:id]})
           |> Enum.reject(fn {pattern, _pipeline} -> is_nil(pattern) end)
           |> HostPattern.Index.build()
 
-        :ets.insert(:pipelines_cache, {key, index})
-        index
+        {index, keep_host_index(tenant_id, key, index, pipelines)}
+    end
+  end
+
+  # Kept only when it was built from the list the cache holds, and that is
+  # still the cached one once the index is in: a list built for this
+  # request alone (a waiter's, or one a builder withdrew because a save came
+  # while it read, `Engine`) may predate the save, and an index from it
+  # would skip a pipeline the save added until the tenant's next write. A
+  # list read from the cache is the same term (`===` returns at once); the
+  # builder's own is compared in full, once per rebuild.
+  # `Pipelines.Cache.clear/2` deletes the list's row before the index, so a
+  # clear that comes after the check still removes the index.
+  defp keep_host_index(tenant_id, key, index, pipelines) do
+    row = :ets.lookup(:pipelines_cache, {tenant_id, :pipelines})
+
+    if row != [] and Pipelines.Engine.cached_pipelines(tenant_id) === pipelines do
+      :ets.insert(:pipelines_cache, {key, index})
+
+      if :ets.lookup(:pipelines_cache, {tenant_id, :pipelines}) == row do
+        true
+      else
+        :ets.delete_object(:pipelines_cache, {key, index})
+        false
+      end
+    else
+      false
     end
   end
 

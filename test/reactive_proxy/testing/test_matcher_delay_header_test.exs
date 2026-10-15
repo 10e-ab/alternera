@@ -218,4 +218,39 @@ defmodule ReactiveProxy.Testing.TestMatcherDelayHeaderTest do
       refute Map.has_key?(labels, "test-delay")
     end
   end
+
+  describe "control_headers/1" do
+    test "keeps only reactive-proxy-* keys, in any case, uppercased" do
+      headers = [
+        {"host", "example.com"},
+        {"referer", "https://example.com/"},
+        {"Reactive-Proxy-Test-Id", "t-1"},
+        {"reactive-proxy-env", "staging"},
+        {"x-reactive-proxy-test-id", "not-a-control"},
+        {"r", "short"}
+      ]
+
+      assert TestMatcher.control_headers(headers) == %{
+               "REACTIVE-PROXY-TEST-ID" => "t-1",
+               "REACTIVE-PROXY-ENV" => "staging"
+             }
+    end
+
+    test "a header list answers like its map, labels included" do
+      headers = [
+        {"accept", "*/*"},
+        {"Reactive-Proxy-Test-Id", "t-1"},
+        {"REACTIVE-PROXY-TEST-CREATE", "mock"},
+        {"reactive-proxy-env", "staging"}
+      ]
+
+      assert TestMatcher.auto_mock_mutation?(headers)
+
+      assert {:auto_create, "t-1", %{labels: %{"env" => "staging"}}} =
+               TestMatcher.check_test_header(Map.new(headers))
+
+      refute TestMatcher.auto_mock_mutation?([{"accept", "*/*"}, {"referer", "x"}])
+      assert TestMatcher.check_test_header(%{"accept" => "*/*"}) == :no_header
+    end
+  end
 end

@@ -357,30 +357,207 @@ defmodule ReactiveProxy.Pipelines.Engine do
     pipelines
   end
 
+  # How long a builder's lock on a tenant's list holds before another may
+  # take it over (`fill_pipelines/2`).
+  @store_lock_ms 5_000
+  # How long a request that missed waits for another's build before it
+  # builds a list of its own, and how often it looks.
+  @fill_wait_ms 2_000
+  @fill_poll_ms 2
+
   # Get pipelines directly from ETS cache without GenServer
   # Returns {pipelines, cache_hit?}
   defp get_tenant_pipelines_direct(tenant_id) do
-    case :ets.lookup(:pipelines_cache, {tenant_id, :pipelines}) do
-      [{{^tenant_id, :pipelines}, pipelines}] ->
+    case cached_pipelines(tenant_id) do
+      pipelines when is_list(pipelines) ->
         # Cache hit
         {pipelines, true}
 
-      [] ->
-        # Cache miss: read and prepare inline for this request, and cache
-        # for the next ones (a concurrent fill overwrites with the same
-        # list). A read that failed is not cached: "could not read" is not
-        # "no pipelines", and an empty entry would stand until the tenant's
-        # next pipeline write.
-        case fetch_pipelines_inline(tenant_id) do
-          {:ok, pipelines} ->
-            prepared = Enum.map(pipelines, &compile_pipeline/1)
-            :ets.insert(:pipelines_cache, {{tenant_id, :pipelines}, prepared})
-            {prepared, false}
-
-          :error ->
-            {[], false}
-        end
+      :miss ->
+        {fill_pipelines(tenant_id, System.monotonic_time(:millisecond) + @fill_wait_ms), false}
     end
+  end
+
+  @doc """
+  The tenant's cached list of prepared pipelines (`{tenant_id, :pipelines}`
+  in `:pipelines_cache`), or `:miss`.
+
+  The row names where `:persistent_term` keeps the list rather than holding
+  it: a lookup copies an ETS value into the process that reads it, and the
+  interpreted cascade read the list on every request, a copy of the
+  tenant's every pipeline (182 KB for 31 of them) per request. A
+  persistent term is read in place. The row stays the authority: deleting
+  it, as every invalidation does, is a miss, and the next request stores a
+  new list under a new key. A row holding the list itself (a test that
+  puts one) is read as before.
+  """
+  @spec cached_pipelines(String.t()) :: [map()] | :miss
+  def cached_pipelines(tenant_id) do
+    case :ets.lookup(:pipelines_cache, {tenant_id, :pipelines}) do
+      [{_key, {:persistent_term, key}}] ->
+        # Erased by a clear that came after the row was read: a miss.
+        case :persistent_term.get(key, :gone) do
+          :gone -> :miss
+          pipelines -> pipelines
+        end
+
+      [{_key, pipelines}] when is_list(pipelines) ->
+        pipelines
+
+      [] ->
+        :miss
+    end
+  rescue
+    ArgumentError -> :miss
+  end
+
+  # After an invalidation every request in flight misses at once. One of
+  # them, the builder, reads the tenant's pipelines and stores the list; the
+  # others wait for it and read the list it stored. Each reading the
+  # database for itself made a save under load cost hundreds of
+  # milliseconds per request (match p50 219 ms in the 300 ms after a
+  # clear), and each storing its own list replaced the one before: an
+  # erase makes the VM scan every process, and a request that had just read
+  # the row found its list gone and missed again, so the burst fed itself.
+  #
+  # The lock is a row of its own, `{tenant_id, :pipelines_storing}`, taken
+  # with `insert_new` and holding the builder's token; one a builder left
+  # behind (it died between taking and freeing it) is taken over after
+  # 5,000 ms. `Pipelines.Cache.clear/2` deletes the lock before
+  # the list's row, so a builder that read the database before a save
+  # finds its token gone once it has stored, and takes its list back out:
+  # it never stands for pipelines a save has changed. A waiter that sees
+  # neither a list nor a lock (the build failed, or was cleared) tries to
+  # build itself; one that waited 2,000 ms builds a list of its
+  # own and stores nothing. A read that failed is not cached: "could not
+  # read" is not "no pipelines", and an empty entry would stand until the
+  # tenant's next pipeline write.
+  defp fill_pipelines(tenant_id, deadline) do
+    lock = {tenant_id, :pipelines_storing}
+    token = make_ref()
+
+    # The wait loops through `await_pipelines/2` and back here, so neither
+    # function rescues around the call that continues it.
+    case take_store_lock(lock, token, System.monotonic_time(:millisecond)) do
+      :taken -> build_and_store(tenant_id, lock, token)
+      :held -> await_pipelines(tenant_id, deadline)
+      :no_table -> build_pipelines(tenant_id)
+    end
+  end
+
+  defp build_and_store(tenant_id, lock, token) do
+    case read_pipelines(tenant_id) do
+      {:ok, prepared} ->
+        store_pipelines(tenant_id, prepared, lock, token)
+        prepared
+
+      :error ->
+        []
+    end
+  after
+    :ets.match_delete(:pipelines_cache, {lock, :_, token})
+  end
+
+  defp await_pipelines(tenant_id, deadline) do
+    Process.sleep(@fill_poll_ms)
+
+    case cached_pipelines(tenant_id) do
+      pipelines when is_list(pipelines) ->
+        pipelines
+
+      :miss ->
+        if System.monotonic_time(:millisecond) >= deadline,
+          do: build_pipelines(tenant_id),
+          else: fill_pipelines(tenant_id, deadline)
+    end
+  end
+
+  # A list for this request alone.
+  defp build_pipelines(tenant_id) do
+    case read_pipelines(tenant_id) do
+      {:ok, prepared} -> prepared
+      :error -> []
+    end
+  end
+
+  defp read_pipelines(tenant_id) do
+    with {:ok, pipelines} <- fetch_pipelines_inline(tenant_id),
+         do: {:ok, Enum.map(pipelines, &compile_pipeline/1)}
+  end
+
+  defp take_store_lock(lock, token, now) do
+    cond do
+      :ets.insert_new(:pipelines_cache, {lock, now, token}) ->
+        :taken
+
+      match?(
+        [{^lock, taken, _held_by}] when now - taken > @store_lock_ms,
+        :ets.lookup(:pipelines_cache, lock)
+      ) ->
+        :ets.insert(:pipelines_cache, {lock, now, token})
+        :taken
+
+      true ->
+        :held
+    end
+  rescue
+    ArgumentError ->
+      Logger.error(
+        "Pipelines cache table is missing; tenant #{elem(lock, 0)}'s list is not cached"
+      )
+
+      :no_table
+  end
+
+  # A new key each time: putting a new persistent term costs nothing more,
+  # replacing one makes the VM scan every process. The lists it replaces are
+  # erased by this process (`{:sweep_pipelines, tenant_id}`), once, and not
+  # by the requests that missed together after an invalidation.
+  #
+  # Stored first, then checked: a clear deletes the lock before the row, so
+  # a lock still holding `token` after the row is in means no clear came in
+  # between, and a lock gone means one did and the row goes again.
+  defp store_pipelines(tenant_id, prepared, lock, token) do
+    key = {__MODULE__, :pipelines, tenant_id, System.unique_integer([:positive, :monotonic])}
+    row = {{tenant_id, :pipelines}, {:persistent_term, key}}
+    :persistent_term.put(key, prepared)
+    :ets.insert(:pipelines_cache, row)
+
+    case :ets.lookup(:pipelines_cache, lock) do
+      [{^lock, _taken, ^token}] ->
+        GenServer.cast(server_name(), {:sweep_pipelines, tenant_id})
+
+      _cleared ->
+        :ets.delete_object(:pipelines_cache, row)
+        :persistent_term.erase(key)
+    end
+  end
+
+  @doc """
+  Erases the lists `:persistent_term` keeps for `tenant_id` (`:all` for
+  every tenant), but the one the cache row names when `keep_current` is
+  true. `Pipelines.Cache.clear/2` calls it with the row already gone.
+  Each erase makes the VM scan every process, so it is done when a list
+  is replaced or the cache cleared, never per request.
+  """
+  @spec erase_pipelines(String.t() | :all, boolean()) :: :ok
+  def erase_pipelines(tenant_id, keep_current \\ false) do
+    current =
+      if keep_current and is_binary(tenant_id) do
+        case :ets.lookup(:pipelines_cache, {tenant_id, :pipelines}) do
+          [{_key, {:persistent_term, key}}] -> key
+          _other -> nil
+        end
+      end
+
+    for {{__MODULE__, :pipelines, owner, _n} = key, _list} <- :persistent_term.get(),
+        tenant_id == :all or owner == tenant_id,
+        key != current,
+        do: :persistent_term.erase(key)
+
+    :ok
+  rescue
+    ArgumentError -> :ok
   end
 
   # `{:ok, pipelines}` or `:error` (logged).
@@ -471,6 +648,11 @@ defmodule ReactiveProxy.Pipelines.Engine do
     {:noreply, state}
   end
 
+  def handle_cast({:sweep_pipelines, tenant_id}, state) do
+    erase_pipelines(tenant_id, true)
+    {:noreply, state}
+  end
+
   # A pipeline write on another node (`Pipelines.Changes.ClearCacheAfterChange`
   # broadcasts on `pipelines:changes` with the node it ran on). The hook
   # already cleared this node's cache synchronously when the write was
@@ -520,9 +702,27 @@ defmodule ReactiveProxy.Pipelines.Engine do
   # sections prepared once (`Runner.prepare/2`, which logs any step that
   # cannot run) so the interpreted request path never re-reads stored
   # settings.
+  # What a cached pipeline carries: the record's fields the runtime reads,
+  # its compiled host pattern and its prepared sections. Ash's metadata, the
+  # timestamps, the editor's saved step outputs and linked exchange, and the
+  # relationships and calculations that were not loaded are left out: they
+  # were half of the list's size, and nothing on a request reads them.
+  @uncached_fields [
+    :__meta__,
+    :__metadata__,
+    :inserted_at,
+    :updated_at,
+    :step_outputs,
+    :linked_exchange_snapshot,
+    :linked_exchange_snapshot_at,
+    :source_exchange_id
+  ]
+
   defp compile_pipeline(pipeline) do
     pipeline
     |> Map.from_struct()
+    |> Map.drop(@uncached_fields)
+    |> Map.reject(fn {_field, value} -> match?(%Ash.NotLoaded{}, value) end)
     |> Map.put(:compiled_pattern, Pipelines.Matcher.compile_pattern(pipeline.host_pattern))
     |> Map.merge(
       Runner.prepare(

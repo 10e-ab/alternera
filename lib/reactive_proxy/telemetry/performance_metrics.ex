@@ -10,8 +10,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   reads or flushes them, and writes a per-minute snapshot to the database.
   Nothing on a proxy hot path ever blocks on this process (FR-012), and
   nothing per-request queues on it either — see `MetricsAccumulator` for what
-  that cost when it did. Counters are exact; duration samples are a capped
-  reservoir, so percentiles are estimates under heavy traffic.
+  that cost when it did. Counters are exact. The per-request durations are
+  histograms: their averages are exact and a percentile is accurate to its
+  bucket, about 19%. The rare durations, which come in by message (TLS
+  handshakes, WebSocket upgrades), are kept as samples.
 
   ## What is measured (feature 033)
 
@@ -756,9 +758,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     }
   end
 
-  defp summarize_timing([]), do: nil
+  defp summarize_timing(empty) when empty == [] or empty == %{}, do: nil
 
-  defp summarize_timing(values) when is_list(values) do
+  defp summarize_timing(values) do
     stats = calculate_stats(values)
 
     %{
@@ -1322,15 +1324,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   # configured tenants and 3 active ones holds 3 windows, not 500.
   # ------------------------------------------------------------------
 
-  # The window and the reservoir feeding it rotate TOGETHER. `reset_metrics/0`
-  # on its own would start a new window while `MetricsAccumulator` still held
-  # the previous one's samples, and since `absorb/1` copies rather than drains
-  # them, the old minute's latencies would reappear in the new minute's
-  # percentiles for as long as they survived Algorithm R.
-  defp rotate_window_metrics do
-    MetricsAccumulator.clear_samples()
-    reset_metrics()
-  end
+  # A new window. The accumulator's histogram rows, like its counters, are
+  # taken by each drain, so what it holds belongs to whichever window absorbs
+  # it next.
+  defp rotate_window_metrics, do: reset_metrics()
 
   defp reset_metrics do
     %{tenants: %{}, system: new_system_window(), pipelines: %{}}
@@ -1340,7 +1337,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   # to and how many of its executions failed and were written, with its
   # steps' own time per side.
   defp new_pipeline_window do
-    %{matched: 0, failed: 0, executions_written: 0, request: [], response: []}
+    %{matched: 0, failed: 0, executions_written: 0, request: %{}, response: %{}}
   end
 
   defp new_tenant_window do
@@ -1355,15 +1352,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       responses_5xx: 0,
       # Per-second request buckets → max_requests_per_second at flush.
       rps_buckets: %{},
-      latency: [],
-      checkout: [],
+      latency: %{},
+      checkout: %{},
       checkout_full_count: 0,
       pool_drain_failures: 0,
-      h2_acquire: [],
+      h2_acquire: %{},
       ssl_handshake: [],
-      overhead_auth: [],
-      overhead_routing: [],
-      overhead_test_matching: [],
+      overhead_auth: %{},
+      overhead_routing: %{},
+      overhead_test_matching: %{},
       h2_connections_opened: 0,
       h2_connections_closed: 0,
       h2_connection_failures: 0,
@@ -1394,11 +1391,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       upstream_handshake: [],
       # What the pipelines cost: every served exchange one applied to (an
       # exact count, the weight of the three series), its `pipeline_time` in
-      # three parts, and the execution rows written.
+      # three parts as histograms (`MetricsAccumulator.histogram/4`), and the
+      # execution rows written.
       pipeline_exchanges: 0,
-      pipeline_match: [],
-      pipeline_request: [],
-      pipeline_response: [],
+      pipeline_match: %{},
+      pipeline_request: %{},
+      pipeline_response: %{},
       pipeline_executions_written: 0,
       # Pool occupancy and stream-budget usage, sampled on the 5s pool tick.
       # Registered outlives live until the idle timeout, so the pair together
@@ -1427,8 +1425,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       reverse_unattributed_refusals: 0,
       admission_rejected: 0,
       accept_worker_rejected: 0,
-      db_queue: [],
-      db_traffic_queue: [],
+      db_queue: %{},
+      db_traffic_queue: %{},
       db_main_queue_timeouts: 0,
       db_traffic_queue_timeouts: 0,
       db_traffic_pool_queue: new_gauge(),
@@ -1782,8 +1780,25 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp status_class_key(:s5xx), do: :responses_5xx
   defp status_class_key(_), do: nil
 
+  # The tenant window's histogram series (`MetricsAccumulator.histogram/4`):
+  # every series the accumulator feeds. The rare ones, which come in as a
+  # `{:telemetry_event, ...}` message (`handle_telemetry_event/4`), are
+  # sample lists.
+  @histogram_fields [
+    :latency,
+    :checkout,
+    :h2_acquire,
+    :overhead_auth,
+    :overhead_routing,
+    :overhead_test_matching,
+    :pipeline_match,
+    :pipeline_request,
+    :pipeline_response
+  ]
+
   # Installation-wide view of every tenant window: used by the global
-  # aggregate and the console report. Counters sum, sample lists concatenate.
+  # aggregate and the console report. Counters sum, sample lists concatenate,
+  # histograms add bucket by bucket.
   defp merge_tenant_windows([]), do: new_tenant_window()
 
   defp merge_tenant_windows(windows) do
@@ -1794,6 +1809,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
         {key, value} when is_list(value) ->
           {key, value ++ Map.fetch!(window, key)}
+
+        {key, histogram} when key in @histogram_fields ->
+          {key, add_histograms(histogram, Map.fetch!(window, key))}
 
         # Gauges are maps, so the numeric clause below would raise on them.
         # Merging keeps the gauge shape (min/max/sum/count) so the result is
@@ -1974,8 +1992,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp pipeline_snapshot_attrs(window) do
-    request = calculate_stats(window.request)
-    response = calculate_stats(window.response)
+    request = MetricsAccumulator.histogram_stats(window.request)
+    response = MetricsAccumulator.histogram_stats(window.response)
 
     %{
       matched: window.matched,
@@ -1999,9 +2017,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     ws_upgrade = calculate_stats(window.ws_upgrade)
     reverse = calculate_stats(window.reverse_handshake)
     upstream = calculate_stats(window.upstream_handshake)
-    pipeline_match = calculate_stats(window.pipeline_match)
-    pipeline_request = calculate_stats(window.pipeline_request)
-    pipeline_response = calculate_stats(window.pipeline_response)
+    pipeline_match = MetricsAccumulator.histogram_stats(window.pipeline_match)
+    pipeline_request = MetricsAccumulator.histogram_stats(window.pipeline_request)
+    pipeline_response = MetricsAccumulator.histogram_stats(window.pipeline_response)
     pool_hosts = fold_gauge(window.pool_hosts)
     http1_live = fold_gauge(window.pool_http1_live)
     http1_registered = fold_gauge(window.pool_http1_registered)
@@ -2255,6 +2273,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp max_rps(buckets), do: buckets |> Map.values() |> Enum.max()
 
   defp calculate_stats([]), do: %{count: 0, avg: 0.0, p50: 0.0, p95: 0.0, p99: 0.0, max: 0.0}
+
+  # A histogram series (`MetricsAccumulator.histogram/4`): the same summary,
+  # its percentiles each the mean of the bucket it falls in.
+  defp calculate_stats(histogram) when is_map(histogram),
+    do: MetricsAccumulator.histogram_stats(histogram)
 
   # Nearest-rank percentiles over the retained samples. Adequate at
   # minute-scale sample counts and already battle-tested here.
@@ -3266,21 +3289,21 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       # sample — its duration is time nobody waited for (the `:h2_acquire`
       # rule, for the same reason). Emitters that predate the key are delivered.
       if Map.get(meta, :completed?, true),
-        do: MetricsAccumulator.sample(tenant_id, :latency, d, shard)
+        do: MetricsAccumulator.histogram(tenant_id, :latency, d, shard)
 
       MetricsAccumulator.rps(tenant_id, System.system_time(:second), shard)
     end)
   end
 
   defp accumulate([:reactive_proxy, :pool, :checkout], %{duration: d}, meta),
-    do: with_tenant(meta, &MetricsAccumulator.sample(&1, :checkout, d))
+    do: with_tenant(meta, &MetricsAccumulator.histogram(&1, :checkout, d))
 
   # Only a SUCCESSFUL acquire is a latency sample: a failed one is a full
   # connect-timeout wait and would swamp the figure (same rule as the H1
   # checkout tile).
   defp accumulate([:reactive_proxy, :streaming, :h2_holder, :acquire], %{duration: d}, meta) do
     if meta[:result] == :ok,
-      do: with_tenant(meta, &MetricsAccumulator.sample(&1, :h2_acquire, d)),
+      do: with_tenant(meta, &MetricsAccumulator.histogram(&1, :h2_acquire, d)),
       else: :ok
   end
 
@@ -3291,13 +3314,13 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     do: with_tenant(meta, &MetricsAccumulator.count(&1, :h2_streams_opened))
 
   defp accumulate([:reactive_proxy, :hot_path, :authentication], %{duration: d}, meta),
-    do: with_tenant(meta, &MetricsAccumulator.sample(&1, :overhead_auth, d))
+    do: with_tenant(meta, &MetricsAccumulator.histogram(&1, :overhead_auth, d))
 
   defp accumulate([:reactive_proxy, :hot_path, :test_matching], %{duration: d}, meta),
-    do: with_tenant(meta, &MetricsAccumulator.sample(&1, :overhead_test_matching, d))
+    do: with_tenant(meta, &MetricsAccumulator.histogram(&1, :overhead_test_matching, d))
 
   defp accumulate([:reactive_proxy, :pipelines, :apply, :stop], %{duration: d}, meta),
-    do: with_tenant(meta, &MetricsAccumulator.sample(&1, :overhead_routing, d))
+    do: with_tenant(meta, &MetricsAccumulator.histogram(&1, :overhead_routing, d))
 
   defp accumulate(
          [:reactive_proxy, :pipelines, :exchange],
@@ -3305,19 +3328,23 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
          meta
        ) do
     with_tenant(meta, fn tenant_id ->
-      MetricsAccumulator.count(tenant_id, :pipeline_exchanges)
-      MetricsAccumulator.sample(tenant_id, :pipeline_match, match)
-      MetricsAccumulator.sample(tenant_id, :pipeline_request, request)
-      MetricsAccumulator.sample(tenant_id, :pipeline_response, response)
+      shard = MetricsAccumulator.shard()
+      MetricsAccumulator.count(tenant_id, :pipeline_exchanges, 1, shard)
+      MetricsAccumulator.histogram(tenant_id, :pipeline_match, match, shard)
+      MetricsAccumulator.histogram(tenant_id, :pipeline_request, request, shard)
+      MetricsAccumulator.histogram(tenant_id, :pipeline_response, response, shard)
 
       for %{id: pipeline_id, request_us: request_us, response_us: response_us} = cost <-
             Map.get(meta, :pipelines, []),
           is_binary(pipeline_id) do
         scope = {tenant_id, pipeline_id}
-        MetricsAccumulator.count(scope, :matched)
-        if Map.get(cost, :failed?) == true, do: MetricsAccumulator.count(scope, :failed)
-        MetricsAccumulator.sample(scope, :request, request_us)
-        MetricsAccumulator.sample(scope, :response, response_us)
+        MetricsAccumulator.count(scope, :matched, 1, shard)
+
+        if Map.get(cost, :failed?) == true,
+          do: MetricsAccumulator.count(scope, :failed, 1, shard)
+
+        MetricsAccumulator.histogram(scope, :request, request_us, shard)
+        MetricsAccumulator.histogram(scope, :response, response_us, shard)
       end
     end)
   end
@@ -3386,8 +3413,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       |> Map.get(:queue_time, 0)
       |> System.convert_time_unit(:native, :microsecond)
 
-    MetricsAccumulator.sample(:system, :db_queue, queue_us)
-    if own_series, do: MetricsAccumulator.sample(:system, own_series, queue_us)
+    MetricsAccumulator.histogram(:system, :db_queue, queue_us)
+    if own_series, do: MetricsAccumulator.histogram(:system, own_series, queue_us)
     if queue_timeout?(meta), do: MetricsAccumulator.count(:system, timeout_key)
     :ok
   end
@@ -3430,19 +3457,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     %{state | metrics: metrics}
   end
 
-  defp absorb_scope(window, %{counts: counts, samples: samples, rps: rps}) do
+  defp absorb_scope(window, %{counts: counts, rps: rps, histograms: histograms}) do
     window = Enum.reduce(counts, window, fn {key, n}, w -> Map.update!(w, key, &(&1 + n)) end)
 
-    # REPLACE, not append. `MetricsAccumulator.drain/0` no longer empties the
-    # reservoirs, so what it hands back is already a uniform sample of
-    # everything this window has seen — appending it to what a previous absorb
-    # copied out of the same reservoir would count those samples twice, and
-    # re-capping the result is what skewed the window toward its last few
-    # seconds. `Map.replace!/3` so an unknown key raises here rather than
-    # quietly growing the window map.
+    # Histograms are taken by each drain, so each absorb ADDS what came in
+    # since the last one, bucket by bucket.
     window =
-      Enum.reduce(samples, window, fn {key, values}, w ->
-        Map.replace!(w, key, values)
+      Enum.reduce(histograms, window, fn {key, histogram}, w ->
+        Map.update!(w, key, &add_histograms(&1, histogram))
       end)
 
     if rps == %{} do
@@ -3450,6 +3472,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     else
       Map.update!(window, :rps_buckets, &Map.merge(&1, rps, fn _second, a, b -> a + b end))
     end
+  end
+
+  defp add_histograms(window_histogram, histogram) do
+    Map.merge(window_histogram, histogram, fn _bucket, {n0, s0}, {n, s} -> {n0 + n, s0 + s} end)
   end
 
   defp ensure_handlers_attached do
@@ -3693,7 +3719,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     )
   end
 
-  defp report_timing_line(label, []), do: IO.puts("  #{label}: no samples")
+  defp report_timing_line(label, empty) when empty == [] or empty == %{},
+    do: IO.puts("  #{label}: no samples")
 
   defp report_timing_line(label, samples) do
     s = calculate_stats(samples)

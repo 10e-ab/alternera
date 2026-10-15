@@ -438,7 +438,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   assertion for those types only.
   """
   def check_test_header(headers) when is_map(headers) do
-    normalized_headers = Map.new(headers, fn {k, v} -> {String.upcase(k), v} end)
+    normalized_headers = control_headers(headers)
     test_id = Map.get(normalized_headers, @test_header)
 
     if is_nil(test_id) do
@@ -509,7 +509,7 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   """
   @spec auto_mock_mutation?([{String.t(), String.t()}] | map()) :: boolean()
   def auto_mock_mutation?(headers) when is_list(headers) do
-    headers |> Map.new() |> auto_mock_mutation?()
+    headers |> control_headers() |> auto_mock_mutation?()
   end
 
   def auto_mock_mutation?(headers) when is_map(headers) do
@@ -522,6 +522,31 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   end
 
   def auto_mock_mutation?(_), do: false
+
+  @control_prefix "reactive-proxy-"
+  @control_prefix_size byte_size(@control_prefix)
+
+  @doc false
+  # The `reactive-proxy-*` headers, keys uppercased: the only ones
+  # `check_test_header/1` reads (the TEST-* controls and the auto-labels).
+  # Every request passes through here, and almost none carries one, so the
+  # other keys are skipped on their first byte without being copied.
+  @spec control_headers([{String.t(), String.t()}] | map()) :: map()
+  def control_headers(headers) do
+    for {key, value} <- headers, control_header_key?(key), into: %{} do
+      {String.upcase(key), value}
+    end
+  end
+
+  @doc false
+  # `key` starts with `reactive-proxy-`, in any case.
+  @spec control_header_key?(term()) :: boolean()
+  def control_header_key?(<<first, _::binary>> = key)
+      when first in [?r, ?R] and byte_size(key) >= @control_prefix_size do
+    String.downcase(binary_part(key, 0, @control_prefix_size), :ascii) == @control_prefix
+  end
+
+  def control_header_key?(_), do: false
 
   # Resolves the request-body assertion headers into the opts every create /
   # update carries. Absent means `:auto` — the assertion is on by default, so

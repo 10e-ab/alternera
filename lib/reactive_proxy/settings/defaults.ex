@@ -111,6 +111,21 @@ defmodule ReactiveProxy.Settings.Defaults do
   def body_match_max_bytes_ceiling, do: 1_048_576
 
   @doc """
+  How many prepared Script states (`Plugins.Script.Cache`) a tenant keeps
+  by default: 256. Also the limit for calls without a tenant.
+  """
+  @spec script_cache_max_entries() :: pos_integer()
+  def script_cache_max_entries, do: 256
+
+  @doc """
+  Largest value a tenant may set for `script_cache_max_entries`: 2,048.
+  A prepared state is about 25 KB for a short script and is held for the
+  life of the entry, so this bounds what one tenant keeps in memory.
+  """
+  @spec script_cache_max_entries_ceiling() :: pos_integer()
+  def script_cache_max_entries_ceiling, do: 2_048
+
+  @doc """
   Get all default settings as a map.
   Returns an empty map if no defaults are configured.
   """

@@ -17,8 +17,11 @@ defmodule ReactiveProxy.Proxy.HeldBytesBudget do
   system's memory when the instance starts (`default_limit_bytes/1`). 0
   turns the budget off: every claim succeeds and nothing is counted.
 
-  Claims live in ETS, so a claim is a counter update from the claiming
-  process, not a call. This process monitors every claimant and gives a
+  Claims are counted from the claiming process, not by a call: the sum is
+  an `:atomics` counter and each claim a row of an ETS ledger keyed by its
+  own reference. The sum was an ETS row once, and every claim and release
+  on the instance queued on that one row's lock: under load one claim in
+  twenty took close to a millisecond. An atomic add takes none. This process monitors every claimant and gives a
   dead claimant's bytes back: a connection process killed mid-hold never
   releases its claim otherwise. A release and the janitor both take the
   claim's ledger row (`:ets.take/2`), so a claim is given back once.
@@ -69,7 +72,7 @@ defmodule ReactiveProxy.Proxy.HeldBytesBudget do
   def release({budget, ref}) do
     with %{} = tables <- tables(budget),
          [{^ref, _pid, bytes}] <- :ets.take(tables.ledger, ref) do
-      :ets.update_counter(tables.counts, :held, {2, -bytes})
+      :atomics.sub(tables.held, 1, bytes)
     end
 
     :ok
@@ -113,8 +116,11 @@ defmodule ReactiveProxy.Proxy.HeldBytesBudget do
         %{limit_bytes: 0, held_bytes: 0, claims: 0}
 
       tables ->
-        [{:held, held}] = :ets.lookup(tables.counts, :held)
-        %{limit_bytes: tables.limit, held_bytes: held, claims: :ets.info(tables.ledger, :size)}
+        %{
+          limit_bytes: tables.limit,
+          held_bytes: :atomics.get(tables.held, 1),
+          claims: :ets.info(tables.ledger, :size)
+        }
     end
   rescue
     ArgumentError -> %{limit_bytes: 0, held_bytes: 0, claims: 0}
@@ -151,11 +157,19 @@ defmodule ReactiveProxy.Proxy.HeldBytesBudget do
 
   # ── claim path ──────────────────────────────────────────────────────────
 
+  # The ledger row first: with the budget process gone its table is gone,
+  # the insert raises, and the claim succeeds uncounted (`claim/2`). Added
+  # first, the bytes would stay in a sum that outlives the process (the
+  # atomics ref in `:persistent_term`) with no row to give them back.
   defp claim_in(tables, budget, bytes) do
-    held = :ets.update_counter(tables.counts, :held, {2, bytes})
+    ref = make_ref()
+    pid = self()
+    :ets.insert(tables.ledger, {ref, pid, bytes})
+    held = :atomics.add_get(tables.held, 1, bytes)
 
     if held > tables.limit do
-      :ets.update_counter(tables.counts, :held, {2, -bytes})
+      :atomics.sub(tables.held, 1, bytes)
+      :ets.delete(tables.ledger, ref)
       warn_exhausted(tables, bytes, held - bytes)
 
       :telemetry.execute(
@@ -166,9 +180,6 @@ defmodule ReactiveProxy.Proxy.HeldBytesBudget do
 
       {:error, :budget_exhausted}
     else
-      ref = make_ref()
-      pid = self()
-      :ets.insert(tables.ledger, {ref, pid, bytes})
       GenServer.cast(budget, {:watch, pid})
       {:ok, {budget, ref}}
     end
@@ -201,11 +212,15 @@ defmodule ReactiveProxy.Proxy.HeldBytesBudget do
     name = Keyword.fetch!(opts, :name)
     limit = Keyword.get_lazy(opts, :limit_bytes, &configured_limit/0)
 
+    # `counts` keeps the once-a-second warning marks; the sum is `held`.
     counts = :ets.new(:held_bytes_budget_counts, [:set, :public, write_concurrency: true])
     ledger = :ets.new(:held_bytes_budget_ledger, [:set, :public, write_concurrency: true])
-    :ets.insert(counts, {:held, 0})
+    held = :atomics.new(1, signed: true)
 
-    :persistent_term.put({__MODULE__, name}, %{counts: counts, ledger: ledger, limit: limit})
+    :persistent_term.put(
+      {__MODULE__, name},
+      %{counts: counts, ledger: ledger, held: held, limit: limit}
+    )
 
     Logger.info("[HeldBytesBudget] limit #{limit} bytes#{if limit == 0, do: " (off)", else: ""}")
 
@@ -226,7 +241,7 @@ defmodule ReactiveProxy.Proxy.HeldBytesBudget do
     with %{} = tables <- tables(state.name) do
       for {ref, ^pid, _bytes} <- :ets.match_object(tables.ledger, {:_, pid, :_}),
           [{^ref, ^pid, bytes}] <- [:ets.take(tables.ledger, ref)] do
-        :ets.update_counter(tables.counts, :held, {2, -bytes})
+        :atomics.sub(tables.held, 1, bytes)
       end
     end
 

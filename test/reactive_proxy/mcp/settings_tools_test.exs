@@ -90,6 +90,23 @@ defmodule ReactiveProxy.Mcp.SettingsToolsTest do
     end
   end
 
+  describe "update_tenant_protocol script_cache_max_entries" do
+    test "tenant_admin sets the script cache size", %{tenant: tenant} do
+      assert reload(tenant).script_cache_max_entries == 256
+
+      assert {:ok, _} = run(:update_tenant_protocol, %{script_cache_max_entries: 1_000}, tenant)
+
+      assert reload(tenant).script_cache_max_entries == 1_000
+    end
+
+    test "above 2,048 is refused", %{tenant: tenant} do
+      assert {:error, _} =
+               run(:update_tenant_protocol, %{script_cache_max_entries: 2_049}, tenant)
+
+      assert reload(tenant).script_cache_max_entries == 256
+    end
+  end
+
   describe "update_tenant_testing" do
     test "tenant_admin writes the testing group, staleness knobs included", %{tenant: tenant} do
       assert {:ok, result} =

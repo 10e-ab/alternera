@@ -1193,7 +1193,12 @@ cache per request (<<body-matching>>). `body_matching_enabled`, which every
 proxied request asks for, has an entry of its own,
 `{:body_matching_enabled, tenant_id}`, written in the same insert as the
 settings map and deleted with it, so the answer is read without copying
-the map out of the table.
+the map out of the table. Every other field is stored the same way, under
+`{:setting, tenant_id, key}` in that insert (a field a later save no longer
+has is deleted after it), and `SettingsCache.get_setting/3` reads one
+field without the map; the getters a proxied request uses read through it.
+A request used to copy the whole map about thirty times, a few
+microseconds each, to read one field each time.
 
 === Rate limits
 

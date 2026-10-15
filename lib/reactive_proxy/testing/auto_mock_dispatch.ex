@@ -93,7 +93,7 @@ defmodule ReactiveProxy.Testing.AutoMockDispatch do
 
   def dispatch(exchange_view, headers, tenant_id, request_data, reverse, auth_info)
       when is_binary(tenant_id) do
-    headers_map = to_headers_map(headers)
+    headers_map = TestMatcher.control_headers(headers)
 
     cond do
       not TestMatcher.auto_mock_mutation?(headers_map) ->
@@ -151,9 +151,6 @@ defmodule ReactiveProxy.Testing.AutoMockDispatch do
         :ok
     end
   end
-
-  defp to_headers_map(headers) when is_map(headers), do: headers
-  defp to_headers_map(headers) when is_list(headers), do: Map.new(headers)
 
   defp schedule_create(exchange_view, tenant_id, test_id, opts, request_data) do
     create_opts =
