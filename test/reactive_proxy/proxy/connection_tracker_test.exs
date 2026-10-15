@@ -163,7 +163,9 @@ defmodule ReactiveProxy.Proxy.ConnectionTrackerTest do
 
       assert_receive {:h2, :graceful_shutdown}
       assert_receive {:DOWN, ^ref, :process, ^h2, :killed}, 1_000
-      assert ConnectionTracker.get_info(id) == :not_found
+      # The grace task kills the connection, then removes its row: the DOWN
+      # can come between the two (CI, 2026-10-15).
+      await_forgotten(id)
       assert ConnectionTracker.tenant_of(id) == nil
     end
 
@@ -584,6 +586,20 @@ defmodule ReactiveProxy.Proxy.ConnectionTrackerTest do
     def handle_info(:graceful_shutdown, notify_pid) do
       send(notify_pid, :h2_graceful_shutdown)
       {:stop, :normal, notify_pid}
+    end
+  end
+
+  defp await_forgotten(id, wait_ms \\ 1_000) do
+    case ConnectionTracker.get_info(id) do
+      :not_found ->
+        :ok
+
+      _row when wait_ms > 0 ->
+        Process.sleep(10)
+        await_forgotten(id, wait_ms - 10)
+
+      row ->
+        flunk("the killed connection's row was never removed: #{inspect(row)}")
     end
   end
 end
