@@ -41,8 +41,12 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   `move_misrouted_rows/0` beside the Oban job, which is unique per hour)
   can take a table this run still uses: the parent routes its rows to the
   new partition if it exists yet, else back to the default partition, and
-  this run then drops an empty table. Nothing is lost; at worst the move
-  is retried on the next run.
+  this run then drops an empty table. The emptiness check and the drop run
+  in one transaction under an `ACCESS EXCLUSIVE` lock on the staging table,
+  so a move into it cannot commit between the two: it lands first and the
+  table is kept, or it waits and fails on the dropped table, leaving its
+  rows in the default partition. Nothing is lost; at worst the move is
+  retried on the next run.
 
   Keeping the table, rather than forcing the rows back into the default
   partition, is the safer choice because the insert back can fail for the
@@ -770,19 +774,30 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   # rows is kept and reported; `recover_staging_tables/0` retries it on the
   # next run.
   defp drop_staging_table_if_empty(staging_table, parent_table) do
-    case Repo.query("SELECT COUNT(*) FROM #{staging_table}") do
-      {:ok, %{rows: [[0]]}} ->
-        case Repo.query("DROP TABLE IF EXISTS #{staging_table}") do
-          {:ok, _} ->
-            :ok
+    # The count and the drop run in one transaction under an ACCESS EXCLUSIVE
+    # lock: an overlapping run's move into this table (or its recovery out of
+    # it) either commits before the count, and the table is kept, or waits
+    # for the lock and then fails on the dropped table, leaving its rows
+    # where they were. Two separate statements let a move commit between
+    # an empty count and the drop.
+    result =
+      Repo.transaction(
+        fn ->
+          with {:ok, _} <- Repo.query("LOCK TABLE #{staging_table} IN ACCESS EXCLUSIVE MODE"),
+               {:ok, %{rows: [[count]]}} <- Repo.query("SELECT COUNT(*) FROM #{staging_table}") do
+            drop_locked_staging_table(staging_table, count)
+          else
+            {:error, reason} -> Repo.rollback({:count, reason})
+          end
+        end,
+        timeout: 120_000
+      )
 
-          {:error, reason} ->
-            Logger.error(
-              "Failed to drop empty staging table #{staging_table}: #{inspect(reason)}"
-            )
-        end
+    case result do
+      {:ok, :dropped} ->
+        :ok
 
-      {:ok, %{rows: [[count]]}} ->
+      {:ok, {:kept, count}} ->
         Logger.error(
           "Kept staging table #{staging_table} with #{count} row(s) that could not be " <>
             "inserted into #{parent_table}; the next partition maintenance run retries " <>
@@ -790,13 +805,25 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
             "SELECT <columns> FROM #{staging_table}"
         )
 
-      {:error, reason} ->
+      {:error, {:drop, reason}} ->
+        Logger.error("Failed to drop empty staging table #{staging_table}: #{inspect(reason)}")
+
+      {:error, {:count, reason}} ->
         Logger.error(
           "Failed to count the rows left in staging table #{staging_table}, keeping it: " <>
             "#{inspect(reason)}"
         )
     end
   end
+
+  defp drop_locked_staging_table(staging_table, 0) do
+    case Repo.query("DROP TABLE #{staging_table}") do
+      {:ok, _} -> :dropped
+      {:error, reason} -> Repo.rollback({:drop, reason})
+    end
+  end
+
+  defp drop_locked_staging_table(_staging_table, count), do: {:kept, count}
 
   defp staging_table_name(table_type) do
     "#{@staging_prefix}#{table_type}_#{:erlang.unique_integer([:positive])}"
