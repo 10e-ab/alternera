@@ -145,18 +145,60 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
     end
   end
 
-  test "installing again replaces the previous profile and accepts atoms", %{tenant_id: tenant_id} do
-    assert {:ok, %{pipeline_ids: ids}} =
+  test "installing another profile disables the previous one and accepts atoms",
+       %{tenant_id: tenant_id} do
+    assert {:ok, %{pipeline_ids: headers_ids}} =
              PipelineProfiles.install(tenant_id, "headers", :interpreted)
 
-    assert length(ids) == length(@routes) + @neighbours
+    assert length(headers_ids) == length(@routes) + @neighbours
 
     assert {:ok, %{pipeline_ids: ids}} =
              PipelineProfiles.install(tenant_id, "script:stream", :compiled)
 
-    assert length(pipelines(tenant_id)) == length(ids)
-    refute Enum.any?(pipelines(tenant_id), &(&1 =~ "headers"))
+    # The neighbours are the same pipelines; the headers ones are kept, off.
+    neighbour_ids = Enum.take(ids, -@neighbours)
+    assert neighbour_ids == Enum.take(headers_ids, -@neighbours)
+
+    states = pipeline_states(tenant_id)
+    assert map_size(states) == 2 * length(@routes) + @neighbours
+
+    for {name, enabled} <- states do
+      assert enabled == not String.contains?(name, "headers"), name
+    end
+
+    assert :ok = PipelineProfiles.remove_all(tenant_id)
+  end
+
+  # One id per pipeline across runs: the executions and the per-pipeline
+  # metrics of every run of a profile land on the same pipelines.
+  test "installing a profile again reuses its pipelines, as they were defined",
+       %{tenant_id: tenant_id} do
+    assert {:ok, %{pipeline_ids: first}} =
+             PipelineProfiles.install(tenant_id, "script:full", :interpreted)
+
+    assert :ok = PipelineProfiles.remove_all(tenant_id)
+
+    # A pipeline an earlier run changed by hand is put back to its definition.
+    [changed | _] =
+      Ash.read!(ReactiveProxy.Pipelines.Pipeline, authorize?: false, tenant: tenant_id)
+
+    Ash.update!(changed, %{on_error: [], continue: true, deadline_ms: 5},
+      authorize?: false,
+      tenant: tenant_id
+    )
+
+    assert {:ok, %{pipeline_ids: second}} =
+             PipelineProfiles.install(tenant_id, "script:full", :interpreted)
+
+    assert Enum.sort(second) == Enum.sort(first)
     assert Enum.all?(Map.values(pipeline_states(tenant_id)), & &1)
+
+    restored =
+      Ash.get!(ReactiveProxy.Pipelines.Pipeline, changed.id, authorize?: false, tenant: tenant_id)
+
+    assert restored.continue == false
+    assert restored.deadline_ms == 10_000
+
     assert :ok = PipelineProfiles.remove_all(tenant_id)
   end
 
@@ -252,7 +294,7 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
     end
   end
 
-  test "remove_all disables the profile pipelines and the next install deletes them",
+  test "remove_all disables the profile pipelines and the next install keeps them, off",
        %{tenant_id: tenant_id} do
     assert {:ok, _} = PipelineProfiles.install(tenant_id, "script:full", "interpreted")
     assert :ok = PipelineProfiles.remove_all(tenant_id)
@@ -266,9 +308,10 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
     assert {:ok, _} = PipelineProfiles.install(tenant_id, "headers", "interpreted")
 
     states = pipeline_states(tenant_id)
-    assert map_size(states) == length(@routes) + @neighbours
-    assert Enum.all?(states, fn {_name, enabled} -> enabled end)
+    assert map_size(states) == 2 * length(@routes) + @neighbours
     assert states["LOADTEST PROFILE headers /small"]
+    assert states["LOADTEST PROFILE neighbour 1"]
+    assert states["LOADTEST PROFILE script full /small"] == false
   end
 
   test "an unknown profile and an unknown mode are errors", %{tenant_id: tenant_id} do

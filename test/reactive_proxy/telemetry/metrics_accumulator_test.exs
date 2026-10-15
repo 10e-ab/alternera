@@ -89,6 +89,33 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulatorTest do
     end
   end
 
+  describe "a pipeline's series" do
+    # A tenant may have a hundred busy pipelines, two series each.
+    test "keep a tenth of a tenant's reservoir, and go with the window" do
+      cap = MetricsAccumulator.pipeline_sample_cap()
+      assert cap * 10 == MetricsAccumulator.sample_cap()
+
+      scope = {"tenant-a", "pipeline-1"}
+      for value <- 1..(cap * 3), do: MetricsAccumulator.sample(scope, :request, value)
+      for value <- 1..(cap * 3), do: MetricsAccumulator.sample("tenant-a", :latency, value)
+
+      assert %{
+               ^scope => %{samples: %{request: pipeline}},
+               "tenant-a" => %{samples: %{latency: tenant}}
+             } = MetricsAccumulator.drain()
+
+      # One writing process fills its scheduler's share of each cap.
+      schedulers = :erlang.system_info(:schedulers)
+      assert length(pipeline) == max(div(cap, schedulers), 1)
+      assert length(tenant) == max(div(cap * 10, schedulers), 1)
+
+      # The window's rotation takes every scope's samples, an idle
+      # pipeline's included.
+      MetricsAccumulator.clear_samples()
+      assert MetricsAccumulator.drain() == %{}
+    end
+  end
+
   describe "PerformanceMetrics with the accumulator" do
     setup do
       PerformanceMetrics.enable()

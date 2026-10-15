@@ -64,6 +64,8 @@ const TimelineChart = {
     ssl_handshake: ["#0072B2", "#56B4E9", "#E69F00", "#D55E00"],
     // Same three as response_time: the overhead stages are its components.
     proxy_overhead: ["#0072B2", "#E69F00", "#D55E00"],  // Authentication, Pipelines, Test matching
+    // Same three again: matching, then the request and response phases.
+    pipeline_cost: ["#0072B2", "#E69F00", "#D55E00"],  // Match, Request, Response
     errors_refusals: ["#D55E00", "#0072B2"],  // Vermillion (5xx), Blue (refusals)
     websocket_throughput: ["#0072B2", "#E69F00"],  // Blue (messages/sec), Orange (bytes/sec)
     // One line per recording buffer, in @recording_buffers order.
@@ -380,6 +382,7 @@ const TimelineChart = {
       case "response_time":
       case "ssl_handshake":
       case "proxy_overhead":
+      case "pipeline_cost":
       case "errors_refusals":
       case "websocket_throughput":
       case "recording_depth":
@@ -411,6 +414,7 @@ const TimelineChart = {
       case "response_time":
       case "ssl_handshake":
       case "proxy_overhead":
+      case "pipeline_cost":
       // A pool count, a stream budget, an amount of free RAM and a window size
       // are all real at 0 — "no pools", "budget exhausted", "out of memory",
       // "the window collapsed". None of those may be invented for a minute
@@ -486,6 +490,12 @@ const TimelineChart = {
           { name: "Authentication", data: [] },
           { name: "Pipelines", data: [] },
           { name: "Test matching", data: [] }
+        ];
+      case "pipeline_cost":
+        return [
+          { name: "Match", data: [] },
+          { name: "Request", data: [] },
+          { name: "Response", data: [] }
         ];
       case "errors_refusals":
         return [
@@ -604,10 +614,13 @@ const TimelineChart = {
       case "ssl_handshake":
         return (val) => this.formatMicroseconds(val);
       case "proxy_overhead":
+      case "pipeline_cost":
         // The lines are the averages; each stage's p95 rides along in the
         // tooltip, looked up by the hovered minute.
         return (val, { seriesIndex, dataPointIndex, w }) => {
-          if (val == null) return "no requests";
+          if (val == null) {
+            return graphType === "pipeline_cost" ? "no pipeline applied" : "no requests";
+          }
           const avg = this.formatMicroseconds(val);
           const x = w && w.globals.seriesX[seriesIndex]
             ? w.globals.seriesX[seriesIndex][dataPointIndex]
@@ -752,6 +765,7 @@ const TimelineChart = {
       case "response_time":
       case "ssl_handshake":
       case "proxy_overhead":
+      case "pipeline_cost":
         return (val) => this.formatMicroseconds(val);
       case "requests_per_sec":
         return (val) => this.rateAxisLabel(val);
@@ -1426,6 +1440,8 @@ const TimelineChart = {
         );
       case "proxy_overhead":
         return this.transformProxyOverheadData(buckets, mode);
+      case "pipeline_cost":
+        return this.transformPipelineCostData(buckets, mode);
       case "errors_refusals":
         return this.transformPairData(
           buckets,
@@ -1684,6 +1700,28 @@ const TimelineChart = {
       ["auth", "pipelines", "tests"],
       ["Authentication", "Pipelines", "Test matching"],
       "proxy_overhead"
+    );
+  },
+
+  // Used by metrics_tab; not wired to search graph types.
+  // As proxy_overhead: three average lines, each part's p95 kept for the
+  // tooltip. It shares `overheadP95`: only one graph is drawn at a time, and
+  // switching graphs replaces the data.
+  transformPipelineCostData(buckets, mode) {
+    if (mode === "replace" || !this.overheadP95) this.overheadP95 = new Map();
+    buckets.forEach(b => {
+      const t = this.snapToBucket(new Date(b.t).getTime());
+      if (t != null && !isNaN(t)) {
+        this.overheadP95.set(t, [b.match_p95 ?? null, b.request_p95 ?? null, b.response_p95 ?? null]);
+      }
+    });
+
+    return this.transformSeriesData(
+      buckets,
+      mode,
+      ["match", "request", "response"],
+      ["Match", "Request", "Response"],
+      "pipeline_cost"
     );
   },
 

@@ -26,13 +26,18 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   all at priority 50, so they are tried first. `neighbours:` in the
   options of `install/4` sets how many (24 unless given, half of each
   kind); they are named `LOADTEST PROFILE neighbour <n>`.
-  `install/4` first deletes every such pipeline (the disabled leftovers of
-  earlier runs and any enabled ones, of any profile), creates the profile,
-  then applies the mode and invalidates the tenant's pipeline caches.
-  `remove_all/1` ends a run: it DISABLES the profile pipelines instead of
-  deleting them, so the pipeline executions the run recorded (which hold
-  only the pipeline id) still resolve to a name and an Edit link in the
-  Pipeline Executions modal. It deletes the `LOADTEST_KEY` variable of the
+  `install/4` first disables every such pipeline, then puts the profile's
+  pipelines in place by name: one that exists from an earlier run is
+  updated to the definition and enabled again, keeping its id, and only a
+  name not seen before is created. It then applies the mode and
+  invalidates the tenant's pipeline caches. `remove_all/1` ends a run by
+  disabling them. Nothing is deleted, so a pipeline keeps one id across
+  runs: the pipeline executions every run recorded (which hold only the
+  pipeline id) resolve to a name and an Edit link in the Pipeline
+  Executions modal, and the Metrics tab's per-pipeline table adds up a
+  profile's runs under one row instead of one row per run. The tenant
+  holds at most one pipeline per profile, part and route, plus the
+  neighbours, all of them disabled but the installed profile's. It deletes the `LOADTEST_KEY` variable of the
   `secrets` profile and the `LOADTEST PROFILE caller` proxy user the
   `request_step` profile acts as, and leaves the tenant interpreted. A
   disabled pipeline matches nothing: the interpreted cache lists enabled
@@ -173,9 +178,9 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   Installs `profile` on the tenant in `mode` (`"interpreted"` or
   `"compiled"`, or the atom).
 
-  Deletes the tenant's existing `LOADTEST PROFILE` pipelines first (the
-  disabled ones `remove_all/1` left and any enabled ones), so they never
-  accumulate and names never collide.
+  Disables the tenant's `LOADTEST PROFILE` pipelines first, then updates
+  the profile's pipelines that exist by name and creates the rest, so a
+  pipeline keeps its id from run to run and names never collide.
 
   Returns the ids of the pipelines it created and the compiled version it
   activated (nil in interpreted mode). Options: `service_url:` for the
@@ -193,7 +198,7 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
          {:ok, mode} <- check_mode(mode),
          # Before anything is created: a refusal later leaves the profile installed.
          :ok <- check_record_execution(mode, Keyword.get(opts, :record_execution, true)),
-         :ok <- remove_pipelines(tenant_id),
+         :ok <- disable_pipelines(tenant_id),
          :ok <- remove_support(tenant_id),
          {:ok, ids} <- create_profile_or_undo(tenant_id, profile, opts),
          :ok <- put_body_transformations(tenant_id, profile in @body_profiles),
@@ -234,18 +239,38 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
     end
   end
 
-  # A profile whose creation fails partway is not left half installed: the
-  # pipelines it did create go again (the failure itself is logged by
-  # `install/4`).
+  # A profile whose installing fails partway is not left half installed:
+  # every profile pipeline is disabled again (the failure itself is logged
+  # by `install/4`). The tenant's profile pipelines by name go in `opts`, so
+  # each definition updates its pipeline instead of creating another.
   defp create_profile_or_undo(tenant_id, profile, opts) do
-    with {:ok, ids} <- create_profile(tenant_id, profile, opts),
+    with {:ok, existing} <- profile_pipelines_by_name(tenant_id),
+         opts = Keyword.put(opts, :existing, existing),
+         {:ok, ids} <- create_profile(tenant_id, profile, opts),
          {:ok, neighbour_ids} <- create_neighbours(tenant_id, profile, opts) do
       {:ok, ids ++ neighbour_ids}
     else
       {:error, _reason} = error ->
-        _ = remove_pipelines(tenant_id)
+        _ = disable_pipelines(tenant_id)
         _ = remove_support(tenant_id)
         error
+    end
+  end
+
+  defp profile_pipelines_by_name(tenant_id) do
+    case Ash.read(Pipeline, actor: SystemActor.new(), tenant: tenant_id) do
+      {:ok, pipelines} ->
+        {:ok,
+         for(
+           pipeline <- pipelines,
+           String.starts_with?(pipeline.name, @name_prefix),
+           into: %{},
+           do: {pipeline.name, pipeline}
+         )}
+
+      {:error, error} ->
+        Logger.error("PipelineProfiles: cannot list pipelines: #{inspect(error)}")
+        {:error, {:list_pipelines, error}}
     end
   end
 
@@ -353,22 +378,6 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   end
 
   ## Removal
-
-  defp remove_pipelines(tenant_id) do
-    each_profile_pipeline(tenant_id, fn pipeline ->
-      case Ash.destroy(pipeline, actor: SystemActor.new(), tenant: tenant_id) do
-        :ok ->
-          :ok
-
-        {:error, error} ->
-          Logger.error(
-            "PipelineProfiles: cannot delete pipeline #{pipeline.name}: #{inspect(error)}"
-          )
-
-          {:error, {:delete_pipeline, pipeline.name, error}}
-      end
-    end)
-  end
 
   # Kept, not deleted: the pipeline executions of the run hold only the
   # pipeline id. The update action clears the pipeline caches; a disabled
@@ -504,7 +513,7 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
       end
     end)
     |> Enum.reduce_while({:ok, []}, fn {name, sections}, {:ok, ids} ->
-      case create_pipeline(tenant_id, name, sections) do
+      case put_pipeline(tenant_id, name, sections, opts) do
         {:ok, id} -> {:cont, {:ok, [id | ids]}}
         {:error, _} = error -> {:halt, error}
       end
@@ -527,7 +536,7 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
     1..count//1
     |> Enum.map(fn n -> {"neighbour #{n}", neighbour(n, host)} end)
     |> Enum.reduce_while({:ok, []}, fn {name, sections}, {:ok, ids} ->
-      case create_pipeline(tenant_id, name, sections) do
+      case put_pipeline(tenant_id, name, sections, opts) do
         {:ok, id} -> {:cont, {:ok, [id | ids]}}
         {:error, _} = error -> {:halt, error}
       end
@@ -562,20 +571,53 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
     end
   end
 
-  defp create_pipeline(tenant_id, name, sections) do
-    attrs =
-      Map.merge(
-        %{
-          name: "#{@name_prefix} #{name}",
-          enabled: true,
-          # The default: the neighbours (priority 50) are tried before it.
-          priority: @profile_priority,
-          tenant_id: tenant_id,
-          conditions: []
-        },
-        sections
-      )
+  # Every field a definition may set, at the value a fresh pipeline has, so
+  # updating a pipeline an earlier run left behind gives exactly what
+  # creating it would: nothing of an older definition survives.
+  @fresh %{
+    description: nil,
+    continue: false,
+    conditions: [],
+    on_receive: [],
+    on_send: [],
+    on_error: [],
+    deadline_ms: 10_000,
+    body_max_bytes: nil,
+    over_limit: "refuse",
+    labels: %{}
+  }
 
+  # The pipeline of that name from an earlier run, updated to this
+  # definition and enabled, keeping its id; created when there is none.
+  defp put_pipeline(tenant_id, name, sections, opts) do
+    attrs =
+      @fresh
+      |> Map.merge(%{
+        name: "#{@name_prefix} #{name}",
+        enabled: true,
+        # The default: the neighbours (priority 50) are tried before it.
+        priority: @profile_priority
+      })
+      |> Map.merge(sections)
+
+    case Map.get(Keyword.get(opts, :existing, %{}), attrs.name) do
+      nil -> create_pipeline(tenant_id, Map.put(attrs, :tenant_id, tenant_id))
+      pipeline -> update_pipeline(tenant_id, pipeline, attrs)
+    end
+  end
+
+  defp update_pipeline(tenant_id, pipeline, attrs) do
+    case Ash.update(pipeline, attrs, actor: SystemActor.new(), tenant: tenant_id) do
+      {:ok, pipeline} ->
+        {:ok, pipeline.id}
+
+      {:error, error} ->
+        Logger.error("PipelineProfiles: cannot update pipeline #{attrs.name}: #{inspect(error)}")
+        {:error, {:update_pipeline, attrs.name, error}}
+    end
+  end
+
+  defp create_pipeline(tenant_id, attrs) do
     case Ash.create(Pipeline, attrs, actor: SystemActor.new(), tenant: tenant_id) do
       {:ok, pipeline} ->
         {:ok, pipeline.id}

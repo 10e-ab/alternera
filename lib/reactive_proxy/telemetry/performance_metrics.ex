@@ -26,7 +26,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   ## Two accumulators, two tables
 
-  State is `%{tenants: %{tenant_id => window}, system: window}`.
+  State is `%{tenants: %{tenant_id => window}, system: window, pipelines:
+  %{{tenant_id, pipeline_id} => window}}`.
 
     * **Tenant-attributable** signals (requests, latency, pool checkout, H2
       streams, WebSocket sessions, reverse-site refusals whose site resolved)
@@ -64,6 +65,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   """
 
   use GenServer
+  require Ash.Query
   require Logger
 
   alias ReactiveProxy.Proxy.AcceptWorkerSupervisor
@@ -78,6 +80,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   alias ReactiveProxy.Telemetry.InstanceHealth
   alias ReactiveProxy.Telemetry.MetricsAccumulator
   alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
+  alias ReactiveProxy.Telemetry.PipelineMetricSnapshot
   alias ReactiveProxy.Telemetry.SystemMetricSnapshot
 
   @name __MODULE__
@@ -143,7 +146,16 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     [:reactive_proxy, :ssl, :upstream_handshake]
   ]
 
-  @subscribed_events @group_a_events ++ @group_b_events ++ @group_c_events
+  # Pipeline cost — per served exchange a pipeline
+  # applied to (`Streaming.Recording`), and per execution row written
+  # (`Pipelines.Engine.execution_written/1`).
+  @pipeline_cost_events [
+    [:reactive_proxy, :pipelines, :exchange],
+    [:reactive_proxy, :pipelines, :execution, :written]
+  ]
+
+  @subscribed_events @group_a_events ++
+                       @group_b_events ++ @group_c_events ++ @pipeline_cost_events
 
   # Queue sampling configuration
   # Sample interval: how often to capture queue depths
@@ -349,6 +361,84 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         |> aggregate_db_snapshots()
         |> merge_current_window(current)
         |> Map.merge(%{from_time: from_time, to_time: to_time})
+    end
+  end
+
+  @doc """
+  What each of a tenant's pipelines cost within a time range, one map per
+  pipeline that applied or had an execution written in it, most matched
+  first: `pipeline_id`, `pipeline_name` (the newest name a row of the
+  range recorded, nil when none did), `matched`, `failed`,
+  `executions_written`, and
+  `request_avg`/`request_p95`/`response_avg`/`response_p95`, its steps'
+  own time per side in µs. Averages are weighted by `matched`; each p95 is
+  the worst minute's, since a percentile of the merged population cannot be
+  rebuilt from per-minute ones.
+
+  Options as `get_metrics_for_tenant/2`: `:from` (required), `:to`,
+  `:include_current` (this node's live window, default true) and `:node`.
+  Returns `[]` when metrics are off.
+  """
+  def get_pipeline_metrics(tenant_id, opts \\ []) do
+    case ensure_started() do
+      :disabled ->
+        []
+
+      :ok ->
+        from_time = Keyword.fetch!(opts, :from)
+        to_time = Keyword.get(opts, :to)
+        node = Keyword.get(opts, :node)
+        include_current = Keyword.get(opts, :include_current, true) and own_node?(node)
+
+        current =
+          if include_current,
+            do:
+              @name
+              |> GenServer.call({:get_pipeline_windows, tenant_id})
+              |> Enum.map(fn {pipeline_id, window} ->
+                Map.put(pipeline_snapshot_attrs(window), :pipeline_id, pipeline_id)
+              end),
+            else: []
+
+        (load_pipeline_snapshots(tenant_id, from_time, to_time, node) ++ current)
+        |> Enum.group_by(& &1.pipeline_id)
+        |> Enum.map(fn {pipeline_id, rows} -> aggregate_pipeline_rows(pipeline_id, rows) end)
+        |> Enum.sort_by(&{-&1.matched, &1.pipeline_id})
+    end
+  end
+
+  defp aggregate_pipeline_rows(pipeline_id, rows) do
+    %{
+      pipeline_id: pipeline_id,
+      # Rows come oldest first, this node's live minute (which has no name)
+      # last: the newest name recorded.
+      pipeline_name:
+        rows |> Enum.map(&Map.get(&1, :pipeline_name)) |> Enum.reject(&is_nil/1) |> List.last(),
+      matched: sum_field(rows, :matched),
+      failed: sum_field(rows, :failed),
+      executions_written: sum_field(rows, :executions_written),
+      request_avg: weighted_avg(rows, :request_avg, :matched),
+      request_p95: max_field(rows, :request_p95),
+      response_avg: weighted_avg(rows, :response_avg, :matched),
+      response_p95: max_field(rows, :response_p95)
+    }
+  end
+
+  defp load_pipeline_snapshots(tenant_id, from_time, to_time, node) do
+    case PipelineMetricSnapshot.for_tenant_in_range(
+           %{from_time: from_time, to_time: to_time},
+           actor: ReactiveProxy.SystemActor.new(),
+           tenant: tenant_id
+         ) do
+      {:ok, rows} ->
+        for_node(rows, node)
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to load pipeline metric snapshots for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        []
     end
   end
 
@@ -882,6 +972,17 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     {:reply, Map.get(state.metrics.tenants, tenant_id), state}
   end
 
+  def handle_call({:get_pipeline_windows, tenant_id}, _from, state) do
+    state = absorb(state)
+
+    windows =
+      for {{^tenant_id, pipeline_id}, window} <- state.metrics.pipelines,
+          into: %{},
+          do: {pipeline_id, window}
+
+    {:reply, windows, state}
+  end
+
   def handle_call({:start_periodic, interval_ms}, _from, state) do
     if state.periodic_timer, do: Process.cancel_timer(state.periodic_timer)
 
@@ -1232,7 +1333,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   end
 
   defp reset_metrics do
-    %{tenants: %{}, system: new_system_window()}
+    %{tenants: %{}, system: new_system_window(), pipelines: %{}}
+  end
+
+  # One pipeline's minute (`PipelineMetricSnapshot`): exchanges it applied
+  # to and how many of its executions failed and were written, with its
+  # steps' own time per side.
+  defp new_pipeline_window do
+    %{matched: 0, failed: 0, executions_written: 0, request: [], response: []}
   end
 
   defp new_tenant_window do
@@ -1284,6 +1392,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       # Outbound TLS negotiation with upstreams (the inbound twin is
       # `ssl_handshake`, which is the CONNECT interception handshake).
       upstream_handshake: [],
+      # What the pipelines cost: every served exchange one applied to (an
+      # exact count, the weight of the three series), its `pipeline_time` in
+      # three parts, and the execution rows written.
+      pipeline_exchanges: 0,
+      pipeline_match: [],
+      pipeline_request: [],
+      pipeline_response: [],
+      pipeline_executions_written: 0,
       # Pool occupancy and stream-budget usage, sampled on the 5s pool tick.
       # Registered outlives live until the idle timeout, so the pair together
       # shows churn that neither number shows alone.
@@ -1742,6 +1858,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       {count, snapshots} =
         write_tenant_snapshots(tenants_with_data, snapshot_at, interval_seconds)
 
+      write_pipeline_snapshots(state.metrics.pipelines, snapshot_at, interval_seconds)
+
       # The reclaim counter is cumulative since boot (the monitor card's
       # "has anything ever leaked" signal). History wants the rate, so store
       # what this interval alone reclaimed.
@@ -1796,6 +1914,80 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     end)
   end
 
+  # One row per pipeline that applied, or had an execution written, in the
+  # interval, with the pipeline's name as it is now (one read per tenant),
+  # so the row still reads by name once the pipeline is gone. A failed
+  # write is logged and costs that row alone.
+  defp write_pipeline_snapshots(pipelines, snapshot_at, interval_seconds) do
+    names =
+      pipelines
+      |> Map.keys()
+      |> Enum.group_by(fn {tenant_id, _id} -> tenant_id end, fn {_tenant, id} -> id end)
+      |> Map.new(fn {tenant_id, ids} -> {tenant_id, pipeline_names(tenant_id, ids)} end)
+
+    Enum.each(pipelines, fn {{tenant_id, pipeline_id}, window} ->
+      attrs =
+        window
+        |> pipeline_snapshot_attrs()
+        |> Map.merge(%{
+          pipeline_id: pipeline_id,
+          pipeline_name: get_in(names, [tenant_id, pipeline_id]),
+          node: to_string(Node.self()),
+          snapshot_at: snapshot_at,
+          interval_seconds: interval_seconds
+        })
+
+      case PipelineMetricSnapshot.create(attrs,
+             actor: ReactiveProxy.SystemActor.new(),
+             tenant: tenant_id
+           ) do
+        {:ok, _snapshot} ->
+          :ok
+
+        {:error, error} ->
+          Logger.error(
+            "Failed to create pipeline metric snapshot for pipeline #{pipeline_id} " <>
+              "of tenant #{tenant_id}: #{inspect(error)}"
+          )
+      end
+    end)
+  end
+
+  # id => name of the tenant's pipelines among `ids`; a pipeline deleted
+  # meanwhile has none. A failed read is logged and names nothing.
+  defp pipeline_names(tenant_id, ids) do
+    ReactiveProxy.Pipelines.Pipeline
+    |> Ash.Query.filter(id in ^ids)
+    |> Ash.Query.select([:id, :name])
+    |> Ash.read(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+    |> case do
+      {:ok, found} ->
+        Map.new(found, &{&1.id, &1.name})
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read pipeline names for tenant #{tenant_id}'s snapshots: #{inspect(error)}"
+        )
+
+        %{}
+    end
+  end
+
+  defp pipeline_snapshot_attrs(window) do
+    request = calculate_stats(window.request)
+    response = calculate_stats(window.response)
+
+    %{
+      matched: window.matched,
+      failed: window.failed,
+      executions_written: window.executions_written,
+      request_avg: request.avg,
+      request_p95: request.p95,
+      response_avg: response.avg,
+      response_p95: response.p95
+    }
+  end
+
   defp tenant_snapshot_attrs(window, snapshot_at, interval_seconds) do
     latency = calculate_stats(window.latency)
     checkout = calculate_stats(window.checkout)
@@ -1807,6 +1999,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     ws_upgrade = calculate_stats(window.ws_upgrade)
     reverse = calculate_stats(window.reverse_handshake)
     upstream = calculate_stats(window.upstream_handshake)
+    pipeline_match = calculate_stats(window.pipeline_match)
+    pipeline_request = calculate_stats(window.pipeline_request)
+    pipeline_response = calculate_stats(window.pipeline_response)
     pool_hosts = fold_gauge(window.pool_hosts)
     http1_live = fold_gauge(window.pool_http1_live)
     http1_registered = fold_gauge(window.pool_http1_registered)
@@ -1882,6 +2077,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       upstream_handshake_avg: upstream.avg,
       upstream_handshake_p95: upstream.p95,
       upstream_handshake_samples: upstream.count,
+      pipeline_exchanges: window.pipeline_exchanges,
+      pipeline_match_avg: pipeline_match.avg,
+      pipeline_match_p95: pipeline_match.p95,
+      pipeline_request_avg: pipeline_request.avg,
+      pipeline_request_p95: pipeline_request.p95,
+      pipeline_response_avg: pipeline_response.avg,
+      pipeline_response_p95: pipeline_response.p95,
+      pipeline_executions_written: window.pipeline_executions_written,
       pool_hosts_max: pool_hosts.max,
       pool_http1_live_avg: http1_live.avg,
       pool_http1_live_max: http1_live.max,
@@ -2102,7 +2305,13 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
      nil},
     # Outbound TLS to upstreams. Its inbound twin is `ssl_handshake`.
     {:upstream_handshake, :upstream_handshake_avg, :upstream_handshake_samples,
-     [:upstream_handshake_p95], nil}
+     [:upstream_handshake_p95], nil},
+    # What the pipelines cost an exchange they applied to. The three share
+    # one weight, the exact count of such exchanges.
+    {:pipeline_match, :pipeline_match_avg, :pipeline_exchanges, [:pipeline_match_p95], nil},
+    {:pipeline_request, :pipeline_request_avg, :pipeline_exchanges, [:pipeline_request_p95], nil},
+    {:pipeline_response, :pipeline_response_avg, :pipeline_exchanges, [:pipeline_response_p95],
+     nil}
   ]
 
   @counter_fields [
@@ -2132,7 +2341,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     :ws_bytes_c2u,
     :ws_bytes_u2c,
     :front_door_refusals,
-    :tenant_quota_rejections
+    :tenant_quota_rejections,
+    :pipeline_executions_written
   ]
 
   # Stage overheads carry no sample count of their own, so they weight by the
@@ -3089,6 +3299,55 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp accumulate([:reactive_proxy, :pipelines, :apply, :stop], %{duration: d}, meta),
     do: with_tenant(meta, &MetricsAccumulator.sample(&1, :overhead_routing, d))
 
+  defp accumulate(
+         [:reactive_proxy, :pipelines, :exchange],
+         %{match_us: match, request_us: request, response_us: response},
+         meta
+       ) do
+    with_tenant(meta, fn tenant_id ->
+      MetricsAccumulator.count(tenant_id, :pipeline_exchanges)
+      MetricsAccumulator.sample(tenant_id, :pipeline_match, match)
+      MetricsAccumulator.sample(tenant_id, :pipeline_request, request)
+      MetricsAccumulator.sample(tenant_id, :pipeline_response, response)
+
+      for %{id: pipeline_id, request_us: request_us, response_us: response_us} = cost <-
+            Map.get(meta, :pipelines, []),
+          is_binary(pipeline_id) do
+        scope = {tenant_id, pipeline_id}
+        MetricsAccumulator.count(scope, :matched)
+        if Map.get(cost, :failed?) == true, do: MetricsAccumulator.count(scope, :failed)
+        MetricsAccumulator.sample(scope, :request, request_us)
+        MetricsAccumulator.sample(scope, :response, response_us)
+      end
+    end)
+  end
+
+  # Without its three times the event is not one `Streaming.Recording`
+  # emits. Raising here would get the whole handler detached until the next
+  # flush re-attaches it, losing every other metric meanwhile: log it and
+  # count nothing.
+  defp accumulate([:reactive_proxy, :pipelines, :exchange], m, _meta) do
+    Logger.error(
+      "PerformanceMetrics: pipeline exchange event without its times: #{inspect(Map.keys(m))}"
+    )
+
+    :ok
+  end
+
+  defp accumulate([:reactive_proxy, :pipelines, :execution, :written], %{count: n}, meta) do
+    with_tenant(meta, fn tenant_id ->
+      MetricsAccumulator.count(tenant_id, :pipeline_executions_written, n)
+
+      case meta[:pipeline_id] do
+        pipeline_id when is_binary(pipeline_id) ->
+          MetricsAccumulator.count({tenant_id, pipeline_id}, :executions_written, n)
+
+        _none ->
+          :ok
+      end
+    end)
+  end
+
   defp accumulate([:reactive_proxy, :streaming, :websocket, :message], m, meta) do
     key =
       case meta[:direction] do
@@ -3158,6 +3417,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       Enum.reduce(MetricsAccumulator.drain(), state.metrics, fn
         {:system, scoped}, metrics ->
           %{metrics | system: absorb_scope(metrics.system, scoped)}
+
+        {{tenant_id, pipeline_id} = key, scoped}, metrics
+        when is_binary(tenant_id) and is_binary(pipeline_id) ->
+          window = Map.get(metrics.pipelines, key) || new_pipeline_window()
+          %{metrics | pipelines: Map.put(metrics.pipelines, key, absorb_scope(window, scoped))}
 
         {tenant_id, scoped}, metrics ->
           update_tenant(metrics, tenant_id, &absorb_scope(&1, scoped))

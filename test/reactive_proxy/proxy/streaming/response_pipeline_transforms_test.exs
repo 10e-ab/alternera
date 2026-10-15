@@ -219,4 +219,31 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransformsTest do
       assert ResponsePipelineTransforms.status(Runner.exchange(nil), 204) == 204
     end
   end
+
+  describe "apply_recorded/4 charges the response head phase" do
+    test "a phase that ran charges the exchange" do
+      {_headers, _outcomes, exchange} =
+        ResponsePipelineTransforms.apply_recorded(
+          [{"Content-Type", "text/plain"}],
+          [pipeline(%{headers: %{set: %{"X-A" => "1"}}})],
+          Runner.exchange(nil),
+          200
+        )
+
+      assert %{response: us, request_body: nil, response_body: nil} = exchange.phase_us
+      assert is_integer(us) and us >= 0
+    end
+
+    test "no pipelines, no phase: nothing is charged" do
+      {_headers, _outcomes, exchange} =
+        ResponsePipelineTransforms.apply_recorded(
+          [{"Content-Type", "text/plain"}],
+          [],
+          Runner.exchange(nil),
+          200
+        )
+
+      refute Map.has_key?(exchange, :phase_us)
+    end
+  end
 end

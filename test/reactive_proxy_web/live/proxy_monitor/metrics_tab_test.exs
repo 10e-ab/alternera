@@ -25,6 +25,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Telemetry.PerformanceMetrics
   alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
+  alias ReactiveProxy.Telemetry.PipelineMetricSnapshot
   alias ReactiveProxy.Telemetry.SystemMetricSnapshot
   alias ReactiveProxy.UUIDv7TestHelper
   alias ReactiveProxyWeb.ProxyMonitor.MetricsTab
@@ -424,7 +425,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
       view = mount_metrics_tab(conn)
 
-      for section <- ~w(traffic speed front-doors outbound websocket recording) do
+      for section <- ~w(traffic speed pipelines front-doors outbound websocket recording) do
         assert has_element?(view, "#metrics-section-#{section} [data-source='aggregated']"),
                "expected an 'aggregated' source badge in the #{section} section"
       end
@@ -2192,7 +2193,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
                "expected the timeline selector to offer #{key}"
       end
 
-      assert length(MetricsTab.timeline_graphs()) == 14
+      assert length(MetricsTab.timeline_graphs()) == 15
     end
 
     test "every series names its lines in the legend", %{conn: conn} do
@@ -2686,6 +2687,371 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert has_element?(view, "#metrics-section-hosts [data-recorded-scope-note]")
       # The rows stay: the table covers every instance and says so.
       assert has_element?(view, "#hosts-summary-table [data-row-id='api.example.test']")
+    end
+  end
+
+  # ── Pipelines section ─────────────────────────────────────────────────
+
+  describe "pipelines section" do
+    defp seed_pipeline_snapshot(tenant_id, pipeline_id, attrs) do
+      at = DateTime.add(DateTime.utc_now(), -@seed_offset_seconds, :second)
+
+      attrs =
+        Map.merge(
+          %{
+            pipeline_id: pipeline_id,
+            node: to_string(Node.self()),
+            snapshot_at: at,
+            interval_seconds: 60,
+            matched: 0,
+            failed: 0,
+            executions_written: 0,
+            request_avg: 0.0,
+            request_p95: 0.0,
+            response_avg: 0.0,
+            response_p95: 0.0
+          },
+          attrs
+        )
+
+      PipelineMetricSnapshot
+      |> Ash.Changeset.for_create(:create, attrs)
+      |> Ash.Changeset.force_change_attribute(:id, UUIDv7TestHelper.uuid7_from_datetime(at))
+      |> Ash.create!(authorize?: false, tenant: tenant_id)
+    end
+
+    defp pipeline_tenant_attrs(overrides \\ %{}) do
+      Map.merge(
+        %{
+          total_requests: 200,
+          latency_samples: 200,
+          pipeline_exchanges: 50,
+          pipeline_match_avg: 120.0,
+          pipeline_match_p95: 300.0,
+          pipeline_request_avg: 4_500.0,
+          pipeline_request_p95: 9_000.0,
+          pipeline_response_avg: 2_500_000.0,
+          pipeline_response_p95: 3_000_000.0,
+          pipeline_executions_written: 7
+        },
+        overrides
+      )
+    end
+
+    defp pipelines_section(view), do: view |> element("#metrics-section-pipelines") |> render()
+
+    defp tile(view, name),
+      do:
+        view |> element("#metrics-section-pipelines [data-pipelines-tile='#{name}']") |> render()
+
+    defp table_row_ids(view) do
+      view
+      |> element("#pipelines-metrics-table")
+      |> render()
+      |> then(&Regex.scan(~r/data-row-id="([0-9a-f-]{36})"/, &1))
+      |> Enum.map(fn [_, id] -> id end)
+    end
+
+    test "sits between Speed and Front Doors", %{conn: conn} do
+      html = render(mount_metrics_tab(conn))
+
+      positions =
+        for section <- ~w(speed pipelines front_doors) do
+          {index, _} = :binary.match(html, ~s{data-metrics-section="#{section}"})
+          index
+        end
+
+      assert positions == Enum.sort(positions)
+    end
+
+    test "with no snapshots at all it says 'No data yet' and shows no tiles", %{conn: conn} do
+      view = mount_metrics_tab(conn)
+      section = pipelines_section(view)
+
+      assert section =~ "No data yet"
+      assert has_element?(view, "#metrics-section-pipelines [data-source='aggregated']")
+      refute has_element?(view, "#metrics-section-pipelines [data-pipelines-tile]")
+    end
+
+    test "a window where no pipeline applied says no activity", %{conn: conn, tenant: tenant} do
+      seed_tenant_snapshot(tenant.id, populated_snapshot_attrs())
+
+      view = mount_metrics_tab(conn)
+      section = pipelines_section(view)
+
+      assert section =~ "no activity in this window"
+      refute section =~ "No data yet"
+      assert has_element?(view, "#metrics-section-pipelines [data-pipelines-tile='exchanges']")
+    end
+
+    test "the tiles show the seeded pipeline figures", %{conn: conn, tenant: tenant} do
+      seed_tenant_snapshot(tenant.id, pipeline_tenant_attrs())
+
+      view = mount_metrics_tab(conn)
+      section = pipelines_section(view)
+
+      refute section =~ "No data yet"
+      refute section =~ "no activity in this window"
+
+      assert tile(view, "exchanges") =~ "Exchanges with pipelines"
+      assert tile(view, "exchanges") =~ ">50<"
+      assert tile(view, "exchanges") =~ "25.0 % of requests"
+
+      assert tile(view, "match") =~ "120μs"
+      assert tile(view, "match") =~ "300μs"
+      assert tile(view, "request") =~ "4.5ms"
+      assert tile(view, "request") =~ "9.0ms"
+      assert tile(view, "response") =~ "2.5s"
+      assert tile(view, "response") =~ "3.0s"
+
+      assert tile(view, "executions") =~ "Executions written"
+      assert tile(view, "executions") =~ ">7<"
+    end
+
+    test "the table names each pipeline and marks one the tenant no longer has", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline =
+        ReactiveProxy.PipelineFactory.insert_pipeline(%{
+          tenant_id: tenant.id,
+          name: "Checkout rewrite"
+        })
+
+      gone_id = Ecto.UUID.generate()
+
+      seed_tenant_snapshot(tenant.id, pipeline_tenant_attrs())
+
+      seed_pipeline_snapshot(tenant.id, pipeline.id, %{
+        matched: 30,
+        failed: 2,
+        executions_written: 4,
+        request_avg: 1_500.0,
+        request_p95: 2_000.0,
+        response_avg: 800.0,
+        response_p95: 950.0
+      })
+
+      seed_pipeline_snapshot(tenant.id, gone_id, %{matched: 5})
+
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      assert has_element?(view, "#pipelines-metrics-table")
+      # Most matched first.
+      assert table_row_ids(view) == [pipeline.id, gone_id]
+
+      row =
+        view
+        |> element("#pipelines-metrics-table [data-row-id='#{pipeline.id}']")
+        |> render()
+
+      assert row =~ "Checkout rewrite"
+
+      # One value per column.
+      for {col, value} <- [
+            {"request-avg", "1.5ms"},
+            {"request-p95", "2.0ms"},
+            {"response-avg", "800μs"},
+            {"response-p95", "950μs"}
+          ] do
+        assert view
+               |> element(
+                 "#pipelines-metrics-table [data-row-id='#{pipeline.id}'] [data-col-id='#{col}']"
+               )
+               |> render() =~ value
+      end
+
+      gone =
+        view
+        |> element("#pipelines-metrics-table [data-row-id='#{gone_id}']")
+        |> render()
+
+      assert gone =~ "Deleted pipeline #{String.slice(gone_id, 0, 8)}"
+    end
+
+    test "with no per-pipeline rows the table shows its empty state", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      seed_tenant_snapshot(tenant.id, pipeline_tenant_attrs())
+
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      assert has_element?(view, "#metrics-section-pipelines [data-pipelines-empty]")
+      refute has_element?(view, "#pipelines-metrics-table")
+    end
+
+    test "the search narrows the rows and lands in the URL", %{conn: conn, tenant: tenant} do
+      checkout =
+        ReactiveProxy.PipelineFactory.insert_pipeline(%{tenant_id: tenant.id, name: "Checkout"})
+
+      auth = ReactiveProxy.PipelineFactory.insert_pipeline(%{tenant_id: tenant.id, name: "Auth"})
+
+      seed_tenant_snapshot(tenant.id, pipeline_tenant_attrs())
+      seed_pipeline_snapshot(tenant.id, checkout.id, %{matched: 3})
+      seed_pipeline_snapshot(tenant.id, auth.id, %{matched: 9})
+
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      view
+      |> form("#metrics-pipelines-search-form")
+      |> render_change(%{"pipelines_name" => "check"})
+
+      assert table_row_ids(view) == [checkout.id]
+      assert_patch(view) =~ "pipelines_name=check"
+    end
+
+    test "sorting by a column lands in the URL", %{conn: conn, tenant: tenant} do
+      checkout =
+        ReactiveProxy.PipelineFactory.insert_pipeline(%{tenant_id: tenant.id, name: "Checkout"})
+
+      auth = ReactiveProxy.PipelineFactory.insert_pipeline(%{tenant_id: tenant.id, name: "Auth"})
+
+      seed_tenant_snapshot(tenant.id, pipeline_tenant_attrs())
+      seed_pipeline_snapshot(tenant.id, checkout.id, %{matched: 3})
+      seed_pipeline_snapshot(tenant.id, auth.id, %{matched: 9})
+
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      assert table_row_ids(view) == [auth.id, checkout.id]
+
+      view
+      |> element("[phx-click='sort_pipelines'][phx-value-field='name']")
+      |> render_click(%{"direction" => "desc"})
+
+      assert table_row_ids(view) == [checkout.id, auth.id]
+      patch = assert_patch(view)
+      assert patch =~ "pipelines_sort=name"
+      assert patch =~ "pipelines_sort_dir=desc"
+    end
+
+    test "the search and sort are read back from the URL", %{conn: conn, tenant: tenant} do
+      checkout =
+        ReactiveProxy.PipelineFactory.insert_pipeline(%{tenant_id: tenant.id, name: "Checkout A"})
+
+      other =
+        ReactiveProxy.PipelineFactory.insert_pipeline(%{tenant_id: tenant.id, name: "Checkout B"})
+
+      auth = ReactiveProxy.PipelineFactory.insert_pipeline(%{tenant_id: tenant.id, name: "Auth"})
+
+      seed_tenant_snapshot(tenant.id, pipeline_tenant_attrs())
+      seed_pipeline_snapshot(tenant.id, checkout.id, %{matched: 9})
+      seed_pipeline_snapshot(tenant.id, other.id, %{matched: 1})
+      seed_pipeline_snapshot(tenant.id, auth.id, %{matched: 5})
+
+      PerformanceMetrics.enable()
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          ~p"/monitor?monitor_tab=metrics&pipelines_name=checkout&pipelines_sort=matched&pipelines_sort_dir=asc"
+        )
+
+      render_async(view)
+
+      assert has_element?(view, "#metrics-pipelines-search-form input[value='checkout']")
+      assert table_row_ids(view) == [other.id, checkout.id]
+    end
+
+    test "the Stage overhead Pipelines card says it is the pre-upstream part", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      seed_tenant_snapshot(tenant.id, populated_snapshot_attrs())
+
+      speed = mount_metrics_tab(conn) |> element("#metrics-section-speed") |> render()
+
+      assert speed =~ "Pipeline time before the upstream call only"
+    end
+
+    test "pipeline_row_name/2 falls back to a deleted pipeline's short id" do
+      id = "0192aaaa-bbbb-7ccc-8ddd-eeeeffff0000"
+
+      row = %{pipeline_id: id, pipeline_name: nil}
+      assert MetricsTab.pipeline_row_name(row, %{id => "Named"}) == "Named"
+      assert MetricsTab.pipeline_row_name(row, %{}) == "Deleted pipeline 0192aaaa"
+
+      # The name the snapshots recorded, for a pipeline since deleted; the
+      # current name wins while it exists.
+      recorded = %{row | pipeline_name: "Checkout rewrite"}
+      assert MetricsTab.pipeline_row_name(recorded, %{}) == "Checkout rewrite (deleted)"
+      assert MetricsTab.pipeline_row_name(recorded, %{id => "Renamed"}) == "Renamed"
+    end
+  end
+
+  describe "pipeline_cost timeline" do
+    test "is offered after Proxy Overhead and describes the tenant" do
+      graphs = MetricsTab.timeline_graphs()
+      index = Enum.find_index(graphs, &(elem(&1, 0) == "proxy_overhead"))
+
+      assert {"pipeline_cost", "Pipelines", _icon} = Enum.at(graphs, index + 1)
+
+      assert MetricsTab.timeline_caption("pipeline_cost") =~
+               "A minute with no such exchange is a gap."
+
+      assert MetricsTab.timeline_scope("pipeline_cost") == :tenant
+    end
+
+    test "buckets carry match, request and response, and gap a minute with no pipeline", %{
+      tenant: tenant
+    } do
+      earlier = DateTime.add(DateTime.utc_now(), -300, :second)
+      later = DateTime.add(earlier, 120, :second)
+
+      measured =
+        seed_tenant_snapshot(tenant.id, %{
+          snapshot_at: earlier,
+          total_requests: 40,
+          pipeline_exchanges: 10,
+          pipeline_match_avg: 50.0,
+          pipeline_match_p95: 80.0,
+          pipeline_request_avg: 1_200.0,
+          pipeline_request_p95: 2_400.0,
+          pipeline_response_avg: 600.0,
+          pipeline_response_p95: 900.0
+        })
+
+      idle =
+        seed_tenant_snapshot(tenant.id, %{
+          snapshot_at: later,
+          total_requests: 40,
+          pipeline_exchanges: 0
+        })
+
+      assert [first, second] =
+               MetricsTab.format_snapshots_as_buckets("pipeline_cost", [measured, idle])
+
+      assert first.match == 50.0
+      assert first.request == 1_200.0
+      assert first.response == 600.0
+      assert first.match_p95 == 80.0
+      assert first.request_p95 == 2_400.0
+      assert first.response_p95 == 900.0
+
+      for key <- ~w(match request response match_p95 request_p95 response_p95)a do
+        assert Map.fetch!(second, key) == nil, "#{key} should be nil"
+      end
+    end
+
+    test "the graph has a legend entry per part", %{conn: conn} do
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      view
+      |> element(~s{button[phx-value-graph="pipeline_cost"]})
+      |> render_click()
+
+      render_async(view)
+
+      for series <- ~w(0 1 2) do
+        assert has_element?(view, ~s{button[data-series="#{series}"]})
+      end
+
+      refute has_element?(view, ~s{button[data-series="3"]})
     end
   end
 end

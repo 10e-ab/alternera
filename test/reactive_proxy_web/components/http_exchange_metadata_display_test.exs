@@ -137,7 +137,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
 
     defp title(badge), do: badge |> LazyHTML.attribute("title") |> hd()
 
-    test "shows matching + request + response and names them in the tooltip" do
+    test "shows the total and names match and execution in the tooltip" do
       badge =
         pipelines_badge(
           exchange(%{
@@ -150,7 +150,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
 
       assert title(badge) ==
                "Mode: Compiled · Version: v4 · " <>
-                 "Pipelines 2.9ms: matching 5μs, request 3μs, response 2.89ms"
+                 "Pipelines 2.9ms: match 5μs, execution 2.89ms (request 3μs, response 2.89ms)"
     end
 
     test "without the pieces shows the request-head time, explained" do

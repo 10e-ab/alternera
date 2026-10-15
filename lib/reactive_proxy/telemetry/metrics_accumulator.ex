@@ -54,7 +54,20 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulator do
   @sample_cap 10_000
   @shard_cap_key {__MODULE__, :shard_cap}
 
-  @type scope :: String.t() | :system
+  # A pipeline's series (`{tenant_id, pipeline_id}` scopes) keep a tenth: a
+  # tenant has one window but may have a hundred busy pipelines, two series
+  # each, and a p95 per pipeline per minute needs a thousand samples, not
+  # ten thousand. Every scope's samples go at the window's rotation
+  # (`clear_samples/0`), so an idle pipeline holds none after it.
+  @pipeline_sample_cap 1_000
+  @pipeline_shard_cap_key {__MODULE__, :pipeline_shard_cap}
+
+  @typedoc """
+  Whose window a value lands in: a tenant's (its id), the installation's
+  (`:system`), or one pipeline's within a tenant (`{tenant_id,
+  pipeline_id}`).
+  """
+  @type scope :: String.t() | :system | {String.t(), String.t()}
 
   @doc "Create the table. Idempotent; called from `Application.start/2`."
   @spec init() :: :ok
@@ -70,6 +83,7 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulator do
     end
 
     cache_shard_cap()
+    cache_pipeline_shard_cap()
 
     :ok
   end
@@ -77,6 +91,10 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulator do
   @doc "Samples retained per series between two drains, all schedulers together."
   @spec sample_cap() :: pos_integer()
   def sample_cap, do: shard_cap() * :erlang.system_info(:schedulers)
+
+  @doc "`sample_cap/0` for a pipeline's series (a `{tenant_id, pipeline_id}` scope)."
+  @spec pipeline_sample_cap() :: pos_integer()
+  def pipeline_sample_cap, do: pipeline_shard_cap() * :erlang.system_info(:schedulers)
 
   # The cap is split evenly: load spreads evenly enough over schedulers that a
   # per-shard reservoir of cap/N is as good a sample as one shared reservoir.
@@ -98,6 +116,22 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulator do
     :persistent_term.put(@shard_cap_key, cap)
     cap
   end
+
+  defp pipeline_shard_cap do
+    case :persistent_term.get(@pipeline_shard_cap_key, nil) do
+      nil -> cache_pipeline_shard_cap()
+      cap -> cap
+    end
+  end
+
+  defp cache_pipeline_shard_cap do
+    cap = max(div(@pipeline_sample_cap, :erlang.system_info(:schedulers)), 1)
+    :persistent_term.put(@pipeline_shard_cap_key, cap)
+    cap
+  end
+
+  defp cap_for({_tenant_id, _pipeline_id}), do: pipeline_shard_cap()
+  defp cap_for(_scope), do: shard_cap()
 
   @doc """
   The current scheduler's shard id.
@@ -141,7 +175,7 @@ defmodule ReactiveProxy.Telemetry.MetricsAccumulator do
   @doc "`sample/3` on an already-resolved shard."
   @spec sample(scope(), atom(), number(), pos_integer()) :: :ok
   def sample(scope, key, value, shard) do
-    cap = shard_cap()
+    cap = cap_for(scope)
     row = {:seen, scope, key, shard}
     seen = :ets.update_counter(@table, row, 1, {row, 0})
 

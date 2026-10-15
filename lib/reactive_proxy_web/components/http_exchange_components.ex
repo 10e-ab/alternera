@@ -59,9 +59,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   # (`ExchangeMetadata`), for the expanded row's title.
   @pipeline_time_explanation "Where the pipelines' time went. Matching: host check, " <>
                                "pipeline lookup, matching and the cascade's bookkeeping. " <>
-                               "Request: the steps on the request head and body. Response: " <>
-                               "the steps on the response head and body, On send and On " <>
-                               "error steps included. Waiting for a held body is in none of them."
+                               "Request: the steps on the request head and the request " <>
+                               "body phase. Response: the response head and body phases. " <>
+                               "A held body's phase counts whole, decoding and encoding " <>
+                               "included; each step's own time is in the pipeline " <>
+                               "executions. Waiting for a held body is in none of them."
 
   @doc "Group keys accepted by the `details_collapsed` URL param / group toggle events."
   def details_groups, do: @details_groups
@@ -513,6 +515,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         :let={exchange}
         label="Pipelines"
         class="hidden xl:flex xl:flex-col xl:items-start xl:justify-center xl:py-1 gap-px w-32"
+        field={:pipeline_time_us}
+        sortable
       >
         <%!-- Full size for up to two items; with the timing badge and two
               outcome pills all three go compact, to stay within the row. --%>
@@ -2062,6 +2066,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     end
   end
 
+  # The two halves the search sorts and filters on: match, and the
+  # request and response phases together (`HttpExchange`'s
+  # `pipeline_match_us` and `pipeline_execution_us`).
+  defp pipeline_time_split(%{match: match, request: request, response: response}),
+    do: %{match: match, execution: request + response}
+
+  # The badge's one number (`HttpExchange`'s `pipeline_time_us`, which the
+  # header sorts by).
   defp pipeline_time_total(%{match: match, request: request, response: response}),
     do: match + request + response
 
@@ -2477,7 +2489,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   attr :pipeline_time_pieces, :map,
     default: nil,
-    doc: "`pipeline_time_pieces/1`: when set, the badge shows their sum and the title names them"
+    doc:
+      "`pipeline_time_pieces/1`: when set, the badge shows their sum and the title names " <>
+        "match and execution"
 
   attr :compiled_pipelines_version, :integer, default: nil
   attr :exchange_id, :string, default: nil
@@ -2539,8 +2553,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp pipeline_time_explanation, do: @pipeline_time_explanation
 
   # Tooltip for the table badge. With the row's `pipeline_time` pieces the
-  # badge shows their sum, and the tooltip names each: `Pipelines 2.9ms:
-  # matching 5μs, request 3μs, response 2.89ms`. Without them (a row
+  # badge shows their sum, and the tooltip names match and execution and the
+  # execution's phases: `Pipelines 2.9ms: match 5μs, execution 2.89ms
+  # (request 3μs, response 2.89ms)`. Without them (a row
   # recorded before the metadata) the badge shows
   # `pipeline_evaluation_time_us`, the request-head pass only — host check,
   # pipeline-list lookup (interpreted only), mode resolution, matching and
@@ -2564,11 +2579,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     parts = if version, do: ["Version: v#{version}" | parts], else: parts
 
     time_part =
-      if pieces,
-        do:
-          "Pipelines #{format_evaluation_time(pipeline_time_total(pieces))}: " <>
-            pipeline_time_pieces_text(pieces, ", "),
-        else: @pipeline_head_time_explanation
+      if pieces do
+        split = pipeline_time_split(pieces)
+
+        "Pipelines #{format_evaluation_time(pipeline_time_total(pieces))}: " <>
+          "match #{format_evaluation_time(split.match)}, execution " <>
+          "#{format_evaluation_time(split.execution)} (request " <>
+          "#{format_evaluation_time(pieces.request)}, response " <>
+          "#{format_evaluation_time(pieces.response)})"
+      else
+        @pipeline_head_time_explanation
+      end
 
     parts = [time_part | parts]
 

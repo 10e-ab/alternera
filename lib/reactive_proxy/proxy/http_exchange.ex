@@ -923,7 +923,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       default %{}
       public? true
 
-      description ~s{What happened to the exchange, by fact, only those that were set: "secrets", the parts a pipeline step left a secret reference in ("url", "request_headers", "request_body", "response_headers", "response_body", "variables"); "body", how its bodies went through the pipelines ("request_held", "request_streamed", "response_held", "response_streamed", "spooled"); "test_kind", "mock" when a mock answered it or "spy" when a spy watched it. An empty map when none was set, and on rows recorded before this field.}
+      description ~s{What happened to the exchange, by fact, only those that were set: "secrets", the parts a pipeline step left a secret reference in ("url", "request_headers", "request_body", "response_headers", "response_body", "variables"); "body", how its bodies went through the pipelines ("request_held", "request_streamed", "response_held", "response_streamed", "spooled"); "test_kind", "mock" when a mock answered it or "spy" when a spy watched it; "pipeline_time", when a pipeline applied, the microseconds spent matching ("match") and on the request and response phases ("request", "response"). An empty map when none was set, and on rows recorded before this field.}
     end
 
     attribute :client_ip, :string do
@@ -1255,6 +1255,72 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     has_many :test_executions, ReactiveProxy.Testing.TestExecution do
       destination_attribute :http_exchange_id
       description "All test executions (mock or spy) recorded against this exchange"
+    end
+  end
+
+  # The two halves of the pipelines' time, so a search can sort and filter
+  # on them like a column (`Search.Fields.HttpExchange`). Computed in SQL
+  # from the `pipeline_time` fact of `metadata` (`ExchangeMetadata`), so
+  # an Ash sort and filter work on them unchanged; load them to read them
+  # off a row, as the search's in-memory sort does.
+  calculations do
+    # The whole of it, what the table's Pipelines badge shows and its header
+    # sorts by: match, request and response. A row recorded with pipelines
+    # before `pipeline_time` existed has the engine's window, the time its
+    # badge shows; 0 when no pipeline applied.
+    calculate :pipeline_time_us,
+              :integer,
+              expr(
+                fragment(
+                  "CASE WHEN COALESCE(?, false) THEN COALESCE((?->'pipeline_time'->>'match')::bigint + (?->'pipeline_time'->>'request')::bigint + (?->'pipeline_time'->>'response')::bigint, ?) ELSE 0 END",
+                  pipelines_applied,
+                  metadata,
+                  metadata,
+                  metadata,
+                  pipeline_evaluation_time_us
+                )
+              ) do
+      public? true
+
+      description "Microseconds the pipelines took on the exchange: matching and the request " <>
+                    "and response phases; 0 when no pipeline applied."
+    end
+
+    # The engine's window less its steps. A row without `pipeline_time`
+    # (no pipeline applied, or recorded before the fact existed) has the
+    # engine's window alone, which is all match when no step ran in it.
+    calculate :pipeline_match_us,
+              :integer,
+              expr(
+                fragment(
+                  "COALESCE((?->'pipeline_time'->>'match')::bigint, ?)",
+                  metadata,
+                  pipeline_evaluation_time_us
+                )
+              ) do
+      public? true
+
+      description "Microseconds the pipelines spent matching the exchange: host check, " <>
+                    "lookup, matching and the cascade's bookkeeping."
+    end
+
+    # The request and response phases together. 0 when no pipeline
+    # applied; nil for a row with pipelines recorded before
+    # `pipeline_time` existed, whose split is unknown.
+    calculate :pipeline_execution_us,
+              :integer,
+              expr(
+                fragment(
+                  "CASE WHEN COALESCE(?, false) THEN (?->'pipeline_time'->>'request')::bigint + (?->'pipeline_time'->>'response')::bigint ELSE 0 END",
+                  pipelines_applied,
+                  metadata,
+                  metadata
+                )
+              ) do
+      public? true
+
+      description "Microseconds the applied pipelines' request and response phases cost the " <>
+                    "exchange, steps and held bodies included; 0 when no pipeline applied."
     end
   end
 end

@@ -34,6 +34,7 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
   - websocket_throughput: messages/sec and bytes/sec (dual axis)
   - ssl_handshake: handshake avg/p95
   - proxy_overhead: per-stage overhead averages (p95 in the tooltip)
+  - pipeline_cost: pipeline match/request/response averages (p95 in the tooltip)
   - recording_depth: recording buffer depth min/avg/max
   """
 
@@ -399,6 +400,28 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
                   color="border-[#D55E00]"
                   dash="border-solid"
                   label="Test matching"
+                  chart_id={@id}
+                />
+              <% "pipeline_cost" -> %>
+                <.legend_button
+                  series="0"
+                  color="border-[#0072B2]"
+                  dash="border-solid"
+                  label="Match"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="1"
+                  color="border-[#E69F00]"
+                  dash="border-solid"
+                  label="Request"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="2"
+                  color="border-[#D55E00]"
+                  dash="border-solid"
+                  label="Response"
                   chart_id={@id}
                 />
               <% "errors_refusals" -> %>

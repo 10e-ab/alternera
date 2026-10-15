@@ -123,6 +123,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
         :upstream_handshake_avg,
         :upstream_handshake_p95,
         :upstream_handshake_samples,
+        # Pipelines: what they cost the exchanges they applied to
+        :pipeline_exchanges,
+        :pipeline_match_avg,
+        :pipeline_match_p95,
+        :pipeline_request_avg,
+        :pipeline_request_p95,
+        :pipeline_response_avg,
+        :pipeline_response_p95,
+        :pipeline_executions_written,
         # Connection pools
         :pool_hosts_max,
         :pool_http1_live_avg,
@@ -419,6 +428,25 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
       constraints: [min: 0]
 
     attribute :upstream_handshake_samples, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    # Pipelines (`[:reactive_proxy, :pipelines, :exchange]`): every served
+    # exchange a pipeline applied to, and its `pipeline_time` in three
+    # parts (`Proxy.ExchangeMetadata`), µs. The averages weight by
+    # `pipeline_exchanges`, an exact count, like `reverse_handshakes`.
+    attribute :pipeline_exchanges, :integer, default: 0, public?: true, constraints: [min: 0]
+    attribute :pipeline_match_avg, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :pipeline_match_p95, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :pipeline_request_avg, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :pipeline_request_p95, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :pipeline_response_avg, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :pipeline_response_p95, :float, default: 0.0, public?: true, constraints: [min: 0]
+
+    # Execution rows written (`[:reactive_proxy, :pipelines, :execution,
+    # :written]`): the recording cost no per-exchange time carries.
+    attribute :pipeline_executions_written, :integer,
       default: 0,
       public?: true,
       constraints: [min: 0]

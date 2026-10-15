@@ -324,6 +324,25 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
 
   def rewrite(entity, content_encoding, hold, pipelines, side, content_type, exchange)
       when Body.is_body(entity) do
+    started = System.monotonic_time(:microsecond)
+
+    entity
+    |> rewrite_held(content_encoding, hold, pipelines, side, content_type, exchange)
+    |> charge(phase(side), System.monotonic_time(:microsecond) - started)
+  end
+
+  # What the phase cost the door, decoding, the steps and encoding, goes
+  # on the exchange it hands back (`Pipelines.Runner.charge_phase/3`): the
+  # exchange's `pipeline_time` is the phases' cost, not the steps' alone.
+  defp charge({:ok, encoded, decoded, outcomes, type, exchange}, phase, us),
+    do: {:ok, encoded, decoded, outcomes, type, Runner.charge_phase(exchange, phase, us)}
+
+  defp charge({:unchanged, outcomes, exchange}, phase, us),
+    do: {:unchanged, outcomes, Runner.charge_phase(exchange, phase, us)}
+
+  defp charge(result, _phase, _us), do: result
+
+  defp rewrite_held(entity, content_encoding, hold, pipelines, side, content_type, exchange) do
     coding = Compression.normalize_encoding(content_encoding)
 
     with :ok <- rewritable(coding),

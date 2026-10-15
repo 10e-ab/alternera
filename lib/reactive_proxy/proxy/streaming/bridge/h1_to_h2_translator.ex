@@ -2867,7 +2867,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       upstream_status: state.upstream_status,
       # The parts the response steps left a stamped secret reference in
       # (`ExchangeMetadata`'s `secrets`), which ran here and not in the owner.
-      response_secrets: Map.get(state.exchange, :secrets, [])
+      response_secrets: Map.get(state.exchange, :secrets, []),
+      # What the phases run here cost (`Pipelines.Runner.charge_phase/3`),
+      # with the request body's, which the exchange brought along.
+      pipeline_phase_us: Map.get(state.exchange, :phase_us)
     }
 
     keep_alive_override =

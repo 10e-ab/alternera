@@ -431,7 +431,31 @@ The cards, top to bottom:
   are exact. Timings are computed from
   at most 10,000 samples per minute for each figure, taken across the
   whole minute, so under heavy traffic the percentiles are estimates and
-  **Samples** stops at that number.
+  **Samples** stops at that number. The **Pipelines** stage is only the
+  time before the upstream call; the **Pipelines** card below has the
+  rest.
+- **Pipelines** — what the pipelines cost the exchanges they applied
+  to. **Exchanges with pipelines** counts them, with their share of all
+  requests, and **Executions written** counts the execution records
+  saved for them. **Match**, **Request** and **Response** give the
+  average, P95 and worst minute's P95 of the three parts an exchange's
+  [pipeline time](recording.md#exchange-detail) is split into: matching,
+  the request phases and the response phases, a held body's decoding and
+  encoding included. **Per pipeline** lists each pipeline that applied in
+  the range: how many exchanges it **Matched**, how many of its
+  executions **Failed**, its own steps' time as **Request avg**,
+  **Request p95**, **Response avg** and **Response p95**, and the
+  **Executions** written for it. Each p95 there is the worst minute's in
+  the range, since a percentile cannot be rebuilt across minutes. The
+  four times leave out the work
+  around the steps, which the exchange shares between its pipelines and
+  which is in the figures above them. A pipeline that has since been
+  deleted keeps the name it had, marked **(deleted)**; one deleted before
+  its name was recorded shows as **Deleted pipeline** and the start of its
+  id. The
+  table searches by name, sorts by any column (most matched first by
+  default), pages 10 pipelines at a time, and keeps the search, the sort
+  and the page in the URL.
 - **Front Doors** — handshakes and refusals at the secure ingress
   (including client-certificate and plaintext refusals and the relay
   preamble), the reverse-proxy listener (accepts, completed handshakes,
@@ -479,12 +503,15 @@ The cards, top to bottom:
 
 The timeline chart draws one graph at a time, chosen from the picker:
 **Req/sec**, **Response Time**, **Errors**, **WebSocket**, **TLS
-Handshake**, **Proxy Overhead**, **Recording Queue**, **Queues**,
+Handshake**, **Proxy Overhead**, **Pipelines**, **Recording Queue**, **Queues**,
 **Pools**, **Stream Budget**, **Memory / Window**, **CPU**, **Runtime
 Memory** and **Ports / Processes**. **Proxy Overhead** draws one line
 per stage (authentication, pipelines, test matching): the average time
 each took per minute before the upstream call, with its p95 in the
-tooltip and a gap for a minute with no requests. A graph can hold several lines, toggled in its legend, and a
+tooltip and a gap for a minute with no requests. **Pipelines** draws
+match, request and response: the average time per exchange a pipeline
+applied to, with the p95 in the tooltip and a gap for a minute with no
+such exchange. A graph can hold several lines, toggled in its legend, and a
 caption under it says what the lines measure. It plots one-minute
 buckets (the **1m buckets** chip) for this tenant or the installation
 (the scope chip). The current minute is appended as a hollow,

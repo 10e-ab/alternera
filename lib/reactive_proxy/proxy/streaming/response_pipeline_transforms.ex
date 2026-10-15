@@ -102,7 +102,13 @@ defmodule ReactiveProxy.Proxy.Streaming.ResponsePipelineTransforms do
       when is_list(applied_pipelines) do
     cond do
       Runner.needs_phase?(applied_pipelines, :response) ->
-        run(h1_headers, applied_pipelines, exchange, status)
+        started = System.monotonic_time(:microsecond)
+        {headers, outcomes, exchange} = run(h1_headers, applied_pipelines, exchange, status)
+
+        # What the phase cost the door, the steps and the header views
+        # around them (`Pipelines.Runner.charge_phase/3`).
+        {headers, outcomes,
+         Runner.charge_phase(exchange, :response, System.monotonic_time(:microsecond) - started)}
 
       Runner.uses_exchange?(applied_pipelines) ->
         {_pairs, orig_map} = header_views(h1_headers)
