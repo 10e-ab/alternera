@@ -44,6 +44,8 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
       # jsonb column; the JSON encoder raised BEFORE the server saw the row,
       # so there is no pg_code — and the batch was retried once a second,
       # forever.
+      assert RecordingRetry.classify(%ErlangError{original: {:invalid_byte, 0x85}}) == :poison
+
       assert RecordingRetry.classify(%Jason.EncodeError{message: "invalid byte 0x85 in <<…>>"}) ==
                :poison
 
@@ -346,7 +348,7 @@ defmodule ReactiveProxy.Proxy.RecordingRetryTest do
       poison =
         message_db_record(ctx.session_id, ctx.tenant.id, %{metadata: %{"header\x85" => "v"}})
 
-      assert {:error, :poison, %Jason.EncodeError{}} =
+      assert {:error, :poison, %ErlangError{original: {:invalid_byte, 0x85}}} =
                RecordingRetry.insert_classified("websocket_messages", [poison])
     end
 

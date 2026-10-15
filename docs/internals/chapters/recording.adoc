@@ -209,8 +209,9 @@ restarts drains whatever it finds in its table.
   bytes can never succeed. Either the server rejected them (a constraint
   violation, or any other SQLSTATE outside the transient classes) or the
   client-side encoder did before they were sent: a header name that is not
-  UTF-8 raises `Jason.EncodeError` in the jsonb extension, and the server
-  never sees the row. An Ash writer's `Invalid` and `Forbidden` verdicts
+  UTF-8 raises `ErlangError` `{:invalid_byte, byte}` in the jsonb
+  extension (Elixir's `JSON`, `ReactiveProxy.PostgrexTypes`), and the
+  server never sees the row. An Ash writer's `Invalid` and `Forbidden` verdicts
   count too. After a row-by-row salvage pass that lets the good rows of
   the batch land, the bad row is quarantined with an error log carrying
   its id and a telemetry event. Quarantine is the only removal path and it
