@@ -139,7 +139,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :forwarded_url,
         :forwarded_host,
         :client_ip,
-        :user_agent,
         :requested_at,
         :auth_method,
         :auth_ip,
@@ -171,7 +170,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :retry_count,
         :responded_at,
         # Pipelines tracking
-        :pipelines_applied,
         :applied_pipeline_ids,
         :compiled_pipelines_version,
         :pipeline_evaluation_time_us,
@@ -179,7 +177,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :test_matching_time_us,
         :test_matching_mode,
         # Mock/Test tracking
-        :test_executed,
         :executed_test_id,
         :test_execution_id,
         :test_assertion_failed,
@@ -930,10 +927,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       description "IP address of the client making the request"
     end
 
-    attribute :user_agent, :string do
-      description "User-Agent header value"
-    end
-
     attribute :requested_at, :utc_datetime_usec do
       allow_nil? false
       default &DateTime.utc_now/0
@@ -1101,11 +1094,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     end
 
     # Pipelines tracking
-    attribute :pipelines_applied, :boolean do
-      default false
-      description "Whether any pipelines were applied to this exchange"
-    end
-
     attribute :applied_pipeline_ids, {:array, :uuid} do
       default []
       description "IDs of pipelines that were applied to this exchange"
@@ -1151,11 +1139,6 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
     end
 
     # Mock/Test tracking
-    attribute :test_executed, :boolean do
-      default false
-      description "Whether this exchange was served by a mock/test"
-    end
-
     attribute :executed_test_id, :uuid do
       allow_nil? true
       description "ID of the test/mock that was executed for this exchange"
@@ -1264,6 +1247,39 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
   # an Ash sort and filter work on them unchanged; load them to read them
   # off a row, as the search's in-memory sort does.
   calculations do
+    # Three values that used to be columns of their own, each a pure
+    # function of another column (verified equal on every recorded row), so
+    # they are computed instead of stored twice. Public and named as the
+    # columns were: the search fields, saved searches, filters and the
+    # JSON:API output keep reading them by name.
+    calculate :pipelines_applied,
+              :boolean,
+              expr(fragment("cardinality(?) > 0", applied_pipeline_ids)) do
+      public? true
+
+      description "Whether any pipeline was applied to this exchange (derived from applied_pipeline_ids)"
+    end
+
+    calculate :test_executed, :boolean, expr(not is_nil(executed_test_id)) do
+      public? true
+
+      description "Whether this exchange was served by a mock/test (derived from executed_test_id)"
+    end
+
+    # `request_headers` keys are stored in the case the client sent them, so
+    # the lookup is case-insensitive.
+    calculate :user_agent,
+              :string,
+              expr(
+                fragment(
+                  "(SELECT kv.value FROM jsonb_each_text(COALESCE((?)::jsonb, '{}'::jsonb)) AS kv WHERE lower(kv.key) = 'user-agent' LIMIT 1)",
+                  request_headers
+                )
+              ) do
+      public? true
+      description "User-Agent request header value (derived from request_headers)"
+    end
+
     # The whole of it, what the table's Pipelines badge shows and its header
     # sorts by: match, request and response. A row recorded with pipelines
     # before `pipeline_time` existed has the engine's window, the time its
@@ -1272,8 +1288,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
               :integer,
               expr(
                 fragment(
-                  "CASE WHEN COALESCE(?, false) THEN COALESCE((?->'pipeline_time'->>'match')::bigint + (?->'pipeline_time'->>'request')::bigint + (?->'pipeline_time'->>'response')::bigint, ?) ELSE 0 END",
-                  pipelines_applied,
+                  "CASE WHEN cardinality(?) > 0 THEN COALESCE((?->'pipeline_time'->>'match')::bigint + (?->'pipeline_time'->>'request')::bigint + (?->'pipeline_time'->>'response')::bigint, ?) ELSE 0 END",
+                  applied_pipeline_ids,
                   metadata,
                   metadata,
                   metadata,
@@ -1311,8 +1327,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
               :integer,
               expr(
                 fragment(
-                  "CASE WHEN COALESCE(?, false) THEN (?->'pipeline_time'->>'request')::bigint + (?->'pipeline_time'->>'response')::bigint ELSE 0 END",
-                  pipelines_applied,
+                  "CASE WHEN cardinality(?) > 0 THEN (?->'pipeline_time'->>'request')::bigint + (?->'pipeline_time'->>'response')::bigint ELSE 0 END",
+                  applied_pipeline_ids,
                   metadata,
                   metadata
                 )

@@ -288,6 +288,7 @@ defmodule ReactiveProxy.SystemTest.StreamingMockUrlMatchTest do
          )
          |> Ash.Query.sort(requested_at: :desc)
          |> Ash.Query.limit(1)
+         |> Ash.Query.load([:pipelines_applied, :test_executed, :user_agent])
          |> Ash.read(authorize?: false, tenant: @tenant_id) do
       {:ok, [ex]} -> ex
       _ -> nil

@@ -108,8 +108,7 @@ defmodule ReactiveProxy.Search.QueryBuilderTestResultTest do
           request_headers: %{},
           response_headers: %{},
           requested_at: DateTime.utc_now(),
-          responded_at: DateTime.utc_now(),
-          test_executed: true
+          responded_at: DateTime.utc_now()
         },
         attrs
       )

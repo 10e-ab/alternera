@@ -115,7 +115,18 @@ when a held body went to a file); `test_kind`, `mock` or `spy`;
 exchange, and every row recorded before the column, holds `{}`; readers go
 through `ExchangeMetadata.get/2`, which reads the struct and the stored map
 alike. A fact that a filter needs an index on gets a column of its own;
-the facts stay in the map. The row's UUIDv7 primary key is not minted here: the codec
+the facts stay in the map.
+
+`pipelines_applied`, `test_executed` and `user_agent` are not columns
+either: each would be a copy of another column's value, so `HttpExchange`
+computes them (calculations over `applied_pipeline_ids`, `executed_test_id`
+and the `user-agent` entry of `request_headers`, whose keys keep the
+client's case). The recorder's attrs and the live exchange maps still carry
+the three names, which the monitor reads before any database read, and
+`HttpExchangeRecorder.attrs_to_db_record/3` drops them from the row. A read
+that needs one loads it; unloaded it is an `Ash.NotLoaded`, which is truthy.
+
+The row's UUIDv7 primary key is not minted here: the codec
 generated it when it first saw the request head (the H1 forwarder when it
 reads the head, the holder codec when a stream's HEADERS arrive, before
 the pipelines run), which is what lets the pending broadcast and the
@@ -130,7 +141,7 @@ The row carries only the columns that hold a value
 column has a database default, and an empty map is left out of the six
 jsonb columns whose default is `'{}'`; the insert writes DEFAULT for a key a
 row lacks, which stores the same NULL or `{}`. A typical exchange leaves out
-about 25 of its 74 columns, and every column bound costs Ecto, Postgrex and
+about 25 of its 71 columns, and every column bound costs Ecto, Postgrex and
 the server a parameter: on a recorded 100-row batch that was 29% of the
 reductions per row and as much of the batch's wall time. The recorder keeps
 its own list of the columns with a default, and a test checks it against

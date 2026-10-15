@@ -665,8 +665,7 @@ defmodule ReactiveProxyWeb.SearchSortUnlockTest do
       status_code: 200,
       response_time_us: i * 1_000,
       requested_at: naive,
-      created_at: naive,
-      pipelines_applied: false
+      created_at: naive
     }
   end
 

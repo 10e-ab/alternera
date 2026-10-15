@@ -89,7 +89,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
   defp transformed_exchange(ctx) do
     ex =
       exchange(ctx.tenant, %{
-        pipelines_applied: true,
         applied_pipeline_ids: [ctx.pipeline.id]
       })
 
@@ -127,7 +126,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
     ex =
       exchange(ctx.tenant, %{
         method: "POST",
-        pipelines_applied: true,
         applied_pipeline_ids: [ctx.pipeline.id],
         request_headers: %{"content-type" => "text/plain"},
         original_request: %{
@@ -243,7 +241,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
 
     test "an expanded row says how many step entries were not applied", ctx do
       ex =
-        exchange(ctx.tenant, %{pipelines_applied: true, applied_pipeline_ids: [ctx.pipeline.id]})
+        exchange(ctx.tenant, %{applied_pipeline_ids: [ctx.pipeline.id]})
 
       record_execution(ctx, ex, [
         %{
@@ -349,7 +347,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
     test "a row expanded before its executions exist shows the full panel once they do", ctx do
       ex =
         exchange(ctx.tenant, %{
-          pipelines_applied: true,
           applied_pipeline_ids: [ctx.pipeline.id]
         })
 
@@ -375,13 +372,17 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
   describe "ExchangePipelineChanges.put/3" do
     defp loaded(ex, tenant) do
       HttpExchange
-      |> Ash.get!(ex.id, tenant: tenant.id, authorize?: false)
+      |> Ash.get!(ex.id,
+        tenant: tenant.id,
+        authorize?: false,
+        load: [:pipelines_applied]
+      )
     end
 
     test "a recent exchange without executions gets a provisional panel; with them, a final one",
          ctx do
       ex =
-        exchange(ctx.tenant, %{pipelines_applied: true, applied_pipeline_ids: [ctx.pipeline.id]})
+        exchange(ctx.tenant, %{applied_pipeline_ids: [ctx.pipeline.id]})
 
       row = ExchangePipelineChanges.put(loaded(ex, ctx.tenant), ctx.user, ctx.tenant.id)
 
@@ -397,7 +398,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
 
     test "an exchange stored long ago without executions gets a final panel", ctx do
       ex =
-        exchange(ctx.tenant, %{pipelines_applied: true, applied_pipeline_ids: [ctx.pipeline.id]})
+        exchange(ctx.tenant, %{applied_pipeline_ids: [ctx.pipeline.id]})
 
       long_ago = DateTime.add(DateTime.utc_now(), -3600, :second)
 
@@ -421,7 +422,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
         Map.merge(
           %{
             url: @original,
-            pipelines_applied: true,
             applied_pipeline_ids: [ctx.pipeline.id],
             request_headers: headers,
             original_request: %{"method" => "GET", "url" => @original, "headers" => headers}

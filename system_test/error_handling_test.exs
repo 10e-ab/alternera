@@ -94,6 +94,7 @@ defmodule ReactiveProxy.SystemTest.ErrorHandlingTest do
          |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
          |> Ash.Query.filter(fragment("request_headers->>'x-test-id' = ?", ^test_id))
          |> Ash.Query.limit(1)
+         |> Ash.Query.load([:pipelines_applied, :test_executed, :user_agent])
          |> Ash.read(authorize?: false, tenant: tenant_id) do
       {:ok, [exchange]} ->
         exchange

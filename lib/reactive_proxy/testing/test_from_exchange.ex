@@ -165,7 +165,12 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
       response_delay_ms: 0,
       response_content_encoding: response_content_encoding(exchange, type),
       client_ip: exchange.client_ip,
-      user_agent: Test.cap_metadata(exchange.user_agent),
+      # `HttpExchange.user_agent` is derived from `request_headers`; read it
+      # from the same headers so no caller has to load the calculation.
+      user_agent:
+        Test.cap_metadata(
+          HeaderUtils.get_header_case_insensitive(exchange.request_headers, "user-agent")
+        ),
       created_from_request_id: exchange.id,
       source_exchange_snapshot: ExchangeSnapshot.build_snapshot(exchange),
       source_exchange_snapshot_at: DateTime.utc_now()

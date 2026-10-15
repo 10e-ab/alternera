@@ -1339,7 +1339,12 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
       response_content_encoding: TestFromExchange.response_content_encoding(exchange, type),
       assertions: assertions,
       client_ip: exchange.client_ip,
-      user_agent: Test.cap_metadata(exchange.user_agent),
+      # `HttpExchange.user_agent` is derived from `request_headers`; read it
+      # from the same headers so no caller has to load the calculation.
+      user_agent:
+        Test.cap_metadata(
+          HeaderUtils.get_header_case_insensitive(exchange.request_headers, "user-agent")
+        ),
       created_from_request_id: exchange.id
     }
 

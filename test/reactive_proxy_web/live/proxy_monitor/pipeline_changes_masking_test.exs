@@ -64,7 +64,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PipelineChangesMaskingTest do
           "url" => @original,
           "headers" => %{"X-Visible" => "shown"}
         },
-        pipelines_applied: true,
         applied_pipeline_ids: [pipeline.id]
       })
 

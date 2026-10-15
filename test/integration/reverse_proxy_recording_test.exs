@@ -325,7 +325,7 @@ defmodule ReactiveProxy.Integration.ReverseProxyRecordingTest do
             exchange_rows(
               ctx.tenant.id,
               "/mocked",
-              "direction, test_executed, executed_test_id"
+              "direction, executed_test_id IS NOT NULL, executed_test_id"
             )
 
           assert [[direction, test_executed, executed_test_id] | _] = rows,
@@ -423,7 +423,7 @@ defmodule ReactiveProxy.Integration.ReverseProxyRecordingTest do
             exchange_rows(
               ctx.tenant.id,
               "/mocked-drifted",
-              "test_executed, executed_test_id, test_assertion_failed"
+              "executed_test_id IS NOT NULL, executed_test_id, test_assertion_failed"
             )
 
           assert [[test_executed, executed_test_id, assertion_failed] | _] = rows,

@@ -213,6 +213,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
          |> Ash.Query.filter(requested_at >= ^cutoff)
          |> Ash.Query.sort(requested_at: :desc)
          |> Ash.Query.limit(50)
+         |> Ash.Query.load([:pipelines_applied, :test_executed, :user_agent])
          |> Ash.read(authorize?: false, tenant: tenant_id) do
       {:ok, exchanges} ->
         exchanges
@@ -2021,6 +2022,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
          |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
          |> Ash.Query.sort(requested_at: :desc)
          |> Ash.Query.limit(1)
+         |> Ash.Query.load([:pipelines_applied, :test_executed, :user_agent])
          |> Ash.read(authorize?: false, tenant: tenant_id) do
       {:ok, [exchange]} -> exchange
       {:ok, []} -> nil
@@ -2063,6 +2065,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
            |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
            |> Ash.Query.sort(requested_at: :desc)
            |> Ash.Query.limit(10)
+           |> Ash.Query.load([:pipelines_applied, :test_executed, :user_agent])
            |> Ash.read(authorize?: false, tenant: tenant_id) do
         {:ok, exs} -> exs
         {:error, error} -> raise_traffic_read_error(error, "wait_for_exchange #{tenant_id}")
@@ -2150,6 +2153,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
          |> Ash.Query.filter(tenant_id == ^tenant_id)
          |> Ash.Query.filter(id >= ^TrafficBound.id_floor())
          |> Ash.Query.sort(requested_at: :desc)
+         |> Ash.Query.load([:pipelines_applied, :test_executed, :user_agent])
          |> Ash.read(authorize?: false, tenant: tenant_id) do
       {:ok, exchanges} -> exchanges
       {:error, error} -> raise_traffic_read_error(error, "exchanges for #{tenant_id}")

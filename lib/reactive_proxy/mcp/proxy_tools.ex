@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Mcp.QueryGuards
+  alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchange
   require Ash.Query
   require Logger
@@ -377,7 +378,10 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         query_params: masked_query_params,
         client_ip: exchange.client_ip,
         client_protocol: exchange.client_protocol,
-        user_agent: exchange.user_agent
+        # From the masked headers, so the two agree: `user_agent` is derived
+        # from `request_headers`, and the raw value would show what a masking
+        # rule hid in `headers`.
+        user_agent: HeaderUtils.get_header_case_insensitive(masked_headers, "user-agent")
       }
 
       # Feature 038: who ended the exchange, where, why, and the delivered /
