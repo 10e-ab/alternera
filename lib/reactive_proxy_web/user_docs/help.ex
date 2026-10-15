@@ -96,7 +96,7 @@ defmodule ReactiveProxyWeb.UserDocs.Help do
     settings_rate_limits: {"tenant-settings", "rate-limits"},
     settings_pool: {"tenant-settings", "connection-pool"},
     settings_storage: {"tenant-settings", "storage"},
-    settings_monitor: {"tenant-settings", "monitor"},
+    settings_monitor: {"tenant-settings", "monitor-and-search"},
     settings_connection_quota: {"tenant-settings", "connection-quota"},
     settings_testing: {"tenant-settings", "testing"},
     settings_reverse_proxy: {"tenant-settings", "reverse-proxy"}

@@ -58,7 +58,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   ]
 
   @monitor_fields [
-    :monitor_max_scan_rows
+    :monitor_max_scan_rows,
+    :search_sort_row_threshold
   ]
 
   # Licensed settings this tab can move back to their free-tier defaults after
@@ -80,7 +81,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     }
 
     monitor_defaults = %{
-      monitor_max_scan_rows: Defaults.monitor_max_scan_rows()
+      monitor_max_scan_rows: Defaults.monitor_max_scan_rows(),
+      search_sort_row_threshold: Defaults.search_sort_row_threshold()
     }
 
     all_defaults =
@@ -750,7 +752,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
 
   defp build_section_update_params("monitor", params) do
     %{
-      monitor_max_scan_rows: parse_integer_field(params["monitor_max_scan_rows"])
+      monitor_max_scan_rows: parse_integer_field(params["monitor_max_scan_rows"]),
+      search_sort_row_threshold: parse_integer_field(params["search_sort_row_threshold"])
     }
   end
 

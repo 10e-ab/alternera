@@ -370,8 +370,10 @@ a plain pill whose tooltip sends you to the monitor for the details.
 sorts by the time its badge shows, the pipelines' whole time on the
 exchange; re-running **Search** keeps the sort and
 collapses the expanded rows. Column sorting is available only when the
-matching set is known to hold at most the installation's threshold
-(100,000 rows unless `sort_row_threshold` is configured otherwise).
+matching set is known to hold at most the tenant's **Search Sort
+Limit** (see [Monitor and search](tenant-settings.md#monitor-and-search);
+100,000 rows unless the tenant or the installation's
+`sort_row_threshold` sets otherwise).
 Three things can establish that: the timeline's row count; a scan that
 reached the end of the range, which then holds every match; and, on a
 paused scan with no count coming (the timeline collapsed, or a count
@@ -379,7 +381,8 @@ that timed out or failed), the number of rows the tenant has in the time
 range, since the matches cannot outnumber them. With a larger result
 set, or while none of the three has answered (a paused scan with no time
 range never gets the third), only **Timestamp** stays sortable and the
-other headers show a dimmed sort icon and a tooltip that says so. A
+other headers show a dimmed sort icon and a tooltip that says so and
+points at the setting. A
 chosen sort that turns out too large is put back to Timestamp with the
 toast "Sort reset to Timestamp — result set too large for column
 sorting."; one that loses its backing because the count was given up and

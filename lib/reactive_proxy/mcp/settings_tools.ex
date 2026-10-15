@@ -446,12 +446,17 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       Update monitor scan-cap settings.
 
       Set monitor_max_scan_rows to cap how many rows the monitor scans per
-      query before narrowing the date range. Set to null for the global
-      default.
+      query before narrowing the date range. Set search_sort_row_threshold
+      to the largest result set the Search page sorts by a column other than
+      Timestamp. Set either to null for the global default.
       """
 
       argument :monitor_max_scan_rows, :integer do
         description "Max rows the monitor scans per query before capping the date range (1,000-10,000,000; null = global default)"
+      end
+
+      argument :search_sort_row_threshold, :integer do
+        description "Largest result set the Search page sorts by a non-Timestamp column (1,000-10,000,000; null = global default 100,000)"
       end
 
       run fn input, context ->

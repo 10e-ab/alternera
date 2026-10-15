@@ -177,11 +177,11 @@ defmodule ReactiveProxyWeb.SearchLive do
     Application.get_env(:reactive_proxy, :search_repo, ReactiveProxy.SearchRepo)
   end
 
-  # Row count above which non-PK sorts are restricted. Read at call time so the value
-  # can be changed in config without a recompile.
-  defp sort_row_threshold do
-    Application.get_env(:reactive_proxy, :proxy_defaults, [])
-    |> Keyword.get(:sort_row_threshold, 100_000)
+  # Row count above which non-PK sorts are restricted: the tenant's
+  # `search_sort_row_threshold`, else the global `sort_row_threshold`. Read at
+  # call time so a settings change applies to the next search.
+  defp sort_row_threshold(socket) do
+    Settings.get_search_sort_row_threshold(socket.assigns.current_tenant_id)
   end
 
   # Collapsible field groups in expanded HTTP exchange details (details_collapsed URL param)
@@ -895,7 +895,7 @@ defmodule ReactiveProxyWeb.SearchLive do
      |> finish_search_timing()
      |> finish_timeline_timing()
      |> assign(:timeline_count_accumulator, 0)
-     |> assign(:sort_row_threshold, sort_row_threshold())
+     |> assign(:sort_row_threshold, sort_row_threshold(socket))
      |> assign(:count_within_sort_threshold, count_within_sort_threshold)
      |> assign(:total_count, total_count)
      |> assign(:chunked_search_active, false)
@@ -3849,7 +3849,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       # stay locked until this scan or its range lookup says otherwise.
       |> cancel_range_lookup()
       |> assign(:range_within_sort_threshold, nil)
-      |> assign(:sort_row_threshold, sort_row_threshold())
+      |> assign(:sort_row_threshold, sort_row_threshold(socket))
       |> refresh_sort_restriction()
       |> assign(:search_loading, true)
       |> assign(:search_ref, search_ref)
@@ -5572,7 +5572,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:timeline_count_accumulator, 0)
     # Cache the threshold once per search so it's consistent across all batches and
     # visible in tests without config manipulation.
-    |> assign(:sort_row_threshold, sort_row_threshold())
+    |> assign(:sort_row_threshold, sort_row_threshold(socket))
     |> assign(:total_count, :loading)
     # Start unlocked for new searches — a count is on its way, and the restriction activates
     # via maybe_activate_sort_restriction only if the running count crosses the threshold.
@@ -6056,7 +6056,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     # The range lookup in flight, if any: its ref, pid and monitor, and whether
     # a sort reset is owed should it not answer "within" (start_range_lookup/1).
     |> assign(:range_lookup, nil)
-    |> assign(:sort_row_threshold, sort_row_threshold())
+    |> assign(:sort_row_threshold, sort_row_threshold(socket))
     |> assign(:search_loading, false)
     |> assign(:search_ref, nil)
     |> assign(:search_task_pid, nil)

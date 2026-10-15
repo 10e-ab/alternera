@@ -251,6 +251,7 @@ defmodule ReactiveProxy.Mcp.SettingsToolsTest do
       streaming_h1_pool_size: 8,
       cleanup_interval_hours: 24,
       monitor_max_scan_rows: 250_000,
+      search_sort_row_threshold: 50_000,
       http1_pool_timeout_ms: 5_000,
       http1_idle_timeout_ms: 30_000,
       http2_idle_timeout_ms: 30_000,

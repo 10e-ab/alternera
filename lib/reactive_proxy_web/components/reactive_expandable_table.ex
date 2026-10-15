@@ -194,7 +194,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
                   title={
                     if(col.disabled,
                       do:
-                        "Column sorting is off: the result set is too large, or its size is not known yet. Narrow the time range or filters.",
+                        "Column sorting is off: the result set is too large, or its size is not known yet. Narrow the time range or filters, or raise the tenant's Search Sort Limit (Settings → Monitor & Search).",
                       else: nil
                     )
                   }

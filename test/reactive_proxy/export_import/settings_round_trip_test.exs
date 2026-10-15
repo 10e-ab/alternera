@@ -104,6 +104,7 @@ defmodule ReactiveProxy.ExportImport.SettingsRoundTripTest do
     websocket_max_body_size_bytes: 200_000,
     # monitor
     monitor_max_scan_rows: 250_000,
+    search_sort_row_threshold: 50_000,
     # connection quota
     max_concurrent_connections: 321,
     # testing
