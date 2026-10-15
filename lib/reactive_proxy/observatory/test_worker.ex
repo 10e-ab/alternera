@@ -2361,7 +2361,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     if Enum.any?(~w(doors pipeline_profiles modes), &Map.has_key?(args, &1)) do
       doors = names(args, "doors", Observatory.load_doors(), ["forward"])
       profiles = names(args, "pipeline_profiles", Observatory.pipeline_profiles(), ["none"])
-      modes = names(args, "modes", Observatory.pipeline_modes(), ["interpreted", "compiled"])
+      modes = names(args, "modes", Observatory.pipeline_modes(), ["interpreted"])
 
       for door <- doors,
           profile <- profiles,

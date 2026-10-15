@@ -286,7 +286,7 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
       assert [job] = all_enqueued(worker: PullWorker)
       assert job.args["pipeline_profiles"] == ["script:stream"]
       assert job.args["doors"] == ["forward"]
-      assert job.args["modes"] == ["interpreted", "compiled"]
+      assert job.args["modes"] == ["interpreted"]
     end
 
     @tag :use_oban_repo
@@ -363,8 +363,8 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
 
       view |> element("#load-profile-transform-full") |> render_click()
       view |> element("#load-door-reverse") |> render_click()
-      # Both modes, ticked or by default.
-      assert has_element?(view, "#trigger-load-button", "Run 2 Tests")
+      # Interpreted by default, both when both are ticked.
+      assert has_element?(view, "#trigger-load-button", "Run 1 Test")
       view |> element("#load-mode-interpreted") |> render_click()
       view |> element("#load-mode-compiled") |> render_click()
       assert has_element?(view, "#trigger-load-button", "Run 2 Tests")
@@ -528,14 +528,14 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
       schedule = schedule_named!("Axes")
       assert schedule.options["pipeline_profiles"] == ["headers", "transform:full"]
       assert schedule.options["doors"] == ["forward", "reverse"]
-      assert schedule.options["modes"] == ["interpreted", "compiled"]
+      assert schedule.options["modes"] == ["interpreted"]
       assert schedule.options["protocols"] == ["http"]
       refute Map.has_key?(schedule.options, "preset")
 
       assert has_element?(
                view,
                "#schedule-options-#{schedule.id}",
-               "headers, transform:full · forward, reverse · interpreted, compiled"
+               "headers, transform:full · forward, reverse · interpreted"
              )
 
       view |> element("#edit-schedule-#{schedule.id}") |> render_click()
@@ -548,7 +548,8 @@ defmodule ReactiveProxyWeb.ObservatoryConfigTabTest do
 
       refute has_element?(view, "#schedule_pipeline_profiles input[value=script][checked]")
       assert has_element?(view, "#schedule_doors input[value=reverse][checked]")
-      assert has_element?(view, "#schedule_modes input[value=compiled][checked]")
+      assert has_element?(view, "#schedule_modes input[value=interpreted][checked]")
+      refute has_element?(view, "#schedule_modes input[value=compiled][checked]")
 
       render_change(view, "validate_schedule", %{"schedule" => %{"test_type" => "conformance"}})
       render_change(view, "validate_schedule", %{"schedule" => %{"test_type" => "load"}})

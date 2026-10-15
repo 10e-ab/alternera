@@ -359,7 +359,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
       - pipeline_profiles, doors, modes: run through pipelines without a
         preset, e.g. one profile at one door in one mode for a single
         pipeline run. Without a profile it is a plain load run; doors
-        default to ["forward"] and modes to both. Doors or modes without a
+        default to ["forward"] and modes to ["interpreted"]. Doors or modes without a
         profile are refused. The reverse door takes only http, https and
         http2; other protocols are skipped there.
       """
@@ -389,7 +389,7 @@ defmodule ReactiveProxy.Mcp.ObservatoryTools do
       end
 
       argument :modes, {:array, :string} do
-        description "Evaluation modes for the pipeline profiles: interpreted, compiled. Default: both"
+        description "Evaluation modes for the pipeline profiles: interpreted, compiled. Default: interpreted"
         default []
       end
 

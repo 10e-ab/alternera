@@ -2229,7 +2229,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
            %{
              "pipeline_profiles" => profiles,
              "doors" => if(doors == [], do: ["forward"], else: doors),
-             "modes" => if(modes == [], do: ["interpreted", "compiled"], else: modes)
+             "modes" => if(modes == [], do: ["interpreted"], else: modes)
            }}
 
         doors != [] or modes != [] ->
@@ -3655,7 +3655,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                           </span>
                           <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
                             Tick a profile to run the load through pipelines. Unticked doors
-                            default to forward, unticked modes to interpreted and compiled.
+                            default to forward, unticked modes to interpreted.
                           </p>
                           <div
                             :for={
@@ -6045,7 +6045,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             <div :if={is_nil(preset)} id="schedule-pipeline-axes" class="space-y-2">
               <p class="text-xs text-gray-500 dark:text-gray-300">
                 Pipeline axes (optional): tick a profile to run the load through pipelines.
-                Unticked doors default to forward, unticked modes to interpreted and compiled.
+                Unticked doors default to forward, unticked modes to interpreted.
               </p>
               <div
                 :for={

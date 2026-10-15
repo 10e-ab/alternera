@@ -24,7 +24,7 @@ defmodule ReactiveProxy.Observatory.TestWorkerPipelineAxesTest do
       assert TestWorker.pipeline_axes(%{"protocols" => ["http"]}) == [nil]
     end
 
-    test "profile none gets one mode, interpreted; the others both" do
+    test "without modes every profile runs interpreted, none included" do
       axes =
         TestWorker.pipeline_axes(%{
           "doors" => ["forward"],
@@ -33,8 +33,7 @@ defmodule ReactiveProxy.Observatory.TestWorkerPipelineAxesTest do
 
       assert axes == [
                %{door: "forward", profile: "none", mode: "interpreted"},
-               %{door: "forward", profile: "headers", mode: "interpreted"},
-               %{door: "forward", profile: "headers", mode: "compiled"}
+               %{door: "forward", profile: "headers", mode: "interpreted"}
              ]
     end
 

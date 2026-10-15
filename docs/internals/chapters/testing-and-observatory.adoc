@@ -511,7 +511,7 @@ and modes, in its `options` like any other run-config key, and
 Observatory load tab takes a preset or doors, profiles and modes the same
 way: both go through `ObservatoryLive.load_pipeline_axes/2`, so a custom
 run with no profile ticked carries no axes keys at all, a profile with
-its doors or modes left unticked takes forward and both modes, and doors
+its doors or modes left unticked takes forward and interpreted, and doors
 or modes without a profile are refused. The trigger's run button counts
 the child runs with `TestWorker.pipeline_axes/1` and
 `TestWorker.axis_fits?/2`, the same expansion the worker runs.
