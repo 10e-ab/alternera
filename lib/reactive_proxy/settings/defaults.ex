@@ -515,7 +515,8 @@ defmodule ReactiveProxy.Settings.Defaults do
   def monitor_max_scan_rows, do: 1_000_000
 
   @doc """
-  Default largest result set the Search page sorts by a non-PK column.
+  Default largest result set the Search page sorts by a column other than
+  Timestamp.
   Read from `:proxy_defaults` `sort_row_threshold` at call time.
   """
   def search_sort_row_threshold do
