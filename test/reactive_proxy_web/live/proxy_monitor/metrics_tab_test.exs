@@ -23,6 +23,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Settings.Defaults
+  alias ReactiveProxy.StreamBuffer
   alias ReactiveProxy.Telemetry.PerformanceMetrics
   alias ReactiveProxy.Telemetry.PerformanceMetricSnapshot
   alias ReactiveProxy.Telemetry.PipelineMetricSnapshot
@@ -583,11 +584,34 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
     end
 
     defp send_pool_stats_update(view, payload) do
+      silence_live_pool_stats(view, payload.tenant_id)
+
       Phoenix.LiveView.send_update(view.pid, MetricsTab,
         id: "metrics-tab",
         pool_stats_update: payload
       )
 
+      render(view)
+    end
+
+    # The view subscribes from its own process, so it reaches the
+    # application's StreamBuffer rather than this test's isolated one, and
+    # `PerformanceMetrics` sends it the node's real pool stats every 5 s. One
+    # handled between a test's `send_update/3` and its render replaces the
+    # payload: the held-bytes budget reads the node's real limit ("0 B /
+    # 8.0 GB" on a dev machine) instead of "off" (CI, 2026-10-15). Pausing
+    # the stream for this view stops new batches; each render pings the view,
+    # so two of them drain a batch already in its mailbox and the
+    # `send_update/3` the view makes to itself on handling it.
+    defp silence_live_pool_stats(view, tenant_id) do
+      stream = ReactiveProxy.StreamTypes.pool_stats(tenant_id)
+
+      # A fresh process resolves `StreamBuffer` to the application's instance;
+      # this one would reach the test's.
+      Task.async(fn -> StreamBuffer.update_pause_state(view.pid, stream, true) end)
+      |> Task.await()
+
+      render(view)
       render(view)
     end
 

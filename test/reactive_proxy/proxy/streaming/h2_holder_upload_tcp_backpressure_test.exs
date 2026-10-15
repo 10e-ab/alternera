@@ -81,9 +81,39 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderUploadTcpBackpressureTest do
     end
   end
 
-  # The holder reaches its blocked `send` once its socket buffers are full;
-  # one look after the reports stop can land before that on a loaded
-  # runner (CI, 2026-10-14 and 2026-10-15), so it is watched for.
+  # The peer lifts the connection send window to its maximum, and the test
+  # waits until the holder has APPLIED it. Sending the WINDOW_UPDATE is not
+  # enough: the holder reads it as a `{:tcp, ...}` message, which joins its
+  # mailbox whenever the VM polls the socket, and on a loaded runner that can
+  # be after all 1,600 casts of an upload. The holder then handles them on
+  # the default 65,535-byte connection window: it writes that much, buffers
+  # the rest up to `@max_pending_send_per_stream` (16 MiB), and at the cast
+  # past it resets the upload with `:send_queue_overflow`. The window update
+  # lands on a connection with nothing left to send, and the holder sits
+  # idle in `gen_server:loop` instead of blocked in a send (CI, at least four
+  # times between 2026-10-13 and 2026-10-15; reproduced on Linux and macOS by
+  # sending the update after the casts).
+  defp lift_connection_window(holder, peer) do
+    :ok = :gen_tcp.send(peer, encode_frame(0x8, 0, 0, <<0::1, @max_window - 65_535::31>>))
+    await_connection_window(holder, @max_window)
+  end
+
+  defp await_connection_window(holder, window, wait_ms \\ 5_000) do
+    case :sys.get_state(holder).flow.connection_send do
+      ^window ->
+        :ok
+
+      _ when wait_ms > 0 ->
+        Process.sleep(5)
+        await_connection_window(holder, window, wait_ms - 5)
+
+      other ->
+        flunk("the holder never applied the connection WINDOW_UPDATE: window #{other}")
+    end
+  end
+
+  # Once its socket buffers are full the holder blocks in a `send`, which
+  # may be a moment after the reports stop.
   defp await_blocked_in_send(holder, wait_ms \\ 5_000) do
     case Process.info(holder, :current_function) do
       {:current_function, {:prim_inet, :send, _}} ->
@@ -94,7 +124,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderUploadTcpBackpressureTest do
         await_blocked_in_send(holder, wait_ms - 10)
 
       other ->
-        flunk("the holder never blocked in a send: #{inspect(other)}")
+        {:messages, messages} = Process.info(self(), :messages)
+
+        events =
+          for {:h2_stream, _ref, event} <- messages, not match?({:data_sent, _}, event), do: event
+
+        flunk(
+          "the holder never blocked in a send: #{inspect(other)}; stream events: #{inspect(events)}"
+        )
     end
   end
 
@@ -109,8 +146,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderUploadTcpBackpressureTest do
     {holder, peer} = loopback_pair_with_holder(peer_settings: [initial_window_size: @max_window])
 
     # Lift the connection-level send window too.
-    :ok = :gen_tcp.send(peer, encode_frame(0x8, 0, 0, <<0::1, @max_window - 65_535::31>>))
-    Process.sleep(50)
+    lift_connection_window(holder, peer)
 
     %{holder: holder, peer: peer}
   end
@@ -181,7 +217,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderUploadTcpBackpressureTest do
         socket_opts: [sndbuf: 32_768, recbuf: 32_768, linger: {true, 0}]
       )
 
-    :ok = :gen_tcp.send(peer, encode_frame(0x8, 0, 0, <<0::1, @max_window - 65_535::31>>))
+    lift_connection_window(holder, peer)
 
     downloads =
       for _ <- 1..@downloads do
