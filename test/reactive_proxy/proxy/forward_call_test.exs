@@ -632,6 +632,13 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
     # showed only as `:noproc` (twice in CI), hiding why it went.
     handler = await_handler(caller, 5_000)
     ref = Process.monitor(handler)
+    # The monitor is a signal, and it returns before the handler has taken
+    # it in. Signals are ordered only per sender, so a handler that took the
+    # caller's exit first died before the monitor was set, which reads as
+    # `:noproc` (CI, 2026-10-14 and 2026-10-15). `Process.info/2` is a signal
+    # from this process too: its answer comes after the monitor is in place.
+    assert {:monitored_by, monitors} = Process.info(handler, :monitored_by)
+    assert self() in monitors
     assert_receive {:upstream_request, _}, 5_000
     refute_received {:DOWN, ^ref, :process, ^handler, _early_reason}
 

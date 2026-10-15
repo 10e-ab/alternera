@@ -389,9 +389,10 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
   end
 
   # Deliberately does NOT say "by the database": the dominant poison classes
-  # (`Jason.EncodeError`, `DBConnection.EncodeError` — see `classify/1`) are
-  # raised client-side and the server never sees the row, so an operator sent
-  # looking for a rejected statement in the Postgres log would find nothing.
+  # (the JSON encoder's `{:invalid_byte, _}`, `DBConnection.EncodeError` — see
+  # `classify/1`) are raised client-side and the server never sees the row, so
+  # an operator sent looking for a rejected statement in the Postgres log would
+  # find nothing.
   def log_lost_row(log_prefix, what, :poison, error) do
     Logger.error(
       "#{log_prefix} #{what} was permanently rejected — by the database, or by the " <>
@@ -410,9 +411,10 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
   identically forever.
 
   Encode errors are raised CLIENT-side, before the server sees the row:
-  `Jason.EncodeError` from the jsonb extension (a header name that is not
-  UTF-8 headed for a `jsonb` column) and `DBConnection.EncodeError` from a
-  type extension. They carry no SQLSTATE and the bytes are the same on
+  the JSON encoder's `ErlangError` `{:invalid_byte, byte}` from the jsonb
+  extension (a header name that is not UTF-8 headed for a `jsonb` column;
+  `Jason.EncodeError` while Jason was the encoder) and
+  `DBConnection.EncodeError` from a type extension. They carry no SQLSTATE and the bytes are the same on
   every retry, so they are poison. Measured 2026-08-22
   (CONFORMANCE_FINDINGS.md F8): a `\\x85` in a header name made
   `ExchangeBuffer` retry the same batch once a second, forever.
@@ -431,7 +433,10 @@ defmodule ReactiveProxy.Proxy.RecordingRetry do
   def classify(%PoolExitError{}), do: :retriable
   def classify(%DBConnection.EncodeError{}), do: :poison
   # The jsonb extension runs the JSON encoder client-side; a map key or value
-  # that is not valid UTF-8 raises here, not at the server.
+  # that is not valid UTF-8 raises here, not at the server. Elixir's `JSON`
+  # (`ReactiveProxy.PostgrexTypes`) raises the bare `:json` error; Jason's
+  # is kept for a direct caller of Jason.
+  def classify(%ErlangError{original: {:invalid_byte, _}}), do: :poison
   def classify(%Jason.EncodeError{}), do: :poison
 
   def classify(%Postgrex.Error{postgres: %{pg_code: <<class::binary-size(2)>> <> _}})

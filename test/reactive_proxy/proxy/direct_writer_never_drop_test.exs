@@ -76,7 +76,8 @@ defmodule ReactiveProxy.Proxy.DirectWriterNeverDropTest do
           # retry could change the outcome (F8, docs/CONFORMANCE_FINDINGS.md).
           attrs = execution_attrs(ctx, %{assertion_results: %{"broken\x85" => true}})
 
-          assert {:error, %Jason.EncodeError{}} = TestExecutionRecorder.create(attrs)
+          assert {:error, %ErlangError{original: {:invalid_byte, 0x85}}} =
+                   TestExecutionRecorder.create(attrs)
         end)
 
       assert log =~ "test execution insert was permanently rejected"

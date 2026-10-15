@@ -81,6 +81,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderUploadTcpBackpressureTest do
     end
   end
 
+  # The holder reaches its blocked `send` once its socket buffers are full;
+  # one look after the reports stop can land before that on a loaded
+  # runner (CI, 2026-10-14 and 2026-10-15), so it is watched for.
+  defp await_blocked_in_send(holder, wait_ms \\ 5_000) do
+    case Process.info(holder, :current_function) do
+      {:current_function, {:prim_inet, :send, _}} ->
+        :ok
+
+      _ when wait_ms > 0 ->
+        Process.sleep(10)
+        await_blocked_in_send(holder, wait_ms - 10)
+
+      other ->
+        flunk("the holder never blocked in a send: #{inspect(other)}")
+    end
+  end
+
   defp read_all(sock, acc \\ 0) do
     case :gen_tcp.recv(sock, 0, 500) do
       {:ok, bytes} -> read_all(sock, acc + byte_size(bytes))
@@ -112,7 +129,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderUploadTcpBackpressureTest do
 
     reported_while_blocked = sum_data_sent(ref)
 
-    assert {:current_function, {:prim_inet, :send, _}} = Process.info(holder, :current_function)
+    await_blocked_in_send(holder)
     assert reported_while_blocked < total
     refute_received {:h2_stream, ^ref, :flow_paused}
 
@@ -183,7 +200,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderUploadTcpBackpressureTest do
     chunk = :binary.copy(<<0>>, 16_384)
     for _ <- 1..1_600, do: H2ConnectionHolder.send_data_async(upload, chunk)
     _ = sum_data_sent(upload.ref)
-    assert {:current_function, {:prim_inet, :send, _}} = Process.info(holder, :current_function)
+    await_blocked_in_send(holder)
 
     upstream =
       Task.async(fn ->

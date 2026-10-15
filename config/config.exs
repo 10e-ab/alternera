@@ -827,8 +827,20 @@ config :reactive_proxy, :log_rotation,
     compress_on_rotate: true
   ]
 
-# Use Jason for JSON parsing in Phoenix
-config :phoenix, :json_library, Jason
+# Elixir's built-in JSON for Phoenix (controllers, sockets, LiveView, the
+# body parser) and for the json/jsonb columns (`ReactiveProxy.PostgrexTypes`).
+# Jason stays a dependency: the code that needs its options (pretty printing,
+# ordered objects) calls it directly, and so do Req and Ash.
+config :phoenix, :json_library, JSON
+
+for repo <- [
+      ReactiveProxy.Repo,
+      ReactiveProxy.TrafficRepo,
+      ReactiveProxy.SearchRepo,
+      ReactiveProxy.ObanRepo
+    ] do
+  config :reactive_proxy, repo, types: ReactiveProxy.PostgrexTypes
+end
 
 # Parameters the request logger replaces with [FILTERED]. "token" covers the
 # one-time sign-in token posted to the token exchange and the password-reset
