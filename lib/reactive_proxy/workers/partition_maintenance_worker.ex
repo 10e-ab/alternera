@@ -17,6 +17,42 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   Or schedule for all tenants (typically called by Oban cron):
 
       PartitionMaintenanceWorker.run_maintenance()
+
+  ## Staging tables
+
+  Rows in a default partition block `CREATE TABLE … PARTITION OF` for any
+  range that contains them, so they are moved out first: into a plain
+  `partition_staging_<table_type>_<n>` table, then the partition is created,
+  then the rows are inserted back through the parent, which routes them into
+  it. Each step is its own statement, outside any transaction, so between the
+  first and the last step the staging table is the only copy of those rows.
+
+  A staging table is therefore dropped only when it is empty. When the
+  insert back fails (a constraint, a timeout, a column change on the parent
+  between the steps), or the partition cannot be created, the worker first
+  inserts what it can back through the parent: with no partition for their
+  range, that routes the rows to the default partition they came from, and
+  the next run retries the move. Whatever is still in staging after that is
+  kept, and logged at error level with the table name and row count. The
+  next run starts with `recover_staging_tables/0`, which inserts every
+  left-over staging table into its parent and drops it once empty, so a run
+  that died half-way is recovered the same way.
+
+  Keeping the table, rather than forcing the rows back into the default
+  partition, is the safer choice because the insert back can fail for the
+  same reason in either direction: once the tenant or period partition
+  exists, the default partition's constraint refuses rows for that range,
+  and a constraint that refuses a row on the parent refuses it everywhere.
+  A kept table loses nothing and is retried every run.
+
+  The insert back names its columns: the parent's current columns that the
+  staging table also has. A column the parent gained since staging was
+  created takes its default, and one it lost is left out with a warning, so
+  a migration that adds or drops a column while rows sit in staging neither
+  misaligns nor fails the copy.
+
+  The one deliberate discard is a tenant deleted while its rows sat in
+  staging: its rows are deleted, as `purge_unknown_tenant_rows/1` would.
   """
 
   use Oban.Worker,
@@ -196,6 +232,8 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   """
   @spec move_misrouted_rows() :: {:ok, integer()} | {:error, term()}
   def move_misrouted_rows do
+    recover_staging_tables()
+
     total_moved =
       Enum.reduce(@table_types, 0, fn table_type, acc ->
         if Manager.parent_table_exists?(table_type) do
@@ -427,8 +465,12 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   # Max rows to process per maintenance run to avoid timeouts
   @max_rows_per_run 500_000
 
+  @staging_prefix "partition_staging_"
+
   # Moves rows by using a staging table to avoid partition constraint violations
-  # Strategy: batched move to staging -> create partitions -> insert back
+  # Strategy: batched move to staging -> create partitions -> insert back.
+  # The staging table is dropped only once it is empty; see "Staging tables"
+  # in the moduledoc.
   defp move_rows_via_temp_table(
          table_type,
          tenant_id,
@@ -439,71 +481,107 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
          uuid_start,
          uuid_end
        ) do
-    staging_table = "partition_staging_#{:erlang.unique_integer([:positive])}"
+    staging_table = staging_table_name(table_type)
 
-    try do
-      # 1. Create staging table with same schema (not TEMP so we control the lifecycle)
-      create_staging_sql = """
-      CREATE TABLE #{staging_table} (LIKE #{default_table} INCLUDING ALL)
-      """
+    # 1. Create staging table with same schema (not TEMP so we control the
+    # lifecycle, and so a run that dies half-way leaves it for the next run)
+    create_staging_sql = """
+    CREATE TABLE #{staging_table} (LIKE #{default_table} INCLUDING ALL)
+    """
 
-      case Repo.query(create_staging_sql) do
-        {:ok, _} ->
-          Logger.debug("Created staging table #{staging_table}")
+    case Repo.query(create_staging_sql) do
+      {:ok, _} ->
+        Logger.debug("Created staging table #{staging_table}")
 
-          # 2. Move rows in batches from default to staging
-          total_moved =
-            move_to_staging_in_batches(
-              default_table,
-              staging_table,
-              tenant_uuid_binary,
-              uuid_start,
-              uuid_end,
-              0
-            )
+        # 2. Move rows in batches from default to staging
+        total_moved =
+          move_to_staging_in_batches(
+            default_table,
+            staging_table,
+            tenant_uuid_binary,
+            uuid_start,
+            uuid_end,
+            0
+          )
 
-          Logger.info("Moved #{total_moved} rows to staging table for tenant #{tenant_id}")
+        Logger.info("Moved #{total_moved} rows to staging table for tenant #{tenant_id}")
 
-          # 3. Create partitions (now that default is cleared for this tenant/period)
-          with :ok <- Manager.create_tenant_partition_for_live_tenant(table_type, tenant_id),
-               :ok <- Manager.create_time_partition(table_type, tenant_id, period) do
-            # 4. Insert from staging to parent (routes to new partition)
-            insert_back_count =
-              insert_from_staging_in_batches(
-                staging_table,
-                parent_table,
-                0
-              )
+        result =
+          place_staged_rows(
+            table_type,
+            tenant_id,
+            period,
+            staging_table,
+            parent_table,
+            total_moved
+          )
 
-            Logger.info(
-              "Moved #{insert_back_count} rows to partition for tenant #{tenant_id} period #{Period.name_suffix(period)}"
-            )
+        drop_staging_table_if_empty(staging_table, parent_table)
+        result
 
-            {:ok, insert_back_count}
-          else
-            {:error, :tenant_not_found} ->
-              # Deleted while its rows sat in staging: recreating the partition
-              # to re-home them would resurrect the tenant's subtree, and the
-              # rows themselves are what `purge_unknown_tenant_rows/1` deletes.
-              # The `after` block drops the staging table with them.
-              Logger.warning(
-                "Discarding #{total_moved} staged #{table_type} row(s) for deleted tenant #{tenant_id}"
-              )
+      {:error, reason} ->
+        Logger.error("Failed to create staging table: #{inspect(reason)}")
+        {:error, reason}
+    end
+  end
 
-              {:ok, 0}
+  defp place_staged_rows(table_type, tenant_id, period, staging_table, parent_table, total_moved) do
+    # 3. Create partitions (now that default is cleared for this tenant/period)
+    with :ok <- Manager.create_tenant_partition_for_live_tenant(table_type, tenant_id),
+         :ok <- Manager.create_time_partition(table_type, tenant_id, period) do
+      # 4. Insert from staging to parent (routes to new partition)
+      case insert_from_staging_in_batches(staging_table, parent_table) do
+        {:ok, insert_back_count} ->
+          Logger.info(
+            "Moved #{insert_back_count} rows to partition for tenant #{tenant_id} period #{Period.name_suffix(period)}"
+          )
 
-            {:error, reason} ->
-              Logger.error("Failed to create partition: #{inspect(reason)}")
-              {:error, reason}
-          end
+          {:ok, insert_back_count}
 
-        {:error, reason} ->
-          Logger.error("Failed to create staging table: #{inspect(reason)}")
+        {:error, reason, _inserted} ->
           {:error, reason}
       end
-    after
-      # Always cleanup staging table
-      Repo.query("DROP TABLE IF EXISTS #{staging_table}")
+    else
+      {:error, :tenant_not_found} ->
+        # Deleted while its rows sat in staging: recreating the partition
+        # to re-home them would resurrect the tenant's subtree, and the
+        # rows themselves are what `purge_unknown_tenant_rows/1` deletes.
+        discard_staged_rows(staging_table, table_type, tenant_id, total_moved)
+        {:ok, 0}
+
+      {:error, reason} ->
+        Logger.error("Failed to create partition: #{inspect(reason)}")
+
+        # Put the rows back where they came from: with no partition for their
+        # range, the parent routes them to the default partition again, and
+        # the next run retries the move.
+        case insert_from_staging_in_batches(staging_table, parent_table) do
+          {:ok, restored} ->
+            Logger.warning(
+              "Returned #{restored} staged #{table_type} row(s) for tenant #{tenant_id} " <>
+                "to #{parent_table} after the partition creation failed"
+            )
+
+          {:error, _reason, _restored} ->
+            :ok
+        end
+
+        {:error, reason}
+    end
+  end
+
+  defp discard_staged_rows(staging_table, table_type, tenant_id, total_moved) do
+    case Repo.query("DELETE FROM #{staging_table}") do
+      {:ok, _} ->
+        Logger.warning(
+          "Discarding #{total_moved} staged #{table_type} row(s) for deleted tenant #{tenant_id}"
+        )
+
+      {:error, reason} ->
+        Logger.error(
+          "Failed to discard staged #{table_type} rows for deleted tenant #{tenant_id} " <>
+            "from #{staging_table}: #{inspect(reason)}"
+        )
     end
   end
 
@@ -524,6 +602,9 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     else
       # Use CTE to atomically delete and insert in one query.
       # All three params are pre-dumped to 16-byte UUID binaries in move_partition_rows/3.
+      # Positional `SELECT *` is safe here: staging was created `LIKE` the
+      # default partition, and a column change in between fails the statement
+      # as a whole, leaving the batch in the default partition.
       move_sql = """
       WITH moved AS (
         DELETE FROM #{default_table}
@@ -564,9 +645,27 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
     end
   end
 
-  # Insert rows from staging back to parent in batches
-  defp insert_from_staging_in_batches(staging_table, parent_table, total_inserted) do
-    # Use CTE to atomically delete from staging and insert to parent
+  # Insert rows from staging back to parent in batches, until staging is
+  # empty or a batch fails. A failed batch is one statement, so its rows stay
+  # in staging.
+  defp insert_from_staging_in_batches(staging_table, parent_table) do
+    case insert_columns(staging_table, parent_table) do
+      {:ok, columns} ->
+        insert_from_staging_in_batches(staging_table, parent_table, columns, 0)
+
+      {:error, reason} ->
+        {:error, reason, 0}
+    end
+  end
+
+  defp insert_from_staging_in_batches(staging_table, parent_table, columns, total_inserted) do
+    column_list = Enum.join(columns, ", ")
+
+    # Use CTE to atomically delete from staging and insert to parent. The
+    # explicit column list keeps a column added to or dropped from the parent
+    # since staging was created from misaligning the copy. The loop runs on
+    # the DELETE count: a batch whose rows all conflict inserts nothing but
+    # still empties its share of staging.
     insert_sql = """
     WITH batch AS (
       DELETE FROM #{staging_table}
@@ -575,17 +674,27 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
         LIMIT #{@batch_size}
       )
       RETURNING *
+    ), inserted AS (
+      INSERT INTO #{parent_table} (#{column_list})
+      SELECT #{column_list} FROM batch
+      ON CONFLICT (tenant_id, id) DO NOTHING
+      RETURNING 1
     )
-    INSERT INTO #{parent_table}
-    SELECT * FROM batch
-    ON CONFLICT (tenant_id, id) DO NOTHING
+    SELECT (SELECT COUNT(*) FROM batch), (SELECT COUNT(*) FROM inserted)
     """
 
     case Repo.query(insert_sql, [], timeout: 60_000) do
-      {:ok, %{num_rows: 0}} ->
-        total_inserted
+      {:ok, %{rows: [[0, _]]}} ->
+        {:ok, total_inserted}
 
-      {:ok, %{num_rows: inserted}} ->
+      {:ok, %{rows: [[taken, inserted]]}} ->
+        if inserted < taken do
+          Logger.warning(
+            "Skipped #{taken - inserted} staged row(s) from #{staging_table} already " <>
+              "present in #{parent_table} (same tenant_id and id)"
+          )
+        end
+
         Logger.debug(
           "Inserted batch of #{inserted} rows from staging (total: #{total_inserted + inserted})"
         )
@@ -593,12 +702,166 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
         insert_from_staging_in_batches(
           staging_table,
           parent_table,
+          columns,
           total_inserted + inserted
         )
 
       {:error, reason} ->
-        Logger.error("Failed to insert batch from staging: #{inspect(reason)}")
-        total_inserted
+        Logger.error(
+          "Failed to insert batch from #{staging_table} into #{parent_table}: #{inspect(reason)}"
+        )
+
+        {:error, reason, total_inserted}
     end
   end
+
+  # The parent's current columns that staging also has, in the parent's
+  # order. A column the parent gained since staging was created takes its
+  # default; a column the parent lost is left out, with a warning, since its
+  # values have nowhere to go.
+  defp insert_columns(staging_table, parent_table) do
+    sql = """
+    SELECT a.attname,
+           COALESCE(p.attgenerated = '', false) AS insertable,
+           p.attname IS NOT NULL AS in_parent
+    FROM pg_attribute a
+    LEFT JOIN pg_attribute p
+      ON p.attrelid = $2::text::regclass
+     AND p.attname = a.attname
+     AND p.attnum > 0
+     AND NOT p.attisdropped
+    WHERE a.attrelid = $1::text::regclass
+      AND a.attnum > 0
+      AND NOT a.attisdropped
+    ORDER BY a.attnum
+    """
+
+    case Repo.query(sql, [staging_table, parent_table]) do
+      {:ok, %{rows: rows}} ->
+        dropped = for [name, _, false] <- rows, do: name
+
+        if dropped != [] do
+          Logger.warning(
+            "Leaving out column(s) #{Enum.join(dropped, ", ")} of #{staging_table}: " <>
+              "#{parent_table} no longer has them"
+          )
+        end
+
+        {:ok, for([name, true, _] <- rows, do: quote_ident(name))}
+
+      {:error, reason} = error ->
+        Logger.error(
+          "Failed to read the columns of #{staging_table} and #{parent_table}: #{inspect(reason)}"
+        )
+
+        error
+    end
+  end
+
+  defp quote_ident(name), do: ~s("#{String.replace(name, ~s("), ~s(""))}")
+
+  # Drops a staging table only once it is empty. A table that still holds
+  # rows is kept and reported; `recover_staging_tables/0` retries it on the
+  # next run.
+  defp drop_staging_table_if_empty(staging_table, parent_table) do
+    case Repo.query("SELECT COUNT(*) FROM #{staging_table}") do
+      {:ok, %{rows: [[0]]}} ->
+        case Repo.query("DROP TABLE IF EXISTS #{staging_table}") do
+          {:ok, _} ->
+            :ok
+
+          {:error, reason} ->
+            Logger.error(
+              "Failed to drop empty staging table #{staging_table}: #{inspect(reason)}"
+            )
+        end
+
+      {:ok, %{rows: [[count]]}} ->
+        Logger.error(
+          "Kept staging table #{staging_table} with #{count} row(s) that could not be " <>
+            "inserted into #{parent_table}; the next partition maintenance run retries " <>
+            "it. Recover by hand with INSERT INTO #{parent_table} (<columns>) " <>
+            "SELECT <columns> FROM #{staging_table}"
+        )
+
+      {:error, reason} ->
+        Logger.error(
+          "Failed to count the rows left in staging table #{staging_table}, keeping it: " <>
+            "#{inspect(reason)}"
+        )
+    end
+  end
+
+  defp staging_table_name(table_type) do
+    "#{@staging_prefix}#{table_type}_#{:erlang.unique_integer([:positive])}"
+  end
+
+  @doc """
+  Re-inserts the rows of staging tables a previous run left behind.
+
+  A staging table survives a run when its rows could not be inserted back
+  (see "Staging tables" in the moduledoc) or when the run died between moving
+  rows out of the default partition and inserting them back. Its name carries
+  the table type, `partition_staging_<table_type>_<n>`; each one is inserted
+  into that type's parent and dropped once empty. A table whose name carries
+  no known type is reported and left alone.
+  """
+  @spec recover_staging_tables() :: :ok
+  def recover_staging_tables do
+    sql = """
+    SELECT relname
+    FROM pg_class
+    WHERE relkind = 'r'
+      AND relname LIKE 'partition\\_staging\\_%'
+      AND pg_table_is_visible(oid)
+    ORDER BY relname
+    """
+
+    case Repo.query(sql) do
+      {:ok, %{rows: rows}} ->
+        Enum.each(rows, fn [staging_table] -> recover_staging_table(staging_table) end)
+
+      {:error, reason} ->
+        Logger.error("Failed to list left-over staging tables: #{inspect(reason)}")
+    end
+
+    :ok
+  end
+
+  defp recover_staging_table(staging_table) do
+    case staging_table_type(staging_table) do
+      {:ok, table_type} ->
+        parent_table = Naming.parent_table(table_type)
+
+        Logger.warning(
+          "Found staging table #{staging_table} left by an earlier run, inserting its " <>
+            "rows into #{parent_table}"
+        )
+
+        case insert_from_staging_in_batches(staging_table, parent_table) do
+          {:ok, count} ->
+            Logger.warning("Recovered #{count} row(s) from #{staging_table} into #{parent_table}")
+
+          {:error, _reason, _count} ->
+            :ok
+        end
+
+        drop_staging_table_if_empty(staging_table, parent_table)
+
+      :error ->
+        Logger.error(
+          "Found staging table #{staging_table} whose name names no partitioned table " <>
+            "type; leaving it for an operator to recover"
+        )
+    end
+  end
+
+  defp staging_table_type(@staging_prefix <> rest) do
+    case Enum.find(@table_types, fn type -> Regex.match?(~r/\A#{type}_\d+\z/, rest) end) do
+      nil -> :error
+      table_type -> {:ok, table_type}
+    end
+  end
+
+  defp staging_table_type(_name), do: :error
 end

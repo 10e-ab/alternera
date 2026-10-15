@@ -1419,6 +1419,25 @@ precede everything; then it ensures every active tenant has its partitions
 and creates periods ahead, four weeks, or 28 days or two months for a
 tenant on the other intervals. A tenant that still hits the check
 violation gets its rows moved and the creation retried in place.
+
+A move goes through a plain staging table,
+`partition_staging_<table_type>_<n>`: up to 500,000 rows per run leave
+the default partition for it in batches of 10,000, the partition is
+created, and the rows go back in through the parent, which routes them
+into it. Each step is its own statement, so in between the staging table
+holds the only copy of those rows, and it is dropped only once it is
+empty. The insert back names its columns, the parent's current ones that
+staging also has, so a migration that adds or drops a column meanwhile
+neither misaligns nor fails the copy; a dropped column's values are left
+out with a warning. If the partition cannot be created, the rows go back
+through the parent to the default partition they came from. If the insert
+back fails, or the run dies half-way, the table is kept and an error names
+it with its row count. Every run starts by inserting each left-over
+staging table into its parent and dropping it once empty, so nothing waits
+for an operator unless the insert keeps failing. The one deliberate
+discard is a tenant deleted while its rows sat in staging: those rows are
+deleted, as the purge of unknown-tenant rows in the default partition
+would.
 `PartitionCleanupWorker` runs on the same cadence, per tenant: for each
 table type it finds partitions older than that tenant's retention setting
 (`http_exchanges_retention`, `websocket_sessions_retention` and the rest,

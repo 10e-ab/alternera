@@ -156,6 +156,106 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorkerTest do
     end
   end
 
+  describe "staging table round trip" do
+    test "keeps the staging table, rows and all, when the insert back fails" do
+      # Regression: the staging table was dropped in an `after` whatever
+      # happened, so an insert back that failed destroyed every row the run
+      # had moved out of the default partition. A trigger on the parent stands
+      # in for any failure of that insert (a constraint, a timeout, a column
+      # change); it is created after the row is in the default partition and
+      # is not copied to the staging table, so only the insert back hits it.
+      tenant = create_tenant!()
+      row_id = insert_row_in_default!(tenant.id)
+
+      {:ok, _} =
+        Repo.query("""
+        CREATE FUNCTION pmw_test_refuse_insert() RETURNS trigger AS $$
+        BEGIN
+          RAISE EXCEPTION 'insert back refused by test';
+        END
+        $$ LANGUAGE plpgsql
+        """)
+
+      {:ok, _} =
+        Repo.query("""
+        CREATE TRIGGER pmw_test_refuse_insert BEFORE INSERT ON http_exchanges
+        FOR EACH ROW EXECUTE FUNCTION pmw_test_refuse_insert()
+        """)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          # The failure is per period and logged; the table-level count is 0.
+          assert {:ok, 0} =
+                   PartitionMaintenanceWorker.move_misrouted_rows_for_table(:http_exchanges)
+        end)
+
+      assert [staging_table] = staging_tables()
+      assert staging_table =~ ~r/\Apartition_staging_http_exchanges_\d+\z/
+      assert log =~ "Kept staging table #{staging_table} with 1 row(s)"
+      assert row_ids_in(staging_table) == [row_id]
+
+      # The next run re-inserts the kept rows and drops the table.
+      {:ok, _} = Repo.query("DROP TRIGGER pmw_test_refuse_insert ON http_exchanges")
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert :ok = PartitionMaintenanceWorker.recover_staging_tables()
+        end)
+
+      assert log =~ "Recovered 1 row(s) from #{staging_table} into http_exchanges"
+      assert staging_tables() == []
+
+      assert String.starts_with?(
+               partition_of(row_id),
+               Naming.tenant_partition_name(:http_exchanges, tenant.id)
+             )
+    end
+
+    test "inserts back by column name when the parent's columns changed since staging" do
+      # A positional `SELECT *` misaligns or fails as soon as the parent
+      # gains or loses a column while rows sit in staging. Here staging lacks
+      # `user_agent` (a column the parent gained) and has `gone_from_parent`
+      # (a column the parent dropped).
+      tenant = create_tenant!()
+      staging_table = "partition_staging_http_exchanges_#{System.unique_integer([:positive])}"
+
+      {:ok, _} =
+        Repo.query(
+          "CREATE TABLE #{staging_table} (LIKE http_exchanges_default_partition INCLUDING ALL)"
+        )
+
+      {:ok, _} = Repo.query("ALTER TABLE #{staging_table} DROP COLUMN user_agent")
+      {:ok, _} = Repo.query("ALTER TABLE #{staging_table} ADD COLUMN gone_from_parent text")
+
+      id = UUIDv7TestHelper.uuid7_from_datetime(DateTime.utc_now())
+      {:ok, id_bin} = Ecto.UUID.dump(id)
+      {:ok, tenant_bin} = Ecto.UUID.dump(tenant.id)
+
+      {:ok, _} =
+        Repo.query(
+          """
+          INSERT INTO #{staging_table} (id, tenant_id, method, url, client_ip, gone_from_parent)
+          VALUES ($1, $2, 'GET', 'https://example.test/staged', '192.0.2.1', 'lost')
+          """,
+          [id_bin, tenant_bin]
+        )
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert :ok = PartitionMaintenanceWorker.recover_staging_tables()
+        end)
+
+      assert log =~ "Leaving out column(s) gone_from_parent"
+      assert staging_tables() == []
+
+      assert {:ok, %{rows: [["GET", "https://example.test/staged", "192.0.2.1", nil]]}} =
+               Repo.query(
+                 "SELECT method, url, client_ip, user_agent FROM http_exchanges WHERE id = $1",
+                 [id_bin]
+               )
+    end
+  end
+
   describe "partitioned resources mint UUIDv7 primary keys" do
     # The physical partition key for every traffic table is RANGE (id) with
     # UUIDv7-derived bounds. A v4 id is unplaceable: it lands in the default
@@ -302,6 +402,22 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorkerTest do
       )
 
     :ok
+  end
+
+  defp staging_tables do
+    {:ok, %{rows: rows}} =
+      Repo.query("""
+      SELECT relname FROM pg_class
+      WHERE relkind = 'r' AND relname LIKE 'partition\\_staging\\_%'
+      ORDER BY relname
+      """)
+
+    List.flatten(rows)
+  end
+
+  defp row_ids_in(table) do
+    {:ok, %{rows: rows}} = Repo.query("SELECT id FROM #{table}")
+    Enum.map(rows, fn [id] -> Ecto.UUID.cast!(id) end)
   end
 
   defp partition_of(row_id) do
