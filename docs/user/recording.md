@@ -375,9 +375,12 @@ spins until the response arrives.
   waits for a held body is in none of them. Each step also records its
   own time in the execution. Exchanges recorded before the split show
   the request-head time alone: matching and the request-head steps.
-  **Show** opens every
-  pipeline execution for the exchange; **Edit** opens the pipeline. See
-  [executions](pipelines.md#executions). **Outcome** says what a pipeline
+  **Show** beside the time opens every
+  pipeline execution for the exchange. Each pipeline is listed by name,
+  in the order it ran, with its id, **Show** (the pipelines list
+  filtered to it, its row open) and **Edit** (the pipeline editor). A
+  pipeline deleted since keeps the name it last had, marked **deleted**,
+  with no links. See [executions](pipelines.md#executions). **Outcome** says what a pipeline
   did to the upstream and whether its On error ran, naming the pipeline
   and the step ([what happened to the upstream](#what-happened-to-the-upstream)).
   Under the list, [**Changes**](#what-the-pipelines-changed) shows what

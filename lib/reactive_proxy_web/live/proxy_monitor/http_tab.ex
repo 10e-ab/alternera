@@ -18,6 +18,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Partition.UUIDv7
+  alias ReactiveProxy.Pipelines.DeletedNames
   alias ReactiveProxy.Proxy.ExchangeCalls
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.Streaming.Termination
@@ -3501,11 +3502,20 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     # `pipeline_executions` is partitioned: `exchange_id` alone cannot prune and is
     # refused by `RequireTimeRange`. An execution is written at or after its
     # exchange, so the exchange's own id is the floor.
-    ReactiveProxy.Pipelines.PipelineExecution
-    |> Ash.Query.filter(id >= ^TrafficQuery.id_floor_for(exchange_id))
-    |> Ash.Query.filter(exchange_id == ^exchange_id)
-    |> Ash.Query.load(:pipeline)
-    |> Ash.Query.sort(inserted_at: :asc)
-    |> Ash.read(actor: current_user, tenant: tenant_id)
+    query =
+      ReactiveProxy.Pipelines.PipelineExecution
+      |> Ash.Query.filter(id >= ^TrafficQuery.id_floor_for(exchange_id))
+      |> Ash.Query.filter(exchange_id == ^exchange_id)
+      |> Ash.Query.load(:pipeline)
+      |> Ash.Query.sort(inserted_at: :asc)
+
+    # Listed in the order the pipelines ran; a pipeline deleted since keeps
+    # the name its versions last recorded.
+    with {:ok, executions} <- Ash.read(query, actor: current_user, tenant: tenant_id) do
+      {:ok,
+       executions
+       |> ExchangeChanges.in_chain_order()
+       |> DeletedNames.put_on_executions(tenant_id)}
+    end
   end
 end

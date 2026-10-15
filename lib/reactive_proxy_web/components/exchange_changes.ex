@@ -171,7 +171,7 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
   """
   @spec build(map(), [map()], :unmasked | String.t() | nil, keyword()) :: t()
   def build(exchange, executions, scope, opts \\ []) do
-    executions = Enum.sort_by(executions, &pipeline_order/1)
+    executions = in_chain_order(executions)
 
     # The tenant whose redaction applies, and the masking scope.
     shown = %{
@@ -674,6 +674,13 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
   end
 
   # -- execution data -------------------------------------------------------------
+
+  @doc """
+  An exchange's executions in the order their pipelines ran (the
+  summary's `pipeline_order`). The rows of one exchange are often written
+  in the same instant, so their timestamps do not order them.
+  """
+  def in_chain_order(executions), do: Enum.sort_by(executions, &pipeline_order/1)
 
   defp pipeline_order(execution) do
     case summary_value(execution, :pipeline_order) do

@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
   require Ash.Query
   import Ash.Expr
 
+  alias ReactiveProxy.Pipelines.DeletedNames
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.PipelineExecution
   alias ReactiveProxy.Proxy.HttpExchange
@@ -526,14 +527,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
   end
 
   # The broadcast record is a plain map with a `pipeline_id`; the row reads
-  # `execution.pipeline` the way it does for a loaded page, and `nil` leaves
-  # it at "Pipeline <id>...". Reading the pipelines by id, not the executions
-  # back from the database, also shows an execution whose row the recorder
-  # has not written yet.
+  # `execution.pipeline` the way it does for a loaded page, and `nil` (a
+  # pipeline deleted since) gets the name its versions last recorded.
+  # Reading the pipelines by id, not the executions back from the database,
+  # also shows an execution whose row the recorder has not written yet.
   defp with_pipelines(executions, socket) do
     ids = executions |> Enum.map(& &1.pipeline_id) |> Enum.reject(&is_nil/1) |> Enum.uniq()
     pipelines = read_pipelines_by_id(ids, socket)
-    Enum.map(executions, &Map.put(&1, :pipeline, Map.get(pipelines, &1.pipeline_id)))
+
+    executions
+    |> Enum.map(&Map.put(&1, :pipeline, Map.get(pipelines, &1.pipeline_id)))
+    |> DeletedNames.put_on_executions(socket.assigns.tenant_id)
   end
 
   defp read_pipelines_by_id([], _socket), do: %{}
@@ -901,7 +905,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
       case Ash.read(query, actor: current_user, tenant: tenant_id, timeout: 5_000) do
         {:ok, executions} ->
           Logger.info("Loaded #{length(executions)} pipeline executions for page #{page}")
-          {:ok, executions}
+          # A pipeline deleted since keeps the name its versions last recorded.
+          {:ok, DeletedNames.put_on_executions(executions, tenant_id)}
 
         {:error, %Ash.Error.Invalid{errors: errors} = reason} ->
           if Enum.any?(errors, &match?(%Ash.Error.Invalid.Timeout{}, &1)) do
