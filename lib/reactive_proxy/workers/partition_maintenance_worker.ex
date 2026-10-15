@@ -36,7 +36,13 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorker do
   kept, and logged at error level with the table name and row count. The
   next run starts with `recover_staging_tables/0`, which inserts every
   left-over staging table into its parent and drops it once empty, so a run
-  that died half-way is recovered the same way.
+  that died half-way is recovered the same way. Recovery takes every
+  staging table it finds, so a second run overlapping this one (a manual
+  `move_misrouted_rows/0` beside the Oban job, which is unique per hour)
+  can take a table this run still uses: the parent routes its rows to the
+  new partition if it exists yet, else back to the default partition, and
+  this run then drops an empty table. Nothing is lost; at worst the move
+  is retried on the next run.
 
   Keeping the table, rather than forcing the rows back into the default
   partition, is the safer choice because the insert back can fail for the
