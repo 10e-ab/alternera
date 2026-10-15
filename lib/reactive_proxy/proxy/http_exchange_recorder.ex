@@ -2000,18 +2000,24 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   # migrations). A nil for one of them is sent as the NULL it is; a nil for
   # any other column is left out of the row, and the insert writes the
   # column's DEFAULT, which for those is NULL.
-  @columns_with_default ~w(applied_pipeline_ids client_protocol connection_reused created_at
-                           direction http2_multiplexed id metadata pipelines_applied
-                           protocol_negotiated query_params request_body_decompressed
-                           request_body_size request_headers request_is_truncated
-                           request_trailing_headers requested_at response_body_decompressed
-                           response_body_size response_headers response_is_truncated
-                           response_trailing_headers retry_count test_assertion_failed
-                           test_executed upstream_protocol)a
+  @columns_with_default ~w(applied_pipeline_ids client_protocol created_at direction
+                           http2_multiplexed id metadata protocol_negotiated query_params
+                           request_body_decompressed request_body_size request_headers
+                           request_is_truncated request_trailing_headers requested_at
+                           response_body_decompressed response_body_size response_headers
+                           response_is_truncated response_trailing_headers retry_count
+                           test_assertion_failed upstream_protocol)a
 
   # The jsonb columns whose default is `'{}'`: an empty map is left out too.
   @empty_object_columns ~w(metadata query_params request_headers response_headers
                            request_trailing_headers response_trailing_headers)a
+
+  # Keys the attrs (and so the live exchange maps the monitor renders before
+  # any database read) carry, but that have no column: `HttpExchange`
+  # computes them from `request_headers`, `applied_pipeline_ids` and
+  # `executed_test_id`, which the row does store. `insert_all` raises on a
+  # key that is not a column, so they are dropped from the row here.
+  @derived_exchange_keys [:user_agent, :pipelines_applied, :test_executed]
 
   @doc false
   def columns_with_default, do: @columns_with_default
@@ -2027,6 +2033,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   @doc false
   def attrs_to_db_record(attrs, record_id, now) do
     attrs
+    |> Map.drop(@derived_exchange_keys)
     |> Map.put(:id, Ecto.UUID.dump!(record_id))
     |> Map.put(:created_at, now)
     |> Map.update(:tenant_id, nil, &dump_uuid/1)

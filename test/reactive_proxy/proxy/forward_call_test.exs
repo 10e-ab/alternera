@@ -244,7 +244,8 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
   defp row(tenant_id, url_suffix, attempts \\ 150) do
     result =
       TrafficRepo.query(
-        "SELECT id, url, status_code, direction, proxy_user_id, pipelines_applied, " <>
+        "SELECT id, url, status_code, direction, proxy_user_id, " <>
+          "cardinality(applied_pipeline_ids) > 0, " <>
           "answered_by, auth_method, parent_exchange_id " <>
           "FROM http_exchanges WHERE tenant_id = $1 AND url LIKE $2 " <>
           "ORDER BY requested_at",

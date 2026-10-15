@@ -66,6 +66,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   @page_size 20
 
+  # Calculations of `HttpExchange` (derived from `applied_pipeline_ids` and
+  # `executed_test_id`), not columns: a query loads them rather than selecting
+  # them, and a live exchange map carries them under the same names.
+  @derived_exchange_fields [:pipelines_applied, :test_executed]
+
   # How long a request's pending row is held back before being inserted.
   #
   # An exchange is broadcast twice — once when the request arrives, once when it
@@ -1603,7 +1608,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     current_user = socket.assigns[:current_user]
     tenant_id = current_user && current_user.current_tenant_id
     actor = current_user || :system
-    opts = [actor: actor, authorize?: current_user != nil]
+    # `build_pending_exchange/1` reads `pipelines_applied`, a calculation:
+    # unloaded it would be an `Ash.NotLoaded`, which is truthy.
+    opts = [actor: actor, authorize?: current_user != nil, load: @derived_exchange_fields]
     opts = if tenant_id, do: Keyword.put(opts, :tenant, tenant_id), else: opts
 
     case Ash.get(HttpExchange, id, opts) do
@@ -2710,7 +2717,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
                :response_binary_body,
                :request_headers,
                :response_headers,
-               :query_params
+               :query_params,
+               # Calculations the detail reads (derived from stored columns)
+               :user_agent,
+               :pipelines_applied,
+               :test_executed
              ],
              actor: current_user,
              tenant: tenant_id
@@ -2867,7 +2878,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     |> Ash.Query.sort(id: :desc)
     |> Ash.Query.offset(offset)
     |> Ash.Query.limit(per_page + 1)
-    |> Ash.Query.select(exchange_base_fields())
+    |> Ash.Query.select(exchange_select_fields())
+    |> Ash.Query.load(@derived_exchange_fields)
     |> execute_exchange_query(current_user)
   end
 
@@ -2923,6 +2935,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     |> apply_exchange_filters(filters)
     |> apply_tenant_context(current_user)
   end
+
+  defp exchange_select_fields, do: exchange_base_fields() -- @derived_exchange_fields
 
   defp exchange_base_fields do
     [
@@ -3312,7 +3326,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         :response_binary_body,
         :request_headers,
         :response_headers,
-        :query_params
+        :query_params,
+        # Calculations the detail reads (derived from stored columns)
+        :user_agent,
+        :pipelines_applied,
+        :test_executed
       ])
       |> Ash.Query.limit(1)
       |> apply_tenant_context(current_user)
@@ -3407,7 +3425,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       with {:ok, _uuid} <- Ecto.UUID.cast(exchange_id) do
         HttpExchange
         |> Ash.Query.filter(id == ^exchange_id)
-        |> Ash.Query.select(exchange_base_fields())
+        |> Ash.Query.select(exchange_select_fields())
+        |> Ash.Query.load(@derived_exchange_fields)
         |> Ash.Query.limit(1)
         |> apply_tenant_context(current_user)
         |> Ash.read_one(actor: current_user, authorize?: current_user != nil)

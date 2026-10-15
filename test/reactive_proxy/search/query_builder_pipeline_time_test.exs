@@ -20,19 +20,20 @@ defmodule ReactiveProxy.Search.QueryBuilderPipelineTimeTest do
 
     rows = [
       # No pipeline applied: the engine's window is all match, no execution.
-      {"none", %{pipelines_applied: false, pipeline_evaluation_time_us: 3}},
+      {"none", %{pipeline_evaluation_time_us: 3}},
       # Recorded with pipelines before `pipeline_time` existed: the window
       # is the match as far as is known, the execution is unknown.
-      {"legacy", %{pipelines_applied: true, pipeline_evaluation_time_us: 40}},
+      {"legacy",
+       %{applied_pipeline_ids: [Ecto.UUID.generate()], pipeline_evaluation_time_us: 40}},
       {"slow-response",
        %{
-         pipelines_applied: true,
+         applied_pipeline_ids: [Ecto.UUID.generate()],
          pipeline_evaluation_time_us: 110,
          metadata: %{"pipeline_time" => %{"match" => 10, "request" => 100, "response" => 900}}
        }},
       {"slow-match",
        %{
-         pipelines_applied: true,
+         applied_pipeline_ids: [Ecto.UUID.generate()],
          pipeline_evaluation_time_us: 2_000,
          metadata: %{"pipeline_time" => %{"match" => 2_000, "request" => 0, "response" => 5}}
        }}

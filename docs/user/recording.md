@@ -327,7 +327,9 @@ spins until the response arrives.
   (without its query string, which is never shown raw), **Forwarded To**
   and **Forwarded Host** when a pipeline sent the request elsewhere (see
   below), **Method**, **Requested At** and **Body Size**.
-- **Client** — **Client IP**, **User Agent**, the **Proxy User** the
+- **Client** — **Client IP**, **User Agent** (the request's `User-Agent`
+  header, whatever its capitalisation; shown only when the request had
+  one), the **Proxy User** the
   connection authenticated as, the **Auth Method** that admitted it and
   the **Auth IP** when an address-based method did.
 - **Transport** — **Protocol Flow** ("Client → HTTP/2 → Upstream

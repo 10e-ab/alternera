@@ -65,7 +65,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.TestExecutionAssertionGroupsTest do
     ex =
       ListFixtures.create_http_exchange(tenant, %{
         url: "https://groups.example.test/forecast",
-        test_executed: true,
         executed_test_id: spy.id
       })
 

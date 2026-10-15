@@ -834,7 +834,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MaskingRevealTest do
         })
         |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
 
-      ex = exchange(ctx.tenant, %{test_executed: true, executed_test_id: spy.id})
+      ex = exchange(ctx.tenant, %{executed_test_id: spy.id})
 
       ReactiveProxy.Testing.TestExecution
       |> Ash.Changeset.for_create(

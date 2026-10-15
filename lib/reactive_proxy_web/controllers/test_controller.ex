@@ -1046,7 +1046,10 @@ defmodule ReactiveProxyWeb.TestController do
       request_body_file_path: ex.request_body_file_path,
       response_body_file_path: ex.response_body_file_path,
       client_ip: ex.client_ip,
-      user_agent: ex.user_agent,
+      # Derived from the row's own columns, as `HttpExchange`'s calculations
+      # are: this projection reads the raw row through Ecto, where a
+      # calculation is never loaded.
+      user_agent: HttpExchange.user_agent(ex.request_headers),
       auth_method: ex.auth_method,
       auth_ip: ex.auth_ip,
       requested_at: ex.requested_at,
@@ -1055,14 +1058,14 @@ defmodule ReactiveProxyWeb.TestController do
       first_byte_response_time_us: ex.first_byte_response_time_us,
       request_body_received_us: ex.request_body_received_us,
       retry_count: ex.retry_count,
-      pipelines_applied: ex.pipelines_applied,
+      pipelines_applied: ex.applied_pipeline_ids not in [nil, []],
       applied_pipeline_ids: ex.applied_pipeline_ids,
       compiled_pipelines_version: ex.compiled_pipelines_version,
       pipeline_evaluation_time_us: ex.pipeline_evaluation_time_us,
       pipeline_evaluation_mode: ex.pipeline_evaluation_mode,
       test_matching_time_us: ex.test_matching_time_us,
       test_matching_mode: ex.test_matching_mode,
-      test_executed: ex.test_executed,
+      test_executed: ex.executed_test_id != nil,
       executed_test_id: ex.executed_test_id,
       test_execution_id: ex.test_execution_id,
       test_assertion_failed: ex.test_assertion_failed,

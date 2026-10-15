@@ -243,7 +243,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderWsDressedRequestTest do
     assert_receive {:upstream_head, _head}, 5_000
 
     assert {:ok, [true]} =
-             await_row(TrafficRepo, "SELECT pipelines_applied FROM http_exchanges", tenant.id)
+             await_row(
+               TrafficRepo,
+               "SELECT cardinality(applied_pipeline_ids) > 0 FROM http_exchanges",
+               tenant.id
+             )
   end
 
   @tag :capture_log

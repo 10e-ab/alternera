@@ -214,7 +214,7 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorkerTest do
     test "inserts back by column name when the parent's columns changed since staging" do
       # A positional `SELECT *` misaligns or fails as soon as the parent
       # gains or loses a column while rows sit in staging. Here staging lacks
-      # `user_agent` (a column the parent gained) and has `gone_from_parent`
+      # `forwarded_host` (a column the parent gained) and has `gone_from_parent`
       # (a column the parent dropped).
       tenant = create_tenant!()
       staging_table = "partition_staging_http_exchanges_#{System.unique_integer([:positive])}"
@@ -224,7 +224,7 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorkerTest do
           "CREATE TABLE #{staging_table} (LIKE http_exchanges_default_partition INCLUDING ALL)"
         )
 
-      {:ok, _} = Repo.query("ALTER TABLE #{staging_table} DROP COLUMN user_agent")
+      {:ok, _} = Repo.query("ALTER TABLE #{staging_table} DROP COLUMN forwarded_host")
       {:ok, _} = Repo.query("ALTER TABLE #{staging_table} ADD COLUMN gone_from_parent text")
 
       id = UUIDv7TestHelper.uuid7_from_datetime(DateTime.utc_now())
@@ -250,7 +250,7 @@ defmodule ReactiveProxy.Workers.PartitionMaintenanceWorkerTest do
 
       assert {:ok, %{rows: [["GET", "https://example.test/staged", "192.0.2.1", nil]]}} =
                Repo.query(
-                 "SELECT method, url, client_ip, user_agent FROM http_exchanges WHERE id = $1",
+                 "SELECT method, url, client_ip, forwarded_host FROM http_exchanges WHERE id = $1",
                  [id_bin]
                )
     end

@@ -43,7 +43,6 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
       response_is_truncated: false,
       response_time_us: 50_000,
       client_ip: "127.0.0.1",
-      user_agent: "curl/8.4.0",
       requested_at: DateTime.utc_now()
     }
     |> Map.merge(overrides)

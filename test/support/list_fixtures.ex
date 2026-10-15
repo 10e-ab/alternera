@@ -96,7 +96,7 @@ defmodule ReactiveProxy.ListFixtures do
       answered_by: record.answered_by,
       upstream: record.upstream,
       on_error: record.on_error,
-      pipelines_applied: record.pipelines_applied,
+      pipelines_applied: List.wrap(record.applied_pipeline_ids) != [],
       applied_pipeline_ids: List.wrap(record.applied_pipeline_ids)
     }
   end

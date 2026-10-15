@@ -111,8 +111,7 @@ defmodule ReactiveProxyWeb.SearchChunkBoundaryTest do
       url: url,
       status_code: 200,
       requested_at: naive,
-      created_at: naive,
-      pipelines_applied: false
+      created_at: naive
     }
   end
 

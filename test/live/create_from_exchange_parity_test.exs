@@ -86,7 +86,6 @@ defmodule ReactiveProxyWeb.CreateFromExchangeParityTest do
         response_content_type: "application/json",
         response_time_us: 50_000,
         client_ip: "127.0.0.1",
-        user_agent: "curl/8.4.0",
         requested_at: DateTime.utc_now()
       })
       |> Ash.create!(authorize?: false, tenant: tenant.id)

@@ -80,7 +80,7 @@ defmodule ReactiveProxy.Testing.LongUrlMockCreationTest do
 
     exchange =
       create_exchange(tenant, %{
-        user_agent: long_agent,
+        request_headers: %{"REACTIVE-PROXY-TEST-ID" => "long-url", "User-Agent" => long_agent},
         request_content_type: long_type,
         response_content_type: long_type
       })
@@ -101,7 +101,10 @@ defmodule ReactiveProxy.Testing.LongUrlMockCreationTest do
     # from the monitor, Search and MCP — not just auto-mock.
     exchange =
       create_exchange(tenant, %{
-        user_agent: String.duplicate("u", 400),
+        request_headers: %{
+          "REACTIVE-PROXY-TEST-ID" => "long-url",
+          "user-agent" => String.duplicate("u", 400)
+        },
         response_content_type: "application/json;" <> String.duplicate("a=b;", 100)
       })
 

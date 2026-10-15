@@ -93,7 +93,7 @@ defmodule ReactiveProxyWeb.SearchPipelineTimeSortTest do
       client_ip: "127.0.0.1",
       requested_at: DateTime.utc_now(),
       responded_at: DateTime.utc_now(),
-      pipelines_applied: true,
+      applied_pipeline_ids: [Ecto.UUID.generate()],
       pipeline_evaluation_mode: :compiled,
       pipeline_evaluation_time_us: 5,
       metadata: %{

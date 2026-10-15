@@ -26,6 +26,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
 
   alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Proxy.HeaderUtils
+  alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.RegexCache
   alias ReactiveProxy.SystemActor
   alias ReactiveProxy.Testing.ExchangeSnapshot
@@ -1339,7 +1340,9 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
       response_content_encoding: TestFromExchange.response_content_encoding(exchange, type),
       assertions: assertions,
       client_ip: exchange.client_ip,
-      user_agent: Test.cap_metadata(exchange.user_agent),
+      # `HttpExchange.user_agent` is derived from `request_headers`; read it
+      # from the same headers so no caller has to load the calculation.
+      user_agent: Test.cap_metadata(HttpExchange.user_agent(exchange.request_headers)),
       created_from_request_id: exchange.id
     }
 

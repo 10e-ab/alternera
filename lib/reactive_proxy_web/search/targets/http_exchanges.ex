@@ -40,7 +40,6 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
     :response_is_truncated,
     :response_body_decompressed,
     :retry_count,
-    :pipelines_applied,
     :applied_pipeline_ids,
     :pipeline_evaluation_mode,
     :pipeline_evaluation_time_us,
@@ -227,6 +226,9 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   @impl true
   def row_loads do
     [
+      # Calculations over `applied_pipeline_ids` and `executed_test_id`,
+      # not columns: loaded, never selected.
+      :pipelines_applied,
       :test_executed,
       :executed_test_id,
       :test_execution_id,
@@ -266,7 +268,11 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
              :response_binary_body,
              :request_headers,
              :response_headers,
-             :query_params
+             :query_params,
+             # Calculations the detail reads (derived from stored columns)
+             :user_agent,
+             :pipelines_applied,
+             :test_executed
            ]
          ) do
       {:ok, loaded_exchange} ->
@@ -283,7 +289,11 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
 
   @impl true
   def load_row(exchange_id, actor, tenant_id) do
-    case Ash.get(HttpExchange, exchange_id, actor: actor, tenant: tenant_id, load: [:proxy_user]) do
+    case Ash.get(HttpExchange, exchange_id,
+           actor: actor,
+           tenant: tenant_id,
+           load: [:proxy_user, :pipelines_applied, :test_executed]
+         ) do
       {:ok, exchange} ->
         {:ok, exchange}
 
