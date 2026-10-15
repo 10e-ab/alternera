@@ -197,7 +197,9 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
       Ash.get!(ReactiveProxy.Pipelines.Pipeline, changed.id, authorize?: false, tenant: tenant_id)
 
     assert restored.continue == false
-    assert restored.deadline_ms == 10_000
+    # The definition's budget: a script pipeline's 120 s, a neighbour's 10 s.
+    assert restored.deadline_ms ==
+             if(String.contains?(restored.name, "neighbour"), do: 10_000, else: 120_000)
 
     assert :ok = PipelineProfiles.remove_all(tenant_id)
   end
@@ -312,6 +314,33 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
     assert states["LOADTEST PROFILE headers /small"]
     assert states["LOADTEST PROFILE neighbour 1"]
     assert states["LOADTEST PROFILE script full /small"] == false
+  end
+
+  # A large payload mapped whole takes more than the default 10 s under load:
+  # a Script step may take 60 s, and its pipeline's budget holds both sides.
+  for profile <- ~w(script:stream script:full) do
+    test "#{profile}'s Script steps may take 60 s, within a 120 s budget",
+         %{tenant_id: tenant_id} do
+      assert {:ok, %{pipeline_ids: ids}} =
+               PipelineProfiles.install(tenant_id, unquote(profile), "interpreted")
+
+      own =
+        for id <- ids,
+            pipeline =
+              Ash.get!(ReactiveProxy.Pipelines.Pipeline, id, authorize?: false, tenant: tenant_id),
+            not String.contains?(pipeline.name, "neighbour"),
+            do: pipeline
+
+      assert own != []
+
+      for pipeline <- own do
+        assert pipeline.deadline_ms == 120_000
+        steps = pipeline.on_receive ++ pipeline.on_send
+        assert Enum.all?(steps, &(&1["plugin"] == "script" and &1["timeout_ms"] == 60_000))
+      end
+
+      assert :ok = PipelineProfiles.remove_all(tenant_id)
+    end
   end
 
   test "an unknown profile and an unknown mode are errors", %{tenant_id: tenant_id} do

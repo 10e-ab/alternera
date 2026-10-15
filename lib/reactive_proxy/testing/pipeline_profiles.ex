@@ -717,9 +717,22 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
     ]
   end
 
+  # The pipeline's step-time budget caps a step at what is left of it, and
+  # the request and the response step share it: room for both at their
+  # timeout.
+  @script_deadline_ms 2 * 60_000
+
   defp definitions("script:stream", _caller, _opts) do
     each = fn mark -> script(String.replace(@each_source, "MARK", mark), %{}) end
-    [{"script stream", %{on_receive: [each.("req")], on_send: [each.("res")]}}]
+
+    [
+      {"script stream",
+       %{
+         deadline_ms: @script_deadline_ms,
+         on_receive: [each.("req")],
+         on_send: [each.("res")]
+       }}
+    ]
   end
 
   defp definitions("script:full", _caller, _opts) do
@@ -733,6 +746,7 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
     [
       {"script full",
        %{
+         deadline_ms: @script_deadline_ms,
          body_max_bytes: 0,
          on_receive: [full.("req", "req.body")],
          on_send: [full.("res", "res.body")]
@@ -892,9 +906,15 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
 
   defp transform(actions), do: %{"plugin" => "transform", "settings" => %{"actions" => actions}}
 
+  # A Script step may take 60 s: a 50-100 MB payload mapped whole takes
+  # 1-3 s alone (5 MB in 120 ms, measured), but with 32 of them at once
+  # under load, past 20 s; a profile run measures the step, not its timeout.
+  @script_timeout_ms 60_000
+
   defp script(source, extra),
     do: %{
       "plugin" => "script",
+      "timeout_ms" => @script_timeout_ms,
       "settings" => Map.merge(%{"language" => "lua", "source" => source}, extra)
     }
 

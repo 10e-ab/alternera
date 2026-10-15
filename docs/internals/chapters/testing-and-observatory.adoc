@@ -381,7 +381,10 @@ profiles in pairs that write the same body, one streamed and one held:
 the response), `transform:full` (the same body by two anchored Regex
 replaces, no body limit), `script:stream` (a Script whose `each` sets
 `"lt"` on every record) and `script:full` (the same by `json.decode` of
-the whole body and `json.encode`, no body limit),
+the whole body and `json.encode`, no body limit); a Script step there has
+a 60 s timeout and its pipeline a 120 s budget, room for both sides,
+since 32 concurrent 50-100 MB payloads mapped whole take more than 20 s
+each under load (one alone takes 1-3 s),
 `branching` (a choice on `x-loadtest-branch` and a try around a Fail that
 fires on `x-loadtest-fail: 1`, which the client sends on about one request
 in ten), `request_step` (a Request step to the first mock's `/health` as
