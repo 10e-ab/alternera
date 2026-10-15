@@ -809,7 +809,8 @@ defmodule ReactiveProxy.SettingsCache do
 
   defp monitor_settings(tenant) do
     %{
-      monitor_max_scan_rows: tenant.monitor_max_scan_rows
+      monitor_max_scan_rows: tenant.monitor_max_scan_rows,
+      search_sort_row_threshold: tenant.search_sort_row_threshold
     }
   end
 

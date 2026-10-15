@@ -180,7 +180,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
   ]
 
   @monitor_fields [
-    :monitor_max_scan_rows
+    :monitor_max_scan_rows,
+    :search_sort_row_threshold
   ]
 
   @connection_quota_fields [
@@ -1357,6 +1358,13 @@ defmodule ReactiveProxy.Accounts.Tenant do
     # Monitor settings
     attribute :monitor_max_scan_rows, :integer do
       description "Maximum rows the monitor will scan when column filters are active, and the most the HTTP tab's statistics cards cover (nil = global default 1,000,000)"
+      allow_nil? true
+      public? true
+      constraints min: 1_000, max: 10_000_000
+    end
+
+    attribute :search_sort_row_threshold, :integer do
+      description "Largest result set the Search page sorts by a column other than Timestamp (nil = global default, `sort_row_threshold`, 100,000)"
       allow_nil? true
       public? true
       constraints min: 1_000, max: 10_000_000

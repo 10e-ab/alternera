@@ -491,6 +491,20 @@ defmodule ReactiveProxy.Settings do
     end
   end
 
+  @doc """
+  Get search_sort_row_threshold for a tenant: the largest result set the
+  Search page sorts by a column other than Timestamp. Falls back to the
+  global `sort_row_threshold` (default 100,000).
+  """
+  def get_search_sort_row_threshold(nil), do: Defaults.search_sort_row_threshold()
+
+  def get_search_sort_row_threshold(tenant_id) do
+    case Map.get(get_settings(tenant_id), :search_sort_row_threshold) do
+      nil -> Defaults.search_sort_row_threshold()
+      value -> value
+    end
+  end
+
   @doc "Check if auto-mock CREATE is enabled for the tenant."
   def get_auto_mock_create_enabled(tenant_id) do
     settings = get_settings(tenant_id)

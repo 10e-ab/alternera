@@ -514,6 +514,15 @@ defmodule ReactiveProxy.Settings.Defaults do
   @doc "Default maximum rows the monitor will scan when column filters are active"
   def monitor_max_scan_rows, do: 1_000_000
 
+  @doc """
+  Default largest result set the Search page sorts by a non-PK column.
+  Read from `:proxy_defaults` `sort_row_threshold` at call time.
+  """
+  def search_sort_row_threshold do
+    Application.get_env(:reactive_proxy, :proxy_defaults, [])
+    |> Keyword.get(:sort_row_threshold, 100_000)
+  end
+
   # Body storage defaults
 
   @doc "Body size threshold for inline DB storage vs file storage (bytes)"

@@ -55,7 +55,7 @@ A card shows "-" until the first read lands, when the read failed or
 when there is nothing to compute from, and a share too small to print
 reads "<0.1%". On a busy tenant the
 cards cover the newest **Max Scan Rows** exchanges of the range rather
-than all of it (see [Monitor](tenant-settings.md#monitor)), and the line
+than all of it (see [Monitor and search](tenant-settings.md#monitor-and-search)), and the line
 under **Requests** says so.
 
 #### How the cards refresh

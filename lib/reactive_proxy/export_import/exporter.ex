@@ -279,7 +279,8 @@ defmodule ReactiveProxy.ExportImport.Exporter do
         "websocket_max_body_size_bytes" => tenant.websocket_max_body_size_bytes
       },
       "monitor" => %{
-        "monitor_max_scan_rows" => tenant.monitor_max_scan_rows
+        "monitor_max_scan_rows" => tenant.monitor_max_scan_rows,
+        "search_sort_row_threshold" => tenant.search_sort_row_threshold
       },
       "connection_quota" => %{
         "max_concurrent_connections" => tenant.max_concurrent_connections

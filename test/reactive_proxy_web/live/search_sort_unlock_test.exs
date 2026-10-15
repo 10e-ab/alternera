@@ -44,7 +44,8 @@ defmodule ReactiveProxyWeb.SearchSortUnlockTest do
   @sorted "&search_sort=response_time_us&search_dir=asc"
   @header ~s([data-table-id="http-exchanges-stream"])
   @off_title "Column sorting is off: the result set is too large, or its size is not known yet. " <>
-               "Narrow the time range or filters."
+               "Narrow the time range or filters, or raise the tenant's Search Sort Limit " <>
+               "(Settings → Monitor & Search)."
 
   setup %{conn: conn} do
     tenant = create_tenant()

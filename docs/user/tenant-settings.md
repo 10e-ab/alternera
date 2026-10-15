@@ -102,7 +102,7 @@ form. Some groups are edited on other tabs:
 | Rate limits      | **Rate Limiting** card (gated)                  |
 | Connection pool  | **Connection Pool Tuning** card                 |
 | Storage          | **Storage & Buffer Tuning** card                |
-| Monitor          | **Monitor** card                                |
+| Monitor          | **Monitor & Search** card                       |
 | Connection quota | No card; the `update_tenant_connection_quota` MCP tool or the API |
 | Testing          | **Testing & Auto-Mock** card                    |
 | Reverse proxy    | [**Reverse Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites) tab (gated) |
@@ -537,11 +537,11 @@ mentions buffer settings but has none; the inline threshold is
 installation config, not a field here (see [recording](#recording)).
 Fields: [Storage](reference-settings.md#storage).
 
-## Monitor
+## Monitor and search
 
-The [**Monitor**](app:/tenants/{tenant}?tenants_tab=settings) card has
-one field, **Max Scan Rows** (1,000 to 10,000,000; default 1,000,000).
-Whenever a monitor tab has a filter set, the query scans newest-first
+The [**Monitor & Search**](app:/tenants/{tenant}?tenants_tab=settings)
+card has two fields. **Max Scan Rows** (1,000 to 10,000,000; default
+1,000,000): whenever a monitor tab has a filter set, the query scans newest-first
 and stops at this many rows, showing "Filtered search limited to most
 recent N rows" with a link to the
 [search page](search.md#simple-search). It applies to the HTTP,
@@ -549,8 +549,15 @@ WebSocket sessions, WebSocket messages, SSL errors and pipeline executions
 tabs, and caps the API's and MCP's reads of the same tables. The HTTP
 tab's [statistics cards](recording.md#http-statistics) stop at the same
 number of rows, with or without a filter. Lower it on a busy tenant
-whose filtered monitor feels slow. Fields:
-[Monitor](reference-settings.md#monitor).
+whose filtered monitor feels slow.
+
+**Search Sort Limit** (1,000 to 10,000,000; default 100,000, or the
+installation's `sort_row_threshold`) is the largest result set the
+[search page](search.md#the-table) sorts by a column other than
+**Timestamp**. A larger set stays in Timestamp order, which reads the
+id index; any other order sorts the whole set in the database first, so
+raise it only as far as those sorts stay quick on the tenant's traffic.
+Fields: [Monitor](reference-settings.md#monitor).
 
 ## Connection quota
 
