@@ -2108,7 +2108,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
     test "a byte inside every idle window is refused as :inbound_body_too_slow" do
       {server, client} = tcp_pair()
       handle = %{pid: self(), ref: make_ref()}
-      drip = drip_client(client, 250, 40)
+      # At 1 MB/s a byte buys no time, so the floor decides at the first
+      # 400 ms deadline: too slow if a byte came within the window, a timeout
+      # if none did. A drip every 250 ms missed the window once on CI
+      # (2026-10-15); every 100 ms puts three bytes inside it.
+      drip = drip_client(client, 100, 100)
 
       assert {:error, :inbound_body_too_slow, _state, _acc} =
                H1PoolForwarder.drain_inbound_body_to_translator(
