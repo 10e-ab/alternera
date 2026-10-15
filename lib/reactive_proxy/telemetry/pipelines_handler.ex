@@ -6,6 +6,14 @@ defmodule ReactiveProxy.Telemetry.PipelinesHandler do
 
   require Logger
 
+  # An evaluation is matching plus the request phase's steps, a Request
+  # step's upstream call or a Script included, so tens of milliseconds are
+  # ordinary, and under load the scheduler alone adds more. At 10 ms the
+  # warning fired on most exchanges of a load run (120k lines in one dev
+  # log); 500 ms, the search timeline's slow-query threshold, flags an
+  # evaluation worth a look.
+  @slow_evaluation_ms 500
+
   @doc """
   Attaches telemetry handlers for pipeline events.
   """
@@ -56,7 +64,7 @@ defmodule ReactiveProxy.Telemetry.PipelinesHandler do
       ) do
     duration_ms = measurements.duration / 1000
 
-    if duration_ms > 10 do
+    if duration_ms > @slow_evaluation_ms do
       Logger.warning(
         "Slow pipeline evaluation: #{Float.round(duration_ms, 2)}ms, " <>
           "tenant: #{metadata.tenant_id}, " <>
