@@ -400,11 +400,12 @@ mock's own body. A body after the pipelines is stored by the same rule as
 the recorded body (see [Bodies](#bodies)): beyond the inline threshold it
 is kept whole only for a domain under **Large Payload File Storage**; for
 any other host the switch shows its first 64 KiB, under the same
-truncation warning the recorded body gets, with its full size. It is
-not kept at all when it is larger than 32 MiB on a tenant that redacts
-bodies (see the redaction limit below), or larger than the recording
-size limit. A body after the pipelines that was not kept or could not be
-stored says why it cannot be read.
+truncation warning the recorded body gets, with its full size. Only its
+first 64 KiB is kept for any host, too, when it is larger than the
+recording size limit or larger than 32 MiB on a tenant that redacts
+bodies (see the redaction limit below), and the warning says which. A
+body after the pipelines that could not be stored says why it cannot be
+read.
 
 The request method and headers are the ones forwarded, after the
 pipelines; the URL and the `Host` header are the ones the client sent,
@@ -474,7 +475,8 @@ opens:
   an array is shown as one block. When the body
   before the rewrite was stored only in part, the reason is shown instead
   of a diff. When the body after it was kept only in part (its host is not
-  under **Large Payload File Storage**), the panel diffs the starts that
+  under **Large Payload File Storage**, or it is over one of the limits
+  above), the panel diffs the starts that
   were kept, at most the first 64 KB of each body, and says so under the
   diff: a rewrite that changed the body's length moves where the cut
   falls, so the end of that diff marks the cuts, not a change. When the

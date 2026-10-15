@@ -28,8 +28,9 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
   bodies are stored by (`BodyStorage.store_body/10`). Body redaction applies
   as to the originals.
 
-  * A body larger than the tenant's `body_max_size_bytes` (0 is no limit) is
-    not kept: `"storage_type" => "not_kept"`, `"reason" => "over_size_limit"`.
+  * A body larger than the tenant's `body_max_size_bytes` (0 is no limit)
+    keeps its start, as below, with `"reason" => "over_size_limit"`, whatever
+    its host: the original over the limit keeps its start too.
   * A body within the inline threshold is kept whole: inline when it is
     text, otherwise as a file.
   * A larger body for a host on the tenant's
@@ -46,7 +47,9 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
   that is kept as a file is renamed into place: same storage directory, no
   copy. Under body redaction it is read, redacted and written instead; one
   larger than `Defaults.max_decompressed_body_bytes/0` is never read whole,
-  so it is not kept (`"reason" => "too_large_to_redact"`). Only the prefix
+  so it keeps its start (`"reason" => "too_large_to_redact"`). An entry
+  stored as `"not_kept"` with either reason (before 2026-10-15) still reads
+  as not kept. Only the prefix
   of a held file that is truncated is read. A held file that is not renamed
   is released. One that cannot be renamed or read is logged and stored as
   `capture_failed`.
@@ -70,10 +73,13 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
     cond do
       limit > 0 and size > limit ->
         Logger.warning(
-          "A rewritten body of #{size} bytes is over the #{limit}-byte recording limit; not kept"
+          "A rewritten body of #{size} bytes is over the #{limit}-byte recording limit; " <>
+            "keeping its start"
         )
 
-        not_kept(held, size, content_type, "over_size_limit")
+        held
+        |> store_prefix(size, content_type, where.tenant_id)
+        |> with_reason("over_size_limit")
 
       size > BodyStorage.inline_threshold() and not where.to_file? ->
         store_prefix(held, size, content_type, where.tenant_id)
@@ -95,10 +101,12 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
 
       size > Defaults.max_decompressed_body_bytes() ->
         Logger.warning(
-          "A rewritten body of #{size} bytes is too large to redact in memory; not kept"
+          "A rewritten body of #{size} bytes is too large to redact in memory; keeping its start"
         )
 
-        not_kept(held, size, content_type, "too_large_to_redact")
+        held
+        |> store_prefix(size, content_type, where.tenant_id)
+        |> with_reason("too_large_to_redact")
 
       true ->
         case read_held(held) do
@@ -130,6 +138,11 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
         capture_failed(size, content_type)
     end
   end
+
+  # Why only the start was kept, when it is not the host's place on the
+  # file-storage list (`truncation_reason/2`).
+  defp with_reason(%{"truncated" => true} = entry, reason), do: Map.put(entry, "reason", reason)
+  defp with_reason(entry, _reason), do: entry
 
   defp prefix_entry(window, threshold, size, content_type) do
     base = %{"size" => size, "content_type" => content_type, "truncated" => true}
@@ -231,17 +244,6 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
       :error
   end
 
-  defp not_kept(held, size, content_type, reason) do
-    Body.release(held)
-
-    %{
-      "storage_type" => "not_kept",
-      "reason" => reason,
-      "size" => size,
-      "content_type" => content_type
-    }
-  end
-
   defp capture_failed(size, content_type),
     do: %{"storage_type" => "capture_failed", "size" => size, "content_type" => content_type}
 
@@ -304,9 +306,7 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
   def error_text(:enoent), do: "its file is gone"
   def error_text(:outside_storage), do: "its file is outside the tenant's storage"
 
-  def error_text(:truncated),
-    do:
-      "only its start was kept, as the host is not on the tenant's large-payload file storage list"
+  def error_text(:truncated), do: "only its start was kept"
 
   def error_text(:too_large_to_redact),
     do: "it was not kept: it is too large for body redaction"
@@ -317,6 +317,29 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
     do: reason |> Atom.to_string() |> String.replace("_", " ")
 
   def error_text(reason), do: inspect(reason)
+
+  @doc """
+  Why only the start of the rewritten body on `side` was kept, as a clause
+  about the body: it is over the recording size limit, too large to redact,
+  or (no reason stored) its host is not on the tenant's large-payload file
+  storage list. Nil when the body was kept whole or not rewritten.
+  """
+  @spec truncation_text(map(), side()) :: String.t() | nil
+  def truncation_text(exchange, side) do
+    case entry(exchange, side) do
+      %{"truncated" => true, "reason" => "over_size_limit"} ->
+        "it is over the recording size limit"
+
+      %{"truncated" => true, "reason" => "too_large_to_redact"} ->
+        "it is too large for body redaction"
+
+      %{"truncated" => true} ->
+        "its host is not on the tenant's large-payload file storage list"
+
+      _whole ->
+        nil
+    end
+  end
 
   @doc "The stored size of the rewritten body on `side`, or nil."
   @spec size(map(), side()) :: non_neg_integer() | nil

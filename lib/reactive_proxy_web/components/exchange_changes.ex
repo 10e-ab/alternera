@@ -610,7 +610,8 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
              |> DataMasker.shown_body(shown.tenant_id, shown.scope),
            content_type: content_type,
            changed?: true,
-           partial?: true
+           partial?: true,
+           cut_because: RewrittenBodies.truncation_text(exchange, side)
          }}
 
       {:error, reason} ->
@@ -1153,10 +1154,12 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
         id={"#{@id}-partial"}
         class="mt-1 text-xs text-amber-700 dark:text-amber-400"
       >
-        Only the start of the body after the pipelines was kept (its host is not on the
-        tenant's large-payload file storage list), so this compares what was kept: at most
-        the first 64 KB of each body. A rewrite that changed the body's length moves where
-        the cut falls, so the end of the diff marks the cuts, not a change.
+        Only the start of the body after the pipelines was kept ({Map.get(
+          elem(@body, 1),
+          :cut_because
+        )}), so this compares what was kept: at most the first 64 KB of each body. A rewrite
+        that changed the body's length moves where the cut falls, so the end of the diff
+        marks the cuts, not a change.
       </p>
     </div>
     """

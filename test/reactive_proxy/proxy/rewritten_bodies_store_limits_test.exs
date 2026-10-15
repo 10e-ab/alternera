@@ -87,17 +87,25 @@ defmodule ReactiveProxy.Proxy.RewrittenBodiesStoreLimitsTest do
       capture_log(fn ->
         stored = store(tenant, body)
 
-        assert stored == %{
+        # Its start is kept, redacted, as a body cut for its host is.
+        assert %{
                  "request" => %{
-                   "storage_type" => "not_kept",
+                   "storage_type" => "inline_text",
+                   "truncated" => true,
                    "reason" => "too_large_to_redact",
-                   "size" => size,
-                   "content_type" => "text/plain"
+                   "size" => ^size,
+                   "text" => text
                  }
-               }
+               } = stored
+
+        refute text =~ "secret=abc"
+        assert byte_size(text) <= ReactiveProxy.BodyStorage.inline_threshold()
 
         exchange = %{tenant_id: tenant.id, rewritten_bodies: stored}
-        assert RewrittenBodies.read(exchange, :request) == {:error, :too_large_to_redact}
+        assert RewrittenBodies.read(exchange, :request) == {:error, :truncated}
+
+        assert RewrittenBodies.truncation_text(exchange, :request) ==
+                 "it is too large for body redaction"
       end)
 
     assert log =~ "too large to redact"
@@ -126,7 +134,7 @@ defmodule ReactiveProxy.Proxy.RewrittenBodiesStoreLimitsTest do
     on_exit(fn -> File.rm(target) end)
   end
 
-  test "a body over the recording size limit is not kept", %{tenant: tenant} do
+  test "a body over the recording size limit keeps its start", %{tenant: tenant} do
     {:file, source, _} = body = held_file(tenant, :binary.copy("y", @limit + 1))
 
     Logger.put_module_level(RewrittenBodies, :warning)
@@ -136,20 +144,37 @@ defmodule ReactiveProxy.Proxy.RewrittenBodiesStoreLimitsTest do
       capture_log(fn ->
         stored = store(tenant, body)
 
-        assert stored == %{
+        assert %{
                  "request" => %{
-                   "storage_type" => "not_kept",
+                   "storage_type" => "inline_text",
+                   "truncated" => true,
                    "reason" => "over_size_limit",
-                   "size" => @limit + 1,
-                   "content_type" => "text/plain"
+                   "size" => size,
+                   "text" => text
                  }
-               }
+               } = stored
+
+        assert size == @limit + 1
+        assert text == :binary.copy("y", ReactiveProxy.BodyStorage.inline_threshold())
 
         exchange = %{tenant_id: tenant.id, rewritten_bodies: stored}
-        assert RewrittenBodies.read(exchange, :request) == {:error, :over_size_limit}
+        assert RewrittenBodies.read(exchange, :request) == {:error, :truncated}
+
+        assert RewrittenBodies.truncation_text(exchange, :request) ==
+                 "it is over the recording size limit"
       end)
 
     assert log =~ "recording limit"
     refute File.exists?(source)
+  end
+
+  # Stored before 2026-10-15: not kept, and still read that way.
+  test "an entry stored as not kept still reads as not kept", %{tenant: tenant} do
+    for reason <- ["over_size_limit", "too_large_to_redact"] do
+      entry = %{"storage_type" => "not_kept", "reason" => reason, "size" => 1}
+      exchange = %{tenant_id: tenant.id, rewritten_bodies: %{"request" => entry}}
+      assert RewrittenBodies.read(exchange, :request) == {:error, String.to_existing_atom(reason)}
+      assert RewrittenBodies.truncation_text(exchange, :request) == nil
+    end
   end
 end

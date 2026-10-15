@@ -588,8 +588,9 @@ When it goes back, what happens depends on the tee's result:
 A rewritten body (the body after the pipelines, <<body-transformations>>)
 is stored by the rules an original is, in `RewrittenBodies.store/4`:
 
-* one larger than the tenant's `body_max_size_bytes` is not kept: the
-  entry is `storage_type` `not_kept` with `reason` `over_size_limit`;
+* one larger than the tenant's `body_max_size_bytes` keeps its start, as
+  below, whatever its host, with `reason` `over_size_limit`: the original
+  over that limit keeps its start too;
 * one larger than the inline threshold for a host off
   `save_large_payload_to_file_domains` (`BodyStorage.overflow_strategy_for/2`
   answers `:truncate`) keeps its first `inline_threshold/0` bytes, with
@@ -610,17 +611,27 @@ is stored by the rules an original is, in `RewrittenBodies.store/4`:
   since both live under the storage root. Under body redaction (the
   tenant's `redaction_enabled` and a non-empty `redact_body_patterns`, as
   for the originals) it is read, redacted and written instead when it is
-  no larger than `max_decompressed_body_bytes`. A larger one is not kept
-  (`not_kept`, `reason` `too_large_to_redact`, logged as a warning) and
-  its link released: unlike a spilled original that size, which is stored
-  unredacted, the copy after the pipelines is not worth an unredacted file.
+  no larger than `max_decompressed_body_bytes`. A larger one keeps only
+  its start, redacted as above, with `reason` `too_large_to_redact`
+  (logged as a warning), and its link is released: unlike a spilled
+  original that size, which is stored unredacted, the copy after the
+  pipelines is not worth an unredacted file.
+
+An entry stored as `not_kept` with either reason (rows recorded before
+2026-10-15) still reads as not kept. The reason of a truncated entry is
+`RewrittenBodies.truncation_text/2`, which the warning on the body and
+the Changes panel's partial diff give.
 
 A failed rename or read is logged and stored as `capture_failed`.
 `RewrittenBodies.read/2` reads a body only whole: a `truncated` entry is
-`{:error, :truncated}`, a `not_kept` one its reason, so test generation,
-the Changes diff and the preview's upstream comparison never work on a
-prefix. `read_shown/2` returns the prefix with a flag for the exchange
-row's **After pipelines** view.
+`{:error, :truncated}`, a `not_kept` one its reason, so test generation
+and the preview's upstream comparison never work on a prefix.
+`read_shown/2` returns the prefix with a flag, for the exchange row's
+**After pipelines** view (marked truncated, so it carries the original's
+truncation warning) and for the Changes panel, which diffs that prefix
+against the original's start (`RecordedBody.read_start/2`), a JSON start
+cut back to its last complete element (`complete_json_start/1`), and says
+under the diff that only the starts were compared.
 
 The spool files a pipeline holds (`<exchange>-held-<side>`, <<body-hold>>)
 are released by the exchange's process when it is done. One is left

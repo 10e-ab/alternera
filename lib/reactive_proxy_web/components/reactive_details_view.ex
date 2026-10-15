@@ -1396,6 +1396,10 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
         :is_truncated,
         Map.get(assigns.record, body_field_name(body_type, :is_truncated), false)
       )
+      |> assign(
+        :truncation_note,
+        Map.get(assigns.record, body_field_name(body_type, :truncation_note))
+      )
       |> assign(:content_type, content_type)
 
     ~H"""
@@ -1419,6 +1423,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           body_size={@body_size}
           record_id={@record_id}
           record_type={@record_type}
+          note={@truncation_note}
         />
 
         <.body_text_display
@@ -1624,6 +1629,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   attr :body_size, :integer, required: true
   attr :record_id, :string, required: true
   attr :record_type, :string, required: true
+  attr :note, :string, default: nil, doc: "why it was cut, when not the domain's storage setting"
 
   def body_truncation_warning(assigns) do
     ~H"""
@@ -1646,7 +1652,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
       <% else %>
         ⚠️ Large content truncated to 64KB - Original size: {format_size(@body_size)}
         <span class="ml-2 text-xs">
-          (Domain not configured for file storage)
+          ({@note || "Domain not configured for file storage"})
         </span>
       <% end %>
     </.callout>
@@ -1920,6 +1926,12 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   defp body_field_name("probe", :is_truncated), do: :request_is_truncated
   defp body_field_name("response", :is_truncated), do: :response_is_truncated
   defp body_field_name(_, :is_truncated), do: :is_truncated
+
+  # Not a column: `RewrittenBodyComponents` sets it on the record it builds
+  # for a body after the pipelines that was cut for another reason.
+  defp body_field_name("probe", :truncation_note), do: :request_truncation_note
+  defp body_field_name("response", :truncation_note), do: :response_truncation_note
+  defp body_field_name(_, :truncation_note), do: :truncation_note
 
   defp body_field_name("probe", :content_type), do: :request_content_type
   defp body_field_name("response", :content_type), do: :response_content_type

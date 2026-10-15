@@ -109,6 +109,17 @@ defmodule ReactiveProxyWeb.Components.RewrittenBodyComponents do
     fields
     |> Map.put(names.is_truncated, true)
     |> Map.put(names.body_size, RewrittenBodies.size(exchange, side) || fields[names.body_size])
+    |> Map.put(:"#{side}_truncation_note", truncation_note(exchange, side))
+  end
+
+  # The warning's note for a body cut for a reason other than its host's
+  # place on the file-storage list (nil: the warning's own note says that).
+  defp truncation_note(exchange, side) do
+    case RewrittenBodies.truncation_text(exchange, side) do
+      "it is over the recording size limit" -> "Over the recording size limit"
+      "it is too large for body redaction" -> "Too large for body redaction"
+      _host_or_whole -> nil
+    end
   end
 
   defp field_names(:request) do

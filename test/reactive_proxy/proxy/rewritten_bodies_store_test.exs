@@ -227,11 +227,11 @@ defmodule ReactiveProxy.Proxy.RewrittenBodiesStoreTest do
     end
   end
 
-  test "a body over the tenant's own recording size limit is not kept", %{tenant: tenant} do
+  test "a body over the tenant's own recording size limit keeps only its start", %{tenant: tenant} do
     tenant = update_tenant(tenant, :update_storage_settings, %{body_max_size_bytes: 1_000})
     {:file, source, _} = body = held_file(tenant, :binary.copy("y", 2_000))
 
-    assert %{"response" => %{"storage_type" => "not_kept", "reason" => "over_size_limit"}} =
+    assert %{"response" => %{"truncated" => true, "reason" => "over_size_limit", "size" => 2_000}} =
              RewrittenBodies.store(
                %{response: %{body: body, content_type: nil}},
                record_id(),

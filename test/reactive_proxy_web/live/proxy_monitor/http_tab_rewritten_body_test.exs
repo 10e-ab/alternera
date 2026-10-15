@@ -169,6 +169,30 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabRewrittenBodyTest do
     refute after_pipelines =~ "Showing the start"
   end
 
+  # Over the recording size limit the start is kept too, whatever the host,
+  # and the warning says why.
+  test "a body after the pipelines over the size limit warns with that reason", ctx do
+    ex =
+      exchange(ctx.tenant, %{
+        "response" => %{
+          "size" => 104_857_600,
+          "content_type" => "application/json",
+          "storage_type" => "inline_text",
+          "text" => ~s([{"id": 1}),
+          "truncated" => true,
+          "reason" => "over_size_limit"
+        }
+      })
+
+    {:ok, view, _html} = live(ctx.conn, "/monitor")
+    expand(view, ex.id)
+
+    after_pipelines = text_of(view, "#response-body-container-#{ex.id}-after-pipelines")
+    assert after_pipelines =~ "Original size: 100.0 MB"
+    assert after_pipelines =~ "Over the recording size limit"
+    refute after_pipelines =~ "Domain not configured"
+  end
+
   test "a body after the pipelines that cannot be read says so", ctx do
     ex =
       exchange(ctx.tenant, %{
