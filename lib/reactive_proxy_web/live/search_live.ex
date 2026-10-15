@@ -181,7 +181,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   # `search_sort_row_threshold`, else the global `sort_row_threshold`. Read at
   # call time so a settings change applies to the next search.
   defp sort_row_threshold(socket) do
-    Settings.get_search_sort_row_threshold(socket.assigns[:current_tenant_id])
+    Settings.get_search_sort_row_threshold(socket.assigns.current_tenant_id)
   end
 
   # Collapsible field groups in expanded HTTP exchange details (details_collapsed URL param)
