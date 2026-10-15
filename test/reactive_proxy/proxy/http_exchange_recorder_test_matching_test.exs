@@ -154,7 +154,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorderTestMatchingTest do
     assert exchange.test_matching_mode == :interpreted
   end
 
-  test "db records carry the same keys with and without the fields" do
+  test "db records carry the fields when set and leave them out when not" do
     now = DateTime.utc_now()
 
     with_fields =
@@ -166,10 +166,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorderTestMatchingTest do
 
     without = HttpExchangeRecorder.attrs_to_db_record(%{}, Uniq.UUID.uuid7(), now)
 
-    assert Map.keys(with_fields) |> Enum.sort() == Map.keys(without) |> Enum.sort()
     assert with_fields.test_matching_mode == "compiled"
     assert with_fields.test_matching_time_us == 5
-    assert without.test_matching_mode == nil
-    assert without.test_matching_time_us == nil
+    # Left out: the insert writes the columns' DEFAULT, NULL.
+    refute Map.has_key?(without, :test_matching_mode)
+    refute Map.has_key?(without, :test_matching_time_us)
   end
 end

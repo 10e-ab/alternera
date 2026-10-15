@@ -5,9 +5,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorderTerminationTest do
   row, the in-memory exchange view handed to synchronous callers, and the
   `{:new_exchange, map}` StreamBuffer broadcast the live monitor reads.
 
-  The insert path is a batched TrafficRepo `insert_all`, so every db_record
-  must be key-homogeneous and the atoms must be normalised to text HERE — a
-  builder that forgets a key breaks every batch it shares.
+  The insert path is a batched TrafficRepo `insert_all` of schemaless rows,
+  so the atoms must be normalised to text HERE; a key a builder leaves out
+  is written as the column's DEFAULT (NULL for these five).
   """
   use ReactiveProxy.DataCase, async: false
   import ReactiveProxy.TestHelpers
@@ -134,7 +134,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorderTerminationTest do
              fetch_row(prepared.record_id)
   end
 
-  test "a response without the keys records NULLs (legacy builders stay key-homogeneous)", %{
+  test "a response without the keys records NULLs", %{
     tenant: tenant
   } do
     prepared = prepared(tenant.id)
