@@ -206,9 +206,12 @@ defmodule ReactiveProxy.Pipelines.ExecutionBufferTest do
 
   # The records are built in a task of their own (the caller may be a
   # connection process), which queues them on the buffer before it exits.
+  # A task that finished before the monitor was set reads as `:noproc`
+  # (CI, 2026-10-15); what it queued is asserted after.
   defp await_task({:ok, task}) do
     ref = Process.monitor(task)
-    assert_receive {:DOWN, ^ref, :process, ^task, :normal}, 5_000
+    assert_receive {:DOWN, ^ref, :process, ^task, reason}, 5_000
+    assert reason in [:normal, :noproc]
   end
 
   # The table is the node's: a task another test started can queue into it

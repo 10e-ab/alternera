@@ -125,6 +125,17 @@ what makes retries idempotent: every insert runs with `on_conflict: :nothing`,
 so a row that landed before a crash or a partial flush is a no-op on
 replay.
 
+The row carries only the columns that hold a value
+(`HttpExchangeRecorder.attrs_to_db_record/3`). A nil is left out unless its
+column has a database default, and an empty map is left out of the six
+jsonb columns whose default is `'{}'`; the insert writes DEFAULT for a key a
+row lacks, which stores the same NULL or `{}`. A typical exchange leaves out
+about 25 of its 74 columns, and every column bound costs Ecto, Postgrex and
+the server a parameter: on a recorded 100-row batch that was 29% of the
+reductions per row and as much of the batch's wall time. The recorder keeps
+its own list of the columns with a default, and a test checks it against
+the migrated table.
+
 The exchange row goes into a public ETS table. There is no GenServer on
 the ingest path, so ingest can never queue behind database work.
 `ExchangeBuffer` is the *flusher*: on a short interval it drains the table

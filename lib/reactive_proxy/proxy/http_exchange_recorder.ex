@@ -1995,9 +1995,35 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     end
   end
 
-  # Convert attrs map to a database-ready record for TrafficRepo.insert_all
-  # Handles UUID conversion and adds required fields. Public for the
-  # key-homogeneity tests only.
+  # The `http_exchanges` columns with a database default (`column_default`
+  # in information_schema; a test keeps the list in step with the
+  # migrations). A nil for one of them is sent as the NULL it is; a nil for
+  # any other column is left out of the row, and the insert writes the
+  # column's DEFAULT, which for those is NULL.
+  @columns_with_default ~w(applied_pipeline_ids client_protocol connection_reused created_at
+                           direction http2_multiplexed id metadata pipelines_applied
+                           protocol_negotiated query_params request_body_decompressed
+                           request_body_size request_headers request_is_truncated
+                           request_trailing_headers requested_at response_body_decompressed
+                           response_body_size response_headers response_is_truncated
+                           response_trailing_headers retry_count test_assertion_failed
+                           test_executed upstream_protocol)a
+
+  # The jsonb columns whose default is `'{}'`: an empty map is left out too.
+  @empty_object_columns ~w(metadata query_params request_headers response_headers
+                           request_trailing_headers response_trailing_headers)a
+
+  @doc false
+  def columns_with_default, do: @columns_with_default
+
+  # Convert attrs map to a database-ready record for TrafficRepo.insert_all:
+  # ids dumped, atoms as text, and only the columns that carry a value
+  # (`drop_defaults/1`). `insert_all` takes rows whose keys differ: a column
+  # one row of the batch lacks gets DEFAULT there. Leaving out a typical
+  # exchange's ~25 empty columns saved 29% of the reductions per row and as
+  # much of the batch's wall time (2026-10-15, a recorded 100-row batch):
+  # every bound column costs Ecto, Postgrex and the server a parameter.
+  # Public for the recorder tests only.
   @doc false
   def attrs_to_db_record(attrs, record_id, now) do
     attrs
@@ -2011,43 +2037,28 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     |> Map.update(:outbound_connection_id, nil, &dump_uuid/1)
     |> Map.update(:applied_pipeline_ids, [], &dump_uuid_list/1)
     |> Map.update(:pipeline_evaluation_mode, nil, &atom_to_string/1)
-    # Feature 044: every builder sets both; a row built elsewhere carries
-    # the keys anyway, for the same key-homogeneity reason as `direction`.
     |> Map.update(:test_matching_mode, nil, &atom_to_string/1)
-    |> Map.put_new(:test_matching_time_us, nil)
-    # A NOT NULL jsonb column, `{}` by default: a builder that predates it
-    # writes the default, so batched rows stay key-homogeneous.
-    |> Map.put_new(:metadata, %{})
     |> Map.update(:request_storage_type, nil, &atom_to_string/1)
     |> Map.update(:response_storage_type, nil, &atom_to_string/1)
-    # Traffic direction (feature 026). Normalized HERE, on every
-    # http_exchanges db_record, so batched TrafficRepo.insert_all calls
-    # (ExchangeBuffer mixes rows from the streaming, mock, and failure
-    # builders) stay key-homogeneous — insert_all raises on maps with
-    # differing keys. `direction` is a NOT NULL text column (default
-    # 'forward'); builders that predate the field simply omit it.
+    # Traffic direction (feature 026): a NOT NULL text column (default
+    # 'forward'); builders that predate the field omit it.
     |> Map.update(:direction, "forward", &direction_to_string/1)
     |> Map.update(:reverse_site_id, nil, &dump_uuid/1)
-    # Feature 038: nullable text columns; atoms from the streaming ctx,
-    # nil from builders that never set them. Normalized here for the same
-    # key-homogeneity reason as `direction`.
+    # Feature 038: nullable text columns; atoms from the streaming ctx.
     |> Map.update(:termination, nil, &atom_to_string/1)
     |> Map.update(:termination_phase, nil, &atom_to_string/1)
     |> Map.update(:termination_reason, nil, &atom_to_string/1)
-    |> Map.put_new(:response_delivered_bytes, nil)
-    |> Map.put_new(:response_advertised_bytes, nil)
-    # Nullable jsonb, set only on an exchange a rule's body transformation
-    # rewrote; every builder's row carries the key (insert_all homogeneity).
-    |> Map.put_new(:rewritten_bodies, nil)
-    |> Map.put_new(:original_request, nil)
-    |> Map.put_new(:original_response, nil)
-    |> Map.put_new(:forwarded_url, nil)
-    |> Map.put_new(:forwarded_host, nil)
-    |> Map.put_new(:answered_by, nil)
-    |> Map.put_new(:upstream, nil)
-    |> Map.put_new(:on_error, nil)
     # A uuid column in a schemaless insert_all: dumped like the other ids.
     |> Map.update(:parent_exchange_id, nil, &dump_uuid/1)
+    |> drop_defaults()
+  end
+
+  defp drop_defaults(record) do
+    Map.reject(record, fn
+      {column, nil} -> column not in @columns_with_default
+      {column, empty} when empty == %{} -> column in @empty_object_columns
+      _ -> false
+    end)
   end
 
   # The bodies a pipeline rewrote (`prepared_request.rewritten_bodies`,
