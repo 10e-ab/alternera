@@ -399,7 +399,8 @@ client or the upstream sent it — for an exchange a mock answered, the
 mock's own body. A body after the pipelines is stored by the same rule as
 the recorded body (see [Bodies](#bodies)): beyond the inline threshold it
 is kept whole only for a domain under **Large Payload File Storage**; for
-any other host the switch shows its first 64 KiB and its full size. It is
+any other host the switch shows its first 64 KiB, under the same
+truncation warning the recorded body gets, with its full size. It is
 not kept at all when it is larger than 32 MiB on a tenant that redacts
 bodies (see the redaction limit below), or larger than the recording
 size limit. A body after the pipelines that was not kept or could not be
@@ -472,8 +473,12 @@ opens:
   shows only the lines it added, and an element added to or removed from
   an array is shown as one block. When the body
   before the rewrite was stored only in part, the reason is shown instead
-  of a diff; when the body after it was kept only in part or not at all,
-  the panel says so.
+  of a diff. When the body after it was kept only in part (its host is not
+  under **Large Payload File Storage**), the panel diffs the starts that
+  were kept, at most the first 64 KB of each body, and says so under the
+  diff: a rewrite that changed the body's length moves where the cut
+  falls, so the end of that diff marks the cuts, not a change. When the
+  body after it was not kept at all, the panel says so.
 
 With several pipelines on one exchange this is their net effect.
 

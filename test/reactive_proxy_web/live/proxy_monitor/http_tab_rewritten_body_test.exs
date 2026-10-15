@@ -142,6 +142,33 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabRewrittenBodyTest do
     assert has_element?(view, "#response-body-container-#{ex.id}")
   end
 
+  # Its host is not on the tenant's large-payload file storage list, so the
+  # recording kept the start of the body after the pipelines: the pane warns
+  # as the original's does, with the whole body's size.
+  test "a body after the pipelines kept only in part warns it was truncated", ctx do
+    kept = ~s([{"data": "after-pipelines-marker"})
+
+    ex =
+      exchange(ctx.tenant, %{
+        "response" => %{
+          "size" => 73_093,
+          "content_type" => "application/json",
+          "storage_type" => "inline_text",
+          "text" => kept,
+          "truncated" => true
+        }
+      })
+
+    {:ok, view, _html} = live(ctx.conn, "/monitor")
+    expand(view, ex.id)
+
+    after_pipelines = text_of(view, "#response-body-container-#{ex.id}-after-pipelines")
+    assert after_pipelines =~ "after-pipelines-marker"
+    assert after_pipelines =~ "Large content truncated to 64KB - Original size: 71.38 KB"
+    assert after_pipelines =~ "Domain not configured for file storage"
+    refute after_pipelines =~ "Showing the start"
+  end
+
   test "a body after the pipelines that cannot be read says so", ctx do
     ex =
       exchange(ctx.tenant, %{

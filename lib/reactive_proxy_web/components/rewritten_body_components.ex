@@ -39,15 +39,22 @@ defmodule ReactiveProxyWeb.Components.RewrittenBodyComponents do
   A text body longer than the inline threshold is masked whole under `scope`
   and cut to the same 1 KB preview a file-stored original gets (`cut?` is
   then true); masking it again on display changes nothing. A body the
-  recording kept only in part shows that part, with `cut?` true.
+  recording kept only in part (its host is not on the tenant's large-payload
+  file storage list) shows that part, marked truncated with the whole body's
+  size, so `body_display/1` warns about it as it does for a truncated
+  original; `cut?` is false then, the warning says it.
   """
   @spec after_pipelines_record(map(), side(), term()) ::
           {:ok, map(), boolean()} | :none | {:error, term()}
   def after_pipelines_record(exchange, side, scope) do
     case RewrittenBodies.read_shown(exchange, side) do
-      {:ok, body, content_type, truncated?} ->
+      {:ok, body, content_type, false} ->
         {fields, cut?} = body_fields(side, body, content_type, scope)
-        {:ok, Map.merge(exchange, fields), cut? or truncated?}
+        {:ok, Map.merge(exchange, fields), cut?}
+
+      {:ok, body, content_type, true} ->
+        {fields, _cut?} = body_fields(side, body, content_type, scope)
+        {:ok, Map.merge(exchange, truncated_fields(side, fields, exchange)), false}
 
       :none ->
         :none
@@ -92,6 +99,16 @@ defmodule ReactiveProxyWeb.Components.RewrittenBodyComponents do
       end)
 
     {fields, cut?}
+  end
+
+  # Kept only in part: what is shown is all there is, and the record says it
+  # was cut and how large the whole body was.
+  defp truncated_fields(side, fields, exchange) do
+    names = Map.new(field_names(side))
+
+    fields
+    |> Map.put(names.is_truncated, true)
+    |> Map.put(names.body_size, RewrittenBodies.size(exchange, side) || fields[names.body_size])
   end
 
   defp field_names(:request) do

@@ -573,12 +573,114 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
              content_type, reason}
         end
 
+      # Kept only in part (its host is not on the tenant's large-payload
+      # file storage list): the starts are diffed, and the view says so.
+      {:error, :truncated} ->
+        partial_body_change(exchange, side, shown)
+
       {:error, reason} ->
         {:not_shown,
          "the body after the pipelines could not be read (#{RewrittenBodies.error_text(reason)})"}
 
       :none ->
         body_outcome_change(body_outcomes(executions, side))
+    end
+  end
+
+  # The start of the body after the pipelines against the start of the
+  # recorded one (or all of it, when it was kept whole). Each start is the
+  # first 64 KB of its own body, and a rewrite that grew or shrank the body
+  # moves where the cut falls, so the end of the diff marks the cuts, not a
+  # change; `partial?` puts that under the diff.
+  defp partial_body_change(exchange, side, shown) do
+    {:ok, after_start, content_type, true} = RewrittenBodies.read_shown(exchange, side)
+    content_type = content_type || Map.get(exchange, :"#{side}_content_type")
+
+    case recorded_start(exchange, side) do
+      {:ok, before} ->
+        {:diff,
+         %{
+           before:
+             before
+             |> complete_json_start()
+             |> DataMasker.shown_body(shown.tenant_id, shown.scope),
+           after:
+             after_start
+             |> complete_json_start()
+             |> DataMasker.shown_body(shown.tenant_id, shown.scope),
+           content_type: content_type,
+           changed?: true,
+           partial?: true
+         }}
+
+      {:error, reason} ->
+        {:after_only, DataMasker.shown_body(after_start, shown.tenant_id, shown.scope),
+         content_type, reason}
+    end
+  end
+
+  @doc false
+  # The start of a JSON array or object cut mid-element, cut back to its last
+  # complete element and closed, so it is valid JSON again: the diff
+  # pretty-prints it and pairs its elements line by line, where the cut text
+  # was one line. A body that ends where its outermost value does (one kept
+  # whole), anything else, or a start with no complete element, is returned
+  # as it is.
+  @spec complete_json_start(binary()) :: binary()
+  def complete_json_start(<<open, _::binary>> = start) when open in [?[, ?{] do
+    case last_top_level_comma(start, 0, 0, false, false, nil) do
+      {at, depth} when is_integer(at) and depth > 0 ->
+        binary_part(start, 0, at) <> if(open == ?[, do: "]", else: "}")
+
+      _complete_or_no_element ->
+        start
+    end
+  end
+
+  def complete_json_start(start), do: start
+
+  # The offset of the last comma between two elements of the outermost
+  # array or object, skipping strings and their escapes, and the depth the
+  # text ends at (0 when the outermost value is closed).
+  defp last_top_level_comma(<<>>, _at, depth, _string?, _escape?, last), do: {last, depth}
+
+  defp last_top_level_comma(<<_c, rest::binary>>, at, depth, true, true, last),
+    do: last_top_level_comma(rest, at + 1, depth, true, false, last)
+
+  defp last_top_level_comma(<<?\\, rest::binary>>, at, depth, true, false, last),
+    do: last_top_level_comma(rest, at + 1, depth, true, true, last)
+
+  defp last_top_level_comma(<<?", rest::binary>>, at, depth, string?, false, last),
+    do: last_top_level_comma(rest, at + 1, depth, not string?, false, last)
+
+  defp last_top_level_comma(<<_c, rest::binary>>, at, depth, true, false, last),
+    do: last_top_level_comma(rest, at + 1, depth, true, false, last)
+
+  defp last_top_level_comma(<<c, rest::binary>>, at, depth, false, false, last)
+       when c in [?[, ?{],
+       do: last_top_level_comma(rest, at + 1, depth + 1, false, false, last)
+
+  defp last_top_level_comma(<<c, rest::binary>>, at, depth, false, false, last)
+       when c in [?], ?}],
+       do: last_top_level_comma(rest, at + 1, depth - 1, false, false, last)
+
+  defp last_top_level_comma(<<?,, rest::binary>>, at, 1, false, false, _last),
+    do: last_top_level_comma(rest, at + 1, 1, false, false, at)
+
+  defp last_top_level_comma(<<_c, rest::binary>>, at, depth, false, false, last),
+    do: last_top_level_comma(rest, at + 1, depth, false, false, last)
+
+  defp recorded_start(exchange, side) do
+    if (Map.get(exchange, :"#{side}_body_size") || 0) == 0 do
+      {:ok, ""}
+    else
+      case RecordedBody.read_start(exchange, side) do
+        {:ok, body, _truncated?} ->
+          {:ok, body}
+
+        {:error, reason} ->
+          {:error, "the body before the pipelines " <> RecordedBody.describe(reason)}
+      end
     end
   end
 
@@ -1038,13 +1140,25 @@ defmodule ReactiveProxyWeb.Components.ExchangeChanges do
 
   defp body_section(%{body: {:diff, _}} = assigns) do
     ~H"""
-    <BeforeAfterComponents.body_change
-      id={@id}
-      side={@side}
-      label={@label}
-      body={elem(@body, 1)}
-      full_bodies={@full_bodies}
-    />
+    <div>
+      <BeforeAfterComponents.body_change
+        id={@id}
+        side={@side}
+        label={@label}
+        body={elem(@body, 1)}
+        full_bodies={@full_bodies}
+      />
+      <p
+        :if={Map.get(elem(@body, 1), :partial?, false)}
+        id={"#{@id}-partial"}
+        class="mt-1 text-xs text-amber-700 dark:text-amber-400"
+      >
+        Only the start of the body after the pipelines was kept (its host is not on the
+        tenant's large-payload file storage list), so this compares what was kept: at most
+        the first 64 KB of each body. A rewrite that changed the body's length moves where
+        the cut falls, so the end of the diff marks the cuts, not a change.
+      </p>
+    </div>
     """
   end
 

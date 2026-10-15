@@ -54,6 +54,29 @@ defmodule ReactiveProxy.Proxy.RecordedBody do
   end
 
   @doc """
+  As `read/2`, but a body the recording kept only in part is read too:
+  `{:ok, body, truncated?}`, where `body` is the start the recording kept
+  when `truncated?` is true. For a view that says so (the Changes view's
+  diff of two bodies kept only in part); anything that computes on the
+  body uses `read/2`.
+  """
+  @spec read_start(map(), side()) :: {:ok, binary(), boolean()} | {:error, reason()}
+  def read_start(exchange, side) when side in [:request, :response] do
+    case read(exchange, side) do
+      {:ok, body} ->
+        {:ok, body, false}
+
+      {:error, :truncated} ->
+        storage = exchange |> Map.get(field(side, "storage_type")) |> to_string()
+
+        with {:ok, body} <- stored(exchange, side, storage), do: {:ok, body, true}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @doc """
   The reason as a predicate, for a sentence whose subject is the body
   (`"the body " <> describe(reason)`).
   """
