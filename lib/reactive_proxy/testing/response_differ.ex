@@ -304,7 +304,7 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
   def diff_bodies(old_body, new_body, content_type) do
     cond do
       json?(content_type) ->
-        diff_json(old_body, new_body, :ordered)
+        diff_json(old_body, new_body, :ordered, match: :indent_insensitive)
 
       text?(content_type) ->
         diff_text(old_body, new_body)
@@ -364,14 +364,21 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
   # review) decodes objects into maps, so the keys come out sorted and a
   # reordering is no change; `:ordered` (`diff_bodies/3`) keeps each
   # object's keys in the body's order.
-  defp diff_json(old_body, new_body, order \\ :sorted) do
+  #
+  # `match: :indent_insensitive` pairs lines on their content without the
+  # leading whitespace. Both sides are pretty-printed here, so indentation
+  # only says how deep a line sits: a step that wraps the body in a new
+  # array or object moves every old line one level in, and an exact match
+  # would report the whole body as removed and added again. Paired lines
+  # are shown as they are after the change.
+  defp diff_json(old_body, new_body, order \\ :sorted, opts \\ []) do
     with {:ok, old_json} <- decode_json(old_body, order),
          {:ok, new_json} <- decode_json(new_body, order) do
       # Generate a simple textual diff
       old_formatted = Jason.encode!(old_json, pretty: true)
       new_formatted = Jason.encode!(new_json, pretty: true)
 
-      generate_text_diff(old_formatted, new_formatted)
+      generate_text_diff(old_formatted, new_formatted, opts)
     else
       _ ->
         # Fall back to text diff if JSON parsing fails
@@ -426,7 +433,11 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
   # diffs already stored on update candidates are in this format. Removals are
   # emitted before insertions, which `IgnoreRuleMatcher` relies on when pairing
   # the two sides of a change.
-  defp generate_text_diff(old_text, new_text) do
+  #
+  # With `match: :indent_insensitive` (`diff_json/4`) lines are compared
+  # without their leading whitespace and a paired line is shown as the new
+  # side has it.
+  defp generate_text_diff(old_text, new_text, opts \\ []) do
     old_lines = String.split(old_text, "\n")
     new_lines = String.split(new_text, "\n")
 
@@ -436,6 +447,14 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
 
       too_large_to_diff?(old_lines, new_lines) ->
         oversized_diff(old_lines, new_lines)
+
+      Keyword.get(opts, :match) == :indent_insensitive ->
+        old_lines
+        |> Enum.map(&String.trim_leading/1)
+        |> List.myers_difference(Enum.map(new_lines, &String.trim_leading/1))
+        |> render_edits(old_lines, new_lines, [])
+        |> slide_hunks()
+        |> Enum.map_join("\n", &format_edit/1)
 
       true ->
         old_lines
@@ -448,6 +467,97 @@ defmodule ReactiveProxy.Testing.ResponseDiffer do
         |> Enum.join("\n")
     end
   end
+
+  # Myers' edits over the compared (trimmed) lines, as one item per line
+  # of the original ones: `{:eq, old, new}`, `{:del, old}`, `{:ins, new}`.
+  # An edit of n lines takes the next n from the side it reads, an
+  # unchanged run from both.
+  defp render_edits([], _old, _new, acc), do: acc |> Enum.reverse() |> List.flatten()
+
+  defp render_edits([{:eq, lines} | rest], old, new, acc) do
+    n = length(lines)
+    {olds, old} = Enum.split(old, n)
+    {news, new} = Enum.split(new, n)
+    render_edits(rest, old, new, [Enum.zip_with(olds, news, &{:eq, &1, &2}) | acc])
+  end
+
+  defp render_edits([{:del, lines} | rest], old, new, acc) do
+    {shown, old} = Enum.split(old, length(lines))
+    render_edits(rest, old, new, [Enum.map(shown, &{:del, &1}) | acc])
+  end
+
+  defp render_edits([{:ins, lines} | rest], old, new, acc) do
+    {shown, new} = Enum.split(new, length(lines))
+    render_edits(rest, old, new, [Enum.map(shown, &{:ins, &1}) | acc])
+  end
+
+  defp format_edit({:eq, _old, new}), do: "  " <> new
+  defp format_edit({:del, old}), do: "- " <> old
+  defp format_edit({:ins, new}), do: "+ " <> new
+
+  # Where Myers puts an inserted (or removed) run is one of several equally
+  # short answers: a run whose last line equals the unchanged line before
+  # it can slide up a line. Pretty-printed JSON repeats `{`, `},` and `[`
+  # on every element, so the first answer often splits a block, pairing an
+  # old element's `{` with a new element's. Like git's indent heuristic,
+  # each run slides up to the nearest place where it starts at its own
+  # shallowest line, i.e. starts a block, and stays put when there is none.
+  defp slide_hunks(items), do: items |> Enum.chunk_by(&elem(&1, 0)) |> slide_chunks([])
+
+  defp slide_chunks([], acc), do: acc |> Enum.reverse() |> List.flatten()
+
+  defp slide_chunks([[{:eq, _, _} | _] = eq, [{kind, _} | _] = hunk | rest], acc)
+       when kind in [:ins, :del] do
+    {eq, hunk, carried} = best_slide(eq, hunk, kind)
+
+    rest =
+      case rest do
+        [[{:eq, _, _} | _] = next | more] -> [carried ++ next | more]
+        _ -> if carried == [], do: rest, else: [carried | rest]
+      end
+
+    slide_chunks(rest, [hunk, eq | acc])
+  end
+
+  defp slide_chunks([chunk | rest], acc), do: slide_chunks(rest, [chunk | acc])
+
+  # The candidates from the run as Myers placed it upwards, one line at a
+  # time; the first that starts a block wins.
+  defp best_slide(eq, hunk, kind) do
+    eq
+    |> slides(hunk, kind, [], [{eq, hunk, []}])
+    |> Enum.reverse()
+    |> Enum.find(fn {_eq, hunk, _carried} -> starts_block?(hunk) end)
+    |> Kernel.||({eq, hunk, []})
+  end
+
+  defp slides([], _hunk, _kind, _carried, acc), do: acc
+
+  defp slides(eq, hunk, kind, carried, acc) do
+    {before, [{:eq, old, new}]} = Enum.split(eq, -1)
+    {hunk_rest, [last]} = Enum.split(hunk, -1)
+    line = edit_line(last)
+
+    if String.trim_leading(line) == String.trim_leading(if(kind == :ins, do: new, else: old)) do
+      paired =
+        if kind == :ins, do: {:eq, old, line}, else: {:eq, line, new}
+
+      moved = if kind == :ins, do: {:ins, new}, else: {:del, old}
+      hunk = [moved | hunk_rest]
+      carried = [paired | carried]
+      slides(before, hunk, kind, carried, [{before, hunk, carried} | acc])
+    else
+      acc
+    end
+  end
+
+  defp edit_line({_kind, line}), do: line
+
+  defp starts_block?([first | _] = hunk) do
+    indent(edit_line(first)) == hunk |> Enum.map(&indent(edit_line(&1))) |> Enum.min()
+  end
+
+  defp indent(line), do: byte_size(line) - byte_size(String.trim_leading(line))
 
   # Myers is O(N x D) in the edit distance, so a large body that changed a lot
   # can cost O(N^2). `ResponseDiffer` runs synchronously inside the LiveView

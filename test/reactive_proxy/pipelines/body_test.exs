@@ -140,7 +140,9 @@ defmodule ReactiveProxy.Pipelines.BodyTest do
       assert Body.release(nil) == :ok
       {:file, path, _} = body = file_body(dir, "abc")
       File.rm!(path)
-      assert capture_log(fn -> assert Body.release(body) == :ok end) == ""
+      # capture_log takes every process's lines: another test's error may
+      # land in it, so look for this one's rather than for silence.
+      refute capture_log(fn -> assert Body.release(body) == :ok end) =~ "could not remove"
     end
 
     test "logs a removal that fails for another reason", %{dir: dir} do

@@ -604,7 +604,17 @@ lines are the same on both sides it shows a note that the change lies
 past them instead of 4999 unchanged lines; and
 `body_pane/1` pretty-prints only the start it shows. Decoding and
 re-encoding both bodies for the diff and the two panes took about
-400 ms per render. Under a body
+400 ms per render. `ResponseDiffer.diff_bodies/3` pairs the lines of a
+JSON body it pretty-printed itself without their leading whitespace
+(`match: :indent_insensitive`) and shows a paired line as the new side
+has it: a step that wraps the body in a new array moved every old line
+one level in, and an exact match reported the whole body removed and
+added again. It then slides each inserted or removed run up to the
+nearest place where the run starts at its own shallowest line
+(`slide_hunks/1`), as git's indent heuristic does, so an added array
+element is one block rather than the tail of one element and the head
+of the next. Text bodies, a cut prefix of a large body and the
+staleness review keep the exact line match. Under a body
 `Preview`'s `cut_bodies` names, `PreviewPanel.cut_body_hint/1` renders an
 info callout (`pipeline-preview-body-<side>-cut`): Call upstream now on
 a callable response side, and the way to record the body whole, the

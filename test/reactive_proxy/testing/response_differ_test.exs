@@ -1,5 +1,6 @@
 defmodule ReactiveProxy.Testing.ResponseDifferTest do
   use ExUnit.Case, async: true
+  use ExUnitProperties
 
   alias ReactiveProxy.Testing.ResponseDiffer
 
@@ -826,5 +827,150 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
       refute ResponseDiffer.diff_bodies("same", "same", "text/plain") =~ ~r/^[+-] /m
       assert ResponseDiffer.diff_bodies(<<0, 255>>, <<1, 255>>, nil) =~ "Binary content changed"
     end
+
+    test "JSON wrapped one level deeper keeps the old lines and shows only what was added" do
+      items = ~s([{"id":1,"name":"Item 1"},{"id":2,"name":"Item 2"}])
+      diff = ResponseDiffer.diff_bodies(items, ~s([{"lt":"res"},#{items}]), "application/json")
+
+      assert diff ==
+               Enum.join(
+                 [
+                   "  [",
+                   "+   {",
+                   ~s(+     "lt": "res"),
+                   "+   },",
+                   "+   [",
+                   "      {",
+                   ~s(        "id": 1,),
+                   ~s(        "name": "Item 1"),
+                   "      },",
+                   "      {",
+                   ~s(        "id": 2,),
+                   ~s(        "name": "Item 2"),
+                   "      }",
+                   "    ]",
+                   "+ ]"
+                 ],
+                 "\n"
+               )
+    end
+
+    test "an element added to a JSON array is one block, not split across elements" do
+      diff =
+        ResponseDiffer.diff_bodies(
+          ~s([{"id":1},{"id":2}]),
+          ~s([{"id":0},{"id":1},{"id":2}]),
+          "application/json"
+        )
+
+      assert diff ==
+               Enum.join(
+                 [
+                   "  [",
+                   "+   {",
+                   ~s(+     "id": 0),
+                   "+   },",
+                   "    {",
+                   ~s(      "id": 1),
+                   "    },",
+                   "    {",
+                   ~s(      "id": 2),
+                   "    }",
+                   "  ]"
+                 ],
+                 "\n"
+               )
+    end
+
+    test "a JSON element removed from the front is one block too" do
+      diff =
+        ResponseDiffer.diff_bodies(
+          ~s([{"id":0},{"id":1}]),
+          ~s([{"id":1}]),
+          "application/json"
+        )
+
+      assert diff ==
+               Enum.join(
+                 [
+                   "  [",
+                   "-   {",
+                   ~s(-     "id": 0),
+                   "-   },",
+                   "    {",
+                   ~s(      "id": 1),
+                   "    }",
+                   "  ]"
+                 ],
+                 "\n"
+               )
+    end
+
+    # The JSON diff pairs lines without their indentation and slides runs
+    # of added or removed lines, so check what it must keep: the unchanged
+    # and removed lines are the old body (up to indentation, since a paired
+    # line is shown as the new side has it), the unchanged and added lines
+    # the new body exactly.
+    property "a JSON diff's lines reproduce both bodies" do
+      check all({old, new} <- json_pair(), max_runs: 300) do
+        old_body = Jason.encode!(old)
+        new_body = Jason.encode!(new)
+        diff = ResponseDiffer.diff_bodies(old_body, new_body, "application/json")
+        lines = String.split(diff, "\n")
+
+        {old_shown, new_shown} =
+          Enum.reduce(lines, {[], []}, fn
+            "  " <> line, {o, n} -> {[line | o], [line | n]}
+            "- " <> line, {o, n} -> {[line | o], n}
+            "+ " <> line, {o, n} -> {o, [line | n]}
+          end)
+
+        assert Enum.reverse(new_shown) == pretty_lines(new_body)
+
+        assert Enum.map(Enum.reverse(old_shown), &String.trim_leading/1) ==
+                 Enum.map(pretty_lines(old_body), &String.trim_leading/1)
+      end
+    end
+
+    test "text keeps exact matching: a re-indented line is a change" do
+      assert ResponseDiffer.diff_bodies("a\n b", "a\n  b", "text/plain") == "  a\n-  b\n+   b"
+    end
+  end
+
+  defp pretty_lines(body) do
+    body
+    |> Jason.decode!(objects: :ordered_objects)
+    |> Jason.encode!(pretty: true)
+    |> String.split("\n")
+  end
+
+  # Two JSON values: unrelated, or the second built from the first (wrapped
+  # in an array beside another value, an element added or dropped), which
+  # is where the slide has most to do.
+  defp json_pair do
+    gen all(
+          a <- json_value(),
+          b <- json_value(),
+          shape <- member_of([:unrelated, :wrapped, :prepended, :dropped])
+        ) do
+      case {shape, a} do
+        {:unrelated, _} -> {a, b}
+        {:wrapped, _} -> {a, [b, a]}
+        {:prepended, list} when is_list(list) -> {list, [b | list]}
+        {:dropped, [_ | rest] = list} -> {list, rest}
+        _ -> {a, [a]}
+      end
+    end
+  end
+
+  defp json_value do
+    leaf = one_of([integer(0..3), member_of(["a", "b"]), boolean(), constant(nil)])
+
+    tree(leaf, fn child ->
+      one_of([
+        list_of(child, max_length: 3),
+        map(list_of(tuple({member_of(~w(id name lt)), child}), max_length: 3), &Map.new/1)
+      ])
+    end)
   end
 end

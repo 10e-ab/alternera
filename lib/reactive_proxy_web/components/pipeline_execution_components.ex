@@ -22,6 +22,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Pipelines.Catalogue
+  alias ReactiveProxy.Pipelines.DeletedNames
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.StepVars
@@ -755,6 +756,18 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           </.details_field>
 
           <.details_field
+            :if={!loaded?(@execution.pipeline) && DeletedNames.deleted_name(@execution)}
+            label="Pipeline Name"
+          >
+            <span class="text-sm font-medium text-gray-900 dark:text-white">
+              {DeletedNames.deleted_name(@execution)}
+            </span>
+            <span class="ml-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">
+              deleted
+            </span>
+          </.details_field>
+
+          <.details_field
             :if={loaded?(@execution.pipeline) && @execution.pipeline.description}
             label="Pipeline Description"
             value={@execution.pipeline.description}
@@ -1028,6 +1041,9 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         is_binary(execution.pipeline.name) &&
           execution.pipeline.name != "" ->
         execution.pipeline.name
+
+      name = DeletedNames.deleted_name(execution) ->
+        "#{name} (deleted)"
 
       is_binary(Map.get(execution, :pipeline_id)) ->
         "Pipeline #{String.slice(execution.pipeline_id, 0, 8)}..."
@@ -2166,9 +2182,16 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   defp steps_title(execution, steps) do
     count = "Steps (#{length(steps)})"
 
-    if loaded?(Map.get(execution, :pipeline)) and is_binary(execution.pipeline.name),
-      do: "#{count}: #{execution.pipeline.name}",
-      else: count
+    cond do
+      loaded?(Map.get(execution, :pipeline)) and is_binary(execution.pipeline.name) ->
+        "#{count}: #{execution.pipeline.name}"
+
+      name = DeletedNames.deleted_name(execution) ->
+        "#{count}: #{name} (deleted)"
+
+      true ->
+        count
+    end
   end
 
   # The steps with a body outcome on each step that asked for a body. The
@@ -2287,6 +2310,24 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       %{} = applied -> Map.get(applied, key) || Map.get(applied, to_string(key))
       _ -> nil
     end
+  end
+
+  @doc """
+  The pipelines list showing one pipeline: the table filtered by its name
+  with its row expanded (the list has no page of its own per pipeline).
+  `tenant_id` switches the list to that tenant when given.
+  """
+  def pipeline_show_path(pipeline_id, name, tenant_id) do
+    query =
+      [
+        {"pipelines_view", "table"},
+        {"pipelines_list_name", name},
+        {"pipelines_row_expanded", pipeline_id},
+        {"tenant_id", tenant_id}
+      ]
+      |> Enum.filter(fn {_key, value} -> is_binary(value) and value != "" end)
+
+    "/pipelines?" <> URI.encode_query(query)
   end
 
   @doc """

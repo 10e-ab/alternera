@@ -375,9 +375,12 @@ spins until the response arrives.
   waits for a held body is in none of them. Each step also records its
   own time in the execution. Exchanges recorded before the split show
   the request-head time alone: matching and the request-head steps.
-  **Show** opens every
-  pipeline execution for the exchange; **Edit** opens the pipeline. See
-  [executions](pipelines.md#executions). **Outcome** says what a pipeline
+  **Show** beside the time opens every
+  pipeline execution for the exchange. Each pipeline is listed by name,
+  in the order it ran, with its id, **Show** (the pipelines list
+  filtered to it, its row open) and **Edit** (the pipeline editor). A
+  pipeline deleted since keeps the name it last had, marked **deleted**,
+  with no links. See [executions](pipelines.md#executions). **Outcome** says what a pipeline
   did to the upstream and whether its On error ran, naming the pipeline
   and the step ([what happened to the upstream](#what-happened-to-the-upstream)).
   Under the list, [**Changes**](#what-the-pipelines-changed) shows what
@@ -463,7 +466,11 @@ opens:
   exchange recorded before those were kept, the headers the steps set or
   removed are listed with the values as returned;
 - the request and response bodies as a line diff when a pipeline rewrote
-  them, with the full bodies behind **Show full bodies**. When the body
+  them, with the full bodies behind **Show full bodies**. A JSON body is
+  pretty-printed on both sides and its lines are paired without their
+  indentation, so a step that wraps the body in a new array or object
+  shows only the lines it added, and an element added to or removed from
+  an array is shown as one block. When the body
   before the rewrite was stored only in part, the reason is shown instead
   of a diff; when the body after it was kept only in part or not at all,
   the panel says so.

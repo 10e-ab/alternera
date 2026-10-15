@@ -13,6 +13,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias Phoenix.HTML.Safe
   alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.Pipelines.DeletedNames
   alias ReactiveProxy.Proxy.ExchangeMetadata
   alias ReactiveProxy.Proxy.Streaming.Termination
   alias ReactiveProxy.Proxy.TrafficQuery
@@ -1424,44 +1425,68 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           />
         </div>
         <ul class="mt-1 space-y-2">
-          <li :for={pipeline_info <- @pipelines_info}>
+          <li
+            :for={{pipeline_info, index} <- Enum.with_index(@pipelines_info)}
+            id={"exchange-applied-pipeline-#{@exchange.id}-#{index}"}
+          >
             <div class="flex items-center gap-2">
               <.icon
                 name="hero-cog-8-tooth"
                 class="w-3.5 h-3.5 text-gray-600 dark:text-gray-300 flex-shrink-0"
               />
-              <span class={[
-                "text-sm",
-                if(pipeline_info.id,
-                  do: "text-gray-700 dark:text-gray-300",
-                  else: "text-gray-600 dark:text-gray-300"
-                )
-              ]}>
+              <span class="text-sm text-gray-700 dark:text-gray-300">
                 {pipeline_info.name}
               </span>
+              <%!-- A pipeline deleted after the exchange: its name comes
+                    from its versions and there is nothing to open. --%>
+              <span
+                :if={Map.get(pipeline_info, :deleted_id)}
+                class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+              >
+                deleted
+              </span>
             </div>
-            <div :if={pipeline_info.id} class="mt-0.5 ml-5">
+            <div
+              :if={applied_pipeline_id(pipeline_info)}
+              class="mt-0.5 ml-5"
+            >
               <span class="text-xs font-medium text-gray-600 dark:text-gray-300">
                 Pipeline ID:
               </span>
               <div class="mt-0.5 flex items-center gap-2">
                 <code class="text-xs text-gray-600 dark:text-gray-300 font-mono">
-                  {pipeline_info.id}
+                  {applied_pipeline_id(pipeline_info)}
                 </code>
                 <button
                   type="button"
                   phx-hook="CopyContent"
-                  id={"copy-pipeline-id-expanded-#{pipeline_info.id}-#{@exchange.id}"}
-                  data-copy-text={pipeline_info.id}
+                  id={"copy-pipeline-id-expanded-#{applied_pipeline_id(pipeline_info)}-#{@exchange.id}"}
+                  data-copy-text={applied_pipeline_id(pipeline_info)}
                   class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
                   title="Copy pipeline ID to clipboard"
                 >
                   <.icon name="hero-clipboard-document" class="w-3 h-3" />
                 </button>
+                <.link
+                  :if={pipeline_info.id}
+                  id={"show-pipeline-#{pipeline_info.id}-#{@exchange.id}"}
+                  navigate={
+                    PipelineExecutionComponents.pipeline_show_path(
+                      pipeline_info.id,
+                      pipeline_info.name,
+                      Map.get(pipeline_info, :tenant_id)
+                    )
+                  }
+                  class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
+                >
+                  <.icon name="hero-eye" class="w-3 h-3 mr-0.5" /> Show
+                </.link>
                 <%!-- Rendered inside a stream row, whose markup is
                       frozen at insert time: data-return-to-current
                       refreshes return_to at click time. --%>
                 <.link
+                  :if={pipeline_info.id}
+                  id={"edit-pipeline-#{pipeline_info.id}-#{@exchange.id}"}
                   navigate={
                     PipelineExecutionComponents.pipeline_edit_path(
                       pipeline_info.id,
@@ -2430,15 +2455,41 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             RecordCache.put(cache_key, pipeline_info, Defaults.monitor_record_cache_ttl_ms())
 
           {:error, error} ->
-            # Log warning for deleted/missing pipeline, show fallback in UI
+            # A deleted pipeline keeps the name its versions last recorded;
+            # the id is the fallback when none does.
             Logger.warning(
               "Pipeline not found when loading exchange details: pipeline_id=#{pipeline_id}, error=#{inspect(error)}"
             )
 
-            %{id: nil, name: "Pipeline #{String.slice(pipeline_id, 0, 8)}...", description: nil}
+            pipeline_info = %{
+              id: nil,
+              deleted_id: pipeline_id,
+              name:
+                DeletedNames.last_name(pipeline_id, tenant_id) ||
+                  "Pipeline #{String.slice(pipeline_id, 0, 8)}...",
+              description: nil
+            }
+
+            # A deleted pipeline stays deleted: cache it like a found one, so
+            # an open row does not query its versions on every render.
+            if not_found?(error),
+              do:
+                RecordCache.put(cache_key, pipeline_info, Defaults.monitor_record_cache_ttl_ms()),
+              else: pipeline_info
         end
     end
   end
+
+  # The id an applied pipeline row shows: the live pipeline's, else the
+  # deleted one's.
+  defp applied_pipeline_id(pipeline_info),
+    do: pipeline_info.id || Map.get(pipeline_info, :deleted_id)
+
+  defp not_found?(%Ash.Error.Invalid{errors: errors}),
+    do: Enum.any?(errors, &match?(%Ash.Error.Query.NotFound{}, &1))
+
+  defp not_found?(%Ash.Error.Query.NotFound{}), do: true
+  defp not_found?(_error), do: false
 
   # Helper functions to check for body content in HttpExchange
   # Note: We check metadata fields (storage_type and body_size) which are always loaded,

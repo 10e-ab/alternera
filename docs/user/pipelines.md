@@ -2941,7 +2941,8 @@ them only when compiled with **Record pipeline executions**.
 Find the request on the monitor's
 [HTTP](app:/monitor?monitor_tab=http) tab: its badge in the
 **Pipelines** column says whether pipelines acted on it and opens its
-executions in a dialog; here, **Exchange ID** filters to the same rows.
+executions in a dialog, one per pipeline in the order they ran; here,
+**Exchange ID** filters to the same rows.
 No row for a request you
 expected to match means the host pattern or a condition did not hold,
 the pipeline is disabled, or — on a compiled tenant — the active version
@@ -2950,7 +2951,8 @@ executions**.
 
 | Column      | Meaning                                                      |
 |-------------|--------------------------------------------------------------|
-| Timestamp, Pipeline, Host, Method, Path | From the original request        |
+| Timestamp, Host, Method, Path | From the original request                  |
+| Pipeline    | Its name; a pipeline deleted since shows the name it last had, marked **(deleted)** |
 | Status      | **Success**, or **Failed** with the error in the tooltip     |
 | Mode        | Interpreted, or compiled with the version number             |
 | Engine time | The whole evaluation's time, repeated on every row of a cascade |
