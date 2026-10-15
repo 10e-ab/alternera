@@ -463,7 +463,11 @@ opens:
   exchange recorded before those were kept, the headers the steps set or
   removed are listed with the values as returned;
 - the request and response bodies as a line diff when a pipeline rewrote
-  them, with the full bodies behind **Show full bodies**. When the body
+  them, with the full bodies behind **Show full bodies**. A JSON body is
+  pretty-printed on both sides and its lines are paired without their
+  indentation, so a step that wraps the body in a new array or object
+  shows only the lines it added, and an element added to or removed from
+  an array is shown as one block. When the body
   before the rewrite was stored only in part, the reason is shown instead
   of a diff; when the body after it was kept only in part or not at all,
   the panel says so.

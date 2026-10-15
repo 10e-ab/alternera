@@ -826,5 +826,87 @@ defmodule ReactiveProxy.Testing.ResponseDifferTest do
       refute ResponseDiffer.diff_bodies("same", "same", "text/plain") =~ ~r/^[+-] /m
       assert ResponseDiffer.diff_bodies(<<0, 255>>, <<1, 255>>, nil) =~ "Binary content changed"
     end
+
+    test "JSON wrapped one level deeper keeps the old lines and shows only what was added" do
+      items = ~s([{"id":1,"name":"Item 1"},{"id":2,"name":"Item 2"}])
+      diff = ResponseDiffer.diff_bodies(items, ~s([{"lt":"res"},#{items}]), "application/json")
+
+      assert diff ==
+               Enum.join(
+                 [
+                   "  [",
+                   "+   {",
+                   ~s(+     "lt": "res"),
+                   "+   },",
+                   "+   [",
+                   "      {",
+                   ~s(        "id": 1,),
+                   ~s(        "name": "Item 1"),
+                   "      },",
+                   "      {",
+                   ~s(        "id": 2,),
+                   ~s(        "name": "Item 2"),
+                   "      }",
+                   "    ]",
+                   "+ ]"
+                 ],
+                 "\n"
+               )
+    end
+
+    test "an element added to a JSON array is one block, not split across elements" do
+      diff =
+        ResponseDiffer.diff_bodies(
+          ~s([{"id":1},{"id":2}]),
+          ~s([{"id":0},{"id":1},{"id":2}]),
+          "application/json"
+        )
+
+      assert diff ==
+               Enum.join(
+                 [
+                   "  [",
+                   "+   {",
+                   ~s(+     "id": 0),
+                   "+   },",
+                   "    {",
+                   ~s(      "id": 1),
+                   "    },",
+                   "    {",
+                   ~s(      "id": 2),
+                   "    }",
+                   "  ]"
+                 ],
+                 "\n"
+               )
+    end
+
+    test "a JSON element removed from the front is one block too" do
+      diff =
+        ResponseDiffer.diff_bodies(
+          ~s([{"id":0},{"id":1}]),
+          ~s([{"id":1}]),
+          "application/json"
+        )
+
+      assert diff ==
+               Enum.join(
+                 [
+                   "  [",
+                   "-   {",
+                   ~s(-     "id": 0),
+                   "-   },",
+                   "    {",
+                   ~s(      "id": 1),
+                   "    }",
+                   "  ]"
+                 ],
+                 "\n"
+               )
+    end
+
+    test "text keeps exact matching: a re-indented line is a change" do
+      assert ResponseDiffer.diff_bodies("a\n b", "a\n  b", "text/plain") == "  a\n-  b\n+   b"
+    end
   end
 end
