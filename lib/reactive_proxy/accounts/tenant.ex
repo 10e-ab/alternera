@@ -64,6 +64,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :body_transformations_enabled,
     :body_match_max_bytes,
     :spool_threshold_bytes,
+    :script_cache_max_entries,
     # T109: Bridge operator controls (FR-013). Tri-state semantics —
     # :auto preserves current auto-engage behaviour; :force_on pins
     # the bridge on; :disabled treats protocol mismatch as refusal.
@@ -904,6 +905,15 @@ defmodule ReactiveProxy.Accounts.Tenant do
                   max: Defaults.spool_threshold_max_bytes()
 
       description "Above this many bytes, a request or response body that a pipeline holds for its body steps is written to the body storage directory (the tenant's date directory, a `<exchange>-held-<side>` file) while the steps run, instead of kept in memory; at or below it the body stays in memory. A Configuration step's `spool_threshold_bytes` replaces it for the requests its pipeline matches. Default 1048576 (1 MiB), at least 65536 (64 KiB), at most 1073741824 (1 GiB)."
+    end
+
+    attribute :script_cache_max_entries, :integer do
+      allow_nil? false
+      default Defaults.script_cache_max_entries()
+      public? true
+      constraints min: 1, max: Defaults.script_cache_max_entries_ceiling()
+
+      description "How many Script steps this tenant keeps ready to run. A Script step's source is compiled into a Lua state the first time it runs, and that state is kept so later runs skip the compile; this many are kept, the least recently used dropped first. Raise it when the tenant runs more distinct scripts than this, so they are not compiled again and again. Two tenants running the same source share one state. Default 256, at most 2048."
     end
 
     # T109: Bridge operator controls (FR-013).

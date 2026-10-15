@@ -428,10 +428,10 @@ The cards, top to bottom:
   **Authentication**, **Pipelines** and **Test Matching** stages under
   **Stage overhead** (the **Proxy Overhead** graph on
   [the timeline](#the-timeline) plots them per minute). Request counts
-  are exact. Timings are computed from
-  at most 10,000 samples per minute for each figure, taken across the
-  whole minute, so under heavy traffic the percentiles are estimates and
-  **Samples** stops at that number. The **Pipelines** stage is only the
+  are exact, and so are **Samples** and each average. Each percentile and
+  maximum is counted in steps of about 19% (four to a doubling of the
+  time), so it is accurate to within that step. The TLS and reverse proxy
+  handshake figures are computed from every handshake and are exact. The **Pipelines** stage is only the
   time before the upstream call; the **Pipelines** card below has the
   rest.
 - **Pipelines** — what the pipelines cost the exchanges they applied
@@ -447,6 +447,8 @@ The cards, top to bottom:
   **Request p95**, **Response avg** and **Response p95**, and the
   **Executions** written for it. Each p95 there is the worst minute's in
   the range, since a percentile cannot be rebuilt across minutes. The
+  averages in this section are exact; each p95 is accurate to within
+  about 19%, as above. The
   four times leave out the work
   around the steps, which the exchange shares between its pipelines and
   which is in the figures above them. A pipeline that has since been

@@ -5434,9 +5434,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp tenant_setting(nil, _key), do: nil
 
   defp tenant_setting(tenant_id, key) when is_binary(tenant_id) do
-    if function_exported?(ReactiveProxy.SettingsCache, :get_settings, 1) do
+    if function_exported?(ReactiveProxy.SettingsCache, :get_setting, 3) do
       try do
-        ReactiveProxy.SettingsCache.get_settings(tenant_id) |> Map.get(key)
+        ReactiveProxy.SettingsCache.get_setting(tenant_id, key, nil)
       rescue
         e ->
           # A swallowed cache crash degrades the setting to `nil`, which the
@@ -10331,12 +10331,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp pool_acquire_opts(state, parsed) do
     base =
-      case ReactiveProxy.SettingsCache.get_settings(state.tenant_id) do
-        %{streaming_h1_pool_size: size} when is_integer(size) and size > 0 ->
-          [size: size]
-
-        _ ->
-          []
+      case ReactiveProxy.SettingsCache.get_setting(state.tenant_id, :streaming_h1_pool_size, nil) do
+        size when is_integer(size) and size > 0 -> [size: size]
+        _ -> []
       end
 
     # Feature 026: mark reverse-proxy connections so the H1 pool key isolates

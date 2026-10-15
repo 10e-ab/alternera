@@ -210,6 +210,11 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
       assert result["protocol"]["spool_threshold_bytes"] == 1_048_576
     end
 
+    test "carries the script cache size in the protocol section", %{tenant: tenant} do
+      result = Exporter.export_settings(tenant)
+      assert result["protocol"]["script_cache_max_entries"] == 256
+    end
+
     test "redaction pipelines travel in their own section, apart from the masking lists", %{
       tenant: tenant
     } do

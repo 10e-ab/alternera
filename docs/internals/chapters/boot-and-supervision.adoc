@@ -145,9 +145,18 @@ mock is compressed for that one response.
 
 `Plugins.Script.Cache` follows, for the same reason ahead of
 `Proxy.Supervisor` and with the same indifference to its position. It owns
-the public `Plugins.Script.Cache` table of prepared Lua states, one per
-Script step source (<<script-plugin>>); a call that finds no table
-prepares the state and runs without keeping it.
+the public `Plugins.Script.Cache` table that keeps, per tenant, which
+prepared Lua states are in use, and the states themselves in
+`:persistent_term`, one per Script step source (<<script-plugin>>); it
+traps exits so that `terminate/2` erases the states, and erases any a
+crashed predecessor left at `init/1`. A call that finds no table prepares
+the state and runs without keeping it. `Plugins.Script.ReaperTable`
+follows: it owns `:script_reaper_calls`, the Script calls in flight, and
+does nothing else, so the table outlives `Plugins.Script.Reaper`, which
+comes next. The reaper kills a Script call's worker process when the
+request process that started it goes first, or when it is still running
+2 s past its deadline, and at start monitors again every call the table
+holds (<<script-plugin>>).
 
 `Accounts.SignInThrottle` is the last of the group. It owns
 `:sign_in_throttle`, the failed web sign-in counters the sign-in action

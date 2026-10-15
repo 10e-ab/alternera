@@ -9,6 +9,7 @@ defmodule ReactiveProxy.DataRedactor do
 
   alias ReactiveProxy.BodyPatterns
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.SettingsCache
 
   @redacted_value "[REDACTED]"
 
@@ -25,8 +26,7 @@ defmodule ReactiveProxy.DataRedactor do
   Check if redaction is enabled.
   """
   def redaction_enabled?(tenant_id \\ nil) do
-    settings = get_settings(tenant_id)
-    settings[:redaction_enabled] || false
+    SettingsCache.get_setting(tenant_id, :redaction_enabled, nil) || false
   end
 
   @doc """

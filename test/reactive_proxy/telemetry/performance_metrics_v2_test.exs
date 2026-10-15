@@ -32,6 +32,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
 
   alias ReactiveProxy.Proxy.FlowControl.Config, as: FlowControlConfig
   alias ReactiveProxy.Proxy.MemoryPressure
+  alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.StreamBuffer
   alias ReactiveProxy.StreamTypes
@@ -1287,7 +1288,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
   end
 
   defp seed_stream_claims(tenant_id, count) do
-    :ets.insert(:stream_budget_counts, {tenant_id, count})
+    StreamBudget.put_active_count(tenant_id, count)
     on_exit(fn -> safe_ets_delete(:stream_budget_counts, tenant_id) end)
   end
 

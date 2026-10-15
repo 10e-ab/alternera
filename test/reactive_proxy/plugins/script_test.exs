@@ -873,7 +873,8 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
   describe "cache" do
     setup do
       name = :"script_cache_#{System.unique_integer([:positive])}"
-      start_supervised!({Cache, name: name, max_entries: 2})
+      # A stamp per use, so the order of uses within the test counts.
+      start_supervised!({Cache, name: name, max_entries: 2, stamp_interval_ms: 0})
       %{cache: name}
     end
 
@@ -896,7 +897,7 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
       # Swap the cached state for another script's: the next call runs the
       # cached one, so it is not prepared again.
       {:ok, other} = Lua.prepare("return 'from the cache'")
-      :ets.insert(cache, {hash, other, System.monotonic_time()})
+      :persistent_term.put(Cache.key(cache, hash), other)
       assert {:ok, "from the cache", nil} = sandbox(source, "{}", cache)
     end
 
@@ -916,8 +917,97 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
       assert Settings.hash(c) in hashes
     end
 
+    test "an evicted state, and a cleared cache's, leave no persistent term", %{cache: cache} do
+      [a, b, c] = for n <- 1..3, do: "return '#{n}'"
+      for source <- [a, b, c], do: sandbox(source, "{}", cache)
+      _ = :sys.get_state(cache)
+
+      kept = for {{Cache, ^cache, hash}, _} <- :persistent_term.get(), is_binary(hash), do: hash
+      assert Enum.sort(kept) == Enum.sort(Cache.hashes(cache))
+      assert length(kept) == 2
+
+      Cache.clear(cache)
+
+      assert for({{Cache, ^cache, hash}, _} <- :persistent_term.get(), is_binary(hash), do: hash) ==
+               []
+    end
+
+    test "a stopped cache takes its states with it", %{cache: cache} do
+      sandbox("return 'kept'", "{}", cache)
+      _ = :sys.get_state(cache)
+      stop_supervised!(Cache)
+
+      assert for({{Cache, ^cache, hash}, _} <- :persistent_term.get(), is_binary(hash), do: hash) ==
+               []
+    end
+
     test "without the cache process a script still runs, uncached" do
       assert {:ok, "5", nil} = sandbox("return '5'", "{}", :no_such_script_cache)
+    end
+  end
+
+  describe "cache per tenant" do
+    setup do
+      name = :"script_cache_#{System.unique_integer([:positive])}"
+      limits = %{"a" => 1, "b" => 2}
+
+      start_supervised!(
+        {Cache, name: name, max_entries: &Map.get(limits, &1, 3), stamp_interval_ms: 0}
+      )
+
+      %{cache: name}
+    end
+
+    defp fetch(source, cache, owner) do
+      {:ok, _prepared} = Cache.fetch(Settings.hash(source), source, cache, owner)
+      _ = :sys.get_state(cache)
+      :ok
+    end
+
+    defp states(cache),
+      do: for({{Cache, ^cache, hash}, _} <- :persistent_term.get(), is_binary(hash), do: hash)
+
+    test "a tenant evicts only its own entries, under its own limit", %{cache: cache} do
+      [x, y, z] = for n <- 1..3, do: "return '#{n}'"
+
+      fetch(x, cache, "b")
+      fetch(y, cache, "b")
+      fetch(x, cache, "a")
+      fetch(y, cache, "a")
+      fetch(z, cache, "a")
+
+      assert Cache.hashes(cache, "a") == [Settings.hash(z)]
+
+      assert Enum.sort(Cache.hashes(cache, "b")) ==
+               Enum.sort([Settings.hash(x), Settings.hash(y)])
+    end
+
+    test "a state two tenants share stays until the last of them drops it", %{cache: cache} do
+      [x, y] = for n <- 1..2, do: "return '#{n}'"
+
+      fetch(x, cache, "a")
+      fetch(x, cache, "c")
+      fetch(y, cache, "a")
+
+      # Evicted for a, still named by c.
+      assert Cache.hashes(cache, "a") == [Settings.hash(y)]
+      assert Settings.hash(x) in states(cache)
+
+      for n <- 3..5, do: fetch("return '#{n}'", cache, "c")
+      refute Settings.hash(x) in states(cache)
+      assert Enum.sort(states(cache)) == Enum.sort(Cache.hashes(cache))
+    end
+
+    test "a step's run is kept under its tenant", %{cache: cache} do
+      opts = init!("return 'mine'")
+
+      assert {:ok, "mine", _} =
+               Script.run("{}", opts, Map.put(@context, :tenant_id, "b"), cache: cache)
+
+      _ = :sys.get_state(cache)
+
+      assert Cache.hashes(cache, "b") == [opts.hash]
+      assert Cache.hashes(cache, nil) == []
     end
   end
 

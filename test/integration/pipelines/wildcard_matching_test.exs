@@ -235,7 +235,7 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
       {:ok, _, _applied_pipelines} = Pipelines.Engine.apply_pipelines(request, tenant_id)
 
       # Check that patterns are cached
-      assert [{_, prepared}] = :ets.lookup(:pipelines_cache, {tenant_id, :pipelines})
+      prepared = Pipelines.Engine.cached_pipelines(tenant_id)
       assert is_list(prepared)
       assert prepared != []
 

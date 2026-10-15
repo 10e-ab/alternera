@@ -190,6 +190,11 @@ defmodule ReactiveProxy.Application do
       # Prepared Lua states of Script pipeline steps, one per script source.
       # Owns the public table the sandboxed call processes read and fill.
       ReactiveProxy.Plugins.Script.Cache,
+      # The Script calls in flight, in a table that outlives the Reaper.
+      ReactiveProxy.Plugins.Script.ReaperTable,
+      # Kills a Script call process whose request went away first, or that
+      # outlived its deadline.
+      ReactiveProxy.Plugins.Script.Reaper,
 
       # Failed web sign-in counters (per address, per account); read by the
       # sign-in action, so it must be up before the Endpoint.

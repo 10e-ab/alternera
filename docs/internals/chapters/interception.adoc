@@ -1861,7 +1861,14 @@ the pipelines stage-overhead series that `PerformanceMetrics` builds from
 a `HostPattern.Index` built from the engine's cached pipeline list
 (`Pipelines.Engine.tenant_pipelines/1`, no database read of its own) and
 kept in `:pipelines_cache` under `{tenant_id, :host_has_pipelines, :index}`.
-The index has the tiers of `ReactiveProxy.HostPattern`: exact hosts and
+The index is kept only when the list it was built from is the one the
+cache holds (the same term on a hit, compared in full for the request that
+stored it) and that list's row is unchanged once the index is in
+(`keep_host_index/4`): a list a waiter read for itself, or one a builder
+withdrew because a save came while it read, may predate the save, and an index from it would
+skip a pipeline the save added until the tenant's next write. A per-host
+verdict is likewise written only from a kept index, and deleted again if
+the index is gone once it is in. The index has the tiers of `ReactiveProxy.HostPattern`: exact hosts and
 `*.suffix` patterns are map lookups (a suffix walk that never tries the
 apex), an any-host pipeline (`*`, `.*`, `^.*$`) answers yes at once, and
 only glob and `^regex` patterns are a scan. A per-host verdict
@@ -1890,15 +1897,39 @@ answered or failed ends the cascade whatever its `continue`, and
 `Runner.finish_cascade/2` runs On error for a failure and puts the stop on
 the request as `:pipeline_result`. The compiled module's generated
 cascade calls the same two functions. The engine's
-interpreted cache lives in the `:pipelines_cache` ETS table owned by
-`Pipelines.Cache`, one entry per tenant holding each pipeline with its
-steps already prepared (host patterns are parsed by `HostPattern` and
-memoised per pattern text under `{:host_pattern, text}` by
-`Pipelines.Matcher.parse_host_pattern/1`); it is read only
+interpreted cache is a row per tenant, `{tenant_id, :pipelines}`, in the
+`:pipelines_cache` ETS table owned by `Pipelines.Cache`
+(`Engine.cached_pipelines/1`). The row names a `:persistent_term` key,
+`{Engine, :pipelines, tenant_id, n}`, that holds the tenant's enabled
+pipelines with their steps already prepared (host patterns are parsed by
+`HostPattern` and memoised per pattern text under `{:host_pattern, text}`
+by `Pipelines.Matcher.parse_host_pattern/1`), so a request reads the
+list without copying it; held in the row, every request copied the whole
+list, 182 KB for 31 pipelines. Each cached pipeline leaves out the fields
+no request reads (`Engine.compile_pipeline/1`'s `@uncached_fields`, and
+any field not loaded), which takes 31 pipelines from 23,303 words to
+13,011. The cache is read only
 when the tenant's mode is interpreted, so a compiled tenant skips the
-fetch. A miss reads and prepares inline; a read that fails is logged and
+fetch.
+
+After an invalidation every request in flight misses at once, so one of
+them builds (`Engine.fill_pipelines/2`): it takes the lock row
+`{tenant_id, :pipelines_storing}` with `insert_new`, reads and prepares
+the list, stores it under a new key and casts `{:sweep_pipelines,
+tenant_id}` to the engine, which erases the keys the row no longer names.
+The others poll every 2 ms for the stored list, and one that waited
+2,000 ms reads a list of its own and stores nothing; a lock a builder
+left behind is taken over after 5,000 ms. A read that fails is logged and
 not cached, so a database blip during a fill cannot stand as "no
-pipelines" until the tenant's next write. The engine resolves the mode once per request and hands it to
+pipelines" until the tenant's next write; the lock is freed, and the
+next waiter tries. `Pipelines.Cache.clear/2` deletes the lock, then the
+row, then erases the tenant's keys. A builder checks its lock after it
+has stored, and a lock gone means a clear came while it read: it deletes
+its row and erases its key, so a list read before a save never outlives
+the save's clear. A put of a new persistent term costs nothing more; an
+erase makes the VM scan every process, so keys are erased only on a
+clear, by the sweep and by a builder taking its list back out, never per
+request. The engine resolves the mode once per request and hands it to
 `Pipelines.Evaluator.evaluate/4` (the `evaluation_mode` option), so the
 fetch and the evaluation agree on it.
 
@@ -3051,7 +3082,9 @@ own whole body that reads no body as a whole streams (`streams?/1`):
 `JsonArrayStream` splits the array, and a record worker
 (`Sandbox.start_records/4`), started at the first element, maps a batch
 per piece with `Sandbox.records/2`. The worker is one process for the
-whole body with the single call's spawn options and watchdog polling,
+whole body with the single call's spawn options and a watchdog process
+of its own that polls it as a single call is polled (one per streamed
+body, not per call),
 monitors its caller, exits after `:idle_ms` without a batch (the
 stream's total, the tenant's `read_timeout_ms`, as `Script` starts it;
 `@records_idle_ms`, 120 s, otherwise), and goes back to the state just after setup at the end of the
@@ -3223,12 +3256,30 @@ down; Luerl's own sources compile with deprecation warnings, which do not
 fail the build because `--warnings-as-errors` applies to the project,
 not its dependencies.
 
-`Plugins.Script.Cache` keeps one prepared state per hash in a public ETS
-table owned by its process (<<boot-and-supervision>>), bounded to 256
-entries: a lookup stamps the entry with the time it was used, and an
-insert casts to the owner, which deletes the least recently used entries
-above the bound. A miss is prepared by the call that needs it, inside its
-limits. `Script.Lua.prepare/1` builds the state: `:luerl.init/0`; the
+`Plugins.Script.Cache` keeps one prepared state per hash in
+`:persistent_term`, under `{Script.Cache, table, hash}`, so a call reads it
+without copying it into its process; from ETS, every call copied the whole
+state (about 25 KB for a short script), which under load took a
+millisecond or more. The bookkeeping is a public ETS table owned by its
+process (<<boot-and-supervision>>), a row `{{tenant_id, hash}, used}` per
+tenant that ran the script (`nil` for a call outside a tenant, a preview
+or a step run by hand). A hit stamps the tenant's row at most once per
+second, and a tenant's first use of a state another tenant cached adds a
+row of its own. An insert casts `{:evict, tenant_id}` to the owner, which
+deletes that tenant's least recently used rows above its
+`script_cache_max_entries` (`Settings.get_script_cache_max_entries/1`,
+default 256, at most 2,048; 256 for `nil`), and erases a state once no
+row of any tenant names it. One tenant's scripts therefore never push out
+another's, and two tenants running the same source share one state.
+Erasing or replacing a persistent term makes the VM scan every process,
+so it happens on eviction and on `clear/1` only, and a miss that finds the
+state already put by a concurrent miss does not put it again. A tenant
+that runs more distinct scripts than its limit evicts on most misses,
+each a scan of every process on the node, and the owner's eviction
+selects read the whole table (a `:set` keyed `{tenant_id, hash}` cannot
+be searched by its first element alone); the remedy is a larger
+`script_cache_max_entries`. A deleted tenant's rows and states stay until
+the node restarts: tenant deletion clears the pipeline cache only. A miss is prepared by the call that needs it, inside its limits. `Script.Lua.prepare/1` builds the state: `:luerl.init/0`; the
 globals `io`, `file`, `os`, `package`, `require`, `load`, `loadfile`,
 `loadstring`, `dofile` (luerl_sandbox's list), `print`, `eprint` (Luerl's
 own, which writes to the node's standard output), `debug`,
@@ -3244,9 +3295,9 @@ table like `json.null` kept in the markers: `obj` drops its pair and
 never becomes a value)
 and `stream` (it does nothing: the line is read from the text,
 `Reads.stream/1`), and the `json` and `xml` tables; and the chunk loaded. A Luerl state is an
-immutable term. Every call copies the prepared one out of the table,
-runs on the copy and drops what it leaves, so a global one call sets is
-not there for the next, and one tenant's data is never in another's state.
+immutable term. Every call runs on the prepared one and drops what it
+leaves, so a global one call sets is not there for the next, and one
+tenant's data is never in another's state.
 
 `json.decode` (`Script.Lua.lua_json_decode/2`) converts the decoded JSON
 straight into Luerl tables, with no intermediate maps: an object becomes a table of `{key, value}` entries,
@@ -3325,13 +3376,29 @@ The VM checks `max_heap_size` only when the process collects garbage,
 and Luerl's `..` is `<<S1/binary, S2/binary>>`, which the VM can grow in
 place without a collection: measured, a doubling string sometimes ran
 past the limit into gigabytes, and the kill then waited for a copy of
-several seconds to finish. So a watchdog process starts the call
-process, monitors it and the caller, and polls the call's heap and its
-binaries (`Process.info/2` `:total_heap_size` and `:binary`) every 10 ms,
-killing it past the limit; it also kills it after the 1 s wall-clock
-limit, and when the caller goes away first, so no script outlives its
-request. It monitors rather than links, so a call killed for its memory
-cannot take the request process with it. Neither check can stop one
+several seconds to finish. So the request process that started the call
+process, which waits for its result anyway, polls the call's heap and its
+binaries (`Process.info/2` `:total_heap_size` and `:binary`) every 10 ms
+(`Sandbox.await/2`), killing it past the limit, and kills it at the
+wall-clock deadline (`@timeout_ms`, 10 s, unless the step passes its
+time left). It monitors rather than links, so a call killed for its
+memory cannot take the request process with it, and the call process
+sends its result straight to it. A watchdog process per call did this
+before; its spawn, and the result's hop through it, made every call wait
+for a scheduler twice more, which on a busy node cost a Script step more
+than a millisecond. A request process that goes away first leaves nobody
+waiting, so `Sandbox.run_with_calls/5` also writes the call
+(`Script.Reaper.watch/5`) to the
+`:script_reaper_calls` table (`Script.ReaperTable`), a row `{worker,
+caller, deadline}`, and casts it to `Script.Reaper`, one process for the
+node, which monitors both and kills the call process when its caller
+goes down first. Every second the reaper also kills the call processes
+in the table whose deadline passed more than 2 s ago, monitored or not,
+and at start it reads the table and monitors every call in it again, so
+a reaper that crashed and restarted takes back the calls in flight. A
+call it killed past its deadline reads as `:timeout` to a request process
+that is still there. Without a reaper registered, a guard process of the
+call's own does the same with the same deadline. Neither check can stop one
 allocation that is already too large, and Luerl's string library builds
 results in one call: `string.rep("x", 1e12)`, or `table.concat` of a
 table holding one long string many times. `Script.Limits` works out the

@@ -33,7 +33,8 @@ defmodule ReactiveProxy.Pipelines.Cache do
   Clears the pipelines cache for a specific tenant or all tenants.
 
   For one tenant it drops what `Pipelines.Engine` reads (`{tenant_id,
-  :pipelines}`, plus the bare `tenant_id` key older entries used) and the
+  :pipelines}`, plus the bare `tenant_id` key older entries used), the
+  lock of a list being built (`{tenant_id, :pipelines_storing}`) and the
   tenant's host index and per-host verdicts
   (`Evaluator.invalidate_host_pipelines_cache/1`, one scan of the table).
   The tenant's evaluation mode is left alone. `reason` names why, for the
@@ -43,12 +44,19 @@ defmodule ReactiveProxy.Pipelines.Cache do
 
   def clear(:all, _reason) do
     :ets.delete_all_objects(@pipelines_cache_table)
+    Engine.erase_pipelines(:all)
     :ok
   end
 
   def clear(tenant_id, reason) when is_binary(tenant_id) do
+    # The builder's lock first: a build in flight read the pipelines before
+    # this clear, and finds its lock gone once it has stored
+    # (`Engine.fill_pipelines/2`), so it takes its list back out.
+    :ets.delete(@pipelines_cache_table, {tenant_id, :pipelines_storing})
     :ets.delete(@pipelines_cache_table, {tenant_id, :pipelines})
     :ets.delete(@pipelines_cache_table, tenant_id)
+    # The list the row named lives in `:persistent_term`: it goes too.
+    Engine.erase_pipelines(tenant_id)
     Evaluator.invalidate_host_pipelines_cache(tenant_id)
 
     :telemetry.execute(

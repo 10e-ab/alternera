@@ -661,8 +661,9 @@
               >
                 <span class="truncate" title={row.pipeline_id}>{row.name}</span>
               </:col>
-              <%!-- One value per column, all the same width: two values under one
-                   header did not fit it, and the clipped header lost its start. --%>
+              <%!-- One value per column: two values under one header did not fit
+                   it, and the clipped header lost its start. The four time columns
+                   are a step wider, so "Response avg" and its sort arrow fit. --%>
               <:col
                 :let={row}
                 label="Matched"
@@ -686,7 +687,7 @@
                 label="Request avg"
                 field={:request_avg}
                 sortable={true}
-                class="w-32 flex justify-end"
+                class="w-36 flex justify-end"
               >
                 <span class="tabular-nums">{__MODULE__.format_microseconds(row.request_avg)}</span>
               </:col>
@@ -695,7 +696,7 @@
                 label="Request p95"
                 field={:request_p95}
                 sortable={true}
-                class="w-32 flex justify-end"
+                class="w-36 flex justify-end"
               >
                 <span
                   class="tabular-nums"
@@ -709,7 +710,7 @@
                 label="Response avg"
                 field={:response_avg}
                 sortable={true}
-                class="w-32 flex justify-end"
+                class="w-36 flex justify-end"
               >
                 <span class="tabular-nums">{__MODULE__.format_microseconds(row.response_avg)}</span>
               </:col>
@@ -718,7 +719,7 @@
                 label="Response p95"
                 field={:response_p95}
                 sortable={true}
-                class="w-32 flex justify-end"
+                class="w-36 flex justify-end"
               >
                 <span
                   class="tabular-nums"

@@ -172,6 +172,30 @@ defmodule ReactiveProxy.SettingsCache do
   end
 
   @doc """
+  One field of `tenant_id`'s settings, `default` when the tenant is not
+  cached or its settings have no such key (`Map.get(get_settings(tenant_id),
+  key, default)`, without copying the map).
+
+  `get_settings/1` copies the tenant's whole settings map out of ETS, a few
+  microseconds each time, and a proxied request read one field that way
+  about thirty times. `put_settings/4` stores each field beside the map
+  under `{:setting, tenant_id, key}` in the same insert, so this copies only
+  the value.
+  """
+  @spec get_setting(binary() | nil, atom(), term()) :: term()
+  def get_setting(nil, _key, default), do: default
+
+  def get_setting(tenant_id, key, default) do
+    table = table_name()
+
+    if table_exists?(table) do
+      :ets.lookup_element(table, {:setting, normalize_tenant_id(tenant_id), key}, 2, default)
+    else
+      default
+    end
+  end
+
+  @doc """
   Whether `tenant_id` turned `body_matching_enabled` on, read without
   copying the tenant's settings map out of ETS: every proxied request asks
   (`Pipelines.BodyMatch.decide/4`). `put_settings/4` stores the answer
@@ -214,10 +238,7 @@ defmodule ReactiveProxy.SettingsCache do
   """
   def get_ignored_hosts(nil), do: []
 
-  def get_ignored_hosts(tenant_id) do
-    settings = get_settings(tenant_id)
-    settings[:ignored_hosts] || []
-  end
+  def get_ignored_hosts(tenant_id), do: get_setting(tenant_id, :ignored_hosts, nil) || []
 
   @doc """
   Get the recording mode for a specific tenant from cached settings.
@@ -229,10 +250,8 @@ defmodule ReactiveProxy.SettingsCache do
   """
   def get_recording_mode(nil), do: :record_all
 
-  def get_recording_mode(tenant_id) do
-    settings = get_settings(tenant_id)
-    settings[:recording_mode] || :record_all
-  end
+  def get_recording_mode(tenant_id),
+    do: get_setting(tenant_id, :recording_mode, nil) || :record_all
 
   @doc """
   Get the recorded hosts list from cached settings for a specific tenant.
@@ -501,43 +520,56 @@ defmodule ReactiveProxy.SettingsCache do
   @upstream_trust_keys [:ssl_verification_mode, :ssl_skip_verification_hostnames]
 
   defp put_settings(table, normalized_id, new_settings, op) do
-    case :ets.lookup(table, {:settings, normalized_id}) do
-      [{_, old_settings}] ->
-        Enum.each(@transition_logged_keys, fn key ->
-          old = Map.get(old_settings, key)
-          new = Map.get(new_settings, key)
+    old_settings =
+      case :ets.lookup(table, {:settings, normalized_id}) do
+        [{_, old_settings}] -> old_settings
+        [] -> nil
+      end
 
-          if old != new do
-            Logger.info(
-              "SettingsCache #{op}: tenant #{normalized_id} #{key} " <>
-                "#{inspect(old)} -> #{inspect(new)}"
-            )
-          end
-        end)
+    if old_settings do
+      Enum.each(@transition_logged_keys, fn key ->
+        old = Map.get(old_settings, key)
+        new = Map.get(new_settings, key)
 
-        if Enum.any?(
-             @upstream_trust_keys,
-             &(Map.get(old_settings, &1) != Map.get(new_settings, &1))
-           ) do
-          retire_upstream_pools(normalized_id, op)
+        if old != new do
+          Logger.info(
+            "SettingsCache #{op}: tenant #{normalized_id} #{key} " <>
+              "#{inspect(old)} -> #{inspect(new)}"
+          )
         end
+      end)
 
-      [] ->
-        :ok
+      if Enum.any?(
+           @upstream_trust_keys,
+           &(Map.get(old_settings, &1) != Map.get(new_settings, &1))
+         ) do
+        retire_upstream_pools(normalized_id, op)
+      end
     end
 
-    # One insert, so a reader never sees the flag disagree with the map.
+    # One insert, so a reader never sees a field disagree with the map.
     :ets.insert(table, [
       {{:settings, normalized_id}, new_settings},
       {{:body_matching_enabled, normalized_id},
        Map.get(new_settings, :body_matching_enabled, false) == true}
+      | for({key, value} <- new_settings, do: {{:setting, normalized_id, key}, value})
     ])
+
+    # A field the new settings no longer have reads as absent again.
+    if old_settings do
+      for key <- Map.keys(old_settings),
+          not Map.has_key?(new_settings, key),
+          do: :ets.delete(table, {:setting, normalized_id, key})
+    end
+
+    :ok
   end
 
   # Every entry `put_settings/4` writes for a tenant.
   defp delete_settings(table, normalized_id) do
     :ets.delete(table, {:settings, normalized_id})
     :ets.delete(table, {:body_matching_enabled, normalized_id})
+    :ets.match_delete(table, {{:setting, normalized_id, :_}, :_})
   end
 
   # Best-effort: the settings are cached whatever happens here. A pool
@@ -709,7 +741,9 @@ defmodule ReactiveProxy.SettingsCache do
       body_matching_enabled: tenant.body_matching_enabled || false,
       body_transformations_enabled: tenant.body_transformations_enabled || false,
       body_match_max_bytes: tenant.body_match_max_bytes || 65_536,
-      spool_threshold_bytes: tenant.spool_threshold_bytes || Defaults.spool_threshold_bytes()
+      spool_threshold_bytes: tenant.spool_threshold_bytes || Defaults.spool_threshold_bytes(),
+      script_cache_max_entries:
+        tenant.script_cache_max_entries || Defaults.script_cache_max_entries()
     }
   end
 

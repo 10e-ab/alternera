@@ -268,15 +268,18 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
   end
 
   @doc """
-  Get stats for all tenants with active streams.
+  Get stats for all tenants with active streams. A tenant's counter stays
+  when it goes idle, so tenants at 0 are left out, and the budget is read
+  without initialising one: the tick resets an idle tenant's budget by
+  deleting it, and a read here would put it back every time.
   """
   @spec stats() :: list(map())
   def stats do
     if table_exists?(@stream_counts_table) do
-      :ets.tab2list(@stream_counts_table)
-      |> Enum.map(fn {tenant_id, active} ->
-        %{tenant_id: tenant_id, active: active, budget: get_budget_limit(tenant_id)}
-      end)
+      for {tenant_id, counter} <- :ets.tab2list(@stream_counts_table),
+          (active = :atomics.get(counter, 1)) > 0 do
+        %{tenant_id: tenant_id, active: active, budget: peek_budget_limit(tenant_id)}
+      end
     else
       []
     end
@@ -291,7 +294,12 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
     # ETS tables are :public so that hot-path callers (Http2Handler, H2StreamWriter)
     # in arbitrary processes can read/update counters without routing through this
     # GenServer. Public write is safe because all callers are trusted in-app processes.
-    # write_concurrency enables concurrent update_counter from many streams.
+    #
+    # A tenant's row holds its `:atomics` counter of active streams
+    # (`counter/1`), not the count: every claim and release of the tenant
+    # updated the one row, and under load they queued on its lock (one in
+    # twenty took close to a millisecond). The row is written once, read
+    # by every claim, and the count moves in the counter without a lock.
     :ets.new(@stream_counts_table, [
       :named_table,
       :set,
@@ -537,11 +545,11 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
               # Broadcast initial limit first so keep-alive connections restore their
               # max_concurrent_streams rather than staying throttled at the AIMD-reduced value.
               # TOCTOU: active count may have incremented between the read above and the
-              # delete below. If a concurrent claim_stream already incremented the (now-deleted)
-              # count, its rollback decrements into a fresh entry floored at 0, and the next
-              # get_budget_limit call re-initializes via ensure_budget_initialized. The brief
-              # over-admission window lasts at most one tick period. Locking across ETS tables
-              # would be worse for the hot path.
+              # budget reset below. A concurrent claim_stream then counts into the
+              # tenant's counter, which the reset keeps, and the next get_budget_limit
+              # call re-initializes the budget via ensure_budget_initialized. The brief
+              # over-admission window lasts at most one tick period. Locking across ETS
+              # tables would be worse for the hot path.
               active == 0 ->
                 reset_idle_tenant_budget(
                   tenant_id,
@@ -747,7 +755,7 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
       :ets.delete(@claimant_table, {pid, tenant_id})
 
       if count > 0 do
-        :ets.update_counter(@stream_counts_table, tenant_id, {2, -count, 0, 0}, {tenant_id, 0})
+        subtract_floored(tenant_id, count)
 
         case :persistent_term.get(@reclaimed_counter_key, nil) do
           nil -> :ok
@@ -773,7 +781,7 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
 
   # Idle tenant (no active streams): reset budget to `initial` for burst
   # protection so an AIMD-grown ceiling isn't carried into the next burst, and
-  # prune the tenant's debounce/count entries. Returns the pruned
+  # prune the tenant's debounce, grace and peak entries (its counter stays). Returns the pruned
   # {last_pressure, last_connection_counts, unsustainable} tuple.
   defp reset_idle_tenant_budget(tenant_id, current_budget, config, {lp, lcc, unsustainable}) do
     # Only broadcast if the budget was reduced by AIMD — if it's still at
@@ -783,7 +791,10 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
     end
 
     :ets.delete(@stream_config_table, tenant_id)
-    :ets.delete(@stream_counts_table, tenant_id)
+    # The tenant's counter stays: a claim may hold it already, read before
+    # this tick, and would count into a counter no row names any more while
+    # the next claim made a new one, splitting the tenant's count. An idle
+    # tenant's counter is 0, and one per tenant is a few bytes.
     :ets.delete(@stream_grace_table, tenant_id)
     :ets.delete(@conn_peak_table, tenant_id)
 
@@ -956,17 +967,70 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
 
   defp get_active_count(tenant_id) do
     case :ets.lookup(@stream_counts_table, tenant_id) do
-      [{^tenant_id, count}] -> count
+      [{^tenant_id, counter}] -> :atomics.get(counter, 1)
       [] -> 0
     end
   rescue
     ArgumentError -> 0
   end
 
+  # The tenant's counter of active streams, made on its first claim. Two
+  # first claims race to make it: `insert_new` keeps one, and both use it.
+  defp counter(tenant_id) do
+    case :ets.lookup(@stream_counts_table, tenant_id) do
+      [{^tenant_id, counter}] ->
+        counter
+
+      [] ->
+        counter = :atomics.new(1, signed: true)
+
+        if :ets.insert_new(@stream_counts_table, {tenant_id, counter}),
+          do: counter,
+          else: counter(tenant_id)
+    end
+  end
+
+  # Takes `n` off the tenant's count, never below 0: a release after the
+  # janitor reclaimed the same claim must not go negative.
+  defp subtract_floored(tenant_id, n) do
+    counter = counter(tenant_id)
+    subtract_floored_loop(counter, :atomics.get(counter, 1), n)
+  rescue
+    ArgumentError -> 0
+  end
+
+  defp subtract_floored_loop(counter, current, n) do
+    new = max(current - n, 0)
+
+    case :atomics.compare_exchange(counter, 1, current, new) do
+      :ok -> new
+      actual -> subtract_floored_loop(counter, actual, n)
+    end
+  end
+
+  @doc false
+  # Sets a tenant's count of active streams, for tests that need a tenant
+  # at a given level without opening that many streams.
+  @spec put_active_count(String.t(), non_neg_integer()) :: :ok
+  def put_active_count(tenant_id, count) when is_integer(count) and count >= 0 do
+    :atomics.put(counter(tenant_id), 1, count)
+  end
+
   defp get_budget_limit(tenant_id) do
     case :ets.lookup(@stream_config_table, tenant_id) do
       [{^tenant_id, limit}] -> limit
       [] -> ensure_budget_initialized(tenant_id)
+    end
+  rescue
+    ArgumentError -> :persistent_term.get(@initial_term_key, @default_initial)
+  end
+
+  # The budget in force, without initialising one for a tenant that has
+  # none (an idle tenant's is `initial`).
+  defp peek_budget_limit(tenant_id) do
+    case :ets.lookup(@stream_config_table, tenant_id) do
+      [{^tenant_id, limit}] -> limit
+      [] -> :persistent_term.get(@initial_term_key, @default_initial)
     end
   rescue
     ArgumentError -> :persistent_term.get(@initial_term_key, @default_initial)
@@ -993,19 +1057,12 @@ defmodule ReactiveProxy.Proxy.StreamBudget do
   end
 
   defp increment_count(tenant_id) do
-    :ets.update_counter(@stream_counts_table, tenant_id, {2, 1}, {tenant_id, 0})
+    :atomics.add_get(counter(tenant_id), 1, 1)
   rescue
     ArgumentError -> 0
   end
 
-  defp decrement_count(tenant_id) do
-    # 4-arg form: default tuple avoids ArgumentError when key is absent (e.g.
-    # table was pruned by tick between claim and release). Floor spec {2,-1,0,0}
-    # ensures the counter never goes negative.
-    :ets.update_counter(@stream_counts_table, tenant_id, {2, -1, 0, 0}, {tenant_id, 0})
-  rescue
-    ArgumentError -> 0
-  end
+  defp decrement_count(tenant_id), do: subtract_floored(tenant_id, 1)
 
   defp table_exists?(table) do
     :ets.whereis(table) != :undefined

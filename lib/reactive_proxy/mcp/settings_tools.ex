@@ -156,7 +156,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       allowed_protocol_bridges, retry_policy, enable_response_decompression,
       ssl_verification_mode, ssl_skip_verification_hostnames, body_inspect_max_bytes,
       body_matching_enabled, body_transformations_enabled, body_match_max_bytes,
-      spool_threshold_bytes, streaming_bridge_h2_to_h1,
+      spool_threshold_bytes, script_cache_max_entries, streaming_bridge_h2_to_h1,
       streaming_bridge_h1_to_h2, bridge_refusal_action.
       """
 
@@ -227,6 +227,10 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
 
       argument :spool_threshold_bytes, :integer do
         description "Above this many bytes a body a pipeline holds is written to the body storage directory while its steps run. Default 1048576 (1 MiB), minimum 65536, maximum 1073741824 (1 GiB)."
+      end
+
+      argument :script_cache_max_entries, :integer do
+        description "How many compiled Script steps the tenant keeps ready to run, least recently used dropped first. Raise it when the tenant runs more distinct scripts than this. Default 256, minimum 1, maximum 2048."
       end
 
       argument :streaming_bridge_h2_to_h1, :atom do
