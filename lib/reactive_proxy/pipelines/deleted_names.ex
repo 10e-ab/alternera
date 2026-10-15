@@ -23,10 +23,11 @@ defmodule ReactiveProxy.Pipelines.DeletedNames do
   """
   @spec last_name(String.t(), String.t() | nil) :: String.t() | nil
   def last_name(pipeline_id, tenant_id) do
+    # The id breaks a tie between versions written in the same instant.
     query =
       Pipeline.Version
       |> Ash.Query.filter(version_source_id == ^pipeline_id)
-      |> Ash.Query.sort(version_inserted_at: :desc)
+      |> Ash.Query.sort(version_inserted_at: :desc, id: :desc)
 
     case Ash.read(query, read_opts(tenant_id)) do
       {:ok, versions} ->
@@ -52,10 +53,11 @@ defmodule ReactiveProxy.Pipelines.DeletedNames do
   def last_names(pipeline_ids, tenant_id) when is_list(pipeline_ids) do
     ids = Enum.uniq(pipeline_ids)
 
+    # As in `last_name/2`, the id breaks a tie within one instant.
     query =
       Pipeline.Version
       |> Ash.Query.filter(version_source_id in ^ids)
-      |> Ash.Query.sort(version_inserted_at: :desc)
+      |> Ash.Query.sort(version_inserted_at: :desc, id: :desc)
 
     case Ash.read(query, read_opts(tenant_id)) do
       {:ok, versions} ->
