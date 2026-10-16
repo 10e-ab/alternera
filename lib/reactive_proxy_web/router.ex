@@ -328,6 +328,7 @@ defmodule ReactiveProxyWeb.Router do
         :update_tenant_connection_quota,
         :update_tenant_reverse_proxy,
         :update_tenant_testing,
+        :update_tenant_tree_views,
         :update_tenant_monitor,
         # Certificate tools
         :list_tenant_certificates,

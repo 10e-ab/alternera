@@ -530,6 +530,24 @@ defmodule ReactiveProxy.Settings do
   end
 
   @doc """
+  Get the default pipeline-tree organize-by label keys for the tenant. Empty
+  means the built-in default (host).
+  """
+  def get_default_pipeline_organize_by(tenant_id) do
+    settings = get_settings(tenant_id)
+    Map.get(settings, :default_pipeline_organize_by) || []
+  end
+
+  @doc """
+  Get the default Search-tree organize-by keys for the tenant. Empty means
+  each search type's own default.
+  """
+  def get_default_search_organize_by(tenant_id) do
+    settings = get_settings(tenant_id)
+    Map.get(settings, :default_search_organize_by) || []
+  end
+
+  @doc """
   Get a specific tenant setting field value.
   Returns {:ok, value} or {:error, :not_found}.
   """

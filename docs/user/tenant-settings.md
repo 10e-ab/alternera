@@ -104,7 +104,8 @@ form. Some groups are edited on other tabs:
 | Storage          | **Storage & Buffer Tuning** card                |
 | Monitor          | **Monitor & Search** card                       |
 | Connection quota | No card; the `update_tenant_connection_quota` MCP tool or the API |
-| Testing          | **Testing & Auto-Mock** card                    |
+| Testing          | **Testing & Auto-Mock** card; the tests default on the **Tree views** card |
+| Tree views       | **Tree views** card                             |
 | Reverse proxy    | [**Reverse Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites) tab (gated) |
 
 Every write from the page authorises the `tenant_admin` role and goes
@@ -598,10 +599,8 @@ tenant's quota: see "Capping a site's connections" under
 ## Testing
 
 [**Testing & Auto-Mock**](app:/tenants/{tenant}?tenants_tab=settings)
-groups what shapes tests rather than traffic. **Default Organize By**
-lists the label keys the [tests tree](tests.md#the-tests-list) groups
-by, comma-separated, default `host, method`; an empty list does not
-give a flat tree — the list falls back to grouping by host. **Stripped
+groups what shapes tests rather than traffic; the tests tree's default
+grouping is on the [**Tree views**](#tree-views) card. **Stripped
 Mock Response Headers** names the response headers never copied into a
 mock created from an exchange, matched case-insensitively at creation
 time only; `set-cookie` by default, because a recorded one would hand a
@@ -629,6 +628,34 @@ settings](staleness.md#automatic-scanning)). The card ends with a
 **Supported Proxy Headers** box listing every `REACTIVE-PROXY-*` request
 header the proxy understands ([header-driven tests](tests.md#creating-tests-with-headers)).
 Fields: [Testing](reference-settings.md#testing).
+
+## Tree views
+
+The [**Tree views**](app:/tenants/{tenant}?tenants_tab=settings) card
+holds one **Default Organize By** per list: the keys its tree view
+groups by when the URL names none, comma-separated and in nesting order.
+A link that carries its own grouping, a bookmark or a page you return
+to, keeps it; the default applies to a bare visit.
+
+- **Tests** — label keys of the [tests tree](tests.md#grouping-and-filtering-the-list),
+  default `host, method`.
+- **Pipelines** — label keys of the
+  [pipeline tree](pipelines.md#grouping-and-filtering-the-list), or the
+  synthetic `host` and `name`; empty by default.
+- **Search** — keys of the [Search tree](search.md#tree-view), empty by
+  default. One list serves every traffic type: each keeps the keys it can
+  group by, in the order given, so `host, status` groups HTTP exchanges
+  by host then status and SSL errors by host alone.
+
+Keys the list cannot use (a label no test or pipeline carries, a
+dimension the search type lacks) are skipped. When none is left, or the
+field is empty, the list keeps its built-in default: `host` for tests
+and pipelines (or the first key if nothing carries a host), and the
+search type's own pair for Search (`host` and `path` for HTTP
+exchanges). The tests default belongs to the Testing group for export,
+import and the `update_tenant_testing` MCP tool; the other two are the
+Tree views group, written by `update_tenant_tree_views`.
+Fields: [Tree views](reference-settings.md#tree-views).
 
 ## Reverse proxy
 

@@ -286,6 +286,10 @@ defmodule ReactiveProxy.ExportImport.Exporter do
         "max_concurrent_connections" => tenant.max_concurrent_connections
       },
       "testing" => testing_section(tenant),
+      "tree_views" => %{
+        "default_pipeline_organize_by" => tenant.default_pipeline_organize_by || [],
+        "default_search_organize_by" => tenant.default_search_organize_by || []
+      },
       "reverse_proxy" => %{
         "reverse_proxy_enabled" => tenant.reverse_proxy_enabled,
         "max_reverse_sites" => tenant.max_reverse_sites

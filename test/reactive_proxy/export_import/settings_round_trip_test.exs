@@ -120,6 +120,9 @@ defmodule ReactiveProxy.ExportImport.SettingsRoundTripTest do
     staleness_window_hours: 48,
     staleness_check_interval_hours: 8,
     staleness_max_pending_candidates: 15,
+    # tree views
+    default_pipeline_organize_by: ["app", "endpoint"],
+    default_search_organize_by: ["host", "status"],
     # reverse proxy
     reverse_proxy_enabled: true,
     max_reverse_sites: 3

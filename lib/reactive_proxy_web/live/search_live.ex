@@ -6118,10 +6118,15 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp assign_tree_state(socket, params) do
     target = socket.assigns.target
     sort = parse_tree_sort(params["search_tree_sort"], target)
+    default_keys = default_tree_group_keys(target, tenant_search_organize_by(socket))
 
     socket
     |> assign(:view_mode, parse_view_mode(params["search_view"]))
-    |> assign(:tree_group_keys, parse_tree_group_keys(params["search_group_by"], target))
+    |> assign(:tree_default_group_keys, default_keys)
+    |> assign(
+      :tree_group_keys,
+      parse_tree_group_keys(params["search_group_by"], target, default_keys)
+    )
     |> assign(:tree_sort, sort)
     |> assign(:tree_sort_dir, parse_tree_sort_dir(params["search_tree_dir"], sort))
     |> assign(:tree_exchanges, [])
@@ -6170,23 +6175,43 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp default_tree_sort_dir(:time), do: :desc
   defp default_tree_sort_dir(_sort), do: :asc
 
-  defp parse_tree_group_keys(nil, target), do: target.default_tree_group_keys()
-  defp parse_tree_group_keys("", target), do: target.default_tree_group_keys()
-  defp parse_tree_group_keys(@no_group_sentinel, _target), do: []
+  # The grouping a bare URL opens with: the tenant's Search default from the
+  # Tree views settings, keeping the keys this target can group by, else the
+  # target's own. `tree_group_by_param/1` leaves exactly this out of the URL,
+  # so the two must agree.
+  defp default_tree_group_keys(target, tenant_keys) do
+    case known_tree_keys(tenant_keys, target) do
+      [] -> target.default_tree_group_keys()
+      keys -> keys
+    end
+  end
+
+  # The tenant record mount loaded, so a settings change applies on the next
+  # visit; the settings cache covers a socket whose tenant struct is another.
+  defp tenant_search_organize_by(%{assigns: %{current_tenant_id: tenant_id} = assigns}) do
+    case assigns[:current_tenant] do
+      %{id: ^tenant_id, default_search_organize_by: keys} -> keys || []
+      _ -> Settings.get_default_search_organize_by(tenant_id)
+    end
+  end
+
+  defp parse_tree_group_keys(nil, _target, default_keys), do: default_keys
+  defp parse_tree_group_keys("", _target, default_keys), do: default_keys
+  defp parse_tree_group_keys(@no_group_sentinel, _target, _default_keys), do: []
 
   # Keys the target does not know (another type's, or hand-edited) are
   # dropped; if none survive, the default grouping applies rather than a
   # flat list the user never asked for.
-  defp parse_tree_group_keys(str, target) when is_binary(str) do
-    dimensions = target.tree_dimensions()
-
-    case str
-         |> String.split(",", trim: true)
-         |> Enum.filter(&(&1 in dimensions))
-         |> Enum.uniq() do
-      [] -> target.default_tree_group_keys()
+  defp parse_tree_group_keys(str, target, default_keys) when is_binary(str) do
+    case known_tree_keys(String.split(str, ",", trim: true), target) do
+      [] -> default_keys
       keys -> keys
     end
+  end
+
+  defp known_tree_keys(keys, target) do
+    dimensions = target.tree_dimensions()
+    keys |> Enum.filter(&(&1 in dimensions)) |> Enum.uniq()
   end
 
   # Page size depends on the view mode: the table paginates at 20, the tree
@@ -6777,9 +6802,9 @@ defmodule ReactiveProxyWeb.SearchLive do
     end
   end
 
-  defp tree_group_by_param(%{tree_group_keys: keys, target: target}) do
+  defp tree_group_by_param(%{tree_group_keys: keys, tree_default_group_keys: default_keys}) do
     cond do
-      keys == target.default_tree_group_keys() -> nil
+      keys == default_keys -> nil
       keys == [] -> @no_group_sentinel
       true -> Enum.join(keys, ",")
     end

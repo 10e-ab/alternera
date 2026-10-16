@@ -213,6 +213,15 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :staleness_max_pending_candidates
   ]
 
+  # Default "Organize by" keys of the Pipelines and Search tree views. The
+  # Tests default (`default_test_organize_by`) predates this group and stays
+  # in `@testing_fields`, so older exports and the testing MCP tool keep
+  # carrying it; the settings UI edits all three on one card.
+  @tree_view_fields [
+    :default_pipeline_organize_by,
+    :default_search_organize_by
+  ]
+
   # Combined fields for backwards-compatible create/update actions
   @tenant_settings_fields @basic_fields ++
                             @masking_fields ++
@@ -225,6 +234,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
                             @monitor_fields ++
                             @connection_quota_fields ++
                             @testing_fields ++
+                            @tree_view_fields ++
                             @reverse_proxy_fields
 
   postgres do
@@ -236,6 +246,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
     migration_defaults allowed_inbound_protocols: "nil",
                        allowed_outbound_protocols: "nil",
                        default_test_organize_by: ~s(["host", "method"]),
+                       default_pipeline_organize_by: ~s([]),
+                       default_search_organize_by: ~s([]),
                        strip_mock_response_headers: ~s(["set-cookie"])
   end
 
@@ -454,6 +466,12 @@ defmodule ReactiveProxy.Accounts.Tenant do
       description "Update testing and auto-mock settings"
 
       change {ReactiveProxy.Testing.Changes.SweepCoveredCandidates, scope: :tenant}
+    end
+
+    update :update_tree_views do
+      accept @tree_view_fields
+      require_atomic? false
+      description "Update the default Organize by keys of the Pipelines and Search tree views"
     end
 
     update :update_reverse_proxy do
@@ -1401,6 +1419,20 @@ defmodule ReactiveProxy.Accounts.Tenant do
       public? true
     end
 
+    attribute :default_pipeline_organize_by, {:array, :string} do
+      description "Default label keys for organizing the pipeline list tree view; keys no pipeline carries are skipped, empty means host"
+      allow_nil? false
+      default []
+      public? true
+    end
+
+    attribute :default_search_organize_by, {:array, :string} do
+      description "Default keys for organizing the Search tree view; each search type keeps the keys it can group by, empty or none left means that type's own default"
+      allow_nil? false
+      default []
+      public? true
+    end
+
     attribute :auto_mock_create_enabled, :boolean do
       description "Whether auto-mock CREATE via REACTIVE-PROXY-TEST-CREATE header is enabled"
       allow_nil? false
@@ -1881,6 +1913,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
       {:monitor, :update_monitor, @monitor_fields},
       {:connection_quota, :update_connection_quota, @connection_quota_fields},
       {:testing, :update_testing, @testing_fields},
+      {:tree_views, :update_tree_views, @tree_view_fields},
       {:reverse_proxy, :update_reverse_proxy, @reverse_proxy_fields}
     ]
   end

@@ -9,6 +9,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.ViewStateTest do
 
     * `/pipelines?pipelines_group_by=none` honors the explicit choice without
       letting `maybe_set_default_group_keys` overwrite it.
+
+    * Dragging a pill writes the new order to the URL.
+
+    * Opening a pipeline from the tree keeps the list's query string, so
+      closing the editor returns to the same grouping.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
@@ -28,14 +33,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.ViewStateTest do
         role: :tenant_admin
       })
 
-    insert_pipeline(%{
-      tenant_id: tenant.id,
-      name: "R1",
-      host_pattern: "a.example.com",
-      priority: 10
-    })
+    pipeline =
+      insert_pipeline(%{
+        tenant_id: tenant.id,
+        name: "R1",
+        host_pattern: "a.example.com",
+        priority: 10
+      })
 
-    {:ok, conn: log_in_user(conn, user), tenant: tenant}
+    {:ok, conn: log_in_user(conn, user), tenant: tenant, pipeline: pipeline}
   end
 
   test "removing last group key writes pipelines_group_by=none to the URL", %{conn: conn} do
@@ -67,5 +73,61 @@ defmodule ReactiveProxyWeb.PipelinesLive.ViewStateTest do
 
     assert has_element?(view, "button[phx-click='remove_group_key'][phx-value-key='name']")
     refute has_element?(view, "button[phx-click='remove_group_key'][phx-value-key='host']")
+  end
+
+  test "the pills are draggable once there are two of them", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/pipelines?pipelines_group_by=host,name")
+
+    assert has_element?(view, "#pipelines-group-by-keys[phx-hook='SortableGroupBy']")
+    assert has_element?(view, "#pipelines-group-by-keys .group-key-pill.drag-handle")
+  end
+
+  test "reordering the pills writes the new order to the URL", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/pipelines?pipelines_group_by=host,name")
+
+    view
+    |> element("#pipelines-group-by-keys")
+    |> render_hook("reorder_group_keys", %{"from" => 1, "to" => 0})
+
+    assert assert_patch(view) =~ "pipelines_group_by=name%2Chost"
+  end
+
+  test "opening a pipeline from the tree keeps the grouping for the way back", %{
+    conn: conn,
+    pipeline: pipeline
+  } do
+    {:ok, view, _html} = live(conn, "/pipelines?pipelines_group_by=name&pipelines_expanded=0")
+
+    view |> element("#pipeline-tree-edit-#{pipeline.id}") |> render_click()
+
+    edit_path = assert_patch(view)
+    assert edit_path =~ "/pipelines/#{pipeline.id}/edit?"
+    assert edit_path =~ "pipelines_group_by=name"
+
+    render_click(view, "close_editor", %{})
+    {back, _flash} = assert_redirect(view)
+    assert back =~ "pipelines_group_by=name"
+  end
+
+  test "a bare visit groups by the tenant's default, skipping keys no pipeline carries", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    tenant
+    |> Ash.Changeset.for_update(:update_tree_views, %{
+      default_pipeline_organize_by: ["missing", "name"]
+    })
+    |> Ash.update!(authorize?: false)
+
+    ReactiveProxy.SettingsCache.update_tenant_settings_sync(
+      tenant.id,
+      Ash.get!(ReactiveProxy.Accounts.Tenant, tenant.id, authorize?: false)
+    )
+
+    {:ok, view, _html} = live(conn, "/pipelines")
+
+    assert has_element?(view, "button[phx-click='remove_group_key'][phx-value-key='name']")
+    refute has_element?(view, "button[phx-click='remove_group_key'][phx-value-key='host']")
+    refute has_element?(view, "button[phx-click='remove_group_key'][phx-value-key='missing']")
   end
 end

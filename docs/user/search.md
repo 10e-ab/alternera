@@ -535,7 +535,9 @@ column sorting rests on the scan and the time range alone (see
 **Tree** groups the current page of results in memory. It loads up to
 1,000 rows per page instead of 20 so that grouping is meaningful, and
 organises them by the keys shown as pills under **Organize by**: by
-default **host** then **path**; **url**, **method** and **status** can be
+default **host** then **path**, or the Search **Default Organize By** on
+the tenant's [**Tree views**](tenant-settings.md#tree-views) card;
+**url**, **method** and **status** can be
 added with **+ Add level**, removed with the pill's cross, and reordered
 by dragging when there is more than one. Removing every key gives a flat
 list. Hosts are lower-cased and an exchange without one files under

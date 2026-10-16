@@ -2995,6 +2995,127 @@
     </div>
   </div>
 
+  <%!-- Tree views: the default Organize by of each tree view --%>
+  <div
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
+    data-section="tree_views"
+  >
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+            Tree views <.help_link topic={:settings_tree_views} />
+          </h2>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+            The keys each list's tree view is organized by when its URL names none. Comma-separated; keys a list cannot group by are skipped.
+          </p>
+        </div>
+        <%= if @editing_section != "tree_views" do %>
+          <.reactive_action_link
+            variant="edit"
+            phx-click="edit_section"
+            phx-target={@myself}
+            phx-value-section="tree_views"
+            class="text-sm"
+            aria-label="Edit Tree View Settings"
+          >
+            Edit
+          </.reactive_action_link>
+        <% end %>
+      </div>
+
+      <%= if @editing_section == "tree_views" do %>
+        <.reactive_inline_form
+          id="edit-tree-views-form"
+          for={%{}}
+          phx-submit="save_section"
+          phx-change="update_form"
+          phx-target={@myself}
+          on_cancel="cancel_edit"
+          on_cancel_target={@myself}
+        >
+          <div class="space-y-4">
+            <div :for={
+              {field, label, placeholder, help} <- [
+                {"default_test_organize_by", "Tests", "host, method",
+                 "Label keys of the test tree. Leave empty to group by host."},
+                {"default_pipeline_organize_by", "Pipelines", "host",
+                 "Label keys of the pipeline tree, or the synthetic host and name. Leave empty to group by host."},
+                {"default_search_organize_by", "Search", "host, path",
+                 "Keys of the Search tree. Each search type keeps the keys it can group by; empty, or none of them, leaves that type's own default (host and path for HTTP)."}
+              ]
+            }>
+              <label
+                for={"tenant-settings-#{field}"}
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
+                {label} — Default Organize By
+              </label>
+              <input
+                type="text"
+                id={"tenant-settings-#{field}"}
+                name={"form[#{field}]"}
+                value={@form_data[field]}
+                placeholder={placeholder}
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              />
+              <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">{help}</p>
+            </div>
+
+            <%= if @error do %>
+              <.callout kind={:error} size={:sm}>{@error}</.callout>
+            <% end %>
+
+            <div class="flex justify-end space-x-3">
+              <button
+                type="button"
+                phx-click="cancel_edit"
+                phx-target={@myself}
+                class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </.reactive_inline_form>
+      <% else %>
+        <.reactive_detail_list>
+          <:item
+            :for={
+              {label, keys, fallback} <- [
+                {"Tests", @tenant.default_test_organize_by, "host"},
+                {"Pipelines", @tenant.default_pipeline_organize_by, "host"},
+                {"Search", @tenant.default_search_organize_by, "each search type's own"}
+              ]
+            }
+            label={label}
+          >
+            <%= if (keys || []) != [] do %>
+              <div class="flex flex-wrap gap-1">
+                <span
+                  :for={key <- keys}
+                  class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-300"
+                >
+                  {key}
+                </span>
+              </div>
+            <% else %>
+              <span class="text-gray-600 dark:text-gray-300 italic">
+                Built-in default ({fallback})
+              </span>
+            <% end %>
+          </:item>
+        </.reactive_detail_list>
+      <% end %>
+    </div>
+  </div>
+
   <%!-- Testing & Auto-Mock Settings --%>
   <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg overflow-hidden">
     <div class="px-4 py-5 sm:p-6">
@@ -3004,7 +3125,7 @@
             Testing & Auto-Mock <.help_link topic={:settings_testing} />
           </h2>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
-            Configure test list defaults and auto-mock header behavior
+            Configure auto-mock header behavior and how recorded tests are compared
           </p>
         </div>
         <%= if @editing_section != "testing" do %>
@@ -3032,26 +3153,6 @@
           on_cancel_target={@myself}
         >
           <div class="space-y-4">
-            <div>
-              <label
-                for="tenant-settings-default-test-organize-by"
-                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-              >
-                Default Organize By (label keys, comma-separated)
-              </label>
-              <input
-                type="text"
-                id="tenant-settings-default-test-organize-by"
-                name="form[default_test_organize_by]"
-                value={@form_data["default_test_organize_by"]}
-                placeholder="host, method"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-              />
-              <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-                Label keys used to organize the test tree view by default. Leave empty to group by host.
-              </p>
-            </div>
-
             <div>
               <label
                 for="tenant-settings-strip-mock-response-headers"
@@ -3420,21 +3521,6 @@
         </.reactive_inline_form>
       <% else %>
         <.reactive_detail_list>
-          <:item label="Default Organize By">
-            <%= if (@tenant.default_test_organize_by || []) != [] do %>
-              <div class="flex flex-wrap gap-1">
-                <%= for key <- @tenant.default_test_organize_by do %>
-                  <span class="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-300">
-                    {key}
-                  </span>
-                <% end %>
-              </div>
-            <% else %>
-              <span class="text-gray-600 dark:text-gray-300 italic">
-                None (no default grouping)
-              </span>
-            <% end %>
-          </:item>
           <:item label="Stripped Mock Response Headers">
             <%= if (@tenant.strip_mock_response_headers || []) != [] do %>
               {Enum.join(@tenant.strip_mock_response_headers, ", ")}

@@ -23,7 +23,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
 
       Returns settings organized into: basic, masking, recording, protocol,
       retention, rate_limits, pool, storage, monitor, connection_quota,
-      testing, reverse_proxy.
+      testing, tree_views, reverse_proxy.
       """
 
       run fn _input, context ->
@@ -530,6 +530,32 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       end
     end
 
+    action :update_tenant_tree_views, :map do
+      description """
+      Update the default Organize by keys of the Pipelines and Search tree
+      views. The Tests default is default_test_organize_by on
+      update_tenant_testing.
+
+      default_pipeline_organize_by lists pipeline label keys (or the
+      synthetic host and name); keys no pipeline carries are skipped, and an
+      empty list groups by host. default_search_organize_by applies to every
+      search type: each keeps the keys it can group by, and an empty list or
+      no usable key leaves that type's own default.
+      """
+
+      argument :default_pipeline_organize_by, {:array, :string} do
+        description "Default label keys for organizing the pipeline list tree view (empty = host)"
+      end
+
+      argument :default_search_organize_by, {:array, :string} do
+        description "Default keys for organizing the Search tree view (empty = each search type's own default)"
+      end
+
+      run fn input, context ->
+        do_update(context, input.arguments, :update_tree_views)
+      end
+    end
+
     action :update_tenant_reverse_proxy, :map do
       description """
       Update reverse-proxy enablement and per-tenant site limit.
@@ -577,6 +603,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
              :update_tenant_monitor,
              :update_tenant_connection_quota,
              :update_tenant_testing,
+             :update_tenant_tree_views,
              :update_tenant_reverse_proxy
            ]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}

@@ -107,6 +107,24 @@ defmodule ReactiveProxy.Mcp.SettingsToolsTest do
     end
   end
 
+  describe "update_tenant_tree_views" do
+    test "tenant_admin writes the pipeline and Search defaults", %{tenant: tenant} do
+      assert {:ok, _} =
+               run(
+                 :update_tenant_tree_views,
+                 %{
+                   default_pipeline_organize_by: ["app", "endpoint"],
+                   default_search_organize_by: ["host", "status"]
+                 },
+                 tenant
+               )
+
+      reloaded = reload(tenant)
+      assert reloaded.default_pipeline_organize_by == ["app", "endpoint"]
+      assert reloaded.default_search_organize_by == ["host", "status"]
+    end
+  end
+
   describe "update_tenant_testing" do
     test "tenant_admin writes the testing group, staleness knobs included", %{tenant: tenant} do
       assert {:ok, result} =
