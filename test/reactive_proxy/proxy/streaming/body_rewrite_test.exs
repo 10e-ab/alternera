@@ -235,6 +235,16 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
       assert BodyRewrite.pipelines_for([with_body, without], :request) == [with_body]
       assert BodyRewrite.pipelines_for([with_body, without], :response) == []
     end
+
+    test "keeps the pipelines before the last that asks, for their On error" do
+      header = [%{"type" => "headers", "add" => %{"x" => "1"}}]
+      [first] = pipelines(header)
+      [asking] = pipelines(@append)
+      [after_it] = pipelines(header)
+
+      assert BodyRewrite.pipelines_for([first, asking, after_it], :request) == [first, asking]
+      assert BodyRewrite.pipelines_for([first, after_it], :request) == []
+    end
   end
 
   describe "stream_or_hold/5" do

@@ -1046,7 +1046,10 @@ pipeline's walk with `:error`; the cascade stops there
 looks for an On error: the failing pipeline's, else the nearest earlier
 applied pipeline's that has one (`handle_error/5`, candidates in reverse
 cascade order). The body phases and the response phase do the same for
-their failures over the pipelines that ran them. On error runs in the
+their failures over the pipelines that ran them; a body phase runs over
+every applied pipeline up to the last one asking for that body
+(`BodyRewrite.pipelines_for/2`), so an earlier one with nothing to do on
+the body is still there for its On error. On error runs in the
 phase the error happened in: `on_error` is prepared twice, once per
 direction, and the copy for the error's side is walked; a Respond, a
 Fail and a phase-neutral step run in that phase whichever it is
