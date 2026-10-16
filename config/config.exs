@@ -787,7 +787,7 @@ config :logger,
 
 config :logger, :default_formatter,
   format: "$time $metadata[$level] $message\n",
-  metadata: [:request_id, :con_id, :ten_id, :exch_id]
+  metadata: [:request_id, :con_id, :ten_id, :exch_id, :trace_id]
 
 # Log rotation configuration
 # These values can be overridden via environment variables in runtime.exs

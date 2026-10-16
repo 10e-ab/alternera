@@ -20,6 +20,12 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
   @doc """
   Renders a modal dialog with backdrop.
 
+  The look: a light, translucent backdrop that leaves the page behind
+  readable, a bordered panel with a small shadow, the title on the left
+  with a close button (×) on the right when `on_cancel` is set, and a short
+  fade-and-scale when it opens and closes. Escape, the backdrop and × all
+  send `on_cancel`.
+
   The panel never grows past the viewport. The title stays at the top, the
   `:actions` float in the panel's bottom-right corner, and the body scrolls
   beneath them, so buttons belong in `:actions`: a button at the end of
@@ -88,10 +94,15 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
       phx-window-keydown={@on_cancel}
       phx-key="escape"
       phx-target={@on_cancel_target}
+      phx-mounted={show_modal_transition(@id)}
+      phx-remove={hide_modal_transition(@id)}
     >
-      <%!-- Background backdrop --%>
+      <%!-- Background backdrop: light and translucent, so the page the
+           modal opened over stays readable behind it. --%>
       <div
-        class="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity"
+        id={"#{@id}-backdrop"}
+        class="fixed inset-0 bg-zinc-50/90 dark:bg-zinc-600/90 transition-opacity"
+        aria-hidden="true"
         phx-click={@on_cancel}
         phx-target={@on_cancel_target}
       >
@@ -114,26 +125,41 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
             <div
               id={"#{@id}-panel"}
               class={[
-                "relative flex max-h-[calc(100dvh-2rem)] transform flex-col overflow-hidden rounded-lg bg-white dark:bg-gray-800 text-left shadow-xl transition-all w-full sm:my-8 sm:max-h-[calc(100dvh-4rem)]",
+                "relative flex max-h-[calc(100dvh-2rem)] transform flex-col overflow-hidden rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-left shadow-sm transition-all w-full sm:my-8 sm:max-h-[calc(100dvh-4rem)]",
                 @size_class
               ]}
             >
               <div
-                :if={@has_title}
-                class="shrink-0 bg-white dark:bg-gray-800 px-4 pt-8 text-center sm:px-6 sm:pt-6 sm:text-left"
+                :if={@has_title or @on_cancel}
+                class={[
+                  "flex shrink-0 items-center gap-4 bg-white dark:bg-gray-800 px-4 pt-4 sm:px-6",
+                  if(@has_title, do: "justify-between", else: "justify-end")
+                ]}
               >
                 <h2
-                  class="text-lg font-medium leading-6 text-gray-900 dark:text-gray-100"
+                  :if={@has_title}
+                  class="text-base md:text-lg font-semibold leading-6 text-gray-900 dark:text-gray-100"
                   id={"#{@id}-title"}
                 >
                   {@title}
                 </h2>
+                <button
+                  :if={@on_cancel}
+                  id={"#{@id}-close-x"}
+                  type="button"
+                  phx-click={@on_cancel}
+                  phx-target={@on_cancel_target}
+                  class="-mr-2 shrink-0 rounded p-2 text-gray-500 hover:opacity-60 dark:text-gray-400"
+                  aria-label="Close"
+                >
+                  <.icon name="hero-x-mark-solid" class="size-5" />
+                </button>
               </div>
               <div
                 id={"#{@id}-body"}
                 class={[
                   "min-h-0 flex-1 overflow-y-auto bg-white dark:bg-gray-800 px-4 text-left sm:px-6",
-                  if(@has_title, do: "pt-4", else: "pt-8 sm:pt-6"),
+                  if(@has_title or @on_cancel, do: "pt-4", else: "pt-8 sm:pt-6"),
                   if(@actions != [], do: "pb-28 sm:pb-20", else: "pb-4")
                 ]}
               >
@@ -157,6 +183,38 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
       </div>
     </div>
     """
+  end
+
+  # Opening and closing: the backdrop fades, the panel fades and scales up
+  # from slightly below. Run by the client as the modal is added to and
+  # removed from the page, so a server-driven `:if` animates too.
+  defp show_modal_transition(id) do
+    %JS{}
+    |> JS.transition({"transition-opacity ease-out duration-300", "opacity-0", "opacity-100"},
+      to: "##{id}-backdrop",
+      time: 300
+    )
+    |> JS.transition(
+      {"transition-all transform ease-out duration-300",
+       "opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95",
+       "opacity-100 translate-y-0 sm:scale-100"},
+      to: "##{id}-panel",
+      time: 300
+    )
+  end
+
+  defp hide_modal_transition(id) do
+    %JS{}
+    |> JS.transition({"transition-opacity ease-in duration-200", "opacity-100", "opacity-0"},
+      to: "##{id}-backdrop",
+      time: 200
+    )
+    |> JS.transition(
+      {"transition-all transform ease-in duration-200", "opacity-100 translate-y-0 sm:scale-100",
+       "opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"},
+      to: "##{id}-panel",
+      time: 200
+    )
   end
 
   defp size_class("sm"), do: "sm:max-w-sm"

@@ -16,6 +16,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias ReactiveProxy.Pipelines.DeletedNames
   alias ReactiveProxy.Proxy.ExchangeMetadata
   alias ReactiveProxy.Proxy.Streaming.Termination
+  alias ReactiveProxy.Proxy.TraceContext
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.RecordCache
   alias ReactiveProxy.ReverseProxy.SiteCache
@@ -66,6 +67,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                                "included; each step's own time is in the pipeline " <>
                                "executions. Waiting for a held body is in none of them."
 
+  # A member opened in the trace modal shows its Request Summary only; the
+  # operator opens the rest group by group.
+  @trace_collapsed_groups @details_groups -- ["request"]
+
   @doc "Group keys accepted by the `details_collapsed` URL param / group toggle events."
   def details_groups, do: @details_groups
 
@@ -79,6 +84,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :show_file_storage_buttons, :boolean, default: false
   attr :recording_mode, :atom, default: :record_all
   attr :id_prefix, :string, default: "actions"
+
+  attr :show_replay, :boolean,
+    default: true,
+    doc: "Offer Replay, which opens the page's replay modal; off inside another modal"
 
   attr :probes_enabled, :boolean, default: false
 
@@ -133,7 +142,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               addressed through the dropdown's id and their phx-click. --%>
         <div class="py-1">
           <button
-            :if={@can_create_test && replayable_exchange?(@exchange)}
+            :if={@show_replay && @can_create_test && replayable_exchange?(@exchange)}
             type="button"
             phx-click="replay_exchange"
             phx-value-request_id={@exchange.id}
@@ -356,7 +365,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :call_links, :boolean,
     default: false,
     doc:
-      "Show the linked-calls links in expanded rows (`exchange_call_links/1`); the target must handle `show_parent_exchange` and `show_exchange_calls`."
+      "Show the linked-calls links and the trace panel in expanded rows (`exchange_call_links/1`, `exchange_trace_panel/1`); the target must handle `show_parent_exchange`, `show_exchange_calls` and `open_trace_modal`."
 
   attr :sort_field, :atom, default: :id
   attr :sort_direction, :atom, default: :desc
@@ -621,6 +630,36 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   attr :group_toggle_target, :any, default: nil
 
+  attr :dom_id_prefix, :string,
+    default: "",
+    doc: """
+    Put before every DOM id the details and their parts build from the
+    exchange, for a second copy of the same exchange on the page (the
+    monitor's trace modal over a table row expanded on that exchange):
+    duplicate ids break the hooks (copy buttons, body panes) and the JS
+    commands that address them. The default renders the ids as they always
+    were.
+    """
+
+  attr :collapsed_groups, :list,
+    default: [],
+    doc: """
+    Keys from `details_groups/0` whose group is drawn collapsed, in client
+    mode only (`group_toggle_event` nil): each still opens and closes on its
+    title. The monitor's trace modal opens a member with only Request
+    Summary showing. Server mode follows its `[data-collapsed-groups]`
+    ancestor and ignores this.
+    """
+
+  attr :page_actions, :boolean,
+    default: true,
+    doc: """
+    Render the controls that act on the page around the details: Replay and
+    the Pipelines group's Show, which open a modal of the page's own, and the
+    connection Show links, which switch the monitor to its Connections tab.
+    Off where the details are themselves shown in a modal.
+    """
+
   def http_exchange_details(assigns) do
     # Normalize the exchange data structure
     # It can come in two formats:
@@ -677,18 +716,19 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     <%= if @has_full_details do %>
       <.details_grid>
         <%!-- Request Details --%>
-        <.details_section title="Request" id={"req-section-#{@full_exchange.id}"}>
+        <.details_section title="Request" id={"#{@dom_id_prefix}req-section-#{@full_exchange.id}"}>
           <.details_subsection
             title="Request Summary"
-            id={"req-summary-#{@full_exchange.id}"}
+            id={"#{@dom_id_prefix}req-summary-#{@full_exchange.id}"}
             toggle_event={@group_toggle_event}
             toggle_target={@group_toggle_target}
             group="request"
+            collapsed={"request" in @collapsed_groups}
           >
             <.details_field
               label="Exchange ID"
               value={@full_exchange.id}
-              id={"copy-exchange-id-#{@full_exchange.id}"}
+              id={"#{@dom_id_prefix}copy-exchange-id-#{@full_exchange.id}"}
               copy
               monospace
             />
@@ -696,7 +736,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <.details_field
               label="URL"
               value={display_url(@request.url)}
-              id={"copy-url-#{@request.id}"}
+              id={"#{@dom_id_prefix}copy-url-#{@request.id}"}
               copy
               monospace
               break_all
@@ -710,7 +750,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               :if={Map.get(@full_exchange, :forwarded_url)}
               label="Forwarded To"
               value={display_url(Map.get(@full_exchange, :forwarded_url))}
-              id={"copy-forwarded-url-#{@full_exchange.id}"}
+              id={"#{@dom_id_prefix}copy-forwarded-url-#{@full_exchange.id}"}
               copy
               monospace
               break_all
@@ -720,7 +760,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               :if={Map.get(@full_exchange, :forwarded_host)}
               label="Forwarded Host"
               value={Map.get(@full_exchange, :forwarded_host)}
-              id={"forwarded-host-#{@full_exchange.id}"}
+              id={"#{@dom_id_prefix}forwarded-host-#{@full_exchange.id}"}
               monospace
               break_all
             />
@@ -754,10 +794,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
           <.details_subsection
             title="Client"
-            id={"req-client-#{@full_exchange.id}"}
+            id={"#{@dom_id_prefix}req-client-#{@full_exchange.id}"}
             toggle_event={@group_toggle_event}
             toggle_target={@group_toggle_target}
             group="client"
+            collapsed={"client" in @collapsed_groups}
           >
             <.details_field
               :if={@request.client_ip}
@@ -806,10 +847,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
           <.details_subsection
             title="Transport"
-            id={"req-transport-#{@full_exchange.id}"}
+            id={"#{@dom_id_prefix}req-transport-#{@full_exchange.id}"}
             toggle_event={@group_toggle_event}
             toggle_target={@group_toggle_target}
             group="transport"
+            collapsed={"transport" in @collapsed_groups}
           >
             <.protocol_flow exchange={@full_exchange} />
 
@@ -841,7 +883,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
             <div
               :if={SiteCache.installation_enabled?()}
-              id={"exchange-direction-#{@full_exchange.id}"}
+              id={"#{@dom_id_prefix}exchange-direction-#{@full_exchange.id}"}
             >
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Direction:</span>
               <div class="mt-1 flex items-center gap-2">
@@ -860,7 +902,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   which names the pipeline and the step. --%>
             <div
               :if={transport_upstream_text(@full_exchange)}
-              id={"exchange-upstream-#{@full_exchange.id}"}
+              id={"#{@dom_id_prefix}exchange-upstream-#{@full_exchange.id}"}
             >
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
                 Upstream:
@@ -876,7 +918,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <%!-- Feature 038: how the exchange ended. Delivered rows say so
                   too — a NULL termination is a row recorded before outcomes
                   were tracked, which is the same statement. --%>
-            <div id={"exchange-termination-#{@full_exchange.id}"}>
+            <div id={"#{@dom_id_prefix}exchange-termination-#{@full_exchange.id}"}>
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
                 Termination:
               </span>
@@ -907,7 +949,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               :if={Map.get(@full_exchange, :reverse_site_id)}
               label="Reverse Site ID"
               value={Map.get(@full_exchange, :reverse_site_id)}
-              id={"copy-reverse-site-id-#{@full_exchange.id}"}
+              id={"#{@dom_id_prefix}copy-reverse-site-id-#{@full_exchange.id}"}
               copy
               monospace
             />
@@ -919,6 +961,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               }
               inbound_connection_id={Map.get(@full_exchange, :inbound_connection_id)}
               outbound_connection_id={Map.get(@full_exchange, :outbound_connection_id)}
+              show_links={@page_actions}
               target={@target}
             />
 
@@ -927,6 +970,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               exchange_id={@full_exchange.id}
               parent_exchange_id={Map.get(@full_exchange, :parent_exchange_id)}
               call_count={Map.get(@full_exchange, :call_count, 0)}
+              target={@target}
+            />
+
+            <.exchange_trace_panel
+              :if={@call_links && Map.has_key?(@full_exchange, :trace_count)}
+              exchange={@full_exchange}
+              count={@full_exchange.trace_count}
               target={@target}
             />
           </.details_subsection>
@@ -939,16 +989,19 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             tenant_id={@tenant_id}
             peek={@peek}
             return_to={@return_to}
+            dom_id_prefix={@dom_id_prefix}
             toggle_event={@group_toggle_event}
             toggle_target={@group_toggle_target}
+            collapsed={"test_execution" in @collapsed_groups}
           />
 
           <.details_subsection
             title="Request Content"
-            id={"req-content-#{@full_exchange.id}"}
+            id={"#{@dom_id_prefix}req-content-#{@full_exchange.id}"}
             toggle_event={@group_toggle_event}
             toggle_target={@group_toggle_target}
             group="req_content"
+            collapsed={"req_content" in @collapsed_groups}
           >
             <.details_kv_list
               :if={
@@ -965,7 +1018,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   :headers
                 )
               }
-              id={"request-headers-#{@request.id}"}
+              id={"#{@dom_id_prefix}request-headers-#{@request.id}"}
               label="Headers"
               region_label="Request headers"
               filter_field={if @show_filter_buttons, do: "headers"}
@@ -990,7 +1043,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   :headers
                 )
               }
-              id={"request-trailing-headers-#{@request.id}"}
+              id={"#{@dom_id_prefix}request-trailing-headers-#{@request.id}"}
               label="Trailing Headers"
               region_label="Request trailing headers"
               show_filter_buttons={false}
@@ -1014,7 +1067,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   :query_params
                 )
               }
-              id={"query-params-#{@request.id}"}
+              id={"#{@dom_id_prefix}query-params-#{@request.id}"}
               label="Query Parameters"
               filter_field={if @show_filter_buttons, do: "query_params"}
               show_filter_buttons={@show_filter_buttons}
@@ -1034,14 +1087,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               tenant_id={@tenant_id}
               peek={@peek}
               peek_ref={@peek && http_peek_ref(@full_exchange, "request_body")}
-              id={"request-body-container-#{@request.id}"}
+              body_id={prefixed_body_id(@dom_id_prefix, "probe", @full_exchange)}
+              id={"#{@dom_id_prefix}request-body-container-#{@request.id}"}
               target={@target}
             />
           </.details_subsection>
         </.details_section>
 
         <%!-- Response Details --%>
-        <.details_section title="Response" id={"resp-section-#{@full_exchange.id}"}>
+        <.details_section title="Response" id={"#{@dom_id_prefix}resp-section-#{@full_exchange.id}"}>
           <:actions>
             <.actions_dropdown
               exchange={@full_exchange}
@@ -1052,17 +1106,19 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               probes_enabled={@probes_enabled}
               can_create_test={@can_create_test}
               can_create_pipeline={@can_create_pipeline}
-              id_prefix="detail"
+              id_prefix={"#{@dom_id_prefix}detail"}
+              show_replay={@page_actions}
               target={@target}
             />
           </:actions>
           <div :if={@response} class="space-y-3">
             <.details_subsection
               title="Response Summary"
-              id={"resp-summary-#{@full_exchange.id}"}
+              id={"#{@dom_id_prefix}resp-summary-#{@full_exchange.id}"}
               toggle_event={@group_toggle_event}
               toggle_target={@group_toggle_target}
               group="response"
+              collapsed={"response" in @collapsed_groups}
             >
               <.details_field
                 label="Status"
@@ -1108,10 +1164,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
             <.details_subsection
               title="Timing"
-              id={"resp-timing-#{@response.id || @request.id}"}
+              id={"#{@dom_id_prefix}resp-timing-#{@response.id || @request.id}"}
               toggle_event={@group_toggle_event}
               toggle_target={@group_toggle_target}
               group="timing"
+              collapsed={"timing" in @collapsed_groups}
             >
               <.details_field
                 label="Response Time"
@@ -1160,7 +1217,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 label="Metadata"
               >
                 <div
-                  id={"exchange-metadata-#{@response.id || @request.id}"}
+                  id={"#{@dom_id_prefix}exchange-metadata-#{@response.id || @request.id}"}
                   class="text-sm text-gray-600 dark:text-gray-300"
                 >
                   <p :for={line <- metadata_lines(Map.get(@response, :metadata))}>{line}</p>
@@ -1175,7 +1232,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 }
                 label="Retries"
                 value={to_string(@response.retry_count)}
-                id={"copy-retry-count-#{@response.id || @request.id}"}
+                id={"#{@dom_id_prefix}copy-retry-count-#{@response.id || @request.id}"}
                 copy
               />
             </.details_subsection>
@@ -1189,16 +1246,20 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               tenant_id={@tenant_id}
               return_to={@return_to}
               target={@target}
+              dom_id_prefix={@dom_id_prefix}
+              page_actions={@page_actions}
               toggle_event={@group_toggle_event}
               toggle_target={@group_toggle_target}
+              collapsed={"pipelines" in @collapsed_groups}
             />
 
             <.details_subsection
               title="Response Content"
-              id={"resp-content-#{@response.id || @request.id}"}
+              id={"#{@dom_id_prefix}resp-content-#{@response.id || @request.id}"}
               toggle_event={@group_toggle_event}
               toggle_target={@group_toggle_target}
               group="resp_content"
+              collapsed={"resp_content" in @collapsed_groups}
             >
               <.details_kv_list
                 :if={
@@ -1215,7 +1276,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     :headers
                   )
                 }
-                id={"response-headers-#{@response.id || @request.id}"}
+                id={"#{@dom_id_prefix}response-headers-#{@response.id || @request.id}"}
                 label="Headers"
                 region_label="Response headers"
                 show_filter_buttons={false}
@@ -1239,7 +1300,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                     :headers
                   )
                 }
-                id={"response-trailing-headers-#{@response.id || @request.id}"}
+                id={"#{@dom_id_prefix}response-trailing-headers-#{@response.id || @request.id}"}
                 label="Trailing Headers"
                 region_label="Response trailing headers"
                 show_filter_buttons={false}
@@ -1255,7 +1316,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 tenant_id={@tenant_id}
                 peek={@peek}
                 peek_ref={@peek && http_peek_ref(@full_exchange, "response_body")}
-                id={"response-body-container-#{@response.id || @request.id}"}
+                body_id={prefixed_body_id(@dom_id_prefix, "response", @full_exchange)}
+                id={"#{@dom_id_prefix}response-body-container-#{@response.id || @request.id}"}
                 target={@target}
               />
             </.details_subsection>
@@ -1283,8 +1345,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             tenant_id={@tenant_id}
             return_to={@return_to}
             target={@target}
+            dom_id_prefix={@dom_id_prefix}
+            page_actions={@page_actions}
             toggle_event={@group_toggle_event}
             toggle_target={@group_toggle_target}
+            collapsed={"pipelines" in @collapsed_groups}
           />
         </.details_section>
       </.details_grid>
@@ -1296,8 +1361,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :tenant_id, :string, default: nil
   attr :return_to, :string, default: nil
   attr :target, :any, default: nil
+  attr :dom_id_prefix, :string, default: ""
+  attr :page_actions, :boolean, default: true
   attr :toggle_event, :string, default: nil
   attr :toggle_target, :any, default: nil
+  attr :collapsed, :boolean, default: false
 
   # The collapsible Pipelines group of an expanded exchange: the pipelines
   # that applied (mode, request-head time, a Show link to the Pipeline Executions
@@ -1333,12 +1401,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     <.details_subsection
       :if={@show?}
       title="Pipelines"
-      id={"exchange-pipelines-section-#{@exchange.id}"}
+      id={"#{@dom_id_prefix}exchange-pipelines-section-#{@exchange.id}"}
       toggle_event={@toggle_event}
       toggle_target={@toggle_target}
       group="pipelines"
+      collapsed={@collapsed}
     >
-      <div id={"exchange-applied-pipelines-#{@exchange.id}"}>
+      <div id={"#{@dom_id_prefix}exchange-applied-pipelines-#{@exchange.id}"}>
         <div class="flex flex-wrap items-center gap-x-4 gap-y-1 mb-1">
           <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
             Applied Pipelines:
@@ -1359,7 +1428,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   badge shows their sum. --%>
             <span
               :if={@pieces}
-              id={"exchange-pipeline-time-#{@exchange.id}"}
+              id={"#{@dom_id_prefix}exchange-pipeline-time-#{@exchange.id}"}
               class="text-gray-500 dark:text-gray-300"
               title={pipeline_time_explanation()}
             >
@@ -1374,7 +1443,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                   read as the cost of the whole pipeline. --%>
             <span
               :if={!@pieces && @time}
-              id={"exchange-pipeline-head-time-#{@exchange.id}"}
+              id={"#{@dom_id_prefix}exchange-pipeline-head-time-#{@exchange.id}"}
               class="text-gray-500 dark:text-gray-300"
               title={pipeline_head_time_explanation()}
             >
@@ -1385,8 +1454,9 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             </span>
           </div>
           <button
+            :if={@page_actions}
             type="button"
-            id={"show-pipeline-executions-#{@exchange.id}"}
+            id={"#{@dom_id_prefix}show-pipeline-executions-#{@exchange.id}"}
             phx-click="show_pipeline_executions"
             phx-value-exchange-id={@exchange.id}
             phx-target={@target}
@@ -1400,7 +1470,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               with its reason. --%>
         <p
           :if={@skipped_entries > 0}
-          id={"exchange-pipelines-skipped-#{@exchange.id}"}
+          id={"#{@dom_id_prefix}exchange-pipelines-skipped-#{@exchange.id}"}
           class="mt-1 text-xs text-amber-700 dark:text-amber-300"
         >
           {@skipped_entries} {if @skipped_entries == 1,
@@ -1411,7 +1481,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               ran, with the pipeline and the step from the executions. --%>
         <div
           :if={@outcome}
-          id={"exchange-pipeline-outcome-#{@exchange.id}"}
+          id={"#{@dom_id_prefix}exchange-pipeline-outcome-#{@exchange.id}"}
           class="mt-1 flex flex-wrap items-center gap-2"
         >
           <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Outcome:</span>
@@ -1420,14 +1490,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             on_error={Map.get(@exchange, :on_error)}
           />
           <.outcome_sentence
-            id={"exchange-pipeline-outcome-text-#{@exchange.id}"}
+            id={"#{@dom_id_prefix}exchange-pipeline-outcome-text-#{@exchange.id}"}
             segments={@outcome}
           />
         </div>
         <ul class="mt-1 space-y-2">
           <li
             :for={{pipeline_info, index} <- Enum.with_index(@pipelines_info)}
-            id={"exchange-applied-pipeline-#{@exchange.id}-#{index}"}
+            id={"#{@dom_id_prefix}exchange-applied-pipeline-#{@exchange.id}-#{index}"}
           >
             <div class="flex items-center gap-2">
               <.icon
@@ -1460,7 +1530,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 <button
                   type="button"
                   phx-hook="CopyContent"
-                  id={"copy-pipeline-id-expanded-#{applied_pipeline_id(pipeline_info)}-#{@exchange.id}"}
+                  id={"#{@dom_id_prefix}copy-pipeline-id-expanded-#{applied_pipeline_id(pipeline_info)}-#{@exchange.id}"}
                   data-copy-text={applied_pipeline_id(pipeline_info)}
                   class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
                   title="Copy pipeline ID to clipboard"
@@ -1469,7 +1539,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 </button>
                 <.link
                   :if={pipeline_info.id}
-                  id={"show-pipeline-#{pipeline_info.id}-#{@exchange.id}"}
+                  id={"#{@dom_id_prefix}show-pipeline-#{pipeline_info.id}-#{@exchange.id}"}
                   navigate={
                     PipelineExecutionComponents.pipeline_show_path(
                       pipeline_info.id,
@@ -1486,7 +1556,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                       refreshes return_to at click time. --%>
                 <.link
                   :if={pipeline_info.id}
-                  id={"edit-pipeline-#{pipeline_info.id}-#{@exchange.id}"}
+                  id={"#{@dom_id_prefix}edit-pipeline-#{pipeline_info.id}-#{@exchange.id}"}
                   navigate={
                     PipelineExecutionComponents.pipeline_edit_path(
                       pipeline_info.id,
@@ -1507,7 +1577,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
       <ExchangeChanges.changes
         :if={@changes}
-        id={"exchange-pipeline-changes-#{@exchange.id}"}
+        id={"#{@dom_id_prefix}exchange-pipeline-changes-#{@exchange.id}"}
         changes={@changes}
         stacked
         heading={:plain}
@@ -2218,6 +2288,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   # The ref of one masked value of an exchange (or of one of its lists of
   # them), which its peek button names. The row and the record are the same.
+  # The DOM id of a body pane under `dom_id_prefix`: nil without one, which
+  # leaves `body_display/1` its own default (`body-<type>-<record id>`).
+  defp prefixed_body_id("", _body_type, _exchange), do: nil
+
+  defp prefixed_body_id(prefix, body_type, exchange),
+    do: "#{prefix}body-#{body_type}-#{exchange.id}"
+
   defp http_peek_ref(exchange, field),
     do: MaskedValue.peek_ref("http", exchange.id, exchange.id, field)
 
@@ -3268,11 +3345,19 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   attr :return_to, :string, default: nil
 
+  attr :dom_id_prefix, :string,
+    default: "",
+    doc: "Put before every DOM id, as `http_exchange_details/1`'s `dom_id_prefix`"
+
   attr :toggle_event, :string,
     default: nil,
     doc: "Group toggle event, as `http_exchange_details/1`'s `group_toggle_event`"
 
   attr :toggle_target, :any, default: nil
+
+  attr :collapsed, :boolean,
+    default: false,
+    doc: "Draw the group collapsed, as `http_exchange_details/1`'s `collapsed_groups`"
 
   def test_execution_details(assigns) do
     test = load_test(assigns.test_executed, assigns.test_id, assigns.tenant_id)
@@ -3311,10 +3396,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     <.details_subsection
       :if={@test_executed && @test}
       title="Test Execution"
-      id={"exchange-test-section-#{@exchange_id || @test.id}"}
+      id={"#{@dom_id_prefix}exchange-test-section-#{@exchange_id || @test.id}"}
       toggle_event={@toggle_event}
       toggle_target={@toggle_target}
       group="test_execution"
+      collapsed={@collapsed}
     >
       <.details_field label="Name" value={@test.name} />
       <.details_field
@@ -3363,14 +3449,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <%= if @assertion_results["assertions"] do %>
             <.assertion_result_group
               :if={@request_rows != []}
-              id={"exchange-test-request-assertions-#{@exchange_id || @test.id}"}
+              id={"#{@dom_id_prefix}exchange-test-request-assertions-#{@exchange_id || @test.id}"}
               label="Request assertions"
               rows={@request_rows}
               peek_target={@peek && @peek.target}
             />
             <.assertion_result_group
               :if={@response_rows != []}
-              id={"exchange-test-response-assertions-#{@exchange_id || @test.id}"}
+              id={"#{@dom_id_prefix}exchange-test-response-assertions-#{@exchange_id || @test.id}"}
               label="Response assertions"
               rows={@response_rows}
               peek_target={@peek && @peek.target}
@@ -3392,7 +3478,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           <button
             type="button"
             phx-hook="CopyContent"
-            id={"copy-test-id-expanded-#{@test.id}"}
+            id={"#{@dom_id_prefix}copy-test-id-expanded-#{@test.id}"}
             data-copy-text={@test.id}
             class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
             title="Copy test ID to clipboard"
@@ -3418,7 +3504,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <button
               type="button"
               phx-hook="CopyContent"
-              id={"copy-execution-id-expanded-#{@test_execution.id}"}
+              id={"#{@dom_id_prefix}copy-execution-id-expanded-#{@test_execution.id}"}
               data-copy-text={@test_execution.id}
               class="inline-flex items-center p-1 text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors duration-150"
               title="Copy execution ID to clipboard"
@@ -3445,6 +3531,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   """
   attr :inbound_connection_id, :string, default: nil
   attr :outbound_connection_id, :string, default: nil
+
+  attr :show_links, :boolean,
+    default: true,
+    doc: "Offer the Show links, which switch the monitor to its Connections tab"
+
   attr :target, :any, default: nil
 
   def connection_info(assigns) do
@@ -3459,6 +3550,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           {@inbound_connection_id}
         </code>
         <button
+          :if={@show_links}
           type="button"
           data-no-expand
           aria-label="Show inbound connection"
@@ -3477,6 +3569,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           {@outbound_connection_id}
         </code>
         <button
+          :if={@show_links}
           type="button"
           data-no-expand
           aria-label="Show outbound connection"
@@ -3552,6 +3645,356 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     </div>
     """
   end
+
+  @doc """
+  The trace an expanded exchange belongs to (feature 054): the trace id as
+  32 hex with a copy button, how many exchanges it has and, when that is
+  more than the exchange itself, a "Show trace" button (`open_trace_modal`)
+  that opens the trace over the table (`trace_modal_body/1`), leaving the
+  table and its filters as they were.
+
+  Cost: `count` is read when the row is expanded (the HTTP tab's
+  `put_trace/2`), never per table row: nothing for a trace of one, one
+  indexed count otherwise. The panel itself reads nothing; the members are
+  read once, when the modal is opened.
+  """
+  attr :exchange, :map, required: true
+  attr :count, :integer, required: true
+  attr :target, :any, default: nil
+
+  def exchange_trace_panel(assigns) do
+    assigns =
+      assigns
+      |> assign(:exchange_id, assigns.exchange.id)
+      |> assign(:trace_hex, assigns.exchange |> TraceContext.effective() |> TraceContext.to_hex())
+
+    ~H"""
+    <div id={"exchange-trace-#{@exchange_id}"} class="mt-4">
+      <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+        Trace
+      </h4>
+      <div class="flex flex-wrap items-center gap-2">
+        <code
+          id={"exchange-trace-id-#{@exchange_id}"}
+          class="font-mono text-xs text-gray-700 dark:text-gray-300 break-all"
+        >{@trace_hex}</code>
+        <.copy_button
+          id={"copy-trace-id-#{@exchange_id}"}
+          text={@trace_hex}
+          title="Copy the trace id to clipboard"
+        />
+        <span
+          id={"exchange-trace-count-#{@exchange_id}"}
+          class="text-xs text-gray-500 dark:text-gray-400"
+        >
+          {@count} {if @count == 1, do: "exchange", else: "exchanges"}
+        </span>
+        <button
+          :if={@count > 1}
+          type="button"
+          id={"exchange-trace-show-#{@exchange_id}"}
+          data-no-expand
+          title="Show this trace's exchanges"
+          phx-click="open_trace_modal"
+          phx-value-id={@exchange_id}
+          phx-target={@target}
+          class="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
+        >
+          <%!-- A literal span rather than <.icon>: this renders inside a
+                stream row, where a static class is shared across the diff. --%>
+          <span class="hero-share w-3 h-3" /> Show trace
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
+  The body of the trace modal (feature 054), opened from an expanded
+  exchange's trace panel over the table. `modal` is what the HTTP tab's
+  `open_trace_modal` assigned, from one members read
+  (`ExchangeTrace.members/3`): `trace_hex`, `opened_from` (the exchange it
+  was opened from), `count`, and either `status: :ok` with `nodes`
+  (`ExchangeTrace.tree/1`), `shown` and `more?`, or `status: :error`.
+  Rendering reads nothing.
+
+  Each member is one line, indented by its depth in the tree, with a
+  waterfall bar placed on the trace's span (the earliest `requested_at` to
+  the latest `requested_at + response_time_us`). Every member but the one
+  the modal was opened from has an "Open" button (`show_parent_exchange`);
+  a capped trace offers the trace filter (`show_trace`) in the footer. Both
+  close the modal; nothing else here changes the table.
+
+  A member's line is a button (`toggle_trace_member`) that opens the
+  member's details under it, in the modal, and closes them again; several
+  can be open at once. `modal.expanded` holds the open members and
+  `modal.details` what the HTTP tab read for each: the exchange, drawn with
+  `http_exchange_details/1`, or `:error`, drawn as one line. The details
+  are drawn as an expanded table row's are, with `detail_attrs` (the
+  table's masking, peek, tenant and permission attrs), and without what
+  acts on the table or opens a modal over this one: no filter buttons, no
+  call links or trace panel, no Replay, no Pipeline Executions Show, no
+  connection Show (`page_actions`). Their DOM ids carry the
+  `trace-modal-` prefix, so a member also expanded in the table behind the
+  modal does not repeat the table's ids. Their groups collapse on the
+  client: the server mode keeps the collapsed groups in the URL, which
+  would collapse the table's too. A member opens with only Request Summary
+  showing (`collapsed_groups`); a group the operator opens stays open
+  while the member is, and closing the member drops its details from the
+  page, so it opens again with only Request Summary.
+  """
+  attr :modal, :map, required: true
+  attr :timezone, :string, default: "UTC"
+  attr :target, :any, default: nil
+
+  attr :detail_attrs, :map,
+    default: %{},
+    doc: "Attrs for `http_exchange_details/1` of an open member, as the table passes them"
+
+  def trace_modal_body(%{modal: %{status: :error}} = assigns) do
+    ~H"""
+    <.trace_modal_heading modal={@modal} span={nil} timezone={@timezone} />
+    <p id="trace-modal-error" class="mt-4 text-sm text-red-600 dark:text-red-400">
+      Could not read the exchanges of this trace.
+    </p>
+    """
+  end
+
+  def trace_modal_body(assigns) do
+    rows = flatten_trace(assigns.modal.nodes, 0)
+    span = trace_span(Enum.map(rows, fn {node, _depth} -> node.exchange end))
+
+    assigns =
+      assigns
+      |> assign(:rows, rows)
+      |> assign(:span, span)
+      |> assign(:trace_collapsed_groups, @trace_collapsed_groups)
+
+    ~H"""
+    <.trace_modal_heading modal={@modal} span={@span} timezone={@timezone} />
+    <ul id="trace-modal-members" class="mt-4 space-y-1 text-xs">
+      <li
+        :for={{node, depth} <- @rows}
+        id={"trace-modal-member-#{node.exchange.id}"}
+        data-depth={depth}
+        data-current={node.exchange.id == @modal.opened_from}
+        data-expanded={trace_member_open?(@modal, node.exchange.id)}
+      >
+        <p
+          :if={node.orphan?}
+          id={"trace-modal-orphan-#{node.exchange.id}"}
+          class="italic text-gray-400 dark:text-gray-500"
+          style={trace_indent(depth)}
+        >
+          … older exchange no longer retained
+        </p>
+        <div class="flex items-center gap-3">
+          <button
+            type="button"
+            id={"trace-modal-toggle-#{node.exchange.id}"}
+            phx-click="toggle_trace_member"
+            phx-value-id={node.exchange.id}
+            phx-target={@target}
+            aria-expanded={to_string(trace_member_open?(@modal, node.exchange.id))}
+            aria-controls={"trace-modal-detail-#{node.exchange.id}"}
+            title={
+              if(trace_member_open?(@modal, node.exchange.id),
+                do: "Hide this exchange's details",
+                else: "Show this exchange's details"
+              )
+            }
+            class={[
+              "flex flex-1 min-w-0 items-center gap-2 rounded text-left text-gray-700 dark:text-gray-300",
+              "cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50",
+              "focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500",
+              node.exchange.id == @modal.opened_from &&
+                "font-semibold text-gray-900 dark:text-gray-100"
+            ]}
+            style={trace_indent(depth)}
+          >
+            <.icon
+              name="hero-chevron-right"
+              class={[
+                "w-3.5 h-3.5 shrink-0 text-gray-400 transition-transform duration-150",
+                trace_member_open?(@modal, node.exchange.id) && "rotate-90"
+              ]}
+            />
+            <.icon
+              :if={depth > 0}
+              name="hero-arrow-turn-down-right"
+              class="w-3 h-3 shrink-0 text-gray-400 dark:text-gray-500"
+            />
+            <span class="shrink-0 font-mono font-medium">{node.exchange.method}</span>
+            <span class="truncate font-mono" data-title-from-text>
+              {display_url(node.exchange.url || "")}
+            </span>
+            <span class="shrink-0 font-mono">{node.exchange.status_code || "-"}</span>
+            <span class="shrink-0 font-normal text-gray-500 dark:text-gray-400">
+              {format_duration(node.exchange.response_time_us)}
+            </span>
+            <span
+              :if={node.exchange.id == @modal.opened_from}
+              class="shrink-0 font-normal text-gray-500 dark:text-gray-400"
+            >
+              (this exchange)
+            </span>
+          </button>
+          <div class="relative h-2.5 w-1/3 shrink-0 rounded-sm bg-gray-100 dark:bg-gray-700/60">
+            <div
+              id={"trace-modal-bar-#{node.exchange.id}"}
+              class={[
+                "absolute inset-y-0 rounded-sm",
+                if(node.exchange.id == @modal.opened_from,
+                  do: "bg-gray-700 dark:bg-gray-200",
+                  else: "bg-gray-400 dark:bg-gray-500"
+                )
+              ]}
+              style={trace_bar_style(node.exchange, @span)}
+            />
+          </div>
+          <div class="w-12 shrink-0 text-right">
+            <button
+              :if={node.exchange.id != @modal.opened_from}
+              type="button"
+              id={"trace-modal-open-#{node.exchange.id}"}
+              title={"Open exchange #{node.exchange.id}"}
+              phx-click="show_parent_exchange"
+              phx-value-id={node.exchange.id}
+              phx-target={@target}
+              class="text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
+            >
+              Open
+            </button>
+          </div>
+        </div>
+        <%!-- Under its line and across the modal's width. --%>
+        <div
+          :if={trace_member_open?(@modal, node.exchange.id)}
+          id={"trace-modal-detail-#{node.exchange.id}"}
+          class="mt-2 mb-4 rounded border border-gray-200 dark:border-gray-700 p-3 text-sm"
+        >
+          <%= case Map.get(@modal.details, node.exchange.id) do %>
+            <% %{} = exchange -> %>
+              <.http_exchange_details
+                exchange={exchange}
+                timezone={@timezone}
+                target={@target}
+                dom_id_prefix="trace-modal-"
+                collapsed_groups={@trace_collapsed_groups}
+                show_filter_buttons={false}
+                call_links={false}
+                page_actions={false}
+                {@detail_attrs}
+              />
+            <% _failed -> %>
+              <p
+                id={"trace-modal-detail-error-#{node.exchange.id}"}
+                class="text-xs text-red-600 dark:text-red-400"
+              >
+                Could not read this exchange.
+              </p>
+          <% end %>
+        </div>
+      </li>
+    </ul>
+    <p
+      :if={@modal.more?}
+      id="trace-modal-more"
+      class="mt-4 text-xs text-gray-500 dark:text-gray-400"
+    >
+      Showing the first {@modal.shown} of {@modal.count}
+    </p>
+    """
+  end
+
+  attr :modal, :map, required: true
+  attr :span, :any, required: true, doc: "the trace's extent, nil when unknown"
+  attr :timezone, :string, required: true
+
+  defp trace_modal_heading(assigns) do
+    ~H"""
+    <div class="flex flex-wrap items-center gap-2 text-xs">
+      <code id="trace-modal-trace-id" class="font-mono text-gray-700 dark:text-gray-300 break-all">
+        {@modal.trace_hex}
+      </code>
+      <.copy_button
+        id="trace-modal-copy"
+        text={@modal.trace_hex}
+        title="Copy the trace id to clipboard"
+      />
+      <span id="trace-modal-count" class="text-gray-500 dark:text-gray-400">
+        {@modal.count} {if @modal.count == 1, do: "exchange", else: "exchanges"}
+      </span>
+    </div>
+    <p :if={@span} id="trace-modal-span" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+      <span>{datetime_cell_text(@span.from, @timezone)}</span>
+      – <span>{datetime_cell_text(@span.to, @timezone)}</span>
+      <span>({format_duration(@span.us)})</span>
+    </p>
+    """
+  end
+
+  # The tree as one list in display order, each node with its depth, so the
+  # bars line up in one column however deep a member sits.
+  defp flatten_trace(nodes, depth) do
+    Enum.flat_map(nodes, fn node ->
+      [{node, depth} | flatten_trace(node.children, depth + 1)]
+    end)
+  end
+
+  defp trace_member_open?(modal, id), do: MapSet.member?(modal.expanded, id)
+
+  defp trace_indent(0), do: nil
+  defp trace_indent(depth), do: "padding-left: #{depth * 1.25}rem"
+
+  # The trace's extent: the earliest start to the latest end of its members
+  # (a member still pending ends where it started). Nil when none has a time.
+  defp trace_span(exchanges) do
+    case Enum.filter(exchanges, &match?(%DateTime{}, Map.get(&1, :requested_at))) do
+      [] ->
+        nil
+
+      timed ->
+        from = timed |> Enum.map(& &1.requested_at) |> Enum.min(DateTime)
+        to = timed |> Enum.map(&trace_member_end/1) |> Enum.max(DateTime)
+        %{from: from, to: to, us: DateTime.diff(to, from, :microsecond)}
+    end
+  end
+
+  defp trace_member_end(exchange) do
+    DateTime.add(exchange.requested_at, trace_member_duration(exchange), :microsecond)
+  end
+
+  defp trace_member_duration(exchange) do
+    case Map.get(exchange, :response_time_us) do
+      us when is_integer(us) and us > 0 -> us
+      _none -> 0
+    end
+  end
+
+  # The narrowest bar drawn, in percent: a 0 ms call stays visible.
+  @trace_bar_min_width 0.75
+
+  # A member's bar on the trace's span, as inline percentages: left is
+  # (start - trace start) / span, width duration / span, clamped to 0-100 %.
+  defp trace_bar_style(exchange, span) do
+    {left, width} = trace_bar_geometry(exchange, span)
+    "left: #{percent(left)}%; width: #{percent(width)}%"
+  end
+
+  defp trace_bar_geometry(%{requested_at: %DateTime{} = at} = exchange, %{us: us} = span)
+       when us > 0 do
+    offset = DateTime.diff(at, span.from, :microsecond) / us * 100
+    width = trace_member_duration(exchange) / us * 100
+    width = clamp(max(width, @trace_bar_min_width), 0.0, 100.0)
+    {clamp(offset, 0.0, 100.0 - width), width}
+  end
+
+  defp trace_bar_geometry(_exchange, _span), do: {0.0, @trace_bar_min_width}
+
+  defp clamp(value, low, high), do: value |> max(low) |> min(high)
+
+  defp percent(value), do: :erlang.float_to_binary(value * 1.0, decimals: 2)
 
   # Helper function to build edit links with return_to parameter
   defp build_edit_link(base_path, nil), do: base_path

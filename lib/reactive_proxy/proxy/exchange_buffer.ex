@@ -512,6 +512,9 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
       on_error: Map.get(exchange, :on_error),
       # The monitor's "called by" link and the child-call filter.
       parent_exchange_id: Map.get(exchange, :parent_exchange_id),
+      # The trace filter on live rows; nil when the exchange's own id is
+      # its trace (`Proxy.TraceContext`).
+      trace_id: Map.get(exchange, :trace_id),
       # What the exchange's metadata records (`Proxy.ExchangeMetadata`):
       # the detail's Metadata field and the test badge's kind.
       metadata: Map.get(exchange, :metadata, %{}),

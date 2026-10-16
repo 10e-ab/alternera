@@ -7,12 +7,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
   counting active filters.
   """
 
+  alias ReactiveProxy.Proxy.TraceContext
   alias ReactiveProxy.Search.QueryBuilder
 
   # HTTP filter fields with their default values (empty string unless specified)
   @http_filter_fields ~w(id status protocol client_protocol direction termination upstream on_error url query_params headers body
                          response_time_min response_time_max request_body_size response_body_size
-                         connection_id parent_exchange_id)
+                         connection_id parent_exchange_id trace_id)
 
   @doc """
   Cleans filter params by trimming strings and normalizing empty values.
@@ -140,6 +141,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
       "response_body_size" => "",
       "connection_id" => "",
       "parent_exchange_id" => "",
+      "trace_id" => "",
       "row_limit" => "10"
     }
   end
@@ -241,6 +243,26 @@ defmodule ReactiveProxyWeb.ProxyMonitor.FilterHelpers do
         case QueryBuilder.validate_uuid_filter(value) do
           {:error, msg} -> Map.put(errors, atom_key, msg)
           :ok -> errors
+        end
+
+      _ ->
+        errors
+    end
+  end
+
+  @doc """
+  Validates a trace filter (feature 054): 32 hex digits, a dashed UUID or a
+  whole `traceparent` value, as `TraceContext.from_input/1` reads them.
+  """
+  def validate_trace_field(errors, filters, key, atom_key) do
+    case filters[key] do
+      value when is_binary(value) and value != "" ->
+        case TraceContext.from_input(value) do
+          {:ok, _trace_id} ->
+            errors
+
+          :error ->
+            Map.put(errors, atom_key, "must be 32 hex digits, a UUID or a traceparent")
         end
 
       _ ->

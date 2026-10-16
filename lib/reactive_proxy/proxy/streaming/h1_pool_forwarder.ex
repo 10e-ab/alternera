@@ -63,6 +63,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Proxy.Streaming.BodyRateFloor
   alias ReactiveProxy.Proxy.Streaming.RetryPolicy
   alias ReactiveProxy.Proxy.Streaming.Termination
+  alias ReactiveProxy.Proxy.TraceContext
   alias ReactiveProxy.Proxy.UpstreamFailure
   alias ReactiveProxy.ReverseProxy.SiteCache
   alias ReactiveProxy.Settings.Defaults
@@ -358,9 +359,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # authenticated proxy user.
       auth_info: Keyword.get(opts, :auth_info),
       # A pipeline's Request step served on a connection of its own
-      # (`Proxy.ForwardCall`): `%{exchange_id:, parent_exchange_id:, report:
-      # {pid, ref}}`, nil for every client connection. See
-      # `report_failure/3`.
+      # (`Proxy.ForwardCall`): `%{exchange_id:, parent_exchange_id:,
+      # trace_id:, report: {pid, ref}, ...}`, nil for every client
+      # connection. See `report_failure/3`.
       forward_call: Keyword.get(opts, :forward_call),
       # How long a request head may take from its first byte to its last
       # (see `keep_reading_head/3`).
@@ -1309,7 +1310,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     ctx = put_upstream_called(ctx, conn, termination)
 
-    ctx = put_reverse_recording_ctx(ctx, state)
+    ctx = put_reverse_recording_ctx(ctx, state, parsed)
 
     ctx = Map.put(ctx, :metadata, recording_meta(parsed))
 
@@ -2450,6 +2451,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # (`WireSecrets.unstamp_request/1`).
       secret_token: Map.get(parsed, :secret_token),
       secrets: meta_of(parsed).secrets,
+      # The trace, when it is not the exchange's own id, with the flags and
+      # `tracestate` it arrived with: a Request step's call inherits them.
+      trace_id: Map.get(parsed, :trace_id),
+      trace_flags: Map.get(parsed, :trace_flags),
+      tracestate: Map.get(parsed, :tracestate),
       method: parsed.method,
       url:
         "#{scheme}://#{parsed.host}:#{parsed.port}#{full_path_for_url(raw_target, clean_path, query_string)}",
@@ -2796,7 +2802,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       redact_credentials: redact_credentials?(state)
     }
 
-    ctx = put_reverse_recording_ctx(ctx, state)
+    ctx = put_reverse_recording_ctx(ctx, state, parsed)
 
     # Parity with do_emit_recording: thread the metadata so a mock fired BY a
     # pipeline records `pipelines_applied: true` (+ applied_pipeline_ids)
@@ -3931,6 +3937,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           # Minted after the client's head was read, so the client cannot
           # know it.
           |> Map.put(:secret_token, secret_token_for(state))
+          # The trace the exchange belongs to when it is not its own id
+          # (`put_trace/2`).
+          |> put_trace(state)
           # What is known of the exchange (`ExchangeMetadata`): a Request
           # step's call starts out knowing which parts carry its caller's
           # stamped secret references.
@@ -3956,6 +3965,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     do: token
 
   defp secret_token_for(_state), do: WireSecrets.new_token()
+
+  # The exchange's trace (`Proxy.TraceContext`), in order: the trace of the
+  # exchange whose Request step made this call, the one an internal sender
+  # gave (`InternalAuth`), the client's valid `traceparent`; else nil, and
+  # the exchange's own id is its trace. An inherited trace wins over a
+  # `traceparent` in the request (spec 054 FR-005). The flags and
+  # `tracestate` travel with an adopted or inherited trace, for a call that
+  # sends it on.
+  defp put_trace(parsed, state) do
+    {inbound, parsed} = Map.pop(parsed, :inbound_trace)
+    trace = inherited_trace(state) || inbound || %{}
+
+    parsed
+    |> Map.put(:trace_id, Map.get(trace, :trace_id))
+    |> Map.put(:trace_flags, Map.get(trace, :trace_flags))
+    |> Map.put(:tracestate, Map.get(trace, :tracestate))
+  end
+
+  defp inherited_trace(%{forward_call: %{trace_id: trace_id} = call}) when is_binary(trace_id),
+    do: %{
+      trace_id: trace_id,
+      trace_flags: Map.get(call, :trace_flags),
+      tracestate: Map.get(call, :tracestate)
+    }
+
+  defp inherited_trace(%{auth_info: %{trace_id: trace_id}}) when is_binary(trace_id),
+    do: %{trace_id: trace_id}
+
+  defp inherited_trace(_state), do: nil
 
   # The parts a Request step's call carries its caller's stamped references
   # in; a call that does not say may carry them anywhere in its request.
@@ -4094,6 +4132,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           # the raw `headers_block` are scrubbed so the rule-rebuild path
           # (`rebuild_headers_block/1`) and the verbatim send agree.
           call_depth = ForwardCall.call_depth(headers)
+          # A valid `traceparent` names the trace the exchange joins
+          # (`Proxy.TraceContext`). Only read: the field is forwarded as the
+          # client sent it.
+          inbound_trace = inbound_trace(headers)
           {headers, rest} = scrub_upstream_request_headers(headers, rest)
 
           # Single-pass extraction: walk the headers list once and pluck
@@ -4115,6 +4157,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
                 inbound_transport
               )
               |> put_call_depth(call_depth)
+              |> put_inbound_trace(inbound_trace)
 
             {:error, _} = err ->
               err
@@ -4384,6 +4427,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp put_call_depth({:ok, parsed}, 0), do: {:ok, parsed}
   defp put_call_depth({:ok, parsed}, depth), do: {:ok, Map.put(parsed, :call_depth, depth)}
+
+  defp put_inbound_trace({:ok, parsed}, nil), do: {:ok, parsed}
+
+  defp put_inbound_trace({:ok, parsed}, trace),
+    do: {:ok, Map.put(parsed, :inbound_trace, trace)}
+
+  # The client's `traceparent`, when valid, with its `tracestate`, to carry
+  # unchanged on a call that sends the trace on. An invalid one is client
+  # data: counted, not logged.
+  defp inbound_trace(headers) do
+    case TraceContext.parse_traceparent(headers) do
+      {:ok, %{trace_id: trace_id, flags: flags}} ->
+        %{trace_id: trace_id, trace_flags: flags, tracestate: TraceContext.tracestate(headers)}
+
+      :none ->
+        nil
+
+      {:invalid, reason} ->
+        :telemetry.execute([:reactive_proxy, :trace_context, :invalid], %{count: 1}, %{
+          reason: reason
+        })
+
+        nil
+    end
+  end
 
   # Drop `@upstream_strip_request_headers` from both the parsed `{name, value}`
   # list (names already lowercased) and the raw header block, keeping the two
@@ -6685,7 +6753,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       record_exchange: record_exchange?(state),
       redact_credentials: redact_credentials?(state)
     }
-    |> put_reverse_recording_ctx(state)
+    |> put_reverse_recording_ctx(state, parsed)
   end
 
   defp do_forward(state, parsed) do
@@ -9469,7 +9537,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         record_exchange: record_exchange?(state),
         redact_credentials: redact_credentials?(state)
       },
-      state
+      state,
+      parsed
     )
   end
 
@@ -9700,7 +9769,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       termination: Termination.classify(termination),
       termination_phase: phase
     }
-    |> put_reverse_recording_ctx(state)
+    |> put_reverse_recording_ctx(state, parsed)
     |> Map.put(:metadata, recording_meta(parsed))
   end
 
@@ -9729,8 +9798,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # path (keys simply absent — Recording defaults direction to :forward).
   #
   # The same stamp carries the link of a Request step's call to the
-  # exchange whose pipeline made it (`Proxy.ForwardCall`).
-  defp put_reverse_recording_ctx(ctx, state) do
+  # exchange whose pipeline made it (`Proxy.ForwardCall`), and the request's
+  # trace when it is not the exchange's own id (`put_trace/2`).
+  defp put_reverse_recording_ctx(ctx, state, parsed) do
+    ctx =
+      case Map.get(parsed, :trace_id) do
+        trace_id when is_binary(trace_id) -> Map.put(ctx, :trace_id, trace_id)
+        _ -> ctx
+      end
+
     ctx =
       case Map.get(state, :forward_call) do
         %{parent_exchange_id: parent} when is_binary(parent) ->
@@ -9833,7 +9909,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       redact_credentials: redact_credentials?(state)
     }
 
-    ctx = put_reverse_recording_ctx(ctx, state)
+    ctx = put_reverse_recording_ctx(ctx, state, parsed)
 
     # Thread rule-engine bookkeeping (pipelines_applied / matching_pipelines) and,
     # when a spy ran this request, the assertion result so the recorder

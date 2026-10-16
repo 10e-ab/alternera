@@ -33,6 +33,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.RewrittenBodies
   alias ReactiveProxy.Proxy.Streaming.Termination
+  alias ReactiveProxy.Proxy.TraceContext
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.Testing.TestExecutionRecorder
@@ -197,7 +198,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     inline? = scenario_execution_id != nil
 
     record_fn = fn ->
-      with_exch_id(prepared_request[:record_id], fn ->
+      with_exchange_log_metadata(prepared_request[:record_id], prepared_request[:trace_id], fn ->
         try do
           record_exchange(prepared_request, response, response_time_us, retry_count, inline?)
         rescue
@@ -266,7 +267,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     scenario_execution_id = scenario_execution_id(prepared_request)
 
     commit_fn = fn ->
-      with_exch_id(record_id, fn ->
+      with_exchange_log_metadata(record_id, Map.get(prepared_request, :trace_id), fn ->
         try do
           tenant_id = prepared_request.tenant_id
           tenant = load_tenant_settings(tenant_id, prepared_request)
@@ -312,6 +313,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
             |> Map.put(:on_error, Map.get(prepared_request, :on_error))
             # The exchange whose pipeline's Request step made this call.
             |> Map.put(:parent_exchange_id, Map.get(prepared_request, :parent_exchange_id))
+            # The trace, when it is not this exchange's own id
+            # (`Proxy.TraceContext`); nil is left out of the insert.
+            |> Map.put(:trace_id, Map.get(prepared_request, :trace_id))
 
           now = DateTime.utc_now()
           db_record = attrs_to_db_record(attrs, record_id, now)
@@ -395,6 +399,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       response_delivered_bytes: Map.get(private, :response_delivered_bytes),
       response_advertised_bytes: Map.get(private, :response_advertised_bytes),
       inbound_connection_id: Map.get(prepared_request, :inbound_connection_id),
+      # The trace when it is not this exchange's own id (`Proxy.TraceContext`).
+      trace_id: Map.get(prepared_request, :trace_id),
       direction: Map.get(prepared_request, :direction, :forward),
       reverse_site_id: Map.get(prepared_request, :reverse_site_id),
       proxy_user_id: prepared_request.proxy_user_id,
@@ -510,7 +516,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     prepared_request = WireSecrets.unstamp_term(prepared_request)
 
     RecordingTasks.start(fn ->
-      with_exch_id(prepared_request[:record_id], fn ->
+      with_exchange_log_metadata(prepared_request[:record_id], prepared_request[:trace_id], fn ->
         try do
           record_failed_exchange(
             prepared_request,
@@ -537,38 +543,53 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
 
   def create_test_execution_from_result(%{test_executed: false}), do: nil
 
-  def create_test_execution_from_result(%{
-        test_executed: true,
-        spy_test_info: spy_test_info,
-        headers: headers,
-        exchange_id: exchange_id,
-        tenant_id: tenant_id
-      }) do
-    create_test_execution_for_assertion(spy_test_info, exchange_id, tenant_id, headers)
+  def create_test_execution_from_result(
+        %{
+          test_executed: true,
+          spy_test_info: spy_test_info,
+          headers: headers,
+          exchange_id: exchange_id,
+          tenant_id: tenant_id
+        } = result
+      ) do
+    create_test_execution_for_assertion(
+      spy_test_info,
+      exchange_id,
+      tenant_id,
+      headers,
+      Map.get(result, :trace_id)
+    )
   end
 
   def create_test_execution_from_result(_), do: nil
 
   # Private functions
 
-  # Scope `exch_id` Logger metadata to `fun` so every log line emitted while
-  # recording an exchange carries the same id we persist as the DB row `id`
-  # (rendered via the formatter's `:exch_id` metadata key). Recording normally
-  # runs in a short-lived per-exchange Task, but a few entry points also run
-  # synchronously on the caller's long-lived codec / ExchangeBuffer process —
-  # restoring the prior value prevents a stale `exch_id` from bleeding into
-  # that process's later, unrelated log lines. A nil `record_id` removes the
-  # key rather than logging `exch_id=`.
-  defp with_exch_id(record_id, fun) do
-    prev = Logger.metadata()[:exch_id]
-    Logger.metadata(exch_id: record_id)
+  # Scope `exch_id` and `trace_id` Logger metadata to `fun` so every log line
+  # emitted while recording an exchange carries the id we persist as the DB
+  # row `id` and the exchange's trace (`Proxy.TraceContext`: 32 hex, the
+  # row's own id when it stores none), rendered via the formatter's keys.
+  # Recording normally runs in a short-lived per-exchange Task, but a few
+  # entry points also run synchronously on the caller's long-lived codec /
+  # ExchangeBuffer process — restoring the prior values prevents a stale id
+  # from bleeding into that process's later, unrelated log lines. A nil
+  # `record_id` removes both keys rather than logging `exch_id=`.
+  # Public for its test only.
+  @doc false
+  def with_exchange_log_metadata(record_id, trace_id, fun) do
+    prev = Keyword.take(Logger.metadata(), [:exch_id, :trace_id])
+    Logger.metadata(exch_id: record_id, trace_id: log_trace(record_id, trace_id))
 
     try do
       fun.()
     after
-      Logger.metadata(exch_id: prev)
+      Logger.metadata(exch_id: prev[:exch_id], trace_id: prev[:trace_id])
     end
   end
+
+  defp log_trace(nil, _trace_id), do: nil
+  defp log_trace(_record_id, trace_id) when is_binary(trace_id), do: TraceContext.to_hex(trace_id)
+  defp log_trace(record_id, _trace_id), do: TraceContext.to_hex(record_id)
 
   defp record_exchange(prepared_request, response, response_time_us, retry_count, inline?) do
     record_id = prepared_request.record_id
@@ -715,7 +736,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         spy_test_info,
         exchange.id,
         tenant_id,
-        prepared_request[:headers] || %{}
+        prepared_request[:headers] || %{},
+        prepared_request[:trace_id]
       )
     end
 
@@ -761,7 +783,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         test_result = %{
           test_executed: true,
           spy_test_info: spy_test_info,
-          headers: prepared_request[:headers] || %{}
+          headers: prepared_request[:headers] || %{},
+          # For the test execution's log lines (`with_exchange_log_metadata/3`).
+          trace_id: prepared_request[:trace_id]
         }
 
         Keyword.put(opts, :test_result, test_result)
@@ -1449,6 +1473,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       test_assertion_failed: get_test_assertion_failed(prepared_request),
       # Connection tracking (captured eagerly in broadcast_request)
       inbound_connection_id: Map.get(prepared_request, :inbound_connection_id),
+      # The trace when it is not this exchange's own id (`Proxy.TraceContext`).
+      trace_id: Map.get(prepared_request, :trace_id),
       # Traffic direction (feature 026): reverse-ingress traffic threads
       # :reverse + the site id via prepared_request; legacy/forward
       # builders omit both keys and default to :forward / nil.
@@ -1527,6 +1553,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       test_assertion_failed: get_test_assertion_failed(prepared_request),
       # Connection tracking (captured eagerly in broadcast_request)
       inbound_connection_id: Map.get(prepared_request, :inbound_connection_id),
+      # The trace when it is not this exchange's own id (`Proxy.TraceContext`).
+      trace_id: Map.get(prepared_request, :trace_id),
       # Traffic direction (feature 026) — same threading as
       # build_exchange_attrs/6 so failure rows attribute reverse traffic.
       direction: Map.get(prepared_request, :direction, :forward),
@@ -1961,12 +1989,18 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   end
 
   # Create test execution for spy tests after exchange is created
-  defp create_test_execution_for_assertion(spy_test_info, exchange_id, tenant_id, headers) do
+  defp create_test_execution_for_assertion(
+         spy_test_info,
+         exchange_id,
+         tenant_id,
+         headers,
+         trace_id
+       ) do
     # This can run in the ExchangeBuffer process (via
     # create_test_execution_from_result/1, after the bulk insert), not just the
     # per-exchange recording Task — scope+restore so exch_id doesn't leak into
     # the buffer's subsequent unrelated log lines.
-    with_exch_id(exchange_id, fn ->
+    with_exchange_log_metadata(exchange_id, trace_id, fn ->
       do_create_test_execution_for_assertion(spy_test_info, exchange_id, tenant_id, headers)
     end)
   end
@@ -2104,6 +2138,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     |> Map.update(:termination_reason, nil, &atom_to_string/1)
     # A uuid column in a schemaless insert_all: dumped like the other ids.
     |> Map.update(:parent_exchange_id, nil, &dump_uuid/1)
+    |> Map.update(:trace_id, nil, &dump_uuid/1)
     |> drop_defaults()
   end
 

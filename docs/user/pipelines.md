@@ -2276,6 +2276,16 @@ as it was, body and method included, whatever the method: retry a `POST`
 only when the service tolerates receiving it twice (a `timeout` may mean
 the first one arrived).
 
+**Send traceparent** decides whether the call carries the exchange's
+trace ([traces](recording.md#traces)) as a W3C `traceparent` header:
+**As the tenant's setting** (the default) follows **Send a traceparent on
+pipeline calls** in the tenant's settings, **Always** sends it, **Never**
+does not. The call is in the exchange's trace either way; this decides
+only whether the service hears of it. When the header is sent, the proxy
+writes `traceparent`, and `tracestate` when the client sent one; a value
+the step's own headers give them is replaced. With **Never** a
+`traceparent` header the step writes goes as written.
+
 ### When the step runs
 
 The step waits on the network, so the proxy stops it when its timeout

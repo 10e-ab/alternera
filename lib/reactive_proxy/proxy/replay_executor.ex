@@ -75,6 +75,8 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
   - `:mode` - `:proxy` (default) or `:direct`
   - `:tenant_id` - REQUIRED in `:proxy` mode; the tenant the replay is
     attributed to (and whose rules/mocks apply)
+  - `:trace_id` - `:proxy` mode only; the trace the replay is recorded in
+    (`Proxy.TraceContext`), shared with a token fetch it needed.
   - `:record_exchange` - `:proxy` mode only; persist the replay as a new
     exchange (default `true`)
 
@@ -133,7 +135,10 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
       tenant_id when is_binary(tenant_id) and tenant_id != "" ->
         token =
           InternalAuth.issue(tenant_id,
-            record_exchange: Map.get(attrs, :record_exchange, true)
+            record_exchange: Map.get(attrs, :record_exchange, true),
+            # The trace the replay is recorded in, shared with the token
+            # fetch it needed (`Proxy.TraceContext`).
+            trace_id: Map.get(attrs, :trace_id)
           )
 
         {:ok, [{"proxy-authorization", "Internal " <> token}]}

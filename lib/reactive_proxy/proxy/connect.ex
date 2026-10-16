@@ -1788,7 +1788,10 @@ defmodule ReactiveProxy.Proxy.Connect do
                 # Internal-token replays may opt out of being recorded.
                 :record_exchange,
                 # A credential-carrying internal fetch (auth-profile token).
-                :redact_credentials
+                :redact_credentials,
+                # The trace an internal sender records the request in
+                # (`Proxy.TraceContext`).
+                :trace_id
               ])
 
             ctx = %{

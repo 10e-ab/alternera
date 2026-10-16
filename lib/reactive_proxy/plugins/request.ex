@@ -74,6 +74,16 @@ defmodule ReactiveProxy.Plugins.Request do
   The summary carries `calls` (each call's exchange id, method, URL,
   status, time and attempt) and `attempts` (FR-050).
 
+  ## The trace
+
+  Every call joins the exchange's trace (`Proxy.TraceContext`): the
+  exchange's own id, or the trace it is in. `trace_context` decides whether
+  the call also carries it on the wire as a W3C `traceparent`: `"tenant"`
+  (the default) follows the tenant's `pipeline_calls_send_traceparent`,
+  `"send"` always, `"off"` never. When sent, the proxy owns `traceparent`
+  and `tracestate`: a value the step's headers give them is replaced
+  (`Proxy.ForwardCall`).
+
   ## In the preview
 
   The step reaches outside (`side_effect?/0`). In the editor's preview
@@ -147,7 +157,8 @@ defmodule ReactiveProxy.Plugins.Request do
          {:ok, user} <- proxy_user(settings),
          {:ok, statuses} <- success_statuses(settings),
          {:ok, follow?} <- follow_redirects(settings),
-         {:ok, retry} <- retry(settings) do
+         {:ok, retry} <- retry(settings),
+         {:ok, trace_context} <- trace_context(settings) do
       {:ok,
        %{
          direction: direction,
@@ -161,7 +172,8 @@ defmodule ReactiveProxy.Plugins.Request do
          proxy_user_id: user,
          success_statuses: statuses,
          follow_redirects: follow?,
-         retry: retry
+         retry: retry,
+         trace_context: trace_context
        }}
     else
       {:error, message} -> {:error, ["Request: " <> message]}
@@ -443,6 +455,23 @@ defmodule ReactiveProxy.Plugins.Request do
   end
 
   defp status_range(_entry), do: :error
+
+  @trace_contexts ~w(tenant send off)
+
+  defp trace_context(settings) do
+    case Map.get(settings, "trace_context", "tenant") do
+      value when value in @trace_contexts -> {:ok, value}
+      _ -> {:error, "trace_context is one of #{Enum.join(@trace_contexts, ", ")}"}
+    end
+  end
+
+  # Whether the call carries the trace on the wire: the step's choice, or
+  # the tenant's for "tenant" (read at the call, from the settings cache).
+  defp send_traceparent?(%{trace_context: "send"}, _context), do: true
+  defp send_traceparent?(%{trace_context: "off"}, _context), do: false
+
+  defp send_traceparent?(_opts, context),
+    do: Settings.get_pipeline_calls_send_traceparent(Map.get(context, :tenant_id))
 
   defp follow_redirects(settings) do
     case Map.get(settings, "follow_redirects", false) do
@@ -839,6 +868,13 @@ defmodule ReactiveProxy.Plugins.Request do
          tenant_id: Map.get(context, :tenant_id),
          proxy_user_id: opts.proxy_user_id,
          parent_exchange_id: exchange_id(view),
+         # The call joins the exchange's trace (`Proxy.TraceContext`): the
+         # exchange's own id unless it is in another one, with the flags and
+         # `tracestate` that trace arrived with.
+         trace_id: trace_id(view),
+         trace_flags: request_field(view, :trace_flags),
+         tracestate: request_field(view, :tracestate),
+         send_traceparent?: send_traceparent?(opts, context),
          # The secret references in the call are stamped with this exchange's
          # token; the call's exchange resolves them with it (`ForwardCall`),
          # and starts out knowing which of its parts hold them.
@@ -995,6 +1031,22 @@ defmodule ReactiveProxy.Plugins.Request do
   defp exchange_id(view) do
     case Map.get(view, :request) do
       %{id: id} when is_binary(id) -> id
+      _ -> nil
+    end
+  end
+
+  # The exchange's trace: the one it is in, else its own id; nil for a
+  # request with neither (a step played in the editor).
+  defp trace_id(view) do
+    case Map.get(view, :request) do
+      %{trace_id: trace_id} when is_binary(trace_id) -> trace_id
+      _ -> exchange_id(view)
+    end
+  end
+
+  defp request_field(view, key) do
+    case Map.get(view, :request) do
+      %{} = request -> Map.get(request, key)
       _ -> nil
     end
   end
@@ -1496,6 +1548,14 @@ defmodule ReactiveProxy.Plugins.Request do
         required: false,
         description:
           "Re-sends the call: `max_attempts` (1 to #{@max_attempts}), `delay_ms` (0 to #{@max_delay_ms}) between attempts, `backoff` (#{Enum.join(@backoffs, ", ")}) and `on`, the outcomes retried (#{Enum.join(@retry_on, ", ")}). Every attempt and delay counts against the step's timeout."
+      },
+      %{
+        key: "trace_context",
+        type: :enum,
+        required: false,
+        values: @trace_contexts,
+        description:
+          "Whether the call carries the exchange's trace as a W3C `traceparent` header, so the called service's logs can be matched to the proxy's recordings: `tenant` (the default) follows the tenant's \"Send a traceparent on pipeline calls\" setting, `send` always, `off` never. When sent, the proxy writes `traceparent` and `tracestate`; the step's own values for them are replaced."
       }
     ]
   end

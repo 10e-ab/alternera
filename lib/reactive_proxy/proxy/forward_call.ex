@@ -25,6 +25,11 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
       here so the step can link to it (FR-050);
     * `parent_exchange_id` — the exchange whose pipeline made the call,
       written to the call's row;
+    * `trace_id`, `trace_flags`, `tracestate` — the trace the call joins
+      (`Proxy.TraceContext`): its parent's, at every depth. The handler takes
+      it ahead of a `traceparent` in the call's own headers. With
+      `send_traceparent?` the call also carries it on the wire (see
+      `trace_headers/3`);
     * `secret_token` — the parent exchange's token, which the secret
       references the step wrote into the call are stamped with: the call's
       exchange takes it as its own, so they resolve at its upstream write
@@ -55,6 +60,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Proxy.BodySpool
   alias ReactiveProxy.Proxy.Streaming.{H1ChunkedDecoder, H1Grammar, H1PoolForwarder}
+  alias ReactiveProxy.Proxy.TraceContext
   alias ReactiveProxy.Settings
 
   @typedoc "One call, as the Request step builds it."
@@ -67,6 +73,10 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
           optional(:headers) => [{String.t(), String.t()}],
           optional(:body) => binary() | Body.t(),
           optional(:parent_exchange_id) => String.t() | nil,
+          optional(:trace_id) => String.t() | nil,
+          optional(:trace_flags) => 0..255 | nil,
+          optional(:tracestate) => String.t() | nil,
+          optional(:send_traceparent?) => boolean(),
           optional(:secret_token) => String.t() | nil,
           optional(:depth) => non_neg_integer()
         }
@@ -280,7 +290,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
       result =
         with {:ok, socket} <- connect(port, deadline) do
           try do
-            exchange(socket, request_parts(call, uri, depth), deadline, read)
+            exchange(socket, request_parts(call, uri, depth, exchange_id), deadline, read)
           after
             :gen_tcp.close(socket)
           end
@@ -313,6 +323,9 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
       forward_call: %{
         exchange_id: exchange_id,
         parent_exchange_id: Map.get(call, :parent_exchange_id),
+        trace_id: Map.get(call, :trace_id),
+        trace_flags: Map.get(call, :trace_flags),
+        tracestate: Map.get(call, :tracestate),
         secret_token: Map.get(call, :secret_token),
         # The parts the call carries its caller's stamped references in
         # (`Pipelines.SecretParts.of_call/3`): the call's exchange starts
@@ -519,9 +532,9 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
 
   ## The request
 
-  defp request_parts(call, uri, depth) do
+  defp request_parts(call, uri, depth, exchange_id) do
     body = Map.get(call, :body) || <<>>
-    headers = Map.get(call, :headers) || []
+    {headers, trace_headers} = trace_headers(call, Map.get(call, :headers) || [], exchange_id)
 
     framing =
       [
@@ -532,7 +545,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
     # The proxy's framing first: a reader that takes the first field of a
     # name (`call_depth/1`) reads the proxy's.
     lines =
-      Enum.map(framing ++ own_headers(headers), fn {name, value} ->
+      Enum.map(framing ++ own_headers(headers) ++ trace_headers, fn {name, value} ->
         [name, ": ", value, "\r\n"]
       end)
 
@@ -540,6 +553,49 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
       IO.iodata_to_binary([call.method, " ", URI.to_string(uri), " HTTP/1.1\r\n", lines, "\r\n"])
 
     {head, unwrap(body)}
+  end
+
+  # The fields the proxy writes when it sends the trace on.
+  @trace_fields ~w(traceparent tracestate)
+
+  # Sending the trace on (spec 054 FR-011, opt-in): `traceparent` with the
+  # call's trace and, as its parent-id, the right-most 8 bytes of the call's
+  # own exchange id (`TraceContext.traceparent/3`), so a backend's log of it
+  # leads back to the call's row; an adopted trace's flags and `tracestate`
+  # unchanged, `01` (sampled: the call is recorded) for one the proxy
+  # started. The proxy owns the two fields then: the step's own are dropped.
+  # Off, the step's headers go as written.
+  defp trace_headers(%{send_traceparent?: true, trace_id: trace_id} = call, headers, exchange_id)
+       when is_binary(trace_id) do
+    case parent_id(exchange_id) do
+      :zero ->
+        Logger.warning(
+          "[ForwardCall] call #{exchange_id} sent without traceparent: its id has a zero parent-id"
+        )
+
+        {headers, []}
+
+      :ok ->
+        flags = Map.get(call, :trace_flags) || 1
+        traceparent = TraceContext.traceparent(trace_id, exchange_id, flags)
+
+        tracestate =
+          case Map.get(call, :tracestate) do
+            value when is_binary(value) and value != "" -> [{"tracestate", value}]
+            _ -> []
+          end
+
+        {Enum.reject(headers, fn {name, _} -> String.downcase(name) in @trace_fields end),
+         [{"traceparent", traceparent} | tracestate]}
+    end
+  end
+
+  defp trace_headers(_call, headers, _exchange_id), do: {headers, []}
+
+  defp parent_id(exchange_id) do
+    if exchange_id |> TraceContext.to_hex() |> binary_part(16, 16) == "0000000000000000",
+      do: :zero,
+      else: :ok
   end
 
   defp unwrap({:inline, body}), do: body

@@ -363,7 +363,7 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
 
       # Close modal using the Close button (not the overlay)
       view
-      |> element(~s(button[phx-click="close_execution_details"]))
+      |> element(~s{button[phx-click="close_execution_details"]:not([id$="-close-x"])})
       |> render_click()
 
       html = render(view)
@@ -699,7 +699,7 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
 
       # Close the modal - should navigate to /monitor
       view
-      |> element(~s(button[phx-click="close_execution_details"]))
+      |> element(~s{button[phx-click="close_execution_details"]:not([id$="-close-x"])})
       |> render_click()
 
       assert_redirect(view, "/monitor")
@@ -1305,7 +1305,9 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
       view |> element(~s(button[phx-click="dismiss_update"])) |> render_click()
       assert render(view) =~ "1 of 1"
 
-      view |> element(~s(button[phx-click="close_diff_modal"])) |> render_click()
+      view
+      |> element(~s{button[phx-click="close_diff_modal"]:not([id$="-close-x"])})
+      |> render_click()
 
       # The first test's row must not be left advertising an update it no longer has.
       html = render(view)

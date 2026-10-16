@@ -102,6 +102,61 @@ defmodule ReactiveProxy.Testing.AuthTokenCacheTest do
     assert Agent.get(hits, & &1) == 1
   end
 
+  # Spec 054 FR-013: the fetch is recorded in the trace of the caller that
+  # started it; a caller that only waits on it does not change that.
+  test "the fetch carries its starting caller's trace", %{
+    tenant_id: tenant_id,
+    profile: profile,
+    hits: hits
+  } do
+    test_pid = self()
+    starter = Uniq.UUID.uuid7()
+    waiter = Uniq.UUID.uuid7()
+
+    install_stub(hits, fn req ->
+      send(test_pid, {:fetching, Keyword.get(req.opts, :trace_id), self()})
+
+      receive do
+        :go -> :ok
+      after
+        2_000 -> :ok
+      end
+
+      Stub.json(%{"access_token" => "tok", "expires_in" => 3600})
+    end)
+
+    first =
+      Task.async(fn ->
+        AuthTokenCache.ensure_token(tenant_id, profile, nil, trace_id: starter)
+      end)
+
+    assert_receive {:fetching, ^starter, fetch_task}, 2_000
+
+    second =
+      Task.async(fn -> AuthTokenCache.ensure_token(tenant_id, profile, nil, trace_id: waiter) end)
+
+    # The second caller is parked on the in-flight fetch before it ends.
+    Process.sleep(50)
+    send(fetch_task, :go)
+
+    assert {:ok, %{token: "tok"}} = Task.await(first)
+    assert {:ok, %{token: "tok"}} = Task.await(second)
+    assert Agent.get(hits, & &1) == 1
+    refute_received {:fetching, _, _}
+  end
+
+  test "a fetch without a trace sends none", %{tenant_id: tenant_id, profile: profile, hits: hits} do
+    test_pid = self()
+
+    install_stub(hits, fn req ->
+      send(test_pid, {:fetching, Keyword.get(req.opts, :trace_id)})
+      Stub.json(%{"access_token" => "tok", "expires_in" => 3600})
+    end)
+
+    assert {:ok, _} = AuthTokenCache.ensure_token(tenant_id, profile, nil)
+    assert_receive {:fetching, nil}
+  end
+
   test "failures are not cached as tokens but recorded in last_result", %{
     tenant_id: tenant_id,
     profile: profile,

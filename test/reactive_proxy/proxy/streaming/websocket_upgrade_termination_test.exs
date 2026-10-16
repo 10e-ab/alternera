@@ -131,6 +131,35 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgradeTerminationTest do
     assert row.termination_reason == "upstream_unreachable"
   end
 
+  # The upgrade records the trace the door put on `parsed`
+  # (from the client's `traceparent`), as the other recording paths do.
+  test "the upgrade exchange records the request's trace", ctx do
+    {:ok, l} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, dead_port} = :inet.port(l)
+    :ok = :gen_tcp.close(l)
+
+    trace_id = Uniq.UUID.uuid7()
+
+    parsed =
+      "127.0.0.1"
+      |> make_parsed_ws_get(dead_port, @key)
+      |> Map.put(:trace_id, trace_id)
+
+    state = make_state(ctx.proxy_inbound, ctx.tenant)
+
+    assert {:error, {:upstream_connect, _}} = WebSocketUpgrade.upgrade_and_relay(state, parsed)
+    assert recv_all(ctx.client, 1_000) =~ "HTTP/1.1 502"
+
+    assert fetch_row(ctx.tenant.id).status_code == 502
+
+    {:ok, %{rows: [[stored]]}} =
+      TrafficRepo.query("SELECT trace_id FROM http_exchanges WHERE tenant_id = $1", [
+        Ecto.UUID.dump!(ctx.tenant.id)
+      ])
+
+    assert Ecto.UUID.load!(stored) == trace_id
+  end
+
   # ── helpers (mirroring websocket_upgrade_test.exs) ──────────────────
 
   defp fetch_row(tenant_id, attempts \\ 100) do

@@ -68,6 +68,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.Proxy.OriginalResponse
   alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Proxy.Streaming.BodyRateFloor
+  alias ReactiveProxy.Proxy.TraceContext
   alias ReactiveProxy.Proxy.UpstreamFailure
   alias ReactiveProxy.ReverseProxy.SiteCache
   alias ReactiveProxy.Settings.Defaults
@@ -1195,12 +1196,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # with, and the only one the upstream write resolves
     # (`Pipelines.WireSecrets`). Minted after the client's HEADERS were
     # read, so the client cannot know it.
-    arrival = %{
-      arrived_at: DateTime.utc_now(),
-      arrived_mono: System.monotonic_time(:microsecond),
-      record_id: Uniq.UUID.uuid7(),
-      secret_token: WireSecrets.new_token()
-    }
+    #
+    # And its trace (`Proxy.TraceContext`): the one an internal sender gave,
+    # else the client's valid `traceparent`, else nil (the stream's own id).
+    # Never an inherited one: a Request step's call is always HTTP/1.1
+    # (`Proxy.ForwardCall`). The field itself is only read.
+    arrival =
+      Map.merge(
+        %{
+          arrived_at: DateTime.utc_now(),
+          arrived_mono: System.monotonic_time(:microsecond),
+          record_id: Uniq.UUID.uuid7(),
+          secret_token: WireSecrets.new_token()
+        },
+        stream_trace(state, decoded)
+      )
 
     # The target is settled before anything reads the head: what follows
     # (pipelines, test matching, the recorded URL, the dial) takes it from
@@ -2333,7 +2343,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       arrived_at: arrival.arrived_at,
       arrived_mono: arrival.arrived_mono,
       record_id: arrival.record_id,
-      secret_token: arrival.secret_token
+      secret_token: arrival.secret_token,
+      trace_id: Map.get(arrival, :trace_id),
+      trace_flags: Map.get(arrival, :trace_flags),
+      tracestate: Map.get(arrival, :tracestate)
     }
 
     %{state | pending_meta: Map.put(state.pending_meta, sid, entry)}
@@ -2417,7 +2430,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       arrived_at: nil,
       arrived_mono: nil,
       record_id: nil,
-      secret_token: nil
+      secret_token: nil,
+      trace_id: nil,
+      trace_flags: nil,
+      tracestate: nil
     }
   end
 
@@ -2425,12 +2441,44 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # nil for a stream that never got that far.
   defp stream_record_id(state, sid), do: pending_meta_for(state, sid).record_id
 
-  # The stream's exchange id and secret token, for the request its
+  # The stream's exchange id, secret token and trace, for the request its
   # pipelines see (`pipeline_request_for/4`).
   defp stream_ids(state, sid), do: stream_ids(pending_meta_for(state, sid))
 
   defp stream_ids(%{record_id: record_id} = arrival),
-    do: %{record_id: record_id, secret_token: Map.get(arrival, :secret_token)}
+    do: %{
+      record_id: record_id,
+      secret_token: Map.get(arrival, :secret_token),
+      trace_id: Map.get(arrival, :trace_id),
+      trace_flags: Map.get(arrival, :trace_flags),
+      tracestate: Map.get(arrival, :tracestate)
+    }
+
+  # The stream's trace when it is not its own id, for its recording.
+  defp stream_trace_id(state, sid), do: Map.get(pending_meta_for(state, sid), :trace_id)
+
+  # The trace a stream joins: an internal sender's (`InternalAuth`), else
+  # the client's valid `traceparent` with its `tracestate`; else none. An
+  # invalid `traceparent` is client data: counted, not logged.
+  defp stream_trace(%{auth_info: %{trace_id: trace_id}}, _decoded) when is_binary(trace_id),
+    do: %{trace_id: trace_id}
+
+  defp stream_trace(_state, decoded) do
+    case TraceContext.parse_traceparent(decoded) do
+      {:ok, %{trace_id: trace_id, flags: flags}} ->
+        %{trace_id: trace_id, trace_flags: flags, tracestate: TraceContext.tracestate(decoded)}
+
+      :none ->
+        %{}
+
+      {:invalid, reason} ->
+        :telemetry.execute([:reactive_proxy, :trace_context, :invalid], %{count: 1}, %{
+          reason: reason
+        })
+
+        %{}
+    end
+  end
 
   # The token the stream's secret references are stamped with, or nil.
   defp stream_secret_token(state, sid), do: Map.get(pending_meta_for(state, sid), :secret_token)
@@ -3176,6 +3224,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     |> put_has_body(decoded_headers, end_stream?)
     |> Map.put(:id, ids.record_id)
     |> Map.put(:secret_token, ids.secret_token)
+    # The trace, when it is not the stream's own id: a Request step's call
+    # inherits it, with the flags and `tracestate` it arrived with.
+    |> Map.put(:trace_id, Map.get(ids, :trace_id))
+    |> Map.put(:trace_flags, Map.get(ids, :trace_flags))
+    |> Map.put(:tracestate, Map.get(ids, :tracestate))
   end
 
   # Per-proxy-user pipeline-version pin — parity with
@@ -5142,6 +5195,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             started_at: arrived_at,
             started_mono: arrived_mono,
             record_id: record_id,
+            trace_id: stream_trace_id(state, sid),
             url: url,
             on_overflow:
               holder_overflow_strategy_for(
@@ -7386,6 +7440,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           [
             request_headers: restore_original_pseudos(decoded_headers, original_decoded),
             record_id: recording_id(pending_meta_for(state, inbound_sid)),
+            trace_id: stream_trace_id(state, inbound_sid),
             url: url,
             on_overflow: holder_overflow_strategy_for(state.tenant_id, url, metadata),
             directives: recording_directives(metadata),
@@ -8066,6 +8121,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           [
             request_headers: restore_original_pseudos(decoded_headers, original_decoded),
             record_id: recording_id(pending_meta_for(state, inbound_sid)),
+            trace_id: stream_trace_id(state, inbound_sid),
             url: url,
             on_overflow: holder_overflow_strategy_for(state.tenant_id, url, metadata),
             directives: recording_directives(metadata),
@@ -8240,6 +8296,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       Recording.start_stream(
         request_headers: refusal.decoded_headers,
         record_id: recording_id(pending_meta_for(state, inbound_sid)),
+        trace_id: stream_trace_id(state, inbound_sid),
         url: url,
         on_overflow:
           holder_overflow_strategy_for(

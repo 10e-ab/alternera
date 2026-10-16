@@ -1706,7 +1706,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     end
   end
 
-  # Twin of `H1PoolForwarder.put_reverse_recording_ctx/2` for the WS 101 /
+  # Twin of `H1PoolForwarder.put_reverse_recording_ctx/3` for the WS 101 /
   # 4xx / 5xx upgrade exchange rows: `HttpExchangeRecorder` reads
   # `:direction` (default :forward) and `:reverse_site_id` straight off
   # `prepared_request`, so reverse upgrade rows land with
@@ -1810,7 +1810,10 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
         client_protocol: "HTTP/1.1",
         original_body_size: 0,
         inbound_connection_id: inbound_connection_id_from(state),
-        request_trailing_headers: []
+        request_trailing_headers: [],
+        # The handshake's trace when it is not its own id: the client's valid
+        # `traceparent`, read by the HTTP/1.1 door (`Proxy.TraceContext`).
+        trace_id: Map.get(parsed, :trace_id)
       }
       |> put_reverse_exchange_fields(state)
       |> put_pipeline_fields(parsed)

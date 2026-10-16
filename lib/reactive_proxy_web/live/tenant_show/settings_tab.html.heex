@@ -1438,6 +1438,25 @@
               </p>
             </div>
 
+            <div>
+              <label class="flex items-center cursor-pointer">
+                <input
+                  type="checkbox"
+                  id="tenant-settings-pipeline-calls-send-traceparent"
+                  name="form[pipeline_calls_send_traceparent]"
+                  value="true"
+                  checked={@form_data["pipeline_calls_send_traceparent"] == "true"}
+                  class="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded"
+                />
+                <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+                  Send a traceparent on pipeline calls
+                </span>
+              </label>
+              <p class="text-xs text-gray-500 dark:text-gray-300 mt-1 ml-6">
+                Calls a pipeline's Request step makes carry a W3C traceparent naming the exchange's trace. A Request step's own Send traceparent choice overrides this. The client's forwarded request is never changed.
+              </p>
+            </div>
+
             <%= if @error do %>
               <.callout id="edit-proxy-form-error" kind={:error} size={:sm}>{@error}</.callout>
             <% end %>
@@ -1712,6 +1731,13 @@
                 {if @tenant.websocket_close_on_recording_stop,
                   do: "Session is closed",
                   else: "Session continues unrecorded"}
+              </.reactive_badge>
+            </span>
+          </:item>
+          <:item label="Pipeline call traceparent">
+            <span id="tenant-settings-pipeline-calls-traceparent-summary">
+              <.reactive_badge variant="small" color="gray">
+                {if @tenant.pipeline_calls_send_traceparent, do: "Sent", else: "Not sent"}
               </.reactive_badge>
             </span>
           </:item>

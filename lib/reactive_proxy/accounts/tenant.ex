@@ -42,7 +42,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :recorded_hosts,
     :ignored_hosts,
     :save_large_payload_to_file_domains,
-    :websocket_close_on_recording_stop
+    :websocket_close_on_recording_stop,
+    :pipeline_calls_send_traceparent
   ]
 
   @protocol_fields [
@@ -807,6 +808,14 @@ defmodule ReactiveProxy.Accounts.Tenant do
       public? true
 
       description "When recording of a WebSocket session stops (a malformed frame, or compressed data that inflates past the recorder's ceiling), close the session instead of relaying the rest unrecorded. Off by default: the session continues and its row carries the reason recording stopped."
+    end
+
+    attribute :pipeline_calls_send_traceparent, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description "Pipeline calls carry a W3C traceparent naming the exchange's trace, so a backend can match its logs to the proxy's recordings. A Request step's trace_context setting overrides it. The client's forwarded request is never changed."
     end
 
     attribute :outbound_protocol_preference, :atom do

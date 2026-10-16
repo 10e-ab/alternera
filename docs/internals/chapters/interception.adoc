@@ -1215,14 +1215,26 @@ mocks and spies, body steps, outbound protocols, the SSRF guard at the
 dial, the pool, the recording.
 
 The handler's `:forward_call` option is `%{exchange_id,
-parent_exchange_id, report: {pid, ref}}`, nil on every client
-connection:
+parent_exchange_id, trace_id, trace_flags, tracestate, secret_token,
+secrets, report: {pid, ref}}`, nil on every client connection:
 
 * `exchange_id` is the id the call's exchange is recorded under, minted
   by `ForwardCall` and used by the first request of the connection
   (`exchange_id_for/1`), so the step's summary links to the row.
 * `parent_exchange_id` is stamped on every recording ctx the handler
-  emits (`put_reverse_recording_ctx/2`) and written to the row.
+  emits (`put_reverse_recording_ctx/3`) and written to the row.
+* `trace_id`, with the `trace_flags` and `tracestate` it arrived with, is
+  the caller's trace (its own id unless it is in another), set by the
+  Request step from the exchange's pipeline request. The handler takes it
+  ahead of a `traceparent` in the call's own headers (`put_trace/2`), so
+  every call at every depth is in the client exchange's trace. When the
+  step (`trace_context`) or the tenant (`pipeline_calls_send_traceparent`)
+  says so, `ForwardCall.request_parts/4` also writes `traceparent:
+  00-<trace>-<parent-id>-<flags>` on the call, the parent-id being the
+  right-most 8 bytes of the call's own exchange id and the flags the
+  adopted ones or `01`, plus an adopted `tracestate`; the step's own
+  values for the two fields are dropped then. The client's forwarded
+  request is never given one.
 * `report_failure/3` sends `{ref, :forward_failure, type, message}` where
   the handler fails the request with nothing to answer:
   `on_error_answer/6` when no On error answered (`connection`, `tls`,
@@ -4623,7 +4635,7 @@ cannot travel beside the fresh one, and adds `Authorization` when there
 was none. A failed fetch stops the request in both callers: the probe
 writes a failed execution and the replay shows the detail.
 
-`AuthTokenFetcher.fetch/3` normalises every failure to
+`AuthTokenFetcher.fetch/4` normalises every failure to
 `%{type: :auth_token_fetch_failed, detail: detail}`, where the detail is
 readable and holds no secret or token, and emits
 `[:reactive_proxy, :auth_profile, :token_fetch, :start]` followed by

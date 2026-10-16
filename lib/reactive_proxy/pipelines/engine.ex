@@ -818,6 +818,8 @@ defmodule ReactiveProxy.Pipelines.Engine do
       # (`save_pipeline_executions/3`). Later phases' failure logs name
       # the exchange from it (`Pipelines.Runner`).
       exchange_id: request[:id],
+      # Not a column either: the trace those logs carry (`Proxy.TraceContext`).
+      trace_id: request[:trace_id] || request[:id],
       method: request[:method],
       original_url: build_url(request),
       transformed_url: build_url(transformed_request),

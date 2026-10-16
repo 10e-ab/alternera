@@ -593,11 +593,20 @@ Rotation and compression are the handlers' own; the directory, the sizes
 and the file counts are environment-tunable, and
 `LOG_ROTATION_ENABLED=false` turns file logging off entirely.
 
-Four metadata keys make a line traceable: `request_id`, `con_id`, `ten_id`
-and `exch_id`. The accept worker stamps `con_id` when it takes a
-connection and the tenant is added once resolved, so every line a
-connection produces afterwards, in any module, carries the same
-identifiers. The console formatter (`:default_formatter`) renders them
+Five metadata keys make a line traceable: `request_id`, `con_id`,
+`ten_id`, `exch_id` and `trace_id`. The accept worker stamps `con_id`
+when it takes a connection and the tenant is added once resolved, so
+every line a connection produces afterwards, in any module, carries the
+same identifiers. `exch_id` and `trace_id` are narrower: the recorder
+scopes them to its work on one exchange
+(`HttpExchangeRecorder.with_exchange_log_metadata/3`, restored afterwards
+because some of that work runs on a long-lived codec or `ExchangeBuffer`
+process), `Streaming.Recording` puts them on its own error lines, and a
+pipeline step's failure line carries them (`Runner.log_failure/2`). The
+doors do not set them per request. `trace_id` is the exchange's trace as
+32 hex (`Proxy.TraceContext`), its own id when it started one, so one
+search for a trace id finds every member's lines and matches what a
+backend's logs show. The console formatter (`:default_formatter`) renders them
 from its metadata list, and the three rotating file handlers render the
 same keys through `Logging.FileLogFormat`, a formatter module whose
 template is built from that very list, so the two cannot drift: a key

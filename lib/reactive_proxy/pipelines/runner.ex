@@ -147,6 +147,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.Proxy.ExchangeMetadata
   alias ReactiveProxy.Proxy.Streaming.H1Grammar
   alias ReactiveProxy.Proxy.Streaming.LocalAnswer
+  alias ReactiveProxy.Proxy.TraceContext
   alias ReactiveProxy.Settings
   alias ReactiveProxy.SettingsCache
 
@@ -3719,15 +3720,45 @@ defmodule ReactiveProxy.Pipelines.Runner do
       pipeline_name: Map.get(frame.pipeline, :name) || Map.get(frame.pipeline, :pipeline_name),
       tenant_id: Map.get(frame.pipeline, :tenant_id),
       phase: frame.phase,
-      exchange_id: exchange_id(frame)
+      exchange_id: exchange_id(frame),
+      trace_id: trace_hex(frame)
     }
+  end
+
+  # The exchange's trace for the failure line's metadata, as 32 hex
+  # (`Proxy.TraceContext`): the request's trace, else its own id; in the
+  # later phases from the execution data, which the engine built from it.
+  defp trace_hex(frame) do
+    case trace_of(frame) do
+      trace when is_binary(trace) -> TraceContext.to_hex(trace)
+      nil -> Logger.metadata()[:trace_id]
+    end
+  end
+
+  defp trace_of(%{phase: :request, msg: %{} = request}),
+    do: Map.get(request, :trace_id) || Map.get(request, :id)
+
+  defp trace_of(frame) do
+    case Map.get(frame.pipeline, :execution_data) do
+      %{trace_id: trace} when is_binary(trace) ->
+        trace
+
+      %{exchange_id: exchange_id} when is_binary(exchange_id) ->
+        exchange_id
+
+      _ ->
+        request = get_in(frame, [:ex, :request]) || %{}
+        Map.get(request, :trace_id) || Map.get(request, :id)
+    end
   end
 
   defp log_failure(step, %Error{} = error) do
     Logger.error(
       "Pipeline #{inspect(step.pipeline_name)} (#{step.pipeline_id}) " <>
         "step #{label(step.path, step.step_id, step.plugin)} failed in #{step.phase} " <>
-        "for exchange #{step.exchange_id || "unknown"}: #{error.type}: #{error.message}"
+        "for exchange #{step.exchange_id || "unknown"}: #{error.type}: #{error.message}",
+      exch_id: step.exchange_id,
+      trace_id: Map.get(step, :trace_id)
     )
 
     :telemetry.execute(

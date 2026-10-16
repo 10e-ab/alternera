@@ -531,8 +531,9 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   When `reauthorize?` is false, or there is no matching enabled profile, the
   base tuples are returned byte-identically — zero behavior change from the
   pre-025 replay path (FR-021). When true and a profile matches, a token is
-  fetched (`AuthTokenCache.ensure_token/3`, with a `nil` environment_id — replay
-  has no environment concept) and written into the Authorization header
+  fetched (`AuthTokenCache.ensure_token/4`, with a `nil` environment_id — replay
+  has no environment concept; `opts` `:trace_id` is the trace the fetch is
+  recorded in, the replay's) and written into the Authorization header
   (`AuthHeaderWriter.put_authorization/2`, preserving any existing header's
   casing). A token-fetch failure surfaces its detail as an error — the replay
   is not sent (FR-024).
@@ -541,15 +542,16 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
           boolean(),
           AuthProfile.t() | nil,
           String.t() | nil,
-          [{String.t(), String.t()}]
+          [{String.t(), String.t()}],
+          keyword()
         ) :: {:ok, [{String.t(), String.t()}]} | {:error, String.t()}
-  def resolve_outgoing_headers(reauthorize, profile, tenant_id, headers)
+  def resolve_outgoing_headers(reauthorize, profile, tenant_id, headers, opts \\ [])
 
-  def resolve_outgoing_headers(false, _profile, _tenant_id, headers), do: {:ok, headers}
-  def resolve_outgoing_headers(_reauthorize, nil, _tenant_id, headers), do: {:ok, headers}
+  def resolve_outgoing_headers(false, _profile, _tenant_id, headers, _opts), do: {:ok, headers}
+  def resolve_outgoing_headers(_reauthorize, nil, _tenant_id, headers, _opts), do: {:ok, headers}
 
-  def resolve_outgoing_headers(true, %AuthProfile{} = profile, tenant_id, headers) do
-    case AuthTokenCache.ensure_token(tenant_id, profile, nil) do
+  def resolve_outgoing_headers(true, %AuthProfile{} = profile, tenant_id, headers, opts) do
+    case AuthTokenCache.ensure_token(tenant_id, profile, nil, opts) do
       {:ok, %{token: token, header_prefix: prefix}} ->
         {:ok,
          AuthHeaderWriter.put_authorization(headers, AuthHeaderWriter.header_value(prefix, token))}
@@ -909,11 +911,21 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
         # Token fetch (when re-authorizing) happens here, off the LiveView
         # process, so the UI stays responsive. When not re-authorizing (or no
         # profile matches), this is byte-identical to the pre-025 send (FR-021).
+        # The replay and its token fetch share one trace (`Proxy.TraceContext`).
+        trace_id = Uniq.UUID.uuid7()
+
         with {:ok, profile} <- fresh_auth_profile(reauthorize, had_match?, tenant_id, request.url),
              {:ok, headers} <-
-               resolve_outgoing_headers(reauthorize, profile, tenant_id, request.headers),
+               resolve_outgoing_headers(reauthorize, profile, tenant_id, request.headers,
+                 trace_id: trace_id
+               ),
              {:ok, body} <- outgoing_wire_body(request.body, headers, body_decompressed) do
-          ReplayExecutor.replay(%{request | headers: headers, body: body})
+          ReplayExecutor.replay(
+            request
+            |> Map.put(:headers, headers)
+            |> Map.put(:body, body)
+            |> Map.put(:trace_id, trace_id)
+          )
         end
       end)
 
@@ -1213,7 +1225,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   # raw wire bytes and is sent untouched; disabling/removing the header sends
   # the body uncompressed. A compression failure aborts the send: silently
   # sending plaintext under a content-encoding header would corrupt the request.
-  # Public for unit tests (like `resolve_outgoing_headers/4`); not part of any API.
+  # Public for unit tests (like `resolve_outgoing_headers/5`); not part of any API.
   @doc false
   @spec outgoing_wire_body(binary() | nil, [{String.t(), String.t()}], boolean()) ::
           {:ok, binary() | nil} | {:error, String.t()}
@@ -1260,7 +1272,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   # the previous row, the previous `raw` wins — the display URL re-encodes
   # values, so a path-only edit must not launder the query through display
   # encoding.
-  # Public for unit tests (like `resolve_outgoing_headers/4`); not part of any API.
+  # Public for unit tests (like `resolve_outgoing_headers/5`); not part of any API.
   @doc false
   def derive_params(url, assigns, prev_params) do
     case URI.parse(url).query do
@@ -1366,7 +1378,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   # Untouched pairs re-emit their raw wire form verbatim; only edited/new pairs
   # are encoded, RFC 3986-style (%20 for space — `URI.encode_query/1`'s
   # www-form `+` breaks OData upstreams).
-  # Public for unit tests (like `resolve_outgoing_headers/4`); not part of any API.
+  # Public for unit tests (like `resolve_outgoing_headers/5`); not part of any API.
   @doc false
   def outgoing_url(%{url: url, params: params}) do
     uri = URI.parse(url)
@@ -1395,7 +1407,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   # (masking, prettify controls, hex preview) renders the in-memory replay
   # response. A fresh id per replay remounts the BodyDisplay hook so stale
   # prettified state can't leak between sends.
-  # Public for unit tests (like `resolve_outgoing_headers/4`); not part of any API.
+  # Public for unit tests (like `resolve_outgoing_headers/5`); not part of any API.
   @doc false
   @spec build_response_record(%{body: binary() | nil, headers: [{String.t(), String.t()}]}) ::
           map() | nil

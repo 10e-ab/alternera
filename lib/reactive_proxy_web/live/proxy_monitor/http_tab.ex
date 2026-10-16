@@ -20,12 +20,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Pipelines.DeletedNames
   alias ReactiveProxy.Proxy.ExchangeCalls
+  alias ReactiveProxy.Proxy.ExchangeTrace
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.Streaming.Termination
+  alias ReactiveProxy.Proxy.TraceContext
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.Proxy.WebSocketMessage
   alias ReactiveProxy.RecordCache
   alias ReactiveProxy.ReverseProxy.SiteCache
+  alias ReactiveProxy.ScopedEnv
   alias ReactiveProxy.Search.MaskedSearch
   alias ReactiveProxy.Search.QueryBuilder
   alias ReactiveProxy.Settings
@@ -57,7 +60,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   # from elsewhere ("Show Traffic" on a connection) starts on page 1 too.
   @page_param "http_page"
 
-  import ReactiveProxyWeb.Components.HttpExchangeComponents, only: [http_exchange_table: 1]
+  import ReactiveProxyWeb.Components.HttpExchangeComponents,
+    only: [http_exchange_table: 1, trace_modal_body: 1]
 
   import ReactiveProxyWeb.Components.PipelineExecutionComponents,
     only: [pipeline_executions_modal_body: 1]
@@ -181,6 +185,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
      |> assign(:loading, false)
      |> assign(:error_message, nil)
      |> assign(:pipeline_executions_modal, nil)
+     # The trace modal (feature 054): nil when closed, else what
+     # `open_trace_modal` read. It opens over the table and changes nothing
+     # under it.
+     |> assign(:trace_modal, nil)
      |> stream_configure(:http_exchanges,
        dom_id: &"http_exchanges-#{&1.id}"
      )
@@ -1146,6 +1154,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
         socket =
           socket
+          |> close_trace_modal()
           |> assign(:expanded_rows, expanded_rows)
           |> assign(:last_expanded_exchange_id, parent_id)
           |> assign(:filter_ref, nil)
@@ -1187,6 +1196,103 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
         {:noreply, socket}
     end
+  end
+
+  # "Show all N in the table" in the footer of the trace modal of a trace
+  # over the limit: the modal closes and the table is filtered to the
+  # trace's members, under the "Trace" chip, the other filters reset. The
+  # one place the trace leaves the table as it was, and only on that click.
+  # The value is kept as 32 hex, the form the URL carries.
+  def handle_event("show_trace", %{"trace" => trace}, socket) do
+    case TraceContext.from_input(trace) do
+      {:ok, trace_id} ->
+        RowExpansion.notify(@expanded_param, MapSet.new())
+
+        socket =
+          socket
+          |> close_trace_modal()
+          |> assign(:expanded_rows, MapSet.new())
+          |> assign(:last_expanded_exchange_id, nil)
+          |> assign(:filter_ref, nil)
+          |> apply_filters_immediately(
+            Map.put(default_filters(), "trace_id", TraceContext.to_hex(trace_id))
+          )
+
+        {:noreply, socket}
+
+      :error ->
+        Logger.warning("[HTTP Tab] show_trace with a malformed trace: #{inspect(trace)}")
+        {:noreply, socket}
+    end
+  end
+
+  # "Show trace" in an expanded exchange's trace panel: the trace in a modal
+  # over the table. Costs one members read (`ExchangeTrace.members/3`,
+  # within 60 minutes of the exchange); the exchange comes from the expanded-row
+  # cache and is not read again. The filters, the URL, the stream and the
+  # expanded rows stay as they were, so closing the modal leaves the
+  # operator where they were reading.
+  def handle_event("open_trace_modal", %{"id" => id}, socket) do
+    with {:ok, _uuid} <- Ecto.UUID.cast(id),
+         true <- MapSet.member?(socket.assigns.expanded_rows, id),
+         {:ok, %{trace_count: _count} = exchange} <-
+           Map.fetch(socket.assigns.expanded_exchange_cache, id) do
+      modal = read_trace_modal(exchange, socket.assigns.tenant_id)
+      {:noreply, assign(socket, :trace_modal, modal)}
+    else
+      _not_openable ->
+        Logger.warning(
+          "[HTTP Tab] open_trace_modal for #{inspect(id)}, which is not an expanded row " <>
+            "with a trace panel; ignored"
+        )
+
+        {:noreply, socket}
+    end
+  end
+
+  # The trace modal's close control, Escape and the backdrop. Reads nothing.
+  def handle_event("close_trace_modal", _params, socket) do
+    {:noreply, close_trace_modal(socket)}
+  end
+
+  # A member's row in the trace modal: its exchange's details open under it,
+  # in the modal, or close again. The first opening reads the exchange as an
+  # expanded table row is read (`load_exchange_detail/3`) and keeps it in the
+  # modal, so closing and opening it again reads nothing; the reads go with
+  # the modal. The table, its filters and the URL are not touched.
+  def handle_event("toggle_trace_member", %{"id" => id}, socket) do
+    case socket.assigns.trace_modal do
+      %{status: :ok, member_ids: member_ids} = modal when is_binary(id) ->
+        if MapSet.member?(member_ids, id) do
+          {:noreply, toggle_trace_member(socket, modal, id)}
+        else
+          Logger.warning(
+            "[HTTP Tab] toggle_trace_member for #{inspect(id)}, which is not a member of " <>
+              "the open trace; ignored"
+          )
+
+          {:noreply, socket}
+        end
+
+      _no_open_trace ->
+        Logger.warning(
+          "[HTTP Tab] toggle_trace_member for #{inspect(id)} without an open trace; ignored"
+        )
+
+        {:noreply, socket}
+    end
+  end
+
+  # The "Trace" chip's remove button: that filter goes, the others stay.
+  def handle_event("remove_trace_filter", _params, socket) do
+    filters = Map.put(socket.assigns.filters, "trace_id", "")
+
+    socket =
+      socket
+      |> assign(:filter_ref, nil)
+      |> apply_filters_immediately(filters)
+
+    {:noreply, socket}
   end
 
   # The "Calls of" chip's remove button: that filter goes, the others stay.
@@ -1318,7 +1424,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
 
   def handle_event("hide_masked_value", %{"row" => ref}, socket) do
     case MaskingReveal.hide(socket, ref, "HttpTab") do
-      {:redraw, socket, %{row_id: row_id}} -> {:noreply, redraw_expanded_row(socket, row_id)}
+      {:redraw, socket, %{row_id: row_id}} -> {:noreply, redraw_peeked_row(socket, row_id)}
       {socket, _ref} -> {:noreply, socket}
     end
   end
@@ -1411,6 +1517,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       # The calls one exchange's pipeline made (T162): set by the "N calls"
       # link and the URL, shown as a removable chip rather than a field.
       "parent_exchange_id" => "",
+      # One trace's exchanges (feature 054): set by an expanded exchange's
+      # trace panel and the URL, shown as a removable chip like the above.
+      "trace_id" => "",
       "row_limit" => "500"
     }
   end
@@ -1831,7 +1940,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   defp exchange_passes_id_filters?(exchange, filters) do
     exchange_id_matches?(exchange, filters["id"]) and
       exchange_connection_id_matches?(exchange, filters["connection_id"]) and
-      exchange_parent_matches?(exchange, filters["parent_exchange_id"])
+      exchange_parent_matches?(exchange, filters["parent_exchange_id"]) and
+      exchange_trace_matches?(exchange, filters["trace_id"])
   end
 
   defp exchange_passes_content_filters?(exchange, filters, filters_lc) do
@@ -1863,6 +1973,23 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       parent_id,
       &(normalize_uuid(Map.get(exchange, :parent_exchange_id)) == &1)
     )
+  end
+
+  # The live twin of `QueryBuilder.apply_trace_filter/2`: the row's trace
+  # (`TraceContext.effective/1`: its stored `trace_id`, else its own id, so
+  # the root of a minted trace is a member). A value that is not a trace
+  # matches no row, as the query does.
+  defp exchange_trace_matches?(_exchange, trace) when trace in [nil, ""], do: true
+
+  defp exchange_trace_matches?(exchange, trace) do
+    case TraceContext.from_input(trace) do
+      {:ok, wanted} -> exchange_trace(exchange) == wanted
+      :error -> false
+    end
+  end
+
+  defp exchange_trace(exchange) do
+    normalize_uuid(Map.get(exchange, :trace_id)) || normalize_uuid(Map.get(exchange, :id))
   end
 
   defp uuid_filter_matches?(value, _match?) when value in [nil, ""], do: true
@@ -2182,6 +2309,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     |> FilterHelpers.validate_uuid_field(filters, "id", :id)
     |> FilterHelpers.validate_uuid_field(filters, "connection_id", :connection_id)
     |> FilterHelpers.validate_uuid_field(filters, "parent_exchange_id", :parent_exchange_id)
+    |> FilterHelpers.validate_trace_field(filters, "trace_id", :trace_id)
   end
 
   defp apply_filters_immediately(socket, filters) do
@@ -2724,8 +2852,32 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   defp load_expanded_exchange(exchange, current_user, tenant_id) do
+    case load_exchange_detail(exchange.id, current_user, tenant_id) do
+      {:ok, loaded_exchange} ->
+        {:ok,
+         loaded_exchange
+         |> Map.put(:expanded, true)
+         |> put_call_count(tenant_id)
+         |> put_trace(tenant_id)}
+
+      {:error, error} ->
+        Logger.warning(
+          "[HTTP Tab] Failed to load expanded exchange #{exchange.id}: #{inspect(error)}"
+        )
+
+        :error
+    end
+  end
+
+  # An exchange as its details show it: bodies, headers and the calculations
+  # the details read, under the viewer (`actor`) and the tenant, with the
+  # proxy user's name and what the pipelines changed
+  # (`ExchangePipelineChanges.put/3`). Masking is the components' at render.
+  # The table's expand adds the call count and the trace on top; the trace
+  # modal's members are shown without either.
+  defp load_exchange_detail(exchange_id, current_user, tenant_id) do
     with {:ok, db_exchange} <-
-           Ash.get(HttpExchange, exchange.id, actor: current_user, tenant: tenant_id),
+           Ash.get(HttpExchange, exchange_id, actor: current_user, tenant: tenant_id),
          {:ok, loaded_exchange} <-
            Ash.load(
              db_exchange,
@@ -2748,17 +2900,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
            ) do
       {:ok,
        loaded_exchange
-       |> Map.put(:expanded, true)
        |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))
-       |> put_call_count(tenant_id)
        |> ExchangePipelineChanges.put(current_user, tenant_id)}
-    else
-      {:error, error} ->
-        Logger.warning(
-          "[HTTP Tab] Failed to load expanded exchange #{exchange.id}: #{inspect(error)}"
-        )
-
-        :error
     end
   end
 
@@ -2770,6 +2913,181 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     do: Map.put(exchange, :call_count, ExchangeCalls.count_calls_of(tenant_id, exchange.id))
 
   defp put_call_count(exchange, _tenant_id), do: Map.put(exchange, :call_count, 0)
+
+  # The "Trace" chip's label: the trace's first 8 hex digits, whichever of
+  # the three accepted forms the filter holds; an invalid value as typed.
+  defp trace_chip_label(value) do
+    case TraceContext.from_input(value) do
+      {:ok, trace_id} -> trace_id |> TraceContext.to_hex() |> String.slice(0, 8)
+      :error -> String.slice(value, 0, 8)
+    end
+  end
+
+  # The columns the trace modal shows.
+  @trace_member_columns [
+    :id,
+    :parent_exchange_id,
+    :trace_id,
+    :method,
+    :url,
+    :status_code,
+    :response_time_us,
+    :requested_at
+  ]
+
+  # The trace panel of the expanded row (feature 054): `:trace_count`. Read
+  # here, when a row is expanded, like the call count, never per table row,
+  # and as little as the answer needs:
+  #
+  #   * an exchange that stores no trace and made no calls is a trace of one
+  #     (its own id, which nothing else records under): nothing is read;
+  #   * otherwise one indexed count, within 60 minutes either side of the
+  #     exchange (`ExchangeTrace.count/3`).
+  #
+  # The members are read only when the panel's "Show trace" opens the
+  # modal (`open_trace_modal`), one read per opening, in the same window.
+  defp put_trace(exchange, tenant_id) when is_binary(tenant_id) do
+    case {Map.get(exchange, :trace_id), Map.get(exchange, :call_count, 0)} do
+      {nil, 0} ->
+        Map.put(exchange, :trace_count, 1)
+
+      _traced ->
+        trace_id = TraceContext.effective(exchange)
+        count = ExchangeTrace.count(tenant_id, trace_id, around: exchange.id)
+        Map.put(exchange, :trace_count, count)
+    end
+  end
+
+  defp put_trace(exchange, _tenant_id), do: exchange
+
+  # The trace modal of an expanded row (`HttpExchangeComponents.trace_modal_body/1`):
+  # one members read within 60 minutes of the exchange. `:monitor_trace_limit`
+  # exists for tests; production uses `ExchangeTrace.limit/0`. The count is
+  # the rows read when they are all of it, else the expand's count (at least
+  # one more than shown). A failed read (`ExchangeTrace.members/3` has logged
+  # it) is the `:error` state.
+  defp read_trace_modal(exchange, tenant_id) do
+    limit = ScopedEnv.get(:monitor_trace_limit, ExchangeTrace.limit())
+    trace_id = TraceContext.effective(exchange)
+
+    modal = %{
+      trace_hex: TraceContext.to_hex(trace_id),
+      opened_from: exchange.id,
+      count: exchange.trace_count
+    }
+
+    case ExchangeTrace.members(tenant_id, trace_id,
+           limit: limit,
+           select: @trace_member_columns,
+           around: exchange.id
+         ) do
+      {:ok, %{rows: rows, more?: more?}} ->
+        shown = length(rows)
+
+        Map.merge(modal, %{
+          status: :ok,
+          nodes: ExchangeTrace.tree(rows),
+          shown: shown,
+          more?: more?,
+          count: if(more?, do: max(exchange.trace_count, shown + 1), else: shown),
+          # The members whose details the modal may open, the open ones, and
+          # each one read so far: its exchange, or `:error` while the read
+          # that failed is shown (`toggle_trace_member`).
+          member_ids: MapSet.new(rows, &to_string(&1.id)),
+          expanded: MapSet.new(),
+          details: %{}
+        })
+
+      {:error, _error} ->
+        Map.put(modal, :status, :error)
+    end
+  end
+
+  defp toggle_trace_member(socket, modal, id) do
+    if MapSet.member?(modal.expanded, id) do
+      socket
+      |> forget_trace_member_peeks([id])
+      |> assign(:trace_modal, collapse_trace_member(modal, id))
+    else
+      assign(socket, :trace_modal, expand_trace_member(socket, modal, id))
+    end
+  end
+
+  defp expand_trace_member(socket, modal, id) do
+    details =
+      if Map.has_key?(modal.details, id),
+        do: modal.details,
+        else: Map.put(modal.details, id, load_trace_member(socket, id))
+
+    %{modal | expanded: MapSet.put(modal.expanded, id), details: details}
+  end
+
+  # A failed read is not kept, so the next opening reads again; nor is an
+  # exchange whose Changes panel was built before its pipeline executions
+  # were written (`ExchangePipelineChanges.provisional?/1`), as with the
+  # table's cache (`cache_expanded/3`).
+  defp collapse_trace_member(modal, id) do
+    details =
+      case Map.fetch(modal.details, id) do
+        {:ok, :error} ->
+          Map.delete(modal.details, id)
+
+        {:ok, exchange} ->
+          if ExchangePipelineChanges.provisional?(exchange),
+            do: Map.delete(modal.details, id),
+            else: modal.details
+
+        :error ->
+          modal.details
+      end
+
+    %{modal | expanded: MapSet.delete(modal.expanded, id), details: details}
+  end
+
+  defp load_trace_member(socket, id) do
+    current_user = socket.assigns[:current_user]
+
+    case load_exchange_detail(id, current_user, socket.assigns[:tenant_id]) do
+      {:ok, exchange} ->
+        exchange
+
+      {:error, error} ->
+        Logger.error(
+          "[HTTP Tab] Failed to load trace member #{id} for the trace modal: #{inspect(error)}"
+        )
+
+        :error
+    end
+  end
+
+  # The modal goes, and with it what was peeked at in the members it had
+  # open that are not also expanded in the table.
+  defp close_trace_modal(socket) do
+    case socket.assigns.trace_modal do
+      %{expanded: expanded} ->
+        socket
+        |> forget_trace_member_peeks(expanded)
+        |> assign(:trace_modal, nil)
+
+      _no_members_open ->
+        assign(socket, :trace_modal, nil)
+    end
+  end
+
+  defp forget_trace_member_peeks(socket, ids) do
+    ids
+    |> Enum.reject(&MapSet.member?(socket.assigns.expanded_rows, &1))
+    |> Enum.reduce(socket, &MaskingReveal.forget_row(&2, &1))
+  end
+
+  # A value that could not be masked again in place is drawn again from the
+  # server: in the table when its row is expanded there, else it is a member
+  # open in the trace modal, which draws it from `:peeked` as it re-renders.
+  defp redraw_peeked_row(socket, row_id) do
+    if MapSet.member?(socket.assigns.expanded_rows, row_id),
+      do: redraw_expanded_row(socket, row_id),
+      else: socket
+  end
 
   defp put_time_range_params(params, socket) do
     time_range = socket.assigns.http_time_range
@@ -3012,6 +3330,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       # Feature 043: the exchange whose pipeline's Request step made this
       # call — the live "Calls of" filter matches on it.
       :parent_exchange_id,
+      # Feature 054: the trace, when it is not the exchange's own id — the
+      # live Trace filter matches on it (`Proxy.TraceContext`).
+      :trace_id,
       # The exchange's recorded facts (ExchangeMetadata): the detail's
       # Metadata field and the test badge's kind.
       :metadata
@@ -3061,6 +3382,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     |> QueryBuilder.apply_query_params_filter(filters["query_params"])
     |> QueryBuilder.apply_connection_id_filter(filters["connection_id"])
     |> QueryBuilder.apply_parent_exchange_filter(filters["parent_exchange_id"])
+    |> QueryBuilder.apply_trace_filter(filters["trace_id"])
   end
 
   defp apply_tenant_context(query, nil), do: query
@@ -3366,6 +3688,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
           loaded_exchange_with_user
           |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange_with_user))
           |> put_call_count(tenant_id)
+          |> put_trace(tenant_id)
           |> ExchangePipelineChanges.put(current_user, tenant_id)
 
         socket

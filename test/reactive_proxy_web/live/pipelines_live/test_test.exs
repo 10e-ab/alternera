@@ -63,7 +63,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
 
       # Close the dialog
       view
-      |> element("button[phx-click=\"close_test\"]")
+      |> element(~s{button[phx-click="close_test"]:not([id$="-close-x"])})
       |> render_click()
 
       html = render(view)
@@ -101,7 +101,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
       # The escape key is handled by phx-window-keydown="close_test" on the modal div
       # We can close it with the close_test event instead
       view
-      |> element("button[phx-click=\"close_test\"]")
+      |> element(~s{button[phx-click="close_test"]:not([id$="-close-x"])})
       |> render_click()
 
       html = render(view)
