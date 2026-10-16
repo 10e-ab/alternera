@@ -293,16 +293,23 @@ interim 1xx heads (seven are tolerated ahead of the final response).
 reports any of these to the codec, which drops the worker from the pool
 rather than race the upstream's `FIN` into a 502 on the next request.
 
-The codec drops a worker it still holds by returning
-`{:close, result, conn}`: `run_checked_out/3` closes that conn in the
+The codec drops a worker by handing back the conn it holds:
+`{:close, result, conn}`, `{:retry, reason, conn}` or
+`{:error, reason, conn}`. `run_checked_out/3` closes that conn in the
 caller, closing its `outbound_connections` row with this checkout's
 request count, and checks it in as `:closed`, so `terminate_worker/3`
-does not close it again. The pool's own copy cannot do it: workers are
-checked out unconnected (`h1_eager_dial` is off by default) and dialed by
-the caller, so the copy the pool keeps has no socket and no row id. A
-plain `{:close, result}`, used where the codec no longer holds the conn,
-leaves the close to `terminate_worker/3`, which records nothing for a
-worker dialed during that checkout.
+does not close it again; a retry then runs on a fresh worker and an
+error goes back to the codec as `{:error, reason}`. The pool's own copy
+cannot do it: workers are checked out unconnected (`h1_eager_dial` is off
+by default) and dialed by the caller, so the copy the pool keeps has no
+socket and no row id. Every drop in `H1PoolForwarder` and
+`Bridge.H2ToH1Translator` carries the conn, a failed dial included
+(its conn has no socket, and closing it is a no-op). The plain
+`{:close, result}`, `{:retry, reason}` and `{:error, reason}` remain in
+the contract and leave the close to `terminate_worker/3`, which records
+nothing for a worker dialed during that checkout. That is also what
+happens when the fun exits or raises: the conn is lost with it, the
+socket closes when the caller process exits, and the row stays open.
 
 A pooled connection is not assumed live. On check-in the socket is armed
 `{:active, :once}` so a real `FIN` or `RST` while the worker sits idle

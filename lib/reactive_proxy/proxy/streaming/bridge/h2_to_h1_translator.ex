@@ -369,10 +369,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
 
   # The exchange function runs inside the H1ConnectionPool transaction with
   # an H1Connection struct. Returns one of the fun_result shapes:
-  #   {:ok, summary, updated_conn} → worker returns to pool
-  #   {:close, summary}            → worker dropped from pool (drain failed
-  #                                   or close-delimited response)
-  #   {:error, reason}             → worker dropped, error surfaced
+  #   {:ok, summary, updated_conn}    → worker returns to pool
+  #   {:close, summary, updated_conn} → worker dropped from pool (drain failed
+  #                                      or close-delimited response)
+  #   {:error, reason, updated_conn}  → worker dropped, error surfaced
+  # The dropped conn goes back with the result: a worker checked out
+  # unconnected is dialed here, so only this copy can close the socket and
+  # its `outbound_connections` row (`H1ConnectionPool.run_checked_out/3`).
+  # A raise inside the exchange (`run/6` turns it into `:translator_crash`)
+  # loses the conn: its socket closes when this process exits, its row is
+  # left open.
   defp exchange(
          owner_pid,
          ref,
@@ -422,15 +428,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
            maybe_recv_response_body(owner_pid, ref, conn, status, recv_timeout, no_body?),
          {:ok, summary, conn_result} <-
            step_finalize(owner_pid, ref, conn, status, total_resp_bytes) do
-      # Return the exact `fun_result` shapes `H1ConnectionPool.transaction/3`
-      # expects: `{:ok, summary, conn}` to keep the worker, or the 2-tuple
-      # `{:close, summary}` to drop it (close-delimited / HTTP/1.0 responses).
-      # Returning a 3-tuple `{:close, summary, conn}` here fell through to the
-      # pool's `unexpected_fun_result` clause → `:exchange_failed` → the H2
-      # client never saw the (perfectly valid) close-delimited response.
+      # `{:ok, summary, conn}` keeps the worker; `{:close, summary, conn}`
+      # drops it (close-delimited / HTTP/1.0 responses) and has the pool
+      # close this conn and its row.
       case conn_result do
         :ok -> {:ok, summary, conn}
-        :close -> {:close, summary}
+        :close -> {:close, summary, conn}
       end
     else
       # NOTE: do NOT notify the owner here. `transaction/3` propagates this
@@ -438,11 +441,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
       # sends `{:exchange_failed, reason}`. Sending here too produced a
       # duplicate failure notification (double RST_STREAM / stale stream-map
       # cleanup) for every error path.
-      {:error, reason, _conn} ->
-        {:error, reason}
-
-      {:error, reason} ->
-        {:error, reason}
+      {:error, reason, conn} ->
+        {:error, reason, conn}
     end
   end
 

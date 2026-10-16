@@ -78,7 +78,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
           {:ok, term(), H1Connection.t()}
           | {:close, term()}
           | {:close, term(), H1Connection.t()}
+          | {:retry, term()}
+          | {:retry, term(), H1Connection.t()}
           | {:error, term()}
+          | {:error, term(), H1Connection.t()}
 
   ## ── public API ─────────────────────────────────────────────────────────
 
@@ -209,6 +212,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
       any inbound bytes were consumed (mirrors legacy
       `ByteFaithfulForward`'s `:retry_with_fresh_upstream`).
     * `{:error, reason}` — drop the conn; the pool returns `{:error, reason}`.
+    * `{:retry, reason, conn}` / `{:error, reason, conn}` — the same, and the
+      conn is closed here like a `{:close, result, conn}`'s. A dial that
+      succeeded before the failure opened a row only that conn can close.
 
   On checkout timeout: `{:error, :pool_full}`. When the pool is gone —
   stopped before the call, or torn down while the checkout was queued (e.g.
@@ -352,9 +358,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
     #
     # Only matters when keeping the conn (`:ok` shape). For
     # `:close`/`:retry`/`:error`, the worker is dropped and
-    # the socket gets closed by NimblePool's terminate — except a
-    # `{:close, result, conn}`, whose conn is closed here and checked in as
-    # `:closed` so the terminate does not close it a second time.
+    # the socket gets closed by NimblePool's terminate — except a result
+    # that carries the conn, which is closed here and checked in as
+    # `:closed` so the terminate does not close it a second time. An exit
+    # caught above carries none: a socket the fun dialed before exiting is
+    # closed with this process, and its row is left open.
     case fun_result do
       {:ok, result, %H1Connection{} = updated_conn} ->
         _ = H1Connection.transfer_to(updated_conn, pool_pid)
@@ -367,8 +375,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
       {:close, result} ->
         {{:ok, result}, :close}
 
+      {:retry, reason, %H1Connection{} = updated_conn} ->
+        :ok = H1Connection.close(updated_conn)
+        {{:retry, reason}, :closed}
+
       {:retry, reason} ->
         {{:retry, reason}, :close}
+
+      {:error, reason, %H1Connection{} = updated_conn} ->
+        :ok = H1Connection.close(updated_conn)
+        {{:error, reason}, :closed}
 
       {:error, reason} ->
         {{:error, reason}, :close}

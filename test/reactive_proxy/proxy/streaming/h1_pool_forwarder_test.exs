@@ -1622,6 +1622,45 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       :gen_tcp.close(listener)
       port
     end
+
+    # The worker was checked out unconnected and dialed by the codec; only the
+    # codec's conn knows the socket and its `outbound_connections` row. The
+    # failure must hand that conn back so the pool closes it
+    # (`:caller_closed_conn`), not drop it with the row left open.
+    test "an upstream that closes before its head returns the conn it was dialed on" do
+      # Reads the request, answers nothing, closes: a POST with a body is not
+      # retried, so the 502 comes from `handle_recv_head_error/5`.
+      {upstream_port, _} = start_upstream_server("", sticky?: false)
+
+      handler_id = "h1pf-drop-#{:rand.uniform(1_000_000)}"
+      parent = self()
+
+      :telemetry.attach(
+        handler_id,
+        [:reactive_proxy, :streaming, :h1_pool, :worker, :terminate],
+        fn _name, _measurements, meta, _ -> send(parent, {:worker_terminate, meta}) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+
+      tenant = "h1pf-drop-#{:rand.uniform(1_000_000)}"
+      {client_sock, task} = start_forwarder(tenant_id: tenant, upstream_scheme: :http)
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "POST /x HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n" <>
+            "Content-Length: 5\r\nConnection: close\r\n\r\nhello"
+        )
+
+      {:ok, response} = recv_response(client_sock, 3_000)
+      assert String.starts_with?(response, "HTTP/1.1 502 ")
+      Task.await(task, 3_000)
+
+      assert_receive {:worker_terminate, %{tenant_id: ^tenant} = meta}, 1_000
+      assert meta.reason == :caller_closed_conn
+    end
   end
 
   describe "StreamBudget — per-tenant concurrency cap spans H1" do
