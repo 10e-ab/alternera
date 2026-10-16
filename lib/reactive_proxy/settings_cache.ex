@@ -856,6 +856,8 @@ defmodule ReactiveProxy.SettingsCache do
     %{
       strip_mock_response_headers: tenant.strip_mock_response_headers || [],
       default_test_organize_by: tenant.default_test_organize_by || [],
+      default_pipeline_organize_by: tenant.default_pipeline_organize_by || [],
+      default_search_organize_by: tenant.default_search_organize_by || [],
       auto_mock_create_enabled: tenant.auto_mock_create_enabled == true,
       auto_mock_update_enabled: tenant.auto_mock_update_enabled == true,
       auto_mock_delete_enabled: tenant.auto_mock_delete_enabled == true,

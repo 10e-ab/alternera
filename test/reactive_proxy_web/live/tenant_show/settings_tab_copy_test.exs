@@ -23,7 +23,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTabCopyTest do
     refute html =~ "exchange buffer settings"
 
     view
-    |> element("button[phx-click='edit_section'][phx-value-section='testing']")
+    |> element("button[phx-click='edit_section'][phx-value-section='tree_views']")
     |> render_click()
 
     html = render(view)

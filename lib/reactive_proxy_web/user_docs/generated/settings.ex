@@ -26,6 +26,7 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Settings do
     monitor: "Monitor",
     connection_quota: "Connection quota",
     testing: "Testing",
+    tree_views: "Tree views",
     reverse_proxy: "Reverse proxy"
   }
 

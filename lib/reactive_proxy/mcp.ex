@@ -507,6 +507,13 @@ defmodule ReactiveProxy.Mcp do
       """
     end
 
+    tool :update_tenant_tree_views, ReactiveProxy.Mcp.SettingsTools, :update_tenant_tree_views do
+      description """
+      Update the default Organize by keys of the Pipelines and Search tree
+      views.
+      """
+    end
+
     tool :update_tenant_monitor, ReactiveProxy.Mcp.SettingsTools, :update_tenant_monitor do
       description """
       Update the monitor row-scan cap. Set to null for the global default.

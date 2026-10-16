@@ -166,11 +166,23 @@
                 </span>
               <% true -> %>
                 <span class="text-sm text-gray-600 dark:text-gray-300">Organize by:</span>
-                <div class="flex flex-wrap items-center gap-2">
+                <div
+                  id="pipelines-group-by-keys"
+                  phx-hook="SortableGroupBy"
+                  class="flex flex-wrap items-center gap-2"
+                >
                   <div
                     :for={key <- @group_by_keys}
-                    class="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-full bg-blue-600 text-white whitespace-nowrap"
+                    class={[
+                      "group-key-pill inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-full bg-blue-600 text-white whitespace-nowrap",
+                      length(@group_by_keys) > 1 && "drag-handle cursor-grab"
+                    ]}
                   >
+                    <.icon
+                      :if={length(@group_by_keys) > 1}
+                      name="hero-bars-2"
+                      class="w-3 h-3 opacity-60"
+                    />
                     {key}
                     <button
                       type="button"

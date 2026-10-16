@@ -559,6 +559,13 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
       "tenant_show/settings_tab.html.heex"
     ),
     group.(
+      :group_tree_views,
+      :tree_views,
+      "tenant.settings.tree_views",
+      :settings_tree_views,
+      "tenant_show/settings_tab.html.heex"
+    ),
+    group.(
       :group_reverse_proxy,
       :reverse_proxy,
       "tenant.settings.reverse_proxy (Reverse Sites tab)",

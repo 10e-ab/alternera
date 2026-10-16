@@ -474,11 +474,17 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     end)
   end
 
+  defp build_section_form_data("tree_views", tenant, _defaults) do
+    Map.new(
+      [:default_test_organize_by, :default_pipeline_organize_by, :default_search_organize_by],
+      fn field -> {to_string(field), Enum.join(Map.get(tenant, field) || [], ", ")} end
+    )
+  end
+
   defp build_section_form_data("testing", tenant, _defaults) do
     patterns = tenant.ignored_diff_patterns || %{}
 
     %{
-      "default_test_organize_by" => Enum.join(tenant.default_test_organize_by || [], ","),
       "strip_mock_response_headers" => join_lines(tenant.strip_mock_response_headers),
       "auto_mock_create_enabled" => to_string(tenant.auto_mock_create_enabled != false),
       "auto_mock_update_enabled" => to_string(tenant.auto_mock_update_enabled != false),
@@ -757,9 +763,17 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     }
   end
 
-  defp build_section_update_params("testing", params) do
-    organize_by = parse_csv_list(params["default_test_organize_by"])
+  # The Tests default belongs to the testing field group but is edited here,
+  # beside the other lists' defaults; the testing card no longer submits it.
+  defp build_section_update_params("tree_views", params) do
+    %{
+      default_test_organize_by: parse_csv_list(params["default_test_organize_by"]),
+      default_pipeline_organize_by: parse_csv_list(params["default_pipeline_organize_by"]),
+      default_search_organize_by: parse_csv_list(params["default_search_organize_by"])
+    }
+  end
 
+  defp build_section_update_params("testing", params) do
     headers_map = build_testing_headers_map(params)
     body_map = build_testing_body_map(params)
 
@@ -769,7 +783,6 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       |> put_if_not_empty("body", body_map)
 
     %{
-      default_test_organize_by: organize_by,
       strip_mock_response_headers: parse_list_field(params["strip_mock_response_headers"]),
       auto_mock_create_enabled: params["auto_mock_create_enabled"] == "true",
       auto_mock_update_enabled: params["auto_mock_update_enabled"] == "true",

@@ -52,6 +52,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Configuration.Overrides
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Settings
   alias ReactiveProxy.StreamTypes
   alias ReactiveProxyWeb.Components.ReactiveExpandableTree
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
@@ -635,7 +636,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       {:noreply, socket}
   end
 
+  # The tree view's edit/view buttons. The patch keeps the list's query string
+  # so the view state (grouping, filters, expansion) survives behind the modal
+  # and is where `close_editor` returns to.
   @impl true
+  def handle_event("open_editor", %{"id" => id}, socket) do
+    path = editor_path(socket.assigns.current_uri, ~p"/pipelines/#{id}/edit")
+    {:noreply, push_patch(socket, to: path)}
+  end
+
   def handle_event("close_editor", _params, socket) do
     return_path = get_return_path(socket)
 
@@ -1774,11 +1783,28 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
       true ->
         available = socket.assigns.available_label_keys
-        default_keys = if "host" in available, do: ["host"], else: [hd(available)]
+
+        # The tenant's Tree views default, keeping only keys some pipeline
+        # carries; without one, host (or the first key).
+        default_keys =
+          case Enum.filter(tenant_default_organize_by(socket), &(&1 in available)) do
+            [] -> if "host" in available, do: ["host"], else: [hd(available)]
+            keys -> Enum.uniq(keys)
+          end
 
         socket
         |> assign(:group_by_keys, default_keys)
         |> assign(:group_by_keys_initialized, true)
+    end
+  end
+
+  # Read from the tenant the page shows (loaded at mount, or on a per-tab
+  # tenant switch), so a settings change applies on the next visit; the
+  # settings cache covers a page whose tenant struct is not that one.
+  defp tenant_default_organize_by(%{assigns: %{tenant_id: tenant_id} = assigns}) do
+    case assigns[:current_tenant] do
+      %{id: ^tenant_id, default_pipeline_organize_by: keys} -> keys || []
+      _ -> Settings.get_default_pipeline_organize_by(tenant_id)
     end
   end
 
@@ -2373,25 +2399,32 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         >
           <.icon name="hero-beaker" class="h-4 w-4" />
         </button>
-        <.link
+        <%!-- A button, not a `patch` link: the editor URL must carry the
+             current query string (see `editor_path/2`), and `@ctx` stays
+             URL-free so the tree is not re-sent on every patch. --%>
+        <button
           :if={@ctx.can_write?}
+          type="button"
           id={"pipeline-tree-edit-#{@item.id}"}
-          patch={~p"/pipelines/#{@item}/edit"}
-          class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
+          phx-click="open_editor"
+          phx-value-id={@item.id}
+          class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 cursor-pointer"
           aria-label={"Edit pipeline: #{@item.name}"}
         >
           <.icon name="hero-pencil" class="h-4 w-4" />
-        </.link>
+        </button>
         <%!-- Without the role the same route opens the pipeline read-only. --%>
-        <.link
+        <button
           :if={not @ctx.can_write?}
+          type="button"
           id={"pipeline-tree-view-#{@item.id}"}
-          patch={~p"/pipelines/#{@item}/edit"}
-          class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
+          phx-click="open_editor"
+          phx-value-id={@item.id}
+          class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 cursor-pointer"
           aria-label={"View pipeline: #{@item.name}"}
         >
           <.icon name="hero-eye" class="h-4 w-4" />
-        </.link>
+        </button>
         <button
           :if={@ctx.can_write?}
           id={"pipeline-tree-delete-#{@item.id}"}

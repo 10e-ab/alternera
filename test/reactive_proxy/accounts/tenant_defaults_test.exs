@@ -34,6 +34,16 @@ defmodule ReactiveProxy.Accounts.TenantDefaultsTest do
       assert tenant.default_test_organize_by == ["host", "method"]
     end
 
+    test "new tenant leaves the pipeline and Search trees on their built-in grouping" do
+      {:ok, tenant} =
+        Tenant
+        |> Ash.Changeset.for_create(:create, %{name: "Test Tenant"})
+        |> Ash.create(authorize?: false)
+
+      assert tenant.default_pipeline_organize_by == []
+      assert tenant.default_search_organize_by == []
+    end
+
     test "new tenant gets default mask_headers" do
       {:ok, tenant} =
         Tenant

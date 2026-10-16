@@ -99,6 +99,7 @@ defmodule ReactiveProxyWeb.UserDocs.Help do
     settings_monitor: {"tenant-settings", "monitor-and-search"},
     settings_connection_quota: {"tenant-settings", "connection-quota"},
     settings_testing: {"tenant-settings", "testing"},
+    settings_tree_views: {"tenant-settings", "tree-views"},
     settings_reverse_proxy: {"tenant-settings", "reverse-proxy"}
   }
 

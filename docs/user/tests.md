@@ -43,8 +43,9 @@ removes them all.
 ### Grouping and filtering the list
 
 **Tree** is the default view; **View:** switches to **Table**. The tree
-groups tests by label keys. The starting keys come from the tenant's
-**Default Organize By** setting, keeping only keys your tests actually
+groups tests by label keys. The starting keys come from the tests
+**Default Organize By** on the tenant's
+[**Tree views**](tenant-settings.md#tree-views) card, keeping only keys your tests actually
 carry; without a usable key the tree groups by `host`, or by the first
 key alphabetically. **Organize by:** shows one pill per key, removable
 with its × and draggable when there are several; **+ Add level** nests

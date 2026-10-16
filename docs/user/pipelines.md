@@ -2293,8 +2293,12 @@ active, narrows the list by **Name/Description** (a substring of either),
 
 **Tree** is the default view. It groups pipelines by a key you pick: the
 synthetic keys `host` (the host pattern, the default) and `name`, plus
-every label key your pipelines carry. **+ Add level** nests another key
-below; pipelines without the key gather under **(no key)**. **Collapse
+every label key your pipelines carry. The pipelines **Default Organize
+By** on the tenant's [**Tree views**](tenant-settings.md#tree-views)
+card replaces the `host` default, keeping only keys your pipelines
+carry. **+ Add level** nests another key
+below; pipelines without the key gather under **(no key)**. With more
+than one key, drag a pill to change the nesting order. **Collapse
 all** folds the tree, and Alt-clicking a chevron folds or opens a whole
 branch. Each group has **Enable all**, **Disable all** and **Delete all**
 buttons; the delete asks for confirmation, and a toast reports the
@@ -2359,7 +2363,8 @@ the calls first.
 
 The view, grouping, expanded rows, filters, label chips, sort order and
 table page are kept in the URL, so a bookmarked or shared link opens the
-list the same way; a page past the end opens the last one. A disabled
+list the same way, and closing the editor returns to it; a page past the
+end opens the last one. A disabled
 pipeline is skipped by the interpreted engine at once; a compiled
 version keeps it until recompiled.
 

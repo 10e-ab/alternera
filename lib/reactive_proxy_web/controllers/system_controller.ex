@@ -646,6 +646,8 @@ defmodule ReactiveProxyWeb.SystemController do
       "recorded_hosts",
       "save_large_payload_to_file_domains",
       "default_test_organize_by",
+      "default_pipeline_organize_by",
+      "default_search_organize_by",
       "strip_mock_response_headers"
     ]
 
