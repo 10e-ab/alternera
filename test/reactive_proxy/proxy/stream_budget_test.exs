@@ -155,9 +155,22 @@ defmodule ReactiveProxy.Proxy.StreamBudgetTest do
 
       budget = 10
       attempts = 30
-      :ets.insert(@stream_config_table, {tenant_id, budget})
 
-      {results, pids} = concurrent_parked_claims(tenant_id, attempts)
+      # The global server's :tick walks every tenant's budget (idle reset,
+      # additive increase) and can rewrite this one mid-burst: CI saw 16 of
+      # 30 claims approved against a budget of 10. Claims are ETS/atomics
+      # only, so suspending the server for the burst keeps the budget fixed
+      # without stopping any claim; system messages (`:sys.get_state/1` in
+      # other tests) are still answered while it is suspended.
+      :sys.suspend(StreamBudget)
+
+      {results, pids} =
+        try do
+          :ets.insert(@stream_config_table, {tenant_id, budget})
+          concurrent_parked_claims(tenant_id, attempts)
+        after
+          :sys.resume(StreamBudget)
+        end
 
       ok_count = Enum.count(results, &(&1 == :ok))
       error_count = Enum.count(results, &(&1 == {:error, :budget_exhausted}))
