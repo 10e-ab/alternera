@@ -128,6 +128,29 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
         parsed = %{parsed | host: host, port: port}
         do_upgrade_and_relay(state, parsed, requested_at, started_us)
 
+      :no_upstream ->
+        Logger.info(
+          "[WebSocketUpgrade] no pipeline answered the handshake for " <>
+            "#{recording_path_and_query(parsed) |> elem(0)}#{reverse_log_suffix(state)}, " <>
+            "an answer-only site: 404"
+        )
+
+        send_error(state, 404)
+
+        safe_record_upgrade_exchange(
+          state,
+          parsed,
+          404,
+          %{},
+          requested_at,
+          started_us,
+          "Not Found",
+          termination: {:proxy_refused, :no_upstream}
+        )
+
+        emit_ws_upgrade_failed(state, :no_upstream, 404, started_us)
+        {:error, :no_upstream}
+
       {:error, bad} ->
         # Reverse mode with a malformed fixed_upstream: fail CLOSED. Falling
         # through to the Host-derived target would turn the reverse listener
@@ -925,7 +948,8 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   defp reverse_header_line_parts(_line, _lname), do: nil
 
   # {:ok, scheme, host, port} when reverse mode carries a well-formed
-  # fixed upstream; :forward when not in reverse mode; {:error, bad}
+  # fixed upstream; :forward when not in reverse mode; :no_upstream for an
+  # answer-only site (no upstream); {:error, bad}
   # when reverse is set but the fixed upstream is malformed (fail closed
   # — see upgrade_and_relay/2).
   defp reverse_dial_override(state) do
@@ -937,6 +961,12 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       when scheme in [:http, :https] and is_binary(host) and host != "" and
              is_integer(port) and port > 0 ->
         {:ok, scheme, host, port}
+
+      # An answer-only site: nothing to dial. A WebSocket on a reverse site
+      # never follows a rule, so a handshake no pipeline or mock answered
+      # gets the proxy's 404.
+      %{fixed_upstream: nil} ->
+        :no_upstream
 
       bad ->
         {:error, bad}
@@ -1296,7 +1326,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
     do: send_request_to_upstream(upstream, transport, bytes)
 
   defp send_error(state, code, body_override \\ nil) do
-    # `send_error` is called with 400 / 403 / 500 / 502; without explicit
+    # `send_error` is called with 400 / 403 / 404 / 500 / 502; without explicit
     # phrases the catch-all emitted `HTTP/1.1 403 Error` (wrong RFC 7231
     # reason phrase) for the policy-refusal (403) and upstream-failure (500)
     # paths. Body mirrors the reason phrase unless the caller supplies the
@@ -1306,6 +1336,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
       case code do
         400 -> "Bad Request"
         403 -> "Forbidden"
+        404 -> "Not Found"
         500 -> "Internal Server Error"
         502 -> "Bad Gateway"
         _ -> "Error"

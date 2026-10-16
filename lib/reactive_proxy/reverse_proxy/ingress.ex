@@ -506,7 +506,6 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
           tenant_id: entry.tenant_id,
           tenant_settings: tenant_settings,
           client_ip: client_ip,
-          upstream_scheme: entry.upstream.scheme,
           auth_info: %{
             method: :reverse_site,
             ip: client_ip,
@@ -514,6 +513,9 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
             inbound_connection_id: inbound_id
           },
           inbound_connection_id: inbound_id,
+          # `fixed_upstream` is nil for an answer-only site: a request no
+          # pipeline answered or moved is answered 404 by the codec, never
+          # dialed (`no_upstream`).
           reverse: %{
             site_id: entry.site_id,
             fixed_upstream: entry.upstream,
@@ -522,6 +524,11 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
             client_ip: client_ip
           }
         }
+
+        # Left out for an answer-only site, so the forwarder derives the
+        # scheme from the transport: the one a pipeline-moved target is
+        # dialed with when its rule names none.
+        ctx = maybe_put(ctx, :upstream_scheme, entry.upstream && entry.upstream.scheme)
 
         case Forwarder.handle_connection(socket, ctx, dispatch_opts) do
           :hijacked ->
@@ -610,8 +617,8 @@ defmodule ReactiveProxy.ReverseProxy.Ingress do
         connection_type: connection_type,
         client_ip: client_ip,
         client_port: client_port,
-        target_host: entry.upstream.host,
-        target_port: entry.upstream.port,
+        target_host: entry.upstream && entry.upstream.host,
+        target_port: entry.upstream && entry.upstream.port,
         tenant_id: entry.tenant_id,
         auth_method: "reverse_site"
       }

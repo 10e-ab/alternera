@@ -3784,7 +3784,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       }
       stale_tail={not @run.read_only && "Call upstream now to get a fresh response."}
     >
-      <:actions :if={not @run.read_only and (is_nil(@upstream) or @upstream.state != "answered")}>
+      <:actions :if={
+        not @run.read_only and
+          (is_nil(@upstream) or @upstream.state not in ["answered", "no_upstream"])
+      }>
         <button
           type="button"
           id="pipeline-upstream-call"

@@ -260,7 +260,7 @@ hostname, local address and ALPN, and the connection is dispatched through
 ----
 %{
   site_id: uuid,
-  fixed_upstream: %{scheme: :http | :https, host: binary, port: 1..65535},
+  fixed_upstream: %{scheme: :http | :https, host: binary, port: 1..65535} | nil,
   host_header_policy: :preserve | :rewrite,
   forward_headers: boolean,
   client_ip: binary
@@ -271,6 +271,9 @@ The codecs use `fixed_upstream` instead of the request's authority, apply
 the `Host` policy and the forwarded-headers policy toward the upstream, and
 record exchanges with `direction: :reverse` and the site id. A codec that
 finds no `reverse` key behaves as a forward proxy, unchanged.
+`fixed_upstream` is nil for an answer-only site, one with no upstream
+(<<answer-only-sites>>); `Ingress` then leaves `:upstream_scheme` out of
+the context, so the forwarder derives it from the listener's transport.
 
 The fixed upstream is re-validated at dial time in all three codec paths
 (`H1PoolForwarder`, `H2HolderCodec`, `Streaming.WebSocketUpgrade`). A
@@ -279,7 +282,11 @@ scheme/host/port fails closed with 502, never a fallback to the client's
 `Host`, which would turn the door into an open proxy for exactly the
 misconfigured site. Upstream connect failures reach the client as the
 codec's own 502 or 503 and are logged by the ingress with the tenant and
-site, so a broken site is visible without reproducing it live.
+site, so a broken site is visible without reproducing it live. A nil
+`fixed_upstream` is not malformed: every one of these checks accepts it
+(`reverse_upstream_valid?/1`, the nil clause of `upstream_target/3`,
+`reverse_dial_override/1` answering `:no_upstream`), and none of them
+falls back to the client's `Host` for it either.
 
 The two policies are what a site operator actually configures.
 `host_header_policy: :rewrite` replaces the `Host` value under the existing
@@ -386,8 +393,8 @@ never resolved to one would be a fabricated attribution
 
 * `:reverse_proxy_vhosts`, rows `{hostname, entry}` for exact names and
   `{{:wildcard, suffix}, entry}` for `*.suffix` patterns, where the entry
-  carries the site id, tenant id, upstream, header policies and the
-  certificate id. The loader builds them with `SiteCache.vhost_rows/1`,
+  carries the site id, tenant id, upstream (nil for an answer-only site),
+  header policies and the certificate id. The loader builds them with `SiteCache.vhost_rows/1`,
   which reads every stored hostname through `HostPattern.Index.build/1`
   and writes out the index's exact and suffix tiers, one row per key
   (hostnames are unique across the installation). A stored hostname that
@@ -454,6 +461,57 @@ order over the same two tiers, walked against the table so a lookup reads
 one row per step instead of copying the index. The normalisation step is
 `SiteCache.Matcher.normalize/1`, which the listener also uses to log an SNI;
 the port is stripped by the callers.
+
+[[answer-only-sites]]
+=== Answer-only sites
+
+A site whose `upstream_scheme`, `upstream_host` and `upstream_port` are
+all nil has no upstream: its pipelines answer the requests. The three are
+set together or not at all, by `ReverseSite.Validations.UpstreamAllOrNone`
+on create and update and by the `reverse_sites_upstream_all_or_none`
+check constraint. `SiteCache` stores `upstream: nil` for such a site, and
+`Ingress` passes `fixed_upstream: nil`.
+
+The decision is made after the pipelines, mocks, tests and request body
+steps have had their turn, at the point where each door would otherwise
+pick the dial target, and it uses the comparison that already says
+whether a pipeline moved the target. A request that was moved to another
+host or port is dialed there, untrusted, as on any site. Any other
+request is answered 404 with the plain-text body `Not Found`, recorded
+with the termination `{:proxy_refused, :no_upstream}` and no outbound
+connection (`upstream` is `not_called`), and logged at info. It is not
+counted as a front-door refusal: for an API built from pipelines a miss
+is routine, and the tenant's refusal metric would read it as an error.
+A rewrite of the path alone is not a move: dialing it would reach the
+site's own hostname, which is this proxy. No pipeline answered, so On
+send does not run on the 404.
+
+* `H1PoolForwarder.forward/2` calls `serve_no_upstream/2` when
+  `no_upstream?/2` holds. The request body is drained with the mock drain
+  (`drain_request_body_for_mock/2`), or taken as read when body matching
+  or a body step already read it, and the response is built like a
+  mock's, so the connection stays open when the client allows it and the
+  drain completed. A drain that fails is answered 400 and closed, as for
+  a pipeline answer. With no fixed upstream, `reverse_apply_host_policy/3`
+  writes no `Host`, and a moved target's scheme comes from
+  `forward_upstream_scheme_for/2`: the rule's scheme, else the listener's.
+* `H2HolderCodec.upstream_target/3` returns `{:error, :no_upstream}` for
+  an unmoved stream, and `do_open_upstream_stream/5` answers it with
+  `refuse_no_upstream/4`: HEADERS and DATA with END_STREAM (HEADERS only
+  for a `HEAD`), recorded through `emit_bridge_refusal_recording/3`, the
+  StreamBudget claim released, and `RST_STREAM(NO_ERROR)` after it when
+  the client is still sending the request body. The connection carries
+  on.
+* `WebSocketUpgrade.reverse_dial_override/1` answers `:no_upstream`; the
+  handshake gets a 404 and the connection closes. A WebSocket on a reverse
+  site never follows a rule, so a handshake is only ever answered by a
+  pipeline or mock, or by this 404.
+
+The pipeline editor's preview mirrors it. `Pipelines.Preview.load_exchange/3`
+reads the exchange's site and marks an exchange of an answer-only site in
+its metadata, and `Preview.run/3` then shows the upstream node as
+`"no_upstream"`, not callable, with the 404 as the response and no
+response step run, unless a step answered or moved the request.
 
 === Write errors
 
@@ -592,7 +650,9 @@ A header-only pipeline on the TLS listener therefore still dials a plain
 `http` upstream in plain HTTP. A WebSocket handshake runs
 through the pipelines as well, but
 `WebSocketUpgrade.reverse_dial_override/1` pins its dial to the site's
-fixed upstream, so a pipeline never moves it. A rewritten target is not
+fixed upstream, so a pipeline never moves it. An answer-only site's
+refusal is recorded as `proxy_refused` / `no_upstream`
+(<<answer-only-sites>>). A rewritten target is not
 the site's configuration, so its dial is not reverse-trusted:
 `reverse_trusted?/2` in the forwarder and `reverse_trusted?/3` in the
 codec hold only when the target being dialed is the site's fixed upstream

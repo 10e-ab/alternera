@@ -4,6 +4,13 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
   upstream target, for the reverse-proxy listener
   (026-reverse-proxy-support).
 
+  The upstream is optional. A site whose `upstream_scheme`,
+  `upstream_host` and `upstream_port` are all nil is answer-only: its
+  pipelines answer the requests, and a request nothing answered gets the
+  proxy's own 404, never a dial. The three are set together or not at all
+  (`Validations.UpstreamAllOrNone`, and the
+  `reverse_sites_upstream_all_or_none` check constraint).
+
   See `specs/026-reverse-proxy-support/data-model.md` §1 and
   `specs/026-reverse-proxy-support/contracts/reverse_sites_api.md`.
 
@@ -39,6 +46,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
     FeatureLicensed,
     HostnameCount,
     HostnameSyntax,
+    UpstreamAllOrNone,
     UpstreamHostAllowed
   }
 
@@ -62,6 +70,14 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
       # under the same default name; declared here so future codegen runs know
       # it exists instead of dropping or re-creating it.
       index [:tenant_id, :server_certificate_id]
+    end
+
+    check_constraints do
+      check_constraint :upstream_host, "reverse_sites_upstream_all_or_none",
+        check:
+          "(upstream_host IS NULL) = (upstream_scheme IS NULL) AND " <>
+            "(upstream_host IS NULL) = (upstream_port IS NULL)",
+        message: "give the upstream's scheme, host and port together, or none of them"
     end
   end
 
@@ -128,6 +144,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
       validate {FeatureLicensed, []}
       validate {HostnameSyntax, []}
       validate {HostnameCount, []}
+      validate {UpstreamAllOrNone, []}
       validate {UpstreamHostAllowed, []}
 
       change {EnforceSiteLimit, []}
@@ -160,6 +177,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
       validate {FeatureLicensed, []}
       validate {HostnameSyntax, []}
       validate {HostnameCount, []}
+      validate {UpstreamAllOrNone, []}
       validate {UpstreamHostAllowed, []}
 
       change {EnforceCertificateReference, []}
@@ -280,19 +298,19 @@ defmodule ReactiveProxy.Proxy.ReverseSite do
     end
 
     attribute :upstream_scheme, :atom do
-      allow_nil? false
+      allow_nil? true
       public? true
       constraints one_of: [:http, :https]
     end
 
     attribute :upstream_host, :string do
-      allow_nil? false
+      allow_nil? true
       public? true
       constraints max_length: 255
     end
 
     attribute :upstream_port, :integer do
-      allow_nil? false
+      allow_nil? true
       public? true
       constraints min: 1, max: 65_535
     end

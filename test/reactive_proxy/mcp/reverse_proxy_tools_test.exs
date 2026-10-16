@@ -178,6 +178,85 @@ defmodule ReactiveProxy.Mcp.ReverseProxyToolsTest do
     end
   end
 
+  describe "an answer-only site (no upstream)" do
+    defp answer_only_args do
+      %{
+        name: "mcp-answer-only-#{System.unique_integer([:positive])}",
+        hostnames: [ReverseProxyTestHelpers.unique_hostname("mcp")]
+      }
+    end
+
+    test "create without an upstream", %{tenant: tenant} do
+      assert {:ok, created} =
+               run(
+                 ReverseProxyTools,
+                 :create_reverse_site,
+                 answer_only_args(),
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert created.answer_only == true
+
+      assert {created.upstream_scheme, created.upstream_host, created.upstream_port} ==
+               {nil, nil, nil}
+    end
+
+    test "a partial upstream is refused in words", %{tenant: tenant} do
+      assert {:error, error} =
+               run(
+                 ReverseProxyTools,
+                 :create_reverse_site,
+                 Map.put(answer_only_args(), :upstream_host, "origin.example"),
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert Exception.message(error) =~ "scheme, host and port together"
+    end
+
+    test "update with upstream_host: null removes the upstream; scheme, host and port add it",
+         %{tenant: tenant} do
+      upstream = %{upstream_scheme: :https, upstream_host: "origin.example", upstream_port: 443}
+
+      assert {:ok, created} =
+               run(
+                 ReverseProxyTools,
+                 :create_reverse_site,
+                 Map.merge(answer_only_args(), upstream),
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert created.answer_only == false
+
+      assert {:ok, cleared} =
+               run(
+                 ReverseProxyTools,
+                 :update_reverse_site,
+                 %{reverse_site_id: created.id, upstream_host: nil},
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert cleared.answer_only == true
+      assert cleared.upstream_scheme == nil
+      assert cleared.upstream_port == nil
+
+      assert {:ok, restored} =
+               run(
+                 ReverseProxyTools,
+                 :update_reverse_site,
+                 Map.put(upstream, :reverse_site_id, created.id),
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert restored.upstream_host == "origin.example"
+      assert restored.answer_only == false
+    end
+  end
+
   describe "upload_server_certificate" do
     test "tenant_admin uploads a certificate; response is metadata only", %{tenant: tenant} do
       hostname = ReverseProxyTestHelpers.unique_hostname("cert")

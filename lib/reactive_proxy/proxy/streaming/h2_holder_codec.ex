@@ -80,6 +80,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # NO_ERROR on RST_STREAM: "stop sending the rest of the request, the early
   # response above is complete and final" (RFC 7540 §8.1).
   @h2_no_error 0x0
+
+  # The body of the proxy's own 404 on an answer-only reverse site
+  # (`refuse_no_upstream/4`), the same as the HTTP/1.1 door's.
+  @no_upstream_body "Not Found"
   # Retry-After for the synthesized 503 on bridge `:pool_full` — pool pressure
   # clears on the StreamBudget tick / pool drain cadence (seconds).
   @bridge_retry_after_seconds 2
@@ -237,7 +241,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       which is right for any caller that only read the preface.
     * `:reverse` — reverse-proxy ingress context (feature 026), nil on
       the forward path: `%{site_id: uuid, fixed_upstream: %{scheme:
-      :http | :https, host: binary, port: 1..65535}, host_header_policy:
+      :http | :https, host: binary, port: 1..65535} | nil, host_header_policy:
       :preserve | :rewrite, forward_headers: boolean, client_ip: binary}`.
       When present, a stream's upstream target is `fixed_upstream`
       (the request's `:authority`/`:scheme` pseudo-headers route and are
@@ -248,6 +252,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       upstream, a stream whose `:authority` resolves to a DIFFERENT site
       than the connection's pinned `site_id` is refused per-stream (421), and
       recorded exchanges carry `direction: :reverse` + `reverse_site_id`.
+      `fixed_upstream` is nil for an answer-only site: a stream that no
+      pipeline answered or moved is answered 404 on the stream, never
+      dialed (`refuse_no_upstream/4`).
   """
   @spec handle_connection(
           inbound_socket :: :gen_tcp.socket() | :ssl.sslsocket(),
@@ -6953,6 +6960,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             )
         end
 
+      {:error, :no_upstream} ->
+        if claimed?, do: StreamBudget.release_stream(state.tenant_id)
+        refuse_no_upstream(state, inbound_sid, decoded_headers, end_stream?)
+
       {:error, reason} ->
         Logger.warning("[H2HolderCodec] open_upstream_stream failed: #{inspect(reason)}")
         if claimed?, do: StreamBudget.release_stream(state.tenant_id)
@@ -8375,6 +8386,61 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp put_reverse_recording_ctx(ctx, _state), do: ctx
 
+  # The proxy's own 404 on an answer-only site (`upstream_target/3` found
+  # nothing to dial): HEADERS (+ DATA unless the request is a HEAD) with
+  # END_STREAM on the stream, recorded as `proxy_refused` / `no_upstream`
+  # with no outbound connection. The connection and its other streams carry
+  # on. The stream was never promoted into `state.streams`, so its pending
+  # meta is dropped here; the caller released its StreamBudget claim. An
+  # early answer to an upload still in flight is followed by
+  # RST_STREAM(NO_ERROR) (RFC 9113 §8.1), as for the other refusals.
+  defp refuse_no_upstream(state, sid, decoded_headers, end_stream?) do
+    %{site_id: site_id} = state.reverse
+    method = find_pseudo(decoded_headers, ":method")
+    default_scheme = normalize_scheme(state.upstream_scheme)
+
+    {host, port, scheme} =
+      authority_target(decoded_headers, default_scheme) || {"", 0, default_scheme}
+
+    Logger.info(
+      "[H2HolderCodec] no pipeline answered #{method} #{find_pseudo(decoded_headers, ":path")} " <>
+        "on answer-only reverse site #{site_id}: 404"
+    )
+
+    body = if method == "HEAD", do: <<>>, else: @no_upstream_body
+
+    emit_bridge_refusal_recording(state, sid, %{
+      decoded_headers: decoded_headers,
+      host: host,
+      port: port,
+      scheme: scheme,
+      upstream_protocol: nil,
+      error_status: 404,
+      error_body: body,
+      termination: {:proxy_refused, :no_upstream}
+    })
+
+    state =
+      state
+      |> drop_pending_meta(sid)
+      |> send_no_upstream_answer(sid, body)
+
+    if end_stream?, do: state, else: send_inbound_rst(state, sid, @h2_no_error)
+  end
+
+  defp send_no_upstream_answer(state, sid, <<>>) do
+    {:ok, header_block, hpack} =
+      H2HpackCodecPair.encode(state.hpack, [
+        {":status", "404"},
+        {"content-type", "text/plain"},
+        {"content-length", Integer.to_string(byte_size(@no_upstream_body))}
+      ])
+
+    send_inbound(%{state | hpack: hpack}, headers_frames(state, sid, header_block, true))
+  end
+
+  defp send_no_upstream_answer(state, sid, body), do: send_bridge_refused(state, sid, 404, body)
+
   defp refusal_recording_body(403), do: "Forbidden"
   defp refusal_recording_body(502), do: "Bad Gateway"
   defp refusal_recording_body(_), do: "Bridge Refused"
@@ -8623,6 +8689,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # An answer-only site (`fixed_upstream: nil`): a stream whose `:authority`
+  # a pipeline moved to another host or port is dialed there, as above; any
+  # other stream has nothing to dial and gets the proxy's 404. A rewrite of
+  # the path alone is not a move: dialing it would reach the site's own
+  # hostname, which is this proxy.
+  defp upstream_target(%{reverse: %{fixed_upstream: nil}} = state, sid, headers) do
+    default_scheme = normalize_scheme(state.upstream_scheme)
+
+    client_target =
+      case pending_meta_for(state, sid).original_decoded do
+        original when is_list(original) -> authority_target(original, default_scheme)
+        _ -> nil
+      end
+
+    case {client_target, authority_target(headers, default_scheme)} do
+      {{client_host, client_port, _}, {host, port, scheme}} ->
+        if String.downcase(host) == String.downcase(client_host) and port == client_port,
+          do: {:error, :no_upstream},
+          else: {:ok, host, port, scheme}
+
+      _no_move ->
+        {:error, :no_upstream}
+    end
+  end
+
   defp upstream_target(state, _sid, headers), do: extract_upstream_target(headers, state)
 
   # The host, port and scheme a header list's `:authority` and `:scheme`
@@ -8652,7 +8743,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   # Feature 026 fail-closed (defense in depth): reverse mode present but the
-  # site's fixed_upstream is malformed. Refuse the stream rather than fall
+  # site's fixed_upstream is malformed. An answer-only site's nil upstream
+  # never gets here: `upstream_target/3` decides its streams. Refuse the stream rather than fall
   # through to the forward clause below (which would dial the client's
   # `:authority` — an open proxy). Mirrors the WS `reverse_dial_override/1` and
   # the H1 `handle_connection/2` guard.
@@ -8718,7 +8810,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   # The trust belongs to the TARGET, not to the connection: only a dial to the
   # site's fixed upstream is operator configuration. A rule's target is dialed
-  # under the guard, as `H1PoolForwarder.reverse_trusted?/2` does.
+  # under the guard, as `H1PoolForwarder.reverse_trusted?/2` does. An
+  # answer-only site has no fixed upstream, so nothing it dials is trusted.
   defp reverse_trusted?(
          %{reverse: %{fixed_upstream: %{host: h, port: p, scheme: s}}},
          host,
@@ -8802,7 +8895,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # `{"host", authority}`), so rewriting `:authority` here carries the
   # policy across the bridge too. `:preserve` keeps the client's original
   # `:authority` — and thus the bridge-derived `Host` — untouched.
-  defp apply_reverse_host_policy(headers, %{host_header_policy: :rewrite, fixed_upstream: fixed}) do
+  defp apply_reverse_host_policy(headers, %{
+         host_header_policy: :rewrite,
+         fixed_upstream: %{} = fixed
+       }) do
     target = reverse_upstream_authority(fixed)
 
     Enum.map(headers, fn
@@ -8814,6 +8910,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end)
   end
 
+  # `:preserve`, and an answer-only site (no upstream name to write: a
+  # pipeline-moved target keeps the `:authority` the rules left).
   defp apply_reverse_host_policy(headers, _reverse), do: headers
 
   defp reverse_upstream_authority(%{scheme: scheme, host: host, port: port}) do

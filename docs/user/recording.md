@@ -176,7 +176,7 @@ An exchange that did not run to completion is recorded with a
 | **Completed**        | Nothing ended the exchange early: the proxy wrote the whole response to the client's connection without an error. Whether the client read it is not something the proxy can see |
 | **Client aborted**   | The client closed, reset or stalled the connection |
 | **Upstream aborted** | The upstream closed, reset, timed out, was unreachable or failed TLS |
-| **Proxy refused**    | The proxy said no, properly: a complete 4xx/5xx it sent itself (bad framing, too large, policy, capacity) or a reset the protocol mandates. A rate limit doing its job lands here, not under errors |
+| **Proxy refused**    | The proxy said no, properly: a complete 4xx/5xx it sent itself (bad framing, too large, policy, capacity, a [site with no upstream](reverse-proxy.md#a-site-with-no-upstream)) or a reset the protocol mandates. A rate limit doing its job lands here, not under errors |
 | **Proxy error**      | The proxy gave up: an idle timeout, an internal error, or a [streamed](pipelines.md#streaming-the-body) pipeline step that failed after part of the body went out (`pipeline failed`) |
 
 The record also keeps the **phase** it happened in (request body,

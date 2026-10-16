@@ -39,7 +39,7 @@
 
   <.reactive_section
     title="Reverse Sites"
-    description="Map public hostnames to an upstream target. Each hostname is claimed globally — no two sites may serve the same hostname."
+    description="Map public hostnames to an upstream, or to pipelines that answer every request. Each hostname is claimed globally — no two sites may serve the same hostname."
   >
     <:action>
       <.reactive_button
@@ -195,7 +195,30 @@
           required
         />
 
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <.reactive_checkbox
+          id="reverse-site-answer-only"
+          label="No upstream — pipelines answer every request"
+          name="site_form[answer_only]"
+          checked={@site_form["answer_only"] == "true"}
+          help="A request no pipeline answers gets the proxy's own 404 Not Found and is never sent anywhere. A pipeline that rewrites the host still sends its request on."
+        />
+
+        <%!-- Hidden while "No upstream" is checked, so unchecking it brings the
+             typed values back and the host header policy keeps its value. --%>
+        <div :if={@site_form["answer_only"] == "true"} id="reverse-site-hidden-upstream">
+          <input
+            :for={key <- ~w(upstream_scheme upstream_host upstream_port host_header_policy)}
+            type="hidden"
+            name={"site_form[#{key}]"}
+            value={@site_form[key]}
+          />
+        </div>
+
+        <div
+          :if={@site_form["answer_only"] != "true"}
+          id="reverse-site-upstream-fields"
+          class="grid grid-cols-1 sm:grid-cols-3 gap-4"
+        >
           <.reactive_select
             label="Upstream Scheme"
             name="site_form[upstream_scheme]"
@@ -227,6 +250,7 @@
         </div>
 
         <.reactive_select
+          :if={@site_form["answer_only"] != "true"}
           label="Host Header Policy"
           name="site_form[host_header_policy]"
           value={@site_form["host_header_policy"]}

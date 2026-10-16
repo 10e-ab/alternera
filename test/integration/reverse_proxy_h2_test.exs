@@ -513,6 +513,117 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
     end
   end
 
+  # A site with no upstream: its pipelines answer, and a stream no pipeline
+  # answered or moved to another host gets the proxy's own 404 on the
+  # stream, recorded as `proxy_refused` / `no_upstream`. The connection
+  # carries on for the next stream.
+  describe "an answer-only site (no upstream)" do
+    setup ctx do
+      host = RP.unique_hostname("h2-answer-only")
+      {cert, _fixture} = RP.create_server_certificate!(ctx.tenant, hostname: host)
+
+      RP.create_reverse_site!(ctx.tenant,
+        hostnames: [host],
+        answer_only: true,
+        server_certificate_id: cert.id
+      )
+
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "answer-only: respond",
+        host_pattern: host,
+        enabled: true,
+        priority: 10,
+        conditions: [%{"type" => "path", "operator" => "starts_with", "pattern" => "/answered"}],
+        on_receive: [
+          %{
+            "id" => "answer",
+            "plugin" => "respond",
+            "settings" => %{
+              "status" => 200,
+              "body" => "pipeline-answer",
+              "content_type" => "text/plain"
+            }
+          }
+        ]
+      })
+
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "answer-only: path-only rewrite",
+        host_pattern: host,
+        enabled: true,
+        priority: 20,
+        conditions: [%{"type" => "path", "operator" => "starts_with", "pattern" => "/path-only"}],
+        request_transformations: [
+          %{"type" => "rewrite_url", "target_url" => "https://#{host}/elsewhere"}
+        ]
+      })
+
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "answer-only: moved",
+        host_pattern: host,
+        enabled: true,
+        priority: 30,
+        conditions: [%{"type" => "path", "operator" => "starts_with", "pattern" => "/moved"}],
+        request_transformations: [
+          %{"type" => "rewrite_host", "target_host" => "127.0.0.1:#{ctx.upstream_a.port}"},
+          %{"type" => "protocol", "target_protocol" => "http"}
+        ]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+      %{answer_host: host}
+    end
+
+    test "a pipeline answers, and a miss gets 404 on a connection that carries on", ctx do
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.answer_host)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      request = fn pair, sid, method, path ->
+        send_request(sock, pair, sid, [
+          {":method", method},
+          {":scheme", "https"},
+          {":authority", ctx.answer_host},
+          {":path", path}
+        ])
+      end
+
+      pair = request.(pair, 1, "GET", "/missing-h2")
+      assert {"404", "Not Found", ps, pair} = read_response(sock, ps, pair, 1)
+
+      pair = request.(pair, 3, "GET", "/answered")
+      assert {"200", "pipeline-answer", ps, pair} = read_response(sock, ps, pair, 3)
+
+      pair = request.(pair, 5, "HEAD", "/missing-head")
+      assert {"404", "", _ps, _pair} = read_response(sock, ps, pair, 5)
+
+      :ssl.close(sock)
+
+      assert :counters.get(ctx.upstream_a.hits, 1) == 0
+
+      assert_eventually(fn ->
+        assert [[404, "proxy_refused", "no_upstream", "not_called", nil]] =
+                 exchange_rows(
+                   ctx.tenant.id,
+                   "/missing-h2",
+                   "status_code, termination, termination_reason, upstream, outbound_connection_id"
+                 )
+      end)
+    end
+
+    test "a rewrite of the path alone is not a move: 404", ctx do
+      assert {"404", "Not Found"} = h2_get(ctx.tls_port, ctx.answer_host, "/path-only")
+      assert :counters.get(ctx.upstream_a.hits, 1) == 0
+    end
+
+    test "a rewrite to another host is dialed", ctx do
+      assert {"200", "bridged-h1-body-a"} = h2_get(ctx.tls_port, ctx.answer_host, "/moved")
+      assert :counters.get(ctx.upstream_a.hits, 1) == 1
+    end
+  end
+
   # ── recording helpers ────────────────────────────────────────────────────
 
   defp exchange_rows(tenant_id, url_fragment, cols) do

@@ -2,7 +2,7 @@
 title: Reverse proxy
 section: Tenant administration
 order: 35
-summary: Record inbound traffic by publishing a hostname that the proxy serves in front of an upstream.
+summary: Record inbound traffic by publishing a hostname that the proxy serves in front of an upstream, or answers itself with pipelines.
 verified: "0.1.0"
 licensed: reverse_proxy
 ---
@@ -10,7 +10,8 @@ licensed: reverse_proxy
 The forward proxy records what your clients send out. The reverse
 proxy records what comes in: a **site** claims a public hostname, the
 proxy answers for it on two shared listeners and forwards each request
-to the site's upstream. Everything the forward path does — recording,
+to the site's upstream — or, for a site with no upstream, lets its
+pipelines answer every request. Everything the forward path does — recording,
 pipelines, mocks, WebSocket relay — applies, and the exchanges are marked
 with direction `reverse`.
 
@@ -63,7 +64,8 @@ cap follow the tenant record the page holds, so a save on the
 [Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab shows
 here at once; a change made over the API or by another user shows after
 a reload. Below it, **Reverse Sites** lists the sites with **Name**,
-**Hostnames**, **Upstream** (`scheme://host:port`), **Certificate**
+**Hostnames**, **Upstream** (`scheme://host:port`, or **No upstream
+(pipelines answer)**), **Certificate**
 (**None**, the certificate's name, or **Unknown certificate**) and
 **Enabled**, oldest first, ten per page, with actions to **Disable** or
 **Enable**, **Edit** and **Delete**, which asks for confirmation. Writes
@@ -77,6 +79,7 @@ need the `tenant_admin` role on the tenant you are switched to.
 |-------------------------|----------------------------------------------------------------------|
 | **Name**                | Display name, up to 255 characters                                   |
 | **Hostnames**           | One per line; see below                                              |
+| **No upstream — pipelines answer every request** | Off by default. Checked, the site has no upstream and the three upstream fields and the host header policy are hidden; see [a site with no upstream](#a-site-with-no-upstream) |
 | **Upstream Scheme**, **Upstream Host**, **Upstream Port** | Where requests go, e.g. `https` / `app.internal.example.com` / `8443`; `http` is the default scheme |
 | **Host Header Policy**  | **Preserve inbound Host header** (the default) or **Rewrite Host to upstream host** |
 | **Server Certificate**  | The certificate presented on the TLS listener; **None (plain HTTP only)** limits the site to port 8080 |
@@ -123,6 +126,45 @@ the host is allow-listed. An installation that fronts a service on the
 proxy's own host or on a private network therefore sets
 `SSRF_CONNECT_ALLOWLIST` to those upstream hosts, written exactly as the
 sites have them, and restarts.
+
+#### A site with no upstream
+
+A site whose pipelines answer every request, an API built from
+pipelines that call their backends themselves, has nothing to forward
+to. Check **No upstream — pipelines answer every request** and the site
+has no upstream at all. Its pipelines, mocks and tests answer requests
+as on any site. A request that none of them answered gets the proxy's
+own `404 Not Found`, with the plain-text body `Not Found`, and is never
+sent anywhere. It is recorded with the termination **Proxy refused** and
+the reason `no_upstream`, so the monitor's
+[HTTP](app:/monitor?monitor_tab=http) tab, filtered on that outcome,
+lists the paths no pipeline answers yet. Over HTTP/1.1 the connection
+stays open for the client's next request; over HTTP/2 the other streams
+carry on. No pipeline runs on that `404`, so On send does not add its
+headers to it: a site that wants an API-shaped "not found", or its
+correlation headers on a miss, keeps a low-priority catch-all pipeline
+that answers it.
+
+A pipeline that rewrites the host or URL to another host or port still
+sends its request there, under the same rule as on any site
+([which upstreams a site may front](#which-upstreams-a-site-may-front)).
+Name the scheme in that rewrite (a **Rewrite URL** with the full URL);
+a rewrite of the host alone is sent with the scheme of the listener the
+request came in on. A rewrite that changes only the path is not a move,
+and the request gets the `404`. A WebSocket handshake no pipeline
+answered gets the `404` too. In the
+[pipeline editor's preview](pipelines.md#previewing-against-the-recorded-exchange) the Upstream row of an
+exchange of such a site reads **no upstream**, and the response shown is
+that `404`.
+
+**Edit** can remove a site's upstream or give an answer-only site one.
+Over the MCP tools, `create_reverse_site` without `upstream_scheme`,
+`upstream_host` and `upstream_port` creates a site with no upstream, and
+`update_reverse_site` with `upstream_host: null` removes one; the site's
+reply carries `answer_only`. The three upstream fields go together or not
+at all: a partial upstream is refused with "give the upstream's scheme,
+host and port together, or none of them for a site whose pipelines
+answer every request".
 
 ### Editing, disabling and deleting a site
 
@@ -181,7 +223,9 @@ neither a path nor an `http://` or `https://` URL, and for a missing or invalid
 `Host` or a malformed request; `431` for a request head over the size
 limit; `408` when the head does not arrive within 30 seconds; `505` for
 an HTTP version other than 1.x; `503` when the tenant's connection
-quota is full; `502` when the upstream cannot be reached. On the TLS
+quota is full; `502` when the upstream cannot be reached; `404` on a
+[site with no upstream](#a-site-with-no-upstream) for a request no
+pipeline answered. On the TLS
 listener a ClientHello whose SNI matches no served site, or a site with
 no certificate, gets the handshake cancelled — no certificate is ever
 presented for a name the proxy does not serve. HTTP/2 is negotiated by
@@ -311,6 +355,7 @@ JSON:API under `/tenants/:tenant_id/server-certificates`, with
 | The TLS handshake is cancelled and no certificate is presented | The SNI names no served site: a typo in the hostname, the site's own **Enabled** switch off, the tenant's **Reverse Proxy** switch off, the tenant disabled, the licence lapsed, or the site's **Server Certificate** set to **None**. Compare what the client sends with `openssl s_client -connect <proxy address>:8443 -servername api.example.com`. |
 | `421 Misdirected Request` | The `Host` header names a different site than the SNI or the connection's first request selected (a client reusing one connection for several hostnames), names no served site, or the request line carries a foreign authority. |
 | `405` | The client sent `CONNECT`. The reverse ports are not forward-proxy ports; a client configured to use them as an HTTP proxy belongs on the forward proxy port. |
+| `404 Not Found`, recorded as **Proxy refused** · `no_upstream` | The site has [no upstream](#a-site-with-no-upstream) and no pipeline, mock or test answered the request. Check the pipeline's host pattern and conditions against the request, or add a pipeline for the path. |
 | `502` | The site's upstream could not be reached. The exchange is recorded, and its [termination](recording.md#terminated-exchanges) says why. |
 | `502` with "request blocked by SSRF protection" | The upstream, or the target a pipeline rewrote the request to, resolves to a loopback, private, reserved or link-local address. See [which upstreams a site may front](#which-upstreams-a-site-may-front). |
 | `503` | The tenant's [connection quota](tenant-settings.md#connection-quota) is full, or the site's own [connection cap](#capping-a-sites-connections) is. |

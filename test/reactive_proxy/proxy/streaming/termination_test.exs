@@ -58,7 +58,8 @@ defmodule ReactiveProxy.Proxy.Streaming.TerminationTest do
     :request_too_large,
     :refused_policy,
     :refused_capacity,
-    :protocol_error
+    :protocol_error,
+    :no_upstream
   ]
 
   @proxy_error_reasons [
