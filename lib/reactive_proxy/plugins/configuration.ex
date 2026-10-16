@@ -1,13 +1,19 @@
 defmodule ReactiveProxy.Plugins.Configuration do
   @moduledoc """
-  Replaces a tenant setting for the requests its pipeline matches: the retry
-  policy, the read timeout, the outbound protocol, the spool threshold and
-  how a large body is recorded.
+  Replaces or adds to a tenant setting for the requests its pipeline
+  matches: the retry policy, the read timeout, the outbound protocol, the
+  spool threshold, how a large body is recorded, whether the exchange and
+  its pipeline executions are recorded, whether its response body is
+  recorded decompressed, and what is redacted before it is stored.
 
-  Settings hold up to five keys,
+  Settings hold up to twelve keys,
 
       %{"retry_policy" => "safe", "timeout_ms" => 30000, "protocol_preference" => "http1",
-        "spool_threshold_bytes" => 262144, "large_body_recording" => "file"}
+        "spool_threshold_bytes" => 262144, "large_body_recording" => "file",
+        "record_exchange" => true, "record_execution" => false,
+        "response_decompression" => true, "redact_headers" => ["x-api-key"],
+        "redact_query_params" => ["sig"], "redact_request_body" => ["secret=\\w+"],
+        "redact_response_body" => []}
 
   read by `Configuration.Overrides`, which keeps the value ranges and the
   2025-10 legacy vocabulary. A value it cannot read is refused on a write
@@ -16,8 +22,9 @@ defmodule ReactiveProxy.Plugins.Configuration do
   step's outcome, and the readable overrides apply.
 
   The plugin never changes the message. Its request phase hands the parsed
-  values to the forwarder as directives; when several steps set the same
-  key, the earliest wins. It is gated on its licence feature: the runner
+  values to the forwarder and the recorder as directives; when several
+  steps set the same key, the earliest wins, except the four redaction
+  lists, which are unioned (`Pipelines.Runner.merge_directives/1`). It is gated on its licence feature: the runner
   does not call it on an installation without the feature.
   """
 
@@ -25,7 +32,7 @@ defmodule ReactiveProxy.Plugins.Configuration do
     id: "configuration",
     name: "Configuration",
     description:
-      "Replaces the tenant's retry policy, read timeout, upstream protocol, spool threshold or large-body recording for the requests the pipeline matches.",
+      "Replaces the tenant's retry policy, read timeout, upstream protocol, spool threshold, large-body recording, recording or response decompression, or adds to its redaction, for the requests the pipeline matches.",
     feature: :configuration_plugin
 
   alias ReactiveProxy.Plugins.Configuration.Overrides
@@ -121,6 +128,34 @@ defmodule ReactiveProxy.Plugins.Configuration do
       enum_field(
         "large_body_recording",
         "Replaces the tenant's `save_large_payload_to_file_domains` for the requests the pipeline matches: how the exchange records a request or response body over the inline threshold. `file` keeps it in full in the body storage directory, `truncate` keeps only its first inline-threshold bytes."
+      ),
+      enum_field(
+        "record_exchange",
+        "Whether the exchange is recorded, in place of the tenant's recording. `false` keeps a served exchange out of the monitor and the exchange table (it is still counted in the metrics); an exchange that failed or was aborted is recorded anyway. `on`/`yes` and `off`/`no` are read as `true` and `false`."
+      ),
+      enum_field(
+        "record_execution",
+        "Replaces the compiled pipelines' `record_execution` option (on for interpreted pipelines): whether the exchange's pipeline executions are recorded. Nothing is recorded when the exchange is not."
+      ),
+      enum_field(
+        "response_decompression",
+        "Replaces the tenant's `enable_response_decompression`: whether the exchange's compressed response body is recorded decompressed. It changes only what is recorded, never what is forwarded."
+      ),
+      list_field(
+        "redact_headers",
+        "Header names added to the tenant's `redact_headers` for the exchange: their values are stored as the redaction marker, in the request and response headers and every copy the exchange keeps. Applied even when the tenant's redaction is off."
+      ),
+      list_field(
+        "redact_query_params",
+        "Query parameter names added to the tenant's `redact_query_params` for the exchange, in its URL, query parameters and every copy it keeps. Applied even when the tenant's redaction is off."
+      ),
+      list_field(
+        "redact_request_body",
+        "Regular expressions added to the tenant's `redact_body_patterns` for the exchange's request body only: every match is stored as the redaction marker. Each must compile. Applied even when the tenant's redaction is off."
+      ),
+      list_field(
+        "redact_response_body",
+        "Regular expressions added to the tenant's `redact_body_patterns` for the exchange's response body only. Each must compile. Applied even when the tenant's redaction is off."
       )
     ]
   end
@@ -133,6 +168,20 @@ defmodule ReactiveProxy.Plugins.Configuration do
       values: Overrides.values(key),
       aliases: Overrides.aliases(key),
       description: description <> " " <> keeps_tenant_setting()
+    }
+  end
+
+  # Lists add to the tenant's, so an empty one keeps the tenant's alone.
+  # Across pipelines they are unioned, not first-wins.
+  defp list_field(key, description) do
+    %{
+      key: key,
+      type: :list,
+      item: :string,
+      required: false,
+      description:
+        description <>
+          " A single string is read as a one-entry list; an empty list adds nothing to the tenant's setting. The lists of every matched pipeline are combined."
     }
   end
 
@@ -151,11 +200,18 @@ defmodule ReactiveProxy.Plugins.Configuration do
         Overrides.keys()
         |> Enum.flat_map(fn key ->
           case Map.fetch(overrides, String.to_existing_atom(key)) do
-            {:ok, value} -> ["#{key} #{Overrides.stored(String.to_existing_atom(key), value)}"]
+            {:ok, value} -> ["#{key} #{describe_value(key, value)}"]
             :error -> []
           end
         end)
         |> Enum.join(", ")
     end
   end
+
+  defp describe_value(key, value) when is_list(value) do
+    noun = if key in ~w(redact_request_body redact_response_body), do: "pattern", else: "name"
+    "#{length(value)} #{noun}#{if length(value) == 1, do: "", else: "s"}"
+  end
+
+  defp describe_value(key, value), do: Overrides.stored(String.to_existing_atom(key), value)
 end

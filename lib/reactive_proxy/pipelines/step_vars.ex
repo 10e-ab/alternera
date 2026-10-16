@@ -59,7 +59,7 @@ defmodule ReactiveProxy.Pipelines.StepVars do
   every URL in a step's summary. `marks` are the header marks to apply
   (`header_marks/1`); by default the summary's own.
   """
-  @spec redact_summary(map(), String.t() | nil, map() | nil) :: map()
+  @spec redact_summary(map(), ReactiveProxy.DataRedactor.scope(), map() | nil) :: map()
   def redact_summary(summary, tenant_id, marks \\ nil)
 
   def redact_summary(%{steps: steps} = summary, tenant_id, marks) when is_list(steps) do
@@ -120,7 +120,7 @@ defmodule ReactiveProxy.Pipelines.StepVars do
   name as a header, and a marked one (`header_marks/1`) also by the
   header it came from.
   """
-  @spec redact_vars_map(map(), String.t() | nil, map()) :: map()
+  @spec redact_vars_map(map(), ReactiveProxy.DataRedactor.scope(), map()) :: map()
   def redact_vars_map(vars, tenant_id, marks \\ %{}) do
     vars
     |> Map.new(fn {name, value} ->

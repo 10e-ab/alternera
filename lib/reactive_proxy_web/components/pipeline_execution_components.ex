@@ -2149,7 +2149,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     ~H"""
     <span class="text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase">overrides</span>
     <div :for={{key, value} <- @details} class="ml-4 font-mono text-xs">
-      {key}: {value}
+      {key}: {override_text(value)}
     </div>
     """
   end
@@ -2161,6 +2161,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     <div class="font-mono text-xs text-gray-700 dark:text-gray-300">{@key}: {@value}</div>
     """
   end
+
+  # A Configuration step's redaction lists are lists of names or patterns.
+  defp override_text(values) when is_list(values), do: Enum.join(values, ", ")
+  defp override_text(value), do: to_string(value)
 
   # The steps of an execution's summary; an execution written before steps
   # existed has none.

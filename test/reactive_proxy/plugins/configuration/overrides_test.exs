@@ -122,7 +122,9 @@ defmodule ReactiveProxy.Plugins.Configuration.OverridesTest do
     test "is one of the keys, after the other three" do
       assert Overrides.keys() ==
                ~w(retry_policy timeout_ms protocol_preference spool_threshold_bytes
-                  large_body_recording)
+                  large_body_recording record_exchange record_execution
+                  response_decompression redact_headers redact_query_params
+                  redact_request_body redact_response_body)
     end
 
     test "an invalid value is described like the others" do
@@ -170,6 +172,100 @@ defmodule ReactiveProxy.Plugins.Configuration.OverridesTest do
 
       assert {%{}, [{"large_body_recording", "spill_to_file"}]} =
                Overrides.parse(%{"large_body_recording" => "spill_to_file"})
+    end
+  end
+
+  describe "the boolean keys" do
+    test "read booleans and the on/off spellings, in any case" do
+      for key <- ~w(record_exchange record_execution response_decompression) do
+        atom = String.to_existing_atom(key)
+
+        for {raw, value} <- [
+              {true, true},
+              {false, false},
+              {"true", true},
+              {"FALSE", false},
+              {"on", true},
+              {" Off ", false},
+              {"yes", true},
+              {"no", false},
+              {true, true}
+            ] do
+          assert {%{^atom => ^value}, []} = Overrides.parse(%{key => raw}),
+                 "#{key} #{inspect(raw)}"
+        end
+      end
+    end
+
+    test "the no-override spellings keep the tenant's, anything else is invalid" do
+      for spelling <- ["", "auto", "Default", "tenant_default", nil] do
+        assert {%{}, []} = Overrides.parse(%{"record_exchange" => spelling}), inspect(spelling)
+      end
+
+      assert {%{}, [{"record_exchange", "maybe"}]} =
+               Overrides.parse(%{"record_exchange" => "maybe"})
+
+      assert {%{}, [{"record_execution", 1}]} = Overrides.parse(%{"record_execution" => 1})
+    end
+
+    test "values/1 and aliases/1 name the spellings" do
+      assert Overrides.values("record_exchange") == ["true", "false"]
+
+      assert Overrides.aliases("record_exchange") == %{
+               "on" => "true",
+               "yes" => "true",
+               "off" => "false",
+               "no" => "false"
+             }
+
+      assert Overrides.stored(:record_exchange, false) == "false"
+    end
+  end
+
+  describe "the redaction lists" do
+    test "read a list or one string, trimmed, blanks dropped" do
+      assert {%{redact_headers: ["x-api-key", "x-token"]}, []} =
+               Overrides.parse(%{"redact_headers" => [" x-api-key ", "", "x-token"]})
+
+      assert {%{redact_query_params: ["sig"]}, []} =
+               Overrides.parse(%{redact_query_params: "sig"})
+    end
+
+    test "an empty list, a blank string or a no-override spelling is no override" do
+      for raw <- [[], [""], "", "  ", "auto", "default", nil] do
+        assert {%{}, []} = Overrides.parse(%{"redact_headers" => raw}), inspect(raw)
+      end
+    end
+
+    test "a non-string entry is invalid" do
+      assert {%{}, [{"redact_headers", ["a", 1]}]} =
+               Overrides.parse(%{"redact_headers" => ["a", 1]})
+
+      assert {%{}, [{"redact_query_params", %{"a" => 1}}]} =
+               Overrides.parse(%{"redact_query_params" => %{"a" => 1}})
+    end
+
+    test "body patterns must compile, and the error is kept" do
+      pattern = ~S("password"\s*:\s*"[^"]*")
+
+      assert {%{redact_request_body: [^pattern]}, []} =
+               Overrides.parse(%{"redact_request_body" => [pattern]})
+
+      assert {%{redact_response_body: ["token=\\w+"]}, []} =
+               Overrides.parse(%{"redact_response_body" => "token=\\w+"})
+
+      assert {%{}, [{"redact_request_body", ["ok", "(unclosed"], reason}]} =
+               Overrides.parse(%{"redact_request_body" => ["ok", "(unclosed"]})
+
+      described =
+        Overrides.describe_invalid({"redact_request_body", ["ok", "(unclosed"], reason})
+
+      assert described =~ ~s(redact_request_body="(unclosed")
+      assert described =~ "missing"
+    end
+
+    test "stored/2 gives the list back" do
+      assert Overrides.stored(:redact_headers, ["a", "b"]) == ["a", "b"]
     end
   end
 end

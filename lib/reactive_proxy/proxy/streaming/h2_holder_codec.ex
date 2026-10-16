@@ -5149,6 +5149,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
                 url,
                 Map.get(pending_meta_for(state, sid), :metadata)
               ),
+            directives: recording_directives(Map.get(pending_meta_for(state, sid), :metadata)),
             threshold: BodyStorage.inline_threshold(),
             tenant_id: state.tenant_id,
             request_content_type: request_content_type
@@ -7387,6 +7388,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             record_id: recording_id(pending_meta_for(state, inbound_sid)),
             url: url,
             on_overflow: holder_overflow_strategy_for(state.tenant_id, url, metadata),
+            directives: recording_directives(metadata),
             threshold: BodyStorage.inline_threshold(),
             tenant_id: state.tenant_id,
             request_content_type: request_content_type,
@@ -8066,6 +8068,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             record_id: recording_id(pending_meta_for(state, inbound_sid)),
             url: url,
             on_overflow: holder_overflow_strategy_for(state.tenant_id, url, metadata),
+            directives: recording_directives(metadata),
             threshold: BodyStorage.inline_threshold(),
             tenant_id: state.tenant_id,
             request_content_type: request_content_type,
@@ -8244,6 +8247,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             url,
             Map.get(pending_meta_for(state, inbound_sid), :metadata)
           ),
+        directives:
+          recording_directives(Map.get(pending_meta_for(state, inbound_sid), :metadata)),
         threshold: BodyStorage.inline_threshold(),
         tenant_id: state.tenant_id,
         request_content_type: h2_header_value(refusal.decoded_headers, "content-type"),
@@ -8849,6 +8854,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   # A Configuration step's `large_body_recording` decides ahead of the
   # tenant's domain list (`BodyStorage.overflow_strategy_for/3`).
+  # The matched Configuration steps' directives the recording reads
+  # (`Streaming.Recording.start_stream/1`), `%{}` before the pipelines ran.
+  defp recording_directives(%ExchangeMetadata{directives: directives}), do: directives
+  defp recording_directives(_metadata), do: %{}
+
   defp holder_overflow_strategy_for(nil, _url, _metadata), do: :truncate
 
   defp holder_overflow_strategy_for(tenant_id, url, metadata) when is_binary(tenant_id) do

@@ -363,7 +363,14 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
         rows = Keyword.get(opts, :matching_pipelines, []),
         rows != [],
         into: %{},
-        do: {id, Pipelines.Engine.build_execution_records(rows, exchange.id, exchange.tenant_id)}
+        do:
+          {id,
+           Pipelines.Engine.build_execution_records(
+             rows,
+             exchange.id,
+             exchange.tenant_id,
+             Keyword.get(opts, :redaction)
+           )}
   end
 
   defp execution_records(_batch, _failed), do: %{}
@@ -556,7 +563,8 @@ defmodule ReactiveProxy.Proxy.ExchangeBuffer do
       # The recorder's rows (`Engine.execution_rows/2`), already free of
       # the exchange's token.
       Pipelines.Engine.save_pipeline_executions(matching_pipelines, exchange.id, tenant_id,
-        unstamped: true
+        unstamped: true,
+        redaction: Keyword.get(opts, :redaction)
       )
     end
   end

@@ -113,7 +113,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
   `Runner.Result`. Outcomes carry the step's `id`, its `path` and its
   `section`. A pipeline's directives merge earliest first, and
   `merge_directives/1` merges pipelines the same way, so the first step to
-  set a key wins.
+  set a key wins, except the redaction lists, which are the union of every
+  step's (`merge_directives/1`).
   """
 
   require Logger
@@ -1021,10 +1022,34 @@ defmodule ReactiveProxy.Pipelines.Runner do
     end)
   end
 
-  @doc "Merges directives in order: the first to set a key wins."
+  # The directives that add to a tenant list rather than replace a value:
+  # one pipeline must not cancel another's redaction.
+  @union_directive_keys [
+    :redact_headers,
+    :redact_query_params,
+    :redact_request_body,
+    :redact_response_body
+  ]
+
+  @doc """
+  Merges directives in order: the first to set a key wins, except the
+  redaction lists, which are unioned, earlier entries first, without
+  duplicates.
+  """
   @spec merge_directives([map()]) :: map()
   def merge_directives(list) when is_list(list),
-    do: Enum.reduce(list, %{}, fn directives, acc -> Map.merge(directives, acc) end)
+    do: Enum.reduce(list, %{}, &merge_two_directives(&2, &1))
+
+  # `earlier` wins every key but the union keys.
+  defp merge_two_directives(earlier, later) do
+    Map.merge(later, earlier, fn
+      key, later_list, earlier_list when key in @union_directive_keys ->
+        Enum.uniq(earlier_list ++ later_list)
+
+      _key, _later_value, earlier_value ->
+        earlier_value
+    end)
+  end
 
   # ── the request phase ──────────────────────────────────────────────────
 
@@ -2641,10 +2666,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
     end
   end
 
-  # Earlier steps' directives win. Only the request head phase sets them.
+  # Earlier steps' directives win (`merge_directives/1`). Only the request
+  # head phase sets them.
   defp merge_step_directives(%{directives: step_directives}, directives, :request)
        when is_map(step_directives) and map_size(step_directives) > 0,
-       do: Map.merge(step_directives, directives)
+       do: merge_two_directives(directives, step_directives)
 
   defp merge_step_directives(_extras, directives, _phase), do: directives
 

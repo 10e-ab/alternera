@@ -644,6 +644,12 @@ pipeline sent the request to, and the request as it was before the
 pipelines. A WebSocket session's handshake headers, query and URL are
 redacted the same way.
 
+A pipeline's [Configuration step](pipelines.md#the-configuration-plugin)
+can add header names, query parameters and body patterns (for the
+request or the response body) for the exchanges it matches, even while
+the tenant's redaction is off, and can turn recording off for them
+(**Record exchange**).
+
 A secret a pipeline step sends (`{{secret.NAME}}`, see
 [pipelines](pipelines.md#tenant-variables-and-secrets)) is recorded as
 its reference wherever the step put it, whether redaction is on or off:

@@ -5,13 +5,37 @@ defmodule ReactiveProxy.DataRedactor do
 
   Unlike DataMasker which only hides data in the UI, DataRedactor permanently
   removes sensitive data before it's stored.
+
+  Every entry point takes the `scope` of what to redact: a tenant id (the
+  tenant's lists, when its redaction is on) or a `DataRedactor.Scope`,
+  which adds what an exchange's Configuration steps name, whether the
+  tenant's redaction is on or not (`scope/2`). A body is redacted by side
+  (`redact_body/3`); a caller that does not know the side gets both sides'
+  patterns (`redact_body/2`), never fewer.
   """
 
   alias ReactiveProxy.BodyPatterns
+  alias ReactiveProxy.DataRedactor.Scope
   alias ReactiveProxy.Settings
   alias ReactiveProxy.SettingsCache
 
   @redacted_value "[REDACTED]"
+
+  @typedoc "What to redact: a tenant id (its settings alone) or an exchange's scope."
+  @type scope :: String.t() | nil | Scope.t()
+
+  @doc """
+  The redaction scope of one exchange: `tenant_id`'s lists when its
+  redaction is on, plus the lists in `directives` (the exchange's merged
+  Configuration directives), which apply either way.
+  """
+  @spec scope(String.t() | nil, map()) :: Scope.t()
+  def scope(tenant_id, directives) when is_map(directives), do: Scope.build(tenant_id, directives)
+
+  @doc "A scope as it is, or the tenant-only scope of a tenant id."
+  @spec scope(scope()) :: Scope.t()
+  def scope(%Scope{} = scope), do: scope
+  def scope(tenant_id), do: Scope.build(tenant_id, %{})
 
   @doc """
   Get the current redaction settings from cache.
@@ -41,22 +65,10 @@ defmodule ReactiveProxy.DataRedactor do
   """
   def redact_headers(headers, tenant_id \\ nil)
 
-  def redact_headers(headers, tenant_id) when is_map(headers) do
-    # Logger.debug("DataRedactor.redact_headers called with tenant_id: #{inspect(tenant_id)}")
-    # Logger.debug("Headers to redact: #{inspect(headers)}")
-
-    if redaction_enabled?(tenant_id) do
-      settings = get_settings(tenant_id)
-      # Logger.debug("Redaction enabled for tenant #{inspect(tenant_id)}")
-      # Logger.debug("Settings: #{inspect(settings)}")
-      # Logger.debug("Headers to redact list: #{inspect(settings[:redact_headers])}")
-
-      result = redact_map_values(headers, settings[:redact_headers] || [])
-      # Logger.debug("Redacted headers result: #{inspect(result)}")
-      result
-    else
-      # Logger.debug("Redaction not enabled for tenant #{inspect(tenant_id)}")
-      headers
+  def redact_headers(headers, scope) when is_map(headers) do
+    case scope(scope) do
+      %Scope{headers: []} -> headers
+      %Scope{headers: names} -> redact_map_values(headers, names)
     end
   end
 
@@ -74,12 +86,10 @@ defmodule ReactiveProxy.DataRedactor do
   """
   def redact_query_params(query_params, tenant_id \\ nil)
 
-  def redact_query_params(query_params, tenant_id) when is_map(query_params) do
-    if redaction_enabled?(tenant_id) do
-      settings = get_settings(tenant_id)
-      redact_map_values(query_params, settings[:redact_query_params] || [])
-    else
-      query_params
+  def redact_query_params(query_params, scope) when is_map(query_params) do
+    case scope(scope) do
+      %Scope{query_params: []} -> query_params
+      %Scope{query_params: names} -> redact_map_values(query_params, names)
     end
   end
 
@@ -95,16 +105,14 @@ defmodule ReactiveProxy.DataRedactor do
       iex> ReactiveProxy.DataRedactor.redact_url_query("https://a.test/p?q=1", nil)
       "https://a.test/p?q=1"
   """
-  @spec redact_url_query(term(), String.t() | nil) :: term()
-  def redact_url_query(url, tenant_id) when is_binary(url) do
-    if redaction_enabled?(tenant_id) do
-      ReactiveProxy.DataMasker.replace_query_values(
-        url,
-        get_settings(tenant_id)[:redact_query_params] || [],
-        @redacted_value
-      )
-    else
-      url
+  @spec redact_url_query(term(), scope()) :: term()
+  def redact_url_query(url, scope) when is_binary(url) do
+    case scope(scope) do
+      %Scope{query_params: []} ->
+        url
+
+      %Scope{query_params: names} ->
+        ReactiveProxy.DataMasker.replace_query_values(url, names, @redacted_value)
     end
   end
 
@@ -121,8 +129,11 @@ defmodule ReactiveProxy.DataRedactor do
       iex> ReactiveProxy.DataRedactor.redact_url_queries(%{calls: [%{url: "https://a.test/p?q=1"}]}, nil)
       %{calls: [%{url: "https://a.test/p?q=1"}]}
   """
-  @spec redact_url_queries(term(), String.t() | nil) :: term()
-  def redact_url_queries(term, tenant_id), do: map_urls(term, &redact_url_query(&1, tenant_id))
+  @spec redact_url_queries(term(), scope()) :: term()
+  def redact_url_queries(term, scope) do
+    scope = scope(scope)
+    map_urls(term, &redact_url_query(&1, scope))
+  end
 
   @doc """
   `term` with `fun` applied to every binary value under a `:url` or
@@ -151,18 +162,21 @@ defmodule ReactiveProxy.DataRedactor do
       iex> ReactiveProxy.DataRedactor.redact_body(body)
       "grant_type=client_credentials&client_secret=[REDACTED]&scope=read"
   """
-  def redact_body(body, tenant_id \\ nil)
+  def redact_body(body, scope \\ nil), do: redact_body(body, scope, :both)
 
-  def redact_body(body, tenant_id) when is_binary(body) do
-    if redaction_enabled?(tenant_id) do
-      settings = get_settings(tenant_id)
-      redact_body_with_patterns(body, settings[:redact_body_patterns] || [])
-    else
-      body
+  @doc """
+  Redact a request or response body with the patterns of that side of
+  `scope` (`:both` for a body whose side is not known).
+  """
+  @spec redact_body(term(), scope(), :request | :response | :both) :: term()
+  def redact_body(body, scope, side) when is_binary(body) do
+    case Scope.body_patterns(scope(scope), side) do
+      [] -> body
+      patterns -> redact_body_with_patterns(body, patterns)
     end
   end
 
-  def redact_body(body, _tenant_id), do: body
+  def redact_body(body, _scope, _side), do: body
 
   @doc """
   The marker a redacted value is replaced with.

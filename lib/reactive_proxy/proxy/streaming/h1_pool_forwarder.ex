@@ -2760,6 +2760,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       record_id: Map.get(parsed, :mock_exchange_record_id) || exchange_record_id(parsed),
       url: url,
       on_overflow: overflow_strategy_for(state.tenant_id, url, parsed),
+      directives: meta_of(parsed).directives,
       threshold: BodyStorage.inline_threshold(),
       tenant_id: state.tenant_id,
       request_content_type: request_content_type
@@ -9316,6 +9317,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       forwarded_url: get_in(parsed, [:forwarded_target, :url]),
       forwarded_host: get_in(parsed, [:forwarded_target, :host]),
       on_overflow: overflow_strategy_for(state.tenant_id, url, parsed),
+      directives: meta_of(parsed).directives,
       threshold: BodyStorage.inline_threshold(),
       tenant_id: state.tenant_id,
       request_content_type: request_content_type

@@ -124,13 +124,21 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
         %{
           "plugin" => "configuration",
           "outcome" => "applied",
-          "summary" => %{"overrides" => %{"retry_policy" => "safe"}}
+          "summary" => %{
+            "overrides" => %{
+              "retry_policy" => "safe",
+              "record_exchange" => false,
+              "redact_headers" => ["x-api-key", "x-token"]
+            }
+          }
         }
       ])
 
     assert doc |> LazyHTML.query("#steps-1[data-step-outcome='applied']") |> Enum.count() == 1
     assert text(doc, "#steps-1") =~ "Configuration"
     assert text(doc, "#steps-1") =~ "retry_policy: safe"
+    assert text(doc, "#steps-1") =~ "record_exchange: false"
+    assert text(doc, "#steps-1") =~ "redact_headers: x-api-key, x-token"
   end
 
   test "both no-host evaluation modes read as one" do

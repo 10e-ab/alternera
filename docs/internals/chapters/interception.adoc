@@ -723,7 +723,8 @@ documents one.
   `describe/1` reads `Response: each of resultSet1 → 30 fields` and
   `Response: Lua, 12 lines`.
 * *Configuration* (`configuration`, feature `configuration_plugin`) holds
-  up to five keys parsed by `Plugins.Configuration.Overrides`:
+  up to twelve keys parsed by `Plugins.Configuration.Overrides`. Five
+  replace a forwarding or storage setting:
   `retry_policy` (`disabled`, `safe`, `idempotent`, `all_methods`),
   `timeout_ms` (1000 to 600000), `protocol_preference` (`http1` or
   `http2`), `spool_threshold_bytes` (65536 to 1073741824) and
@@ -732,7 +733,18 @@ documents one.
   each standing in for the tenant's `retry_policy`, `read_timeout_ms`,
   `outbound_protocol_preference`, `spool_threshold_bytes` and
   `save_large_payload_to_file_domains` on the requests the pipeline
-  matches. The 2025-10 vocabulary (`none`, `safe_methods`,
+  matches. Three booleans decide recording: `record_exchange` (whether
+  the exchange is recorded), `record_execution` (in place of the compiled
+  version's `record_execution?/0`) and `response_decompression` (in place
+  of the tenant's `enable_response_decompression`); each reads `true`,
+  `false` and the strings `true`, `false`, `on`, `off`, `yes`, `no`.
+  Four lists add to the tenant's redaction: `redact_headers` and
+  `redact_query_params` (names), `redact_request_body` and
+  `redact_response_body` (regexes, each compiled on `init/1` and refused
+  with the compiler's reason when it does not compile; the directive
+  keeps the strings, which the compiled pipeline embeds as literals). A
+  list is a list of strings or one string, trimmed, blanks dropped, and
+  an empty one is no override. The 2025-10 vocabulary (`none`, `safe_methods`,
   `http1_only`, `http2_only`, `http2_preferred`, and `prefer_http2`) is
   mapped onto today's values; an unknown key or a value the parser cannot
   read makes `init/1` refuse the settings rather than guess, and `load/1`
@@ -872,7 +884,8 @@ step per request.
   `:pipeline_vars` and `:pipeline_state`, the decisions and budgets the
   later phases continue from), `directives` and `outcomes`. Directives
   merge earliest first: a later step's value for a key already set is
-  dropped. `applied/2` puts the outcomes, the directives and the result's
+  dropped, except the four redaction lists, which are unioned, earlier
+  entries first, without duplicates (`@union_directive_keys`). `applied/2` puts the outcomes, the directives and the result's
   summary on the pipeline; `cascade_step/2` runs one pipeline and returns
   `{next_request, applied, continue?}`, false when the pipeline's
   `continue` is off or its steps answered or failed; `finish_cascade/2`
@@ -880,7 +893,8 @@ step per request.
   as `:pipeline_result`.
 * `merge_directives/1` merges the directives of several pipelines the same
   way, so across a `continue` cascade the first matched pipeline's first
-  step to set a key wins, key by key.
+  step to set a key wins, key by key, and every matched step's redaction
+  entries apply: one pipeline cannot cancel another's redaction.
 * `run_response/3` runs the response head phase of the applied
   pipelines, in order, and returns a `Result` whose `outcomes` are one list
   per pipeline and whose `exchange` holds the response and, when a step
@@ -1939,12 +1953,21 @@ merged directives of the pipelines that fired. The codecs copy them into
 the exchange's metadata (`ExchangeMetadata.from_engine/3`), the
 directives as its `directives`, which is what the forwarders read
 (<<streaming-path>>); it is `%{}` unless a Configuration step matched on
-a licensed installation.
+a licensed installation. Both doors also hand them to
+`Streaming.Recording.start_stream/1` (`:directives`), where the pending
+row and the capture-time response decompression decide on them; at emit
+the metadata's copy supersedes them, final once a pipeline decided by the
+request body has run. `record_exchange` is read by the recording gate,
+`record_execution` by `Recording.exchange_fields/1`,
+`response_decompression` at capture and by the recorder, and the
+redaction lists through the exchange's `DataRedactor.Scope`
+(<<recording>>).
 
 Which pipelines fired is written after the exchange is recorded, as one
 row per applied pipeline in the partitioned `pipeline_executions` table,
-and only when the request's `record_execution` flag says so. Interpreted
-evaluation always sets it; a compiled version carries the compiler option
+and only when the request's `record_execution` flag says so; a matched
+Configuration step's `record_execution` replaces it for the exchange
+(`Recording.exchange_fields/1`). Interpreted evaluation always sets it; a compiled version carries the compiler option
 baked in as `record_execution?/0`, so a tenant that compiled with
 execution recording off gets evaluation without the per-exchange rows.
 The compiler reads that option as a boolean
@@ -2677,7 +2700,7 @@ codec puts it in the exchange's metadata with `BodyRewrite.put_rewritten/4` (the
 translator returns it on its summary as `response_rewritten_body`),
 `Streaming.Recording` passes it on, and
 `HttpExchangeRecorder.store_rewritten_bodies/3` hands it to
-`RewrittenBodies.store/4`, which writes it, body-redacted
+`RewrittenBodies.store/5`, which writes it, body-redacted
 like the original, into the `http_exchanges.rewritten_bodies` map: inline
 for a text body within the inline threshold, otherwise as a file in the
 exchange's own date directory (record id `"<record>-rewritten-<side>"`),
@@ -2694,7 +2717,7 @@ codec's release, it hard-links the file (`Body.link/1`, `<path>.link-<n>`;
 a link that cannot be made leaves that side unrecorded, logged). The
 bridge's translator links its own in `recorded_rewritten/3`, and the H1
 owner releases that name after `emit_bridge_recording/4`.
-`RewrittenBodies.store/4` renames the link into place (`File.rename/2`,
+`RewrittenBodies.store/5` renames the link into place (`File.rename/2`,
 no copy). Under body redaction a file no larger than
 `max_decompressed_body_bytes` is read, redacted and written instead, and
 a larger one keeps only its start (`truncated`, `reason`

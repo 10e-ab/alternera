@@ -53,15 +53,39 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
   of a held file that is truncated is read. A held file that is not renamed
   is released. One that cannot be renamed or read is logged and stored as
   `capture_failed`.
+
+  `opts`, both from the exchange's matched Configuration steps:
+
+  * `:redaction` — the exchange's `DataRedactor` scope, whose request or
+    response patterns apply to that side's body (the tenant's settings
+    alone when absent);
+  * `:large_body_recording` — `:spill_to_file` or `:truncate`, deciding
+    ahead of the tenant's file-storage list
+    (`BodyStorage.overflow_strategy_for/3`).
   """
-  @spec store(map(), String.t(), String.t() | nil, String.t() | nil) :: map()
-  def store(bodies, record_id, tenant_id, url) do
+  @spec store(map(), String.t(), String.t() | nil, String.t() | nil, keyword()) :: map()
+  def store(bodies, record_id, tenant_id, url, opts \\ []) do
     url = url || ""
-    to_file? = BodyStorage.overflow_strategy_for(url, tenant_id) == :spill_to_file
+
+    to_file? =
+      BodyStorage.overflow_strategy_for(url, tenant_id, %{
+        directives: overflow_directive(Keyword.get(opts, :large_body_recording))
+      }) == :spill_to_file
+
+    scope = DataRedactor.scope(Keyword.get(opts, :redaction) || tenant_id)
 
     Map.new(bodies, fn {side, %{body: body, content_type: content_type}} ->
       file_id = "#{record_id}-rewritten-#{side}"
-      where = %{file_id: file_id, tenant_id: tenant_id, url: url, to_file?: to_file?}
+
+      where = %{
+        file_id: file_id,
+        tenant_id: tenant_id,
+        url: url,
+        to_file?: to_file?,
+        scope: scope,
+        side: body_side(side)
+      }
+
       {to_string(side), store_body(Body.wrap(body), content_type, where)}
     end)
   end
@@ -78,11 +102,11 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
         )
 
         held
-        |> store_prefix(size, content_type, where.tenant_id)
+        |> store_prefix(size, content_type, where)
         |> with_reason("over_size_limit")
 
       size > BodyStorage.inline_threshold() and not where.to_file? ->
-        store_prefix(held, size, content_type, where.tenant_id)
+        store_prefix(held, size, content_type, where)
 
       Body.file?(held) ->
         store_file(held, size, content_type, where)
@@ -96,7 +120,7 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
   # body redaction when it fits in memory.
   defp store_file(held, size, content_type, where) do
     cond do
-      not body_redaction_active?(where.tenant_id) ->
+      not DataRedactor.Scope.active?(where.scope, where.side) ->
         rename(held, content_type, where)
 
       size > Defaults.max_decompressed_body_bytes() ->
@@ -105,7 +129,7 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
         )
 
         held
-        |> store_prefix(size, content_type, where.tenant_id)
+        |> store_prefix(size, content_type, where)
         |> with_reason("too_large_to_redact")
 
       true ->
@@ -123,7 +147,7 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
   # before the cut is not matched in the window and its start is kept as
   # read; an original is cut before it is redacted, so it shares the edge
   # with any match the cut splits.
-  defp store_prefix(held, size, content_type, tenant_id) do
+  defp store_prefix(held, size, content_type, where) do
     threshold = BodyStorage.inline_threshold()
 
     case read_prefix(held, threshold * 2) do
@@ -131,7 +155,7 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
         Body.release(held)
 
         window
-        |> DataRedactor.redact_body(tenant_id)
+        |> DataRedactor.redact_body(where.scope, where.side)
         |> prefix_entry(threshold, size, content_type)
 
       :error ->
@@ -169,7 +193,7 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
   end
 
   defp store_whole(body, content_type, where) do
-    body = DataRedactor.redact_body(body, where.tenant_id)
+    body = DataRedactor.redact_body(body, where.scope, where.side)
     base = %{"size" => byte_size(body), "content_type" => content_type}
 
     if byte_size(body) <= BodyStorage.inline_threshold() and String.valid?(body) do
@@ -250,12 +274,14 @@ defmodule ReactiveProxy.Proxy.RewrittenBodies do
   defp max_body_size(tenant_id),
     do: Settings.get_storage_setting(tenant_id, :body_max_size_bytes)
 
-  # Redaction on with no body patterns leaves body bytes alone (as
-  # `Streaming.Recording` decides for the originals).
-  defp body_redaction_active?(tenant_id) do
-    DataRedactor.redaction_enabled?(tenant_id) and
-      Settings.get_redact_body_patterns(tenant_id) not in [nil, []]
-  end
+  # Which body patterns of the scope apply. A scope with none for the side
+  # leaves body bytes alone (as `Streaming.Recording` decides for the
+  # originals).
+  defp overflow_directive(nil), do: %{}
+  defp overflow_directive(strategy), do: %{large_body_recording: strategy}
+
+  defp body_side(side) when side in [:request, "request"], do: :request
+  defp body_side(side) when side in [:response, "response"], do: :response
 
   @type side :: :request | :response
 

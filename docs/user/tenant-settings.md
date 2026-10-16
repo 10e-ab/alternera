@@ -241,7 +241,10 @@ Mask when a screenshot must not show a token; redact when the value must
 never reach the database. A secret a pipeline step sends from a
 [secret variable](pipelines.md#tenant-variables-and-secrets) never
 reaches it either way: it is recorded as its reference. See [masking](recording.md#masking) and
-[redaction](recording.md#redaction). Fields:
+[redaction](recording.md#redaction). A pipeline's
+[Configuration step](pipelines.md#the-configuration-plugin) can add to
+the redaction lists for the exchanges it matches, whether the switch is
+on or off. Fields:
 [Masking](reference-settings.md#masking).
 
 ## Recording
@@ -271,7 +274,8 @@ patterns, in the same syntax, whose bodies above the inline threshold
 `REACTIVE_PROXY_BODY_INLINE_THRESHOLD_BYTES`) are written to files
 instead of being truncated at that size. A pipeline's
 [Configuration step](pipelines.md#the-configuration-plugin) can replace
-the list for the exchanges it matches (**Large bodies**).
+the list for the exchanges it matches (**Large bodies**), and can turn
+recording off for them (**Record exchange**).
 
 **Close a WebSocket session when its recording stops**, the checkbox
 below the host list on the **Proxy Settings** card (off by default),

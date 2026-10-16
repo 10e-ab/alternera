@@ -55,6 +55,34 @@ defmodule ReactiveProxy.Plugins.ConfigurationTest do
       assert message =~ "owner"
     end
 
+    test "reads the recording and redaction keys" do
+      assert {:ok, opts} =
+               Configuration.init(%{
+                 "record_exchange" => false,
+                 "record_execution" => "on",
+                 "response_decompression" => "false",
+                 "redact_headers" => ["X-Api-Key"],
+                 "redact_request_body" => ["secret=\\w+"]
+               })
+
+      assert opts == %{
+               record_exchange: false,
+               record_execution: true,
+               response_decompression: false,
+               redact_headers: ["X-Api-Key"],
+               redact_request_body: ["secret=\\w+"]
+             }
+    end
+
+    test "refuses an unreadable boolean and a pattern that does not compile, naming them" do
+      assert {:error, [message]} = Configuration.init(%{"record_exchange" => "maybe"})
+      assert message =~ ~s(record_exchange="maybe")
+
+      assert {:error, [message]} = Configuration.init(%{"redact_response_body" => ["(x"]})
+      assert message =~ "redact_response_body"
+      assert message =~ "(x"
+    end
+
     test "no settings is no overrides" do
       assert {:ok, %{}} = Configuration.init(%{})
     end
@@ -73,6 +101,32 @@ defmodule ReactiveProxy.Plugins.ConfigurationTest do
   test "runs in the request phase only, needing no body" do
     {:ok, opts} = Configuration.init(%{"timeout_ms" => 30_000})
     assert Configuration.requirements(opts) == [:request]
+  end
+
+  describe "load/1" do
+    test "skips an unreadable new key and keeps the readable ones" do
+      assert {:ok, %{record_exchange: false}, [skipped]} =
+               Configuration.load(%{"record_exchange" => false, "redact_request_body" => ["(x"]})
+
+      assert skipped =~ "redact_request_body"
+    end
+  end
+
+  test "describe/1 names list overrides by their count" do
+    text =
+      Configuration.describe(%{
+        "record_exchange" => false,
+        "redact_headers" => ["x-api-key"],
+        "redact_request_body" => ["a", "b"]
+      })
+
+    assert text == "record_exchange false, redact_headers 1 name, redact_request_body 2 patterns"
+
+    assert Configuration.describe(%{"redact_query_params" => ["a", "b"]}) ==
+             "redact_query_params 2 names"
+
+    assert Configuration.describe(%{"redact_response_body" => ["a"]}) ==
+             "redact_response_body 1 pattern"
   end
 
   test "describe/1 lists the overrides" do
@@ -107,6 +161,14 @@ defmodule ReactiveProxy.Plugins.ConfigurationTest do
 
         assert {:error, _} = Configuration.init(%{key => "bogus"}), key
       end
+
+      for %{type: :list, key: key} = field <- schema do
+        assert field.item == :string, key
+        assert field.description =~ "tenant", key
+      end
+
+      assert schema |> Enum.filter(&(&1.type == :list)) |> Enum.map(& &1.key) ==
+               ~w(redact_headers redact_query_params redact_request_body redact_response_body)
 
       for key <- Configuration.Overrides.keys(),
           spelling <- Configuration.Overrides.no_override() do

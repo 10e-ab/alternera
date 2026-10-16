@@ -123,10 +123,19 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     settings: {"retry_policy": "disabled|safe|idempotent|all_methods",
                "timeout_ms": 1000..600000, "protocol_preference": "http1|http2",
                "spool_threshold_bytes": 65536..1073741824,
-               "large_body_recording": "file|truncate"}
+               "large_body_recording": "file|truncate",
+               "record_exchange": true|false, "record_execution": true|false,
+               "response_decompression": true|false,
+               "redact_headers": [names], "redact_query_params": [names],
+               "redact_request_body": [regexes], "redact_response_body": [regexes]}
     large_body_recording replaces the tenant's large-payload file domains:
     file records a body over the inline threshold in full, truncate keeps
-    its first part only.
+    its first part only. record_exchange false keeps a served exchange out
+    of the recording (still counted; a failed one is recorded anyway);
+    record_execution replaces the compile option; response_decompression
+    the tenant's. The redact_* lists add to the tenant's redaction, even
+    while it is off, body patterns per side; they are combined across
+    matched steps, every other key is first-wins.
     On an installation without its licence feature a new or changed
     configuration step is refused, and stored ones are not applied.
     """,

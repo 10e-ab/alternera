@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Plugins.Configuration.Overrides do
   @moduledoc """
-  Reads the settings of a Configuration step: the five keys that replace
-  a tenant setting for the requests the step's pipeline matches.
+  Reads the settings of a Configuration step: the twelve keys that replace
+  or add to a tenant setting for the requests the step's pipeline matches.
 
   | key                   | values                                         | replaces                                  |
   |-----------------------|------------------------------------------------|-------------------------------------------|
@@ -10,6 +10,22 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
   | `protocol_preference` | `http1`, `http2`                               | the tenant's `outbound_protocol_preference` |
   | `spool_threshold_bytes` | integer, 65536..1073741824                   | the tenant's `spool_threshold_bytes`      |
   | `large_body_recording` | `file`, `truncate`                            | the tenant's `save_large_payload_to_file_domains` |
+  | `record_exchange`     | boolean                                        | whether the exchange is recorded           |
+  | `record_execution`    | boolean                                        | the compiled set's `record_execution` option |
+  | `response_decompression` | boolean                                     | the tenant's `enable_response_decompression` |
+  | `redact_headers`      | list of names                                  | added to the tenant's `redact_headers`     |
+  | `redact_query_params` | list of names                                  | added to the tenant's `redact_query_params` |
+  | `redact_request_body` | list of regexes                                | added to the tenant's `redact_body_patterns`, request body only |
+  | `redact_response_body` | list of regexes                               | added to the tenant's `redact_body_patterns`, response body only |
+
+  A boolean reads `true`/`false` and the strings `true`, `false`, `on`,
+  `off`, `yes`, `no` in any case. A list reads a list of strings or one
+  string; entries are trimmed and blank ones dropped, and an empty list
+  is no override. Every entry of a body-pattern list must compile as a
+  regex; the first that does not makes the key unreadable, with the
+  compiler's reason. The lists add to the tenant's even when the tenant's
+  redaction is off (`DataRedactor.Scope`), and are unioned across
+  pipelines (`Pipelines.Runner.merge_directives/1`).
 
   `large_body_recording` decides how the exchange records a body over the
   inline threshold: `file` keeps it in full in the body storage directory
@@ -44,11 +60,29 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
     "timeout_ms" => :timeout_ms,
     "protocol_preference" => :protocol_preference,
     "spool_threshold_bytes" => :spool_threshold_bytes,
-    "large_body_recording" => :large_body_recording
+    "large_body_recording" => :large_body_recording,
+    "record_exchange" => :record_exchange,
+    "record_execution" => :record_execution,
+    "response_decompression" => :response_decompression,
+    "redact_headers" => :redact_headers,
+    "redact_query_params" => :redact_query_params,
+    "redact_request_body" => :redact_request_body,
+    "redact_response_body" => :redact_response_body
   }
   # Editor order; also the order invalid entries are reported in.
   @keys ~w(retry_policy timeout_ms protocol_preference spool_threshold_bytes
-    large_body_recording)
+    large_body_recording record_exchange record_execution response_decompression
+    redact_headers redact_query_params redact_request_body redact_response_body)
+
+  @boolean_keys ~w(record_exchange record_execution response_decompression)
+  @boolean_values %{"true" => true, "false" => false}
+  @boolean_aliases %{"on" => true, "yes" => true, "off" => false, "no" => false}
+  @booleans Map.merge(@boolean_values, @boolean_aliases)
+
+  # Lists of names, and lists of regexes that must compile.
+  @name_list_keys ~w(redact_headers redact_query_params)
+  @pattern_list_keys ~w(redact_request_body redact_response_body)
+  @list_keys @name_list_keys ++ @pattern_list_keys
 
   # The integer keys and their inclusive bounds. The spool threshold's
   # are the tenant setting's (`Settings.Defaults`).
@@ -87,11 +121,22 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
           optional(:timeout_ms) => pos_integer(),
           optional(:protocol_preference) => :http1 | :http2,
           optional(:spool_threshold_bytes) => pos_integer(),
-          optional(:large_body_recording) => :spill_to_file | :truncate
+          optional(:large_body_recording) => :spill_to_file | :truncate,
+          optional(:record_exchange) => boolean(),
+          optional(:record_execution) => boolean(),
+          optional(:response_decompression) => boolean(),
+          optional(:redact_headers) => [String.t()],
+          optional(:redact_query_params) => [String.t()],
+          optional(:redact_request_body) => [String.t()],
+          optional(:redact_response_body) => [String.t()]
         }
 
-  @typedoc "An override key whose value could not be read: `{key, raw_value}`."
-  @type invalid :: {String.t(), term()}
+  @typedoc """
+  An override key whose value could not be read: `{key, raw_value}`, or
+  `{key, raw_value, reason}` when there is more to say (a regex's compile
+  error).
+  """
+  @type invalid :: {String.t(), term()} | {String.t(), term(), String.t()}
 
   @doc "The licence feature that gates the Configuration plugin."
   @spec feature() :: atom()
@@ -103,10 +148,11 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
 
   @doc """
   Today's values of an enumerated key (`retry_policy`,
-  `protocol_preference`, `large_body_recording`), in the order
-  `RetryPolicy` and the editor list them.
+  `protocol_preference`, `large_body_recording` and the booleans), in the
+  order `RetryPolicy` and the editor list them.
   """
   @spec values(String.t()) :: [String.t()]
+  def values(key) when key in @boolean_keys, do: ["true", "false"]
   def values("retry_policy"), do: Enum.map(RetryPolicy.policies(), &Atom.to_string/1)
   def values("protocol_preference"), do: @protocol_values |> Map.keys() |> Enum.sort()
   def values("large_body_recording"), do: ["file", "truncate"]
@@ -123,16 +169,20 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
 
   def aliases("large_body_recording"), do: %{}
 
+  def aliases(key) when key in @boolean_keys,
+    do: Map.new(@boolean_aliases, fn {k, v} -> {k, Atom.to_string(v)} end)
+
   @doc """
   A parsed value as the step stores it: the inverse of `parse/1` for
   `large_body_recording`, whose parsed value is a `BodyStorage` strategy;
-  every other value is its own spelling.
+  a list is itself; every other value is its own spelling.
   """
-  @spec stored(atom(), term()) :: String.t()
+  @spec stored(atom(), term()) :: String.t() | [String.t()]
   def stored(:large_body_recording, value) do
     Enum.find_value(@recording_values, fn {stored, strategy} -> strategy == value && stored end)
   end
 
+  def stored(_key, value) when is_list(value), do: value
   def stored(_key, value), do: to_string(value)
 
   @doc "The spellings that mean \"use the tenant setting\" rather than a value."
@@ -169,6 +219,7 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
             :none -> {overrides, invalid}
             {:ok, value} -> {Map.put(overrides, Map.fetch!(@key_atoms, key), value), invalid}
             :error -> {overrides, invalid ++ [{key, raw}]}
+            {:error, reason} -> {overrides, invalid ++ [{key, raw, reason}]}
           end
       end
     end)
@@ -179,6 +230,7 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
   @doc "Human-readable rendering of one invalid entry, for logs and badges."
   @spec describe_invalid(invalid()) :: String.t()
   def describe_invalid({key, raw}), do: "#{key}=#{inspect(raw)}"
+  def describe_invalid({key, _raw, reason}), do: "#{key}=#{reason}"
 
   # -- internals ---------------------------------------------------------------
 
@@ -194,8 +246,30 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
 
   defp parse_value(_key, nil), do: :none
 
-  defp parse_value(key, raw) when is_atom(raw) and not is_map_key(@integer_bounds, key),
-    do: parse_value(key, Atom.to_string(raw))
+  defp parse_value(key, raw) when key in @boolean_keys and is_boolean(raw), do: {:ok, raw}
+
+  defp parse_value(key, raw) when key in @boolean_keys and is_binary(raw),
+    do: lookup(@booleans, raw)
+
+  defp parse_value(key, raw) when key in @list_keys and is_binary(raw) do
+    if normalize(raw) in @no_override, do: :none, else: parse_value(key, [raw])
+  end
+
+  defp parse_value(key, raw) when key in @list_keys and is_list(raw) do
+    if Enum.all?(raw, &is_binary/1) do
+      case raw |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "")) do
+        [] -> :none
+        entries when key in @pattern_list_keys -> compile_all(entries)
+        entries -> {:ok, entries}
+      end
+    else
+      :error
+    end
+  end
+
+  defp parse_value(key, raw)
+       when is_atom(raw) and not is_map_key(@integer_bounds, key) and key not in @list_keys,
+       do: parse_value(key, Atom.to_string(raw))
 
   defp parse_value("retry_policy", raw) when is_binary(raw), do: lookup(@retry_policies, raw)
   defp parse_value("protocol_preference", raw) when is_binary(raw), do: lookup(@protocols, raw)
@@ -224,8 +298,25 @@ defmodule ReactiveProxy.Plugins.Configuration.Overrides do
 
   defp parse_value(_key, _raw), do: :error
 
+  # Every pattern must compile; the first that does not is named with the
+  # compiler's reason. The patterns stay strings: the compiled pipeline
+  # embeds the directives as literals, which a compiled regex cannot be.
+  defp compile_all(patterns) do
+    Enum.reduce_while(patterns, {:ok, patterns}, fn pattern, ok ->
+      case Regex.compile(pattern) do
+        {:ok, _regex} ->
+          {:cont, ok}
+
+        {:error, {message, position}} ->
+          {:halt, {:error, "#{inspect(pattern)} (#{message} at position #{position})"}}
+      end
+    end)
+  end
+
+  defp normalize(raw), do: raw |> String.trim() |> String.downcase()
+
   defp lookup(table, raw) do
-    normalized = raw |> String.trim() |> String.downcase()
+    normalized = normalize(raw)
 
     cond do
       normalized in @no_override -> :none

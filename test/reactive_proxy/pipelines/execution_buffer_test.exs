@@ -204,6 +204,34 @@ defmodule ReactiveProxy.Pipelines.ExecutionBufferTest do
     assert redacted == ReactiveProxy.DataRedactor.redacted_value()
   end
 
+  # A Configuration step's redaction lists reach the execution records
+  # through the exchange's scope, with the tenant's redaction off.
+  test "records are redacted with the exchange's scope", ctx do
+    pipeline =
+      matching_pipeline(ctx.pipeline, %{
+        summary: %{
+          steps: [%{vars: %{"x-api-key" => "k1"}, url: "https://a.test/?sig=s1&q=1"}]
+        }
+      })
+
+    scope =
+      ReactiveProxy.DataRedactor.scope(ctx.tenant.id, %{
+        redact_headers: ["x-api-key"],
+        redact_query_params: ["sig"]
+      })
+
+    [record] = Engine.build_execution_records([pipeline], Uniq.UUID.uuid7(), ctx.tenant.id, scope)
+
+    assert [%{vars: %{"x-api-key" => redacted}, url: url}] = record.summary.steps
+    assert redacted == ReactiveProxy.DataRedactor.redacted_value()
+    refute url =~ "s1"
+    assert url =~ "q=1"
+
+    # Without the scope, the tenant's settings alone (off here).
+    [plain] = Engine.build_execution_records([pipeline], Uniq.UUID.uuid7(), ctx.tenant.id)
+    assert [%{vars: %{"x-api-key" => "k1"}}] = plain.summary.steps
+  end
+
   # The records are built in a task of their own (the caller may be a
   # connection process), which queues them on the buffer before it exits.
   # A task that finished before the monitor was set reads as `:noproc`

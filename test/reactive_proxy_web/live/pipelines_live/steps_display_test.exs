@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
   import ReactiveProxy.PipelineFactory
+  import Ecto.Query
 
   alias ReactiveProxy.Licensing
 
@@ -93,6 +94,46 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
              "Slow upstream"
 
     refute has_element?(view, "#pipeline-#{pipeline.id}-step-on_receive-0-description")
+  end
+
+  # A list override reads as its entries; a stored pattern that no longer
+  # compiles is named, not a crash. Written past the resource, which would
+  # refuse it.
+  test "the expanded details list a Configuration step's lists and unreadable patterns",
+       %{conn: conn, tenant: tenant} do
+    pipeline =
+      insert_pipeline(%{
+        tenant_id: tenant.id,
+        name: "Redacting pipeline",
+        host_pattern: "redact.example.com",
+        priority: 20,
+        steps: [%{"plugin" => "configuration", "settings" => %{"timeout_ms" => 3000}}]
+      })
+
+    {1, _} =
+      from(p in "pipelines", where: p.id == type(^pipeline.id, :binary_id))
+      |> ReactiveProxy.Repo.update_all(
+        set: [
+          on_receive: [
+            %{
+              "id" => "configuration-1",
+              "plugin" => "configuration",
+              "settings" => %{
+                "redact_headers" => ["x-api-key", "x-token"],
+                "redact_response_body" => ["(unclosed"]
+              }
+            }
+          ]
+        ]
+      )
+
+    {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
+    render_click(view, "toggle_expand", %{"id" => pipeline.id})
+    html = render(view)
+
+    assert html =~ "x-api-key, x-token"
+    assert html =~ "redact_response_body"
+    assert html =~ "missing closing parenthesis"
   end
 
   test "unlicensed: a Configuration step is named as not applied", %{conn: conn} do
