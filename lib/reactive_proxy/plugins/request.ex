@@ -1119,10 +1119,15 @@ defmodule ReactiveProxy.Plugins.Request do
 
     %{
       "method" => request.method,
-      "url" => "#{uri.scheme}://#{host}:#{uri.port}#{uri.path || "/"}",
+      "url" => "#{uri.scheme}://#{host}#{port_part(uri.port)}#{uri.path || "/"}",
       "query" => query_params(uri.query)
     }
   end
+
+  # The step's URL is http(s) with a host (`init/1`), so the port is always
+  # known; a URL without one is written without it rather than as `:`.
+  defp port_part(port) when is_integer(port), do: ":#{port}"
+  defp port_part(_port), do: ""
 
   # The query by name, as `Plugins.Location` reads one: a parameter sent
   # twice is its values joined with ", ". Built while the step reports a

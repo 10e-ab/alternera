@@ -4,6 +4,8 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   Consolidates duplicate code patterns across the pipelines system.
   """
 
+  require Logger
+
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Plugins.JsonPath
 
@@ -385,9 +387,22 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
       case exchange_variable(fields, name, path) do
         nil -> ""
         text when is_binary(text) -> text
-        other -> Jason.encode!(other)
+        other -> error_detail_json(other)
       end
     end)
+  end
+
+  # Resolved while a failure is answered, so it never raises: a term JSON
+  # cannot encode reads as its inspection.
+  defp error_detail_json(value) do
+    case Jason.encode(value) do
+      {:ok, json} ->
+        json
+
+      {:error, reason} ->
+        Logger.warning("An ${error.…} value could not be encoded as JSON: #{inspect(reason)}")
+        inspect(value)
+    end
   end
 
   defp error_fields(%{__struct__: _} = error), do: error |> Map.from_struct() |> error_fields()
