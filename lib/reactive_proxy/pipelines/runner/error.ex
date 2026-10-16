@@ -21,6 +21,19 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
     * `header_vars` — which of `outputs` came from a response header, as
       a step summary marks them (`Pipelines.StepVars.header_marks/1`), so
       a recorded error redacts them as those headers; or nil.
+    * `step` — the step that failed, so a handler in another pipeline can
+      say which: `"id"`, `"plugin"`, `"description"`, `"pipeline_id"`,
+      `"pipeline_name"`; nil for an upstream failure.
+    * `request` — the call a Request step made (or was about to make):
+      `"method"`, `"url"` (scheme, host, port and path), `"query"` (the
+      parameters by name); a secret reference in it is the reference, as
+      the step's settings write it, never the value; or nil.
+    * `response` — the final response a Request step's call got when that
+      response is the failure (`http_status`): `"status"`,
+      `"content_type"`, `"exchange_id"` (the call's own exchange), and,
+      when the step asks for them (`error_response`), `"headers"`
+      (lower-case names), `"body"` (JSON when it parses, else text, at
+      most `max_body_bytes/1`) and `"body_truncated"`; or nil.
 
   Errors travel as plain data, so a compiled module and the recording can
   carry them.
@@ -34,7 +47,10 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
             attempt: 1,
             status: nil,
             outputs: nil,
-            header_vars: nil
+            header_vars: nil,
+            step: nil,
+            request: nil,
+            response: nil
 
   @type t :: %__MODULE__{
           type: String.t(),
@@ -44,8 +60,14 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
           attempt: pos_integer(),
           status: 100..599 | nil,
           outputs: map() | nil,
-          header_vars: map() | nil
+          header_vars: map() | nil,
+          step: %{String.t() => term()} | nil,
+          request: %{String.t() => term()} | nil,
+          response: %{String.t() => term()} | nil
         }
+
+  # The most of a failed call's response body an error keeps.
+  @max_body_bytes 1_048_576
 
   @type_pattern ~r/^[a-z0-9][a-z0-9_-]{0,63}$/
 
@@ -184,9 +206,22 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
       attempt: Keyword.get(opts, :attempt, 1),
       status: Keyword.get(opts, :status),
       outputs: Keyword.get(opts, :outputs),
-      header_vars: Keyword.get(opts, :header_vars)
+      header_vars: Keyword.get(opts, :header_vars),
+      step: Keyword.get(opts, :step),
+      request: Keyword.get(opts, :request),
+      response: Keyword.get(opts, :response)
     }
   end
+
+  @doc """
+  The most of a failed call's response body an error keeps (`response`'s
+  `"body"`): the tenant's `body_inspect_max_bytes`, at most 1 MiB.
+  """
+  @spec max_body_bytes(pos_integer() | nil) :: pos_integer()
+  def max_body_bytes(inspect_max) when is_integer(inspect_max) and inspect_max > 0,
+    do: min(inspect_max, @max_body_bytes)
+
+  def max_body_bytes(_none), do: @max_body_bytes
 
   @doc """
   Whether `type` is a valid error type: a slug of lowercase letters,
@@ -210,7 +245,10 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
       "pipeline_id" => error.pipeline_id,
       "attempt" => error.attempt,
       "status" => error.status,
-      "outputs" => error.outputs
+      "outputs" => error.outputs,
+      "step" => error.step,
+      "request" => error.request,
+      "response" => error.response
     }
   end
 

@@ -204,7 +204,7 @@ send and On error too; to branch on what the upstream answered, use
 | Variable | a [variable](#sources-targets-and-variables), or with a **Path** a value inside it, `equals`, `not_equals`, `contains` or matches (`regex`) a value, or `exists`; one that is not text is compared as its JSON | `{"type": "var", "name": "order", "path": "customer.tier", "operator": "equals", "value": "gold"}` |
 | Response status | in On send or On error: the status `equals` one, is `in_list` (`"400, 404"`), in a `class` (`"5xx"`) or a `range` (`"500-599"`) | `{"type": "response_status", "operator": "class", "value": "5xx"}` |
 | Response header | in On send or On error: a response header, named in any case, `equals`, `not_equals`, `contains` or matches (`regex`) a value, or `exists`; a header sent more than once is its values joined with `, ` | `{"type": "response_header", "name": "content-type", "operator": "contains", "value": "xml"}` |
-| Error | in a catch or On error: the error's `type`, `message`, `status`, `step_id` or `attempt`, or with `outputs` and a `key` a value the failed step's To rows selected ([Request](#statuses-errors-and-retries)), with the operators of a variable | `{"type": "error", "name": "type", "operator": "equals", "value": "timeout"}` |
+| Error | in a catch or On error: the error's `type`, `message`, `status`, `step_id` or `attempt`, or with `outputs` and a `key` a value the failed step's To rows selected ([Request](#statuses-errors-and-retries)), or `step`, `request` or `response` with an optional `path` inside it ([the error's details](#the-errors-details)), with the operators of a variable | `{"type": "error", "name": "response", "path": "status", "operator": "equals", "value": "429"}` |
 
 `"negate": true` inverts any of them. A response status or response
 header condition in On receive is refused on save; they and an error
@@ -219,7 +219,11 @@ Script on the body, a Request reading or writing it), at any depth
 before it in the section, **waits for the body**, as a Respond or Fail
 after a body step does: it is decided once the body steps before it have
 run, so it sees the variables they wrote. Everything in its branches
-then runs in the body phase, and a step that only works on the head (a
+then runs in the body phase. A step that reads no body and writes only
+variables (a Script whose source never names `req.body` and whose result
+and outputs go to variables, a Transform into a variable, a Request whose
+To rows all write variables) runs there too, in the body phase, after
+the body steps before the choice. A step that only works on the head (a
 Rewrite, a Configuration) is refused there on save: move it before the
 body step, or write the header with a Transform. Such a choice still
 decides when the proxy does not hold the body (body transformations off,
@@ -242,8 +246,10 @@ A **try** runs its steps and catches their failures. Each **catch** has
 error goes on to the enclosing try or out of the section once the
 catch's steps have run. The first catch that takes the error runs;
 inside it the error is readable as `${error.type}`, `${error.message}`,
-`${error.status}`, `${error.step_id}` and `${error.attempt}`, as the
-**Error** location of a Transform source and as `err` in a Script. A
+`${error.status}`, `${error.step_id}` and `${error.attempt}`, with
+[its details](#the-errors-details) (`${error.step.id}`,
+`${error.response.status}`, …), as the **Error** location of a
+Transform source and as `err` in a Script. A
 failure inside a catch goes to the enclosing try, never to a sibling
 catch. A catch may answer with a [Respond](#the-respond-plugin) step.
 
@@ -324,6 +330,13 @@ has one; otherwise the nearest earlier matched pipeline's (pipelines
 that matched before it in the [cascade](#order-and-continue)) that has
 one. Only one On error runs per error.
 
+On error runs in the phase the error happened in, the request head or
+body, the response head or body. A [Respond](#the-respond-plugin) and a
+[Fail](#the-fail-plugin) step run there whichever phase it is, and so
+does a step that reads no body and writes only variables (as in a
+[choice that waits](#choice-and-try)). Any other step that cannot run in
+that phase is skipped (`not_in_phase`).
+
 On error answers the error with a [Respond](#the-respond-plugin) step —
 for example a `503` whose body names the error type with
 `${error.type}`, or a status taken from the error with
@@ -331,6 +344,34 @@ for example a `503` whose body names the error type with
 fails itself, leaves the error: the exchange fails closed. Its other
 steps still run (to set a variable a later On send reads, or to
 record something in a header of the answer).
+
+**One handler for many pipelines.** Because the nearest earlier matched
+pipeline's On error handles a failure the failing pipeline does not
+handle itself, a pipeline that matches first, with **Continue
+Processing** on, can answer the errors of every pipeline after it on the
+same host: a Script that builds the error body from `err` (the type,
+the status and [the error's details](#the-errors-details)), then a
+Respond with **Body from** that variable. Both run whether the failure
+happened on the head or on the body.
+
+### The error's details
+
+Besides its type, message and status, the error names what failed:
+
+| Field | When | What it holds |
+|---|---|---|
+| `step` | any step's failure | `id`, `plugin`, `description`, `pipeline_id`, `pipeline_name` of the step that failed; a failure inside a [called pipeline](#the-call-pipeline-plugin) names the called pipeline's step |
+| `request` | a [Request](#the-request-plugin) step's failure | the call: `method`, `url` (scheme, host, port and path: `https://api.example.com:443/v2/orders`) and `query` (the parameters by name); a [secret](#tenant-variables-and-secrets) in them is its reference, never the value |
+| `response` | a Request step's `http_status` failure | the response that failed it: `status`, `content_type` and `exchange_id`, the call's own exchange; with the step's **Response on the error** on (`error_response`), also `headers` (lower-case names) and `body` (JSON when it parses, else text; at most the tenant's body inspection cap and 1 MiB, `body_truncated` true when it was cut; left out when it is not text) |
+
+A template reads each whole or at a dot path inside it,
+`${error.step.pipeline_name}`, `${error.request.url}`,
+`${error.response.body.error.message}`; a Script reads `err.step`,
+`err.request` and `err.response`; an **Error** condition takes the field
+and a **Path**. A recorded execution keeps them redacted as the
+exchange's own would be: the query by the tenant's query parameters, the
+response headers as headers, the body by the body patterns, and a body
+over 64 KiB cut.
 
 An **upstream failure** reaches On error too: the upstream could not be
 reached, reset the request or closed its connection before answering
@@ -1661,9 +1702,10 @@ preparing the script's input and taking its result.
 ### The error a script handles
 
 In a catch or On error a script reads the error it handles as `err`:
-`err.type`, `err.message`, `err.status`, `err.step_id` and
-`err.attempt`. (`error` stays Lua's own function.) Elsewhere `err` is
-`nil`.
+`err.type`, `err.message`, `err.status`, `err.step_id`,
+`err.attempt`, `err.outputs` and [its details](#the-errors-details),
+`err.step`, `err.request` and `err.response` (nil when the error has
+none). (`error` stays Lua's own function.) Elsewhere `err` is `nil`.
 
 ### Calling another pipeline from a script
 
@@ -2046,8 +2088,18 @@ message as it stands; what the called pipeline writes is there for the
 steps after the call. The called pipeline's host pattern, conditions,
 priority, Continue, On error and deadline do not apply: it runs on the
 caller's budget, and a failure in it is the calling step's (its On
-failure, the enclosing try, the caller's On error). Its step outcomes
-are listed under the calling step.
+failure, the enclosing try, the caller's On error), with the called
+pipeline's failed step as `${error.step.…}`. Its step outcomes are
+listed under the calling step.
+
+A called step that reads no body and writes only variables runs in the
+first phase the Call step runs in on that side of the exchange, and only
+then: from a Call before any body step that is the head, from a Call in
+a [choice that waits for the body](#choice-and-try) it is the body
+phase. A pipeline of such steps can therefore be called from either
+place. A called step that needs the body runs in the body phase, as it
+would in the caller; one that only works on the head runs only when the
+Call runs in the head.
 
 A pipeline that is disabled or no longer exists fails the call with
 `not_found`. Calls may form a cycle (the editor notes it), and nest at
@@ -2183,7 +2235,14 @@ selected from that response goes with the error, under the variable the
 row would have written: `${error.outputs.order_etag}` in a template, an
 **Error** condition on **outputs** with that name in a branch or catch.
 A row that writes no variable is named after its output (`status`,
-`headers.etag`). The body is not kept. A failed
+`headers.etag`). The call and the response's status go with the error
+as `${error.request.…}` and `${error.response.…}`
+([the error's details](#the-errors-details)). The response's headers and
+body go with it only when **Response on the error** (`error_response`)
+is on: a service may echo the request back, an error page or a
+`Location` quoting the URL with the credential a forward-side pipeline
+added, so an On error elsewhere reads them only from a step that asks
+for it. A failed
 call keeps its type: `blocked` (an address or protocol the tenant does
 not allow), `connection`, `tls`, `timeout`, `unavailable`,
 `forward_pipeline_failed` (a forward-side pipeline failed the call),

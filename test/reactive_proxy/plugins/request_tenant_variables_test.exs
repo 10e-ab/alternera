@@ -37,6 +37,24 @@ defmodule ReactiveProxy.Plugins.RequestTenantVariablesTest do
     end
   end
 
+  defmodule FailingCall do
+    @moduledoc false
+    @behaviour ReactiveProxy.Proxy.ForwardCall
+
+    @impl true
+    def request(_call, _opts) do
+      # The service echoes the key it was sent, as an error page quoting the
+      # URL does; a forward-side pipeline may have added it.
+      {:ok,
+       %{
+         status: 401,
+         headers: [{"x-echo", "/orders?key=s3cr3t-value"}],
+         body: ~s({"error":"denied for key s3cr3t-value"}),
+         exchange_id: "call-401"
+       }}
+    end
+  end
+
   @user "0192f0c4-0000-7000-8000-000000000001"
 
   setup do
@@ -154,5 +172,32 @@ defmodule ReactiveProxy.Plugins.RequestTenantVariablesTest do
     refute serialized =~ "s3cr3t"
     assert entry["record"]["request"]["url"] =~ "{{secret.TOKEN}}"
     assert ["X-Api-Key", "k={{secret.TOKEN}}"] in entry["record"]["request"]["headers"]
+  end
+
+  test "a failed call's error names the call with the reference, never the value",
+       %{tenant: tenant} do
+    Application.put_env(:reactive_proxy, :forward_call, FailingCall)
+    token = WireSecrets.new_token()
+
+    %Runner.Result{status: :error, error: error} =
+      Runner.run_request(pipeline(tenant), Map.put(request(tenant), :secret_token, token))
+
+    assert error.request == %{
+             "method" => "GET",
+             "url" => "https://api.example.com:443/v2/orders",
+             "query" => %{"key" => "{{secret.TOKEN}}", "page" => "1"}
+           }
+
+    refute inspect(error) =~ token
+
+    # The service echoed the value; without error_response the error keeps
+    # neither its headers nor its body, so the value is not on it.
+    assert error.response == %{
+             "status" => 401,
+             "content_type" => nil,
+             "exchange_id" => "call-401"
+           }
+
+    refute inspect(error, limit: :infinity, printable_limit: :infinity) =~ "s3cr3t"
   end
 end

@@ -92,7 +92,7 @@ defmodule ReactiveProxy.Plugins.Location do
   @var_name ~r/\A[A-Za-z_][A-Za-z0-9_]{0,63}\z/
   @max_vars 64
   @max_var_bytes 65_536
-  @error_names ~w(type message step_id status attempt)
+  @error_names ~w(type message step_id status attempt step request response)
 
   @typedoc "A kind of location."
   @type kind ::

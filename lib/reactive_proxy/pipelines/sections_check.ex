@@ -56,7 +56,7 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
   @match_types ~w(path method header headers query protocol port client_ip proxy_user url boolean)
   @var_operators ~w(equals not_equals exists contains regex)
   @status_operators ~w(equals in_list class range)
-  @error_fields ~w(type message step_id status attempt outputs)
+  @error_fields ~w(type message step_id status attempt outputs step request response)
   @var_name ~r/\A[A-Za-z_][A-Za-z0-9_]{0,63}\z/
 
   @doc "The pipeline match types a branch or catch condition may use (no body types)."

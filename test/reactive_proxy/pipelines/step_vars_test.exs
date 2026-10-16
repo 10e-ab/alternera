@@ -128,6 +128,24 @@ defmodule ReactiveProxy.Pipelines.StepVarsTest do
       assert top.outputs["cookie_var"] == redacted
     end
 
+    test "recorded: a failed call's response on its error: headers redacted, a big body cut",
+         ctx do
+      body = String.duplicate("x", StepVars.recorded_bytes() + 10)
+
+      error = %{
+        type: "http_status",
+        request: %{"method" => "GET", "url" => "https://s:443/", "query" => %{"a" => "1"}},
+        response: %{"status" => 500, "headers" => %{"secret" => "s3cr3t"}, "body" => body}
+      }
+
+      %{error: recorded} = StepVars.redact_summary(%{steps: [], error: error}, ctx.tenant.id)
+
+      assert recorded.response["headers"]["secret"] == DataRedactor.redacted_value()
+      assert %{"$cut" => true, "bytes" => bytes} = recorded.response["body"]
+      assert bytes == byte_size(body)
+      assert recorded.request["query"] == %{"a" => "1"}
+    end
+
     test "shown: a marked variable is masked as its header", ctx do
       marks = %{"t" => "token", "all" => "*"}
       vars = %{"t" => "abc", "all" => %{"token" => "abc", "etag" => "v1"}}

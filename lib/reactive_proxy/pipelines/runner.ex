@@ -81,7 +81,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
   (`handle_error/5`); an upstream failure has no failing pipeline and
   starts from the last applied pipeline (`upstream_failure/5`). On error
   runs in the phase the error happened in, with the error readable
-  (`error.*`); a step that cannot run in that phase is `:skipped`
+  (`error.*`: its type, message and status, the failed step as `step`, a
+  Request step's call and response as `request` and `response`); a
+  Respond, a Fail and a phase-neutral step (`Plugin.neutral?/1`: it reads
+  no body and writes only variables) run in that phase whichever it is,
+  and any other step that cannot run in it is `:skipped`
   (`not_in_phase`). An answer from it answers the exchange; no answer, or
   a failure inside it, leaves the error, and the codec fails closed.
 
@@ -103,8 +107,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
   exchange: the callee's section for the current phase (`on_receive` in
   the request phases, `on_send` in the response phases), on the
   caller's budget, one level deeper (`call_depth`, capped at
-  #{8}: `depth_exceeded`). The callee's own match, On error and deadline
-  do not apply; its failures are the calling step's. Its outcomes are
+  #{8}: `depth_exceeded`). A phase-neutral callee step runs in the first
+  phase the Call step runs in on its side of the exchange, once
+  (`call_entry/3`, kept in `decisions`), so a Call reached first in the
+  body phase runs it there. The callee's own match, On error and deadline
+  do not apply; its failures are the calling step's, and the error keeps
+  the callee's failed step as `step`. Its outcomes are
   nested under the calling step's (`calls`).
 
   ## Results
@@ -166,7 +174,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
           optional(:section) => atom(),
           optional(:policy) => :fail | :continue,
           optional(:timeout_ms) => pos_integer(),
+          optional(:description) => String.t() | nil,
           optional(:any_phase?) => boolean(),
+          optional(:neutral?) => boolean(),
           optional(:stoppable?) => boolean(),
           optional(:disabled) => boolean()
         }
@@ -482,7 +492,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
         path: path,
         section: ctx.section,
         policy: policy(node),
-        timeout_ms: timeout_ms(node)
+        timeout_ms: timeout_ms(node),
+        description: node_get(node, "description")
       })
       |> stranded(ctx)
 
@@ -626,17 +637,20 @@ defmodule ReactiveProxy.Pipelines.Runner do
           log_skipped(skipped, label(path, step_id, id), identity)
           exported = Enum.filter(@phases, &function_exported?(module, &1, 3))
           any_phase? = optional_flag(module, :any_phase?, opts)
+          neutral? = not any_phase? and optional_flag(module, :neutral?, opts)
 
           needs =
             module.requirements(opts)
             |> Enum.filter(&(&1 in exported))
             |> within_direction(ctx.direction)
             |> any_phase_needs(any_phase?, exported, ctx.direction, body_seen?)
+            |> neutral_needs(neutral?, exported, ctx)
 
           # An any-phase step (Respond, Fail) may run in either phase of its
-          # direction inside a catch or On error; its contexts cover both.
+          # direction inside a catch or On error, and a phase-neutral one
+          # there and in a called pipeline too; their contexts cover both.
           context_phases =
-            if any_phase?,
+            if any_phase? or neutral?,
               do: Enum.uniq(needs ++ within_direction(exported, ctx.direction)),
               else: needs
 
@@ -656,6 +670,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
             exchange?: optional_flag(module, :exchange?, opts),
             keeps_request_body?: optional_flag(module, :keeps_request_body?, opts),
             any_phase?: any_phase?,
+            neutral?: neutral?,
             stoppable?: optional_flag(module, :stoppable?, opts),
             run_in_task?: optional_flag(module, :run_in_task?, opts),
             body_handles?: optional_flag(module, :body_handles?, opts),
@@ -722,6 +737,19 @@ defmodule ReactiveProxy.Pipelines.Runner do
       true -> needs
     end
   end
+
+  # A phase-neutral step (`Plugin.neutral?/1`: it reads no body and writes
+  # only variables) runs in its head phase, as it always has, except inside
+  # a choice that waits for the body, where the walk reaches it only in the
+  # body phase: it runs there, after the body steps before the choice.
+  defp neutral_needs(needs, false, _exported, _ctx), do: needs
+
+  defp neutral_needs(needs, true, exported, %{waiting: true, direction: direction}) do
+    {_head, body} = direction_phases(direction)
+    if body in exported, do: [body], else: needs
+  end
+
+  defp neutral_needs(needs, true, _exported, _ctx), do: needs
 
   defp direction_phases("response"), do: {:response, :response_body}
   defp direction_phases(_request), do: {:request, :request_body}
@@ -2152,13 +2180,25 @@ defmodule ReactiveProxy.Pipelines.Runner do
       phase in step_needs(step) ->
         step_context(step, phase, frame)
 
-      frame.handler? and Map.get(step, :any_phase?) == true ->
+      frame.handler? and phase_free?(step) ->
+        step_context(step, phase, frame)
+
+      # A called pipeline's phase-neutral step runs in the first phase its
+      # Call step runs in for the exchange (`run_callee/4`), once.
+      Map.get(frame, :call_entry?) == true and Map.get(step, :neutral?) == true and
+          is_map_key(Map.get(step, :contexts, %{}), phase) ->
         step_context(step, phase, frame)
 
       true ->
         nil
     end
   end
+
+  # A step that runs in whichever phase of its side a catch or On error
+  # handles the error in: one that answers or fails (Respond, Fail) and one
+  # that reads no body and writes only variables (`Plugin.neutral?/1`).
+  defp phase_free?(step),
+    do: Map.get(step, :any_phase?) == true or Map.get(step, :neutral?) == true
 
   defp step_needs(%{needs: needs}), do: needs
 
@@ -2330,8 +2370,21 @@ defmodule ReactiveProxy.Pipelines.Runner do
     Error.new(type, message,
       step_id: Map.get(step, :id),
       pipeline_id: pipeline_id(frame.pipeline),
-      status: status
+      status: status,
+      step: failed_step(step, frame)
     )
+  end
+
+  # The failed step as the error names it (`error.step`), so a handler in
+  # another pipeline, which reads no step of this one, can say which.
+  defp failed_step(step, frame) do
+    %{
+      "id" => Map.get(step, :id),
+      "plugin" => Map.get(step, :plugin),
+      "description" => Map.get(step, :description),
+      "pipeline_id" => pipeline_id(frame.pipeline),
+      "pipeline_name" => Map.get(frame.pipeline, :name) || Map.get(frame.pipeline, :pipeline_name)
+    }
   end
 
   defp budget_left(frame) do
@@ -2908,7 +2961,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp call_unheld(step, context, frame, reason) do
     cond do
-      Map.get(step, :any_phase?) == true ->
+      phase_free?(step) ->
         call_held_body(step, context, frame)
 
       body_required?(step) and Map.get(frame, :bodiless?) != true ->
@@ -3170,7 +3223,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
     %{
       error
       | outputs: present(Map.get(extra, :outputs)),
-        header_vars: present(Map.get(extra, :header_vars))
+        header_vars: present(Map.get(extra, :header_vars)),
+        request: present(Map.get(extra, :request)),
+        response: present(Map.get(extra, :response))
     }
   end
 
@@ -3217,6 +3272,22 @@ defmodule ReactiveProxy.Pipelines.Runner do
     end
   end
 
+  # Whether this is the first phase the Call step runs in on this side of
+  # the exchange: the callee's phase-neutral steps run then, and only then.
+  # Kept with the choices' decisions, which outlive a phase.
+  defp call_entry(step, section, frame) do
+    key = "call-entry:#{section}:#{frame.scope}>#{Map.get(step, :path)}"
+
+    case Map.fetch(frame.ex.decisions, key) do
+      {:ok, phase} ->
+        {phase == Atom.to_string(frame.phase), frame}
+
+      :error ->
+        decisions = Map.put(frame.ex.decisions, key, Atom.to_string(frame.phase))
+        {true, %{frame | ex: %{frame.ex | decisions: decisions}}}
+    end
+  end
+
   defp call_target(%{opts: %{pipeline_id: id}}), do: id
   defp call_target(%{opts: opts}) when is_map(opts), do: Map.get(opts, "pipeline_id")
   defp call_target(_step), do: nil
@@ -3236,16 +3307,20 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   defp run_callee(step, callee, frame, depth) do
+    section = if(frame.phase in [:request, :request_body], do: :on_receive, else: :on_send)
+    {entry?, frame} = call_entry(step, section, frame)
+
     sub =
       %{
         frame
         | pipeline: callee,
-          section: if(frame.phase in [:request, :request_body], do: :on_receive, else: :on_send),
+          section: section,
           outcomes: [],
           scope: "#{frame.scope}>#{Map.get(step, :path)}",
           handler?: false,
           ex: %{frame.ex | call_depth: depth + 1}
       }
+      |> Map.put(:call_entry?, entry?)
 
     {status, value, sub} = walk(section_nodes(callee, frame.phase), sub)
 

@@ -109,7 +109,12 @@ defmodule ReactiveProxy.Plugin do
   Three optional callbacks describe a plugin to the runner and the editor:
   `any_phase?/1` (the step answers or fails where the walk reaches it: in
   a catch or On error it runs in whichever phase the error happened in;
-  Respond and Fail), `stoppable?/1` (a timeout interrupts the step rather
+  Respond and Fail), `neutral?/1` (the step reads no body and writes only
+  the exchange's variables, so it can run in either phase of its side: in
+  a choice that waits for the body it runs in the body phase, in a catch or
+  On error in the phase of the error, in a called pipeline in the phase
+  the Call step first runs in; Script, Transform and Request with such
+  settings), `stoppable?/1` (a timeout interrupts the step rather
   than discarding a late result; the editor shows the timeout field only
   then), `calls/1` (the pipelines the step calls, for the editor's
   cycle note) and `run_in_task?/1` (the step waits on I/O: the runner runs
@@ -332,7 +337,9 @@ defmodule ReactiveProxy.Plugin do
              %{
                optional(:status) => 100..599 | nil,
                optional(:outputs) => map(),
-               optional(:header_vars) => map()
+               optional(:header_vars) => map(),
+               optional(:request) => map(),
+               optional(:response) => map()
              }}
 
   @type head_result ::
@@ -439,6 +446,7 @@ defmodule ReactiveProxy.Plugin do
   @callback exchange?(opts()) :: boolean()
   @callback keeps_request_body?(opts()) :: boolean()
   @callback any_phase?(opts()) :: boolean()
+  @callback neutral?(opts()) :: boolean()
   @callback stoppable?(opts()) :: boolean()
   @callback calls(opts()) :: [String.t()]
   @callback sections() :: [:on_receive | :on_send | :on_error]
@@ -468,6 +476,7 @@ defmodule ReactiveProxy.Plugin do
                       response_body: 3,
                       keeps_request_body?: 1,
                       any_phase?: 1,
+                      neutral?: 1,
                       stoppable?: 1,
                       calls: 1,
                       run_in_task?: 1,

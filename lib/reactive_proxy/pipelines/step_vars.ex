@@ -110,10 +110,59 @@ defmodule ReactiveProxy.Pipelines.StepVars do
 
   # What a failed step's To rows selected (`Runner.Error`'s `outputs`) is
   # keyed like the variables they would have written, and redacted alike.
-  defp redact_error(%{error: %{outputs: %{} = outputs} = error} = entry, tenant_id, marks),
-    do: %{entry | error: %{error | outputs: redact_vars_map(outputs, tenant_id, marks)}}
+  # The call and the response a Request step's error carries are redacted
+  # as the exchange's own would be: the query by the tenant's query
+  # parameters, the headers as headers, the body by its body patterns, and
+  # a body over `recorded_bytes/0` cut like a variable.
+  defp redact_error(%{error: %{} = error} = entry, tenant_id, marks) do
+    error =
+      error
+      |> update_present(:outputs, &redact_vars_map(&1, tenant_id, marks))
+      |> update_present(:request, &redact_error_request(&1, tenant_id))
+      |> update_present(:response, &redact_error_response(&1, tenant_id))
+
+    %{entry | error: error}
+  end
 
   defp redact_error(entry, _tenant_id, _marks), do: entry
+
+  defp update_present(map, key, fun) do
+    case Map.get(map, key) do
+      %{} = value -> Map.put(map, key, fun.(value))
+      _ -> map
+    end
+  end
+
+  defp redact_error_request(request, tenant_id) do
+    case Map.get(request, "query") do
+      %{} = query -> Map.put(request, "query", DataRedactor.redact_query_params(query, tenant_id))
+      _ -> request
+    end
+  end
+
+  defp redact_error_response(response, tenant_id) do
+    response =
+      case Map.get(response, "headers") do
+        %{} = headers ->
+          Map.put(response, "headers", DataRedactor.redact_headers(headers, tenant_id))
+
+        _ ->
+          response
+      end
+
+    case Map.get(response, "body") do
+      nil -> response
+      body -> Map.put(response, "body", body |> redact_error_body(tenant_id) |> cut_value())
+    end
+  end
+
+  # A decoded body is redacted as the text it came as; a redaction that
+  # changed it leaves that text.
+  defp redact_error_body(body, tenant_id) do
+    text = text(body)
+    redacted = DataRedactor.redact_body(text, tenant_id)
+    if redacted == text, do: body, else: redacted
+  end
 
   @doc """
   Variables redacted for `tenant_id` as a record keeps them: each by its

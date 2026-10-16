@@ -9,7 +9,10 @@ defmodule ReactiveProxy.Plugins.Call do
   phases, On send from the response phases, also when the call sits
   in a catch or On error — on the current message and exchange, so what it
   writes (the message, variables) is there for the steps after the call.
-  The called pipeline's host pattern, conditions, priority, On error and
+  A called step that reads no body and writes only variables
+  (`Plugin.neutral?/1`) runs in the first phase the Call step runs in on
+  that side of the exchange, once: a Call reached first in the body phase
+  (inside a choice that waits for the body) runs it there. The called pipeline's host pattern, conditions, priority, On error and
   deadline do not apply to a call; it runs on the caller's budget, and its
   failures are the calling step's (its error policy, the enclosing try,
   the caller's On error). A disabled or deleted callee fails with

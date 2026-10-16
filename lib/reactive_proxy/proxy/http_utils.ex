@@ -286,7 +286,11 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   the error a catch or On error handles, from `data[:pipeline_error]`:
   nothing outside one; `${error.outputs.<name>}`, a value the failed
   step's To rows selected (`Runner.Error`'s `outputs`, by the variable a
-  row writes, else its output, `headers.etag`), as a variable is read. A value without `${` or `{{` is returned as it
+  row writes, else its output, `headers.etag`), as a variable is read;
+  `${error.step}`, `${error.request}` and `${error.response}`, the failed
+  step and its call (`Runner.Error`), each with an optional path inside it
+  (`${error.response.body.error.message}`), read as a variable with a
+  path is. A value without `${` or `{{` is returned as it
   came: most rewritten header values are literals, and the replacement
   passes cost more than the rest of a header rewrite together.
 
@@ -338,6 +342,7 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   @exchange_variable ~r/\$\{var\.([A-Za-z_][A-Za-z0-9_]{0,63})(?:\.([^}]*))?\}/
   @error_field ~r/\$\{error\.(type|message|step_id|status|attempt)\}/
   @error_output ~r/\$\{error\.outputs\.([A-Za-z0-9_][A-Za-z0-9_.-]{0,319})\}/
+  @error_detail ~r/\$\{error\.(step|request|response)(?:\.([^}]*))?\}/
 
   defp substitute_error_fields(value, error) do
     if String.contains?(value, "${error.") do
@@ -346,6 +351,7 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
       value
       |> substitute_error_field(fields)
       |> substitute_error_output(Map.get(fields, "outputs"))
+      |> substitute_error_detail(fields)
     else
       value
     end
@@ -365,6 +371,18 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   defp substitute_error_output(value, outputs) do
     Regex.replace(@error_output, value, fn _whole, name ->
       case if(is_map(outputs), do: Map.get(outputs, name)) do
+        nil -> ""
+        text when is_binary(text) -> text
+        other -> Jason.encode!(other)
+      end
+    end)
+  end
+
+  # The failed step and its call, whole or at a path inside, read as a
+  # variable with a path is.
+  defp substitute_error_detail(value, fields) do
+    Regex.replace(@error_detail, value, fn _whole, name, path ->
+      case exchange_variable(fields, name, path) do
         nil -> ""
         text when is_binary(text) -> text
         other -> Jason.encode!(other)

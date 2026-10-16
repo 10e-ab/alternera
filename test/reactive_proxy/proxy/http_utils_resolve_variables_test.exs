@@ -59,6 +59,32 @@ defmodule ReactiveProxy.Proxy.HttpUtilsResolveVariablesTest do
     assert HttpUtils.resolve_variables("[${error.outputs.st}]", @data) == "[]"
   end
 
+  test "${error.step}, ${error.request} and ${error.response} read whole or at a path" do
+    {:ok, body} = JsonPath.decode(~s({"error":{"code":403,"message":"key not valid"}}))
+
+    error =
+      Error.new("http_status", "the call answered 403",
+        status: 403,
+        step: %{"id" => "call-google", "pipeline_name" => "api"},
+        request: %{"method" => "GET", "url" => "https://s:443/v2", "query" => %{}},
+        response: %{"status" => 403, "body" => body}
+      )
+
+    data = Map.put(@data, :pipeline_error, error)
+    resolve = &HttpUtils.resolve_variables(&1, data)
+
+    assert resolve.("${error.step.pipeline_name} / ${error.step.id}") == "api / call-google"
+    assert resolve.("${error.request.method} ${error.request.url}") == "GET https://s:443/v2"
+    assert resolve.("${error.response.body.error.message}") == "key not valid"
+    assert resolve.("${error.response.status}") == "403"
+
+    assert resolve.("${error.response.body}") ==
+             ~s({"error":{"code":403,"message":"key not valid"}})
+
+    assert resolve.("[${error.response.missing}]") == "[]"
+    assert HttpUtils.resolve_variables("[${error.step.id}]", @data) == "[]"
+  end
+
   test "${var.<name>.<path>} reads inside a variable" do
     {:ok, order} =
       JsonPath.decode(~s({"status":"shipped","items":[{"sku":"a","n":2}]}))

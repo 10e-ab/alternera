@@ -913,7 +913,13 @@ step per request.
 
 A Respond or Fail step (`any_phase?/1`) runs in the head phase of its
 section unless an earlier step of the section runs in the body phase; it
-then runs in the body phase, after that step. A Call step counts as such
+then runs in the body phase, after that step. A phase-neutral step
+(`neutral?/1`, prepared with `neutral?: true`) keeps its head phase at
+the top level, even after a body step, so a later Rewrite still reads
+what it wrote; it moves only where the walk cannot reach it in the head:
+a choice that waits, a catch or On error for a body-phase error, a
+called pipeline whose Call is first reached in the body phase. Without a
+held body it runs as an any-phase step does (`call_unheld/4`). A Call step counts as such
 a step: `Plugins.Call.requirements/1` lists all four phases. When the
 codec has no body to run that phase on, the phase still runs for it
 (`BodyRewrite.unheld/5`, `bodiless/5`, see <<body-transformations>>),
@@ -966,7 +972,11 @@ phase. The head walk passes a waiting choice without deciding it or
 entering a branch (`visit_choice/2`, unless `handler?`: a catch decides
 at once), so the body walk decides it on the variables the body steps
 wrote (`subject/1` reads the body phase's). Its branches are prepared
-with `ctx.waiting`: a step there that cannot run in the body phase (no
+with `ctx.waiting`: a phase-neutral step there (`Plugin.neutral?/1`
+true: a Script that names no body and writes only variables, a
+Transform into a variable, a Request whose rows all write variables)
+is prepared to run in the body phase (`neutral_needs/4`), after the body
+steps before the choice; a step that cannot run in the body phase (no
 body callback: Rewrite, Configuration) is marked `stranded` and, in the
 body walk, recorded `:skipped` with `Runner.stranded_reason/0` instead
 of passing silently; `SectionsCheck` refuses one at save by preparing
@@ -994,13 +1004,37 @@ error on unchanged.
 
 An error is a `Runner.Error`: `type` (a slug, `Error.valid_type?/1`),
 `message`, `step_id`, `pipeline_id`, `attempt`, an optional `status`
-(100..599), and, from a step whose To rows selected something from the
-result that failed, `outputs` and `header_vars`. A plugin hands them over
-by failing with `{:error, type, message, %{status:, outputs:,
-header_vars:}}` instead of a bare status (`plugin_error/5`); a Request
-step does on `http_status`, with what its non-body rows selected
+(100..599), `step` (the failed step, set by `step_error/5` on every step
+failure: `"id"`, `"plugin"`, `"description"` from the prepared step,
+`"pipeline_id"`, `"pipeline_name"`), and, from a step whose To rows
+selected something from the result that failed, `outputs` and
+`header_vars`; a Request step adds `request` and `response`. A plugin
+hands them over by failing with `{:error, type, message, %{status:,
+outputs:, header_vars:, request:, response:}}` instead of a bare status
+(`plugin_error/5`); a Request step does on every failure of its call:
+`request` is `%{"method", "url", "query"}` from the call's shown URL
+with secret references unstamped (`WireSecrets.unstamp/1`), the URL
+written as scheme, host, port and path; on `http_status` also `response`,
+`%{"status", "content_type", "exchange_id"}`, and with the step's
+`error_response` on also `"headers"`, `"body"` and `"body_truncated"`,
+the body read before it is released (`Request.keep_error_body/2`, at most
+`Error.max_body_bytes/1`: the tenant's `body_inspect_max_bytes`, at most
+1 MiB, cut on a character boundary; decoded when it is whole JSON, left
+out when it is not UTF-8). It is off by default, since a service may echo
+the request, and with it a credential a forward-side pipeline added, back
+in an error page or a `Location`, and WireSecrets cannot keep a value out
+of what an upstream writes. With it comes what the step's non-body rows selected
 (`Targets.selected/2`, keyed by the variable a row writes, else
 `output` or `output.key`). The step still writes nothing. A template
+reads `step`, `request` and `response` whole or at a path,
+`${error.response.body.error.message}` (`HttpUtils`, as a variable with a
+path), an Error condition by `name` with an optional `path`, Lua as
+`err.step`, `err.request`, `err.response`; `StepVars.redact_summary/3`
+redacts `request.query` by the tenant's query parameters,
+`response.headers` as headers and `response.body` by the body patterns,
+and cuts a body over `StepVars.recorded_bytes/0`. A failure inside a
+called pipeline keeps the callee's `step` while `step_id` and
+`pipeline_id` name the calling step. A template
 reads one as `${error.outputs.<name>}` (`HttpUtils`, a string as it is,
 any other value as JSON), an Error condition as `name: "outputs"` with a
 `key` (`Matcher`, a key required at save), Lua as `err.outputs`, and the
@@ -1014,8 +1048,12 @@ applied pipeline's that has one (`handle_error/5`, candidates in reverse
 cascade order). The body phases and the response phase do the same for
 their failures over the pipelines that ran them. On error runs in the
 phase the error happened in: `on_error` is prepared twice, once per
-direction, and the copy for the error's side is walked; a step that
-cannot run in that phase is `:skipped` (`not_in_phase`). It runs with the
+direction, and the copy for the error's side is walked; a Respond, a
+Fail and a phase-neutral step run in that phase whichever it is
+(`phase_free?/1` in `phase_context/2`), and any other step that cannot
+run in it is `:skipped` (`not_in_phase`). A platform pipeline that
+matches first with `continue` can so hold one On error for every
+pipeline after it, one script serving head and body failures alike. It runs with the
 error readable and a budget of its own (`{pipeline_id, :on_error}`, the
 handler's `deadline_ms`). A Respond in it answers the exchange
 (`status: :respond`, `handled_by` the handler's id); no answer, or a
@@ -1070,9 +1108,14 @@ exchange, in a frame one level deeper (`call_depth`, capped at
 `Runner.max_call_depth/0`, 8: `depth_exceeded`), with the caller's budget
 key and a decision scope of its own. Its writes stay; its outcomes nest
 under the call's outcome (`:called`, `calls`); its failure is the calling
-step's, re-attributed to the calling step and pipeline with its type and
-message kept. The callee's match, `continue`, On error and deadline do
-not apply. A missing or disabled callee fails with `not_found`.
+step's, re-attributed to the calling step and pipeline with its type,
+message and `step` kept. A callee's phase-neutral step runs in the first
+phase the Call step runs in on its side of the exchange
+(`call_entry/3`: the phase is kept in the exchange's `decisions` under
+`"call-entry:<section>:<scope>"`, and the callee frame gets
+`call_entry?` true only then), so it runs once, and a Call first reached
+in the body phase (inside a choice that waits) runs it there. The
+callee's match, `continue`, On error and deadline do not apply. A missing or disabled callee fails with `not_found`.
 
 Lua's `pipeline.call(name)` goes through the same function. The runner
 gives every step's context a `call_pipeline` handler (`call_handler/2`):
@@ -1470,7 +1513,8 @@ path: segments | nil}` for `:request_body` and `:response_body` (nil is
 the whole body), `%{in: :response_status}` (the status, read as an integer
 and written as one of 100..599) and `%{in: :error, name: field}` (the
 error a catch or On error handles, `type`, `message`, `step_id`,
-`status` or `attempt`; read only, missing elsewhere), stored as `{"in",
+`status`, `attempt`, `step`, `request` or `response`; read only, missing
+elsewhere), stored as `{"in",
 "name" | "path"}` and checked by `Location.parse/1`: a header name must be a token (`H1Grammar.token?/1`),
 a variable name `[A-Za-z_][A-Za-z0-9_]{0,63}`, a name at most 256 bytes,
 and any other key is refused. `Location.allowed/3` bounds a location by
