@@ -49,6 +49,28 @@ defmodule ReactiveProxy.Proxy.HttpExchangeDbRecordTest do
     assert Map.has_key?(record, :upstream_protocol) and record.upstream_protocol == nil
   end
 
+  test "a nil trace_id is left out; a trace_id is dumped like the other ids" do
+    trace_id = Uniq.UUID.uuid7()
+    now = DateTime.utc_now()
+
+    untraced =
+      HttpExchangeRecorder.attrs_to_db_record(
+        %{method: "GET", trace_id: nil},
+        Uniq.UUID.uuid7(),
+        now
+      )
+
+    traced =
+      HttpExchangeRecorder.attrs_to_db_record(
+        %{method: "GET", trace_id: trace_id},
+        Uniq.UUID.uuid7(),
+        now
+      )
+
+    refute Map.has_key?(untraced, :trace_id)
+    assert traced.trace_id == Ecto.UUID.dump!(trace_id)
+  end
+
   test "rows whose keys differ insert in one batch and read back as the full rows would" do
     tenant = create_tenant(%{})
     now = DateTime.utc_now()

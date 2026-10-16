@@ -11,7 +11,7 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
   herd), and independent keys fetch concurrently — one slow token endpoint
   cannot head-of-line-block other tenants or profiles.
 
-  A failed fetch is negatively cached for 30s: `ensure_token/3` returns the
+  A failed fetch is negatively cached for 30s: `ensure_token/4` returns the
   cached error without re-hitting a known-bad endpoint (`fetch_now/3`
   bypasses this, so an explicit retry is always possible).
 
@@ -52,10 +52,14 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
   @doc """
   Returns a valid token for the profile/environment, fetching (single-flight)
   when the cache is stale or absent.
+
+  `opts`: `:trace_id`, the trace a fetch this call starts is recorded in
+  (`Proxy.TraceContext`): the replay's or probe's that needs the token. A
+  caller that joins a fetch already in flight leaves it in the starter's.
   """
-  @spec ensure_token(String.t(), AuthProfile.t(), String.t() | nil) ::
+  @spec ensure_token(String.t(), AuthProfile.t(), String.t() | nil, keyword()) ::
           {:ok, token()} | {:error, error()}
-  def ensure_token(tenant_id, %AuthProfile{} = profile, environment_id) do
+  def ensure_token(tenant_id, %AuthProfile{} = profile, environment_id, opts \\ []) do
     key = key(tenant_id, profile.id, environment_id)
 
     case lookup_valid(key) do
@@ -63,7 +67,7 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
         {:ok, %{token: entry.token, header_prefix: entry.header_prefix}}
 
       :stale ->
-        call_refresh({:refresh, tenant_id, profile, environment_id})
+        call_refresh({:refresh, tenant_id, profile, environment_id, Keyword.get(opts, :trace_id)})
     end
   end
 
@@ -73,7 +77,7 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
   @spec fetch_now(String.t(), AuthProfile.t(), String.t() | nil) ::
           {:ok, token()} | {:error, error()}
   def fetch_now(tenant_id, %AuthProfile{} = profile, environment_id) do
-    call_refresh({:force, tenant_id, profile, environment_id})
+    call_refresh({:force, tenant_id, profile, environment_id, nil})
   end
 
   # Callers must always get a loud {:error, _} rather than a bare exit —
@@ -145,7 +149,7 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
   end
 
   @impl true
-  def handle_call({:refresh, tenant_id, profile, environment_id}, from, state) do
+  def handle_call({:refresh, tenant_id, profile, environment_id, trace_id}, from, state) do
     key = key(tenant_id, profile.id, environment_id)
 
     # Double-check: a fetch may have completed between the caller's fast-path
@@ -156,13 +160,16 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
 
       :stale ->
         case recent_failure(key) do
-          {:error, _} = error -> {:reply, error, state}
-          nil -> join_or_start_fetch(key, tenant_id, profile, environment_id, from, state)
+          {:error, _} = error ->
+            {:reply, error, state}
+
+          nil ->
+            join_or_start_fetch(key, {tenant_id, profile, environment_id, trace_id}, from, state)
         end
     end
   end
 
-  def handle_call({:force, tenant_id, profile, environment_id}, from, state) do
+  def handle_call({:force, tenant_id, profile, environment_id, trace_id}, from, state) do
     key = key(tenant_id, profile.id, environment_id)
 
     # Bypasses the token/negative cache, but rate-limited: a forced fetch within
@@ -173,7 +180,7 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
       {:reply, force_cooldown_reply(key), state}
     else
       stamp_forced(key)
-      join_or_start_fetch(key, tenant_id, profile, environment_id, from, state)
+      join_or_start_fetch(key, {tenant_id, profile, environment_id, trace_id}, from, state)
     end
   end
 
@@ -216,7 +223,9 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
   ## ── internals ───────────────────────────────────────────────────────────
 
   # state maps key => %{task_ref: ref, callers: [from]} for in-flight fetches.
-  defp join_or_start_fetch(key, tenant_id, profile, environment_id, from, state) do
+  # A fetch started here is recorded in the starting caller's trace; a caller
+  # that joins it is not linked (spec 054 FR-013).
+  defp join_or_start_fetch(key, {tenant_id, profile, environment_id, trace_id}, from, state) do
     case Map.fetch(state, key) do
       {:ok, inflight} ->
         {:noreply, Map.put(state, key, %{inflight | callers: [from | inflight.callers]})}
@@ -224,7 +233,7 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
       :error ->
         task =
           Task.Supervisor.async_nolink(ReactiveProxy.TaskSupervisor, fn ->
-            AuthTokenFetcher.fetch(profile, tenant_id, environment_id)
+            AuthTokenFetcher.fetch(profile, tenant_id, environment_id, trace_id: trace_id)
           end)
 
         {:noreply, Map.put(state, key, %{task_ref: task.ref, callers: [from]})}

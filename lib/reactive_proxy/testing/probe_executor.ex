@@ -101,7 +101,12 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
       "[ProbeExecutor] Executing probe test #{original_test.id} (#{original_test.name}) to #{substituted_test.target_url}"
     )
 
-    case apply_host_auth(original_test, substituted_test, tenant_id, environment_id) do
+    # One trace for the probe and the token fetch it may need, so the two
+    # recorded exchanges are found together (`Proxy.TraceContext`). Neither
+    # is the other's parent: the token is fetched first.
+    trace_id = Uniq.UUID.uuid7()
+
+    case apply_host_auth(original_test, substituted_test, tenant_id, environment_id, trace_id) do
       {:ok, authed_test} ->
         run_substituted_request(
           original_test,
@@ -113,7 +118,8 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
           triggered_by,
           actor,
           scenario_execution_id,
-          timeout
+          timeout: timeout,
+          trace_id: trace_id
         )
 
       {:error, detail} ->
@@ -140,14 +146,14 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
          triggered_by,
          actor,
          scenario_execution_id,
-         timeout
+         request_opts
        ) do
     request_sent_at = DateTime.utc_now()
     start_time = System.monotonic_time(:microsecond)
 
     result =
       try do
-        execute_request(substituted_test, tenant_id, timeout, scenario_execution_id)
+        execute_request(substituted_test, tenant_id, request_opts, scenario_execution_id)
       catch
         kind, reason ->
           Logger.error("[ProbeExecutor] Request failed with #{kind}: #{inspect(reason)}")
@@ -217,7 +223,11 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     end
   end
 
-  defp execute_request(test, tenant_id, timeout, scenario_execution_id) do
+  # `request_opts`: `:timeout`, and `:trace_id`, the trace the probe's
+  # exchange is recorded in.
+  defp execute_request(test, tenant_id, request_opts, scenario_execution_id) do
+    timeout = Keyword.fetch!(request_opts, :timeout)
+
     url = test.target_url
     method = known_method(test.target_method)
 
@@ -245,6 +255,7 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
     case InternalHttpClient.request(method, url, headers, body,
            tenant_id: tenant_id,
            record_exchange: true,
+           trace_id: Keyword.get(request_opts, :trace_id),
            timeout: timeout
          ) do
       {:ok, response} ->
@@ -483,11 +494,11 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
   # Authorization header (preserving any existing header-name casing). Returns
   # the (possibly header-updated) test, or an error detail when token
   # acquisition fails so the caller can fail the probe loudly (FR-016/017/019).
-  defp apply_host_auth(test, substituted_test, tenant_id, environment_id) do
+  defp apply_host_auth(test, substituted_test, tenant_id, environment_id, trace_id) do
     if host_auth_enabled?(test) do
       case AuthHostMatcher.match_url(tenant_id, substituted_test.target_url) do
         {:ok, profile} ->
-          ensure_and_inject(substituted_test, tenant_id, profile, environment_id)
+          ensure_and_inject(substituted_test, tenant_id, profile, environment_id, trace_id)
 
         :nomatch ->
           {:ok, substituted_test}
@@ -500,8 +511,8 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
   defp host_auth_enabled?(%Test{use_host_auth: false}), do: false
   defp host_auth_enabled?(_test), do: true
 
-  defp ensure_and_inject(substituted_test, tenant_id, profile, environment_id) do
-    case AuthTokenCache.ensure_token(tenant_id, profile, environment_id) do
+  defp ensure_and_inject(substituted_test, tenant_id, profile, environment_id, trace_id) do
+    case AuthTokenCache.ensure_token(tenant_id, profile, environment_id, trace_id: trace_id) do
       {:ok, %{token: token, header_prefix: prefix}} ->
         headers =
           AuthHeaderWriter.put_authorization(

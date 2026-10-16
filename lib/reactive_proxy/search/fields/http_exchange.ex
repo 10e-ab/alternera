@@ -24,6 +24,7 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
 
   alias ReactiveProxy.Proxy.ExchangeMetadata
   alias ReactiveProxy.Proxy.Streaming.Termination
+  alias ReactiveProxy.Proxy.TraceContext
   alias ReactiveProxy.Search.FieldOps
   alias ReactiveProxy.Search.MaskedSearch
   alias ReactiveProxy.Search.QueryBuilder
@@ -93,6 +94,26 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
 
   def apply_condition(query, "connection_id", operator, value, negate),
     do: apply_connection_id_field(query, operator, value, negate)
+
+  # The trace (`Proxy.TraceContext`): the rows that store it, and the one
+  # whose own id it is. Equality only, on 32 hex, a dashed UUID or a whole
+  # `traceparent`; anything else matches no row (and every row negated).
+  def apply_condition(query, "trace_id", operator, value, negate)
+      when operator in ["eq", "not_eq"] do
+    case TraceContext.from_input(value) do
+      {:ok, trace_id} ->
+        if FieldOps.negated?(operator, negate) do
+          filter(query, (is_nil(trace_id) or trace_id != ^trace_id) and id != ^trace_id)
+        else
+          filter(query, trace_id == ^trace_id or id == ^trace_id)
+        end
+
+      :error ->
+        Logger.warning("Search: trace_id is not a trace id: #{inspect(value)}")
+
+        if FieldOps.negated?(operator, negate), do: query, else: filter(query, false)
+    end
+  end
 
   # The exchange whose pipeline's Request step made this call. Equality on
   # one full UUID only: a fragment of an id names no particular parent. A
@@ -1048,6 +1069,7 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
       "proxy_user_id",
       "connection_id",
       "parent_exchange_id",
+      "trace_id",
       "secrets",
       "proxy_user_name",
       "proxy_user",
@@ -1346,6 +1368,11 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
         type: :string,
         operators: [:eq, :not_eq],
         label: "Called By (Exchange ID)"
+      },
+      "trace_id" => %{
+        type: :string,
+        operators: [:eq, :not_eq],
+        label: "Trace ID"
       },
       "alpn_protocol" => %{
         type: :string,

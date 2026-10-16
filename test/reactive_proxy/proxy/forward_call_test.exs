@@ -22,6 +22,8 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
   alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.ForwardCall
+  alias ReactiveProxy.Proxy.InternalHttpClient
+  alias ReactiveProxy.Proxy.ReplayExecutor
   alias ReactiveProxy.TrafficRepo
 
   @moduletag timeout: 60_000
@@ -313,6 +315,286 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
     assert call_row.id == response.exchange_id
     assert call_row.parent_exchange_id == call.parent_exchange_id
     assert port_row.parent_exchange_id == nil
+  end
+
+  ## ── the trace (spec 054) ──────────────────────────────────────────────
+
+  defp trace_row(tenant_id, url_suffix, attempts \\ 150) do
+    case TrafficRepo.query(
+           "SELECT trace_id, parent_exchange_id FROM http_exchanges " <>
+             "WHERE tenant_id = $1 AND url LIKE $2",
+           [Ecto.UUID.dump!(tenant_id), "%" <> url_suffix]
+         ) do
+      {:ok, %{rows: [[trace_id, parent]]}} ->
+        %{
+          trace_id: trace_id && Ecto.UUID.load!(trace_id),
+          parent_exchange_id: parent && Ecto.UUID.load!(parent)
+        }
+
+      _ when attempts > 0 ->
+        Process.sleep(20)
+        trace_row(tenant_id, url_suffix, attempts - 1)
+
+      other ->
+        flunk("no recorded exchange for #{url_suffix}: #{inspect(other)}")
+    end
+  end
+
+  test "a call records the trace it was given, beside its parent", ctx do
+    trace_id = Uniq.UUID.uuid7()
+
+    assert {{:ok, %{status: 200}}, call} = via_call(ctx, "/traced-call", %{trace_id: trace_id})
+    _ = next_upstream_request()
+
+    assert trace_row(ctx.tenant.id, "/traced-call") == %{
+             trace_id: trace_id,
+             parent_exchange_id: call.parent_exchange_id
+           }
+  end
+
+  test "the given trace wins over a traceparent in the call's own headers", ctx do
+    trace_id = Uniq.UUID.uuid7()
+    other = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+    assert {{:ok, %{status: 200}}, _call} =
+             via_call(ctx, "/traced-own-header", %{
+               trace_id: trace_id,
+               headers: [{"traceparent", other}]
+             })
+
+    # The step's header is sent as written; only the recorded trace is the
+    # inherited one.
+    assert next_upstream_request() =~ "traceparent: " <> other
+    assert trace_row(ctx.tenant.id, "/traced-own-header").trace_id == trace_id
+  end
+
+  ## ── sending traceparent (spec 054 FR-011) ─────────────────────────────
+
+  defp header_lines(request, name) do
+    request
+    |> String.split("\r\n")
+    |> Enum.filter(&String.starts_with?(String.downcase(&1), name <> ":"))
+  end
+
+  test "off: the call carries no traceparent the step did not write", ctx do
+    assert {{:ok, %{status: 200}}, _call} =
+             via_call(ctx, "/tp-off", %{trace_id: Uniq.UUID.uuid7()})
+
+    assert header_lines(next_upstream_request(), "traceparent") == []
+  end
+
+  test "on: one traceparent naming the trace and the call's own row", ctx do
+    trace_id = Uniq.UUID.uuid7()
+
+    assert {{:ok, %{status: 200, exchange_id: exchange_id}}, _call} =
+             via_call(ctx, "/tp-on", %{trace_id: trace_id, send_traceparent?: true})
+
+    hex = String.replace(trace_id, "-", "")
+    parent = exchange_id |> String.replace("-", "") |> binary_part(16, 16)
+
+    upstream = next_upstream_request()
+    assert header_lines(upstream, "traceparent") == ["traceparent: 00-#{hex}-#{parent}-01"]
+    assert header_lines(upstream, "tracestate") == []
+  end
+
+  test "on, adopted trace: its flags and tracestate travel unchanged", ctx do
+    assert {{:ok, %{status: 200}}, _call} =
+             via_call(ctx, "/tp-adopted", %{
+               trace_id: "4bf92f35-77b3-4da6-a3ce-929d0e0e4736",
+               trace_flags: 0,
+               tracestate: "vendor=abc,other=1",
+               send_traceparent?: true
+             })
+
+    upstream = next_upstream_request()
+
+    assert [<<"traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-", _parent::binary-16, "-00">>] =
+             header_lines(upstream, "traceparent")
+
+    assert header_lines(upstream, "tracestate") == ["tracestate: vendor=abc,other=1"]
+  end
+
+  test "on: a traceparent the step wrote is replaced, not sent twice", ctx do
+    trace_id = Uniq.UUID.uuid7()
+
+    assert {{:ok, %{status: 200}}, _call} =
+             via_call(ctx, "/tp-replaced", %{
+               trace_id: trace_id,
+               send_traceparent?: true,
+               headers: [
+                 {"TraceParent", "00-11111111111111111111111111111111-2222222222222222-01"},
+                 {"TraceState", "mine=1"}
+               ]
+             })
+
+    upstream = next_upstream_request()
+    assert [line] = header_lines(upstream, "traceparent")
+    assert line =~ String.replace(trace_id, "-", "")
+    assert header_lines(upstream, "tracestate") == []
+  end
+
+  test "off: a traceparent the step wrote goes as written", ctx do
+    written = "00-11111111111111111111111111111111-2222222222222222-01"
+
+    assert {{:ok, %{status: 200}}, _call} =
+             via_call(ctx, "/tp-written", %{
+               trace_id: Uniq.UUID.uuid7(),
+               headers: [{"TraceParent", written}]
+             })
+
+    # `next_upstream_request/0` lowercases the request it hands back.
+    assert header_lines(next_upstream_request(), "traceparent") == ["traceparent: " <> written]
+  end
+
+  test "an internal request through the proxy records the trace its sender gave", ctx do
+    trace_id = Uniq.UUID.uuid7()
+    url = "http://127.0.0.1:#{ctx.upstream.port}"
+
+    assert {:ok, %{status: 200}} =
+             InternalHttpClient.request("GET", url <> "/internal-traced", [], nil,
+               tenant_id: ctx.tenant.id,
+               trace_id: trace_id
+             )
+
+    assert {:ok, %{status: 200}} =
+             InternalHttpClient.request("GET", url <> "/internal-untraced", [], nil,
+               tenant_id: ctx.tenant.id
+             )
+
+    _ = next_upstream_request()
+    _ = next_upstream_request()
+
+    assert trace_row(ctx.tenant.id, "/internal-traced").trace_id == trace_id
+    assert trace_row(ctx.tenant.id, "/internal-untraced").trace_id == nil
+  end
+
+  test "a replay through the proxy records the trace it was given", ctx do
+    trace_id = Uniq.UUID.uuid7()
+
+    assert {:ok, %{status: 200}} =
+             ReplayExecutor.replay(%{
+               mode: :proxy,
+               method: "GET",
+               url: "http://127.0.0.1:#{ctx.upstream.port}/replay-traced",
+               headers: [],
+               body: nil,
+               tenant_id: ctx.tenant.id,
+               trace_id: trace_id
+             })
+
+    _ = next_upstream_request()
+    assert trace_row(ctx.tenant.id, "/replay-traced").trace_id == trace_id
+  end
+
+  # Two forward-side pipelines, each with a Request step: the client's
+  # request to /chain-client makes a call to /chain-hop1, whose own pipeline
+  # makes a call to /chain-hop2.
+  defp chain_pipelines(ctx, tag) do
+    for {from, to} <- [{"/#{tag}-client", "/#{tag}-hop1"}, {"/#{tag}-hop1", "/#{tag}-hop2"}] do
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "chain #{from}",
+        host_pattern: "127.0.0.1",
+        enabled: true,
+        priority: 10,
+        continue: true,
+        conditions: [%{"type" => "path", "pattern" => from, "operator" => "matches"}],
+        on_receive: [
+          %{
+            "plugin" => "request",
+            "id" => "hop",
+            "settings" => %{
+              "method" => "GET",
+              "url" => "http://127.0.0.1:#{ctx.upstream.port}#{to}",
+              "target" => %{"in" => "vars", "name" => "hop"},
+              "proxy_user_id" => ctx.user.id
+            }
+          }
+        ]
+      })
+    end
+
+    Pipelines.Engine.clear_cache(ctx.tenant.id)
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(ctx.tenant.id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(ctx.tenant.id)
+  end
+
+  # The chain's three rows by path suffix: %{suffix => %{id, trace_id, parent}}.
+  defp chain_rows(tenant_id, tag, attempts \\ 250) do
+    {:ok, %{rows: rows}} =
+      TrafficRepo.query(
+        "SELECT url, id, trace_id, parent_exchange_id FROM http_exchanges " <>
+          "WHERE tenant_id = $1 AND url LIKE $2",
+        [Ecto.UUID.dump!(tenant_id), "%/#{tag}-%"]
+      )
+
+    load = fn
+      nil -> nil
+      uuid -> Ecto.UUID.load!(uuid)
+    end
+
+    if length(rows) == 3 or attempts == 0 do
+      Map.new(rows, fn [url, id, trace_id, parent] ->
+        {url |> String.split("/") |> List.last(),
+         %{id: load.(id), trace_id: load.(trace_id), parent: load.(parent)}}
+      end)
+    else
+      Process.sleep(20)
+      chain_rows(tenant_id, tag, attempts - 1)
+    end
+  end
+
+  test "every call of a chain, at any depth, is in the client exchange's trace", ctx do
+    chain_pipelines(ctx, "chain")
+
+    assert {200, _} = through_port(ctx, "/chain-client")
+
+    rows = chain_rows(ctx.tenant.id, "chain")
+    client = rows["chain-client"]
+    hop1 = rows["chain-hop1"]
+    hop2 = rows["chain-hop2"]
+
+    # The client exchange's own id is the trace: nothing stored for it.
+    assert client.trace_id == nil
+    assert hop1 == %{id: hop1.id, trace_id: client.id, parent: client.id}
+    assert hop2 == %{id: hop2.id, trace_id: client.id, parent: hop1.id}
+  end
+
+  test "a client's traceparent is the trace of every call it causes", ctx do
+    chain_pipelines(ctx, "adopted")
+    trace_uuid = "4bf92f35-77b3-4da6-a3ce-929d0e0e4736"
+
+    assert {200, _} =
+             through_port(ctx, "/adopted-client", [
+               {"traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"}
+             ])
+
+    rows = chain_rows(ctx.tenant.id, "adopted")
+
+    assert Enum.map(["adopted-client", "adopted-hop1", "adopted-hop2"], &rows[&1].trace_id) ==
+             [trace_uuid, trace_uuid, trace_uuid]
+
+    assert rows["adopted-hop2"].parent == rows["adopted-hop1"].id
+  end
+
+  test "with the tenant's setting on, a Request step's call sends the client exchange's trace",
+       ctx do
+    set_tenant!(ctx.tenant, %{pipeline_calls_send_traceparent: true})
+    chain_pipelines(ctx, "sent")
+
+    assert {200, _} = through_port(ctx, "/sent-client")
+
+    rows = chain_rows(ctx.tenant.id, "sent")
+    hex = String.replace(rows["sent-client"].id, "-", "")
+    hop1_parent = rows["sent-hop1"].id |> String.replace("-", "") |> binary_part(16, 16)
+
+    requests = for _ <- 1..3, do: next_upstream_request()
+    hop1 = Enum.find(requests, &(&1 =~ "/sent-hop1 "))
+    client = Enum.find(requests, &(&1 =~ "/sent-client "))
+
+    assert header_lines(hop1, "traceparent") == ["traceparent: 00-#{hex}-#{hop1_parent}-01"]
+    # The client's own forwarded request is never given one.
+    assert header_lines(client, "traceparent") == []
   end
 
   test "a call's secret references are resolved at its upstream write, recorded as written",

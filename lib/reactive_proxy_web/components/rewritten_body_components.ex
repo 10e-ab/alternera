@@ -171,6 +171,11 @@ defmodule ReactiveProxyWeb.Components.RewrittenBodyComponents do
     doc: "whether the exchange has its own body on this side"
 
   attr :id, :string, required: true, doc: "container id of the body before the pipelines"
+
+  attr :body_id, :string,
+    default: nil,
+    doc: "DOM id of the body pane before the pipelines; nil keeps `body_display/1`'s default"
+
   attr :tenant_id, :string, default: nil
   attr :peek, :map, default: nil
   attr :peek_ref, :string, default: nil
@@ -230,6 +235,7 @@ defmodule ReactiveProxyWeb.Components.RewrittenBodyComponents do
             peek_ref={@peek_ref}
             body_type={body_type(@side)}
             id={@id}
+            body_id={@body_id}
             target={@target}
           />
           <p :if={!@has_body} class="text-xs text-gray-500 dark:text-gray-300 italic">
@@ -246,6 +252,7 @@ defmodule ReactiveProxyWeb.Components.RewrittenBodyComponents do
         peek_ref={@peek_ref}
         body_type={body_type(@side)}
         id={@id}
+        body_id={@body_id}
         target={@target}
       />
     <% end %>

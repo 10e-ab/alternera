@@ -337,6 +337,51 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
     end
   end
 
+  # Spec 054 FR-017: the failure line carries the exchange and its trace as
+  # Logger metadata, so it can be matched to a trace (`Proxy.TraceContext`).
+  describe "the failure line's metadata" do
+    test "in the request phase: the exchange, and its own id as the trace" do
+      log =
+        capture_log([metadata: [:exch_id, :trace_id]], fn ->
+          Runner.run_request(pipeline(%{on_receive: [raw(Failer)]}), @request)
+        end)
+
+      assert log =~ "exch_id=#{@request.id}"
+      assert log =~ "trace_id=#{String.replace(@request.id, "-", "")}"
+    end
+
+    test "in the request phase: the trace the exchange is in" do
+      request = Map.put(@request, :trace_id, "4bf92f35-77b3-4da6-a3ce-929d0e0e4736")
+
+      log =
+        capture_log([metadata: [:trace_id]], fn ->
+          Runner.run_request(pipeline(%{on_receive: [raw(Failer)]}), request)
+        end)
+
+      assert log =~ "trace_id=4bf92f3577b34da6a3ce929d0e0e4736"
+    end
+
+    test "in a later phase: from the pipeline's execution data" do
+      response = %{status: 200, headers: %{}}
+
+      execution = %{
+        exchange_id: @request.id,
+        trace_id: "4bf92f35-77b3-4da6-a3ce-929d0e0e4736"
+      }
+
+      log =
+        capture_log([metadata: [:exch_id, :trace_id]], fn ->
+          Runner.run_response(
+            [pipeline(%{on_send: [continue(raw(Thrower))]}, %{execution_data: execution})],
+            response
+          )
+        end)
+
+      assert log =~ "exch_id=#{@request.id}"
+      assert log =~ "trace_id=4bf92f3577b34da6a3ce929d0e0e4736"
+    end
+  end
+
   describe "{:error, type, message}" do
     test "fails the step with the plugin's type and message" do
       capture_log(fn ->

@@ -293,6 +293,16 @@ choice as **WebSocket recording stop**. Over the API and the MCP tool
 `websocket_close_on_recording_stop`. Fields:
 [Recording](reference-settings.md#recording).
 
+**Send a traceparent on pipeline calls**, the next checkbox (off by
+default), makes the calls a pipeline's Request step makes carry the
+exchange's trace as a W3C `traceparent` header, so the services they call
+can match their logs to the proxy's recordings
+([traces](recording.md#traces)). A Request step's own **Send traceparent**
+choice overrides it. The client's forwarded request is never given one.
+The card shows the choice as **Pipeline call traceparent**. Over the API
+and the MCP tool `update_tenant_recording` the field is
+`pipeline_calls_send_traceparent`.
+
 ## Protocol
 
 The [**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings)

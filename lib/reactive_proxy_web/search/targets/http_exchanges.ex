@@ -69,6 +69,8 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
     :upstream,
     :on_error,
     :parent_exchange_id,
+    # Feature 054: the trace, when it is not the exchange's own id.
+    :trace_id,
     # The exchange's recorded facts (ExchangeMetadata): the detail's
     # Metadata field and the test badge's kind.
     :metadata

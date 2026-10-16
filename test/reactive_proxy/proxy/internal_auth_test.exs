@@ -24,6 +24,15 @@ defmodule ReactiveProxy.Proxy.InternalAuthTest do
       assert {:ok, %{record_exchange: false}} = InternalAuth.consume(token)
     end
 
+    test "a trace is carried through; without one the payload has none" do
+      trace_id = Uniq.UUID.uuid7()
+      token = InternalAuth.issue("tenant-abc", trace_id: trace_id)
+      assert {:ok, %{trace_id: ^trace_id}} = InternalAuth.consume(token)
+
+      {:ok, payload} = "tenant-abc" |> InternalAuth.issue() |> InternalAuth.consume()
+      refute Map.has_key?(payload, :trace_id)
+    end
+
     test "an unknown token fails" do
       assert :error = InternalAuth.consume("never-issued")
     end

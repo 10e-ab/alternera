@@ -261,6 +261,99 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRequestTest do
            }
   end
 
+  describe "Send traceparent" do
+    setup %{tenant: tenant} do
+      granted(tenant, "Trace bot")
+      :ok
+    end
+
+    defp trace_step(conn, pipeline) do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_step(view, "request")
+      type_into(view, "#{@card}-url", "https://api.example.test/items")
+      view
+    end
+
+    defp saved_settings(view, pipeline, tenant) do
+      save(view, pipeline)
+
+      assert [%{"plugin" => "request", "settings" => settings}] =
+               stored(pipeline, tenant).on_receive
+
+      settings
+    end
+
+    test "starts as the tenant's setting, stored as no key", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      view = trace_step(conn, pipeline)
+
+      assert has_element?(view, "##{@card}-trace-context option[value='tenant'][selected]")
+      assert has_element?(view, "##{@card}-trace-context option[value='send']", "Always")
+      assert has_element?(view, "##{@card}-trace-context option[value='off']", "Never")
+      refute Map.has_key?(saved_settings(view, pipeline, tenant), "trace_context")
+    end
+
+    # Saving navigates away, so each choice is saved from a view of its own.
+    for {label, value} <- [{"Always", "send"}, {"Never", "off"}] do
+      test "#{label} stores #{value}", %{conn: conn, tenant: tenant, pipeline: pipeline} do
+        view = trace_step(conn, pipeline)
+
+        type_into(view, "#{@card}-trace-context", unquote(value))
+
+        assert has_element?(
+                 view,
+                 "##{@card}-trace-context option[value='#{unquote(value)}'][selected]"
+               )
+
+        assert saved_settings(view, pipeline, tenant)["trace_context"] == unquote(value)
+      end
+    end
+
+    test "back to the tenant's setting removes the key", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      view = trace_step(conn, pipeline)
+
+      type_into(view, "#{@card}-trace-context", "send")
+      type_into(view, "#{@card}-trace-context", "tenant")
+      assert has_element?(view, "##{@card}-trace-context option[value='tenant'][selected]")
+      refute Map.has_key?(saved_settings(view, pipeline, tenant), "trace_context")
+    end
+
+    test "a traceparent or tracestate header row gets a note unless the trace is off", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      view = trace_step(conn, pipeline)
+      note = "##{@card}-trace-context-header-note"
+
+      view |> element("##{@card}-header-add") |> render_click()
+      type_into(view, "#{@card}-header-0-name", "Accept")
+      refute has_element?(view, note)
+
+      type_into(view, "#{@card}-header-0-name", "TraceParent")
+      assert has_element?(view, note, "When the tenant sends it")
+
+      type_into(view, "#{@card}-trace-context", "send")
+      assert has_element?(view, note, "when it sends the trace")
+
+      type_into(view, "#{@card}-trace-context", "off")
+      refute has_element?(view, note)
+
+      type_into(view, "#{@card}-trace-context", "send")
+      type_into(view, "#{@card}-header-0-name", "tracestate")
+      assert has_element?(view, note)
+
+      view |> element("##{@card}-header-0-remove") |> render_click()
+      refute has_element?(view, note)
+    end
+  end
+
   describe "the To list" do
     test "offers the Request step's outputs only", %{conn: conn, pipeline: pipeline} do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")

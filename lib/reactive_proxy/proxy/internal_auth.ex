@@ -39,9 +39,10 @@ defmodule ReactiveProxy.Proxy.InternalAuth do
   @sweep_interval_ms 60_000
 
   @type payload :: %{
-          tenant_id: String.t(),
-          record_exchange: boolean(),
-          redact_credentials: boolean()
+          required(:tenant_id) => String.t(),
+          required(:record_exchange) => boolean(),
+          required(:redact_credentials) => boolean(),
+          optional(:trace_id) => String.t()
         }
 
   ## ── public API ─────────────────────────────────────────────────────────
@@ -58,6 +59,9 @@ defmodule ReactiveProxy.Proxy.InternalAuth do
       a new exchange (default `true`).
     * `:redact_credentials` — the request carries credentials (an auth-profile
       token fetch): the recorded exchange has them redacted (default `false`).
+    * `:trace_id` — the trace the request is recorded in
+      (`Proxy.TraceContext`): a replay or probe and the token fetch it
+      needed share one. Left out when nil.
     * `:ttl_ms` — token lifetime (default #{@default_ttl_ms}ms).
 
   Returns the opaque token string to place after `Internal ` in the
@@ -102,11 +106,13 @@ defmodule ReactiveProxy.Proxy.InternalAuth do
     ttl = Keyword.get(opts, :ttl_ms, @default_ttl_ms)
     expires_at = System.monotonic_time(:millisecond) + ttl
 
-    payload = %{
-      tenant_id: tenant_id,
-      record_exchange: Keyword.get(opts, :record_exchange, true) != false,
-      redact_credentials: Keyword.get(opts, :redact_credentials, false) == true
-    }
+    payload =
+      %{
+        tenant_id: tenant_id,
+        record_exchange: Keyword.get(opts, :record_exchange, true) != false,
+        redact_credentials: Keyword.get(opts, :redact_credentials, false) == true
+      }
+      |> put_trace(Keyword.get(opts, :trace_id))
 
     :ets.insert(@table, {token, payload, expires_at})
     {:reply, token, state}
@@ -153,6 +159,11 @@ defmodule ReactiveProxy.Proxy.InternalAuth do
   end
 
   def handle_info(_msg, state), do: {:noreply, state}
+
+  defp put_trace(payload, trace_id) when is_binary(trace_id),
+    do: Map.put(payload, :trace_id, trace_id)
+
+  defp put_trace(payload, _trace_id), do: payload
 
   defp schedule_sweep do
     Process.send_after(self(), :sweep, @sweep_interval_ms)

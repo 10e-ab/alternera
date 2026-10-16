@@ -90,6 +90,7 @@ defmodule ReactiveProxyWeb.TestController do
   import Ecto.Query
 
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Proxy.TraceContext
   alias ReactiveProxy.SSL.TenantCertificate
   alias ReactiveProxy.Telemetry.PerformanceMetrics
   alias ReactiveProxy.Testing.LoadTestSetup
@@ -877,6 +878,8 @@ defmodule ReactiveProxyWeb.TestController do
   ## Query Parameters
   - test_id: Filter by x-test-request-id header value
   - status: Filter by HTTP status code
+  - trace_id: Only the exchanges of this trace (`Proxy.TraceContext`): 32 hex
+    digits, a UUID or a whole traceparent; an invalid value finds nothing
   - limit: Max results (default: 100, max: 1000)
   - offset: Pagination offset (default: 0)
 
@@ -948,6 +951,8 @@ defmodule ReactiveProxyWeb.TestController do
         query
       end
 
+    query = filter_trace(query, params["trace_id"])
+
     query =
       if status do
         status_int = parse_int(status, nil)
@@ -979,6 +984,17 @@ defmodule ReactiveProxyWeb.TestController do
     })
   end
 
+  # The exchanges of one trace: the rows that store it, and the one whose own
+  # id it is. Bounded by the `since_seconds` window like every other filter.
+  defp filter_trace(query, value) when value in [nil, ""], do: query
+
+  defp filter_trace(query, value) do
+    case TraceContext.from_input(value) do
+      {:ok, trace_id} -> from e in query, where: e.trace_id == ^trace_id or e.id == ^trace_id
+      :error -> from e in query, where: false
+    end
+  end
+
   # Full JSON projection of an exchange row. The system-test suite rebuilds
   # HttpExchange structs from this payload (SystemTestHelper.struct_from_map)
   # and asserts on recording metadata — every field it can reach must be here,
@@ -1006,6 +1022,10 @@ defmodule ReactiveProxyWeb.TestController do
       on_error: ex.on_error,
       # The exchange whose pipeline's Request step made this call, if any.
       parent_exchange_id: ex.parent_exchange_id,
+      # The trace as stored (nil: the row's own id is its trace), and as the
+      # 32 hex a backend's logs show (`Proxy.TraceContext`).
+      trace_id: ex.trace_id,
+      effective_trace_id: ex |> TraceContext.effective() |> TraceContext.to_hex(),
       # What happened to the exchange (`Proxy.ExchangeMetadata`): the parts a
       # step wrote a secret into, how its bodies went, its test's kind.
       metadata: ex.metadata,

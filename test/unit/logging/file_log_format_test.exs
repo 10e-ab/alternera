@@ -26,6 +26,14 @@ defmodule ReactiveProxy.Logging.FileLogFormatTest do
     assert template_keys == console_keys
   end
 
+  test "the exchange's trace is one of the keys, next to exch_id (spec 054)" do
+    keys = FileLogFormat.metadata_keys()
+    assert :trace_id in keys
+
+    assert Enum.find_index(keys, &(&1 == :trace_id)) ==
+             Enum.find_index(keys, &(&1 == :exch_id)) + 1
+  end
+
   test "renders present keys as key=value and omits absent ones" do
     config = FileLogFormat.formatter_config()
 

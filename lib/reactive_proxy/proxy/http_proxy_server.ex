@@ -2025,7 +2025,10 @@ defmodule ReactiveProxy.Proxy.HttpProxyServer do
             # rides into the codec's recording ctx.
             :record_exchange,
             # A credential-carrying internal fetch (auth-profile token).
-            :redact_credentials
+            :redact_credentials,
+            # The trace an internal sender records the request in
+            # (`Proxy.TraceContext`).
+            :trace_id
           ])
           |> Map.put(:inbound_connection_id, inbound_connection_id)
 

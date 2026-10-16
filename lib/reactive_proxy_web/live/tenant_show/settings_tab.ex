@@ -521,6 +521,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       "recorded_hosts" => Enum.join(tenant.recorded_hosts || [], "\n"),
       "websocket_close_on_recording_stop" =>
         to_string(tenant.websocket_close_on_recording_stop == true),
+      "pipeline_calls_send_traceparent" =>
+        to_string(tenant.pipeline_calls_send_traceparent == true),
       "retry_policy" => to_string(tenant.retry_policy || :safe),
       "enable_response_decompression" => to_string(tenant.enable_response_decompression != false),
       # Body inspection and body matching: two independent caps and the
@@ -670,6 +672,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       recorded_hosts: parse_list_field(params["recorded_hosts"]),
       # An unticked box submits nothing, which reads as off.
       websocket_close_on_recording_stop: params["websocket_close_on_recording_stop"] == "true",
+      pipeline_calls_send_traceparent: params["pipeline_calls_send_traceparent"] == "true",
       allowed_inbound_protocols: parse_atom_list_field(params["allowed_inbound_protocols"]),
       allowed_outbound_protocols: parse_atom_list_field(params["allowed_outbound_protocols"]),
       retry_policy: safe_to_existing_atom(params["retry_policy"]),

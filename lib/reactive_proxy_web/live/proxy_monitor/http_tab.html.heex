@@ -523,6 +523,8 @@
           name="filters[parent_exchange_id]"
           value={@filters["parent_exchange_id"] || ""}
         />
+        <%!-- The "Trace" filter, likewise. --%>
+        <input type="hidden" name="filters[trace_id]" value={@filters["trace_id"] || ""} />
 
         <%!-- Time Range --%>
         <.range_select
@@ -696,6 +698,37 @@
     </button>
   </div>
 
+  <%!-- The "Trace" filter: one trace's exchanges, set by an expanded
+        exchange's trace panel or the URL. --%>
+  <div
+    :if={(@filters["trace_id"] || "") != ""}
+    id="trace-filter-chip"
+    class="mb-2 inline-flex items-center gap-1.5 rounded-full border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20 px-3 py-1 text-xs text-blue-800 dark:text-blue-200"
+    title={@filters["trace_id"]}
+  >
+    <.icon name="hero-funnel-mini" class="w-3.5 h-3.5" />
+    <span>
+      Trace <code class="font-mono">{trace_chip_label(@filters["trace_id"])}</code>
+    </span>
+    <span
+      :if={Map.get(@filter_errors, :trace_id)}
+      id="trace-filter-error"
+      class="text-red-600 dark:text-red-400"
+    >
+      ({Map.get(@filter_errors, :trace_id)})
+    </span>
+    <button
+      type="button"
+      id="remove-trace-filter"
+      aria-label="Remove the Trace filter"
+      phx-click="remove_trace_filter"
+      phx-target={@myself}
+      class="ml-0.5 rounded-full p-0.5 hover:bg-blue-100 dark:hover:bg-blue-800"
+    >
+      <.icon name="hero-x-mark-mini" class="w-3.5 h-3.5" />
+    </button>
+  </div>
+
   <%!-- HTTP Exchange Table --%>
   <div data-palette-section="HTTP Exchanges">
     <%!-- data-collapsed-groups drives group visibility in expanded rows via CSS
@@ -812,6 +845,68 @@
       <button
         type="button"
         phx-click="close_pipeline_executions_modal"
+        phx-target={@myself}
+        class="w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500"
+      >
+        Close
+      </button>
+    </:actions>
+  </.reactive_modal>
+
+  <%!-- Trace modal (feature 054): opened from an expanded exchange's trace
+        panel, over the table, which it leaves as it was. Outside the
+        stream, so it re-renders on its own assign. --%>
+  <.reactive_modal
+    :if={@trace_modal}
+    id="trace-modal"
+    title={"Trace " <> String.slice(@trace_modal.trace_hex, 0, 8)}
+    size="full"
+    on_cancel="close_trace_modal"
+    on_cancel_target={@myself}
+  >
+    <:body>
+      <%!-- A member's details open in the modal as the table's do, masked
+            and peeked at the same way. The modal leaves out what would act on
+            the table or open a modal over this one (see trace_modal_body/1). --%>
+      <.trace_modal_body
+        modal={@trace_modal}
+        timezone={@timezone}
+        target={@myself}
+        detail_attrs={
+          %{
+            show_ignore_buttons: true,
+            show_extract_cert_button: true,
+            show_file_storage_buttons: true,
+            masking_enabled: @masking_enabled,
+            mask_headers: @mask_headers,
+            mask_query_params: @mask_query_params,
+            peek: if(@masking_permitted, do: %{target: @myself, values: @peeked}),
+            tenant_id: @tenant_id,
+            return_to: @return_to,
+            probes_enabled: @probes_enabled,
+            can_create_test: @can_create_test,
+            can_create_pipeline: @can_create_pipeline
+          }
+        }
+      />
+    </:body>
+    <:actions>
+      <button
+        :if={Map.get(@trace_modal, :more?, false)}
+        type="button"
+        id="trace-modal-show-all"
+        phx-click="show_trace"
+        phx-value-trace={@trace_modal.trace_hex}
+        phx-target={@myself}
+        class="w-full inline-flex justify-center items-center rounded-md border border-transparent shadow-sm px-4 py-2 bg-blue-600 text-base font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:w-auto sm:text-sm"
+      >
+        <.icon name="hero-funnel" class="w-4 h-4 mr-1.5" />
+        Show all {@trace_modal.count} in the table
+      </button>
+      <button
+        type="button"
+        id="trace-modal-close"
+        phx-click="close_trace_modal"
         phx-target={@myself}
         class="w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 sm:w-auto sm:text-sm dark:bg-gray-600 dark:text-gray-200 dark:border-gray-500 dark:hover:bg-gray-500"
       >

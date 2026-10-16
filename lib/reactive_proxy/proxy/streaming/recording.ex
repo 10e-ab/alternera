@@ -87,6 +87,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   alias ReactiveProxy.Proxy.Streaming.BodyRewrite
   alias ReactiveProxy.Proxy.Streaming.ExchangeHeads
   alias ReactiveProxy.Proxy.Streaming.Termination
+  alias ReactiveProxy.Proxy.TraceContext
   alias ReactiveProxy.RateLimiting.RateLimitChecker
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.StreamBuffer
@@ -104,6 +105,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
               forwarded_url: nil,
               forwarded_host: nil,
               record_id: nil,
+              # The stream's trace when it is not its own id
+              # (`Proxy.TraceContext`): set at `start_stream/1` by a door
+              # that knows it per stream (HTTP/2); the HTTP/1.1 door puts it
+              # in the ctx instead. Either reaches the row.
+              trace_id: nil,
               started_at: nil,
               started_mono: nil,
               # Monotonic reading taken the FIRST time
@@ -251,6 +257,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       forwarded_url: Keyword.get(opts, :forwarded_url),
       forwarded_host: Keyword.get(opts, :forwarded_host),
       record_id: Keyword.get(opts, :record_id),
+      trace_id: Keyword.get(opts, :trace_id),
       body_storage_config: build_body_storage_config(opts),
       directives: Keyword.get(opts, :directives) || %{}
     }
@@ -824,7 +831,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     e ->
       Logger.error(
         "[Streaming.Recording] failed to broadcast pending request: #{inspect(e)}",
-        exch_id: acc.record_id
+        exch_id: acc.record_id,
+        trace_id: log_trace(acc, ctx)
       )
 
       :ok
@@ -832,7 +840,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     :exit, reason ->
       Logger.error(
         "[Streaming.Recording] exit while broadcasting pending request: #{inspect(reason)}",
-        exch_id: acc.record_id
+        exch_id: acc.record_id,
+        trace_id: log_trace(acc, ctx)
       )
 
       :ok
@@ -882,7 +891,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       # point. A monitor body filter therefore can't match a pending row; the
       # completed row, which carries the body, is what satisfies it.
       request_body_preview: nil,
-      direction: Map.get(ctx, :direction, :forward)
+      direction: Map.get(ctx, :direction, :forward),
+      # The live Trace filter matches a pending row too.
+      trace_id: trace_id(acc, ctx)
     }
 
     # The head as the steps left it, with their secret references as the
@@ -984,14 +995,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         Logger.error(
           "[Streaming.Recording] failed to record exchange: #{inspect(e)}\n" <>
             Exception.format_stacktrace(__STACKTRACE__),
-          exch_id: acc.record_id
+          exch_id: acc.record_id,
+          trace_id: log_trace(acc, ctx)
         )
 
         :noop
     catch
       :exit, reason ->
         Logger.error("[Streaming.Recording] exit while recording exchange: #{inspect(reason)}",
-          exch_id: acc.record_id
+          exch_id: acc.record_id,
+          trace_id: log_trace(acc, ctx)
         )
 
         :noop
@@ -1512,6 +1525,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       # The exchange whose pipeline's Request step made this call; only
       # `Proxy.ForwardCall` sets the ctx key.
       |> maybe_put(:parent_exchange_id, Map.get(ctx, :parent_exchange_id))
+      # The trace, when it is not this exchange's own id: inherited from the
+      # exchange that caused it, or adopted from the client's `traceparent`
+      # (`Proxy.TraceContext`). From the ctx or the accumulator (`trace_id/2`).
+      |> maybe_put(:trace_id, trace_id(acc, ctx))
       # The head as the client sent it, when a pipeline changed it
       # (`Proxy.OriginalRequest`); its headers and its URL's query redacted
       # as the forwarded ones are above.
@@ -1797,6 +1814,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   # the legacy recorder path (tolerant of bare keys / malformed pairs, which
   # `URI.decode_query` + blanket rescue dropped wholesale).
   defp parse_query_string(q), do: HttpUtils.parse_query_string(q)
+
+  # The exchange's trace when it is not its own id: the HTTP/1.1 door stamps
+  # it on the ctx, the HTTP/2 door on the stream's accumulator.
+  defp trace_id(%Accumulator{trace_id: trace_id}, ctx), do: Map.get(ctx, :trace_id) || trace_id
+
+  # The trace for a log line's metadata: 32 hex, the exchange's own id when
+  # it stores none (`Proxy.TraceContext`).
+  defp log_trace(%Accumulator{record_id: nil}, _ctx), do: nil
+
+  defp log_trace(acc, ctx),
+    do: TraceContext.to_hex(trace_id(acc, ctx) || acc.record_id)
 
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, key, value), do: Map.put(map, key, value)

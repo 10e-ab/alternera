@@ -274,7 +274,9 @@ defmodule ReactiveProxyWeb.ApiKeyViewUnmaskedTest do
       refute render(view) =~ "May see masked values"
 
       view
-      |> element("#create-api-key-modal button[phx-click='hide_create_modal']")
+      |> element(
+        "#create-api-key-modal button[phx-click='hide_create_modal']:not([id$='-close-x'])"
+      )
       |> render_click()
 
       open_edit(view, key)

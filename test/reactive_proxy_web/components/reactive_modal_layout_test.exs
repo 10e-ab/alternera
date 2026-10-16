@@ -107,6 +107,46 @@ defmodule ReactiveProxyWeb.Components.ReactiveModalLayoutTest do
     assert present?(doc, "#m-actions button[type=submit][form=m-form]")
   end
 
+  test "the title sits left of a close button that sends on_cancel" do
+    doc = render_with_actions()
+
+    assert present?(doc, "#m-panel #m-close-x[phx-click=close][aria-label=Close]")
+    assert present?(doc, "#m-panel h2#m-title + #m-close-x")
+  end
+
+  test "the backdrop is light and translucent, and also cancels" do
+    doc = render_with_actions()
+
+    assert "bg-zinc-50/90" in classes(doc, "#m-backdrop")
+    assert "dark:bg-zinc-600/90" in classes(doc, "#m-backdrop")
+    assert present?(doc, "#m-backdrop[phx-click=close]")
+  end
+
+  test "the modal animates in and out" do
+    doc = render_with_actions()
+
+    assert present?(doc, "#m[phx-mounted]")
+    assert present?(doc, "#m[phx-remove]")
+  end
+
+  test "without on_cancel there is no close button" do
+    assigns = %{}
+
+    doc =
+      ~H"""
+      <.reactive_modal id="m" title="Busy">
+        <:body>
+          <p>Working</p>
+        </:body>
+      </.reactive_modal>
+      """
+      |> rendered_to_string()
+      |> LazyHTML.from_fragment()
+
+    refute present?(doc, "#m-close-x")
+    assert present?(doc, "#m-panel h2#m-title")
+  end
+
   test "no actions container is rendered without actions" do
     doc = render_without_actions()
 

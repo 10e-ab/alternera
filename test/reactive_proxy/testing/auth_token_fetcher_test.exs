@@ -32,6 +32,26 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcherTest do
     |> Ash.create!(tenant: tenant_id, authorize?: false)
   end
 
+  test "the token request is recorded in the trace it was given", %{tenant_id: tenant_id} do
+    trace_id = Uniq.UUID.uuid7()
+
+    Stub.stub(fn req ->
+      assert req.opts[:trace_id] == trace_id
+      Stub.json(%{"access_token" => "tok", "expires_in" => 60})
+    end)
+
+    profile =
+      create_profile(tenant_id, %{
+        grant_type: :oauth2_client_credentials,
+        token_url: "http://idp.example.com/token",
+        client_id: "demo",
+        client_secret: "s3cret"
+      })
+
+    assert {:ok, %{token: "tok"}} =
+             AuthTokenFetcher.fetch(profile, tenant_id, nil, trace_id: trace_id)
+  end
+
   describe "oauth2_client_credentials" do
     test "sends client credentials in the body (:body) and returns the token", %{
       tenant_id: tenant_id

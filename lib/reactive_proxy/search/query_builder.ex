@@ -28,9 +28,11 @@ defmodule ReactiveProxy.Search.QueryBuilder do
 
   import Ash.Query
   import Ash.Expr
+
   require Logger
 
   alias ReactiveProxy.Partition.UUIDv7
+  alias ReactiveProxy.Proxy.TraceContext
   alias ReactiveProxy.Search.FieldOps
   alias ReactiveProxy.Search.Fields
   alias ReactiveProxy.Search.MaskedSearch
@@ -1066,6 +1068,24 @@ defmodule ReactiveProxy.Search.QueryBuilder do
   """
   def apply_parent_exchange_filter(query, value),
     do: apply_uuid_filter(query, :parent_exchange_id, value)
+
+  @doc """
+  Filter exchanges to one trace (`Proxy.TraceContext`): the rows whose
+  `trace_id` is it, and the row whose own id is (it stores none). The value
+  is 32 hex digits, a dashed UUID or a whole `traceparent`
+  (`TraceContext.from_input/1`); anything else matches no rows. Blank is a
+  no-op. The caller's own time range bounds the read: this filter names
+  `id`, which `RequireTimeRange` would otherwise take for a bound.
+  """
+  def apply_trace_filter(query, nil), do: query
+  def apply_trace_filter(query, ""), do: query
+
+  def apply_trace_filter(query, value) do
+    case TraceContext.from_input(value) do
+      {:ok, trace_id} -> filter(query, trace_id == ^trace_id or id == ^trace_id)
+      :error -> filter(query, false)
+    end
+  end
 
   @doc """
   Filter by request ID: one full UUID. See `apply_uuid_filter/3`.

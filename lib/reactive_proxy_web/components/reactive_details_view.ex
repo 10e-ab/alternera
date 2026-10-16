@@ -252,7 +252,8 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
   The client-side toggle's operations are sticky, so a patch of the section
   keeps it as it was left; with `remember` the state also outlives the
   page: the `RememberCollapse` hook stores it per browser under that key
-  and collapses the section again when it is drawn.
+  and collapses the section again when it is drawn. With `collapsed` the
+  client-side section is drawn collapsed and its first click opens it.
   """
   attr :title, :string, required: true
   attr :id, :string, required: true
@@ -266,13 +267,27 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     doc:
       "Client mode only: the key the collapsed state is remembered under in the browser (the RememberCollapse hook)."
 
+  attr :collapsed, :boolean,
+    default: false,
+    doc: """
+    Client mode only: draw the section collapsed (hidden content, turned
+    chevron, "Expand" naming). The toggle is then built for that start, so
+    its first click opens the section. Server mode takes its state from the
+    `[data-collapsed-groups]` ancestor and ignores this.
+    """
+
   attr :class, :string, default: "mt-6", doc: "The section's own spacing."
 
   slot :inner_block, required: true
   slot :aside, doc: "Beside the title, shown collapsed too (a status badge)."
 
   def details_subsection(assigns) do
-    assigns = assign(assigns, :remember, is_nil(assigns.toggle_event) && assigns.remember)
+    client? = is_nil(assigns.toggle_event)
+
+    assigns =
+      assigns
+      |> assign(:remember, client? && assigns.remember)
+      |> assign(:collapsed, client? && assigns.collapsed)
 
     ~H"""
     <div class={@class}>
@@ -281,22 +296,26 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
           type="button"
           id={(@toggle_event || @remember) && "#{@id}-toggle"}
           phx-click={
-            section_toggle_js(
-              @toggle_event,
-              "#{@id}-content",
-              "#{@id}-chevron",
-              @group,
-              @title
+            if(@collapsed,
+              do: collapsed_subsection_toggle_js("#{@id}-content", "#{@id}-chevron", @title),
+              else:
+                section_toggle_js(
+                  @toggle_event,
+                  "#{@id}-content",
+                  "#{@id}-chevron",
+                  @group,
+                  @title
+                )
             )
           }
           phx-target={@toggle_target}
           phx-value-group={@group}
           phx-hook={(@toggle_event && "CollapseLabel") || (@remember && "RememberCollapse")}
           data-remember={@remember}
-          aria-expanded={section_aria_expanded(@toggle_event)}
+          aria-expanded={if(@collapsed, do: "false", else: section_aria_expanded(@toggle_event))}
           aria-controls={@remember && "#{@id}-content"}
-          aria-label={section_static_label(@toggle_event, @title)}
-          title={section_static_label(@toggle_event, @title)}
+          aria-label={subsection_static_label(@toggle_event, @collapsed, @title)}
+          title={subsection_static_label(@toggle_event, @collapsed, @title)}
           data-details-group-toggle={@toggle_event && @group}
           data-collapse-label={"Collapse #{@title}"}
           data-expand-label={"Expand #{@title}"}
@@ -309,10 +328,14 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
                monitor's HTTP tab, Search results), where change tracking is
                off, so that identical string was re-sent for every group of
                every expand. As a literal it is a template static. See the
-               icon carve-out in CLAUDE.md. --%>
+               icon carve-out in CLAUDE.md. A collapsed start turns it with a
+               style rather than the -rotate-90 class, which would make the
+               class a dynamic; collapsed_subsection_toggle_js/3 flips that
+               style. --%>
           <span
             id={"#{@id}-chevron"}
             data-details-group-chevron={@toggle_event && @group}
+            {collapsed_style(@collapsed, "rotate: -90deg")}
             class="hero-chevron-down delayed-spin w-4 h-4 text-gray-500 dark:text-gray-300 transition-transform duration-150"
           />
           {@title}
@@ -322,6 +345,7 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
       <div
         id={"#{@id}-content"}
         data-details-group-content={@toggle_event && @group}
+        {collapsed_style(@collapsed, "display: none")}
         class="mt-3 space-y-3"
       >
         {render_slot(@inner_block)}
@@ -329,6 +353,29 @@ defmodule ReactiveProxyWeb.Components.ReactiveDetailsView do
     </div>
     """
   end
+
+  # Client mode, drawn collapsed: JS.toggle shows the hidden content, the
+  # chevron's turning style flips between turned and upright, and the
+  # aria-expanded and naming toggles, which set their first value when the
+  # current one differs, flip from the collapsed start to expanded.
+  defp collapsed_subsection_toggle_js(content_id, chevron_id, label) do
+    JS.toggle(to: "##{content_id}")
+    |> JS.toggle_attribute({"style", "rotate: -90deg", "rotate: 0deg"}, to: "##{chevron_id}")
+    |> JS.toggle_attribute({"aria-expanded", "true", "false"})
+    |> toggle_collapse_naming(label, nil)
+  end
+
+  # A spread rather than style={...}: HEEx renders a `style` attribute even
+  # for false (`style=""`), and the open sections, every one in the table's
+  # rows, should carry none.
+  defp collapsed_style(true = _collapsed, style), do: [style: style]
+  defp collapsed_style(_collapsed, _style), do: []
+
+  defp subsection_static_label(nil = _toggle_event, true = _collapsed, label),
+    do: "Expand #{label}"
+
+  defp subsection_static_label(toggle_event, _collapsed, label),
+    do: section_static_label(toggle_event, label)
 
   @doc """
   Renders a label-value pair with optional copy and filter buttons.

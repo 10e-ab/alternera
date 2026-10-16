@@ -606,6 +606,20 @@ defmodule ReactiveProxy.Proxy.AuthenticatorTest do
                Authenticator.authenticate(headers, "127.0.0.1")
     end
 
+    test "carries the token's trace into auth_info" do
+      trace_id = Uniq.UUID.uuid7()
+      token = InternalAuth.issue("tenant-from-token", trace_id: trace_id)
+      headers = %{"proxy-authorization" => "Internal " <> token}
+
+      assert {:ok, nil, %{trace_id: ^trace_id}} =
+               Authenticator.authenticate(headers, "127.0.0.1")
+
+      token = InternalAuth.issue("tenant-from-token")
+      headers = %{"proxy-authorization" => "Internal " <> token}
+
+      assert {:ok, nil, %{trace_id: nil}} = Authenticator.authenticate(headers, "127.0.0.1")
+    end
+
     test "the token wins over loopback IP attribution", %{tenant: tenant} do
       # Map 127.0.0.1 to a real tenant via IP auth; the token must still take
       # precedence and name its own tenant, not the IP-mapped one.

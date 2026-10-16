@@ -30,6 +30,12 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       index [:tenant_id, :parent_exchange_id],
         where: "parent_exchange_id IS NOT NULL",
         name: "http_exchanges_parent_exchange_idx"
+
+      # Only exchanges whose trace is not their own id carry one; a partial
+      # index finds a trace's members without reading the rest.
+      index [:tenant_id, :trace_id],
+        where: "trace_id IS NOT NULL",
+        name: "http_exchanges_trace_idx"
     end
   end
 
@@ -58,6 +64,8 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       :upstream,
       :on_error,
       :parent_exchange_id,
+      :trace_id,
+      :effective_trace_id,
       :metadata,
       :request_headers,
       :response_headers,
@@ -148,6 +156,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
         :upstream,
         :on_error,
         :parent_exchange_id,
+        :trace_id,
         # What happened to the exchange (`Proxy.ExchangeMetadata`)
         :metadata,
         :response_headers,
@@ -257,6 +266,10 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
 
       argument :parent_exchange_id, :uuid do
         description "Only the exchanges whose pipeline's Request step made them as calls of this exchange"
+      end
+
+      argument :trace_id, :string do
+        description "Only the exchanges of this trace: 32 hex digits, a UUID or a whole traceparent"
       end
 
       argument :termination, :string do
@@ -437,6 +450,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       |> apply_body_filter(get_argument(query, :body_contains), masked)
       |> apply_client_protocol_filter(get_argument(query, :client_protocol))
       |> apply_parent_exchange_filter(get_argument(query, :parent_exchange_id))
+      |> apply_trace_filter(get_argument(query, :trace_id))
       |> apply_termination_filter(get_argument(query, :termination))
       |> apply_termination_phase_filter(get_argument(query, :termination_phase))
       |> apply_date_range_filter(get_argument(query, :date_from), get_argument(query, :date_to))
@@ -452,6 +466,11 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
 
     defp apply_parent_exchange_filter(query, parent_exchange_id),
       do: QueryBuilder.apply_parent_exchange_filter(query, parent_exchange_id)
+
+    defp apply_trace_filter(query, nil), do: query
+
+    defp apply_trace_filter(query, trace_id),
+      do: QueryBuilder.apply_trace_filter(query, trace_id)
 
     defp apply_method_filter(query, nil), do: query
     defp apply_method_filter(query, []), do: query
@@ -907,6 +926,13 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       description "The exchange whose pipeline's Request step made this call."
     end
 
+    attribute :trace_id, :uuid do
+      allow_nil? true
+      public? true
+
+      description "The trace this exchange belongs to when it is not its own id: inherited from the exchange that caused it, given by an internal sender, or adopted from the client's traceparent. Nil means the exchange's own id is its trace (`Proxy.TraceContext.effective/1`)."
+    end
+
     # What happened to the exchange, as the code that made it true recorded
     # it (`Proxy.ExchangeMetadata`, the vocabulary): the parts of the
     # exchange a pipeline step left a stamped secret reference in
@@ -1264,6 +1290,15 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       public? true
 
       description "Whether this exchange was served by a mock/test (derived from executed_test_id)"
+    end
+
+    # NULL trace_id means the exchange's own id is its trace.
+    calculate :effective_trace_id,
+              :string,
+              expr(fragment("replace(CAST(COALESCE(?, ?) AS text), '-', '')", trace_id, id)) do
+      public? true
+
+      description "The exchange's trace as 32 lowercase hex (W3C trace-id): its trace_id, else its own id."
     end
 
     # `request_headers` keys are stored in the case the client sent them, so

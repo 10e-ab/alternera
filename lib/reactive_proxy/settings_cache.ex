@@ -668,6 +668,7 @@ defmodule ReactiveProxy.SettingsCache do
       recorded_hosts: tenant.recorded_hosts || [],
       save_large_payload_to_file_domains: tenant.save_large_payload_to_file_domains || [],
       websocket_close_on_recording_stop: tenant.websocket_close_on_recording_stop == true,
+      pipeline_calls_send_traceparent: tenant.pipeline_calls_send_traceparent == true,
       enable_response_decompression: tenant.enable_response_decompression != false
     }
   end

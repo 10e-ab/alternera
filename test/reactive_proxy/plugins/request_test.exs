@@ -114,6 +114,20 @@ defmodule ReactiveProxy.Plugins.RequestTest do
     summary
   end
 
+  describe "init/1 trace_context" do
+    test "defaults to tenant; accepts tenant, send, off; refuses anything else" do
+      assert {:ok, %{trace_context: "tenant"}} = Request.init(settings())
+
+      for value <- ~w(tenant send off) do
+        assert {:ok, %{trace_context: ^value}} =
+                 Request.init(settings(%{"trace_context" => value}))
+      end
+
+      assert {:error, [message]} = Request.init(settings(%{"trace_context" => "always"}))
+      assert message =~ "trace_context"
+    end
+  end
+
   describe "init/1" do
     test "the URL's origin is fixed; the path and query may hold templates" do
       assert {:ok, opts} = Request.init(Map.put(settings(), "direction", "request"))
@@ -202,6 +216,42 @@ defmodule ReactiveProxy.Plugins.RequestTest do
 
       assert %{calls: [%{exchange_id: "call-200", status: 200, attempt: 1}], attempts: 1} =
                summary(result)
+    end
+
+    test "the call joins the exchange's trace: its own id, or the trace it is in" do
+      script([{:ok, 200, "ok"}, {:ok, 200, "ok"}])
+
+      run(settings())
+      assert_received {:called, %{trace_id: "exchange-1", trace_flags: nil, tracestate: nil}}
+
+      traced =
+        Map.merge(@request, %{trace_id: "trace-1", trace_flags: 1, tracestate: "vendor=abc"})
+
+      run(settings(), traced)
+
+      assert_received {:called,
+                       %{trace_id: "trace-1", trace_flags: 1, tracestate: "vendor=abc"} = call}
+
+      assert call.parent_exchange_id == "exchange-1"
+    end
+
+    test "trace_context: send and off decide; the default follows the tenant (off)" do
+      script([{:ok, 200, "ok"}, {:ok, 200, "ok"}, {:ok, 200, "ok"}])
+
+      run(settings(%{"trace_context" => "send"}))
+      assert_received {:called, %{send_traceparent?: true}}
+
+      run(settings(%{"trace_context" => "off"}))
+      assert_received {:called, %{send_traceparent?: false}}
+
+      run(settings())
+      assert_received {:called, %{send_traceparent?: false}}
+    end
+
+    test "a request without an id (a step played in the editor) gives the call no trace" do
+      script([{:ok, 200, "ok"}])
+      run(settings(), Map.delete(@request, :id))
+      assert_received {:called, %{trace_id: nil, parent_exchange_id: nil}}
     end
 
     test "a source is the body sent; a value that is not text goes as JSON" do
@@ -525,8 +575,9 @@ defmodule ReactiveProxy.Plugins.RequestTest do
         run(settings(%{"retry" => %{"max_attempts" => 2, "delay_ms" => 10, "on" => ["5xx"]}}))
 
       assert %Result{status: :error, error: %Error{type: "http_status", status: 500}} = result
-      assert_received {:called, _}
-      assert_received {:called, _}
+      # Each attempt is a call of its own, in the same trace.
+      assert_received {:called, %{trace_id: "exchange-1"}}
+      assert_received {:called, %{trace_id: "exchange-1"}}
       refute_received {:called, _}
     end
 

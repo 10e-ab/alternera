@@ -14,6 +14,8 @@ defmodule ReactiveProxyWeb.TestControllerTest do
   alias Ecto.Adapters.SQL.Sandbox
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.AuthRateLimiter
+  alias ReactiveProxy.Proxy.HttpExchangeRecorder
+  alias ReactiveProxy.Proxy.RecordingRetry
   alias ReactiveProxy.TrafficRepo
 
   # All test API routes grouped by HTTP method
@@ -360,6 +362,72 @@ defmodule ReactiveProxyWeb.TestControllerTest do
 
       assert response.status == 400
       assert Jason.decode!(response.resp_body)["error"] =~ "Invalid traffic_type"
+    end
+  end
+
+  # Spec 054: the trace (`Proxy.TraceContext`) on the exchange JSON and as a
+  # filter.
+  describe "GET /api/test/exchanges and the trace" do
+    setup %{tenant: tenant} do
+      traffic_pid = Sandbox.start_owner!(TrafficRepo, shared: true)
+      on_exit(fn -> Sandbox.stop_owner(traffic_pid) end)
+
+      now = DateTime.utc_now()
+      root = Uniq.UUID.uuid7()
+      call = Uniq.UUID.uuid7()
+      untraced = Uniq.UUID.uuid7()
+
+      row = fn id, extra ->
+        HttpExchangeRecorder.attrs_to_db_record(
+          Map.merge(
+            %{
+              tenant_id: tenant.id,
+              method: "GET",
+              url: "https://trace.test/#{id}",
+              status_code: 200,
+              requested_at: now
+            },
+            extra
+          ),
+          id,
+          now
+        )
+      end
+
+      rows = [
+        row.(root, %{}),
+        row.(call, %{trace_id: root, parent_exchange_id: root}),
+        row.(untraced, %{})
+      ]
+
+      {:ok, 3} =
+        RecordingRetry.insert_classified("http_exchanges", rows, repo: TrafficRepo)
+
+      %{root: root, call: call, untraced: untraced}
+    end
+
+    defp exchanges(conn, raw_key, tenant, query) do
+      conn
+      |> put_req_header("authorization", "Bearer #{raw_key}")
+      |> get("/api/test/exchanges?tenant_id=#{tenant.id}&" <> query)
+      |> json_response(200)
+      |> Map.fetch!("exchanges")
+    end
+
+    test "trace_id finds the trace's members; each row carries its trace", ctx do
+      hex = String.replace(ctx.root, "-", "")
+      found = exchanges(ctx.conn, ctx.raw_key, ctx.tenant, "trace_id=#{hex}")
+
+      assert found |> Enum.map(& &1["id"]) |> Enum.sort() == Enum.sort([ctx.root, ctx.call])
+      assert Enum.all?(found, &(&1["effective_trace_id"] == hex))
+
+      by_id = Map.new(found, &{&1["id"], &1})
+      assert by_id[ctx.root]["trace_id"] == nil
+      assert by_id[ctx.call]["trace_id"] == ctx.root
+    end
+
+    test "an invalid trace_id finds nothing", ctx do
+      assert exchanges(ctx.conn, ctx.raw_key, ctx.tenant, "trace_id=nope") == []
     end
   end
 

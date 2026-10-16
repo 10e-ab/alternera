@@ -522,6 +522,57 @@ an exchange's full id opens its calls directly. It applies to the live
 stream like the other filters. In [search](search.md) the same link is
 the **Called By (Exchange ID)** field, which takes a full id.
 
+### Traces
+
+Every exchange belongs to a **trace**: the client's exchange and every
+call its pipelines made, at any depth, share one trace id. A call whose
+own forward-side pipeline makes another call is in the same trace as the
+exchange that started it, so the trace is the whole chain, where
+**Called by** is one step of it. A replay that fetched a token first, and
+the token request, share a trace too.
+
+The trace id is in the W3C Trace Context format: 32 hexadecimal digits.
+An exchange that starts a trace uses its own id, so the trace id of a
+client exchange no pipeline call is part of is that exchange's id
+without its dashes. When the client sends a valid `traceparent` header,
+the exchange joins the client's trace instead, so the proxy's recordings
+line up with the client's own tracing. The header is only read: the
+request reaches its upstream as the client sent it. An invalid
+`traceparent`, or two of them, is ignored.
+
+The **Transport** group of an expanded exchange shows its trace, after
+the pipeline-call links: **Trace** and the id, with a copy button, and how
+many exchanges the trace has. When it has more than one, **Show trace**
+opens the trace over the table, which stays as it was behind it: its
+filters, its rows and the expanded exchange. The window lists the trace's
+exchanges as a tree, each call under the exchange that made it, with its
+method, URL, status and response time, and a bar showing when it ran
+within the trace and for how long. **(this exchange)** marks the one it was
+opened from. A click on an exchange shows its details in the window, with
+**Request Summary** open and the other sections closed until you open them;
+several can be open at once. **Open** closes the window and opens that
+exchange in the table instead. The trace is looked up within 60 minutes
+either side of the exchange it was opened from, so a client that reuses one
+`traceparent` for hours shows the exchanges of those two hours. A call whose caller is no longer kept, because retention
+removed the older exchange, is shown under **… older exchange no longer
+retained**. The window lists at most 200; past that it says so, and
+**Show all N in the table** lists the whole trace in the
+[**HTTP**](app:/monitor?monitor_tab=http) table under a **Trace** chip,
+with the other filters cleared; the chip's **×** removes it.
+
+The chip's filter is the `trace_id` parameter of the monitor's address,
+which takes the 32 digits, the id with dashes, or a whole `traceparent`
+value. In [search](search.md) the same filter is the **Trace ID** field.
+
+A pipeline's calls can carry the trace to the services they call, as a
+`traceparent` header, so those services' logs can be matched to the
+proxy's recordings: see **Send a traceparent on pipeline calls** in
+[tenant settings](tenant-settings.md#recording) and the Request step's
+**Send traceparent** ([pipelines](pipelines.md)). The header names the
+call's own exchange as its parent, so a service's log of it leads back
+to the call's row. It is off by default, and the client's forwarded
+request is never given one.
+
 ### Ignoring a host or domain
 
 In **Record All** mode **Ignore Host** and **Ignore Domain** add to the

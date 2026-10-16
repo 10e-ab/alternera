@@ -95,6 +95,34 @@ nil on every other row; partial index on `(tenant_id,
 parent_exchange_id)`), and its id is the one `ForwardCall` minted
 (<<request-steps>>).
 
+Every row also belongs to a trace (`Proxy.TraceContext`), a 16-byte W3C
+trace-id. An exchange that starts a trace uses its own id, a UUIDv7
+being 16 bytes and never zero, and stores nothing: `trace_id` is NULL and
+left out of the sparse insert, so an untraced row costs nothing. It is
+set when the trace is not the row's own id. In order of precedence, that
+is the trace of the exchange whose Request step made the call
+(`:forward_call`, at every depth), the one an internal sender gave
+(`InternalAuth`'s payload, carried in `auth_info`: a replay or probe and
+the token fetch it needed), or the trace-id of a valid `traceparent` the
+client sent; the field itself is only read and is forwarded as sent. The
+HTTP/1.1 door puts it on `parsed` (`put_trace/2`) and stamps the
+recording ctx (`put_reverse_recording_ctx/3`); the HTTP/2 door carries it
+in the stream's arrival and pending meta and passes it to
+`Recording.start_stream/1`, so it rides the accumulator; `Recording`
+takes the ctx's, else the accumulator's. A partial index on
+`(tenant_id, trace_id) WHERE trace_id IS NOT NULL` holds the traced
+rows.
+
+A trace is read as `trace_id == T or id == T`. `RequireTimeRange` counts
+any filter on `id` as a bound, so it lets that through although it
+prunes nothing; `Proxy.ExchangeTrace` therefore requires the exchange the
+caller holds (`:around`) and ANDs an id range 60 minutes either side of
+its time (`window/1`), which prunes to the partitions of those two hours.
+Calls are never
+older than their caller, so retention, which drops a tenant's oldest
+partitions first, can drop a trace's caller and keep its calls, never the
+reverse; the monitor's tree shows the gap.
+
 What is known of the exchange travels with it as one struct,
 `Proxy.ExchangeMetadata`, which each door creates with the request head
 (`parsed.metadata` in `H1PoolForwarder`, the pending and stream entries'

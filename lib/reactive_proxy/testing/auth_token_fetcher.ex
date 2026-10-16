@@ -43,13 +43,19 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
   @type ok :: %{token: String.t(), expires_at: DateTime.t() | nil, header_prefix: String.t()}
   @type error :: %{type: :auth_token_fetch_failed, detail: String.t()}
 
-  @spec fetch(AuthProfile.t(), String.t(), String.t() | nil) :: {:ok, ok()} | {:error, error()}
-  def fetch(%AuthProfile{} = profile, tenant_id, environment_id) do
+  @doc """
+  Fetches a token for the profile. `opts`: `:trace_id`, the trace the token
+  request is recorded in (`Proxy.TraceContext`), that of the replay or probe
+  that needed the token.
+  """
+  @spec fetch(AuthProfile.t(), String.t(), String.t() | nil, keyword()) ::
+          {:ok, ok()} | {:error, error()}
+  def fetch(%AuthProfile{} = profile, tenant_id, environment_id, opts \\ []) do
     metadata = %{tenant_id: tenant_id, profile_id: profile.id, grant_type: profile.grant_type}
     :telemetry.execute(@telemetry ++ [:start], %{system_time: System.system_time()}, metadata)
     start = System.monotonic_time()
 
-    result = do_fetch(profile, tenant_id, environment_id)
+    result = do_fetch(profile, tenant_id, environment_id, Keyword.get(opts, :trace_id))
 
     measurements = %{duration: System.monotonic_time() - start}
 
@@ -63,7 +69,12 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
 
   ## ── grant dispatch ──────────────────────────────────────────────────────
 
-  defp do_fetch(%AuthProfile{grant_type: :static_token} = profile, _tenant_id, _environment_id) do
+  defp do_fetch(
+         %AuthProfile{grant_type: :static_token} = profile,
+         _tenant_id,
+         _environment_id,
+         _trace_id
+       ) do
     case AuthProfile.get_decrypted_static_token(profile) do
       {:ok, nil} ->
         {:error, err("static token is not set")}
@@ -87,7 +98,7 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
     end
   end
 
-  defp do_fetch(%AuthProfile{} = profile, tenant_id, environment_id) do
+  defp do_fetch(%AuthProfile{} = profile, tenant_id, environment_id, trace_id) do
     variables = VariableSubstitutor.load_variables(tenant_id, environment_id)
 
     with {:ok, token_url} <- resolve(profile.token_url, variables, "token_url"),
@@ -95,7 +106,7 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
          {:ok, scope} <- resolve_optional(profile.scope, variables, "scope"),
          {:ok, username} <- resolve_optional(profile.username, variables, "username"),
          {:ok, {body_params, extra_headers}} <- build_request(profile, client_id, scope, username),
-         {:ok, response} <- post(token_url, body_params, extra_headers, tenant_id),
+         {:ok, response} <- post(token_url, body_params, extra_headers, tenant_id, trace_id),
          {:ok, parsed} <- parse_response(response, profile, tenant_id) do
       {:ok, parsed}
     else
@@ -192,13 +203,14 @@ defmodule ReactiveProxy.Testing.AuthTokenFetcher do
   # `Req`'s `form:` option did two things this has to do by hand: percent-encode
   # the params AND set the content type. Omitting either makes the token
   # endpoint see a bodyless or unparseable POST.
-  defp post(token_url, body_params, extra_headers, tenant_id) do
+  defp post(token_url, body_params, extra_headers, tenant_id, trace_id) do
     headers = [{"content-type", "application/x-www-form-urlencoded"} | extra_headers]
     body = URI.encode_query(body_params)
 
     case InternalHttpClient.request("POST", token_url, headers, body,
            tenant_id: tenant_id,
            record_exchange: true,
+           trace_id: trace_id,
            # The body carries the client secret, password or refresh token,
            # the header a Basic client credential and the response the tokens.
            redact_credentials: true

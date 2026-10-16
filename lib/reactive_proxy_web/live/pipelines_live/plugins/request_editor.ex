@@ -31,6 +31,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
       is shown by its id and refused on save.
     * **Success statuses** (comma-separated: `2xx`, `201`, `200-204`;
       blank is the default, `2xx`) and **Follow redirects**.
+    * **Send traceparent** (`trace_context`): as the tenant's setting (the
+      default, stored as the key's absence), always or never. While it may
+      be sent and a header row names `traceparent` or `tracestate`, a note
+      says the proxy replaces them (`<prefix>-trace-context-header-note`).
     * **Retry**, behind its own toggle (`Editor.disclosure/1`): max
       attempts, delay, backoff and the outcomes retried.
 
@@ -77,7 +81,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
   }
 
   @keys ~w(direction method url headers source targets proxy_user_id success_statuses
-           follow_redirects retry)
+           follow_redirects trace_context retry)
+
+  # "tenant" is the default and is stored as the key's absence.
+  @trace_contexts [{"As the tenant's setting", "tenant"}, {"Always", "send"}, {"Never", "off"}]
+  @trace_context_values Enum.map(@trace_contexts, &elem(&1, 1))
+  @trace_headers ~w(traceparent tracestate)
 
   @fixed_origin "The scheme, host and port are fixed; only the path and query take ${…}"
 
@@ -247,6 +256,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
       else: put_settings(socket, Map.delete(settings, "follow_redirects"))
   end
 
+  defp field_change(socket, settings, "trace-context", "tenant"),
+    do: put_settings(socket, Map.delete(settings, "trace_context"))
+
+  defp field_change(socket, settings, "trace-context", value)
+       when value in @trace_context_values,
+       do: put_settings(socket, Map.put(settings, "trace_context", value))
+
   defp field_change(socket, settings, "send-body", value) do
     if value == "true",
       do:
@@ -381,6 +397,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
       else: options
   end
 
+  defp trace_context(settings) do
+    case Map.get(settings, "trace_context") do
+      value when value in @trace_context_values -> value
+      _ -> "tenant"
+    end
+  end
+
+  # A header row the proxy replaces when it sends the trace.
+  defp trace_header_row?(headers) do
+    Enum.any?(headers, fn row ->
+      is_binary(row["name"]) and String.downcase(String.trim(row["name"])) in @trace_headers
+    end)
+  end
+
   defp text(nil), do: ""
   defp text(value) when is_binary(value), do: value
   defp text(value), do: to_string(value)
@@ -403,6 +433,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
         selected_user: selected,
         statuses: statuses_text(assigns.statuses_text, settings),
         retry: retry,
+        trace_context: trace_context(settings),
+        trace_contexts: @trace_contexts,
         methods: @methods,
         backoffs: @backoffs,
         retry_on: @retry_on,
@@ -602,6 +634,34 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
           </div>
           <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
             Comma-separated: 2xx, 201 or 200-204. Any other status fails the step with http_status. Redirects followed: at most 5, to the same origin.
+          </p>
+        </div>
+
+        <div>
+          <label for={"#{@prefix}-trace-context"} class={label_class()}>Send traceparent</label>
+          <select
+            id={"#{@prefix}-trace-context"}
+            name={"#{@prefix}-trace-context"}
+            phx-change="change"
+            phx-target={@myself}
+            class={[@select_class, "w-full"]}
+          >
+            {Phoenix.HTML.Form.options_for_select(@trace_contexts, @trace_context)}
+          </select>
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+            The called service gets the exchange's trace, so its logs match the proxy's recordings.
+          </p>
+          <p
+            :if={@trace_context != "off" and trace_header_row?(@headers)}
+            id={"#{@prefix}-trace-context-header-note"}
+            role="note"
+            class="mt-1 text-xs text-gray-600 dark:text-gray-300"
+          >
+            {if @trace_context == "tenant",
+              do:
+                "When the tenant sends it, the proxy replaces this step's traceparent and tracestate headers.",
+              else:
+                "The proxy replaces this step's traceparent and tracestate headers when it sends the trace."}
           </p>
         </div>
 

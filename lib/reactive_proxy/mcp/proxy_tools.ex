@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
   alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Mcp.QueryGuards
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Proxy.TraceContext
   require Ash.Query
   require Logger
 
@@ -35,6 +36,9 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       - Client protocol (string like "HTTP/1.1" or "HTTP/2")
       - Parent exchange (string - a UUID: only the calls that exchange's pipeline made
         through Request steps; each such call carries `parent_exchange_id`)
+      - Trace (string - 32 hex digits, a UUID or a whole traceparent: every exchange of
+        one trace, the client's exchange and the calls its pipelines made at any depth;
+        each result carries its `trace_id`)
       - Termination (string: "completed" | "client_aborted" | "upstream_aborted" |
         "proxy_refused" | "proxy_error" | "terminated" (any of the four); rows recorded before terminations
         existed count as delivered)
@@ -110,6 +114,11 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
 
       argument :parent_exchange_id, :string do
         description "Only the calls made by this exchange's pipeline through Request steps (the exchange UUID)"
+      end
+
+      argument :trace_id, :string do
+        description "Only the exchanges of this trace: 32 hex digits, a UUID or a whole traceparent " <>
+                      "(the client's exchange and every call its pipelines made, at any depth)"
       end
 
       argument :termination, :string do
@@ -301,6 +310,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         :response_body_size,
         :client_protocol,
         :parent_exchange_id,
+        :trace_id,
         :termination,
         :all
       ]
@@ -332,6 +342,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
     |> QueryBuilder.apply_status_filter(arguments[:status])
     |> QueryBuilder.apply_client_protocol_filter(arguments[:client_protocol])
     |> QueryBuilder.apply_parent_exchange_filter(arguments[:parent_exchange_id])
+    |> QueryBuilder.apply_trace_filter(arguments[:trace_id])
     |> QueryBuilder.apply_termination_filter(arguments[:termination])
     |> QueryBuilder.apply_all_filter(arguments[:all])
   end
@@ -380,7 +391,10 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         # From the masked headers, so the two agree: `user_agent` is derived
         # from `request_headers`, and the raw value would show what a masking
         # rule hid in `headers`.
-        user_agent: HttpExchange.user_agent(masked_headers)
+        user_agent: HttpExchange.user_agent(masked_headers),
+        # The trace as 32 hex, the row's own id when it started one
+        # (`Proxy.TraceContext`): the value a backend's logs show.
+        trace_id: exchange |> TraceContext.effective() |> TraceContext.to_hex()
       }
 
       # Feature 038: who ended the exchange, where, why, and the delivered /

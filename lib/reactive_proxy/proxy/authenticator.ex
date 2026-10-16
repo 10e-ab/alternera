@@ -465,6 +465,9 @@ defmodule ReactiveProxy.Proxy.Authenticator do
          # An auth-profile token fetch: `Streaming.Recording` redacts the
          # credentials it carries before the row is stored.
          redact_credentials: Map.get(payload, :redact_credentials, false),
+         # The trace the sender records the request in (`Proxy.TraceContext`):
+         # the door takes it ahead of the request's own `traceparent`.
+         trace_id: Map.get(payload, :trace_id),
          mock_version: nil,
          spy_version: nil,
          compiled_pipelines_version: nil

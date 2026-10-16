@@ -480,6 +480,7 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
                  :success,
                  :summary,
                  :tenant_id,
+                 :trace_id,
                  :transformed_url
                ]
 

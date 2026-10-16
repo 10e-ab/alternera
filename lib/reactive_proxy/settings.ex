@@ -234,6 +234,22 @@ defmodule ReactiveProxy.Settings do
   end
 
   @doc """
+  Whether a call a pipeline's Request step makes carries a W3C `traceparent`
+  naming the exchange's trace. A Request step's `trace_context` setting
+  overrides it; the client's forwarded request is never changed.
+
+  Operator setting `pipeline_calls_send_traceparent`, off by default.
+  Returns `false` for a `nil` tenant or a settings-cache miss.
+  """
+  @spec get_pipeline_calls_send_traceparent(binary() | nil) :: boolean()
+  def get_pipeline_calls_send_traceparent(nil), do: false
+
+  def get_pipeline_calls_send_traceparent(tenant_id) do
+    settings = get_settings(tenant_id)
+    Map.get(settings, :pipeline_calls_send_traceparent, false) == true
+  end
+
+  @doc """
   Get the `body_inspect_max_bytes` cap for a tenant.
 
   Per-tenant limit on how many decoded body bytes the streaming path will

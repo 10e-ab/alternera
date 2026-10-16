@@ -116,7 +116,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
 
       Fields: recording_mode ("record_all" or "record_selected"), recorded_hosts (array),
       ignored_hosts (array), save_large_payload_to_file_domains (array),
-      websocket_close_on_recording_stop (boolean).
+      websocket_close_on_recording_stop (boolean), pipeline_calls_send_traceparent (boolean).
       """
 
       argument :recording_mode, :atom do
@@ -138,6 +138,10 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
 
       argument :websocket_close_on_recording_stop, :boolean do
         description "When recording of a WebSocket session stops (a malformed frame, or compressed data that inflates past the recorder's ceiling), close the session instead of relaying the rest unrecorded. Off by default: the session continues and its session row carries the reason recording stopped."
+      end
+
+      argument :pipeline_calls_send_traceparent, :boolean do
+        description "Pipeline calls carry a W3C traceparent naming the exchange's trace, so a backend can match its logs to the proxy's recordings. A Request step's trace_context setting overrides it. The client's forwarded request is never changed. Off by default."
       end
 
       run fn input, context ->

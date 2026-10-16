@@ -228,6 +228,11 @@ refused. Each exchange carries `termination`, `termination_phase`,
 `response_advertised_bytes` among its attributes; the first three are
 `null` on an exchange that completed.
 
+`trace_id` lists one trace's exchanges ([traces](recording.md#traces)):
+32 hexadecimal digits, the id with dashes, or a whole `traceparent`. Each
+exchange carries `trace_id`, the trace it stores (`null` when the trace is
+its own id), and `effective_trace_id`, its trace as 32 digits either way.
+
 A few controllers sit beside the JSON:API and take the same key:
 `/api/tenants/:tenant_id/export`, the per-object export routes and
 `/import/validate` and `/import/apply` for
