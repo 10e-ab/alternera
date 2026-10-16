@@ -34,10 +34,13 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
       the step as such and not as a 502 (FR-055). The forward retry policy is
       off for a call: the step retries (one level).
 
-  The call is sent with `connection: close`, so the handler serves one
-  request and closes, and the response is read to the close: into a spool
-  (`Proxy.BodySpool`, record `"<exchange>-held-call-raw"`), in memory up to
-  the tenant's spool threshold, past it in the body storage directory. A
+  The handler serves one request and closes, because it was started with
+  `:forward_call`. The call carries no `Connection` header: the forward door
+  strips one before the upstream write anyway, and one written here would
+  only be recorded on the call's exchange as if the step had asked for it.
+  The response is read to the close: into a spool (`Proxy.BodySpool`,
+  record `"<exchange>-held-call-raw"`), in memory up to the tenant's spool
+  threshold, past it in the body storage directory. A
   response read into a file comes back with its body as a file too
   (`Pipelines.Body`, `"<exchange>-held-call"`), which the caller releases;
   a smaller one as a binary. The body is bounded by the caller's `:cap`
@@ -523,8 +526,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
     framing =
       [
         {"host", authority(uri)},
-        {@depth_header, Integer.to_string(depth)},
-        {"connection", "close"}
+        {@depth_header, Integer.to_string(depth)}
       ] ++ content_length(call.method, body)
 
     # The proxy's framing first: a reader that takes the first field of a

@@ -74,7 +74,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
            scheme :: :http | :https, reverse_trusted? :: boolean(),
            client_identity_fp :: binary() | nil, generation :: non_neg_integer()}
 
-  @type fun_result :: {:ok, term(), H1Connection.t()} | {:close, term()} | {:error, term()}
+  @type fun_result ::
+          {:ok, term(), H1Connection.t()}
+          | {:close, term()}
+          | {:close, term(), H1Connection.t()}
+          | {:retry, term()}
+          | {:retry, term(), H1Connection.t()}
+          | {:error, term()}
+          | {:error, term(), H1Connection.t()}
 
   ## ── public API ─────────────────────────────────────────────────────────
 
@@ -191,13 +198,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
 
     * `{:ok, result, conn}` — keep the (updated) conn in the pool;
       the pool wraps the result as `{:ok, result}`.
-    * `{:close, result}` — drop the conn from the pool (drain failed,
-      close-delimited body, etc.); the pool wraps as `{:ok, result}`.
+    * `{:close, result, conn}` — drop the conn from the pool (drain failed,
+      close-delimited body, a `Connection: close` response, etc.); the pool
+      wraps as `{:ok, result}`. The conn is closed here, in the caller, and
+      its `outbound_connections` row closed with this checkout's counts.
+      Prefer it wherever the fun still holds the conn: a worker checked out
+      unconnected is dialed by the caller, so the pool's copy of it has no
+      socket and no row id, and only the caller's conn can close the row.
+    * `{:close, result}` — the same, for a fun that no longer holds the
+      conn; the pool closes its own copy of the worker.
     * `{:retry, reason}` — drop the conn AND re-run the fun once with
       a fresh worker. Used for stale-connection errors detected before
       any inbound bytes were consumed (mirrors legacy
       `ByteFaithfulForward`'s `:retry_with_fresh_upstream`).
     * `{:error, reason}` — drop the conn; the pool returns `{:error, reason}`.
+    * `{:retry, reason, conn}` / `{:error, reason, conn}` — the same, and the
+      conn is closed here like a `{:close, result, conn}`'s. A dial that
+      succeeded before the failure opened a row only that conn can close.
 
   On checkout timeout: `{:error, :pool_full}`. When the pool is gone —
   stopped before the call, or torn down while the checkout was queued (e.g.
@@ -341,17 +358,33 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
     #
     # Only matters when keeping the conn (`:ok` shape). For
     # `:close`/`:retry`/`:error`, the worker is dropped and
-    # the socket gets closed by NimblePool's terminate.
+    # the socket gets closed by NimblePool's terminate — except a result
+    # that carries the conn, which is closed here and checked in as
+    # `:closed` so the terminate does not close it a second time. An exit
+    # caught above carries none: a socket the fun dialed before exiting is
+    # closed with this process, and its row is left open.
     case fun_result do
       {:ok, result, %H1Connection{} = updated_conn} ->
         _ = H1Connection.transfer_to(updated_conn, pool_pid)
         {{:ok, result}, {:ok, updated_conn}}
 
+      {:close, result, %H1Connection{} = updated_conn} ->
+        :ok = H1Connection.close(updated_conn)
+        {{:ok, result}, :closed}
+
       {:close, result} ->
         {{:ok, result}, :close}
 
+      {:retry, reason, %H1Connection{} = updated_conn} ->
+        :ok = H1Connection.close(updated_conn)
+        {{:retry, reason}, :closed}
+
       {:retry, reason} ->
         {{:retry, reason}, :close}
+
+      {:error, reason, %H1Connection{} = updated_conn} ->
+        :ok = H1Connection.close(updated_conn)
+        {{:error, reason}, :closed}
 
       {:error, reason} ->
         {{:error, reason}, :close}

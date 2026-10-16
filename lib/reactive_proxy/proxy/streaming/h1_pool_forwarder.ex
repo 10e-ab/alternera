@@ -1129,7 +1129,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         )
 
         decision = if parsed.keep_alive?, do: :keep_alive, else: :close
-        {:close, {decision, state, answer.status}}
+        {:close, {decision, state, answer.status}, conn}
 
       {:error, reason} ->
         Logger.warning(
@@ -1140,7 +1140,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           termination_phase: :awaiting_response_head
         )
 
-        {:close, {:close, state, answer.status}}
+        {:close, {:close, state, answer.status}, conn}
     end
   end
 
@@ -3916,6 +3916,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # waited for.
         parsed =
           parsed
+          |> one_request_per_call(state)
           |> Map.put(:arrived_at, DateTime.utc_now())
           |> Map.put(:arrived_mono, System.monotonic_time(:microsecond))
           # One exchange id per inbound request, minted here rather than
@@ -3964,6 +3965,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     do: [:url, :request_headers, :request_body]
 
   defp forward_call_secrets(_state), do: []
+
+  # A Request step's call is one request on its loopback connection: the
+  # handler answers it and closes, and `Proxy.ForwardCall` reads the response
+  # to that close. The call itself carries no `Connection: close` — that is
+  # the client side's disposition only, and the upstream connection stays in
+  # the pool for the next call.
+  defp one_request_per_call(parsed, %{forward_call: %{}}), do: %{parsed | keep_alive?: false}
+  defp one_request_per_call(parsed, _state), do: parsed
 
   defp forward_call_id_used(%{forward_call: %{exchange_id: _} = call} = state),
     do: %{state | forward_call: Map.delete(call, :exchange_id)}
@@ -4408,6 +4417,64 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     |> :binary.split("\r\n", [:global])
     |> Enum.reject(&header_line_named?(&1, @upstream_strip_at_send_headers))
     |> Enum.join("\r\n")
+  end
+
+  # RFC 9110 §7.6.1: an intermediary removes `Connection`, every field it
+  # names, and the hop-by-hop `Keep-Alive`, before forwarding (finding F6).
+  # Stripped LATE, at the wire, like the upgrade offer: the parsed list keeps
+  # them, so the request's keep-alive decision (`keep_alive_from/2`), the
+  # dispatch predicates, pipeline matching and the recording all still read
+  # what the client sent. Without this a client's `Connection: close` reached
+  # the upstream and closed a connection the H1 pool meant to reuse.
+  #
+  # A client naming a framing or routing field does not get it dropped:
+  # `Host`, `Content-Length` and `Transfer-Encoding` describe the request this
+  # proxy writes, and an upstream reading a body it was not told how to frame
+  # would read it as the next request on a shared connection.
+  @connection_strip_exempt ~w(host content-length transfer-encoding)
+
+  defp strip_connection_lines(headers_block) do
+    lines = :binary.split(headers_block, "\r\n", [:global])
+
+    case connection_named_fields(lines) do
+      [] ->
+        headers_block
+
+      names ->
+        lines
+        |> Enum.reject(&header_line_named?(&1, names))
+        |> Enum.join("\r\n")
+    end
+  end
+
+  # `[]` when the head has neither `Connection` nor `Keep-Alive`, so the
+  # common request leaves the block untouched.
+  defp connection_named_fields(lines) do
+    {connection?, named} =
+      Enum.reduce(lines, {false, []}, fn line, {connection?, named} ->
+        case :binary.split(line, ":") do
+          [name, value] ->
+            case String.downcase(String.trim(name)) do
+              "connection" -> {true, connection_tokens(value) ++ named}
+              "keep-alive" -> {true, named}
+              _ -> {connection?, named}
+            end
+
+          _ ->
+            {connection?, named}
+        end
+      end)
+
+    if connection?,
+      do: ["connection", "keep-alive" | Enum.reject(named, &(&1 in @connection_strip_exempt))],
+      else: []
+  end
+
+  defp connection_tokens(value) do
+    value
+    |> String.split(",")
+    |> Enum.map(&(&1 |> String.trim() |> String.downcase()))
+    |> Enum.reject(&(&1 == ""))
   end
 
   defp header_line_named?(line, names) do
@@ -7075,8 +7142,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # for `H1ConnectionPool.transaction/3`:
   #
   #   {:ok, {decision, state, status}, conn}  — keep conn in pool
-  #   {:close, {decision, state, status}}     — drop conn (close-delim, drain failed)
-  #   {:error, reason}                         — drop conn, codec sends 502
+  #   {:close, {decision, state, status}, conn} — drop conn (close-delim, drain failed);
+  #                                              the pool closes it and its row
+  #   {:retry, reason, conn}                   — drop conn, run once more on a fresh worker
+  #   {:error, reason, conn}                   — drop conn, codec sends 502
+  #
+  # Every drop returns the conn: a worker checked out unconnected is dialed
+  # here, so only this copy of it can close the socket and its
+  # `outbound_connections` row (`H1ConnectionPool.run_checked_out/3`).
   defp do_proxy_exchange(state, conn, parsed) do
     acc = start_recording(state, parsed)
 
@@ -7090,11 +7163,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # injection, applied to the wire bytes at the last moment before the
     # upstream send. Pure function of (state, parsed) — the `{:retry, _}`
     # path re-enters here with the same `parsed`, recomputing an identical
-    # block. Identity when `state.reverse` is nil (forward path: the
-    # original `parsed.headers_block` bytes go out verbatim).
+    # block. Identity when `state.reverse` is nil.
+    #
+    # Before it, the client's `Connection` and the fields it names are
+    # dropped (`strip_connection_lines/1`); otherwise the forward path sends
+    # the client's `parsed.headers_block` bytes as they came. First, so a
+    # client naming `X-Forwarded-For` removes its own copy and never the one
+    # reverse mode writes.
     upstream_headers_block =
       state
-      |> reverse_upstream_headers_block(parsed)
+      |> reverse_upstream_headers_block(%{
+        parsed
+        | headers_block: strip_connection_lines(parsed.headers_block)
+      })
       |> strip_upgrade_offer_lines()
 
     # The request leaves the proxy here: the secret references the
@@ -7111,14 +7192,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         send_request_head(state, conn, parsed, acc, request_line, upstream_headers_block)
 
       {:error, reason} ->
-        secret_reference_failure(state, parsed, acc, reason)
+        secret_reference_failure(state, conn, parsed, acc, reason)
     end
   end
 
   # A secret reference the head holds could not be resolved: nothing was
   # sent; the exchange is recorded as a 502 and the client told so. The
   # message names the reference, never a value.
-  defp secret_reference_failure(state, parsed, acc, reason) do
+  defp secret_reference_failure(state, conn, parsed, acc, reason) do
     Logger.error(
       "[H1PoolForwarder] secret reference in the request to " <>
         "#{parsed.host}:#{parsed.port}: #{reason}"
@@ -7132,7 +7213,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     )
 
     send_error(state, 502, failure_body)
-    {:close, {:close, state, 502}}
+    {:close, {:close, state, 502}, conn}
   end
 
   defp send_request_head(state, conn, parsed, acc, request_line, upstream_headers_block) do
@@ -7146,29 +7227,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:ok, conn} ->
         continue_exchange(state, conn, parsed, acc)
 
-      {:error, reason, _conn}
+      {:error, reason, conn}
       when reason in [:closed, :tls_closed, :enotconn, :ehostunreach, :epipe, :econnreset] ->
         # T105: :epipe / :econnreset close the BFF parity gap — a stale
         # pooled socket whose first write surfaces these (rather than
         # :closed) must retry on a fresh worker, not 502. No inbound
         # bytes consumed yet, so the retry is safe.
-        {:retry, reason}
+        {:retry, reason, conn}
 
-      {:error, {:tls_alert, _} = reason, _conn} ->
-        {:retry, reason}
+      {:error, {:tls_alert, _} = reason, conn} ->
+        {:retry, reason, conn}
 
-      {:error, {:tls_connect_failed, :connect_gate_timeout}, _conn} ->
-        answer_connect_gate_shed(state, parsed, acc)
+      {:error, {:tls_connect_failed, :connect_gate_timeout}, conn} ->
+        answer_connect_gate_shed(state, conn, parsed, acc)
 
-      {:error, {:tls_connect_failed, _} = reason, _conn} ->
-        handle_tls_failure(state, parsed, acc, reason)
+      {:error, {:tls_connect_failed, _} = reason, conn} ->
+        handle_tls_failure(state, conn, parsed, acc, reason)
 
-      {:error, reason, _conn} ->
-        answer_upstream_send_failure(state, parsed, acc, reason)
+      {:error, reason, conn} ->
+        answer_upstream_send_failure(state, conn, parsed, acc, reason)
     end
   end
 
-  defp answer_connect_gate_shed(state, parsed, acc) do
+  defp answer_connect_gate_shed(state, conn, parsed, acc) do
     # TLS connect gate shed — the node is at its outbound-handshake
     # concurrency bound. A load-shed, not a TLS/certificate failure:
     # no certificate_errors row, and the client gets the SAME retryable
@@ -7191,16 +7272,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
            termination_for_status(503)
          ) do
       {:answered, status} ->
-        {:close, {:close, state, status}}
+        {:close, {:close, state, status}, conn}
 
       {:none, parsed} ->
         emit_failure_recording(state, parsed, acc, 503, failure_body)
         send_error(state, 503, failure_body)
-        {:close, {:close, state, 503}}
+        {:close, {:close, state, 503}, conn}
     end
   end
 
-  defp answer_upstream_send_failure(state, parsed, acc, reason) do
+  defp answer_upstream_send_failure(state, conn, parsed, acc, reason) do
     # Drain the request body before recording so `request_body_size`
     # reflects what the client uploaded — early-failure paths
     # (connect refused, etc.) otherwise record body_size=0 even
@@ -7214,12 +7295,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     case on_error_answer(state, parsed, acc, failure_type(reason), 502, failure_body, reason) do
       {:answered, status} ->
-        {:close, {:close, state, status}}
+        {:close, {:close, state, status}, conn}
 
       {:none, parsed} ->
         # `run_transaction`'s error arm sends the same string on the wire.
         emit_failure_recording(state, parsed, acc, 502, failure_body, termination: reason)
-        {:error, reason}
+        {:error, reason, conn}
     end
   end
 
@@ -7257,7 +7338,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # the failure in the monitor with `host`/`port`/`error_type` context,
   # and send the inbound client a 502 with a TLS-specific body so the
   # client can tell "verification failed" from a generic upstream 502.
-  defp handle_tls_failure(state, parsed, acc, {:tls_connect_failed, ssl_reason}) do
+  defp handle_tls_failure(state, conn, parsed, acc, {:tls_connect_failed, ssl_reason}) do
     {error_type, error_message} = classify_upstream_tls_error(ssl_reason)
 
     if state.tenant_id do
@@ -7288,7 +7369,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
            {:upstream_aborted, :upstream_tls_error}
          ) do
       {:answered, status} ->
-        {:close, {:close, state, status}}
+        {:close, {:close, state, status}, conn}
 
       {:none, parsed} ->
         emit_failure_recording(state, parsed, acc, 502, body,
@@ -7296,7 +7377,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         )
 
         send_inbound_status(state, 502, body)
-        {:close, {:close, state, 502}}
+        {:close, {:close, state, 502}, conn}
     end
   end
 
@@ -7336,7 +7417,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # are a 502. Wrapping (`classify_request_body_error/1`) is what tells the
   # two apart; a bare reason there is indistinguishable from an upstream that
   # framed badly.
-  defp record_request_body_failure(state, parsed, acc, reason) do
+  defp record_request_body_failure(state, conn, parsed, acc, reason) do
     reason = classify_request_body_error(reason)
     termination = Termination.classify(reason)
 
@@ -7360,7 +7441,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         )
     end
 
-    {:error, reason}
+    {:error, reason, conn}
   end
 
   defp continue_exchange(state, conn, %{prebuffered_body: raw_body} = parsed, acc) do
@@ -7377,19 +7458,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
         recv_phase(state, conn, parsed, acc)
 
-      {:error, reason, _conn} ->
+      {:error, reason, conn} ->
         # The whole body is buffer-resident (no inbound bytes consumed from
         # the client socket), so replaying it on a fresh worker is safe —
         # same rationale as the non-prebuffered clause's `body_mode == :none`
         # retry below, where replayability comes from body-absence instead.
         if transient_transport_error?(reason) do
-          {:retry, reason}
+          {:retry, reason, conn}
         else
           emit_failure_recording(state, parsed, acc, 502, upstream_502_body(parsed, reason),
             termination: reason
           )
 
-          {:error, reason}
+          {:error, reason, conn}
         end
     end
   end
@@ -7402,12 +7483,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:ok, state, conn, parsed, acc} ->
         recv_phase(state, conn, parsed, acc)
 
-      {:error, {:stream_filter_failed, failure}, _conn} ->
+      {:error, {:stream_filter_failed, failure}, conn} ->
         {parsed, reason} = streamed_failed(parsed, plan, :request, failure)
-        record_request_body_failure(state, parsed, acc, reason)
+        record_request_body_failure(state, conn, parsed, acc, reason)
 
-      {:error, reason, _conn} ->
-        record_request_body_failure(state, parsed, acc, reason)
+      {:error, reason, conn} ->
+        record_request_body_failure(state, conn, parsed, acc, reason)
     end
   end
 
@@ -7419,15 +7500,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:ok, state, conn, acc} ->
         recv_phase(state, conn, parsed, acc)
 
-      {:error, reason, _conn} ->
+      {:error, reason, conn} ->
         # Body streaming failed — if it was a transient transport error
         # AND we hadn't started consuming inbound (body_mode :none),
         # safe to retry. For body requests, partial inbound may have
         # been read so retry isn't safe.
         if parsed.body_mode == :none and transient_transport_error?(reason) do
-          {:retry, reason}
+          {:retry, reason, conn}
         else
-          record_request_body_failure(state, parsed, acc, reason)
+          record_request_body_failure(state, conn, parsed, acc, reason)
         end
     end
   end
@@ -7690,11 +7771,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             answer_response(state, conn, parsed, acc, upstream_status, upstream_headers, stop)
         end
 
-      {:error, :timeout, _conn} ->
+      {:error, :timeout, conn} ->
         handle_recv_head_timeout(state, conn, parsed, acc)
 
-      {:error, reason, _conn} ->
-        handle_recv_head_error(state, parsed, acc, reason)
+      {:error, reason, conn} ->
+        handle_recv_head_error(state, conn, parsed, acc, reason)
     end
   end
 
@@ -7765,7 +7846,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           "(#{parsed.method} #{parsed.host}) — retrying once on a fresh connection"
       )
 
-      {:retry, :timeout_on_reused_conn}
+      {:retry, :timeout_on_reused_conn, conn}
     else
       # Upstream took longer than `effective_read_timeout_ms` (the tenant's
       # `read_timeout_ms`, or a matched rule's `timeout_ms`) to
@@ -7789,17 +7870,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
              termination_for_status(504)
            ) do
         {:answered, status} ->
-          {:close, {:close, state, status}}
+          {:close, {:close, state, status}, conn}
 
         {:none, parsed} ->
           emit_failure_recording(state, parsed, acc, 504, failure_body)
           send_error(state, 504, failure_body)
-          {:close, {:close, state, 504}}
+          {:close, {:close, state, 504}, conn}
       end
     end
   end
 
-  defp handle_recv_head_error(state, parsed, acc, reason) do
+  defp handle_recv_head_error(state, conn, parsed, acc, reason) do
     # Upstream RST after we sent the request but before responding.
     # Whether the method may be re-sent is the retry policy's call
     # (`retry_permitted?/2`; the tenant default `:safe` is RFC 9110 §9.2.1's
@@ -7808,17 +7889,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # without buffering.
     if retry_permitted?(state, parsed) and parsed.body_mode == :none and
          transient_transport_error?(reason) do
-      {:retry, reason}
+      {:retry, reason, conn}
     else
       failure_body = upstream_502_body(parsed, reason)
 
       case on_error_answer(state, parsed, acc, failure_type(reason), 502, failure_body, reason) do
         {:answered, status} ->
-          {:close, {:close, state, status}}
+          {:close, {:close, state, status}, conn}
 
         {:none, parsed} ->
           emit_failure_recording(state, parsed, acc, 502, failure_body, termination: reason)
-          {:error, reason}
+          {:error, reason, conn}
       end
     end
   end
@@ -7845,7 +7926,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           termination_phase: :awaiting_response_head
         )
 
-        {:error, reason}
+        {:error, reason, conn}
     end
   end
 
@@ -7985,7 +8066,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:error, {:inbound_send_failed, {:response_body_refused, past}}, fold, conn} ->
         answer_past_hold(state, conn, past, fold, status, resp_headers)
 
-      {:error, reason, fold, _conn} ->
+      {:error, reason, fold, conn} ->
         discard_spool(fold)
 
         # `{:head_sent, _}` is spy_collect_chunk's overflow-leg signal that the
@@ -8021,11 +8102,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
               "(#{parsed.method} #{parsed.host}, status #{status}): #{inspect(reason)}"
           )
 
-          {:close, {:close, state, status}}
+          {:close, {:close, state, status}, conn}
         else
           # Nothing on the wire yet (still buffering under cap) — a 502 is the
           # correct client-visible error.
-          {:error, reason}
+          {:error, reason, conn}
         end
     end
   end
@@ -8092,7 +8173,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           termination_phase: :awaiting_response_head
         )
 
-        {:error, reason}
+        {:error, reason, conn}
 
       {:error, reason} ->
         discard_streamed_spool(out_spool)
@@ -8101,7 +8182,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           termination_phase: :awaiting_response_head
         )
 
-        {:error, reason}
+        {:error, reason, conn}
     end
   end
 
@@ -8150,15 +8231,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:error, {:stream_filter_failed, failure}} ->
         discard_streamed_spool(fold.out)
         {parsed, reason} = streamed_failed(parsed, plan, :response, failure)
-        streamed_after_head_failed(state, parsed, acc, status, reason)
+        streamed_after_head_failed(state, conn, parsed, acc, status, reason)
 
       {:error, reason} ->
         discard_streamed_spool(fold.out)
-        streamed_after_head_failed(state, parsed, acc, status, {:inbound_send_failed, reason})
+
+        streamed_after_head_failed(
+          state,
+          conn,
+          parsed,
+          acc,
+          status,
+          {:inbound_send_failed, reason}
+        )
     end
   end
 
-  defp finish_streamed_body({:error, reason, fold, _conn}, state, parsed, status, _headers, plan) do
+  defp finish_streamed_body({:error, reason, fold, conn}, state, parsed, status, _headers, plan) do
     discard_streamed_spool(fold.out)
 
     reason =
@@ -8176,19 +8265,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         other -> {parsed, other}
       end
 
-    streamed_after_head_failed(state, parsed, fold.rec, status, reason)
+    streamed_after_head_failed(state, conn, parsed, fold.rec, status, reason)
   end
 
   # The head is on the wire: the response cannot become an error status, so
   # it is recorded and the connection closed mid-body (`recv_body_phase/6`).
-  defp streamed_after_head_failed(state, parsed, acc, status, reason) do
+  defp streamed_after_head_failed(state, conn, parsed, acc, status, reason) do
     Logger.warning(
       "[H1PoolForwarder] streamed response body failed after head was sent " <>
         "(#{parsed.method} #{parsed.host}, status #{status}): #{failure_text(reason)}"
     )
 
     emit_failure_recording_with_status(state, parsed, acc, reason)
-    {:close, {:close, state, status}}
+    {:close, {:close, state, status}, conn}
   end
 
   # A step that set the content type changes the head sent and recorded, as
@@ -8431,7 +8520,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
           {:error, :spool_failed} ->
             emit_failure_recording_with_status(state, parsed, acc, :spool_failed)
-            {:error, :spool_failed}
+            {:error, :spool_failed, conn}
         end
 
       true ->
@@ -8469,7 +8558,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         )
 
         emit_failure_recording_with_status(state, parsed, acc, {:inbound_send_failed, reason})
-        {:close, {:close, state, status}}
+        {:close, {:close, state, status}, conn}
     end
   end
 
@@ -8569,7 +8658,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           termination_phase: :awaiting_response_head
         )
 
-        {:error, reason}
+        {:error, reason, conn}
     end
   end
 
@@ -9140,7 +9229,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         acc = append_response_trailers(acc, conn.response_trailers)
         finalize_exchange(state, conn, parsed, resp_headers, acc, status)
 
-      {:error, reason, acc, _conn} ->
+      {:error, reason, acc, conn} ->
         # Response body streaming failed mid-flight. The upstream status,
         # headers, and the body prefix captured before the failure are
         # already on the acc; record with the original status so the
@@ -9169,7 +9258,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # `H2HolderCodec` (RST_STREAM on mid-response upstream failure). We
         # preserve the real upstream `status` so the monitor/telemetry reflect
         # what the client actually received a head for.
-        {:close, {:close, state, status}}
+        {:close, {:close, state, status}, conn}
     end
   end
 
@@ -9257,8 +9346,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       :discard ->
         # Close-delimited body, non-keep-alive upstream response, or a
-        # poisoned worker — pool drops it.
-        {:close, {:close, state, status}}
+        # poisoned worker — pool drops it, and closes this conn's row.
+        {:close, {:close, state, status}, conn}
 
       {:error, :not_drained} ->
         # W8.17: the response has already been fully written to the inbound
@@ -9274,7 +9363,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             "(#{parsed.method} #{parsed.host}) — dropping the worker"
         )
 
-        {:close, {:close, state, status}}
+        {:close, {:close, state, status}, conn}
     end
   end
 

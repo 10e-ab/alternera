@@ -404,6 +404,106 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPoolTest do
 
       assert meta.reason == :caller_closed
     end
+
+    test "{:close, result, conn} closes the conn the caller dialed, once" do
+      # Accepted in the transaction, before the close: a connection closed
+      # while still in the backlog makes macOS's `accept` answer `:einval`
+      # (it did, both with `accept_only_upstream/0`'s loop and after the
+      # transaction).
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, port} = :inet.port(listener)
+
+      {:ok, pool} =
+        H1ConnectionPool.acquire("tenant-tel-closed", "127.0.0.1", port, :http, size: 1)
+
+      # The worker is checked out unconnected and dialed here, in the caller:
+      # the pool's copy of it never learns the socket, so only the caller's
+      # conn can close it (and its `outbound_connections` row).
+      assert {:ok, upstream_sock} =
+               H1ConnectionPool.transaction(pool, fn conn ->
+                 {:ok, conn} = H1Connection.connect(conn)
+                 {:ok, upstream_sock} = :gen_tcp.accept(listener, 1_000)
+                 {:close, upstream_sock, conn}
+               end)
+
+      # This test process is the caller and is still alive: the socket is
+      # closed because the pool closed the caller's conn, not by an owner exit.
+      assert {:error, :closed} = :gen_tcp.recv(upstream_sock, 0, 1_000)
+
+      assert_receive {:tel, [:reactive_proxy, :streaming, :h1_pool, :worker, :terminate], _,
+                      %{tenant_id: "tenant-tel-closed"} = meta},
+                     500
+
+      assert meta.reason == :caller_closed_conn
+    end
+
+    test "{:error, reason, conn} closes the conn the caller dialed, once, and surfaces the error" do
+      # Accepted in the transaction: see the `{:close, result, conn}` test.
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, port} = :inet.port(listener)
+
+      {:ok, pool} =
+        H1ConnectionPool.acquire("tenant-tel-error", "127.0.0.1", port, :http, size: 1)
+
+      test_pid = self()
+
+      # A dial that succeeded, then a failure later in the exchange: the
+      # conn that failed is the only copy that knows the socket.
+      assert {:error, :upstream_went_away} =
+               H1ConnectionPool.transaction(pool, fn conn ->
+                 {:ok, conn} = H1Connection.connect(conn)
+                 {:ok, upstream_sock} = :gen_tcp.accept(listener, 1_000)
+                 send(test_pid, {:upstream_sock, upstream_sock})
+                 {:error, :upstream_went_away, conn}
+               end)
+
+      assert_received {:upstream_sock, upstream_sock}
+      assert {:error, :closed} = :gen_tcp.recv(upstream_sock, 0, 1_000)
+
+      assert_receive {:tel, [:reactive_proxy, :streaming, :h1_pool, :worker, :terminate], _,
+                      %{tenant_id: "tenant-tel-error"} = meta},
+                     500
+
+      assert meta.reason == :caller_closed_conn
+    end
+
+    test "{:retry, reason, conn} closes the conn the caller dialed, once, and runs the fun again" do
+      # Accepted in the transaction: see the `{:close, result, conn}` test.
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, port} = :inet.port(listener)
+
+      {:ok, pool} =
+        H1ConnectionPool.acquire("tenant-tel-retry", "127.0.0.1", port, :http, size: 1)
+
+      test_pid = self()
+      attempts = :counters.new(1, [])
+
+      assert {:ok, :second_attempt} =
+               H1ConnectionPool.transaction(pool, fn conn ->
+                 :counters.add(attempts, 1, 1)
+
+                 case :counters.get(attempts, 1) do
+                   1 ->
+                     {:ok, conn} = H1Connection.connect(conn)
+                     {:ok, upstream_sock} = :gen_tcp.accept(listener, 1_000)
+                     send(test_pid, {:upstream_sock, upstream_sock})
+                     {:retry, :closed, conn}
+
+                   2 ->
+                     {:ok, :second_attempt, conn}
+                 end
+               end)
+
+      # Closed before the retry ran, by the pool closing the caller's conn.
+      assert_received {:upstream_sock, upstream_sock}
+      assert {:error, :closed} = :gen_tcp.recv(upstream_sock, 0, 1_000)
+
+      assert_receive {:tel, [:reactive_proxy, :streaming, :h1_pool, :worker, :terminate], _,
+                      %{tenant_id: "tenant-tel-retry"} = meta},
+                     500
+
+      assert meta.reason == :caller_closed_conn
+    end
   end
 
   describe "registry" do

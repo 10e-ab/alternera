@@ -168,7 +168,18 @@ reverse one. A target such as `HTTP://a/x`, `ws://a/x` or `a:80` would
 otherwise be routed, matched and recorded by `Host` and sent to that origin
 as it stands, naming another host. `CONNECT` is not judged by it.
 `proxy-authorization` and `proxy-connection` are dropped: the proxy is
-their sole consumer. And `Expect: 100-continue` is answered at the proxy
+their sole consumer. `Connection`, `Keep-Alive` and every field
+`Connection` names are dropped at the upstream write
+(`strip_connection_lines/1`, RFC 9110 §7.6.1), before the reverse
+`Host` and forwarded-headers policies run, so a client naming
+`X-Forwarded-For` drops its own copy and never the proxy's. They are
+dropped late, not at parse: the parsed list keeps them, so the client's
+keep-alive decision, dispatch, pipeline matching and the recording still
+see what the client sent. A named `Host`, `Content-Length` or
+`Transfer-Encoding` is sent all the same, because the upstream frames and
+routes the request by them. Without the strip, a client's
+`Connection: close` reached the upstream and closed a connection the pool
+meant to reuse. And `Expect: 100-continue` is answered at the proxy
 boundary. The codec writes `HTTP/1.1 100 Continue` to the client itself
 and strips the header, so the upstream never has to participate in the
 continuation handshake; an HTTP/1.0 client gets no interim response but
@@ -281,6 +292,24 @@ interim 1xx heads (seven are tolerated ahead of the final response).
 `confirm_drain/1`
 reports any of these to the codec, which drops the worker from the pool
 rather than race the upstream's `FIN` into a 502 on the next request.
+
+The codec drops a worker by handing back the conn it holds:
+`{:close, result, conn}`, `{:retry, reason, conn}` or
+`{:error, reason, conn}`. `run_checked_out/3` closes that conn in the
+caller, closing its `outbound_connections` row with this checkout's
+request count, and checks it in as `:closed`, so `terminate_worker/3`
+does not close it again; a retry then runs on a fresh worker and an
+error goes back to the codec as `{:error, reason}`. The pool's own copy
+cannot do it: workers are checked out unconnected (`h1_eager_dial` is off
+by default) and dialed by the caller, so the copy the pool keeps has no
+socket and no row id. Every drop in `H1PoolForwarder` and
+`Bridge.H2ToH1Translator` carries the conn, a failed dial included
+(its conn has no socket, and closing it is a no-op). The plain
+`{:close, result}`, `{:retry, reason}` and `{:error, reason}` remain in
+the contract and leave the close to `terminate_worker/3`, which records
+nothing for a worker dialed during that checkout. That is also what
+happens when the fun exits or raises: the conn is lost with it, the
+socket closes when the caller process exits, and the row stays open.
 
 A pooled connection is not assumed live. On check-in the socket is armed
 `{:active, :once}` so a real `FIN` or `RST` while the worker sits idle

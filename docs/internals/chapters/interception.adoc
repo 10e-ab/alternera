@@ -1154,7 +1154,10 @@ the grant
 socket on `127.0.0.1:0`, starts a task under `ReactiveProxy.TaskSupervisor`
 that accepts the one connection and runs
 `H1PoolForwarder.handle_connection/2` on it, and writes the request to
-the other end in absolute form with `connection: close`. The forward
+the other end in absolute form, with no `Connection` header: the handler
+serves one request because of its `:forward_call` option (the request's
+`keep_alive?` is set false once its head is read), answers and closes, so the upstream
+connection the call used stays in the pool for the next call. The forward
 port, its acceptor, the Authenticator and the tenant's connection slot
 are not involved: the handler is started pre-authenticated, as the
 CONNECT tunnel starts it, with `auth_info` built from the user as the
@@ -4310,7 +4313,8 @@ it the idempotency check has nothing to match against and every CREATE
 inserts a new test.
 
 `REACTIVE-PROXY-*` headers ride through to the upstream unchanged (the
-streaming path strips only `proxy-authorization` and `proxy-connection`),
+streaming path strips only `proxy-authorization`, `proxy-connection` and
+the hop-by-hop fields `Connection` names),
 so an instrumented client's headers are visible to the backend it is
 testing. A created test stores the request headers as recorded, prefix
 included. Two narrower rules apply instead: `TestFromExchange` never
