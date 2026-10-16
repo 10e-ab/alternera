@@ -19,6 +19,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   import ReactiveProxyWeb.Filters.RangeSelect
   import ReactiveProxyWeb.Filters.ReactiveFilterSelect
 
+  alias Phoenix.LiveView.JS
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Pipelines.Catalogue
@@ -28,6 +29,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   alias ReactiveProxy.Pipelines.StepVars
   alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  alias ReactiveProxyWeb.XmlFormatter
 
   # Helper to check if an Ash relationship is loaded
   defp loaded?(%Ash.NotLoaded{}), do: false
@@ -1507,12 +1509,35 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         >
           <span class="text-gray-600 dark:text-gray-300">Variables</span>
           <span
-            :for={{name, value} <- row.vars}
-            data-var={name}
+            :for={var <- row.vars}
+            :if={var.fold == nil}
+            data-var={var.name}
             class="ml-1 font-mono text-gray-600 dark:text-gray-300 break-all"
           >
-            {name} = {value}
+            {var.name} = {var.text}
           </span>
+          <%!-- A JSON object or array, or XML, folded under its name, kind
+               and size (`folded_var/1`): a decoded body would otherwise be
+               one unreadable line. No icon (the native marker), so nothing
+               here trips the stream carve-out; `open` is the browser's, so
+               a re-render does not fold it again. --%>
+          <details
+            :for={var <- row.vars}
+            :if={var.fold}
+            data-var={var.name}
+            data-var-kind={var.fold.kind}
+            phx-mounted={JS.ignore_attributes(["open"])}
+            class="mt-1"
+          >
+            <summary class="cursor-pointer select-none font-mono text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
+              {var.name}
+              <span class="ml-1 px-1 py-0.5 rounded font-sans font-medium bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300">
+                {var.fold.kind}
+              </span>
+              <span class="ml-1 font-sans text-gray-500 dark:text-gray-400">{var.fold.size}</span>
+            </summary>
+            <pre class="mt-1 font-mono text-xs text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-2 max-h-96 overflow-auto whitespace-pre-wrap break-all">{var.fold.pretty}</pre>
+          </details>
         </div>
         <div
           :if={row.response}
@@ -1637,7 +1662,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       skipped: List.wrap(detail(step, :skipped_entries)),
       response: response,
       bodies: bodies,
-      vars: shown_vars(step, assigns.vars_scope, marks)
+      vars: step |> shown_vars(assigns.vars_scope, marks) |> Enum.map(&folded_var/1)
     }
   end
 
@@ -1870,6 +1895,50 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         vars |> StepVars.shown(tenant_id, scope, marks) |> Enum.sort()
     end
   end
+
+  # A shown variable, folded when its text is a JSON object or array (a
+  # decoded body: pretty-printed in its own key order) or XML that
+  # `XmlFormatter` pretty-prints; `fold: nil` otherwise, shown inline as
+  # `name = text`. The text is already masked and cut (`StepVars.shown/4`):
+  # a mask marker or a cut value's `head… (cut, N bytes)` does not parse, so
+  # it stays inline as it is.
+  defp folded_var({name, text}) do
+    %{name: name, text: text, fold: fold(text)}
+  end
+
+  defp fold(text) when is_binary(text) do
+    trimmed = String.trim_leading(text)
+
+    cond do
+      String.starts_with?(trimmed, ["{", "["]) -> json_fold(text)
+      String.starts_with?(trimmed, "<") -> xml_fold(text)
+      true -> nil
+    end
+  end
+
+  defp fold(_text), do: nil
+
+  defp json_fold(text) do
+    case Jason.decode(text, objects: :ordered_objects) do
+      {:ok, value} when is_list(value) or is_struct(value, Jason.OrderedObject) ->
+        %{kind: "JSON", size: var_size(text), pretty: Jason.encode!(value, pretty: true)}
+
+      _not_a_container ->
+        nil
+    end
+  end
+
+  defp xml_fold(text) do
+    case XmlFormatter.prettify_xml(text) do
+      {:ok, pretty} ->
+        %{kind: "XML", size: var_size(text), pretty: String.trim_trailing(pretty)}
+
+      :error ->
+        nil
+    end
+  end
+
+  defp var_size(text), do: FormatHelpers.format_bytes(byte_size(text))
 
   # The URLs a summary names (a Request step's `calls`) are shown as the
   # exchange's URL is: masked under the scope the variables are, when one
