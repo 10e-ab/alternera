@@ -351,10 +351,10 @@ short of the end of the range: the count says how many there are, and
 
 ### Cancelling a search
 
-A chunk that has not answered after 65 seconds ends the search with
+A chunk that has not answered after 105 seconds ends the search with
 "Search timed out". The database gives up on a single search query after
 30 seconds. Whoever runs the proxy sets that limit for every tenant
-(`SEARCH_STATEMENT_TIMEOUT_MS`), and the 65 seconds moves with it. **Cancel**, on the panel and on the timeline header,
+(`SEARCH_STATEMENT_TIMEOUT_MS`), and the 105 seconds moves with it. **Cancel**, on the panel and on the timeline header,
 stops the scan and the row count. After **Cancel** column sorting is
 off unless the row count had finished and is under the threshold, and a
 column sort in effect goes back to Timestamp (see

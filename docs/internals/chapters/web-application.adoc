@@ -113,12 +113,17 @@ search cannot starve the main pool. Its connections carry a PostgreSQL
 `statement_timeout` of 30 s (`SEARCH_STATEMENT_TIMEOUT_MS`, at least
 1000). The setting is instance-wide rather than per tenant because every
 tenant shares the pool: it bounds how long one search holds one of its
-connections. The client-side limits derive from it.
-`SearchRepo.query_timeout_ms/0` adds 5 s for the Ash read, the chunk
-boundary query and the timeline bucket queries, so PostgreSQL cancels
-first. The page's search watchdog adds a further 30 s for a pool checkout
-(65 s by default). The timeline watchdog, which covers a whole timeline
-load, is three statement timeouts and never less than 90 s. Every search
+connections. `SearchRepo.init/2` also sets the repo's default query
+`:timeout` to the statement timeout plus 5 s (`SearchRepo.query_timeout_ms/0`),
+so PostgreSQL cancels first. Without it every query would take Ecto's 15 s
+default, Ash reads included, since AshPostgres passes no timeout of its own.
+Ash's task around a search read gets a further 5 s. The page's search
+watchdog is re-armed per chunk and covers the chunk's boundary query and its
+Ash read plus 30 s for pool checkouts (105 s by default). The timeline
+watchdog is re-armed per batch task and covers that task's five bucket
+queries plus 30 s (205 s by default). The synchronous sort and page path
+keeps a fixed 10 s because it blocks the LiveView. When that limit kills the
+read, Postgrex sends a cancel request as it drops the connection. Every search
 carries an explicit UUIDv7 id range (the time range, or the chunk's
 window), so the WebSocket and SSL error types' primary reads never
 trigger `LimitDefaultDateRange`'s 24-hour default. The two schemaless queries

@@ -23,12 +23,6 @@ defmodule ReactiveProxy.Search.Timeline do
 
   @slow_query_threshold_ms 500
 
-  @doc """
-  Ecto query timeout shared by all timeline modules: `SearchRepo`'s
-  `statement_timeout` plus headroom, so PostgreSQL cancels first.
-  """
-  def query_timeout, do: ReactiveProxy.SearchRepo.query_timeout_ms()
-
   @doc "Slow-query warning threshold (ms) shared by all timeline modules."
   def slow_query_threshold_ms, do: @slow_query_threshold_ms
 
@@ -179,7 +173,7 @@ defmodule ReactiveProxy.Search.Timeline do
       )
       |> select([e], count(e.id))
 
-    {time_us, result} = :timer.tc(fn -> repo().one(query, timeout: query_timeout()) end)
+    {time_us, result} = :timer.tc(fn -> repo().one(query) end)
 
     time_ms = div(time_us, 1000)
 

@@ -56,7 +56,7 @@ defmodule ReactiveProxy.Search.TimelineBodySize do
       })
 
     {time_us, result} =
-      :timer.tc(fn -> Timeline.repo().one(query, timeout: Timeline.query_timeout()) end)
+      :timer.tc(fn -> Timeline.repo().one(query) end)
 
     time_ms = div(time_us, 1000)
 
