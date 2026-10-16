@@ -65,7 +65,7 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
     {"error", %{in: :error, name: "type"},
      %{
        "name" =>
-         "one of type, message, step_id, status, attempt, step (the failed step: id, plugin, description, pipeline_id, pipeline_name), request (a Request step's call: method, url, query) or response (the response that failed it: status, content_type, exchange_id, and with the step's error_response on headers, body, body_truncated)"
+         "one of type, message, step_id, status, attempt, step (the failed step: id, plugin, description, pipeline_id, pipeline_name), request (a Request step's call: method, url, query) or response (the response that failed it: status, headers, content_type, body, body_truncated, exchange_id)"
      }, "The error a catch or On error handles (read only)."}
   ]
 

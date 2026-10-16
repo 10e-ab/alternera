@@ -362,7 +362,7 @@ Besides its type, message and status, the error names what failed:
 |---|---|---|
 | `step` | any step's failure | `id`, `plugin`, `description`, `pipeline_id`, `pipeline_name` of the step that failed; a failure inside a [called pipeline](#the-call-pipeline-plugin) names the called pipeline's step |
 | `request` | a [Request](#the-request-plugin) step's failure | the call: `method`, `url` (scheme, host, port and path: `https://api.example.com:443/v2/orders`) and `query` (the parameters by name); a [secret](#tenant-variables-and-secrets) in them is its reference, never the value |
-| `response` | a Request step's `http_status` failure | the response that failed it: `status`, `content_type` and `exchange_id`, the call's own exchange; with the step's **Response on the error** on (`error_response`), also `headers` (lower-case names) and `body` (JSON when it parses, else text; at most the tenant's body inspection cap and 1 MiB, `body_truncated` true when it was cut; left out when it is not text) |
+| `response` | a Request step's `http_status` failure | the response that failed it: `status`, `headers` (lower-case names), `content_type`, `body` (JSON when it parses, else text; at most the tenant's body inspection cap and 1 MiB, `body_truncated` true when it was cut; left out when it is not text) and `exchange_id`, the call's own exchange |
 
 A template reads each whole or at a dot path inside it,
 `${error.step.pipeline_name}`, `${error.request.url}`,
@@ -372,8 +372,11 @@ and a **Path**. A recorded execution keeps them redacted as the
 exchange's own would be: the query by the tenant's query parameters, the
 response headers as headers, the body by the body patterns, and a body
 over 64 KiB cut. A template that writes them into a header or a body
-sends them as they are: redaction applies to what is recorded, so turn
-on **Response on the error** only where the response may go on.
+sends them as they are: redaction applies to what is recorded. A service
+may echo the request back, an error page or a `Location` quoting the
+URL, so send a credential in a header rather than the URL (a forward-side
+pipeline's choice), and copy `${error.response.body}` into an answer
+only where what the service said may reach the client.
 
 An **upstream failure** reaches On error too: the upstream could not be
 reached, reset the request or closed its connection before answering
@@ -2237,14 +2240,10 @@ selected from that response goes with the error, under the variable the
 row would have written: `${error.outputs.order_etag}` in a template, an
 **Error** condition on **outputs** with that name in a branch or catch.
 A row that writes no variable is named after its output (`status`,
-`headers.etag`). The call and the response's status go with the error
-as `${error.request.…}` and `${error.response.…}`
-([the error's details](#the-errors-details)). The response's headers and
-body go with it only when **Response on the error** (`error_response`)
-is on: a service may echo the request back, an error page or a
-`Location` quoting the URL with the credential a forward-side pipeline
-added, so an On error elsewhere reads them only from a step that asks
-for it. A failed
+`headers.etag`). The call and the response, its headers and body
+included, go with the error as `${error.request.…}` and
+`${error.response.…}` ([the error's details](#the-errors-details)), so
+an On error elsewhere can answer with what the service said. A failed
 call keeps its type: `blocked` (an address or protocol the tenant does
 not allow), `connection`, `tls`, `timeout`, `unavailable`,
 `forward_pipeline_failed` (a forward-side pipeline failed the call),

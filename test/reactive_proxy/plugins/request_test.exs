@@ -233,7 +233,7 @@ defmodule ReactiveProxy.Plugins.RequestTest do
       ])
 
       assert %Result{status: :error, error: %Error{} = error} =
-               run(settings(%{"error_response" => true}))
+               run(settings())
 
       assert error.request == %{
                "method" => "POST",
@@ -257,20 +257,8 @@ defmodule ReactiveProxy.Plugins.RequestTest do
       assert %{"id" => "call-service", "plugin" => "request", "pipeline_id" => "p"} = error.step
     end
 
-    test "without error_response the error keeps the status, not the headers or the body" do
-      script([{:ok, 403, ~s({"echo":"secret"}), [{"Content-Type", "application/json"}]}])
-
-      assert %Result{error: %Error{response: response}} = run(settings())
-
-      assert response == %{
-               "status" => 403,
-               "content_type" => "application/json",
-               "exchange_id" => "call-403"
-             }
-    end
-
     test "a text body stays text, and one over the cap is cut and kept as text" do
-      on = settings(%{"error_response" => true})
+      on = settings()
       script([{:ok, 500, "plain failure"}])
       assert %Result{error: %Error{response: %{"body" => "plain failure"}}} = run(on)
 

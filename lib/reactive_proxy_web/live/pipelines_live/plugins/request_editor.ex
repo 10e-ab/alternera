@@ -77,7 +77,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
   }
 
   @keys ~w(direction method url headers source targets proxy_user_id success_statuses
-           follow_redirects error_response retry)
+           follow_redirects retry)
 
   @fixed_origin "The scheme, host and port are fixed; only the path and query take ${…}"
 
@@ -245,12 +245,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
     if value == "true",
       do: put_settings(socket, Map.put(settings, "follow_redirects", true)),
       else: put_settings(socket, Map.delete(settings, "follow_redirects"))
-  end
-
-  defp field_change(socket, settings, "error-response", value) do
-    if value == "true",
-      do: put_settings(socket, Map.put(settings, "error_response", true)),
-      else: put_settings(socket, Map.delete(settings, "error_response"))
   end
 
   defp field_change(socket, settings, "send-body", value) do
@@ -605,15 +599,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
               checked={@values["follow_redirects"] == true}
               target={@myself}
             />
-            <.check
-              id={"#{@prefix}-error-response"}
-              label="Response on the error"
-              checked={@values["error_response"] == true}
-              target={@myself}
-            />
           </div>
           <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-            Comma-separated: 2xx, 201 or 200-204. Any other status fails the step with http_status. Redirects followed: at most 5, to the same origin. Response on the error: a failed call's response headers and body are readable as error.response.headers and error.response.body; off by default, since a service may echo the credentials back.
+            Comma-separated: 2xx, 201 or 200-204. Any other status fails the step with http_status. Redirects followed: at most 5, to the same origin.
           </p>
         </div>
 

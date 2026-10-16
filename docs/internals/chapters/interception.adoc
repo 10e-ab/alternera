@@ -1015,15 +1015,14 @@ outputs:, header_vars:, request:, response:}}` instead of a bare status
 `request` is `%{"method", "url", "query"}` from the call's shown URL
 with secret references unstamped (`WireSecrets.unstamp/1`), the URL
 written as scheme, host, port and path; on `http_status` also `response`,
-`%{"status", "content_type", "exchange_id"}`, and with the step's
-`error_response` on also `"headers"`, `"body"` and `"body_truncated"`,
-the body read before it is released (`Request.keep_error_body/2`, at most
-`Error.max_body_bytes/1`: the tenant's `body_inspect_max_bytes`, at most
-1 MiB, cut on a character boundary; decoded when it is whole JSON, left
-out when it is not UTF-8). It is off by default, since a service may echo
-the request, and with it a credential a forward-side pipeline added, back
-in an error page or a `Location`, and WireSecrets cannot keep a value out
-of what an upstream writes. With it comes what the step's non-body rows selected
+`%{"status", "headers", "content_type", "body", "body_truncated",
+"exchange_id"}`, the body read before it is released
+(`Request.keep_error_body/2`, at most `Error.max_body_bytes/1`: the
+tenant's `body_inspect_max_bytes`, at most 1 MiB, cut on a character
+boundary; decoded when it is whole JSON, left out when it is not UTF-8).
+A service may echo the request back, and WireSecrets cannot keep a value
+out of what an upstream writes, so a credential a forward-side pipeline
+adds belongs in a header, not the URL. With it comes what the step's non-body rows selected
 (`Targets.selected/2`, keyed by the variable a row writes, else
 `output` or `output.key`). The step still writes nothing. A template
 reads `step`, `request` and `response` whole or at a path,

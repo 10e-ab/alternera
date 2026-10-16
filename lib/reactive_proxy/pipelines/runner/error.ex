@@ -29,11 +29,10 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
       parameters by name); a secret reference in it is the reference, as
       the step's settings write it, never the value; or nil.
     * `response` — the final response a Request step's call got when that
-      response is the failure (`http_status`): `"status"`,
-      `"content_type"`, `"exchange_id"` (the call's own exchange), and,
-      when the step asks for them (`error_response`), `"headers"`
-      (lower-case names), `"body"` (JSON when it parses, else text, at
-      most `max_body_bytes/1`) and `"body_truncated"`; or nil.
+      response is the failure (`http_status`): `"status"`, `"headers"`
+      (lower-case names), `"content_type"`, `"body"` (JSON when it
+      parses, else text, at most `max_body_bytes/1`), `"body_truncated"`,
+      `"exchange_id"` (the call's own exchange); or nil.
 
   Errors travel as plain data, so a compiled module and the recording can
   carry them.

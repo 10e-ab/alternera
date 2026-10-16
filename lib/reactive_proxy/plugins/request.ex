@@ -16,7 +16,6 @@ defmodule ReactiveProxy.Plugins.Request do
         "proxy_user_id" => "0192…",
         "success_statuses" => ["2xx"],
         "follow_redirects" => false,
-        "error_response" => false,
         "retry" => %{"max_attempts" => 3, "delay_ms" => 200, "backoff" => "exponential",
                      "on" => ["5xx", "connection", "timeout"]}}
 
@@ -61,11 +60,10 @@ defmodule ReactiveProxy.Plugins.Request do
 
   A failure carries the call on the error (`error.request`: method, URL
   and query, a secret as its reference) and, on `http_status`, the
-  response that failed it (`error.response`: status, content type, the
-  call's exchange id). The response's headers and body go on it only with
-  `error_response` on: a service may echo the request back, an error page
-  or a `Location` quoting the URL with what a forward-side pipeline put in
-  it, so they reach a shared On error only where the step asks for them.
+  response that failed it (`error.response`: status, headers, content
+  type, body, the call's exchange id). A service may echo the request
+  back (an error page or a `Location` quoting the URL), so a credential a
+  forward-side pipeline sends belongs in a header, not the URL.
 
   `retry` re-sends the call: at most `max_attempts` attempts, `delay_ms`
   between them growing by `backoff`, on the outcomes `on` lists (`5xx`,
@@ -149,7 +147,6 @@ defmodule ReactiveProxy.Plugins.Request do
          {:ok, user} <- proxy_user(settings),
          {:ok, statuses} <- success_statuses(settings),
          {:ok, follow?} <- follow_redirects(settings),
-         {:ok, error_response?} <- error_response(settings),
          {:ok, retry} <- retry(settings) do
       {:ok,
        %{
@@ -164,7 +161,6 @@ defmodule ReactiveProxy.Plugins.Request do
          proxy_user_id: user,
          success_statuses: statuses,
          follow_redirects: follow?,
-         error_response: error_response?,
          retry: retry
        }}
     else
@@ -452,13 +448,6 @@ defmodule ReactiveProxy.Plugins.Request do
     case Map.get(settings, "follow_redirects", false) do
       flag when is_boolean(flag) -> {:ok, flag}
       _ -> {:error, "follow_redirects is true or false"}
-    end
-  end
-
-  defp error_response(settings) do
-    case Map.get(settings, "error_response", false) do
-      flag when is_boolean(flag) -> {:ok, flag}
-      _ -> {:error, "error_response is true or false"}
     end
   end
 
@@ -900,7 +889,7 @@ defmodule ReactiveProxy.Plugins.Request do
             |> failed_outputs(status, response)
             |> Map.merge(%{
               request: call_details(request),
-              response: response_details(response, opts)
+              response: response_details(response)
             })
 
           {:error, type, message, extra}
@@ -1163,36 +1152,26 @@ defmodule ReactiveProxy.Plugins.Request do
   end
 
   # The response that is the failure as the error carries it
-  # (`error.response`): its status, content type and the call's exchange
-  # id; its headers and body only when the step asks for them
-  # (`error_response`), since a service may echo the request back (an
-  # error page or a `Location` quoting the URL). The body as
-  # `keep_error_body/2` read it, JSON when it parses, else text; a body
-  # that is not UTF-8 text is left out.
-  defp response_details(response, opts) do
+  # (`error.response`): its status, headers, content type, the call's
+  # exchange id and its body as `keep_error_body/2` read it, JSON when it
+  # parses, else text; a body that is not UTF-8 text is left out.
+  defp response_details(response) do
     headers = Location.headers(response)
 
-    details = %{
+    {body, truncated?} =
+      case Map.get(response, :error_body) do
+        {kept, truncated?} -> {kept, truncated?}
+        nil -> {inline_body(response.body), false}
+      end
+
+    %{
       "status" => response.status,
+      "headers" => headers,
       "content_type" => Map.get(headers, "content-type"),
+      "body" => decoded_error_body(body, truncated?),
+      "body_truncated" => truncated?,
       "exchange_id" => Map.get(response, :exchange_id)
     }
-
-    if Map.get(opts, :error_response) == true do
-      {body, truncated?} =
-        case Map.get(response, :error_body) do
-          {kept, truncated?} -> {kept, truncated?}
-          nil -> {inline_body(response.body), false}
-        end
-
-      Map.merge(details, %{
-        "headers" => headers,
-        "body" => decoded_error_body(body, truncated?),
-        "body_truncated" => truncated?
-      })
-    else
-      details
-    end
   end
 
   defp inline_body(body) when is_binary(body), do: body
@@ -1209,10 +1188,10 @@ defmodule ReactiveProxy.Plugins.Request do
     end
   end
 
-  # The response body an `http_status` error keeps when the step asks for
-  # it (`error_response`), read before the body is released: at most the
-  # error body cap, cut on a character boundary, and whether it was cut.
-  defp keep_error_body(response, %{error_response: true} = opts) do
+  # The response body an `http_status` error keeps, read before the body
+  # is released: at most the error body cap, cut on a character boundary,
+  # and whether it was cut.
+  defp keep_error_body(response, opts) do
     cap = error_body_cap(Map.get(opts, :tenant_id))
 
     bytes =
@@ -1232,8 +1211,6 @@ defmodule ReactiveProxy.Plugins.Request do
         Map.put(response, :error_body, {bytes, false})
     end
   end
-
-  defp keep_error_body(response, _opts), do: response
 
   defp read_prefix(path, count) do
     case File.open(path, [:read, :binary], &IO.binread(&1, count)) do
@@ -1498,14 +1475,6 @@ defmodule ReactiveProxy.Plugins.Request do
         values: ["true", "false"],
         description:
           "Whether a redirect is followed: at most #{@max_redirects}, to the same origin, each a call of its own. Off by default, and then a redirect is a status like any other."
-      },
-      %{
-        key: "error_response",
-        type: :enum,
-        required: false,
-        values: ["true", "false"],
-        description:
-          "Whether the headers and body of a response that fails the call with `http_status` go on the error, as `error.response.headers` and `error.response.body` (its status and content type always do). Off by default: a service may echo the request, credentials a forward-side pipeline added included, so a catch or On error gets them only where the step asks for them."
       },
       %{
         key: "retry",
