@@ -226,6 +226,83 @@ defmodule ReactiveProxy.Plugins.RequestTest do
       refute Map.has_key?(vars(result), "result")
     end
 
+    test "an http_status failure carries the call, the response and its JSON body" do
+      script([
+        {:ok, 403, ~s({"error":{"code":403,"message":"key not valid"}}),
+         [{"Content-Type", "application/json"}, {"X-Trace", "a"}]}
+      ])
+
+      assert %Result{status: :error, error: %Error{} = error} =
+               run(settings())
+
+      assert error.request == %{
+               "method" => "POST",
+               "url" => "https://api.example.com:443/v2/translate",
+               "query" => %{"lang" => "sv"}
+             }
+
+      assert %{
+               "status" => 403,
+               "headers" => %{"content-type" => "application/json", "x-trace" => "a"},
+               "content_type" => "application/json",
+               "body" => body,
+               "body_truncated" => false,
+               "body_binary" => false,
+               "exchange_id" => "call-403"
+             } = error.response
+
+      # JSON as a variable holds it: decoded, key order kept.
+      assert Jason.decode!(Jason.encode!(body)) ==
+               %{"error" => %{"code" => 403, "message" => "key not valid"}}
+
+      assert %{"id" => "call-service", "plugin" => "request", "pipeline_id" => "p"} = error.step
+    end
+
+    test "a text body stays text, and one over the cap is cut and kept as text" do
+      on = settings()
+      script([{:ok, 500, "plain failure"}])
+      assert %Result{error: %Error{response: %{"body" => "plain failure"}}} = run(on)
+
+      big = ~s({"a":") <> String.duplicate("é", 600_000) <> ~s("})
+      script([{:ok, 500, big}])
+
+      assert %Result{error: %Error{response: %{"body" => body, "body_truncated" => true}}} =
+               run(on)
+
+      assert is_binary(body) and String.valid?(body)
+      assert byte_size(body) <= Error.max_body_bytes(nil)
+    end
+
+    test "a body that is not text is left out, and body_binary says there was one" do
+      script([{:ok, 500, <<0xFF, 0xFE, 0x00, 0x01>>}])
+
+      assert %Result{error: %Error{response: %{"body" => nil, "body_binary" => true}}} =
+               run(settings())
+
+      script([{:ok, 500, ""}])
+
+      assert %Result{error: %Error{response: %{"body_binary" => false}}} = run(settings())
+    end
+
+    test "the call's query: a repeated parameter joined, a malformed one kept as sent" do
+      script([{:error, "connection", "refused"}])
+
+      settings = settings(%{"url" => "https://api.example.com/v2/x?a=1&a=2&bad=%zz&sp=a+b"})
+
+      assert %Result{error: %Error{type: "connection", request: request}} = run(settings)
+      assert request["query"] == %{"a" => "1, 2", "bad" => "%zz", "sp" => "a b"}
+    end
+
+    test "a failure without a response carries the call only" do
+      script([{:error, "connection", "refused"}])
+
+      assert %Result{error: %Error{type: "connection", status: 502} = error} = run(settings())
+      assert error.response == nil
+
+      assert %{"method" => "POST", "url" => "https://api.example.com:443/v2/translate"} =
+               error.request
+    end
+
     test "a failed call keeps its type and the status On error reads" do
       for {type, status} <- [
             {"blocked", 403},

@@ -165,7 +165,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
     ]
   }
 
-  @error_fields ~w(type message step_id status attempt outputs)
+  @error_fields ~w(type message step_id status attempt outputs step request response)
 
   @input_class "w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
 
@@ -888,6 +888,15 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         opts={@opts}
         label="Output"
         placeholder="a variable a To row writes"
+      />
+      <.field_input
+        :if={Map.get(@condition, "name") in ~w(step request response)}
+        key={@key}
+        field="path"
+        condition={@condition}
+        opts={@opts}
+        label="Path"
+        placeholder="path, e.g. status or body.error.code (optional)"
       />
       <.field_select
         key={@key}

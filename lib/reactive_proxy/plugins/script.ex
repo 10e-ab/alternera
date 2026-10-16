@@ -121,6 +121,21 @@ defmodule ReactiveProxy.Plugins.Script do
       else: [direction]
   end
 
+  # A script that reads no body and writes only variables (its result and
+  # its outputs rows) can run in either phase of its side (`neutral?/1`).
+  @impl true
+  def neutral?(%{source: source, direction: direction} = opts) when is_binary(source) do
+    requirements(opts) == [direction] and
+      vars_only?(target(opts)) and
+      Enum.all?(Map.get(opts, :outputs) || [], &vars_only?(Map.get(&1, :to)))
+  end
+
+  def neutral?(_opts), do: false
+
+  defp vars_only?(nil), do: true
+  defp vars_only?(%{in: :vars}), do: true
+  defp vars_only?(_location), do: false
+
   # A Stream script (`each`, 046 3c) streams on its own body: the proxy
   # calls `each` per element as the array arrives (`stream_chunk/2`).
   # `Settings` refuses one that reads its whole body or writes elsewhere,

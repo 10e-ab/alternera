@@ -219,6 +219,14 @@ defmodule ReactiveProxy.Plugins.Transform do
 
   def requirements(_opts), do: []
 
+  # A Transform from anything but its body to a variable can run in either
+  # phase of its side (`neutral?/1`).
+  @impl true
+  def neutral?(%{direction: direction, target: %{in: :vars}} = opts),
+    do: requirements(opts) == [direction]
+
+  def neutral?(_opts), do: false
+
   @impl true
   def exchange?(opts), do: not in_place?(opts)
 

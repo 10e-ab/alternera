@@ -63,8 +63,10 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
      "A variable of the exchange: set in one phase, read in a later one."},
     {"response_status", %{in: :response_status}, %{}, "The response status code."},
     {"error", %{in: :error, name: "type"},
-     %{"name" => "one of type, message, step_id, status, attempt"},
-     "The error a catch or On error handles (read only)."}
+     %{
+       "name" =>
+         "one of type, message, step_id, status, attempt, step (the failed step: id, plugin, description, pipeline_id, pipeline_name), request (a Request step's call: method, url, query) or response (the response that failed it: status, headers, content_type, body, body_truncated, body_binary, exchange_id)"
+     }, "The error a catch or On error handles (read only)."}
   ]
 
   @doc "The plugins and the vocabulary: what `describe_pipelines` returns."
@@ -299,6 +301,8 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
         "name" => "the error field",
         "key" =>
           "with name outputs: a value the failed step's To rows selected, by the variable a row writes, else its output (headers.etag)",
+        "path" =>
+          "with name step, request or response: optional, a dot path inside it (status, body.error.code, url)",
         "value" => "compared as text"
       },
       sections: Sections.names()

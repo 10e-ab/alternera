@@ -37,6 +37,16 @@ defmodule ReactiveProxy.Plugins.RequestTenantVariablesTest do
     end
   end
 
+  defmodule FailingCall do
+    @moduledoc false
+    @behaviour ReactiveProxy.Proxy.ForwardCall
+
+    @impl true
+    def request(_call, _opts) do
+      {:ok, %{status: 401, headers: [], body: ~s({"error":"denied"}), exchange_id: "call-401"}}
+    end
+  end
+
   @user "0192f0c4-0000-7000-8000-000000000001"
 
   setup do
@@ -154,5 +164,24 @@ defmodule ReactiveProxy.Plugins.RequestTenantVariablesTest do
     refute serialized =~ "s3cr3t"
     assert entry["record"]["request"]["url"] =~ "{{secret.TOKEN}}"
     assert ["X-Api-Key", "k={{secret.TOKEN}}"] in entry["record"]["request"]["headers"]
+  end
+
+  test "a failed call's error names the call with the reference, never the value",
+       %{tenant: tenant} do
+    Application.put_env(:reactive_proxy, :forward_call, FailingCall)
+    token = WireSecrets.new_token()
+
+    %Runner.Result{status: :error, error: error} =
+      Runner.run_request(pipeline(tenant), Map.put(request(tenant), :secret_token, token))
+
+    assert error.request == %{
+             "method" => "GET",
+             "url" => "https://api.example.com:443/v2/orders",
+             "query" => %{"key" => "{{secret.TOKEN}}", "page" => "1"}
+           }
+
+    refute inspect(error) =~ token
+
+    refute inspect(error, limit: :infinity, printable_limit: :infinity) =~ "s3cr3t"
   end
 end

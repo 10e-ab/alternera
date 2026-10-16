@@ -287,8 +287,10 @@ defmodule ReactiveProxy.Pipelines.Matcher do
       response;
     * `error` — `name` (`type`, `message`, `step_id`, `status`,
       `attempt`, or `outputs` with a `key`: a value the failed step's To
-      rows selected, `Runner.Error`'s `outputs`), `operator` and `value`
-      as for `var`; never holds outside a catch or On error.
+      rows selected, `Runner.Error`'s `outputs`; or `step`, `request` or
+      `response`, the failed step and its call, with an optional `path`
+      inside it, as for `var`), `operator` and `value` as for `var`;
+      never holds outside a catch or On error.
 
   `negate` inverts any of them.
   """
@@ -323,6 +325,8 @@ defmodule ReactiveProxy.Pipelines.Matcher do
     compare_value(condition, found)
   end
 
+  @error_details ["step", "request", "response"]
+
   defp evaluate_node_condition(%{"type" => "error"} = condition, subject) do
     case Map.get(subject, :error) do
       nil ->
@@ -333,6 +337,7 @@ defmodule ReactiveProxy.Pipelines.Matcher do
           case Map.get(condition, "name") do
             # A value the failed step's To rows selected, by its `key`.
             "outputs" -> output_value(Map.get(error, :outputs), Map.get(condition, "key"))
+            name when name in @error_details -> error_detail(error, name, condition)
             name -> error |> Map.from_struct() |> Map.get(error_field(name))
           end
 
@@ -374,6 +379,21 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   }
 
   defp error_field(name), do: Map.get(@error_fields, name, :type)
+
+  # The failed step and its call (`Runner.Error`), read at the condition's
+  # `path` as a variable is.
+  defp error_detail(error, name, condition) do
+    case Map.get(error, String.to_existing_atom(name)) do
+      nil ->
+        nil
+
+      detail ->
+        case JsonPath.dig(detail, JsonPath.segments(Map.get(condition, "path"))) do
+          {:ok, found} -> found
+          _ -> nil
+        end
+    end
+  end
 
   defp output_value(%{} = outputs, key) when is_binary(key), do: Map.get(outputs, key)
   defp output_value(_outputs, _key), do: nil

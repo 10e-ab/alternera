@@ -152,6 +152,9 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     "call" => """
     settings: {"pipeline_id": "<id>"}. Runs the called pipeline's section
     for the current phase on the exchange; its failures are this step's.
+    A called step that reads no body and writes only variables runs in the
+    first phase the Call runs in, so a shared pipeline of such steps works
+    from a head step and from a choice that waits for the body alike.
     A pipeline another calls cannot be deleted.
     """,
     "validate" => """
@@ -230,7 +233,9 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     {"type": "choice", "branches": [{"when": [<condition>...], "steps": [<node>...]}],
      "otherwise": [<node>...]} runs the first branch whose conditions hold
     (after a body step it waits for the body, so it sees the variables body
-    steps wrote; no Rewrite or Configuration inside such a choice);
+    steps wrote; no Rewrite or Configuration inside such a choice; a step
+    that reads no body and writes only variables, a Script, Transform or
+    Request, runs there in the body phase);
     {"type": "try", "steps": [<node>...], "catches": [{"errors": ["timeout", ...],
      "when": [<condition>...], "steps": [<node>...], "then": "continue|propagate"}]}
     runs the first catch that matches a failure in its steps. Branch and
@@ -241,7 +246,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     (both On send and On error only; a header condition reads the request) and
     {"type": "error", "name": "#{ops(SectionsCheck.error_fields())}", "operator": ..., "value": ...}
     ("outputs" takes a "key": a value the failed step's To rows selected, by
-    the variable a row writes; templates read it as ${error.outputs.<key>}).
+    the variable a row writes; templates read it as ${error.outputs.<key>};
+    "step", "request" and "response" take an optional "path" inside them).
 
     #### Errors
     "on_error" on a step is its error policy: absent means fail (the
@@ -254,7 +260,22 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     on with the message as it was. The proxy's own error types:
     #{error_types()}.
     A Fail step may name its own type (a slug). In a catch and On error,
-    ${error.type}, ${error.message}, ${error.status} resolve in templates.
+    ${error.type}, ${error.message}, ${error.status} resolve in templates,
+    and so do the failed step and its call, each whole or at a dot path:
+    ${error.step.<path>} (id, plugin, description, pipeline_id,
+    pipeline_name), ${error.request.<path>} (a Request step's call: method,
+    url as scheme://host:port/path, query; a secret stays its reference)
+    and ${error.response.<path>} (the response that failed it: status,
+    headers, content_type, body as JSON when it parses, at most the
+    tenant's body inspection cap and 1 MiB, body_truncated, body_binary
+    (true when a non-text body was left out), exchange_id; templates write
+    them unredacted;
+    a service may echo the request back, so send credentials in headers);
+    Lua reads them as err.step, err.request, err.response. A catch or On
+    error runs in the phase of the error: a Respond, a Fail and a step that
+    reads no body and writes only variables run whichever it is. A Call
+    runs such a step of the called pipeline in the first phase the Call
+    runs in.
 
     #### Tenant variables
     A template may name the tenant's variables: {{NAME}} a plain one,

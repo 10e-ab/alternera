@@ -88,27 +88,37 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
           | {:skipped, String.t()}
 
   @doc """
-  The applied pipelines that have a step asking for this side's body, or,
-  for the request, a step that reads the request body in a response phase
-  (`Runner.keep_request_body?/1`). `[]` means the body need not be held
-  for them.
+  The applied pipelines the body phase of this side runs over: `[]` when
+  none has a step asking for this side's body (or, for the request, a step
+  that reads the request body in a response phase,
+  `Runner.keep_request_body?/1`), so the body need not be held; otherwise
+  every applied pipeline up to the last one that asks, in cascade order.
+  The ones before it that ask for nothing are there for their On error: a
+  body-phase failure goes to the nearest earlier applied pipeline that has
+  one (`Runner.handle_error/5`), as a head-phase failure does, so a
+  pipeline that matches first with Continue can answer every later
+  pipeline's errors.
   """
   @spec pipelines_for([map()], side()) :: [map()]
   def pipelines_for(pipelines, side) when is_list(pipelines) do
-    phase = phase(side)
-
-    Enum.filter(pipelines, fn pipeline ->
-      Runner.needs_phase?([pipeline], phase) or
-        (side == :request and Runner.keep_request_body?([pipeline]))
-    end)
+    case pipelines |> Enum.reverse() |> Enum.drop_while(&(not asks?(&1, side))) do
+      [] -> []
+      reversed -> Enum.reverse(reversed)
+    end
   end
 
   def pipelines_for(_pipelines, _side), do: []
 
+  defp asks?(pipeline, side) do
+    Runner.needs_phase?([pipeline], phase(side)) or
+      (side == :request and Runner.keep_request_body?([pipeline]))
+  end
+
   @doc """
   The hold for one side of an exchange: the tenant's cap (`tenant_cap`,
-  its `body_inspect_max_bytes`) unless a pipeline in `pipelines_for(pipelines, side)`
-  sets a larger `body_max_bytes`, in which case the largest such limit.
+  its `body_inspect_max_bytes`) unless a pipeline asking for that side's
+  body (`pipelines_for/2`) sets a larger `body_max_bytes`, in which case
+  the largest such limit.
   A pipeline's limit only raises the hold: one below the tenant's cap
   leaves the tenant's.
 
@@ -121,7 +131,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   def hold_cap(pipelines, side, tenant_cap) when is_list(pipelines) do
     raising =
       pipelines
-      |> pipelines_for(side)
+      |> Enum.filter(&asks?(&1, side))
       |> Enum.flat_map(fn pipeline ->
         case field(pipeline, :body_max_bytes) do
           # 0 is no limit: above every other, as the atom is in term order.
@@ -753,8 +763,9 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   @doc """
   Records what became of one side's body in the execution data the
   recorder writes, for every pipeline in `pipelines` with a step that
-  asked for that side. `outcome` is what `rewrite/6` returned for
-  `pipelines_for(pipelines, side)`, in that order.
+  asked for that side, and the body-phase outcomes of every pipeline the
+  phase ran over (an earlier one's On error included). `outcome` is what
+  `rewrite/6` returned for `pipelines_for(pipelines, side)`, in that order.
 
   `summary.body.<side>` says what became of the body. Each step that ran
   gets its outcome in its `summary.steps` entry under the body phase
@@ -764,12 +775,13 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   """
   @spec record_outcome([map()], side(), outcome()) :: [map()]
   def record_outcome(pipelines, side, outcome) when is_list(pipelines) do
-    asking = pipelines_for(pipelines, side)
-    per_pipeline = per_pipeline_outcome(asking, outcome)
+    ran = pipelines_for(pipelines, side)
+    per_pipeline = per_pipeline_outcome(ran, outcome)
 
     pipelines
     |> Enum.map(fn pipeline ->
-      with {:ok, described} <- Map.fetch(per_pipeline, pipeline_key(pipeline)),
+      with true <- asks?(pipeline, side),
+           {:ok, described} <- Map.fetch(per_pipeline, pipeline_key(pipeline)),
            %{summary: %{} = summary} = execution_data <- Map.get(pipeline, :execution_data) do
         body = summary |> Map.get(:body, %{}) |> Map.put(side, described)
 
@@ -781,7 +793,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
         _ -> pipeline
       end
     end)
-    |> StepOutcomes.record(phase(side), step_outcomes(asking, outcome))
+    |> StepOutcomes.record(phase(side), step_outcomes(ran, outcome))
   end
 
   @doc """

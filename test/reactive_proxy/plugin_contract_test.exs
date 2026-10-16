@@ -33,7 +33,8 @@ defmodule ReactiveProxy.PluginContractTest do
 
   # A step may also answer (Respond) or fail (Fail, and any plugin that
   # reports an error): `{:respond, answer, extras}`, `{:error, type,
-  # message}` or `{:error, type, message, status}`.
+  # message}`, `{:error, type, message, status}` or the failure with a map
+  # of what the error carries.
   defp stops?({:respond, %{status: status}, %{}}) when status in 100..599, do: true
 
   defp stops?({:error, type, message})
@@ -43,6 +44,16 @@ defmodule ReactiveProxy.PluginContractTest do
   defp stops?({:error, type, message, status})
        when (is_atom(type) or is_binary(type)) and is_binary(message) and status in 100..599,
        do: true
+
+  # The failure with what the step hands the error (`Runner.Error`): a
+  # status or none, and only the keys the contract names.
+  defp stops?({:error, type, message, %{} = extra})
+       when (is_atom(type) or is_binary(type)) and is_binary(message) do
+    status = Map.get(extra, :status)
+
+    Map.keys(extra) -- [:status, :outputs, :header_vars, :request, :response] == [] and
+      (is_nil(status) or status in 100..599)
+  end
 
   defp stops?(_other), do: false
 
