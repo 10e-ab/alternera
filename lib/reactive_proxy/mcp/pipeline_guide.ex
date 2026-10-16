@@ -267,7 +267,9 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     url as scheme://host:port/path, query; a secret stays its reference)
     and ${error.response.<path>} (the response that failed it: status,
     headers, content_type, body as JSON when it parses, at most the
-    tenant's body inspection cap and 1 MiB, body_truncated, exchange_id;
+    tenant's body inspection cap and 1 MiB, body_truncated, body_binary
+    (true when a non-text body was left out), exchange_id; templates write
+    them unredacted;
     a service may echo the request back, so send credentials in headers);
     Lua reads them as err.step, err.request, err.response. A catch or On
     error runs in the phase of the error: a Respond, a Fail and a step that

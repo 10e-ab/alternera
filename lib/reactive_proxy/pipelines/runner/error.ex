@@ -31,7 +31,8 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
     * `response` — the final response a Request step's call got when that
       response is the failure (`http_status`): `"status"`, `"headers"`
       (lower-case names), `"content_type"`, `"body"` (JSON when it
-      parses, else text, at most `max_body_bytes/1`), `"body_truncated"`,
+      parses, else text, at most `max_body_bytes/1`; nil when it is not
+      UTF-8 text, with `"body_binary"` true), `"body_truncated"`,
       `"exchange_id"` (the call's own exchange); or nil.
 
   Errors travel as plain data, so a compiled module and the recording can

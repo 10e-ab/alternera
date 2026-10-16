@@ -362,7 +362,7 @@ Besides its type, message and status, the error names what failed:
 |---|---|---|
 | `step` | any step's failure | `id`, `plugin`, `description`, `pipeline_id`, `pipeline_name` of the step that failed; a failure inside a [called pipeline](#the-call-pipeline-plugin) names the called pipeline's step |
 | `request` | a [Request](#the-request-plugin) step's failure | the call: `method`, `url` (scheme, host, port and path: `https://api.example.com:443/v2/orders`) and `query` (the parameters by name); a [secret](#tenant-variables-and-secrets) in them is its reference, never the value |
-| `response` | a Request step's `http_status` failure | the response that failed it: `status`, `headers` (lower-case names), `content_type`, `body` (JSON when it parses, else text; at most the tenant's body inspection cap and 1 MiB, `body_truncated` true when it was cut; left out when it is not text) and `exchange_id`, the call's own exchange |
+| `response` | a Request step's `http_status` failure | the response that failed it: `status`, `headers` (lower-case names), `content_type`, `body` (JSON when it parses, else text; at most the tenant's body inspection cap and 1 MiB, `body_truncated` true when it was cut; left out when it is not text, with `body_binary` true) and `exchange_id`, the call's own exchange |
 
 A template reads each whole or at a dot path inside it,
 `${error.step.pipeline_name}`, `${error.request.url}`,
@@ -372,7 +372,10 @@ and a **Path**. A recorded execution keeps them redacted as the
 exchange's own would be: the query by the tenant's query parameters, the
 response headers as headers, the body by the body patterns, and a body
 over 64 KiB cut. A template that writes them into a header or a body
-sends them as they are: redaction applies to what is recorded. A service
+sends them as they are, unredacted: redaction applies to what is
+recorded, so `${error.response.headers.set-cookie}` or a whole
+`${error.response}` (up to the body cap, too much for a header) goes to
+the client as the service sent it. Pick the fields an answer needs. A service
 may echo the request back, an error page or a `Location` quoting the
 URL, so send a credential in a header rather than the URL (a forward-side
 pipeline's choice), and copy `${error.response.body}` into an answer

@@ -247,6 +247,7 @@ defmodule ReactiveProxy.Plugins.RequestTest do
                "content_type" => "application/json",
                "body" => body,
                "body_truncated" => false,
+               "body_binary" => false,
                "exchange_id" => "call-403"
              } = error.response
 
@@ -270,6 +271,17 @@ defmodule ReactiveProxy.Plugins.RequestTest do
 
       assert is_binary(body) and String.valid?(body)
       assert byte_size(body) <= Error.max_body_bytes(nil)
+    end
+
+    test "a body that is not text is left out, and body_binary says there was one" do
+      script([{:ok, 500, <<0xFF, 0xFE, 0x00, 0x01>>}])
+
+      assert %Result{error: %Error{response: %{"body" => nil, "body_binary" => true}}} =
+               run(settings())
+
+      script([{:ok, 500, ""}])
+
+      assert %Result{error: %Error{response: %{"body_binary" => false}}} = run(settings())
     end
 
     test "the call's query: a repeated parameter joined, a malformed one kept as sent" do

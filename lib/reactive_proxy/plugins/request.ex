@@ -1170,6 +1170,9 @@ defmodule ReactiveProxy.Plugins.Request do
       "content_type" => Map.get(headers, "content-type"),
       "body" => decoded_error_body(body, truncated?),
       "body_truncated" => truncated?,
+      # A body that is not UTF-8 text is left out of `"body"`; this says
+      # there was one, so a handler can tell it from an empty response.
+      "body_binary" => is_binary(body) and body != "" and not String.valid?(body),
       "exchange_id" => Map.get(response, :exchange_id)
     }
   end
@@ -1243,8 +1246,19 @@ defmodule ReactiveProxy.Plugins.Request do
   # Read only for a failure, so a call that succeeds looks up no setting.
   defp error_body_cap(nil), do: Error.max_body_bytes(nil)
 
-  defp error_body_cap(tenant_id),
-    do: Error.max_body_bytes(Settings.get_body_inspect_max_bytes(tenant_id))
+  # Read while a failure is reported, so it never raises: a tenant whose
+  # setting cannot be read gets the default cap.
+  defp error_body_cap(tenant_id) do
+    Error.max_body_bytes(Settings.get_body_inspect_max_bytes(tenant_id))
+  rescue
+    error ->
+      Logger.warning(
+        "Request step: the body inspection cap of tenant #{tenant_id} could not be read " <>
+          "for a failed call's error (#{Exception.message(error)}); using the default"
+      )
+
+      Error.max_body_bytes(nil)
+  end
 
   defp release_body(%{body: {:file, _path, _size} = body}), do: Body.release(body)
   defp release_body(_response), do: :ok
