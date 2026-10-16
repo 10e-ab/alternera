@@ -1129,7 +1129,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         )
 
         decision = if parsed.keep_alive?, do: :keep_alive, else: :close
-        {:close, {decision, state, answer.status}}
+        {:close, {decision, state, answer.status}, conn}
 
       {:error, reason} ->
         Logger.warning(
@@ -1140,7 +1140,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           termination_phase: :awaiting_response_head
         )
 
-        {:close, {:close, state, answer.status}}
+        {:close, {:close, state, answer.status}, conn}
     end
   end
 
@@ -3916,6 +3916,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # waited for.
         parsed =
           parsed
+          |> one_request_per_call(state)
           |> Map.put(:arrived_at, DateTime.utc_now())
           |> Map.put(:arrived_mono, System.monotonic_time(:microsecond))
           # One exchange id per inbound request, minted here rather than
@@ -3964,6 +3965,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     do: [:url, :request_headers, :request_body]
 
   defp forward_call_secrets(_state), do: []
+
+  # A Request step's call is one request on its loopback connection: the
+  # handler answers it and closes, and `Proxy.ForwardCall` reads the response
+  # to that close. The call itself carries no `Connection: close` — that is
+  # the client side's disposition only, and the upstream connection stays in
+  # the pool for the next call.
+  defp one_request_per_call(parsed, %{forward_call: %{}}), do: %{parsed | keep_alive?: false}
+  defp one_request_per_call(parsed, _state), do: parsed
 
   defp forward_call_id_used(%{forward_call: %{exchange_id: _} = call} = state),
     do: %{state | forward_call: Map.delete(call, :exchange_id)}
@@ -4408,6 +4417,64 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     |> :binary.split("\r\n", [:global])
     |> Enum.reject(&header_line_named?(&1, @upstream_strip_at_send_headers))
     |> Enum.join("\r\n")
+  end
+
+  # RFC 9110 §7.6.1: an intermediary removes `Connection`, every field it
+  # names, and the hop-by-hop `Keep-Alive`, before forwarding (finding F6).
+  # Stripped LATE, at the wire, like the upgrade offer: the parsed list keeps
+  # them, so the request's keep-alive decision (`keep_alive_from/2`), the
+  # dispatch predicates, pipeline matching and the recording all still read
+  # what the client sent. Without this a client's `Connection: close` reached
+  # the upstream and closed a connection the H1 pool meant to reuse.
+  #
+  # A client naming a framing or routing field does not get it dropped:
+  # `Host`, `Content-Length` and `Transfer-Encoding` describe the request this
+  # proxy writes, and an upstream reading a body it was not told how to frame
+  # would read it as the next request on a shared connection.
+  @connection_strip_exempt ~w(host content-length transfer-encoding)
+
+  defp strip_connection_lines(headers_block) do
+    lines = :binary.split(headers_block, "\r\n", [:global])
+
+    case connection_named_fields(lines) do
+      [] ->
+        headers_block
+
+      names ->
+        lines
+        |> Enum.reject(&header_line_named?(&1, names))
+        |> Enum.join("\r\n")
+    end
+  end
+
+  # `[]` when the head has neither `Connection` nor `Keep-Alive`, so the
+  # common request leaves the block untouched.
+  defp connection_named_fields(lines) do
+    {connection?, named} =
+      Enum.reduce(lines, {false, []}, fn line, {connection?, named} ->
+        case :binary.split(line, ":") do
+          [name, value] ->
+            case String.downcase(String.trim(name)) do
+              "connection" -> {true, connection_tokens(value) ++ named}
+              "keep-alive" -> {true, named}
+              _ -> {connection?, named}
+            end
+
+          _ ->
+            {connection?, named}
+        end
+      end)
+
+    if connection?,
+      do: ["connection", "keep-alive" | Enum.reject(named, &(&1 in @connection_strip_exempt))],
+      else: []
+  end
+
+  defp connection_tokens(value) do
+    value
+    |> String.split(",")
+    |> Enum.map(&(&1 |> String.trim() |> String.downcase()))
+    |> Enum.reject(&(&1 == ""))
   end
 
   defp header_line_named?(line, names) do
@@ -7075,7 +7142,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # for `H1ConnectionPool.transaction/3`:
   #
   #   {:ok, {decision, state, status}, conn}  — keep conn in pool
-  #   {:close, {decision, state, status}}     — drop conn (close-delim, drain failed)
+  #   {:close, {decision, state, status}, conn} — drop conn (close-delim, drain failed);
+  #                                              the pool closes it and its row
+  #   {:close, {decision, state, status}}     — drop conn, where it is no longer held
   #   {:error, reason}                         — drop conn, codec sends 502
   defp do_proxy_exchange(state, conn, parsed) do
     acc = start_recording(state, parsed)
@@ -7090,11 +7159,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # injection, applied to the wire bytes at the last moment before the
     # upstream send. Pure function of (state, parsed) — the `{:retry, _}`
     # path re-enters here with the same `parsed`, recomputing an identical
-    # block. Identity when `state.reverse` is nil (forward path: the
-    # original `parsed.headers_block` bytes go out verbatim).
+    # block. Identity when `state.reverse` is nil.
+    #
+    # Before it, the client's `Connection` and the fields it names are
+    # dropped (`strip_connection_lines/1`); otherwise the forward path sends
+    # the client's `parsed.headers_block` bytes as they came. First, so a
+    # client naming `X-Forwarded-For` removes its own copy and never the one
+    # reverse mode writes.
     upstream_headers_block =
       state
-      |> reverse_upstream_headers_block(parsed)
+      |> reverse_upstream_headers_block(%{
+        parsed
+        | headers_block: strip_connection_lines(parsed.headers_block)
+      })
       |> strip_upgrade_offer_lines()
 
     # The request leaves the proxy here: the secret references the
@@ -7789,12 +7866,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
              termination_for_status(504)
            ) do
         {:answered, status} ->
-          {:close, {:close, state, status}}
+          {:close, {:close, state, status}, conn}
 
         {:none, parsed} ->
           emit_failure_recording(state, parsed, acc, 504, failure_body)
           send_error(state, 504, failure_body)
-          {:close, {:close, state, 504}}
+          {:close, {:close, state, 504}, conn}
       end
     end
   end
@@ -8469,7 +8546,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         )
 
         emit_failure_recording_with_status(state, parsed, acc, {:inbound_send_failed, reason})
-        {:close, {:close, state, status}}
+        {:close, {:close, state, status}, conn}
     end
   end
 
@@ -9140,7 +9217,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         acc = append_response_trailers(acc, conn.response_trailers)
         finalize_exchange(state, conn, parsed, resp_headers, acc, status)
 
-      {:error, reason, acc, _conn} ->
+      {:error, reason, acc, conn} ->
         # Response body streaming failed mid-flight. The upstream status,
         # headers, and the body prefix captured before the failure are
         # already on the acc; record with the original status so the
@@ -9169,7 +9246,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # `H2HolderCodec` (RST_STREAM on mid-response upstream failure). We
         # preserve the real upstream `status` so the monitor/telemetry reflect
         # what the client actually received a head for.
-        {:close, {:close, state, status}}
+        {:close, {:close, state, status}, conn}
     end
   end
 
@@ -9257,8 +9334,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       :discard ->
         # Close-delimited body, non-keep-alive upstream response, or a
-        # poisoned worker — pool drops it.
-        {:close, {:close, state, status}}
+        # poisoned worker — pool drops it, and closes this conn's row.
+        {:close, {:close, state, status}, conn}
 
       {:error, :not_drained} ->
         # W8.17: the response has already been fully written to the inbound
@@ -9274,7 +9351,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             "(#{parsed.method} #{parsed.host}) — dropping the worker"
         )
 
-        {:close, {:close, state, status}}
+        {:close, {:close, state, status}, conn}
     end
   end
 

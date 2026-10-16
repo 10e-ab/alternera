@@ -404,6 +404,38 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPoolTest do
 
       assert meta.reason == :caller_closed
     end
+
+    test "{:close, result, conn} closes the conn the caller dialed, once" do
+      # Accepted in the transaction, before the close: a connection closed
+      # while still in the backlog makes macOS's `accept` answer `:einval`
+      # (it did, both with `accept_only_upstream/0`'s loop and after the
+      # transaction).
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, port} = :inet.port(listener)
+
+      {:ok, pool} =
+        H1ConnectionPool.acquire("tenant-tel-closed", "127.0.0.1", port, :http, size: 1)
+
+      # The worker is checked out unconnected and dialed here, in the caller:
+      # the pool's copy of it never learns the socket, so only the caller's
+      # conn can close it (and its `outbound_connections` row).
+      assert {:ok, upstream_sock} =
+               H1ConnectionPool.transaction(pool, fn conn ->
+                 {:ok, conn} = H1Connection.connect(conn)
+                 {:ok, upstream_sock} = :gen_tcp.accept(listener, 1_000)
+                 {:close, upstream_sock, conn}
+               end)
+
+      # This test process is the caller and is still alive: the socket is
+      # closed because the pool closed the caller's conn, not by an owner exit.
+      assert {:error, :closed} = :gen_tcp.recv(upstream_sock, 0, 1_000)
+
+      assert_receive {:tel, [:reactive_proxy, :streaming, :h1_pool, :worker, :terminate], _,
+                      %{tenant_id: "tenant-tel-closed"} = meta},
+                     500
+
+      assert meta.reason == :caller_closed_conn
+    end
   end
 
   describe "registry" do

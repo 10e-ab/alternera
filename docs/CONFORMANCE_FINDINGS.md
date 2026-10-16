@@ -1,9 +1,9 @@
 # Open proxy findings from conformance testing
 
-Date: 2026-08-23, last updated 2026-10-12. **Fixed so far: F1–F5, F7–F13,
-F15–F23, F25–F38. Open, in the proxy: F6 (`Connection` forwarded to the
-upstream), F14 (h2c prior knowledge on a cleartext upstream) and F24
-(`Connection: keep-alive` on a closing error response). Nothing is open in
+Date: 2026-08-23, last updated 2026-10-16. **Fixed so far: F1–F13,
+F15–F23, F25–F38. Open, in the proxy: F14 (h2c prior knowledge on a
+cleartext upstream) and F24 (`Connection: keep-alive` on a closing error
+response). Nothing is open in
 the CONFORMANCE HARNESS: F29, F31, F32 and F33 were all FIXED 2026-08-25,
 the day the first unattended sweep of all ten suites found all five — see
 [2026-08-25](#sweep-2026-08-25) — and F30 (the forward garden needed host
@@ -159,7 +159,7 @@ which is the actual evidence. Reading guide and full baseline:
 | [F3](#f3) | Bare CR forwarded inside header values — **FIXED 2026-08-23** (reverse door) | 1 | was Medium |
 | [F4](#f4) | obs-fold continuation lines forwarded verbatim — **FIXED 2026-08-23** (reverse door) | 1 | was Low–Medium |
 | [F5](#f5) | Unknown HTTP minor version — and asterisk-form with a non-OPTIONS method — forwarded verbatim — **FIXED 2026-08-23** | 4 | was Low |
-| [F6](#f6) | `Connection` (and `Keep-Alive`) forwarded to the upstream | 0 — quirks only | Medium (spec) |
+| [F6](#f6) | `Connection` (and `Keep-Alive`) forwarded to the upstream — **FIXED 2026-10-16** | 0 — quirks only | was Medium (spec) |
 | [F7](#f7) | **Forward door:** field lines with no colon, a NUL, a high byte, or whitespace before the colon are accepted and forwarded verbatim; `Name : n` is read as `Name` and a missing body is waited for — **FIXED 2026-08-23** | 4 | was **High** |
 | [F8](#f8) | **Recording:** a non-UTF-8 header name made a whole insert batch retry forever — **FIXED 2026-08-22** | 1 | was High (operational) |
 | [F9](#f9) | **We answer `421` where RFC 9112 requires `400`** — a missing, empty or malformed `Host` is not a misdirected request — **FIXED 2026-08-23** | 5 → 8 | was Medium |
@@ -584,7 +584,47 @@ natural home. Low priority.
 
 ---
 
-## F6 — `Connection` and `Keep-Alive` forwarded to the upstream {#f6}
+## F6 — `Connection` and `Keep-Alive` forwarded to the upstream — FIXED {#f6}
+
+**Fixed 2026-10-16.** `H1PoolForwarder.strip_connection_lines/1` drops
+`Connection`, `Keep-Alive` and every field `Connection` names from the
+upstream request block at the wire, before the reverse `Host` and
+forwarded-headers policies run, so it applies at both doors (the reverse
+door forwards through the same `do_proxy_exchange/3`). A named `Host`,
+`Content-Length` or `Transfer-Encoding` is still sent: the upstream frames
+and routes the request by them, and dropping a framing field would let a
+client make the upstream read its body as the next request on a shared
+connection. The HTTP/2 paths already dropped all of this (`HeaderTranslator`).
+
+**What the monitor shows.** The strip is late, like the upgrade offer's
+(`@upstream_strip_at_send_headers`), not in `@upstream_strip_request_headers`
+at parse. So the recorded request keeps the client's `Connection` as sent,
+and the client's keep-alive decision (`keep_alive_from/2`), dispatch and
+pipeline matching still read it. The recording shows what the client sent;
+the wire carries less. This is the same trade the upgrade offer already
+makes. The alternative (strip at parse, record the wire) would have needed
+the keep-alive decision taken before the scrub, and it would have hidden from
+the monitor what a client asked for.
+
+**The pooling cost, measured.** It was not only spec. A pipeline's Request
+step (`Proxy.ForwardCall`) wrote `connection: close` on its call so that its
+in-process handler would serve one request, and the header went upstream
+with the call. On 2026-10-16 every such call to an HTTPS API (17 of 17)
+came back `Connection: close` and opened a new TCP+TLS connection
+(35–66 ms of handshake, 68–111 ms per call). A plain forward client sending
+`keep-alive` to the same host reused its connection (43 ms on the reused
+one). ForwardCall now sends no `Connection` at all: its handler is told by
+`:forward_call` to serve one request (`keep_alive?` false). The strip above
+also covers it.
+
+Reading the same data turned up a bookkeeping bug next to it: a worker
+dialed by the caller and then dropped (`{:close, result}`) left its
+`outbound_connections` row open forever with `total_request_count: 0`,
+because the pool's copy of the worker never had the socket or the row id.
+The codec now returns `{:close, result, conn}` where it holds the conn, and
+`H1ConnectionPool.run_checked_out/3` closes that conn and its row.
+
+The finding as first written:
 
 **Cases: none — this one is invisible in the case matrix.** It shows only
 in `observations.quirks`, and that is the interesting part.

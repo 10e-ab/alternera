@@ -222,6 +222,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1NimbleWorker do
     {:remove, :caller_closed, pool_state}
   end
 
+  # The caller closed the conn itself, and closed its `outbound_connections`
+  # row (`H1ConnectionPool.run_checked_out/3`). The worker state here is the
+  # conn as it was checked OUT: for a worker the caller dialed, it has no
+  # socket and no row id, which is why the caller does the close.
+  def handle_checkin(:closed, _from, _old_conn, pool_state) do
+    {:remove, :caller_closed_conn, pool_state}
+  end
+
   def handle_checkin({:error, reason}, _from, _old_conn, pool_state) do
     {:remove, {:caller_error, reason}, pool_state}
   end
@@ -247,6 +255,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1NimbleWorker do
   end
 
   @impl true
+  # Already closed, and its row recorded, by the caller (`:closed` checkin):
+  # closing this checked-out copy again would record the close a second time
+  # with the counts it had before the checkout.
+  def terminate_worker(:caller_closed_conn = reason, %H1Connection{} = conn, pool_state) do
+    emit_worker_event(:terminate, pool_state, %{
+      reason: reason,
+      connection_id: conn.outbound_record_id
+    })
+
+    {:ok, pool_state}
+  end
+
   def terminate_worker(reason, %H1Connection{} = conn, pool_state) do
     emit_worker_event(:terminate, pool_state, %{
       reason: reason,

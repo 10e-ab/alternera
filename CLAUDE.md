@@ -417,10 +417,10 @@ against an H1-only origin (finding F14). ⚠️ The probe's origin
 made 11 cases score as OUR pass. See `docs/CONFORMANCE_TESTING.md`.
 ⚠️ The suites FOUND defects; the fixing arc landed on `main` 2026-08-29 (the
 `conformance-fixes` branch is merged and deleted — do not look for it): the register is
-`docs/CONFORMANCE_FINDINGS.md` (FIXED F1–F5, F7–F13, F15–F23, F25–F28; OPEN
-in the proxy: F6 `Connection` forwarded upstream, F14 h2c prior knowledge on
-a cleartext upstream, F24 `Connection: keep-alive` on a closing error
-response; OPEN in the HARNESS: F30, the forward garden needing host port 80)
+`docs/CONFORMANCE_FINDINGS.md` (FIXED F1–F13, F15–F23, F25–F28; OPEN
+in the proxy: F14 h2c prior knowledge on a cleartext upstream, F24
+`Connection: keep-alive` on a closing error response; OPEN in the HARNESS:
+F30, the forward garden needing host port 80)
 — READ IT before touching H1 request parsing or the H2 codec.
 **Every addressable HTTP/1.1 finding is closed at BOTH front doors**, and as
 of 2026-08-24 both normative suites are **0 failed**:

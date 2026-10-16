@@ -74,7 +74,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
            scheme :: :http | :https, reverse_trusted? :: boolean(),
            client_identity_fp :: binary() | nil, generation :: non_neg_integer()}
 
-  @type fun_result :: {:ok, term(), H1Connection.t()} | {:close, term()} | {:error, term()}
+  @type fun_result ::
+          {:ok, term(), H1Connection.t()}
+          | {:close, term()}
+          | {:close, term(), H1Connection.t()}
+          | {:error, term()}
 
   ## ── public API ─────────────────────────────────────────────────────────
 
@@ -191,8 +195,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
 
     * `{:ok, result, conn}` — keep the (updated) conn in the pool;
       the pool wraps the result as `{:ok, result}`.
-    * `{:close, result}` — drop the conn from the pool (drain failed,
-      close-delimited body, etc.); the pool wraps as `{:ok, result}`.
+    * `{:close, result, conn}` — drop the conn from the pool (drain failed,
+      close-delimited body, a `Connection: close` response, etc.); the pool
+      wraps as `{:ok, result}`. The conn is closed here, in the caller, and
+      its `outbound_connections` row closed with this checkout's counts.
+      Prefer it wherever the fun still holds the conn: a worker checked out
+      unconnected is dialed by the caller, so the pool's copy of it has no
+      socket and no row id, and only the caller's conn can close the row.
+    * `{:close, result}` — the same, for a fun that no longer holds the
+      conn; the pool closes its own copy of the worker.
     * `{:retry, reason}` — drop the conn AND re-run the fun once with
       a fresh worker. Used for stale-connection errors detected before
       any inbound bytes were consumed (mirrors legacy
@@ -341,11 +352,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ConnectionPool do
     #
     # Only matters when keeping the conn (`:ok` shape). For
     # `:close`/`:retry`/`:error`, the worker is dropped and
-    # the socket gets closed by NimblePool's terminate.
+    # the socket gets closed by NimblePool's terminate — except a
+    # `{:close, result, conn}`, whose conn is closed here and checked in as
+    # `:closed` so the terminate does not close it a second time.
     case fun_result do
       {:ok, result, %H1Connection{} = updated_conn} ->
         _ = H1Connection.transfer_to(updated_conn, pool_pid)
         {{:ok, result}, {:ok, updated_conn}}
+
+      {:close, result, %H1Connection{} = updated_conn} ->
+        :ok = H1Connection.close(updated_conn)
+        {{:ok, result}, :closed}
 
       {:close, result} ->
         {{:ok, result}, :close}

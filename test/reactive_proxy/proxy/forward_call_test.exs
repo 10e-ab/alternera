@@ -755,6 +755,74 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
     refute_received {:upstream_request, _}
   end
 
+  ## ── the upstream connection ───────────────────────────────────────────
+
+  # An upstream that keeps every connection open and answers each request on
+  # it 200, reporting each accept and each request head.
+  defp start_keep_alive_upstream do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+    parent = self()
+    pid = spawn_link(fn -> keep_alive_accept_loop(listener, parent) end)
+    on_exit(fn -> Process.exit(pid, :kill) end)
+    %{port: port}
+  end
+
+  defp keep_alive_accept_loop(listener, parent) do
+    case :gen_tcp.accept(listener, 30_000) do
+      {:ok, sock} ->
+        send(parent, :keep_alive_accept)
+        spawn(fn -> keep_alive_serve(sock, parent) end)
+        keep_alive_accept_loop(listener, parent)
+
+      {:error, _} ->
+        :ok
+    end
+  end
+
+  defp keep_alive_serve(sock, parent) do
+    case read_head(sock, <<>>) do
+      <<>> ->
+        :gen_tcp.close(sock)
+
+      request ->
+        send(parent, {:keep_alive_request, String.downcase(request)})
+        :gen_tcp.send(sock, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello")
+        keep_alive_serve(sock, parent)
+    end
+  end
+
+  test "a call asks the upstream for no close, and the next call reuses its connection", ctx do
+    upstream = start_keep_alive_upstream()
+    url = "http://127.0.0.1:#{upstream.port}"
+
+    assert {{:ok, %{status: 200, body: "hello"}}, _} = via_call(ctx, "/", %{url: url <> "/one"})
+    assert_receive {:keep_alive_request, first}, 5_000
+    refute first =~ "connection:"
+
+    assert {{:ok, %{status: 200, body: "hello"}}, _} = via_call(ctx, "/", %{url: url <> "/two"})
+    assert_receive {:keep_alive_request, second}, 5_000
+    assert second =~ "get /two http/1.1"
+
+    assert_received :keep_alive_accept
+    refute_received :keep_alive_accept
+  end
+
+  test "a client's Connection is recorded as sent, and not forwarded", ctx do
+    assert {200, _} = through_port(ctx, "/client-close")
+    upstream = next_upstream_request()
+    refute upstream =~ "connection:"
+
+    [%{id: id}] = row(ctx.tenant.id, "/client-close")
+
+    {:ok, %{rows: [[headers]]}} =
+      TrafficRepo.query("SELECT request_headers FROM http_exchanges WHERE id = $1", [
+        Ecto.UUID.dump!(id)
+      ])
+
+    assert %{"connection" => "close"} = Map.new(headers, fn {k, v} -> {String.downcase(k), v} end)
+  end
+
   test "a call at the depth cap fails depth_exceeded before it is sent", ctx do
     max = Pipelines.Runner.max_call_depth()
     assert {{:error, "depth_exceeded", _}, _} = via_call(ctx, "/deep", %{depth: max})

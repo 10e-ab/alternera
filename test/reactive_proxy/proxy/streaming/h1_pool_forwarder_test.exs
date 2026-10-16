@@ -78,10 +78,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
 
         if String.contains?(new_acc, "\r\n\r\n") do
           # Read body if Content-Length present; otherwise just return.
+          # Either way the whole request comes back, head first.
           case content_length(new_acc) do
             n when n > 0 ->
-              [_head, rest] = :binary.split(new_acc, "\r\n\r\n")
-              read_body(sock, rest, n - byte_size(rest))
+              [head, rest] = :binary.split(new_acc, "\r\n\r\n")
+
+              with {:ok, body} <- read_body(sock, rest, n - byte_size(rest)),
+                   do: {:ok, head <> "\r\n\r\n" <> body}
 
             _ ->
               {:ok, new_acc}
@@ -1796,6 +1799,78 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderTest do
       # Non-proxy headers survive untouched.
       assert String.contains?(request, "X-Keep: yes")
       assert String.contains?(downcased, "host:")
+
+      Task.await(task, 3_000)
+    end
+
+    # F6, RFC 9110 §7.6.1.
+    test "Connection, Keep-Alive and the fields Connection names never reach the upstream" do
+      upstream_port =
+        start_capturing_upstream(
+          "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+        )
+
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: "h1pf-#{:rand.uniform(1_000_000)}",
+          upstream_scheme: :http
+        )
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "GET /x HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n" <>
+            "Connection: keep-alive, X-Hop\r\nConnection: x-other\r\n" <>
+            "X-Hop: secret\r\nX-Other: 1\r\nKeep-Alive: timeout=5\r\n" <>
+            "X-Keep: yes\r\n\r\n"
+        )
+
+      {:ok, response} = recv_response(client_sock)
+      assert String.starts_with?(response, "HTTP/1.1 200 OK\r\n")
+
+      assert_receive {:upstream_request, request}, 3_000
+      downcased = String.downcase(request)
+
+      refute downcased =~ "connection:"
+      refute downcased =~ "keep-alive"
+      refute downcased =~ "x-hop"
+      refute downcased =~ "x-other"
+      assert request =~ "X-Keep: yes\r\n"
+      assert downcased =~ "host: 127.0.0.1"
+
+      :gen_tcp.close(client_sock)
+      Task.await(task, 3_000)
+    end
+
+    test "a field Connection names that frames or routes the request is still sent" do
+      upstream_port =
+        start_capturing_upstream(
+          "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+        )
+
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: "h1pf-#{:rand.uniform(1_000_000)}",
+          upstream_scheme: :http
+        )
+
+      :ok =
+        :gen_tcp.send(
+          client_sock,
+          "POST /x HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n" <>
+            "Connection: close, Host, Content-Length\r\nContent-Length: 5\r\n\r\nhello"
+        )
+
+      {:ok, response} = recv_response(client_sock)
+      assert String.starts_with?(response, "HTTP/1.1 200 OK\r\n")
+
+      assert_receive {:upstream_request, request}, 3_000
+      downcased = String.downcase(request)
+
+      refute downcased =~ "connection:"
+      assert downcased =~ "host: 127.0.0.1"
+      assert downcased =~ "content-length: 5"
+      assert String.ends_with?(request, "\r\n\r\nhello")
 
       Task.await(task, 3_000)
     end

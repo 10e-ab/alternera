@@ -311,8 +311,11 @@ under the tenant's
 ## What the proxy does to a request
 
 Hop-by-hop headers — `Proxy-Connection`, `Proxy-Authorization`,
-`Connection`, `Keep-Alive`, `TE`, `Trailer`, `Upgrade` — are stripped
-before a request goes upstream; nothing is added on the forward path, and
+`Connection`, `Keep-Alive`, `Upgrade` and every header `Connection`
+names — are stripped before a request goes upstream, so a client's
+`Connection: close` closes only its own connection to the proxy, never
+the proxy's pooled connection to the server. The monitor still shows
+them as the client sent them. Nothing is added on the forward path, and
 there are no `X-Reactive-Proxy-*` headers to look for. A request head of
 more than 100 headers or 8 KiB is refused with
 `431 Request Header Fields Too Large`, a malformed head with
