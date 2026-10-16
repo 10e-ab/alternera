@@ -22,6 +22,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     Timeline
   }
 
+  alias ReactiveProxy.SearchRepo
   alias ReactiveProxy.Settings
   alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.Components.MaskedValue
@@ -68,9 +69,11 @@ defmodule ReactiveProxyWeb.SearchLive do
   @memory_check_interval 30_000
 
   # Search task watchdog — fires if the async DB query hasn't responded in time.
-  # Set slightly above the Ecto query timeout (60s) so the LiveView can surface an
-  # error instead of staying stuck in search_loading: true forever.
-  @search_timeout_ms 65_000
+  # Set above the query's own timeout (SearchRepo.query_timeout_ms/0, 35s by
+  # default) with room for a pool checkout, so the LiveView can surface an error
+  # instead of staying stuck in search_loading: true forever. 65s by default.
+  @search_watchdog_headroom_ms 30_000
+  defp search_timeout_ms, do: SearchRepo.query_timeout_ms() + @search_watchdog_headroom_ms
 
   # Number of time buckets queried per timeline Task (amortises the send→handle_info
   # round-trip overhead: 5 buckets/task reduces 84 round-trips to ~17 for a 14-day range)
@@ -103,9 +106,12 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Maximum accumulated results across all chunks — prevents unbounded memory growth
   @max_accumulated_results 10_000
 
-  # Timeline loading watchdog: @query_timeout (15s) × @timeline_batch_size (5) = 75s max
-  # per task. Add headroom for DB pool wait time.
-  @timeline_timeout_ms 90_000
+  # Timeline loading watchdog over the whole load: three statement timeouts, never
+  # less than the 90s it has by default, so a raised SEARCH_STATEMENT_TIMEOUT_MS
+  # does not cut off a bucket query that is still allowed to run.
+  @min_timeline_timeout_ms 90_000
+  defp timeline_timeout_ms,
+    do: max(@min_timeline_timeout_ms, 3 * SearchRepo.statement_timeout_ms())
 
   # The sortable fields, the simple filters and their defaults, the tree
   # dimensions and the timeline graphs all come from the target
@@ -169,12 +175,12 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> Keyword.get(:search_type_cache_max_rows, @max_accumulated_results)
   end
 
-  # Repo used for search reads. SearchRepo (separate pool, 30s statement_timeout)
+  # Repo used for search reads. SearchRepo (separate pool, own statement_timeout)
   # in dev/prod; tests override to the sandboxed Repo via config so search queries
   # can see rows inserted inside the test's sandbox transaction (same escape hatch
   # as Timeline.repo/0).
   defp search_repo do
-    Application.get_env(:reactive_proxy, :search_repo, ReactiveProxy.SearchRepo)
+    Application.get_env(:reactive_proxy, :search_repo, SearchRepo)
   end
 
   # Row count above which non-PK sorts are restricted: the tenant's
@@ -2324,10 +2330,10 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   # Watchdog for timeline loading — resets loading state if bucket tasks stall past timeout.
-  # Fires after @timeline_timeout_ms; ref check ensures stale watchdogs are ignored.
+  # Fires after timeline_timeout_ms/0; ref check ensures stale watchdogs are ignored.
   def handle_info({:timeline_load_timeout, ref}, socket) do
     if ref == socket.assigns.timeline_load_ref and socket.assigns.timeline_loading do
-      Logger.warning("[Timeline] Loading timed out after #{@timeline_timeout_ms}ms")
+      Logger.warning("[Timeline] Loading timed out after #{timeline_timeout_ms()}ms")
 
       # Terminate the in-flight task so it releases its DB connection immediately.
       if pid = socket.assigns.timeline_task_pid do
@@ -2357,7 +2363,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   # Watchdog for async search task — resets loading state if the DB query stalls past timeout
   def handle_info({:search_timeout, ref}, socket) do
     if ref == socket.assigns.search_ref do
-      Logger.error("[Search] Search timed out after #{@search_timeout_ms}ms")
+      Logger.error("[Search] Search timed out after #{search_timeout_ms()}ms")
 
       # Terminate the stale task so it releases its DB connection immediately.
       if pid = socket.assigns.search_task_pid do
@@ -2864,7 +2870,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       assign(
         socket,
         :search_timeout_ref,
-        Process.send_after(self(), {:search_timeout, ref}, @search_timeout_ms)
+        Process.send_after(self(), {:search_timeout, ref}, search_timeout_ms())
       )
 
     # A failed boundary lookup reads as "last chunk" (the chunk query then ran
@@ -3679,7 +3685,7 @@ defmodule ReactiveProxyWeb.SearchLive do
         if ref = socket.assigns.search_timeout_ref, do: Process.cancel_timer(ref)
 
         search_timeout_ref =
-          Process.send_after(lv_pid, {:search_timeout, search_ref}, @search_timeout_ms)
+          Process.send_after(lv_pid, {:search_timeout, search_ref}, search_timeout_ms())
 
         socket
         |> assign(:search_task_pid, task_pid)
@@ -3763,7 +3769,7 @@ defmodule ReactiveProxyWeb.SearchLive do
           |> bound_chunk_upper(chunk_upper)
           |> bound_from_date(from_date)
 
-        case search_repo().one(query, timeout: 30_000) do
+        case search_repo().one(query, timeout: SearchRepo.query_timeout_ms()) do
           nil ->
             {:ok, nil}
 
@@ -3856,7 +3862,7 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:search_task_pid, nil)
       |> assign(
         :search_timeout_ref,
-        Process.send_after(self(), {:search_timeout, search_ref}, @search_timeout_ms)
+        Process.send_after(self(), {:search_timeout, search_ref}, search_timeout_ms())
       )
       |> start_search_timing()
       |> assign(:has_more_pages, false)
@@ -4176,12 +4182,12 @@ defmodule ReactiveProxyWeb.SearchLive do
     paginated_query =
       query
       |> build_paginated_query(assigns, per_page + 1, offset)
-      # Route through SearchRepo (separate pool, 30s statement_timeout)
+      # Route through SearchRepo (separate pool, own statement_timeout)
       |> Ash.Query.set_context(%{data_layer: %{repo: search_repo()}})
 
-    # Ash timeout should exceed SearchRepo's 30s statement_timeout so PostgreSQL
+    # Ash timeout should exceed SearchRepo's statement_timeout so PostgreSQL
     # cancels the query gracefully before Ash kills the Task.
-    timeout = Keyword.get(opts, :timeout, 35_000)
+    timeout = Keyword.get_lazy(opts, :timeout, &SearchRepo.query_timeout_ms/0)
 
     case Ash.read(paginated_query, actor: current_user, tenant: tenant_id, timeout: timeout) do
       {:ok, results} ->
@@ -5540,7 +5546,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     # Terminate any in-flight task from a previous search before starting fresh.
     # Its result is already rejected by the load_ref rotation in maybe_load_timeline_data,
     # but terminating immediately releases the DB connection rather than waiting for the
-    # per-query timeout (up to @query_timeout ms).
+    # per-query timeout (up to Timeline.query_timeout/0 ms).
     if pid = socket.assigns.timeline_task_pid do
       Task.Supervisor.terminate_child(ReactiveProxy.TaskSupervisor, pid)
     end
@@ -5595,10 +5601,10 @@ defmodule ReactiveProxyWeb.SearchLive do
   defp start_timeline_request(socket, %{load_ref: load_ref} = timeline_request) do
     send(self(), {:load_timeline_batch, timeline_request, nil, true})
 
-    # Watchdog: if all timeline tasks stall (pool exhaustion, slow query beyond @query_timeout),
+    # Watchdog: if all timeline tasks stall (pool exhaustion, slow query beyond Timeline.query_timeout/0),
     # reset loading state so total_count and sort restriction don't stay stuck forever.
     timeline_timeout_ref =
-      Process.send_after(self(), {:timeline_load_timeout, load_ref}, @timeline_timeout_ms)
+      Process.send_after(self(), {:timeline_load_timeout, load_ref}, timeline_timeout_ms())
 
     socket
     |> assign(:timeline_timeout_ref, timeline_timeout_ref)

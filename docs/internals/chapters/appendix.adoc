@@ -67,7 +67,7 @@ The Observatory and conformance runners read their own set when a run starts:
 | Group | Variables
 
 | Database
-| `DATABASE_URL` (required in prod; the release refuses to boot without it). `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` are dev/test-only overrides. `POOL_SIZE`, `TRAFFIC_POOL_SIZE`, `SEARCH_POOL_SIZE`, `OBAN_POOL_SIZE`; `ECTO_IPV6`.
+| `DATABASE_URL` (required in prod; the release refuses to boot without it). `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` are dev/test-only overrides. `POOL_SIZE`, `TRAFFIC_POOL_SIZE`, `SEARCH_POOL_SIZE`, `OBAN_POOL_SIZE`; `SEARCH_STATEMENT_TIMEOUT_MS` (search query timeout, default 30000); `ECTO_IPV6`.
 
 | Secrets
 | `SECRET_KEY_BASE`, `LIVE_VIEW_SIGNING_SALT`, `TOKEN_SIGNING_SECRET` (at least 32 bytes; an empty value is refused at boot, a shorter one is reported), `CLOAK_KEY`, `HEALTH_CHECK_TOKEN`.

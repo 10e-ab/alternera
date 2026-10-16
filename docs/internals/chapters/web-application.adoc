@@ -108,8 +108,17 @@ caller passed `date_from` or `date_to`. The
 MCP query guards apply the same rule at the tool boundary. Admin tables, which are small by nature, are read whole and
 sliced by `Shared.Pagination`, except users and tenants, which page in the
 database. Search runs on `SearchRepo`, a separate three-connection pool
-with a 30-second statement timeout, set on the query as a data-layer
-context so a slow search cannot starve the main pool. Every search
+(`SEARCH_POOL_SIZE`), set on the query as a data-layer context so a slow
+search cannot starve the main pool. Its connections carry a PostgreSQL
+`statement_timeout` of 30 s (`SEARCH_STATEMENT_TIMEOUT_MS`, at least
+1000). The setting is instance-wide rather than per tenant because every
+tenant shares the pool: it bounds how long one search holds one of its
+connections. The client-side limits derive from it.
+`SearchRepo.query_timeout_ms/0` adds 5 s for the Ash read, the chunk
+boundary query and the timeline bucket queries, so PostgreSQL cancels
+first. The page's search watchdog adds a further 30 s for a pool checkout
+(65 s by default). The timeline watchdog, which covers a whole timeline
+load, is three statement timeouts and never less than 90 s. Every search
 carries an explicit UUIDv7 id range (the time range, or the chunk's
 window), so the WebSocket and SSL error types' primary reads never
 trigger `LimitDefaultDateRange`'s 24-hour default. The two schemaless queries

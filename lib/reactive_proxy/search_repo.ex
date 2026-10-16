@@ -5,8 +5,11 @@ defmodule ReactiveProxy.SearchRepo do
   Uses a separate, small pool (3 connections) so long-running search queries
   don't starve the main `Repo` pool used by the rest of the application.
 
-  Configured with a higher PostgreSQL `statement_timeout` (30s vs default)
-  to allow complex search queries more time to complete.
+  Configured with a PostgreSQL `statement_timeout` (30s by default,
+  `SEARCH_STATEMENT_TIMEOUT_MS` in the environment) so PostgreSQL cancels a
+  search query that runs too long. The pool is shared by every tenant, so the
+  timeout is instance-wide: it bounds how long one search can hold one of the
+  pool's few connections.
 
   ## How it works
 
@@ -38,14 +41,42 @@ defmodule ReactiveProxy.SearchRepo do
   @impl true
   def min_pg_version, do: ReactiveProxy.Repo.min_pg_version()
 
+  @default_statement_timeout_ms 30_000
+
+  # Headroom the client-side timeouts keep over `statement_timeout`, so
+  # PostgreSQL cancels a slow query before Ecto or Ash kills the caller.
+  @client_timeout_headroom_ms 5_000
+
+  @doc """
+  The PostgreSQL `statement_timeout` (ms) set on every search connection:
+  `:statement_timeout_ms` in this repo's config, else 30 000.
+  """
+  def statement_timeout_ms do
+    :reactive_proxy
+    |> Application.get_env(__MODULE__, [])
+    |> statement_timeout_ms()
+  end
+
+  defp statement_timeout_ms(config),
+    do: Keyword.get(config, :statement_timeout_ms, @default_statement_timeout_ms)
+
+  @doc """
+  Client-side timeout (ms) for one search query: `statement_timeout_ms/0`
+  plus headroom, so PostgreSQL cancels the query before the caller gives up.
+  """
+  def query_timeout_ms, do: statement_timeout_ms() + @client_timeout_headroom_ms
+
   @doc """
   Sets `statement_timeout` on each new connection so PostgreSQL cancels
-  queries that run longer than 30 seconds.
+  queries that run longer than `statement_timeout_ms/0`.
   """
   @impl true
   def init(_type, config) do
     parameters = Keyword.get(config, :parameters, [])
-    updated_parameters = Keyword.put(parameters, :statement_timeout, "30s")
+
+    updated_parameters =
+      Keyword.put(parameters, :statement_timeout, "#{statement_timeout_ms(config)}ms")
+
     {:ok, Keyword.put(config, :parameters, updated_parameters)}
   end
 end

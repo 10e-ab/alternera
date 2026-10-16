@@ -16,7 +16,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap do
   # Same indirection as `SearchLive.search_repo/0` and `Timeline.repo/0`, and
   # for the same reason: read from application env so every process sees it.
   # Production leaves `:search_repo` unset and gets `SearchRepo` (separate pool,
-  # 30s statement_timeout). The test env points it at the sandboxed `Repo` —
+  # own statement_timeout). The test env points it at the sandboxed `Repo` —
   # without this, the cap query ran against COMMITTED data outside the test's
   # sandbox transaction, on a pool of 2 shared by every concurrent test, which
   # stalled monitor mounts for ~1s a time on dropped checkouts.

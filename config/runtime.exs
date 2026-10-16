@@ -645,6 +645,18 @@ if cache_ttl_overrides != [] do
   config :reactive_proxy, :cache_ttls, Keyword.merge(existing, cache_ttl_overrides)
 end
 
+# PostgreSQL statement_timeout for SearchRepo (ms, default 30_000). Instance-wide
+# because the search pool is shared by every tenant: it bounds how long one
+# search holds one of SEARCH_POOL_SIZE connections. The client-side search
+# timeouts and watchdogs derive from it (SearchRepo.query_timeout_ms/0).
+if val = env_int.("SEARCH_STATEMENT_TIMEOUT_MS") do
+  if val < 1_000 do
+    raise ArgumentError, "expected SEARCH_STATEMENT_TIMEOUT_MS to be at least 1000, got: #{val}"
+  end
+
+  config :reactive_proxy, ReactiveProxy.SearchRepo, statement_timeout_ms: val
+end
+
 # Monitoring overrides
 monitoring_overrides =
   [
