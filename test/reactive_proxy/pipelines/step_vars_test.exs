@@ -74,6 +74,29 @@ defmodule ReactiveProxy.Pipelines.StepVarsTest do
     refute token =~ "t-1"
   end
 
+  test "step_outcomes/1 masks a JSON variable before folding: the marker stays inline", ctx do
+    steps = [
+      %{
+        "plugin" => "transform",
+        "outcome" => "applied",
+        "vars" => %{"token" => %{"access" => "s3cret"}, "body" => %{"id" => 1}}
+      }
+    ]
+
+    doc =
+      render_component(&PipelineExecutionComponents.step_outcomes/1,
+        id: "s",
+        steps: steps,
+        vars_scope: ctx.tenant.id
+      )
+      |> LazyHTML.from_fragment()
+
+    token = LazyHTML.query(doc, "#s-1-vars [data-var='token']")
+    assert Enum.count(LazyHTML.query(doc, "#s-1-vars span[data-var='token']")) == 1
+    refute LazyHTML.text(token) =~ "s3cret"
+    assert Enum.count(LazyHTML.query(doc, "#s-1-vars details[data-var='body']")) == 1
+  end
+
   describe "variables from response headers" do
     test "recorded: a marked variable is redacted as its header, all headers key by key", ctx do
       summary = %{

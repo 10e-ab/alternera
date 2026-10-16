@@ -443,4 +443,82 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
       assert render_stop(%{"steps" => []}) |> LazyHTML.query("#stop") |> Enum.count() == 0
     end
   end
+
+  describe "variables" do
+    defp render_vars(vars) do
+      render_steps([%{plugin: "transform", outcome: :applied, summary: %{}, vars: vars}])
+    end
+
+    test "a JSON object folds under its name, kind and size, pretty-printed in its key order" do
+      body = ~s({"zeta":1,"alpha":{"b":[1,2],"a":"x"}})
+      doc = render_vars(%{"google_body" => body, "n" => 3})
+
+      folded = LazyHTML.query(doc, "#steps-1-vars details[data-var='google_body']")
+      assert Enum.count(folded) == 1
+      assert LazyHTML.attribute(folded, "data-var-kind") == ["JSON"]
+      summary = text(doc, "#steps-1-vars [data-var='google_body'] summary")
+      assert summary =~ "google_body"
+      assert summary =~ "JSON"
+      assert summary =~ "#{byte_size(body)} B"
+
+      pretty = text(doc, "#steps-1-vars [data-var='google_body'] pre")
+
+      assert pretty ==
+               ~s({\n  "zeta": 1,\n  "alpha": {\n    "b": [\n      1,\n      2\n    ],\n    "a": "x"\n  }\n})
+
+      # A scalar beside it stays one inline run.
+      assert doc |> LazyHTML.query("#steps-1-vars span[data-var='n']") |> LazyHTML.text() =~
+               "n = 3"
+    end
+
+    test "a value recorded as a map or list folds as JSON too" do
+      doc = render_vars(%{"ids" => [1, 2], "user" => %{"name" => "ann"}})
+
+      for name <- ["ids", "user"] do
+        assert doc
+               |> LazyHTML.query(
+                 "#steps-1-vars details[data-var='#{name}'][data-var-kind='JSON']"
+               )
+               |> Enum.count() == 1
+      end
+
+      assert text(doc, "#steps-1-vars [data-var='user'] pre") =~ ~s("name": "ann")
+    end
+
+    test "an XML string folds as XML, pretty-printed" do
+      doc = render_vars(%{"soap" => "  <root><item>value</item></root>"})
+
+      folded = LazyHTML.query(doc, "#steps-1-vars details[data-var='soap']")
+      assert LazyHTML.attribute(folded, "data-var-kind") == ["XML"]
+      assert text(doc, "#steps-1-vars [data-var='soap'] summary") =~ "XML"
+
+      assert text(doc, "#steps-1-vars [data-var='soap'] pre") ==
+               "<root>\n  <item>value</item>\n</root>"
+    end
+
+    test "plain text, a JSON scalar, invalid JSON, non-XML and a cut value stay inline" do
+      cut = %{"$cut" => true, "bytes" => 70_000, "head" => ~s({"items":[1,)}
+
+      doc =
+        render_vars(%{
+          "plain" => "hello world",
+          "quoted" => ~s("just a string"),
+          "broken" => ~s({"a":),
+          "angle" => "<not xml",
+          "big" => cut
+        })
+
+      assert doc |> LazyHTML.query("#steps-1-vars details") |> Enum.count() == 0
+
+      for {name, shown} <- [
+            {"plain", "plain = hello world"},
+            {"quoted", ~s(quoted = "just a string")},
+            {"broken", ~s(broken = {"a":)},
+            {"angle", "angle = <not xml"},
+            {"big", "big = {\"items\":[1,… (cut, 70000 bytes)"}
+          ] do
+        assert text(doc, "#steps-1-vars span[data-var='#{name}']") =~ shown
+      end
+    end
+  end
 end

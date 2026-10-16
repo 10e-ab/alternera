@@ -1609,7 +1609,11 @@ step entry and phase entry with the tenant's header redaction
 (`redact_summary/3`), and `PipelineExecutionComponents.step_outcomes/1`
 shows the variables after a step's last phase that wrote them, masked by
 the tenant's header masking (`shown/4`, under `vars_scope`) or as the
-preview already masked them (`Preview.mask/2`). A variable a Request
+preview already masked them (`Preview.mask/2`). A value whose shown
+text is a JSON object or array, or XML that `XmlFormatter.prettify_xml/1`
+accepts, is folded under its name, kind and size and pretty-printed
+when opened (JSON in its own key order); any other value, a mask marker
+and a cut value among them, is one inline `name = value`. A variable a Request
 step's header row wrote is a header as well: `StepVars.header_marks/1`
 collects every `header_vars` mark in what it is given, and the
 redaction and the masking apply the marked header's rules to the value
