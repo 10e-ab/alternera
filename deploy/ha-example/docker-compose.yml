@@ -50,7 +50,7 @@ x-proxy-env: &proxy-env
   # the external reactive_proxy_default network.
   DATABASE_URL: ecto://postgres:postgres@postgres-18:5432/reactive_proxy_dev
   # Keep pools modest: 2 instances + the native dev server share
-  # max_connections=200 on the dev Postgres.
+  # max_connections=500 on the dev Postgres.
   POOL_SIZE: "5"
   TRAFFIC_POOL_SIZE: "10"
   SEARCH_POOL_SIZE: "2"

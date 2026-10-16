@@ -5,7 +5,11 @@ services:
   postgres:
     image: postgres:18-alpine
     container_name: reactive_proxy_postgres
-    command: postgres -c max_connections=200 -c max_locks_per_transaction=512
+    # 500: a dev server, a playground instance on its own database and a test
+    # run (four BEAMs under `mix test.parallel`) share this server, and 200 ran
+    # out with all three up (2026-10-16: 84 dev + 44 playground + 37 test +
+    # background workers, then `too_many_clients` at boot).
+    command: postgres -c max_connections=500 -c max_locks_per_transaction=512
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
