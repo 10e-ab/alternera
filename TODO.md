@@ -67,6 +67,15 @@ repositories"). Do them right after the visibility flip.
 ### Features
 - [ ] Time matching even for exchanges that do not match anything
 - [ ] External notification delivery (email/webhook/Slack alerts on cert expiry, rate-limit trips, cleanup failures) + user-configurable notification preferences/thresholds. Gate via Licensing (new licensed feature flag).
+- [ ] Traceability between the requests one pipeline run makes: a correlation id on every exchange the run caused, so the monitor can show them all together.
+  - Today: a Request step's call records `parent_exchange_id` (one hop; `Proxy.ForwardCall`), the monitor filters on it and the exchange detail shows the parent and a call count. Missing: no id shared by a whole chain (a call whose own pipeline makes another call is only linked to its immediate parent), no link at all from an auth-profile token fetch (`InternalHttpClient`), and nothing a system behind the proxy can correlate with.
+  - Standard to use: W3C Trace Context (`traceparent` / `tracestate`), a W3C Recommendation since Nov 2021 and the default propagator in OpenTelemetry. `traceparent` is `00-<trace-id 32 hex>-<parent-id 16 hex>-<flags>`. Level 2 (still a Candidate Recommendation Draft) adds the `random` flag (0x02): the right-most 7 bytes of the trace-id are random. Alternatives considered: B3 (Zipkin, legacy, kept for compatibility only), W3C Baggage (a First Public Working Draft, for key-value context, not identity), `X-Request-ID` / `X-Correlation-ID` (a convention with no spec or format; worth reading for display, not as the id).
+  - Proposal, in order:
+    1. A `trace_id` column on `http_exchanges` in the W3C trace-id format (16 bytes), set on the client's exchange and copied to every exchange its pipelines cause (Request step calls at any depth, auth-profile token fetches). Keep `parent_exchange_id` for the tree. Index `(tenant_id, trace_id)`. Migration via `mix ash.codegen`.
+    2. If the client's request carries a valid `traceparent`, adopt its trace-id instead of minting one, so the proxy's recordings line up with the client's own traces. Requests a client sends separately but under one trace then group too.
+    3. Monitor and Search: a **Trace** filter / "show related" on the exchange detail listing every exchange of the trace as a tree (parent → calls), with timings; an MCP and API field.
+    4. Opt-in only, and per Request step or tenant setting: send a `traceparent` (same trace-id, a new parent-id per call) on the calls a pipeline makes. Never add or change it on the client's forwarded request by default: the proxy forwards what the client sent.
+  - Open questions: what goes in the column for an exchange no pipeline touched (mint always, or only when a pipeline ran / a `traceparent` came in); whether a WebSocket session carries one; retention when the client's exchange and its calls land in different partitions.
 
 ## Code Quality & Refactoring
 - [ ] Upstream the `test_server` dispatch-timeout patch and drop the fork.
