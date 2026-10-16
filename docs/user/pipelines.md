@@ -371,7 +371,9 @@ A template reads each whole or at a dot path inside it,
 and a **Path**. A recorded execution keeps them redacted as the
 exchange's own would be: the query by the tenant's query parameters, the
 response headers as headers, the body by the body patterns, and a body
-over 64 KiB cut.
+over 64 KiB cut. A template that writes them into a header or a body
+sends them as they are: redaction applies to what is recorded, so turn
+on **Response on the error** only where the response may go on.
 
 An **upstream failure** reaches On error too: the upstream could not be
 reached, reset the request or closed its connection before answering

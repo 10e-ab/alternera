@@ -1120,8 +1120,41 @@ defmodule ReactiveProxy.Plugins.Request do
     %{
       "method" => request.method,
       "url" => "#{uri.scheme}://#{host}:#{uri.port}#{uri.path || "/"}",
-      "query" => if(uri.query, do: URI.decode_query(uri.query), else: %{})
+      "query" => query_params(uri.query)
     }
+  end
+
+  # The query by name, as `Plugins.Location` reads one: a parameter sent
+  # twice is its values joined with ", ". Built while the step reports a
+  # failure, so it never raises: a component that is not valid
+  # percent-encoding (`%zz`, from the setting or a template) is kept as
+  # sent.
+  defp query_params(nil), do: %{}
+
+  defp query_params(query) do
+    query
+    |> String.split("&", trim: true)
+    |> Enum.reduce(%{}, fn pair, acc ->
+      {name, value} =
+        case String.split(pair, "=", parts: 2) do
+          [name, value] -> {decode_component(name), decode_component(value)}
+          [name] -> {decode_component(name), ""}
+        end
+
+      Map.update(acc, name, value, &(&1 <> ", " <> value))
+    end)
+  end
+
+  defp decode_component(text) do
+    URI.decode_www_form(text)
+  rescue
+    ArgumentError ->
+      Logger.warning(
+        "Request step: a query component of a failed call is not valid percent-encoding; " <>
+          "error.request keeps it as sent"
+      )
+
+      text
   end
 
   # The response that is the failure as the error carries it

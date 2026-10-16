@@ -284,6 +284,15 @@ defmodule ReactiveProxy.Plugins.RequestTest do
       assert byte_size(body) <= Error.max_body_bytes(nil)
     end
 
+    test "the call's query: a repeated parameter joined, a malformed one kept as sent" do
+      script([{:error, "connection", "refused"}])
+
+      settings = settings(%{"url" => "https://api.example.com/v2/x?a=1&a=2&bad=%zz&sp=a+b"})
+
+      assert %Result{error: %Error{type: "connection", request: request}} = run(settings)
+      assert request["query"] == %{"a" => "1, 2", "bad" => "%zz", "sp" => "a b"}
+    end
+
     test "a failure without a response carries the call only" do
       script([{:error, "connection", "refused"}])
 
