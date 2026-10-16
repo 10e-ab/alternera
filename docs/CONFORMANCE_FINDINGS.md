@@ -1316,7 +1316,10 @@ framing catches the content-length mismatch
 codec as `{:exchange_failed, reason}` and is mapped by
 [`h2_internal_error_for/1`](../lib/reactive_proxy/proxy/streaming/h2_holder_codec.ex#L3701),
 which knows `:no_capacity` / `:goaway` / `:pool_full` and sends
-`INTERNAL_ERROR` for everything else.
+`INTERNAL_ERROR` for everything else. (Since 2026-10-16 an upstream
+failure before the head is answered 502 there instead of reset,
+`refuse_bridge_failure/3`; the malformed-request reasons classify as
+`proxy_refused` and are still reset, now with `PROTOCOL_ERROR`.)
 
 RFC 9113 §8.1.1: "Malformed requests or responses that are detected MUST
 be treated as a stream error of type PROTOCOL_ERROR." `INTERNAL_ERROR` tells

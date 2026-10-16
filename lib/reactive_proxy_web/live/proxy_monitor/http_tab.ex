@@ -1514,12 +1514,32 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
               process_new_exchange(acc_socket, exchange, window)
             end
 
+          {:drop_pending_exchange, id} ->
+            drop_pending_exchange(acc_socket, to_string(id))
+
           _ ->
             acc_socket
         end
       end)
 
     schedule_deferred_pending_flush(socket)
+  end
+
+  # A pipeline's Configuration step turned recording off for this exchange
+  # after its pending row was broadcast (`Streaming.Recording`). No
+  # completion follows, so the row would show "Pending" forever: remove it,
+  # or forget it while it is still held back by @pending_defer_ms. An id this
+  # tab never showed is a no-op.
+  defp drop_pending_exchange(socket, id) do
+    socket = update(socket, :deferred_pending, &Map.delete(&1, id))
+
+    if MapSet.member?(socket.assigns.pending_ids, id) do
+      socket
+      |> stream_delete(:http_exchanges, %{id: id})
+      |> update(:pending_ids, &MapSet.delete(&1, id))
+    else
+      socket
+    end
   end
 
   # Holds a request's pending row rather than inserting it, with its own

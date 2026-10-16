@@ -561,7 +561,19 @@ never matched.
 Two mechanisms with different guarantees. `DataRedactor` runs before
 storage and permanently removes matches from headers, query parameters and
 bodies according to the tenant's `redact_*` settings; what it removes is
-gone. A redacted query parameter is redacted wherever the recording holds a
+gone. What one exchange redacts is a `DataRedactor.Scope`, built once in
+`Streaming.Recording` (`DataRedactor.scope/2`): the tenant's lists when
+its `redaction_enabled` is on, plus the lists the matched Configuration
+steps add (`redact_headers`, `redact_query_params`,
+`redact_request_body`, `redact_response_body`), which apply either way.
+The tenant's body patterns cover both sides; a step's apply to its side
+only. The scope travels on the prepared request (`redaction`) to the
+recorder, `RewrittenBodies.store/5` and the execution records
+(`Pipelines.Engine.build_execution_records/4`), so every copy of the
+exchange is redacted alike. Every `DataRedactor` entry point takes a
+scope or a tenant id, which stands for the tenant-only scope; the
+callers outside the exchange recording (the WebSocket recorder, the
+masker, the legacy door) pass a tenant id. A redacted query parameter is redacted wherever the recording holds a
 URL: `query_params`, the exchange's `url`, its `forwarded_url` and the
 `url` of its `original_request` (`Streaming.Recording.do_emit/2`), and a
 WebSocket session's `upstream_url`, whose handshake headers and query
@@ -586,8 +598,8 @@ redaction can run, and the redactor works on bytes in memory. The codec's
 `Streaming.Recording` step therefore decides per body whether the tee's
 pre-baked result can be stored as-is or has to go back through the
 recorder's decompression-and-redaction pipeline. Two conditions send it
-back: the tenant has `redaction_enabled` on *and* a non-empty
-`redact_body_patterns` list, or the body carries a `content-encoding` the
+back: the exchange's scope has body patterns for that side
+(`DataRedactor.Scope.active?/2`), or the body carries a `content-encoding` the
 recorder must inflate, since a compressed body stored verbatim would land
 in the database still compressed and unsearchable. The second applies even
 to tenants with redaction switched off entirely.
@@ -609,14 +621,15 @@ When it goes back, what happens depends on the tee's result:
   for a related reason: it cannot be inflated, so it cannot be searched.
 
 A rewritten body (the body after the pipelines, <<body-transformations>>)
-is stored by the rules an original is, in `RewrittenBodies.store/4`:
+is stored by the rules an original is, in `RewrittenBodies.store/5`:
 
 * one larger than the tenant's `body_max_size_bytes` keeps its start, as
   below, whatever its host, with `reason` `over_size_limit`: the original
   over that limit keeps its start too;
 * one larger than the inline threshold for a host off
-  `save_large_payload_to_file_domains` (`BodyStorage.overflow_strategy_for/2`
-  answers `:truncate`) keeps its first `inline_threshold/0` bytes, with
+  `save_large_payload_to_file_domains`, or under a matched Configuration
+  step's `large_body_recording: truncate`
+  (`BodyStorage.overflow_strategy_for/3` answers `:truncate`), keeps its first `inline_threshold/0` bytes, with
   `truncated: true` and the whole body's `size`: text cut on a whole UTF-8
   character as `inline_text`, anything else base64-encoded as
   `inline_binary`. Of a spool file only the first twice the threshold is
@@ -627,13 +640,12 @@ is stored by the rules an original is, in `RewrittenBodies.store/4`:
   released;
 * any other body within the inline threshold that is text is kept inline,
   and the rest as a file, `<record>-rewritten-<side>`. A small one is a
-  binary and goes through `DataRedactor.redact_body/2` before it is
-  written. One that is a pipeline's spool file arrives as a hard link
+  binary and goes through `DataRedactor.redact_body/3` with its side
+  before it is written. One that is a pipeline's spool file arrives as a hard link
   `Streaming.Recording.linked_bodies/1` made in the codec's process, and
-  `store/4` renames the link into place with `File.rename/2`, no copy,
+  `store/5` renames the link into place with `File.rename/2`, no copy,
   since both live under the storage root. Under body redaction (the
-  tenant's `redaction_enabled` and a non-empty `redact_body_patterns`, as
-  for the originals) it is read, redacted and written instead when it is
+  scope has patterns for its side, as for the originals) it is read, redacted and written instead when it is
   no larger than `max_decompressed_body_bytes`. A larger one keeps only
   its start, redacted as above, with `reason` `too_large_to_redact`
   (logged as a warning), and its link is released: unlike a spilled
@@ -1295,9 +1307,21 @@ declares a length and carries no body.
 
 A termination changes how the rest of the system treats the row:
 
-* The recording gates admit it. `recording_gate/1` consults the manual
+* The recording gates admit it. `recording_gate/2` consults the manual
   pause and the rate limits only for a completed exchange; a terminated
   one is written without either check and without incrementing a counter.
+  A matched Configuration step's `record_exchange: false` is the gate's
+  fourth verdict, `:pipeline_declined`, taken for a completed exchange
+  before the pause and the limits are asked, so no counter moves and
+  nothing is counted as rate-limited passthrough; the `total_request`
+  telemetry has already been emitted, so the exchange still counts as
+  served. A terminated exchange is written whatever the step says.
+  `emit_pending/2` broadcasts no pending row when the directives the
+  recording started with already decline it; when only the emit's
+  directives do (a pipeline decided by the request body),
+  `emit/2` sends `{:drop_pending_exchange, id}` on the tenant's
+  `http_exchanges` stream while it is watched, and
+  `ProxyMonitor.HttpTab` removes the row.
 * It is a request but not a latency sample. The `total_request` telemetry
   event carries `completed?`, and `PerformanceMetrics` counts the request,
   its protocol and its status class and drops the duration when the flag

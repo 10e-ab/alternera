@@ -14,8 +14,8 @@ is forwarded, **On send** on the response on its way back, and
 changes the head of the request or of the response (headers, and on the
 request path, query, host and protocol), **Transform** changes the body
 of the request or of the response, **Script** runs a Lua script on the
-body, **Configuration** replaces three tenant settings for the matched
-requests, **Respond** answers the request itself, **Fail** stops with an
+body, **Configuration** replaces or adds to tenant settings for the
+matched requests, **Respond** answers the request itself, **Fail** stops with an
 error of your naming, **Call pipeline** runs another pipeline, and
 **Request** calls a service through the forward side. Steps
 can be grouped: a **choice** runs one of several branches, a **try**
@@ -78,7 +78,7 @@ and changes nothing.
 | Rewrite       | `rewrite`       | Changes the head of the request before it is forwarded, or of the response before it is returned | none |
 | Transform     | `transform`     | Changes the body of the request before it is forwarded, or of the response before it is returned | none |
 | Script        | `script`        | Runs a Lua script on the body as a string, JSON or any other, and sends on the string it returns | none |
-| Configuration | `configuration` | Replaces the tenant's retry policy, read timeout or upstream protocol for the requests the pipeline matches | `configuration_plugin` |
+| Configuration | `configuration` | Replaces the tenant's retry policy, read timeout, upstream protocol, spool threshold, large-body recording, recording or response decompression, or adds to its redaction, for the requests the pipeline matches | `configuration_plugin` |
 | Respond       | `respond`       | Answers the request with a status, headers and a body of its own; the upstream is not asked, or its response is replaced | none |
 | Fail          | `fail`          | Stops the section with an error of the type and message you give, for a try or On error to handle | none |
 | Call pipeline | `call`          | Runs another pipeline's On receive or On send on the current exchange | none |
@@ -1794,8 +1794,8 @@ decoding.
 
 ## The Configuration plugin [pro]
 
-A Configuration step replaces four tenant settings for the requests its
-pipeline matches. It needs the `configuration_plugin` licence feature:
+A Configuration step replaces tenant settings, or adds to them, for the
+requests its pipeline matches. It needs the `configuration_plugin` licence feature:
 without it **Add step...** does not offer it, and a Configuration step
 already stored is kept but never applied (see
 [Steps whose plugin is not available](#steps-whose-plugin-is-not-available)).
@@ -1808,9 +1808,19 @@ It never changes the request; it hands its values to the forwarder.
 | **Protocol Preference**   | `protocol_preference` | `http1`, `http2` |
 | **Spool threshold (bytes)** | `spool_threshold_bytes` | 65536 to 1073741824 |
 | **Large bodies**          | `large_body_recording` | `file`, `truncate` |
+| **Record exchange**       | `record_exchange`     | `true`, `false` |
+| **Record execution**      | `record_execution`    | `true`, `false` |
+| **Response decompression** | `response_decompression` | `true`, `false` |
+| **Redact headers**        | `redact_headers`      | header names |
+| **Redact query parameters** | `redact_query_params` | parameter names |
+| **Redact request body**   | `redact_request_body` | regular expressions |
+| **Redact response body**  | `redact_response_body` | regular expressions |
 
-**Use Tenant Default**, or an empty timeout or spool threshold, leaves
-the tenant setting in force.
+**Use Tenant Default**, or an empty timeout, spool threshold or list,
+leaves the tenant setting in force. In the editor a list takes one
+entry per line; over the API and MCP it is an array of strings, or one
+string for a single entry. The three on/off fields also read `on`/`off`
+and `yes`/`no`.
 
 - **Retry Policy** replaces the tenant's retry policy for a request the
   upstream received but did not answer (a timeout or a dropped connection
@@ -1838,18 +1848,54 @@ the tenant setting in force.
   [**Large Payload File Storage**](tenant-settings.md#recording) domains
   for the exchanges the pipeline matches: how a request or response body
   over the inline threshold (64 KB unless the installation sets another)
-  is recorded. **Record in full to a file** (`file`) keeps the whole body
-  in the body storage directory, as for a listed domain, so the
+  is recorded, and the copy a body step rewrote with it. **Record in full
+  to a file** (`file`) keeps the whole body in the body storage
+  directory, as for a listed domain, so the
   [preview](#previewing-against-the-recorded-exchange) can run on it;
   **Record the first part only** (`truncate`) keeps its first 64 KB,
   even for a listed domain. It changes only what is recorded, never what
   is forwarded.
+- **Record exchange** **Off** keeps a served exchange out of the
+  [**HTTP**](app:/monitor?monitor_tab=http) tab and the exchange table:
+  no row, no bodies, no pipeline executions, and a row the monitor showed
+  while the request was still being read is removed when the exchange
+  completes. The exchange still counts in the
+  [**Metrics**](app:/monitor?monitor_tab=metrics) tab, and it does not
+  count against the tenant's recording rate limit. An exchange that
+  failed or was aborted is recorded anyway, so a failure is never
+  hidden. **On** records as the tenant would.
+- **Record execution** replaces the compile option **Record pipeline
+  executions** (always on for pipelines that are not compiled):
+  whether the exchange's rows in the
+  [Executions](app:/pipelines?pipelines_tab=executions) tab are
+  recorded. Nothing is recorded while **Record exchange** is off.
+- **Response decompression** replaces the tenant's response
+  decompression setting: whether a compressed response body is recorded
+  decompressed. It changes only what is recorded, never what is
+  forwarded.
+- **Redact headers** and **Redact query parameters** add names to the
+  tenant's [redaction](recording.md#redaction) lists for the exchange:
+  their values are stored as `[REDACTED]` wherever the exchange keeps
+  them (request and response headers, the URL and query, the request as
+  it was before the pipelines, the executions). Names compare without
+  regard to case.
+- **Redact request body** and **Redact response body** add regular
+  expressions to the tenant's body patterns, for that side only: every
+  match is stored as `[REDACTED]`, in the body, in a body kept in a
+  file, and in the copy a body step rewrote. A pattern that does not
+  compile is refused on save. The size limit of body redaction applies
+  as to the tenant's patterns.
+
+The four redaction lists apply whether the tenant's own redaction is on
+or off; with it on, they add to the tenant's lists. They cover HTTP
+exchanges, not WebSocket sessions or messages.
 
 A value the plugin cannot read is refused on save. A stored value it
 cannot read (written by hand, or from an older release) is listed in red
 in the step and ignored until you pick a value. When several
 Configuration steps set the same key — in one pipeline or across a
-continue cascade — the earliest step wins, key by key. A tenant running
+continue cascade — the earliest step wins, key by key, except the four
+redaction lists, which are combined: every step's entries are redacted. A tenant running
 compiled pipelines must recompile before a change takes effect. The
 [Executions](app:/pipelines?pipelines_tab=executions) tab lists the
 overrides each step contributed to a request.

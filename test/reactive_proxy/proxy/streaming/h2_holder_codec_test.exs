@@ -1098,6 +1098,40 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecTest do
     :gen_tcp.close(test_sock)
   end
 
+  # The H1 door and the direct H2 path answer an unreachable upstream with a
+  # 502; the bridge reset the stream (INTERNAL_ERROR) instead, which a client
+  # sees as a nameless stream error. Seen at the reverse door, 2026-10-16.
+  test "a refused dial on a bridged stream is answered 502, not reset" do
+    put_bridge_setting(:force_on)
+
+    {:ok, probe} = :gen_tcp.listen(0, [:binary, active: false])
+    {:ok, closed_port} = :inet.port(probe)
+    :ok = :gen_tcp.close(probe)
+
+    Process.flag(:trap_exit, true)
+
+    tenant_id = "bridge-refused-dial-#{System.unique_integer([:positive])}"
+    {test_sock, ps} = start_codec(:http, tenant_id)
+
+    {:ok, hb, _client_hpack} =
+      H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), [
+        {":method", "GET"},
+        {":scheme", "http"},
+        {":authority", "127.0.0.1:#{closed_port}"},
+        {":path", "/unreachable"}
+      ])
+
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x5, 1, hb))
+
+    {{:headers, 1, false, true, block}, ps} = recv_content_frame(test_sock, ps)
+    assert response_status(block) == "502"
+
+    {body, _ps} = drain_body_keep_state(test_sock, ps, 1, "")
+    assert body =~ "Upstream connect failed for 127.0.0.1:#{closed_port} - connection refused"
+
+    :gen_tcp.close(test_sock)
+  end
+
   test "BUG 2: :disabled bridge setting does not refuse the H2→H2 holder path" do
     # `:disabled` is a bridge kill-switch — it must only refuse streams for
     # which the bridge would actually be the selected path. With H2 outbound

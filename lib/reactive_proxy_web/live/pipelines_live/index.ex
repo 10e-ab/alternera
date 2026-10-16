@@ -2817,16 +2817,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     lines =
       Enum.flat_map(Overrides.keys(), fn key ->
         case Map.fetch(overrides, String.to_existing_atom(key)) do
-          {:ok, value} -> [{Phoenix.Naming.humanize(key), to_string(value)}]
+          {:ok, value} -> [{Phoenix.Naming.humanize(key), configuration_value(value)}]
           :error -> []
         end
       end) ++
-        Enum.map(invalid, fn {key, raw} ->
-          {to_string(key), "#{inspect(raw)} (unreadable, ignored)"}
+        Enum.map(invalid, fn invalid ->
+          {invalid |> elem(0) |> to_string(),
+           "#{Overrides.describe_invalid(invalid)} (unreadable, ignored)"}
         end)
 
     if lines == [], do: [{"Overrides", "none"}], else: lines
   end
+
+  # A redaction list reads as its entries.
+  defp configuration_value(values) when is_list(values), do: Enum.join(values, ", ")
+  defp configuration_value(value), do: to_string(value)
 
   defp direction_label(%{"direction" => "response"}), do: "Response"
   defp direction_label(_settings), do: "Request"

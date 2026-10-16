@@ -177,7 +177,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
               # no longer equals the wire size the recorder reports as
               # `response_body_size` — this tally is authoritative whenever
               # response bytes flowed through this module.
-              response_wire_size: 0
+              response_wire_size: 0,
+              # The matched Configuration steps' directives as the codec knew
+              # them when the recording started (`start_stream/1`'s
+              # `:directives`): what the pending row and the capture-time
+              # decompression decide on. At emit the exchange's metadata
+              # (`ctx.metadata.directives`) supersedes them, since a pipeline
+              # decided by the request body applies after the head.
+              directives: %{}
   end
 
   @typedoc "Connection-level context the codec passes at emit time."
@@ -244,7 +251,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       forwarded_url: Keyword.get(opts, :forwarded_url),
       forwarded_host: Keyword.get(opts, :forwarded_host),
       record_id: Keyword.get(opts, :record_id),
-      body_storage_config: build_body_storage_config(opts)
+      body_storage_config: build_body_storage_config(opts),
+      directives: Keyword.get(opts, :directives) || %{}
     }
   end
 
@@ -510,6 +518,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         nil
     end
   end
+
+  # A Configuration step's `response_decompression` decides ahead of the
+  # tenant's setting.
+  defp response_decompression_enabled?(%Accumulator{
+         directives: %{response_decompression: enabled}
+       })
+       when is_boolean(enabled),
+       do: enabled
 
   defp response_decompression_enabled?(%Accumulator{body_storage_config: %{tenant_id: tid}})
        when is_binary(tid) do
@@ -791,6 +807,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   def emit_pending(%Accumulator{record_id: nil}, _ctx), do: :ok
   def emit_pending(%Accumulator{}, %{tenant_id: nil}), do: :ok
   def emit_pending(%Accumulator{}, %{record_exchange: false}), do: :ok
+  # A matched Configuration step turned recording off: no row to show.
+  def emit_pending(%Accumulator{directives: %{record_exchange: false}}, _ctx), do: :ok
 
   def emit_pending(%Accumulator{} = acc, ctx) when is_map(ctx) do
     # The pending row exists for someone looking at the monitor. With nobody
@@ -838,6 +856,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     } = split_request_headers(acc.request_headers)
 
     tenant_id_str = StreamTypes.normalize_tenant_id(ctx.tenant_id)
+    scope = DataRedactor.scope(ctx.tenant_id, acc.directives)
 
     # Field-for-field what `ProxyMonitorLive.HttpTab.build_pending_exchange/1`
     # reads off the broadcast. Redacted with the same calls `do_emit/2` uses so
@@ -848,7 +867,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       method: method,
       url:
         (acc.request_url || build_url(scheme, authority, clean_path))
-        |> DataRedactor.redact_url_query(ctx.tenant_id),
+        |> DataRedactor.redact_url_query(scope),
       requested_at: acc.started_at,
       client_ip: Map.get(ctx, :client_ip),
       client_protocol: Map.get(ctx, :client_protocol, "HTTP/2"),
@@ -856,9 +875,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       request_headers:
         regular
         |> headers_to_map()
-        |> DataRedactor.redact_headers(ctx.tenant_id)
+        |> DataRedactor.redact_headers(scope)
         |> redact_credential_headers(ctx),
-      query_params: DataRedactor.redact_query_params(query_params, ctx.tenant_id),
+      query_params: DataRedactor.redact_query_params(query_params, scope),
       # No body yet — broadcasting before the upload is read is the whole
       # point. A monitor body filter therefore can't match a pending row; the
       # completed row, which carries the body, is what satisfies it.
@@ -945,7 +964,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     # the forwarder. `catch :exit` additionally covers a GenServer.call
     # into a just-died manager, which `rescue` alone would let escape.
     try do
-      case recording_gate(ctx) do
+      case recording_gate(acc, ctx) do
         :admit ->
           do_emit(acc, ctx)
 
@@ -954,6 +973,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
           :noop
 
         :paused ->
+          :noop
+
+        :pipeline_declined ->
+          drop_pending_row(acc, ctx)
           :noop
       end
     rescue
@@ -1105,7 +1128,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       compiled_pipelines_version: meta.compiled_pipelines_version,
       pipeline_evaluation_time_us: meta.pipeline_evaluation_time_us,
       pipeline_evaluation_mode: meta.pipeline_evaluation_mode,
-      record_execution: meta.record_execution,
+      # A matched Configuration step's `record_execution` decides ahead of
+      # the compiled set's option.
+      record_execution: Map.get(meta.directives, :record_execution, meta.record_execution),
       metadata: ExchangeMetadata.facts(meta)
     }
     |> maybe_put(:test_matching_time_us, meta.test_matching_time_us)
@@ -1176,9 +1201,54 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   # `:admit` writes the row; `:paused` and `:rate_limited` both skip it. The
   # two skips are told apart because only the second is counted on the
   # Passthrough tab: a manual pause is an operator's choice, a ceiling is not.
-  defp recording_gate(%{tenant_id: tenant_id} = ctx) do
-    if completed?(ctx), do: gate_verdict(tenant_id), else: :admit
+  # A matched Configuration step's `record_exchange: false` declines a
+  # completed exchange before the pause and the rate limit are asked, so no
+  # window counter moves and nothing counts as rate-limited passthrough. A
+  # terminated exchange is recorded whatever the step says.
+  defp recording_gate(acc, %{tenant_id: tenant_id} = ctx) do
+    cond do
+      not completed?(ctx) -> :admit
+      Map.get(emit_directives(acc, ctx), :record_exchange) == false -> :pipeline_declined
+      true -> gate_verdict(tenant_id)
+    end
   end
+
+  # The directives at emit: the exchange's metadata, final once its
+  # pipelines ran; the ones the recording started with when the codec
+  # passed no metadata.
+  defp emit_directives(%Accumulator{directives: started}, ctx) do
+    case ctx do
+      %{metadata: %ExchangeMetadata{directives: directives}} -> directives
+      _no_metadata -> started
+    end
+  end
+
+  # A pipeline decided by the request body turns recording off after the
+  # pending row went out (`emit_pending/2` only knows the head's
+  # directives): the monitor drops it (`ProxyMonitor.HttpTab`). Sent only
+  # while someone watches the tenant's HTTP stream; an id the tab never
+  # showed is ignored there.
+  defp drop_pending_row(%Accumulator{record_id: id}, %{tenant_id: tenant_id})
+       when is_binary(id) do
+    Logger.debug(
+      "[Streaming.Recording] skipping exchange: a pipeline's Configuration step turned recording off",
+      exch_id: id
+    )
+
+    if pending_row_watched?(tenant_id) do
+      tenant_id_str = StreamTypes.normalize_tenant_id(tenant_id)
+
+      StreamBuffer.add_message(
+        StreamTypes.http_exchanges(tenant_id_str),
+        {:drop_pending_exchange, id},
+        %{tenant_id: tenant_id_str}
+      )
+    end
+
+    :ok
+  end
+
+  defp drop_pending_row(_acc, _ctx), do: :ok
 
   defp gate_verdict(tenant_id) do
     if RateLimitChecker.manually_paused?(tenant_id, :http) do
@@ -1249,6 +1319,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       regular: regular
     } = split_request_headers(acc.request_headers)
 
+    # What is redacted for this exchange: the tenant's lists, plus what its
+    # matched Configuration steps add (`DataRedactor.Scope`). Every copy
+    # below and in the recorder is redacted with it.
+    directives = emit_directives(acc, ctx)
+    scope = DataRedactor.scope(ctx.tenant_id, directives)
+
     # Redact request headers + query params at the streaming-path's
     # equivalent of `HttpExchangeRecorder.broadcast_request/4` (legacy
     # path). The recorder's `record_exchange/4` expects
@@ -1260,10 +1336,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     request_headers_map =
       regular
       |> headers_to_map()
-      |> DataRedactor.redact_headers(ctx.tenant_id)
+      |> DataRedactor.redact_headers(scope)
       |> redact_credential_headers(ctx)
 
-    query_params = DataRedactor.redact_query_params(query_params, ctx.tenant_id)
+    query_params = DataRedactor.redact_query_params(query_params, scope)
 
     {_resp_pseudo, resp_regular} =
       Enum.split_with(acc.response_headers, fn {k, _} -> String.starts_with?(k, ":") end)
@@ -1275,7 +1351,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     response_headers_map =
       resp_regular
       |> headers_to_map()
-      |> DataRedactor.redact_headers(ctx.tenant_id)
+      |> DataRedactor.redact_headers(scope)
       |> redact_credential_headers(ctx)
 
     response_time_us = System.monotonic_time(:microsecond) - acc.started_mono
@@ -1303,13 +1379,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     {request_body, request_original_size, request_body_storage, request_content_type_for_storage,
      request_body_truncated?} =
       BodyTee.to_recording_result(acc.request_body_tee, request_headers_map)
-      |> realize_body_if_needed(ctx.tenant_id, sync_view?, false)
+      |> realize_body_if_needed(scope, :request, sync_view?, false)
       |> redact_credential_body(ctx, request_headers_map)
 
     {response_body, response_tee_size, response_body_storage0, response_content_type_for_storage,
      response_body_truncated?} =
       BodyTee.to_recording_result(acc.response_body_tee, response_headers_map)
-      |> realize_body_if_needed(ctx.tenant_id, sync_view?, acc.response_decompressed?)
+      |> realize_body_if_needed(scope, :response, sync_view?, acc.response_decompressed?)
       |> redact_credential_body(ctx, decoded_headers(response_headers_map, acc))
 
     # `response_body_size` records the on-the-wire size. `response_wire_size`
@@ -1341,7 +1417,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
     recorded_url = acc.request_url || build_url(scheme, authority, clean_path)
 
     {forwarded_url, forwarded_host} =
-      forwarded_target(acc, recorded_url, regular, authority, ctx.tenant_id)
+      forwarded_target(acc, recorded_url, regular, authority, scope)
 
     prepared_request =
       %{
@@ -1351,7 +1427,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         # `query_params`; the forwarded target was compared on the raw URL.
         # The URL is the client's, except for a Request step's call, whose
         # URL its step built.
-        url: DataRedactor.redact_url_query(recorded_url, ctx.tenant_id),
+        url: DataRedactor.redact_url_query(recorded_url, scope),
         headers: request_headers_map,
         query_params: query_params,
         body: request_body,
@@ -1376,7 +1452,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         # keep every forward row at :forward / nil.
         direction: Map.get(ctx, :direction, :forward),
         reverse_site_id: Map.get(ctx, :reverse_site_id),
-        request_trailing_headers: []
+        request_trailing_headers: [],
+        # The redaction scope the recorder applies to the bodies, the
+        # response headers and trailers, the rewritten copies and the
+        # pipeline executions.
+        redaction: scope,
+        # Whether the recorder may decompress the response body: a
+        # Configuration step's `response_decompression`, else the tenant's.
+        response_decompression: Map.get(directives, :response_decompression),
+        # How a rewritten copy over the inline threshold is kept: a
+        # Configuration step's `large_body_recording`, else the tenant's
+        # file-storage list (`RewrittenBodies.store/5`).
+        large_body_recording: Map.get(directives, :large_body_recording)
       }
       # What the exchange's metadata says (`ExchangeMetadata`): the
       # engine's bookkeeping, the test decision window, and the facts the
@@ -1433,10 +1520,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         meta.original_request
         |> OriginalRequest.for_storage(fn headers ->
           headers
-          |> DataRedactor.redact_headers(ctx.tenant_id)
+          |> DataRedactor.redact_headers(scope)
           |> redact_credential_headers(ctx)
         end)
-        |> redact_original_url(ctx.tenant_id)
+        |> redact_original_url(scope)
       )
       # The response headers as the upstream sent them, when a pipeline's
       # response step changed them (`Proxy.OriginalResponse`); redacted as
@@ -1447,7 +1534,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
           headers
           |> Enum.reject(fn {name, _value} -> String.starts_with?(name, ":") end)
           |> headers_to_map()
-          |> DataRedactor.redact_headers(ctx.tenant_id)
+          |> DataRedactor.redact_headers(scope)
           |> redact_credential_headers(ctx)
         end)
       )
@@ -1672,7 +1759,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   defp forwarded_target(%{forwarded_url: nil, forwarded_host: nil}, _url, _regular, _auth, _t),
     do: {nil, nil}
 
-  defp forwarded_target(acc, recorded_url, regular, authority, tenant_id) do
+  defp forwarded_target(acc, recorded_url, regular, authority, scope) do
     recorded_host =
       authority ||
         Enum.find_value(regular, fn {name, value} ->
@@ -1687,16 +1774,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         recorded_host
       )
 
-    {DataRedactor.redact_url_query(url, tenant_id), host && redact_host(host, tenant_id)}
+    {DataRedactor.redact_url_query(url, scope), host && redact_host(host, scope)}
   end
 
-  defp redact_original_url(%{"url" => url} = original, tenant_id),
-    do: %{original | "url" => DataRedactor.redact_url_query(url, tenant_id)}
+  defp redact_original_url(%{"url" => url} = original, scope),
+    do: %{original | "url" => DataRedactor.redact_url_query(url, scope)}
 
-  defp redact_original_url(original, _tenant_id), do: original
+  defp redact_original_url(original, _scope), do: original
 
-  defp redact_host(host, tenant_id) do
-    %{"host" => host} |> DataRedactor.redact_headers(tenant_id) |> Map.get("host", host)
+  defp redact_host(host, scope) do
+    %{"host" => host} |> DataRedactor.redact_headers(scope) |> Map.get("host", host)
   end
 
   defp split_path_and_query(path) do
@@ -1765,7 +1852,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   #     async commit task do the read + staging-file cleanup.
   defp realize_body_if_needed(
          {body, original_size, nil, ct},
-         _tenant_id,
+         _scope,
+         _side,
          _sync_view?,
          _decompressed?
        ),
@@ -1773,12 +1861,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
 
   defp realize_body_if_needed(
          {body, original_size, {:ok, storage} = bs, ct},
-         tenant_id,
+         %DataRedactor.Scope{tenant_id: tenant_id} = scope,
+         side,
          sync_view?,
          decompressed?
        ) do
+    redact? = DataRedactor.Scope.active?(scope, side)
+
     cond do
-      not needs_recorder_pipeline?(storage, tenant_id, decompressed?) ->
+      not needs_recorder_pipeline?(storage, redact?, decompressed?) ->
         {body, original_size, bs, ct, false}
 
       # A spilled body past the realization ceiling is stored VERBATIM (the
@@ -1891,7 +1982,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   # A capture_failed marker has no bytes to decompress or redact — keep the
   # honest pre-baked map (L1.5, docs/WS_RECORDER_DROP_RETHINK.md); rerouting
   # would strip the marker and record a plain empty body.
-  defp needs_recorder_pipeline?(%{storage_type: :capture_failed}, _tenant_id, _decompressed?),
+  defp needs_recorder_pipeline?(%{storage_type: :capture_failed}, _redact?, _decompressed?),
     do: false
 
   # Capture-time-decompressed content is already DECODED: the recorder
@@ -1899,8 +1990,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   # bytes. Crucially, the truncated-compressed refusal below must NOT apply —
   # it exists for un-inflatable compressed prefixes, and a decoded prefix is
   # readable plaintext that would otherwise skip redaction entirely.
-  defp needs_recorder_pipeline?(_storage, tenant_id, true),
-    do: body_redaction_active?(tenant_id)
+  defp needs_recorder_pipeline?(_storage, redact?, true), do: redact?
 
   # A TRUNCATED still-compressed capture must NOT be rerouted through the
   # recorder pipeline: gunzipping a truncated gzip/br/zstd prefix is
@@ -1909,31 +1999,22 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   # lies about completeness. Keep the honest pre-baked BodyTee map (which
   # carries `is_truncated: true`). We also can't redact a body we can't
   # decompress, so this holds regardless of redaction settings.
-  defp needs_recorder_pipeline?(%{is_truncated: true, content_encoding: ce}, _tenant_id, false)
+  defp needs_recorder_pipeline?(%{is_truncated: true, content_encoding: ce}, _redact?, false)
        when is_binary(ce) and ce in ["gzip", "x-gzip", "deflate", "br", "zstd"],
        do: false
 
-  defp needs_recorder_pipeline?(%{content_encoding: ce}, _tenant_id, false)
+  defp needs_recorder_pipeline?(%{content_encoding: ce}, _redact?, false)
        when is_binary(ce) and ce in ["gzip", "x-gzip", "deflate", "br", "zstd"],
        do: true
 
-  defp needs_recorder_pipeline?(_storage, tenant_id, false) do
-    body_redaction_active?(tenant_id)
-  end
-
-  # A tenant with `redaction_enabled: true` but an empty
-  # `redact_body_patterns` list applies redaction to headers / query
-  # params only — body bytes pass through unchanged. Pulling a
-  # multi-MB body back from a staging file just to run a no-op
-  # `redact_body/2` would needlessly inflate storage churn and break
+  # `redact?` is whether the exchange's scope has body patterns for this
+  # side (`DataRedactor.Scope.active?/2`). A scope with none (redaction
+  # off, or on with an empty `redact_body_patterns` and no step adding
+  # any) redacts headers and query params only — body bytes pass through
+  # unchanged. Pulling a multi-MB body back from a staging file just to
+  # run a no-op redaction would needlessly inflate storage churn and break
   # the `original_body_size` accounting on truncated-inline shapes.
-  defp body_redaction_active?(tenant_id) do
-    DataRedactor.redaction_enabled?(tenant_id) and
-      case ReactiveProxy.Settings.get_redact_body_patterns(tenant_id) do
-        list when is_list(list) and list != [] -> true
-        _ -> false
-      end
-  end
+  defp needs_recorder_pipeline?(_storage, redact?, false), do: redact?
 
   defp read_body_storage(%{storage_type: :file, file_path: path}) when is_binary(path) do
     case File.read(path) do

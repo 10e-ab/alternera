@@ -292,6 +292,21 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
                %{timeout_ms: 1000, retry_policy: :safe}
     end
 
+    test "merge_directives/1 unions the redaction lists, earliest entries first" do
+      assert Runner.merge_directives([
+               %{record_exchange: false, redact_headers: ["a", "b"]},
+               %{record_exchange: true, redact_headers: ["b", "c"], redact_query_params: ["q"]},
+               %{redact_request_body: ["p"], redact_response_body: ["r"]}
+             ]) ==
+               %{
+                 record_exchange: false,
+                 redact_headers: ["a", "b", "c"],
+                 redact_query_params: ["q"],
+                 redact_request_body: ["p"],
+                 redact_response_body: ["r"]
+               }
+    end
+
     test "a failing step under fail ends the walk with an error; later steps do not run" do
       ref = make_ref()
       test_pid = self()

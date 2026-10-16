@@ -269,12 +269,19 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       with_exch_id(record_id, fn ->
         try do
           tenant_id = prepared_request.tenant_id
-          tenant = load_tenant_settings(tenant_id)
+          tenant = load_tenant_settings(tenant_id, prepared_request)
 
           request_storage = store_request_body(prepared_request, record_id, tenant_id, tenant)
 
           response_storage =
-            store_response_body(response, record_id, tenant_id, prepared_request.url, tenant)
+            store_response_body(
+              response,
+              record_id,
+              tenant_id,
+              prepared_request.url,
+              tenant,
+              redaction(prepared_request)
+            )
 
           attrs =
             prepared_request
@@ -570,14 +577,21 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     tenant_id = prepared_request.tenant_id
 
     # Load tenant settings for file storage domains
-    tenant = load_tenant_settings(tenant_id)
+    tenant = load_tenant_settings(tenant_id, prepared_request)
 
     # Handle request body storage
     request_storage = store_request_body(prepared_request, record_id, tenant_id, tenant)
 
     # Handle response body storage
     response_storage =
-      store_response_body(response, record_id, tenant_id, prepared_request.url, tenant)
+      store_response_body(
+        response,
+        record_id,
+        tenant_id,
+        prepared_request.url,
+        tenant,
+        redaction(prepared_request)
+      )
 
     # Build attributes for the exchange
     attrs =
@@ -724,7 +738,8 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         prepared_request.matching_pipelines,
         exchange.id,
         tenant_id,
-        unstamped: true
+        unstamped: true,
+        redaction: Map.get(prepared_request, :redaction)
       )
     else
       # Skip PipelineExecution creation when no rules matched or recording disabled
@@ -766,8 +781,15 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
            prepared_request.matching_pipelines != [] do
         # The prepared request came through `WireSecrets.unstamp_exchange/2`.
         case Pipelines.Engine.execution_rows(prepared_request.matching_pipelines, unstamped: true) do
-          [] -> opts
-          rows -> Keyword.put(opts, :matching_pipelines, rows)
+          [] ->
+            opts
+
+          rows ->
+            opts
+            |> Keyword.put(:matching_pipelines, rows)
+            # The exchange's redaction scope, for the records the buffer
+            # builds from the rows (`Pipelines.Engine.build_execution_records/4`).
+            |> Keyword.put(:redaction, Map.get(prepared_request, :redaction))
         end
       else
         opts
@@ -832,7 +854,7 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     tenant_id = prepared_request.tenant_id
 
     # Load tenant settings for file storage domains
-    tenant = load_tenant_settings(tenant_id)
+    tenant = load_tenant_settings(tenant_id, prepared_request)
 
     # Handle request body storage
     request_storage = store_request_body(prepared_request, record_id, tenant_id, tenant)
@@ -1057,7 +1079,12 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         enable_decompression: decompression_enabled
       )
 
-    redacted_body = DataRedactor.redact_body(decompressed_body, tenant_id)
+    redacted_body =
+      DataRedactor.redact_body(
+        decompressed_body,
+        Map.get(prepared_request, :redaction) || tenant_id,
+        :request
+      )
 
     content_type =
       ContentTypeDetector.detect_content_type(prepared_request.headers, redacted_body)
@@ -1086,13 +1113,14 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
     end
   end
 
-  defp store_response_body(response, record_id, tenant_id, url, tenant) do
+  defp store_response_body(response, record_id, tenant_id, url, tenant, redaction) do
     normalized_headers = normalize_response_headers(response.headers)
-    redacted_headers = DataRedactor.redact_headers(normalized_headers, tenant_id)
+    redacted_headers = DataRedactor.redact_headers(normalized_headers, redaction)
 
     storage_context = %{
       record_id: record_id,
       tenant_id: tenant_id,
+      redaction: redaction,
       url: url,
       tenant: tenant,
       headers: redacted_headers,
@@ -1303,7 +1331,9 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
         )
       end
 
-    redacted_body = DataRedactor.redact_body(decompressed_body, storage_context.tenant_id)
+    redacted_body =
+      DataRedactor.redact_body(decompressed_body, storage_context.redaction, :response)
+
     content_type = ContentTypeDetector.detect_content_type(storage_context.headers, redacted_body)
 
     case BodyStorage.store_body(
@@ -1362,12 +1392,12 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
          response_time_us,
          retry_count
        ) do
-    # Get tenant_id for redaction
-    tenant_id = prepared_request.tenant_id
+    # What this exchange redacts
+    redaction = redaction(prepared_request)
 
     # Normalize and redact response headers
     normalized_headers = normalize_response_headers(response.headers)
-    redacted_response_headers = DataRedactor.redact_headers(normalized_headers, tenant_id)
+    redacted_response_headers = DataRedactor.redact_headers(normalized_headers, redaction)
 
     # Extract protocol information from response
     protocol_info = extract_protocol_info(response)
@@ -1428,12 +1458,12 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
       request_trailing_headers:
         DataRedactor.redact_headers(
           trailers_to_map(Map.get(prepared_request, :request_trailing_headers, [])),
-          tenant_id
+          redaction
         ),
       response_trailing_headers:
         DataRedactor.redact_headers(
           trailers_to_map(Map.get(response, :trailers, [])),
-          tenant_id
+          redaction
         )
     }
     |> Map.merge(protocol_info)
@@ -1764,11 +1794,28 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   # Catch-all for unexpected body types
   defp body_preview(other), do: "[Unknown body type: #{inspect(other, limit: 50)}]"
 
-  defp load_tenant_settings(nil), do: nil
+  defp load_tenant_settings(nil, _prepared_request), do: nil
 
-  defp load_tenant_settings(tenant_id) do
-    Settings.get_settings(tenant_id)
+  # A matched Configuration step's `response_decompression`
+  # (`Streaming.Recording` puts it on the prepared request) replaces the
+  # tenant's `enable_response_decompression` for this exchange.
+  defp load_tenant_settings(tenant_id, prepared_request) do
+    settings = Settings.get_settings(tenant_id)
+
+    case Map.get(prepared_request, :response_decompression) do
+      enabled when is_boolean(enabled) ->
+        Map.put(settings, :enable_response_decompression, enabled)
+
+      _tenant_setting ->
+        settings
+    end
   end
+
+  # What this exchange redacts: the scope `Streaming.Recording` built from
+  # the tenant and the matched Configuration steps, or the tenant's alone
+  # for a caller that built none.
+  defp redaction(prepared_request),
+    do: Map.get(prepared_request, :redaction) || prepared_request.tenant_id
 
   # Get decompression enabled setting from tenant settings
   defp get_decompression_enabled(nil), do: true
@@ -2074,7 +2121,10 @@ defmodule ReactiveProxy.Proxy.HttpExchangeRecorder do
   defp store_rewritten_bodies(prepared_request, record_id, tenant_id) do
     case Map.get(prepared_request, :rewritten_bodies) do
       %{} = bodies when map_size(bodies) > 0 ->
-        RewrittenBodies.store(bodies, record_id, tenant_id, prepared_request.url)
+        RewrittenBodies.store(bodies, record_id, tenant_id, prepared_request.url,
+          redaction: redaction(prepared_request),
+          large_body_recording: Map.get(prepared_request, :large_body_recording)
+        )
 
       _ ->
         nil

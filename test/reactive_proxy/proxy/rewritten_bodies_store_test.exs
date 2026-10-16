@@ -140,6 +140,43 @@ defmodule ReactiveProxy.Proxy.RewrittenBodiesStoreTest do
     assert content =~ "[REDACTED]"
   end
 
+  # A Configuration step's Large bodies decides ahead of the tenant's list,
+  # for the rewritten copy as for the originals.
+  describe "a matched Configuration step's large_body_recording" do
+    test "file keeps a large copy whole for a host off the list", %{tenant: tenant} do
+      body = :binary.copy("x", BodyStorage.inline_threshold() + 10_000)
+
+      stored =
+        RewrittenBodies.store(
+          %{response: %{body: body, content_type: "text/plain"}},
+          record_id(),
+          tenant.id,
+          @url,
+          large_body_recording: :spill_to_file
+        )
+
+      assert %{"response" => %{"storage_type" => "file", "file_path" => path}} = stored
+      on_exit(fn -> File.rm(path) end)
+      assert File.read!(path) == body
+    end
+
+    test "truncate keeps only the start for a host on the list", %{tenant: tenant} do
+      storing_to_file(tenant)
+      body = :binary.copy("x", BodyStorage.inline_threshold() + 10_000)
+
+      stored =
+        RewrittenBodies.store(
+          %{response: %{body: body, content_type: "text/plain"}},
+          record_id(),
+          tenant.id,
+          @url,
+          large_body_recording: :truncate
+        )
+
+      assert %{"response" => %{"storage_type" => "inline_text", "truncated" => true}} = stored
+    end
+  end
+
   describe "a body over the inline threshold for a host off the file-storage list" do
     test "keeps the start of a text body, marked truncated, with the whole size",
          %{tenant: tenant} do

@@ -915,6 +915,9 @@ defmodule ReactiveProxy.Pipelines.Engine do
   (`build_execution_records/3`, redaction included) runs in an unlinked
   task, which queues them on `Pipelines.ExecutionBuffer` or, without it,
   inserts them. Returns `RecordingTasks.start/1`'s `{:ok, pid}`.
+
+  `opts`: `unstamped` (`execution_rows/2`) and `redaction`, the exchange's
+  `DataRedactor` scope (the tenant's alone when absent).
   """
   def save_pipeline_executions(matching_pipelines, exchange_id, tenant_id, opts \\ [])
 
@@ -922,9 +925,10 @@ defmodule ReactiveProxy.Pipelines.Engine do
       when is_list(matching_pipelines) do
     # Only the rows cross into the task: the closure copies what it holds.
     rows = execution_rows(matching_pipelines, opts)
+    redaction = Keyword.get(opts, :redaction)
 
     RecordingTasks.start(fn ->
-      records = build_execution_records(rows, exchange_id, tenant_id)
+      records = build_execution_records(rows, exchange_id, tenant_id, redaction)
 
       with true <- Pipelines.ExecutionBuffer.available?(),
            :ok <- Pipelines.ExecutionBuffer.enqueue(records) do
@@ -961,13 +965,21 @@ defmodule ReactiveProxy.Pipelines.Engine do
   @doc """
   The `pipeline_executions` records of one exchange's applied pipelines
   (`execution_rows/2`), ready for `insert_all`: a fresh UUIDv7 id each, the
-  summary redacted for the tenant. A variable one pipeline wrote from a
+  summary redacted with `redaction`, the exchange's `DataRedactor` scope
+  (the tenant's settings alone when nil). A variable one pipeline wrote from a
   response header is redacted as that header in every execution that shows
   it (`StepVars.header_marks/1`), so the records of one exchange are built
   together. A pipeline without execution data is left out.
   """
-  @spec build_execution_records([map()], String.t() | nil, String.t()) :: [map()]
-  def build_execution_records(rows, exchange_id, tenant_id) when is_list(rows) do
+  @spec build_execution_records(
+          [map()],
+          String.t() | nil,
+          String.t(),
+          ReactiveProxy.DataRedactor.Scope.t() | nil
+        ) :: [map()]
+  def build_execution_records(rows, exchange_id, tenant_id, redaction \\ nil)
+      when is_list(rows) do
+    redaction = redaction || tenant_id
     now = DateTime.utc_now()
 
     marks =
@@ -976,7 +988,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
       |> StepVars.header_marks()
 
     rows
-    |> Enum.map(&build_execution_record(&1, exchange_id, tenant_id, now, marks))
+    |> Enum.map(&build_execution_record(&1, exchange_id, tenant_id, redaction, now, marks))
     |> Enum.reject(&is_nil/1)
   end
 
@@ -1056,13 +1068,13 @@ defmodule ReactiveProxy.Pipelines.Engine do
     Application.get_env(:reactive_proxy, :traffic_repo, TrafficRepo)
   end
 
-  defp build_execution_record(pipeline, exchange_id, tenant_id, now, marks) do
+  defp build_execution_record(pipeline, exchange_id, tenant_id, redaction, now, marks) do
     case Map.get(pipeline, :execution_data) do
       nil ->
         nil
 
       execution_data ->
-        summary = StepVars.redact_summary(execution_data[:summary] || %{}, tenant_id, marks)
+        summary = StepVars.redact_summary(execution_data[:summary] || %{}, redaction, marks)
 
         %{
           id: Ecto.UUID.dump!(Uniq.UUID.uuid7()),
