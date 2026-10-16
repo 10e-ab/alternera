@@ -8086,6 +8086,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         claimed?: claimed?,
         mock_served?: false,
         bridge_translator: translator_handle,
+        # Where the translator dials, for the 502 body a failed dial gets
+        # (`refuse_bridge_failure/3`).
+        upstream_target: {host, port},
         rec: rec,
         metadata: metadata,
         spy_info: spy_info,
@@ -9388,24 +9391,64 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp dispatch_translator_event_to_inbound(state, sid, {:exchange_failed, reason}) do
     Logger.warning("[H2HolderCodec] bridge exchange failed sid=#{sid}: #{inspect(reason)}")
 
-    # Map refusal reasons WE cause (`:no_capacity`) or upstream drain
-    # (`:goaway`) to RST_STREAM(REFUSED_STREAM) so the request is retryable,
-    # rather than blanket INTERNAL_ERROR which tells the client it failed
-    # permanently. See `h2_internal_error_for/1`.
-    reset = fn state ->
-      state = count_refusal_if_refused(state, reason)
-      state = send_inbound_rst(state, sid, h2_internal_error_for(reason))
-      release_stream(state, sid, termination: reason)
-    end
-
-    # Those two stay retryable refusals; any other failure of the upstream
-    # before the head (no head in time, a closed connection, a head the
-    # translator could not read) reaches On error.
+    # Refusal reasons WE cause (`:no_capacity`) or upstream drain (`:goaway`)
+    # stay retryable refusals, RST_STREAM(REFUSED_STREAM). Any other failure
+    # of the upstream before the head (a refused dial, no head in time, a
+    # closed connection, a head the translator could not read) reaches On
+    # error, and without an answer there is answered as the H1 door and the
+    # direct H2 path answer it (`refuse_bridge_failure/3`).
     if reason in [:no_capacity, :goaway],
-      do: reset.(state),
+      do: reset_bridge_stream(state, sid, reason),
       else:
-        after_promotion_failure(state, sid, reason, bridge_failure_message(reason), false, reset)
+        after_promotion_failure(
+          state,
+          sid,
+          reason,
+          bridge_failure_message(reason),
+          false,
+          &refuse_bridge_failure(&1, sid, reason)
+        )
   end
+
+  # Map refusal reasons WE cause (`:no_capacity`) or upstream drain
+  # (`:goaway`) to RST_STREAM(REFUSED_STREAM) so the request is retryable,
+  # rather than blanket INTERNAL_ERROR which tells the client it failed
+  # permanently. See `h2_internal_error_for/1`.
+  defp reset_bridge_stream(state, sid, reason) do
+    state = count_refusal_if_refused(state, reason)
+    state = send_inbound_rst(state, sid, h2_internal_error_for(reason))
+    release_stream(state, sid, termination: reason)
+  end
+
+  # An upstream failure before the response head, with no On error answer:
+  # a 502 (504 for no head in time, `after_promotion_type/1`), recorded on
+  # the exchange, as the H1 door and the direct H2 path answer the same
+  # failure. A reset (INTERNAL_ERROR) reached the client as a nameless stream
+  # error. Once the head is the client's, or for a reason that is not the
+  # upstream's, nothing can answer in its place: the stream is reset.
+  defp refuse_bridge_failure(state, sid, reason) do
+    with %{} = entry <- Map.get(state.streams, sid),
+         false <- Map.get(entry, :head_sent?, false),
+         {:upstream_aborted, kind} <- Termination.classify(reason) do
+      {_type, status} = after_promotion_type(kind)
+      body = bridge_failure_body(status, kind, Map.get(entry, :upstream_target), reason)
+      answer_before_head(state, sid, status, body <> "\r\n", reason)
+    else
+      _no_answer -> reset_bridge_stream(state, sid, reason)
+    end
+  end
+
+  defp bridge_failure_body(504, _kind, _target, _reason),
+    do: "Gateway timeout - the upstream sent no response head within the read timeout"
+
+  # A dial that failed reads as the other doors write it
+  # (`UpstreamFailure.dial_failure_body/3`).
+  defp bridge_failure_body(_status, kind, {host, port}, reason)
+       when kind in [:upstream_unreachable, :upstream_tls_error],
+       do: UpstreamFailure.dial_failure_body(host, port, reason)
+
+  defp bridge_failure_body(_status, _kind, _target, reason),
+    do: "Bad Gateway - " <> bridge_failure_message(reason)
 
   defp bridge_failure_message(reason) when reason in [:recv_timeout, :timeout],
     do: "the upstream sent no response head within the read timeout"
@@ -9545,9 +9588,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   defp refuse_head_timeout(state, sid) do
     body = "Gateway timeout - the upstream sent no response head within the read timeout\r\n"
+    answer_before_head(state, sid, 504, body, :timeout)
+  end
 
+  # The proxy's own answer to a promoted stream whose upstream failed before
+  # its head: recorded on the exchange, sent, and the stream released with
+  # the failure as its termination.
+  defp answer_before_head(state, sid, status, body, termination) do
     synthesized = [
-      {":status", "504"},
+      {":status", Integer.to_string(status)},
       {"content-type", "text/plain"},
       {"content-length", Integer.to_string(byte_size(body))}
     ]
@@ -9563,10 +9612,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         :error -> true
       end
 
-    state = send_bridge_refused(state, sid, 504, body)
+    state = send_bridge_refused(state, sid, status, body)
     state = if inbound_done?, do: state, else: send_inbound_rst(state, sid, @h2_no_error)
 
-    release_stream(state, sid, termination: :timeout, termination_phase: :awaiting_response_head)
+    release_stream(state, sid,
+      termination: termination,
+      termination_phase: :awaiting_response_head
+    )
   end
 
   ## ── inbound request-body floor (streams the codec reads itself) ────────

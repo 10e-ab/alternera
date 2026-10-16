@@ -2170,7 +2170,14 @@ and the stream is reset as before. A failure counts when `Termination`
 classifies it `upstream_aborted`; its kind gives the error type
 (`upstream_timeout` is `timeout` 504, `upstream_tls_error` `tls` 502,
 the rest `connection` 502), and the bridge's `:no_capacity` and `:goaway`
-stay retryable `REFUSED_STREAM` resets. `on_error_stop/5` marks the stop
+stay retryable `REFUSED_STREAM` resets. Without an On error answer the
+codec answers the same status itself, recorded on the exchange:
+`refuse_bridge_capacity/3` the 503, `refuse_head_timeout/2` the 504, and
+on the bridge `refuse_bridge_failure/3` the 502 for a refused or failed
+dial (the body `UpstreamFailure.dial_failure_body/3` writes, as the H1
+door does) or any other upstream failure before the head. A reason that
+is not the upstream's, such as a malformed request the translator
+refuses (`PROTOCOL_ERROR`, F16), is still reset. `on_error_stop/5` marks the stop
 `upstream_failure`, so no On send runs on the answer, and carries the
 failure as `upstream_termination`, which `release_stream/3` records
 however the stream ends. The H1→H2 bridge translator does the same in

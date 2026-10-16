@@ -384,13 +384,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOnErrorTest do
       assert fetch_row(tenant.id).answered_by == "pipeline"
     end
 
-    test "with no On error the bridge answers as before" do
+    # As the H1 door answers it: a 502, not a reset the client cannot read.
+    test "with no On error the bridge answers 502" do
       tenant = tenant(%{allowed_outbound_protocols: [:http1, :https1]})
       port = h1_upstream(:close)
       conn = connect_recording(tenant)
       _conn = send_request(conn, 1, get_headers("127.0.0.1:#{port}", "/closes"))
 
-      assert {:rst, _code} = await_outcome(conn, 1)
+      assert {:answer, "502", body} = await_outcome(conn, 1)
+      assert body =~ "connection closed by upstream"
+
+      row = fetch_row(tenant.id)
+      assert row.status == 502
+      assert row.answered_by == nil
+      assert row.termination == "upstream_aborted"
+      assert row.reason == "upstream_closed"
     end
   end
 
