@@ -160,19 +160,19 @@ defmodule ReactiveProxy.Proxy.TraceContext do
   @doc """
   The `traceparent` the proxy sends on a call: version `00`, the trace,
   the call's exchange id's right-most 8 bytes as the parent-id, the flags.
-  Raises when those 8 bytes are zero (never for a UUIDv7 in practice); the
-  caller mints another id.
+  `:error` when those 8 bytes are zero, which W3C forbids as a parent-id
+  (never for a UUIDv7 in practice): the call goes without one.
   """
-  @spec traceparent(trace_id(), String.t(), 0..255) :: String.t()
+  @spec traceparent(trace_id(), String.t(), 0..255) :: {:ok, String.t()} | :error
   def traceparent(trace_id, call_exchange_id, flags) when flags in 0..255 do
-    parent = call_exchange_id |> to_hex() |> binary_part(16, 16)
+    case call_exchange_id |> to_hex() |> binary_part(16, 16) do
+      @zero_parent ->
+        :error
 
-    if parent == @zero_parent do
-      raise ArgumentError, "the call's exchange id #{call_exchange_id} has a zero parent-id"
+      parent ->
+        flags = flags |> Integer.to_string(16) |> String.downcase() |> String.pad_leading(2, "0")
+        {:ok, "00-" <> to_hex(trace_id) <> "-" <> parent <> "-" <> flags}
     end
-
-    flags = flags |> Integer.to_string(16) |> String.downcase() |> String.pad_leading(2, "0")
-    "00-" <> to_hex(trace_id) <> "-" <> parent <> "-" <> flags
   end
 
   @doc "An exchange's trace: its stored `trace_id`, else its own `id`."

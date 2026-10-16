@@ -567,18 +567,15 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
   # Off, the step's headers go as written.
   defp trace_headers(%{send_traceparent?: true, trace_id: trace_id} = call, headers, exchange_id)
        when is_binary(trace_id) do
-    case parent_id(exchange_id) do
-      :zero ->
+    case TraceContext.traceparent(trace_id, exchange_id, Map.get(call, :trace_flags) || 1) do
+      :error ->
         Logger.warning(
           "[ForwardCall] call #{exchange_id} sent without traceparent: its id has a zero parent-id"
         )
 
         {headers, []}
 
-      :ok ->
-        flags = Map.get(call, :trace_flags) || 1
-        traceparent = TraceContext.traceparent(trace_id, exchange_id, flags)
-
+      {:ok, traceparent} ->
         tracestate =
           case Map.get(call, :tracestate) do
             value when is_binary(value) and value != "" -> [{"tracestate", value}]
@@ -591,12 +588,6 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
   end
 
   defp trace_headers(_call, headers, _exchange_id), do: {headers, []}
-
-  defp parent_id(exchange_id) do
-    if exchange_id |> TraceContext.to_hex() |> binary_part(16, 16) == "0000000000000000",
-      do: :zero,
-      else: :ok
-  end
 
   defp unwrap({:inline, body}), do: body
   defp unwrap(body), do: body

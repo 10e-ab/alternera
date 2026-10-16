@@ -119,21 +119,20 @@ defmodule ReactiveProxy.Proxy.TraceContextTest do
       call_id = "0192f3a1-0000-7000-8000-00f067aa0ba9"
 
       assert TraceContext.traceparent(@trace_uuid, call_id, 1) ==
-               "00-4bf92f3577b34da6a3ce929d0e0e4736-800000f067aa0ba9-01"
+               {:ok, "00-4bf92f3577b34da6a3ce929d0e0e4736-800000f067aa0ba9-01"}
     end
 
     test "what it builds parses back" do
       call_id = Uniq.UUID.uuid7()
-      value = TraceContext.traceparent(@trace_uuid, call_id, 1)
+      {:ok, value} = TraceContext.traceparent(@trace_uuid, call_id, 1)
 
       assert {:ok, %{trace_id: @trace_uuid, flags: 1, parent_id: parent_id}} = parse(value)
       assert parent_id == call_id |> TraceContext.to_hex() |> binary_part(16, 16)
     end
 
     test "an id whose last 8 bytes are zero is refused" do
-      assert_raise ArgumentError, fn ->
-        TraceContext.traceparent(@trace_uuid, "0192f3a1-0000-7000-0000-000000000000", 1)
-      end
+      assert TraceContext.traceparent(@trace_uuid, "0192f3a1-0000-7000-0000-000000000000", 1) ==
+               :error
     end
   end
 
