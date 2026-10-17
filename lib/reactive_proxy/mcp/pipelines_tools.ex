@@ -767,8 +767,11 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       head only; nothing is sent, the request comes from 127.0.0.1 with no
       proxy user). Returns original and transformed (method, url, headers),
       changes (in words), and pipelines: every pipeline that matched, in
-      evaluation order, with its steps' outcomes. With pipeline_id, matched
-      says whether that pipeline matched. The same as
+      evaluation order, with its steps' outcomes, and allowed_methods: the
+      methods of the pipelines that match the request but for their method
+      condition, what ${allowed_methods} and req.allowed_methods read (a
+      404 pipeline answers 405 with Allow when it is not empty). With
+      pipeline_id, matched says whether that pipeline matched. The same as
       POST /tenants/:tenant_id/pipelines/match-test.
       """
 

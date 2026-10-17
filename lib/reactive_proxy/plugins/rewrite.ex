@@ -310,7 +310,7 @@ defmodule ReactiveProxy.Plugins.Rewrite do
       required: false,
       description:
         description <>
-          " Names must be valid header names; a value may use `${client_ip}`, `${request_id}`, `${timestamp}`, `${method}`, `${path}`, `${var.<name>}` (or a value inside it, `${var.<name>.<path>}`) and tenant variables, `{{NAME}}` and, on the request, `{{secret.NAME}}`."
+          " Names must be valid header names; a value may use `${client_ip}`, `${request_id}`, `${timestamp}`, `${method}`, `${path}`, `${allowed_methods}` (on the request only), `${var.<name>}` (or a value inside it, `${var.<name>.<path>}`) and tenant variables, `{{NAME}}` and, on the request, `{{secret.NAME}}`."
     }
   end
 

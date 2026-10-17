@@ -989,6 +989,66 @@ holds for the condition on a mock or spy.
 Conditions see the request as earlier pipelines left it, so a pipeline
 with a Continue can feed one inside it.
 
+### Answering 405 when the path takes another method
+
+A step can ask which methods the request's path would have been answered
+with: `${allowed_methods}` in a template (`GET, POST`, empty when
+none) and `req.allowed_methods` in a script (a list, empty when none).
+They list the methods of the pipelines whose host pattern and conditions
+all hold for the request except their **Method** condition. One
+last-resort pipeline with no conditions can then answer like an API
+framework does, with no list of the API's paths of its own:
+`DELETE /v1/ping`, where only a `GET /v1/ping` pipeline exists, gets
+`405 Method Not Allowed` with `Allow: GET`, and `GET /v1/nope` gets
+`404 Not Found`.
+
+Which pipelines count:
+
+- Enabled pipelines only, in the set the request runs against: an active
+  compiled version answers for its own pipelines, as the
+  [match tester](#the-match-tester) does.
+- A pipeline counts when it has a **Method** condition and every other
+  condition, and its host pattern (with its port), holds. A list of
+  methods counts all of them; two Method conditions count only the
+  methods both name.
+- A pipeline without a Method condition matches every method, so it
+  never makes a 405. Neither does a negated Method condition ("not
+  DELETE"), which no `Allow` header can express, nor a pipeline with a
+  [body condition](#body-conditions), since the body is not known when
+  the list is read.
+- The methods are written in capitals, each once, in pipeline priority
+  order. `HEAD` is not added for `GET`; give the pipeline both if it
+  answers both.
+
+The list is read from the request as the step sees it, after earlier
+pipelines' Before steps, like `${path}`. It is worked out only when a step
+reads it, so a request one of the endpoint pipelines answers pays
+nothing for it.
+
+The last-resort pipeline's Implementation, with a priority after every
+endpoint pipeline (900):
+
+```json
+[
+  {"plugin": "script", "settings": {
+    "language": "lua",
+    "source": "if #req.allowed_methods > 0 then\n  return table.concat(req.allowed_methods, \", \")\nend",
+    "target": {"in": "vars", "name": "allow"}}},
+  {"type": "choice",
+   "branches": [{"when": [{"type": "var", "name": "allow", "operator": "exists"}],
+                 "steps": [{"plugin": "respond", "settings": {
+                   "status": 405,
+                   "headers": [{"name": "Allow", "value": "${var.allow}"}],
+                   "body": "method not allowed"}}]}],
+   "otherwise": [{"plugin": "respond", "settings": {"status": 404, "body": "not found"}}]}
+]
+```
+
+The script keeps the list in the variable `allow` only when it is not
+empty, and the choice answers 405 with it or 404. The
+[match tester](#the-match-tester) shows the list for a request under
+**Allowed Methods**.
+
 ### Body conditions
 
 The three body conditions work as they do on a
@@ -1092,7 +1152,9 @@ What each one does exactly:
   only changes a header that is already there, found case-insensitively,
   and stores it under the name you typed. Remove is case-insensitive.
   Add, Set and Modify values may use `${client_ip}`, `${request_id}`, `${timestamp}` (Unix
-  seconds), `${method}`, `${path}` and `${var.<name>}`, an exchange
+  seconds), `${method}`, `${path}`,
+  [`${allowed_methods}`](#answering-405-when-the-path-takes-another-method)
+  (on the request; it reads empty on the response) and `${var.<name>}`, an exchange
   [variable](#sources-targets-and-variables) an earlier step set (a JSON
   value as JSON text, nothing when no step set it), or
   `${var.<name>.<path>}`, a value inside it, and the tenant's own
@@ -1444,7 +1506,7 @@ globals:
 
 | Global | What it holds |
 |--------|---------------|
-| `req` | The request: `req.headers` (values by name, names in lower case; a header sent twice as its values joined with `, `), `req.query` (parameters by name, joined the same way), `req.body` and `req.content_type`; and what a template reads of it: `req.path` (`${path}`, without the query), `req.method` (`${method}`), `req.request_id` (`${request_id}`), `req.timestamp` (`${timestamp}`, Unix seconds, a number) and `req.client_ip` (`${client_ip}`). On a response step, the request as it was forwarded |
+| `req` | The request: `req.headers` (values by name, names in lower case; a header sent twice as its values joined with `, `), `req.query` (parameters by name, joined the same way), `req.body` and `req.content_type`; and what a template reads of it: `req.path` (`${path}`, without the query), `req.method` (`${method}`), `req.request_id` (`${request_id}`), `req.timestamp` (`${timestamp}`, Unix seconds, a number), `req.client_ip` (`${client_ip}`) and `req.allowed_methods` (a list, `${allowed_methods}`: see [Answering 405](#answering-405-when-the-path-takes-another-method)). On a response step, the request as it was forwarded |
 | `res` | On a response step, the response: `res.headers`, `res.body` and `res.content_type`. `nil` on a request step |
 | `vars` | The exchange's [variables](#sources-targets-and-variables), by name |
 | `tenant.var("NAME")`, `tenant.secret("NAME")` | The tenant's [variables](#tenant-variables-and-secrets): a plain one's value, and a secret one's reference text `{{secret.NAME}}`, which the proxy resolves where it sends a request; a name it does not define, or one of the other kind, stops the script and fails the step with `unresolved_variable` |
@@ -2267,7 +2329,9 @@ a [Rewrite value](#the-rewrite-and-transform-plugins): `${var.<name>}`,
 `${error.<name>}`, `${error.outputs.<name>}`
 ([what a failed step selected](#statuses-errors-and-retries)),
 `${method}`, `${path}`, `${client_ip}`, `${request_id}`,
-`${timestamp}`. `Content-Length` and
+`${timestamp}`,
+[`${allowed_methods}`](#answering-405-when-the-path-takes-another-method).
+`Content-Length` and
 `Transfer-Encoding` are the proxy's and refused on save; a header value
 that resolves to a line break fails the step, and a `Connection` header
 is replaced by the proxy's own; a template that resolves to a status outside 100 to 599
@@ -2782,7 +2846,10 @@ Request** after every matching pipeline, **Request Changes** (the URL
 change and the headers added, changed or removed, or "The request was
 not changed"), and **Matching Pipelines**: every pipeline that matched,
 in evaluation order, the one under test marked **(this pipeline)**, each
-with its steps' outcomes as on the [Executions](#executions) tab. The MCP
+with its steps' outcomes as on the [Executions](#executions) tab.
+**Allowed Methods** lists what `${allowed_methods}` reads for the request
+([Answering 405](#answering-405-when-the-path-takes-another-method)), or
+says there are none. The MCP
 tool `match_test_pipelines` and the API route `POST
 /tenants/:tenant_id/pipelines/match-test` run the same check.
 

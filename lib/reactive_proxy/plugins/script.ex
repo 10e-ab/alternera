@@ -90,6 +90,7 @@ defmodule ReactiveProxy.Plugins.Script do
   require Logger
 
   alias ReactiveProxy.MediaType
+  alias ReactiveProxy.Pipelines.AllowedMethods
   alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Pipelines.Targets
   alias ReactiveProxy.Plugins.JsonArrayStream
@@ -1111,7 +1112,7 @@ defmodule ReactiveProxy.Plugins.Script do
   # the one the phase hands over (nil in a head phase), with the content
   # type an earlier body step left. Without a view (a step that reads only
   # its own body), its own side alone.
-  defp env(body, %{direction: direction}, context, mode) do
+  defp env(body, %{direction: direction} = opts, context, mode) do
     view = Map.get(context, :view)
     own = own_message(body, context, view && own_head(view, direction))
 
@@ -1122,7 +1123,7 @@ defmodule ReactiveProxy.Plugins.Script do
       end
 
     %{
-      req: with_facts(req, view),
+      req: req |> with_facts(view) |> with_allowed_methods(view, opts),
       res: res,
       own: own_key(direction),
       vars: (view && view.vars) || %{},
@@ -1147,6 +1148,21 @@ defmodule ReactiveProxy.Plugins.Script do
       message,
       &Map.put(&2, &1, HttpUtils.request_fact(&1, request))
     )
+  end
+
+  # `req.allowed_methods` (`Pipelines.AllowedMethods`), only for a script
+  # that names it or reaches `req` in a way `Script.Reads` cannot follow:
+  # the list matches the tenant's pipelines again, which a script that
+  # never reads it must not pay for.
+  defp with_allowed_methods(message, view, opts) do
+    %{fields: fields, unknown: unknown} = reads(opts)
+
+    if unknown or "req.allowed_methods" in fields do
+      request = view && Map.get(view, :request)
+      Map.put(message, :allowed_methods, AllowedMethods.for_request(request))
+    else
+      message
+    end
   end
 
   # The error a catch or On error handles, as the script reads it (`err`).

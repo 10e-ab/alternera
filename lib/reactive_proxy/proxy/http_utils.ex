@@ -6,6 +6,7 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
 
   require Logger
 
+  alias ReactiveProxy.Pipelines.AllowedMethods
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Plugins.JsonPath
 
@@ -277,7 +278,11 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   @doc """
   Resolves variable placeholders in strings with request data:
   `${client_ip}`, `${request_id}`, `${timestamp}`, `${method}` and
-  `${path}`, `${var.<name>}`, the exchange variable `name` from
+  `${path}`; `${allowed_methods}`, the methods of the pipelines that
+  match the request but for their method condition, as an `Allow` header
+  lists them (`"GET, POST"`, empty when none;
+  `Pipelines.AllowedMethods`), computed only for a value that names it;
+  `${var.<name>}`, the exchange variable `name` from
   `data[:pipeline_vars]` (`Pipelines.Runner`): a string as it is, any
   other JSON value as JSON text, nothing for a variable no step set;
   `${var.<name>.<path>}`, the value at a JSON path inside it
@@ -339,6 +344,18 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
     |> String.replace("${timestamp}", fn _ -> to_string(request_fact(:timestamp, data)) end)
     |> String.replace("${method}", fn _ -> request_fact(:method, data) end)
     |> String.replace("${path}", fn _ -> request_fact(:path, data) end)
+    |> substitute_allowed_methods(data)
+  end
+
+  # Computed only for a template that names it, and once however often it
+  # does: the scan matches the tenant's pipelines again.
+  defp substitute_allowed_methods(value, data) do
+    if String.contains?(value, "${allowed_methods}") do
+      methods = data |> AllowedMethods.for_request() |> AllowedMethods.header_value()
+      String.replace(value, "${allowed_methods}", methods)
+    else
+      value
+    end
   end
 
   @request_facts [:path, :method, :request_id, :timestamp, :client_ip]

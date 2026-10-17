@@ -169,7 +169,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Test do
           transformed: result.transformed,
           matched: result.matched,
           summary: result.changes,
-          pipelines: result.pipelines
+          pipelines: result.pipelines,
+          allowed_methods: result.allowed_methods
         }
 
       {:error, error} ->
@@ -380,6 +381,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.Test do
                 </li>
               </ul>
             </div>
+          </div>
+
+          <div id="pipeline-test-allowed-methods" class="mt-4">
+            <h4 class="text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wide">
+              Allowed Methods
+            </h4>
+            <p class="mt-1 text-sm text-gray-700 dark:text-gray-300">
+              <span :if={@test_result.allowed_methods != []} class="font-mono">
+                {Enum.join(@test_result.allowed_methods, ", ")}
+              </span>
+              <span :if={@test_result.allowed_methods == []}>
+                None: no pipeline matches this request with another method.
+              </span>
+              <span class="text-xs text-gray-500 dark:text-gray-400">
+                (<code>{"${allowed_methods}"}</code>, <code>req.allowed_methods</code>)
+              </span>
+            </p>
           </div>
 
           <div id="pipeline-test-matching" class="mt-4">

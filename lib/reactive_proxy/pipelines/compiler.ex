@@ -188,6 +188,9 @@ defmodule ReactiveProxy.Pipelines.Compiler do
 
       def pipelines_metadata, do: #{code_literal(extract_pipelines_metadata(pipelines))}
 
+      @doc "The compiled pipelines' match facts, in priority order (`Pipelines.AllowedMethods`)"
+      def match_definitions, do: #{code_literal(extract_match_definitions(sorted_pipelines))}
+
       @doc "Returns whether pipeline execution should be recorded for this compiled version"
       def record_execution?, do: #{code_literal(record_execution)}
 
@@ -331,6 +334,20 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       continue?: match?(%{kind: :continue}, Runner.pivot(data)),
       data: data
     }
+  end
+
+  # What `Pipelines.AllowedMethods` reads of each compiled pipeline: the
+  # fields the interpreted cache's entries carry under the same keys, so
+  # one function reads both.
+  defp extract_match_definitions(sorted_pipelines) do
+    Enum.map(sorted_pipelines, fn pipeline ->
+      %{
+        id: pipeline["id"],
+        priority: pipeline["priority"] || 100,
+        host_pattern: pipeline["host_pattern"],
+        conditions: pipeline["conditions"] || []
+      }
+    end)
   end
 
   defp extract_pipelines_metadata(pipelines) do

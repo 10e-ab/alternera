@@ -243,6 +243,67 @@ tests alike:
   that, whatever the value.
 * `client_ip` `wildcard` is the glob, or equality.
 
+[[allowed-methods]]
+=== The methods a path allows
+
+A pipeline that fails a condition is dropped and nothing records which
+condition failed, so a last-resort pipeline cannot tell a path that exists
+under another method from one that does not. `Pipelines.AllowedMethods`
+answers that question on demand: the methods of the pipelines whose
+conditions all hold for the request except their `method` condition.
+Steps read it as `${allowed_methods}` (`HttpUtils.resolve_variables/2`,
+joined with `", "` as an `Allow` header lists methods) and as
+`req.allowed_methods` (`Plugins.Script`), and the match tester reports it
+(`Pipelines.MatchTest`, `allowed_methods`). With it one pipeline with no
+conditions answers `405` with `Allow` where the list is not empty and
+`404` where it is.
+
+`candidates/2` takes a list of pipelines and the request. A pipeline
+contributes when it has at least one enabled `method` condition, none of
+them negated, no body condition (`Matcher.body_condition?/1`: the body is
+not there when a head step reads the list), and `Matcher.matches?/2` holds
+for its host pattern and its other conditions. Its methods are the method
+conditions' values after `Matching.substitute_variables/2` with
+`Matcher.condition_variables/2`, upcased; a list value is any of them and
+two method conditions give their intersection. A pipeline without a
+method condition matches every method and so never stands for a 405; a
+negated one ("not DELETE") has no `Allow` list. The result is in
+priority order without duplicates, and `HEAD` is never implied.
+
+The list has to come from the pipelines the request was evaluated
+against, which differ between the two engines when a tenant edits
+pipelines without recompiling or runs a pinned version.
+`Pipelines.Evaluator.evaluate/4` puts `:pipeline_set` on the request
+before the cascade, the compiled module or `:interpreted` (an atom, so a
+request map stays JSON-encodable; `Engine`'s `@pipeline_meta_fields` keeps
+it from making a request "transformed"), and a compiled module that raises
+falls back to interpreted with `:interpreted` on the request.
+`for_request/1` reads `module.match_definitions/0` for a compiled set:
+the `id`, `priority`, `host_pattern` and `conditions` of each enabled
+pipeline the module was compiled from, in priority order, the keys the
+interpreted cache's entries carry. For `:interpreted`, and for a request
+without the key (the preview, a step run on its own), it reads
+`Engine.tenant_pipelines/1` for the request's `:tenant_id`; without one
+the list is empty. Both go through `candidates/2`, so the engines agree
+by construction. A module compiled before `match_definitions/0` existed
+carries semantics version 2; version 3 makes the evaluator run such a
+tenant interpreted until it recompiles (<<compiling-pipelines-and-tests>>).
+
+Nothing computes the list on a request no step asks about it on.
+`resolve_variables/2` scans only a value containing `${allowed_methods}`,
+once however often it is named. A script's `req` gets the key only when
+`Script.Reads` lists `req.allowed_methods` or cannot follow the script's
+reads; it is not in `HttpUtils.request_facts/0`, which every script's
+`req` copies. The scan re-runs the matcher over the tenant's pipelines,
+so a step that reads the list twice pays twice.
+
+The request is the one the reading step sees, after earlier pipelines'
+Before steps. A response-side Rewrite resolves its values against the
+response with only `path`, `method`, `request_id` and `client_ip` of the
+forwarded request merged in (`Transform.Head`), so `${allowed_methods}`
+there is empty; Respond and Script read the view's request and get it in
+every section.
+
 [[body-matching]]
 === Matching on the request body
 
@@ -759,7 +820,8 @@ documents one.
   the value at a dot path inside it: one regex, `@exchange_variable`,
   takes the name and an optional tail after the first dot, which a name
   cannot hold, and `JsonPath.dig/2` reads it, text decoded as JSON first,
-  a plain map walked by key, a path that leads nowhere as nothing), which
+  a plain map walked by key, a path that leads nowhere as nothing; and
+  `${allowed_methods}`, see <<allowed-methods>>), which
   returns a value without `${` as it is. On the response the request
   facts `${path}`, `${method}`, `${request_id}` and `${client_ip}` come
   from the view's request, the request as forwarded, which
@@ -3778,7 +3840,9 @@ query as the exchange holds it at the step, after any earlier Rewrite
 template does. They are plain values in the table, read as a header is:
 an assignment changes the script's copy, never the request, and a name
 `Script.Reads` records (`req.path`) holds no body, so a Stream script reads
-them too. The facts are not recorded: what a step records is unchanged. The plugin never decodes a body: a script that wants JSON calls
+them too. `req.allowed_methods` is added beside them only for a script
+whose reads name it or cannot be followed (<<allowed-methods>>).
+The facts are not recorded: what a step records is unchanged. The plugin never decodes a body: a script that wants JSON calls
 `json.decode(req.body)` and returns `json.encode(…)`. The env's `mode` is
 `:string` for a body, a header or a query target and `:value` for a
 variable (a body target is always the whole body:
@@ -4157,8 +4221,9 @@ the compiled module is not.
 
 A generated pipeline module is named
 `ReactiveProxy.CompiledPipelines.Tenant<id>_v<N>`, the tenant id with its
-dashes removed, and exports `pipelines_metadata/0`, `record_execution?/0`,
-`has_pipelines_for_host?/1` and `evaluate_cascade/1`.
+dashes removed, and exports `pipelines_metadata/0`, `match_definitions/0`,
+`record_execution?/0`, `has_pipelines_for_host?/1` and
+`evaluate_cascade/1`.
 
 `TestsCompiler` does the same for mocks and spies, with one module per
 type, takes its heads from the same `Matching.heads/3`, and delegates
@@ -4350,9 +4415,12 @@ before a matching rule changed would keep serving the old answers. Every
 generated module therefore exports `semantics_version/0`, the
 `ReactiveProxy.Matching.semantics_version/0` it was compiled under, and both
 status rows record that number in `semantics_version` on each successful
-compile. The number is 2 since the pivot steps: a module of version 1 embeds
-prepared `on_receive`/`on_send` lists and decides the cascade from the
-`continue` flag, and is refused. After a module is loaded (or found loaded), `Pipelines.Evaluator`
+compile. The number is 3 since `match_definitions/0`
+(<<allowed-methods>>): a module of version 2 has no such
+function, and one of version 1 also embeds prepared
+`on_receive`/`on_send` lists and decides the cascade from the `continue`
+flag; both are refused. The number is shared with the tests modules, so
+a bump makes their tenants recompile mocks and spies too. After a module is loaded (or found loaded), `Pipelines.Evaluator`
 `resolve_compiled_mode/2` and `TestsRuntime` `do_load_module/6` compare the
 module's stamp with the running one; a missing function or a different
 number refuses it. For pipelines the refusal is the unusable-module reason

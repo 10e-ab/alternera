@@ -41,10 +41,12 @@ defmodule ReactiveProxy.Matching do
   Versions: 1, the first; 2, the sections (spec 056): a module embeds
   Before, the Implementation's pivot or own steps and After instead of On
   receive and On send, and decides whether the cascade goes on from the
-  pivot instead of the `continue` flag.
+  pivot instead of the `continue` flag; 3, `match_definitions/0`: a module
+  names its pipelines' host patterns and conditions, which
+  `Pipelines.AllowedMethods` reads.
   """
   @spec semantics_version() :: pos_integer()
-  def semantics_version, do: 2
+  def semantics_version, do: 3
 
   @doc """
   The facts a compiled clause head may prove for `conditions` and a
