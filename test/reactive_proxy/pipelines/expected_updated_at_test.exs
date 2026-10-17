@@ -66,7 +66,8 @@ defmodule ReactiveProxy.Pipelines.ExpectedUpdatedAtTest do
     assert {:error, %Ash.Error.Invalid{errors: [error]}} =
              update_pipeline(pipeline, t, %{name: "x", expected_updated_at: stale})
 
-    assert error.by == to_string(user.email)
+    # The name first; the email only for a user without one.
+    assert error.by == if(user.name in [nil, ""], do: to_string(user.email), else: user.name)
   end
 
   test "without it nothing is checked", %{tenant: t, pipeline: p} do

@@ -75,7 +75,7 @@ defmodule ReactiveProxy.Testing.Validations.ExpectedUpdatedAt do
   end
 
   defp display_name(user) do
-    [Map.get(user, :email), Map.get(user, :name)]
+    [Map.get(user, :name), Map.get(user, :email)]
     |> Enum.map(&(&1 && to_string(&1)))
     |> Enum.find("someone", &(&1 not in [nil, ""]))
   end

@@ -66,7 +66,8 @@ defmodule ReactiveProxy.Testing.TestExpectedUpdatedAtTest do
     assert {:error, %Ash.Error.Invalid{errors: [error]}} =
              update_test(test, t, %{name: "x", expected_updated_at: stale})
 
-    assert error.by == to_string(user.email)
+    # The name first; the email only for a user without one.
+    assert error.by == if(user.name in [nil, ""], do: to_string(user.email), else: user.name)
   end
 
   test "without it nothing is checked", %{tenant: t, rec: test} do
