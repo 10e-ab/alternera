@@ -15,8 +15,8 @@ search cannot starve the proxy. The result rows are the same as the
 monitor's: click one to expand it, and the **Actions** menu offers the
 same replay, mock and spy shortcuts described in
 [exchange detail](recording.md#exchange-detail), with two differences.
-**Ignore Host** and **Ignore Domain** appear in **Record All** mode only,
-and there are no **Stop Recording** entries in **Record Selected** mode.
+The **Passthrough** entries appear in **Record All** mode only, where
+they add to the passthrough hosts; **Record Selected** mode shows none.
 The **Show →** links on a connection leave for the monitor's
 [Connections](app:/monitor?monitor_tab=connections) tab.
 

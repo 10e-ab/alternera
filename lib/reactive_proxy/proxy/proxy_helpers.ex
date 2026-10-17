@@ -334,7 +334,7 @@ defmodule ReactiveProxy.Proxy.ProxyHelpers do
 
   Either may name a port (`example.com:8443`), and then matches only a
   host that carries that port. Covering a domain and everything below it
-  takes both entries, which is what the "Ignore Domain" actions write.
+  takes both entries, which is what the "Passthrough *.<domain>" actions write.
   An entry of any other tier (a glob such as `api-*.ms.com`, a regex, `*`)
   or one that does not parse matches nothing and is logged.
   """

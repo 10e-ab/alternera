@@ -856,20 +856,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     if current_user && current_user.current_tenant_id do
       case Settings.add_host_to_ignore_list(current_user.current_tenant_id, url, current_user) do
         {:ok, _tenant} ->
-          host =
-            case URI.parse(url) do
-              %URI{host: host} when is_binary(host) -> host
-              _ -> url
-            end
+          host = Settings.extract_host_from_input(url) || url
 
           {:noreply,
            notify_success(
              socket,
-             "Added #{host} to ignore list. Future requests will be passed through without interception."
+             "#{host} is now passed through: its requests are tunnelled without interception or recording."
            )}
 
         {:error, :already_ignored} ->
-          {:noreply, notify_info(socket, "Host is already in the ignore list")}
+          {:noreply, notify_info(socket, "Host is already passed through")}
 
         {:error, :invalid_host} ->
           Logger.warning("Could not extract host to ignore from URL #{inspect(url)}")
@@ -878,7 +874,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         {:error, reason} ->
           Logger.error("Failed to add host to ignore list for #{url}: #{inspect(reason)}")
 
-          {:noreply, notify_error(socket, "Failed to update ignore list. Please try again.")}
+          {:noreply,
+           notify_error(socket, "Failed to update the passthrough hosts. Please try again.")}
       end
     else
       Logger.error("No tenant assigned for user when adding host to ignore list")
@@ -897,11 +894,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
           {:noreply,
            notify_success(
              socket,
-             "Added domain #{domain} to ignore list. It and every host below it will be passed through without interception."
+             "#{domain} and every host below it are now passed through: their requests are tunnelled without interception or recording."
            )}
 
         {:error, :already_ignored} ->
-          {:noreply, notify_info(socket, "Domain is already in the ignore list")}
+          {:noreply, notify_info(socket, "Domain is already passed through")}
 
         {:error, :invalid_domain} ->
           Logger.warning("Could not extract domain to ignore from URL #{inspect(url)}")
@@ -910,7 +907,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         {:error, reason} ->
           Logger.error("Failed to add domain to ignore list for #{url}: #{inspect(reason)}")
 
-          {:noreply, notify_error(socket, "Failed to update ignore list. Please try again.")}
+          {:noreply,
+           notify_error(socket, "Failed to update the passthrough hosts. Please try again.")}
       end
     else
       Logger.error("No tenant assigned for user when adding domain to ignore list")

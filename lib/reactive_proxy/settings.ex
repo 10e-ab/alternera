@@ -866,11 +866,13 @@ defmodule ReactiveProxy.Settings do
     end
   end
 
-  # Private helpers for ignore list management
-
-  # The host lists store hosts lowercased without a trailing dot
-  # (`HostPattern.normalize/1`), the form their matcher compares.
-  defp extract_host_from_input(input) when is_binary(input) do
+  @doc """
+  The host of a URL, or a bare host, normalised as the host lists store it:
+  lowercased, without a trailing dot or a port (`HostPattern.normalize/1`,
+  the form their matcher compares). `nil` when there is none.
+  """
+  @spec extract_host_from_input(term()) :: String.t() | nil
+  def extract_host_from_input(input) when is_binary(input) do
     case URI.parse(input) do
       %URI{host: nil} ->
         # Not a URL, treat as hostname directly
@@ -885,7 +887,9 @@ defmodule ReactiveProxy.Settings do
     end
   end
 
-  defp extract_host_from_input(_), do: nil
+  def extract_host_from_input(_), do: nil
+
+  # Private helpers for ignore list management
 
   defp add_to_ignore_list(tenant_id, entries, actor) do
     case Tenant.get_by_id(%{id: tenant_id}, actor: actor) do

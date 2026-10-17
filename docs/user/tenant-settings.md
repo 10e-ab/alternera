@@ -252,7 +252,7 @@ on or off. Fields:
 
 The recording mode and host lists sit at the bottom of the
 [**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings) card.
-**Record All** records everything except the **Ignored Hosts**, which
+**Record All** records everything except the **Passthrough Hosts**, which
 pass through without TLS interception or recording — use it for
 certificate-pinned apps and telemetry endpoints; **Record Selected**
 records only the **Recorded Hosts**. Only the list for the current mode
@@ -263,7 +263,7 @@ shapes:
 - `*.example.com` matches every host below `example.com`, at any depth,
   but never `example.com` itself;
 - both lines together cover the domain and every host below it, which
-  is what **Ignore Domain** writes.
+  is what the monitor's **Passthrough `*.example.com`** action writes.
 
 Names are compared without regard to case or a trailing dot. An entry
 may name a port (`example.com:8443`) and then matches only requests to

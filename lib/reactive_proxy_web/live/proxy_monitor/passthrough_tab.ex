@@ -923,10 +923,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     do: notify_info(socket, "#{entity} #{value} is already in the recorded list")
 
   defp notify_passthrough_error(socket, :not_in_list, %{entity: "Host", subject: subject}),
-    do: notify_info(socket, "Host #{subject} is not in the ignored list")
+    do: notify_info(socket, "Host #{subject} is not in the passthrough hosts")
 
   defp notify_passthrough_error(socket, :not_in_list, %{entity: "Domain"}),
-    do: notify_info(socket, "Domain is not in the ignored list")
+    do: notify_info(socket, "Domain is not in the passthrough hosts")
 
   defp notify_passthrough_error(socket, reason, %{scope: :recorded} = ctx) do
     Logger.error("Failed to update recorded hosts (#{ctx.entity}): #{inspect(reason)}")
@@ -935,7 +935,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
 
   defp notify_passthrough_error(socket, reason, %{scope: :ignored} = ctx) do
     Logger.error("Failed to update ignored hosts (#{ctx.entity}): #{inspect(reason)}")
-    notify_error(socket, "Failed to update ignored hosts. Please try again.")
+    notify_error(socket, "Failed to update the passthrough hosts. Please try again.")
   end
 
   # Hosts are stored as the host lists match them: lowercased, no
@@ -1015,6 +1015,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     do:
       notify_success(
         socket,
-        "Removed #{Enum.join(entries, ", ")} from ignored list. This host will now be recorded."
+        "Removed #{Enum.join(entries, ", ")} from the passthrough hosts. This host will now be recorded."
       )
 end

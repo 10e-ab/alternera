@@ -1390,17 +1390,11 @@ defmodule ReactiveProxyWeb.SearchLive do
     if current_tenant do
       case Settings.add_host_to_ignore_list(current_tenant.id, url, current_user) do
         {:ok, _tenant} ->
-          # Extract host for notification message
-          host =
-            case URI.parse(url) do
-              %URI{host: host} when is_binary(host) -> host
-              _ -> url
-            end
-
-          {:noreply, notify_success(socket, "Added #{host} to ignore list")}
+          host = Settings.extract_host_from_input(url) || url
+          {:noreply, notify_success(socket, "#{host} is now passed through")}
 
         {:error, :already_ignored} ->
-          {:noreply, notify_info(socket, "Host is already in the ignore list")}
+          {:noreply, notify_info(socket, "Host is already passed through")}
 
         {:error, :invalid_host} ->
           {:noreply, notify_error(socket, "Unable to extract host from URL")}
@@ -1410,7 +1404,7 @@ defmodule ReactiveProxyWeb.SearchLive do
             "[Search] Failed to add host to ignore list for #{url}: #{inspect(reason)}"
           )
 
-          {:noreply, notify_error(socket, "Failed to update ignore list")}
+          {:noreply, notify_error(socket, "Failed to update the passthrough hosts")}
       end
     else
       {:noreply, notify_error(socket, "No tenant associated with current user")}
@@ -1427,10 +1421,11 @@ defmodule ReactiveProxyWeb.SearchLive do
           # Extract domain for notification message
           domain = Settings.extract_domain_from_input(url) || url
 
-          {:noreply, notify_success(socket, "Added domain #{domain} to ignore list")}
+          {:noreply,
+           notify_success(socket, "#{domain} and every host below it are now passed through")}
 
         {:error, :already_ignored} ->
-          {:noreply, notify_info(socket, "Domain is already in the ignore list")}
+          {:noreply, notify_info(socket, "Domain is already passed through")}
 
         {:error, :invalid_domain} ->
           {:noreply, notify_error(socket, "Unable to extract domain from URL")}
@@ -1440,7 +1435,7 @@ defmodule ReactiveProxyWeb.SearchLive do
             "[Search] Failed to add domain to ignore list for #{url}: #{inspect(reason)}"
           )
 
-          {:noreply, notify_error(socket, "Failed to update ignore list")}
+          {:noreply, notify_error(socket, "Failed to update the passthrough hosts")}
       end
     else
       {:noreply, notify_error(socket, "No tenant associated with current user")}

@@ -226,7 +226,7 @@ still open during the window.
 
 The [**Passthrough**](app:/monitor?monitor_tab=passthrough) tab lists
 the hosts the proxy tunnels without interception, so that no exchange is
-recorded for them: hosts on the tenant's ignored list, every host not on
+recorded for them: the tenant's passthrough hosts, every host not on
 the recorded list in **Record Selected** mode, plain-HTTP hosts that are
 proxied but not recorded, HTTPS connections that fell back to a tunnel
 because interception failed, and HTTP requests served while the tenant's
@@ -266,11 +266,11 @@ Limited**, **Normal**); **Clear** is enabled by any of them.
 
 ### Recording a passthrough host again
 
-Each row's **Actions** menu starts recording the host again. In **Record Selected**
-mode it offers **Record Host** and **Record Domain**, which add the exact
-host or its registrable domain to the recorded list; in **Record All**
-mode it offers **Stop Ignoring Host** and **Stop Ignoring Domain**, which
-remove from the ignored list every entry the host or domain falls under.
+Each row's **Actions** menu starts recording the host again with
+**Record Host** and **Record Domain**. In **Record Selected** mode they
+add the exact host or its registrable domain to the recorded list; in
+**Record All** mode they remove from the passthrough hosts every entry
+the host or domain falls under.
 Both change the tenant's settings and so need the tenant admin role.
 
 ## SSL errors

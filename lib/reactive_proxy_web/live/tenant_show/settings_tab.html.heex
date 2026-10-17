@@ -1342,7 +1342,7 @@
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     <span class="font-medium">Record All</span>
-                    - Record everything except ignored hosts
+                    - Record everything except the passthrough hosts
                   </span>
                 </label>
                 <label class="flex items-center cursor-pointer">
@@ -1355,7 +1355,7 @@
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     <span class="font-medium">Record Selected</span>
-                    - Only record specified hosts (ignore all others)
+                    - Only record specified hosts (pass all others through)
                   </span>
                 </label>
               </div>
@@ -1366,7 +1366,7 @@
                 for="tenant-settings-ignored-hosts"
                 class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
               >
-                Ignored Hosts
+                Passthrough Hosts
               </label>
               <textarea
                 id="tenant-settings-ignored-hosts"
@@ -1376,7 +1376,8 @@
                 placeholder={lines_placeholder(["internal-api.com", "*.trusted-service.com"])}
               >{@form_data["ignored_hosts"]}</textarea>
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-                One entry per line; these hosts bypass proxy interception.
+                One entry per line; these hosts are tunnelled without interception or
+                recording, and show on the Live Monitor's Passthrough tab.
                 <code>example.com</code>
                 matches that host only; <code>*.example.com</code>
                 matches every host below it at any depth, never <code>example.com</code>
@@ -1690,7 +1691,7 @@
           <:item label={
             if @tenant.recording_mode == :record_selected,
               do: "Recorded Hosts",
-              else: "Ignored Hosts"
+              else: "Passthrough Hosts"
           }>
             <%= if @tenant.recording_mode == :record_selected do %>
               <%= if @tenant.recorded_hosts && @tenant.recorded_hosts != [] do %>

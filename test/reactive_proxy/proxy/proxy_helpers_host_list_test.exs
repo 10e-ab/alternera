@@ -13,7 +13,7 @@ defmodule ReactiveProxy.Proxy.ProxyHelpersHostListTest do
   A bare entry used to cover the hosts below it as well. It no longer
   does: `example.com` matches only `example.com`, and a domain with its
   subdomains takes two entries, `example.com` and `*.example.com` — what
-  the "Ignore Domain" actions write and what the 044 data migration gave
+  the "Passthrough *.<domain>" actions write and what the 044 data migration gave
   every stored bare entry.
   """
 

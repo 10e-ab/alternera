@@ -20,6 +20,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.RecordCache
   alias ReactiveProxy.ReverseProxy.SiteCache
+  alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SystemActor
   alias ReactiveProxy.Testing.Test
@@ -111,6 +112,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   # the host out of the URL (`Settings.extract_host_from_input/1`), and the
   # palette scope is a label.
   def actions_dropdown(assigns) do
+    {host, domain} = passthrough_targets(assigns)
+
+    assigns =
+      assigns
+      |> assign(:passthrough_host, host)
+      |> assign(:passthrough_domain, domain)
+
     ~H"""
     <div
       id={"actions_dropdown_#{@id_prefix}_#{@exchange.id}"}
@@ -210,55 +218,89 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           </button>
         </div>
 
-        <div :if={@show_ignore_buttons && @recording_mode == :record_all} class="py-1">
+        <%!-- Both modes name the item after what it does to the host,
+              passthrough, and show the entry it acts on: "host" and
+              "domain" alone left the operator guessing which was which. --%>
+        <div
+          :if={@show_ignore_buttons && @recording_mode == :record_all && @passthrough_host}
+          class="py-1"
+        >
           <button
             type="button"
             phx-click="add_host_to_ignore"
             phx-value-url={display_url(@exchange.url)}
             phx-target={@target}
             class="rp-menu-item"
-            data-confirm="Add this exact host to the ignore list? Requests to this host only (not the hosts below it) will be passed through without interception."
+            data-confirm={"Pass #{@passthrough_host} through? Its requests will be tunnelled without interception or recording. Other hosts of the same domain are not affected. The entry goes to Passthrough Hosts in the tenant settings."}
           >
-            <.icon name="hero-eye-slash" class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400" />
-            <span>Ignore Host</span>
+            <.icon
+              name="hero-eye-slash"
+              class="w-4 h-4 mr-2 shrink-0 text-indigo-600 dark:text-indigo-400"
+            />
+            <span class="min-w-0 break-all">
+              Passthrough <span class="font-mono text-xs">{@passthrough_host}</span>
+            </span>
           </button>
 
           <button
+            :if={@passthrough_domain}
             type="button"
             phx-click="ignore_domain"
             phx-value-url={display_url(@exchange.url)}
             phx-target={@target}
             class="rp-menu-item"
-            data-confirm="Add this host's domain to the ignore list? The domain and every host below it will be passed through without interception (two entries: example.com and *.example.com)."
+            data-confirm={"Pass #{@passthrough_domain} and every host below it through? Their requests will be tunnelled without interception or recording. Passthrough Hosts in the tenant settings gains #{@passthrough_domain} and *.#{@passthrough_domain}."}
           >
-            <.icon name="hero-globe-alt" class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400" />
-            <span>Ignore Domain</span>
+            <.icon
+              name="hero-globe-alt"
+              class="w-4 h-4 mr-2 shrink-0 text-purple-600 dark:text-purple-400"
+            />
+            <span class="min-w-0 break-all">
+              Passthrough <span class="font-mono text-xs">*.{@passthrough_domain}</span>
+              <span class="block text-xs text-gray-500 dark:text-gray-400">
+                and {@passthrough_domain} itself
+              </span>
+            </span>
           </button>
         </div>
 
-        <div :if={@show_ignore_buttons && @recording_mode == :record_selected} class="py-1">
+        <div
+          :if={@show_ignore_buttons && @recording_mode == :record_selected && @passthrough_host}
+          class="py-1"
+        >
           <button
             type="button"
             phx-click="stop_recording_host"
             phx-value-url={display_url(@exchange.url)}
             phx-target={@target}
             class="rp-menu-item"
-            data-confirm="Stop recording this host? Every recorded-hosts entry that matches it is removed, including a *.domain entry above it; future requests will be passed through without recording."
+            data-confirm={"Pass #{@passthrough_host} through? Every Recorded Hosts entry that matches it is removed, a *.domain entry above it included, so its requests will be tunnelled without recording."}
           >
-            <.icon name="hero-stop" class="w-4 h-4 mr-2 text-red-600 dark:text-red-400" />
-            <span>Stop Recording Host</span>
+            <.icon name="hero-stop" class="w-4 h-4 mr-2 shrink-0 text-red-600 dark:text-red-400" />
+            <span class="min-w-0 break-all">
+              Passthrough <span class="font-mono text-xs">{@passthrough_host}</span>
+            </span>
           </button>
 
           <button
+            :if={@passthrough_domain}
             type="button"
             phx-click="stop_recording_domain"
             phx-value-url={display_url(@exchange.url)}
             phx-target={@target}
             class="rp-menu-item"
-            data-confirm="Stop recording this host's domain? Its entries are removed (the domain, *.domain and hosts below it); the domain and every host below it will be passed through without recording."
+            data-confirm={"Pass #{@passthrough_domain} and every host below it through? Its Recorded Hosts entries are removed (#{@passthrough_domain}, *.#{@passthrough_domain} and hosts below it), so their requests will be tunnelled without recording."}
           >
-            <.icon name="hero-stop-circle" class="w-4 h-4 mr-2 text-red-600 dark:text-red-400" />
-            <span>Stop Recording Domain</span>
+            <.icon
+              name="hero-stop-circle"
+              class="w-4 h-4 mr-2 shrink-0 text-red-600 dark:text-red-400"
+            />
+            <span class="min-w-0 break-all">
+              Passthrough <span class="font-mono text-xs">*.{@passthrough_domain}</span>
+              <span class="block text-xs text-gray-500 dark:text-gray-400">
+                and {@passthrough_domain} itself
+              </span>
+            </span>
           </button>
         </div>
 
@@ -314,6 +356,21 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     </div>
     """
   end
+
+  # The host and the domain the passthrough items name, computed as the
+  # host-list writers compute them, so the label shows the entry the click
+  # writes. The domain item is dropped when it would write nothing beyond
+  # the host item (an IP address is its own domain and has no `*.` twin).
+  defp passthrough_targets(%{show_ignore_buttons: true, exchange: exchange}) do
+    host = Settings.extract_host_from_input(display_url(Map.get(exchange, :url)))
+    domain = host && Settings.domain_of_host(host)
+
+    if domain && Settings.domain_entries(domain) != [host],
+      do: {host, domain},
+      else: {host, nil}
+  end
+
+  defp passthrough_targets(_assigns), do: {nil, nil}
 
   # Replay is offered only for HTTP-family exchanges (HTTP/1.x and HTTP/2,
   # over http or https). WebSocket upgrades (status 101) and CONNECT tunnels

@@ -170,14 +170,20 @@ config :reactive_proxy, ReactiveProxyWeb.Endpoint,
 # configured to run both http and https servers on
 # different ports.
 
-# Watch static and templates for browser reloading.
+# Watch static and templates for browser reloading. phoenix_live_reload
+# watches the whole project root and matches absolute paths, and the
+# .claude/worktrees/* checkouts live inside it: unanchored, a save in any
+# worktree reloaded every open page of this server. Anchoring on this
+# checkout's root keeps the other checkouts out.
+live_reload_root = Regex.escape(Path.expand("..", __DIR__))
+
 config :reactive_proxy, ReactiveProxyWeb.Endpoint,
   live_reload: [
     web_console_logger: false,
     patterns: [
-      ~r"priv/static/(?!uploads/).*(js|css|png|jpeg|jpg|gif|svg)$",
-      ~r"priv/gettext/.*(po)$",
-      ~r"lib/reactive_proxy_web/(?:controllers|live|components|router)/?.*\.(ex|heex)$"
+      ~r"^#{live_reload_root}/priv/static/(?!uploads/).*(js|css|png|jpeg|jpg|gif|svg)$",
+      ~r"^#{live_reload_root}/priv/gettext/.*(po)$",
+      ~r"^#{live_reload_root}/lib/reactive_proxy_web/(?:controllers|live|components|router)/?.*\.(ex|heex)$"
     ]
   ]
 

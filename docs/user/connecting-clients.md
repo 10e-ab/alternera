@@ -143,7 +143,7 @@ platform:
 | Android / iOS | Install as a CA certificate under the device's security settings; iOS also needs **Full Trust** enabled under **Certificate Trust Settings** |
 
 The CA is one per tenant: switching tenants means trusting another CA.
-Hosts on the tenant's ignored list are tunnelled without interception
+The tenant's passthrough hosts are tunnelled without interception
 and never see the CA, which is the way to handle a client that pins its
 certificates; in **Record Selected** mode the rule inverts and only the
 recorded hosts are intercepted. A tenant with no active CA intercepts

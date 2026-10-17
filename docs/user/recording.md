@@ -575,30 +575,32 @@ call's own exchange as its parent, so a service's log of it leads back
 to the call's row. It is off by default, and the client's forwarded
 request is never given one.
 
-### Ignoring a host or domain
+### Passing a host or domain through
 
-In **Record All** mode **Ignore Host** and **Ignore Domain** add to the
-tenant's ignored hosts after a confirmation. **Ignore Host** adds the
-exact host, which matches that host only. **Ignore Domain** takes the
-registrable domain (`example.com` for `api.example.com`) and adds two
-entries, `example.com` and `*.example.com`: the domain and every host
-below it. An IP address has no domain, so **Ignore Domain** adds the
-address itself. In **Record Selected** mode the same entries read
-**Stop Recording Host**, which removes every recorded-hosts entry that
-matches the host (a `*.` entry above it included), and **Stop Recording
-Domain**, which removes the domain, its `*.` entry and every entry for a
-host below it. **Store Large Payloads (Domain)** writes the same two
+The **Actions** menu names the host it acts on. For an exchange to
+`api.example.com` it offers **Passthrough `api.example.com`** and
+**Passthrough `*.example.com`** (with "and example.com itself" under
+it), each after a confirmation. In **Record All** mode the first adds
+the exact host to the tenant's **Passthrough Hosts**, which matches that
+host only. The second takes the registrable domain (`example.com` for
+`api.example.com`) and adds two entries, `example.com` and
+`*.example.com`: the domain and every host below it. An IP address has
+no domain, so for one only the first entry is shown. In **Record
+Selected** mode the same two entries remove from the **Recorded Hosts**
+instead: the first every entry that matches the host (a `*.` entry above
+it included), the second the domain, its `*.` entry and every entry for
+a host below it. **Store Large Payloads (Domain)** writes the same two
 entries to the file-storage domains. The host list syntax is on
-[tenant settings](tenant-settings.md#recording). An
-ignored HTTPS host is tunnelled without interception; a plain-HTTP
-request to one is still forwarded but no exchange is written. Both count
-on the [Passthrough tab](monitor-tabs.md#passthrough), whose own
-**Actions** menu
+[tenant settings](tenant-settings.md#recording). A
+passed-through HTTPS host is tunnelled without interception; a
+plain-HTTP request to one is still forwarded but no exchange is written.
+Both count on the [Passthrough tab](monitor-tabs.md#passthrough), whose
+own **Actions** menu
 [starts recording the host again](monitor-tabs.md#recording-a-passthrough-host-again).
 These entries, like **Store Large Payloads**, change the tenant's
 settings, so they work for tenant admins only: every member sees them,
-and anyone else gets "Failed to update ignore list" (or "… recorded
-list", "… file storage domains").
+and anyone else gets "Failed to update the passthrough hosts" (or
+"Failed to update recorded list", "… file storage domains").
 
 ## Retention
 

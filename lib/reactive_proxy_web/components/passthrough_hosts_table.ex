@@ -67,7 +67,9 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             <span>Record Domain</span>
           </button>
         </div>
-        <%!-- Actions for record_all mode: remove from ignored_hosts --%>
+        <%!-- Actions for record_all mode: remove from ignored_hosts (the
+              Passthrough Hosts setting). Same labels as record_selected:
+              either way the click starts recording the host. --%>
         <div :if={@recording_mode == :record_all} class="py-1">
           <button
             type="button"
@@ -75,10 +77,10 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             phx-value-host={@host}
             phx-target={@target}
             class="rp-menu-item"
-            title="Remove the ignored-list entries matching this host to start recording it"
+            title="Remove the Passthrough Hosts entries matching this host to start recording it"
           >
             <.icon name="hero-eye" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
-            <span>Stop Ignoring Host</span>
+            <span>Record Host</span>
           </button>
 
           <button
@@ -87,10 +89,10 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
             phx-value-host={@host}
             phx-target={@target}
             class="rp-menu-item"
-            title="Remove the domain, *.domain and the hosts below it from ignored list"
+            title="Remove the domain, *.domain and the hosts below it from Passthrough Hosts"
           >
             <.icon name="hero-globe-alt" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
-            <span>Stop Ignoring Domain</span>
+            <span>Record Domain</span>
           </button>
         </div>
       </div>
