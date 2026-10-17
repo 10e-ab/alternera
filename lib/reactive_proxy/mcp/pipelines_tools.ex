@@ -379,7 +379,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       end
 
       argument :force, :boolean do
-        description "true to save although people or agents have the pipeline's draft open (their drafts then show the pipeline changed). Omit to be refused with `editing_session_open`, naming them, and join their draft with join_editing_session instead"
+        description "true to save although people or agents have the pipeline's draft open. Their unsaved drafts are not discarded but go stale: each editor shows the pipeline changed and must take this version or overwrite it. Omit to be refused with `editing_session_open`, naming them, and join their draft with join_editing_session instead"
       end
 
       run fn input, context ->
@@ -415,7 +415,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
 
                 with :ok <-
                        DraftGuard.check(
-                         tenant_id,
+                         rule.tenant_id,
                          :pipeline,
                          rule.id,
                          input.arguments[:force] == true

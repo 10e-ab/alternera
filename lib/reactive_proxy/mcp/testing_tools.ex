@@ -333,7 +333,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       end
 
       argument :force, :boolean do
-        description "true to save although people or agents have the test's draft open (their drafts then show the test changed). Omit to be refused with `editing_session_open`, naming them, and join their draft with join_editing_session (kind \"test\") instead"
+        description "true to save although people or agents have the test's draft open. Their unsaved drafts are not discarded but go stale: each editor shows the test changed and must take this version or overwrite it. Omit to be refused with `editing_session_open`, naming them, and join their draft with join_editing_session (kind \"test\") instead"
       end
 
       run fn input, context ->
@@ -370,7 +370,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
 
                 with :ok <-
                        DraftGuard.check(
-                         tenant_id,
+                         test.tenant_id,
                          :test,
                          test.id,
                          input.arguments[:force] == true

@@ -13,14 +13,14 @@ defmodule ReactiveProxy.Mcp.DraftGuard do
 
   @doc """
   `:ok` when nobody has the draft of `kind`'s document `id` open (or
-  `force?`), else an `editing_session_open` error naming them.
+  `force?`), else an `editing_session_open` error naming them. The tenant
+  is the document's own, so a caller without one cannot pass the guard.
   """
-  @spec check(String.t() | nil, :pipeline | :test, String.t(), boolean()) ::
+  @spec check(String.t(), :pipeline | :test, String.t(), boolean()) ::
           :ok | {:error, String.t()}
   def check(_tenant_id, _kind, _id, true), do: :ok
-  def check(nil, _kind, _id, _force?), do: :ok
 
-  def check(tenant_id, kind, id, false) do
+  def check(tenant_id, kind, id, false) when is_binary(tenant_id) do
     case Sessions.participants(tenant_id, kind, id) do
       [] ->
         :ok
@@ -51,7 +51,10 @@ defmodule ReactiveProxy.Mcp.DraftGuard do
         {:ok, datetime}
 
       {:error, reason} ->
-        Logger.warning("#{tool}: bad expected_updated_at #{inspect(value)}: #{reason}")
+        Logger.warning(
+          "#{tool}: bad expected_updated_at #{inspect(String.slice(value, 0, 64))}: #{reason}"
+        )
+
         {:error, "expected_updated_at #{inspect(value)} is not an ISO 8601 timestamp"}
     end
   end
