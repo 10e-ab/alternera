@@ -129,14 +129,33 @@ defmodule ReactiveProxy.ExportImport.Importer do
   # preview's warning (`flow_warnings/1`) and never written.
   @conversion_key "__flow_conversion"
 
-  defp to_flow(%{pipelines: pipelines} = parsed, tenant_id) when is_list(pipelines),
-    do: %{parsed | pipelines: Enum.map(pipelines, &pipeline_to_flow(&1, tenant_id))}
+  defp to_flow(%{pipelines: pipelines} = parsed, tenant_id) when is_list(pipelines) do
+    # The tenant's sites are read once for the document, and only when a
+    # pipeline needs converting.
+    sites =
+      if Enum.any?(pipelines, &(is_map(&1) and Flow.legacy?(&1))),
+        do: tenant_sites(tenant_id),
+        else: []
+
+    %{parsed | pipelines: Enum.map(pipelines, &pipeline_to_flow(&1, sites))}
+  end
 
   defp to_flow(parsed, _tenant_id), do: parsed
 
-  defp pipeline_to_flow(%{} = pipeline, tenant_id) do
+  # As `SiteUpstream.for_host/3` reads them: none for no tenant, and none
+  # when they cannot be read (logged there), which counts as an upstream.
+  defp tenant_sites(nil), do: []
+
+  defp tenant_sites(tenant_id) do
+    case SiteUpstream.hostnames(tenant_id) do
+      {:ok, rows} -> rows
+      :error -> []
+    end
+  end
+
+  defp pipeline_to_flow(%{} = pipeline, sites) do
     if Flow.legacy?(pipeline) do
-      upstream? = SiteUpstream.for_host(tenant_id, pipeline["host_pattern"])
+      upstream? = SiteUpstream.decide(sites, pipeline["host_pattern"])
 
       row =
         cond do
@@ -159,7 +178,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     end
   end
 
-  defp pipeline_to_flow(other, _tenant_id), do: other
+  defp pipeline_to_flow(other, _sites), do: other
 
   defp flow_warnings(pipelines) do
     for %{@conversion_key => row} = pipeline <- pipelines do
@@ -1529,7 +1548,10 @@ defmodule ReactiveProxy.ExportImport.Importer do
   # an Upstream where its host reaches a site with an upstream, nothing on
   # a site with none.
   defp pipeline_defaults(data, tenant_id) do
-    upstream? = SiteUpstream.for_host(tenant_id, data["host_pattern"])
+    # A stated Implementation wins over the default (`with_defaults/2`), so
+    # the sites are read only for a document that states none.
+    upstream? =
+      is_list(data["implementation"]) or SiteUpstream.for_host(tenant_id, data["host_pattern"])
 
     Map.put(
       @pipeline_defaults,

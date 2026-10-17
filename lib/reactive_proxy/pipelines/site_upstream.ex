@@ -49,6 +49,8 @@ defmodule ReactiveProxy.Pipelines.SiteUpstream do
   def site(nil, _host_pattern, _repo), do: :forward
   def site(_tenant_id, nil, _repo), do: :forward
   def site(_tenant_id, "", _repo), do: :forward
+  # A hand-written import may hold anything; validation refuses it later.
+  def site(_tenant_id, host_pattern, _repo) when not is_binary(host_pattern), do: :forward
 
   def site(tenant_id, host_pattern, repo) do
     case hostnames(tenant_id, repo) do
@@ -67,6 +69,9 @@ defmodule ReactiveProxy.Pipelines.SiteUpstream do
 
   @doc "The `t:site/0` `site/3` gives, on rows already read (see `decide/2`)."
   @spec decide_site([{String.t(), boolean(), boolean()}], String.t() | nil) :: site()
+  def decide_site(_rows, host_pattern) when not is_binary(host_pattern) or host_pattern == "",
+    do: :forward
+
   def decide_site(rows, host_pattern) do
     matched =
       Enum.filter(rows, fn {hostname, wildcard?, _up} ->

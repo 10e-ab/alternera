@@ -86,6 +86,10 @@ defmodule ReactiveProxy.Pipelines.DefaultFlowTest do
     assert SiteUpstream.site(tenant.id, "answers.example.test") == :answer_only
     assert SiteUpstream.site(tenant.id, nil) == :forward
     assert SiteUpstream.site(tenant.id, "") == :forward
+    # A hand-written import's pattern may be anything; validation refuses
+    # it later, and placing it must not crash on the tenant's sites.
+    assert SiteUpstream.site(tenant.id, 42) == :forward
+    assert SiteUpstream.decide_site([{"site.example.test", false, true}], 42) == :forward
   end
 
   describe "create without an implementation" do
