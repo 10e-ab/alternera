@@ -25,8 +25,8 @@ defmodule ReactiveProxy.Editing.DraftDiff do
   """
 
   alias ReactiveProxy.Editing.Document
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Node
-  alias ReactiveProxy.Pipelines.Sections
 
   @type item :: %{
           key: String.t(),
@@ -198,7 +198,7 @@ defmodule ReactiveProxy.Editing.DraftDiff do
   # and its place in walk order.
   defp index(doc) do
     {index, _order} =
-      Enum.reduce(Sections.names(), {%{}, 0}, fn section, acc ->
+      Enum.reduce(Flow.names(), {%{}, 0}, fn section, acc ->
         index_list(doc[section] || [], section, nil, section, acc)
       end)
 

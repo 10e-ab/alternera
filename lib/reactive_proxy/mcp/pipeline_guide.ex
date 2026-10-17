@@ -282,8 +282,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     #### Operations
     Each operation is a JSON object with a "type". Steps and containers
     are addressed by their "id"; branches, catches and conditions by the
-    "_eid" the draft gives them. A list is "on_receive", "on_send",
-    "on_error", "<choice id>/branches/<branch _eid>",
+    "_eid" the draft gives them. A list is "before", "implementation",
+    "after", "on_error", "<choice id>/branches/<branch _eid>",
     "<choice id>/otherwise", "<try id>/steps" or
     "<try id>/catches/<catch _eid>".
     - insert_node: list, index, node (a step or container as in the
@@ -303,9 +303,9 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     - set_label: key, value; remove_label: key
     - set_linked_exchange: exchange_id (or null)
 
-    Example: add a Script step at the end of On receive and set a step's
+    Example: add a Script step at the end of Before and set a step's
     settings:
-    [{"type": "insert_node", "list": "on_receive", "index": 99,
+    [{"type": "insert_node", "list": "before", "index": 99,
       "node": {"plugin": "script", "settings": {"source": "return req.body"}}},
      {"type": "set_settings", "id": "tag",
       "settings": {"rewrites": [{"type": "headers", "set": {"x-tag": "1"}}]}}]

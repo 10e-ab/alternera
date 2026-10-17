@@ -42,7 +42,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
         tenant_id: tenant.id,
         name: "Session Pipeline #{System.unique_integer([:positive])}",
         host_pattern: "session.example.com",
-        on_receive: [@header]
+        before: [@header]
       })
       |> Ash.create!(actor: user)
 
@@ -64,7 +64,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
     |> Ash.read!(authorize?: false, tenant: tenant.id)
   end
 
-  defp add_step(view, section \\ "on_receive") do
+  defp add_step(view, section \\ "before") do
     view
     |> element("#pipeline-add-step-#{section}")
     |> render_change(%{"_target" => ["add_step", section], "add_step" => %{section => "rewrite"}})
@@ -99,20 +99,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
     draft = draft(ctx.tenant, ctx.pipeline)
     assert draft.dirty
     assert [%{"type" => "insert_node", "by" => "Ada"}] = draft.log
-    assert length(draft.document["on_receive"]) == 2
+    assert length(draft.document["before"]) == 2
 
     {:ok, again, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/edit")
-    assert has_element?(again, "#pipeline-step-on_receive-1-id")
+    assert has_element?(again, "#pipeline-step-before-1-id")
     assert has_element?(again, "#editing-draft-note")
     # Nothing was saved.
-    assert length(stored(ctx.tenant, ctx.pipeline).on_receive) == 1
+    assert length(stored(ctx.tenant, ctx.pipeline).before) == 1
   end
 
   test "each kind of change becomes one operation", %{conn: conn} = ctx do
     {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/edit")
 
     type_name(view, "Renamed together")
-    view |> element("#pipeline-step-on_receive-0-enabled") |> render_click()
+    view |> element("#pipeline-step-before-0-enabled") |> render_click()
 
     types = Enum.map(draft(ctx.tenant, ctx.pipeline).log, & &1["type"])
     assert types == ["set_meta", "set_node"]
@@ -480,7 +480,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
 
     # The open editor follows: the step it added is gone.
     settle(ctx.tenant, ctx.pipeline)
-    refute has_element?(view, "#pipeline-step-on_receive-1-id")
+    refute has_element?(view, "#pipeline-step-before-1-id")
   end
 
   test "deleting the pipeline deletes its draft", %{conn: conn} = ctx do

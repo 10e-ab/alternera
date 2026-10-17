@@ -26,8 +26,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorDraftChangesTest do
   }
   @answer_step %{"id" => "answer", "plugin" => "respond", "settings" => %{"status" => 200}}
 
-  @tag_card "pipeline-step-on_receive-0"
-  @answer_card "pipeline-step-on_receive-1"
+  @tag_card "pipeline-step-before-0"
+  @answer_card "pipeline-step-before-1"
 
   setup %{conn: conn} do
     tenant = create_tenant(%{name: "Draft Changes #{System.unique_integer([:positive])}"})
@@ -40,7 +40,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorDraftChangesTest do
         tenant_id: tenant.id,
         name: "Changes Pipeline #{System.unique_integer([:positive])}",
         host_pattern: "changes.example.com",
-        on_receive: [@tag_step, @answer_step]
+        before: [@tag_step, @answer_step]
       })
       |> Ash.create!(actor: ada)
 
@@ -134,10 +134,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorDraftChangesTest do
     b = open(ctx.bob, ctx)
 
     a
-    |> element("#pipeline-add-step-on_receive")
+    |> element("#pipeline-add-step-before")
     |> render_change(%{
-      "_target" => ["add_step", "on_receive"],
-      "add_step" => %{"on_receive" => "rewrite"}
+      "_target" => ["add_step", "before"],
+      "add_step" => %{"before" => "rewrite"}
     })
 
     settle(ctx)
@@ -160,7 +160,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorDraftChangesTest do
     assert has_element?(
              b,
              "#editing-draft-changes li[data-change-kind='added']",
-             "added to On receive"
+             "added to Before"
            )
 
     setting = "#editing-change-changed_answer_settings_status"
@@ -205,16 +205,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorDraftChangesTest do
       assert text.(%{node: "labels", field: "team", kind: :changed}) == "Label team"
       assert text.(%{node: "match", field: "conditions", kind: :changed}) == "Match conditions"
 
-      assert text.(%{kind: :removed, node: "tag", field: nil, from: "on_send", to: nil}) ==
-               "tag removed from On send"
+      assert text.(%{kind: :removed, node: "tag", field: nil, from: "after", to: nil}) ==
+               "tag removed from After"
 
       assert text.(%{
                kind: :moved,
                node: "tag",
                field: nil,
-               from: "on_receive",
+               from: "before",
                to: "choice-1 / branch:0"
-             }) == "tag moved from On receive to choice-1 / branch 1"
+             }) == "tag moved from Before to choice-1 / branch 1"
 
       assert text.(%{kind: :renamed, node: "tagger", field: "id", from: "tag", to: "tagger"}) ==
                "tag renamed to tagger"

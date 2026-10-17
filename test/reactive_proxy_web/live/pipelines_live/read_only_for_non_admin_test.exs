@@ -98,8 +98,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
         :enabled,
         :labels,
         :conditions,
-        :on_receive,
-        :on_send,
+        :before,
+        :after,
         :on_error,
         :updated_at
       ])
@@ -287,12 +287,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
               {"remove_condition", %{"key" => "item_0"}},
               {"add_step",
                %{
-                 "_target" => ["add_step", "on_receive"],
-                 "add_step" => %{"on_receive" => "rewrite"}
+                 "_target" => ["add_step", "before"],
+                 "add_step" => %{"before" => "rewrite"}
                }},
-              {"add_container", %{"type" => "choice", "list" => "on_receive"}},
+              {"add_container", %{"type" => "choice", "list" => "before"}},
               {"move_node", %{"key" => "n1", "direction" => "down"}},
-              {"drop_node", %{"key" => "n1", "list" => "on_send", "index" => "0"}},
+              {"drop_node", %{"key" => "n1", "list" => "after", "index" => "0"}},
               {"remove_node", %{"key" => "n1"}},
               {"add_branch", %{"key" => "n1"}},
               {"add_catch", %{"key" => "n1"}}

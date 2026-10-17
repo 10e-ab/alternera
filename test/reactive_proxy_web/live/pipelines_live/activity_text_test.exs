@@ -7,8 +7,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.ActivityTextTest do
     do: Map.merge(%{"type" => type, "by" => "Anna", "client_kind" => "user"}, attrs)
 
   test "operations read as who did what where" do
-    assert ActivityText.describe(entry("insert_node", %{"target" => "on_receive"})) ==
-             "Anna added a step to on_receive"
+    assert ActivityText.describe(entry("insert_node", %{"target" => "before"})) ==
+             "Anna added a step to before"
 
     assert ActivityText.describe(entry("remove_node", %{"target" => "script-2"})) ==
              "Anna removed script-2"

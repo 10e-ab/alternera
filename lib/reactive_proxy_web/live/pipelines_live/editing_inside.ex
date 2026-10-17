@@ -1,9 +1,10 @@
 defmodule ReactiveProxyWeb.PipelinesLive.EditingInside do
   @moduledoc """
-  What goes on inside a folded part of the pipeline editor: a section (On
-  receive, On send, On error), a node's card or a branch or catch of one
-  that is collapsed hides its nodes, so its header shows who else is in
-  them and, for a few seconds, what another client just did there. Pure.
+  What goes on inside a folded part of the pipeline editor: a section
+  (Before, Implementation, After, On error), a node's card or a branch or
+  catch of one that is collapsed hides its nodes, so its header shows who
+  else is in them and, for a few seconds, what another client just did
+  there. Pure.
 
   `places/1` indexes the editor's tree (`EditorTree`) by the ids the
   editing session knows: every node by its step id, every branch, catch

@@ -6,10 +6,10 @@ defmodule ReactiveProxy.Editing.Document do
 
   A document is the pipeline in its stored shape, string keys, the fields
   the `:update` action accepts: `"name"`, `"description"`,
-  `"host_pattern"`, `"priority"`, `"enabled"`, `"continue"`,
-  `"deadline_ms"`, `"body_max_bytes"`, `"over_limit"`, `"conditions"`,
-  `"labels"`, `"source_exchange_id"` and the three sections
-  (`Pipelines.Sections`) as node lists (`Pipelines.Node`). Two additions
+  `"host_pattern"`, `"priority"`, `"enabled"`, `"deadline_ms"`,
+  `"body_max_bytes"`, `"over_limit"`, `"conditions"`, `"labels"`,
+  `"source_exchange_id"` and the four lists of `Pipelines.Flow` (Before,
+  Implementation, After, On error) as node lists (`Pipelines.Node`). Two additions
   live only in the document and are stripped by `to_stored/1`:
 
     * every branch, catch and condition carries an editing id under
@@ -21,7 +21,7 @@ defmodule ReactiveProxy.Editing.Document do
     * `"_seq"`, the counter those ids are minted from.
 
   Every node has its stored id from the moment the document is built
-  (`Pipelines.Step.assign_section_ids/2`, the rule a save applies), so two
+  (`Pipelines.Step.assign_flow_ids/2`, the rule a save applies), so two
   clients always name a node the same way.
 
   ## Operations
@@ -33,7 +33,7 @@ defmodule ReactiveProxy.Editing.Document do
   filled in, so a client that applies the returned operation to the same
   document gets the same document.
 
-  A list is named by a path: a section (`"on_receive"`), or a container's
+  A list is named by a path: a section (`"before"`), or a container's
   id and the list in it: `"<choice id>/branches/<eid>"`,
   `"<choice id>/otherwise"`, `"<try id>/steps"`,
   `"<try id>/catches/<eid>"`.
@@ -42,8 +42,8 @@ defmodule ReactiveProxy.Editing.Document do
   an operation on something removed is refused as `:gone`.
   """
 
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Node
-  alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Plugins
 
@@ -51,7 +51,7 @@ defmodule ReactiveProxy.Editing.Document do
   @type op :: %{String.t() => term()}
   @type reason :: :gone | {:invalid, String.t()}
 
-  @meta_fields ~w(name description host_pattern priority enabled continue deadline_ms body_max_bytes over_limit)
+  @meta_fields ~w(name description host_pattern priority enabled deadline_ms body_max_bytes over_limit)
   @node_fields ~w(step_id description enabled on_error timeout_ms)
   @branch_fields ~w(step_id description)
   @catch_fields ~w(errors then)
@@ -94,9 +94,9 @@ defmodule ReactiveProxy.Editing.Document do
       end)
 
     sections =
-      Map.new(Sections.names(), fn name -> {name, List.wrap(read(pipeline, name))} end)
+      Map.new(Flow.names(), fn name -> {name, List.wrap(read(pipeline, name))} end)
 
-    sections = Step.assign_section_ids(sections, sections)
+    sections = Step.assign_flow_ids(sections, sections)
 
     doc =
       fields
@@ -116,10 +116,11 @@ defmodule ReactiveProxy.Editing.Document do
         %{
           "name" => "",
           "description" => nil,
-          "host_pattern" => "*",
+          # No host until one is typed or "Any host" is chosen, as the
+          # editor starts a new pipeline.
+          "host_pattern" => nil,
           "priority" => 100,
           "enabled" => true,
-          "continue" => false,
           "deadline_ms" => 10_000,
           "body_max_bytes" => nil,
           "over_limit" => "refuse",
@@ -138,7 +139,7 @@ defmodule ReactiveProxy.Editing.Document do
   """
   @spec to_stored(t()) :: map()
   def to_stored(doc) do
-    sections = Map.new(Sections.names(), fn name -> {name, strip_nodes(doc[name] || [])} end)
+    sections = Map.new(Flow.names(), fn name -> {name, strip_nodes(doc[name] || [])} end)
 
     (@meta_fields ++ ~w(labels source_exchange_id))
     |> Map.new(fn field -> {String.to_existing_atom(field), doc[field]} end)
@@ -153,7 +154,7 @@ defmodule ReactiveProxy.Editing.Document do
   @doc "The node with `id`, at any depth, or nil."
   @spec find(t(), String.t()) :: map() | nil
   def find(doc, id) do
-    Enum.find_value(Sections.names(), fn name ->
+    Enum.find_value(Flow.names(), fn name ->
       doc
       |> Map.get(name, [])
       |> Node.flatten(name)
@@ -181,7 +182,7 @@ defmodule ReactiveProxy.Editing.Document do
 
   @doc "Every node id of the document."
   @spec ids(t()) :: [String.t()]
-  def ids(doc), do: Enum.flat_map(Sections.names(), &Node.ids(doc[&1] || []))
+  def ids(doc), do: Enum.flat_map(Flow.names(), &Node.ids(doc[&1] || []))
 
   @doc """
   Everything a client can address in the document: every node id and
@@ -448,12 +449,24 @@ defmodule ReactiveProxy.Editing.Document do
     with plugin_id when is_binary(plugin_id) <- step["plugin"],
          {:ok, plugin} <- Plugins.fetch(plugin_id),
          true <- Plugins.licensed?(plugin),
-         true <- Plugins.allowed_in?(plugin, section) do
+         true <- plugin_allowed?(plugin, section) do
       nil
     else
       _ -> {:error, {:invalid, "plugin #{inspect(step["plugin"])} cannot be used in #{section}"}}
     end
   end
+
+  # Whether a plugin may stand in a section, by the sides it declares
+  # (`sides/0`): Before runs on the request and so do the Implementation's
+  # own steps (an `answer`), After on the response. Continue and Upstream
+  # declare `:pivot` and stand in the Implementation only.
+  defp plugin_allowed?(plugin, "before"), do: Plugins.allowed_in?(plugin, :request)
+  defp plugin_allowed?(plugin, "after"), do: Plugins.allowed_in?(plugin, :response)
+
+  defp plugin_allowed?(plugin, "implementation"),
+    do: Plugins.allowed_in?(plugin, :request) or Plugins.allowed_in?(plugin, :pivot)
+
+  defp plugin_allowed?(plugin, section), do: Plugins.allowed_in?(plugin, section)
 
   defp check_section(node, section),
     do: check_new_node(node, section)
@@ -710,7 +723,7 @@ defmodule ReactiveProxy.Editing.Document do
   # the list to keep and the accumulator; the nodes of the returned list
   # are visited next.
   defp reduce_lists(doc, acc, fun) do
-    Enum.reduce(Sections.names(), {doc, acc}, fn name, {doc, acc} ->
+    Enum.reduce(Flow.names(), {doc, acc}, fn name, {doc, acc} ->
       {list, acc} = reduce_list(List.wrap(doc[name]), name, acc, fun)
       {Map.put(doc, name, list), acc}
     end)
@@ -790,12 +803,12 @@ defmodule ReactiveProxy.Editing.Document do
 
   # The section a list path sits in.
   defp section_of(doc, path) do
-    if path in Sections.names() do
+    if path in Flow.names() do
       path
     else
       [container_id | _] = String.split(path, "/", parts: 2)
 
-      Enum.find(Sections.names(), fn name ->
+      Enum.find(Flow.names(), fn name ->
         container_id in Node.ids(List.wrap(doc[name]))
       end)
     end
@@ -842,7 +855,7 @@ defmodule ReactiveProxy.Editing.Document do
     {conditions, doc} = mint_conditions(doc["conditions"], doc)
     doc = Map.put(doc, "conditions", conditions)
 
-    Enum.reduce(Sections.names(), doc, fn name, doc ->
+    Enum.reduce(Flow.names(), doc, fn name, doc ->
       {nodes, doc} = mint_nodes(doc[name], doc)
       Map.put(doc, name, nodes)
     end)

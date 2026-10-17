@@ -22,8 +22,8 @@ defmodule ReactiveProxy.Editing.Diff do
   """
 
   alias ReactiveProxy.Editing.Document
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Node
-  alias ReactiveProxy.Pipelines.Sections
 
   @type result :: %{
           ops: [Document.op()],
@@ -405,7 +405,7 @@ defmodule ReactiveProxy.Editing.Diff do
   end
 
   defp all_nodes(doc) do
-    Enum.flat_map(Sections.names(), fn name ->
+    Enum.flat_map(Flow.names(), fn name ->
       doc |> Map.get(name, []) |> List.wrap() |> Node.flatten(name) |> Enum.map(&elem(&1, 0))
     end)
   end

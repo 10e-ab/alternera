@@ -16,8 +16,8 @@ defmodule ReactiveProxy.Editing.DraftDiffTest do
       "name" => "Orders",
       "host_pattern" => "api.example.com",
       "labels" => %{"team" => "core"},
-      "on_receive" => [rewrite("tag"), rewrite("other")],
-      "on_send" => []
+      "before" => [rewrite("tag"), rewrite("other")],
+      "after" => []
     })
   end
 
@@ -76,28 +76,28 @@ defmodule ReactiveProxy.Editing.DraftDiffTest do
       base()
       |> apply!(%{
         "type" => "insert_node",
-        "list" => "on_receive",
+        "list" => "before",
         "index" => 2,
         "node" => rewrite("new")
       })
       |> apply!(%{"type" => "remove_node", "id" => "other"})
-      |> apply!(%{"type" => "move_node", "id" => "tag", "list" => "on_send", "index" => 0})
+      |> apply!(%{"type" => "move_node", "id" => "tag", "list" => "after", "index" => 0})
 
     log = [
-      entry("insert_node", %{"target" => "on_receive", "node" => "new", "by" => "Claude"}),
+      entry("insert_node", %{"target" => "before", "node" => "new", "by" => "Claude"}),
       entry("remove_node", %{"target" => "other", "by" => "Bob"}),
       entry("move_node", %{"target" => "tag"})
     ]
 
     items = DraftDiff.diff(base(), draft, log)
 
-    assert %{kind: :added, to: "on_receive", by: ["Claude"]} =
+    assert %{kind: :added, to: "before", by: ["Claude"]} =
              Enum.find(items, &(&1.node == "new"))
 
-    assert %{kind: :removed, from: "on_receive", by: ["Bob"]} =
+    assert %{kind: :removed, from: "before", by: ["Bob"]} =
              Enum.find(items, &(&1.node == "other"))
 
-    assert %{kind: :moved, from: "on_receive", to: "on_send", by: ["Ada"]} =
+    assert %{kind: :moved, from: "before", to: "after", by: ["Ada"]} =
              Enum.find(items, &(&1.node == "tag" and &1.kind == :moved))
   end
 

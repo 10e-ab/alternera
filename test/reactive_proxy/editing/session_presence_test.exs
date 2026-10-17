@@ -75,7 +75,7 @@ defmodule ReactiveProxy.Editing.SessionPresenceTest do
     {:ok, _} = Session.apply(ctx.session, ctx.b, set_tag("description", "bob's"))
 
     assert [%{"description" => "bob's"} | _] =
-             Session.snapshot(ctx.session).document["on_receive"]
+             Session.snapshot(ctx.session).document["before"]
   end
 
   test "a pointer or caret reaches the others, not its sender", ctx do

@@ -25,7 +25,7 @@ defmodule ReactiveProxy.Editing.DiffTest do
       over_limit: "refuse",
       labels: %{"team" => "core"},
       conditions: [%{"type" => "method", "value" => "POST"}],
-      on_receive: [
+      before: [
         rewrite("tag"),
         %{
           "id" => "pick",
@@ -36,7 +36,7 @@ defmodule ReactiveProxy.Editing.DiffTest do
           "otherwise" => [rewrite("other")]
         }
       ],
-      on_send: [
+      after: [
         %{
           "id" => "guard",
           "type" => "try",
@@ -56,7 +56,7 @@ defmodule ReactiveProxy.Editing.DiffTest do
     doc
     |> Map.delete("_seq")
     |> Map.new(fn
-      {name, nodes} when name in ~w(on_receive on_send on_error) ->
+      {name, nodes} when name in ~w(before after on_error) ->
         {name,
          Node.map_tree(nodes, name, fn node, _ ->
            case Map.pop(node, "_rename") do
@@ -89,7 +89,7 @@ defmodule ReactiveProxy.Editing.DiffTest do
 
   defp update_node(doc, id, fun) do
     Map.new(doc, fn
-      {name, nodes} when name in ~w(on_receive on_send on_error) ->
+      {name, nodes} when name in ~w(before after on_error) ->
         {name,
          Node.map_tree(nodes, name, fn node, _ ->
            if node["id"] == id, do: fun.(node), else: node
@@ -162,22 +162,22 @@ defmodule ReactiveProxy.Editing.DiffTest do
 
   test "a step removed, and a container removed with what it holds" do
     current = doc()
-    wanted = current |> Map.put("on_send", []) |> Map.update!("on_receive", &Enum.drop(&1, 1))
+    wanted = current |> Map.put("after", []) |> Map.update!("before", &Enum.drop(&1, 1))
     ops = assert_reaches(current, wanted)
     assert Enum.map(ops, & &1["id"]) |> Enum.sort() == ["guard", "tag"]
   end
 
   test "a step moved up, and a step moved into a branch" do
     current = doc()
-    [tag, pick] = current["on_receive"]
-    wanted = Map.put(current, "on_receive", [pick, tag])
+    [tag, pick] = current["before"]
+    wanted = Map.put(current, "before", [pick, tag])
     assert [%{"type" => "move_node"}] = assert_reaches(current, wanted)
 
     [%{"_eid" => b1}] = pick["branches"]
 
     wanted =
       current
-      |> Map.put("on_receive", [pick])
+      |> Map.put("before", [pick])
       |> update_node("pick", fn node ->
         update_in(node, ["branches"], fn [branch] ->
           [Map.update!(branch, "steps", &[tag | &1])]
@@ -256,16 +256,16 @@ defmodule ReactiveProxy.Editing.DiffTest do
     current =
       Map.update!(
         doc(),
-        "on_receive",
+        "before",
         &(&1 ++ [%{"id" => "cfg", "plugin" => "configuration", "settings" => %{}}])
       )
 
-    [tag, pick, cfg] = current["on_receive"]
+    [tag, pick, cfg] = current["before"]
 
     wanted =
       current
-      |> Map.put("on_receive", [tag, pick])
-      |> Map.put("on_send", current["on_send"] ++ [cfg])
+      |> Map.put("before", [tag, pick])
+      |> Map.put("after", current["after"] ++ [cfg])
       |> Map.put("name", "X")
 
     result = Diff.diff(current, wanted)
@@ -276,8 +276,8 @@ defmodule ReactiveProxy.Editing.DiffTest do
   property "any reordering and regrouping of steps across lists is reached" do
     base =
       Map.merge(doc(), %{
-        "on_receive" => Enum.map(1..5, &rewrite("r#{&1}")),
-        "on_send" => Enum.map(1..3, &rewrite("s#{&1}")),
+        "before" => Enum.map(1..5, &rewrite("r#{&1}")),
+        "after" => Enum.map(1..3, &rewrite("s#{&1}")),
         "on_error" => []
       })
 
@@ -295,8 +295,8 @@ defmodule ReactiveProxy.Editing.DiffTest do
 
       wanted =
         Map.merge(base, %{
-          "on_receive" => Enum.slice(nodes, 0, a),
-          "on_send" => Enum.slice(nodes, a, b - a),
+          "before" => Enum.slice(nodes, 0, a),
+          "after" => Enum.slice(nodes, a, b - a),
           "on_error" => Enum.drop(nodes, b)
         })
 

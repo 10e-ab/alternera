@@ -87,7 +87,7 @@ defmodule ReactiveProxy.Editing.SessionActivityTest do
       {:ok, _} =
         Session.apply(ctx.session, ctx.a, %{
           "type" => "insert_node",
-          "list" => "on_receive",
+          "list" => "before",
           "index" => 1,
           "node" => rewrite("added")
         })

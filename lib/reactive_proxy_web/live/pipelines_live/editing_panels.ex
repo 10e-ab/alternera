@@ -36,8 +36,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
   @names_shown 2
 
   @section_titles %{
-    "on_receive" => "On receive",
-    "on_send" => "On send",
+    "before" => "Before",
+    "implementation" => "Implementation",
+    "after" => "After",
     "on_error" => "On error"
   }
 
@@ -47,7 +48,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
     "host_pattern" => "Host pattern",
     "priority" => "Priority",
     "enabled" => "Enabled",
-    "continue" => "Continue processing",
     "deadline_ms" => "Deadline (ms)",
     "body_max_bytes" => "Body limit (bytes)",
     "over_limit" => "Over the limit",
@@ -214,7 +214,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
 
   @doc """
   What an item changes, as text and code segments: "Host pattern",
-  "Label `team`", "`script-2` added to On receive", "`tag` setting
+  "Label `team`", "`script-2` added to Before", "`tag` setting
   `url`".
   """
   @spec what(map()) :: [{:text | :code, String.t()}]

@@ -30,7 +30,7 @@ defmodule ReactiveProxy.Editing.DocumentTest do
         %{"type" => "method", "value" => "POST"},
         %{"type" => "path", "operator" => "starts_with", "value" => "/orders"}
       ],
-      on_receive: [
+      before: [
         rewrite("tag"),
         %{
           "id" => "pick",
@@ -42,7 +42,7 @@ defmodule ReactiveProxy.Editing.DocumentTest do
           "otherwise" => [rewrite("other")]
         }
       ],
-      on_send: [
+      after: [
         %{
           "id" => "guard",
           "type" => "try",
@@ -111,7 +111,7 @@ defmodule ReactiveProxy.Editing.DocumentTest do
       original = stored()
       stored = Document.to_stored(Document.from_stored(original))
 
-      for key <- [:name, :host_pattern, :labels, :conditions, :on_receive, :on_send, :on_error] do
+      for key <- [:name, :host_pattern, :labels, :conditions, :before, :after, :on_error] do
         assert stored[key] == Map.fetch!(original, key), "#{key} differs"
       end
     end
@@ -230,7 +230,7 @@ defmodule ReactiveProxy.Editing.DocumentTest do
       assert {:error, {:invalid, _}} =
                Document.apply(doc, %{
                  "type" => "insert_node",
-                 "list" => "on_send",
+                 "list" => "after",
                  "node" => %{"plugin" => "configuration", "settings" => %{}}
                })
 
@@ -286,12 +286,12 @@ defmodule ReactiveProxy.Editing.DocumentTest do
       doc =
         apply!(doc, %{
           "type" => "insert_node",
-          "list" => "on_receive",
+          "list" => "before",
           "node" => %{"id" => "cfg", "plugin" => "configuration", "settings" => %{}}
         })
 
       assert {:error, {:invalid, _}} =
-               Document.apply(doc, %{"type" => "move_node", "id" => "cfg", "list" => "on_send"})
+               Document.apply(doc, %{"type" => "move_node", "id" => "cfg", "list" => "after"})
 
       assert Document.find(doc, "cfg")
     end
@@ -625,11 +625,12 @@ defmodule ReactiveProxy.Editing.DocumentTest do
 
     assert Document.lists(doc) ==
              [
-               "on_receive",
+               "before",
                "pick/branches/#{b1}",
                "pick/branches/#{b2}",
                "pick/otherwise",
-               "on_send",
+               "implementation",
+               "after",
                "guard/steps",
                "guard/catches/#{c1}",
                "on_error"
@@ -698,7 +699,7 @@ defmodule ReactiveProxy.Editing.DocumentTest do
       assert ids == Enum.uniq(ids)
 
       eids =
-        Enum.flat_map(~w(on_receive on_send on_error), fn name ->
+        Enum.flat_map(~w(before after on_error), fn name ->
           final[name]
           |> Node.flatten(name)
           |> Enum.flat_map(fn {node, _} ->

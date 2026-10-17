@@ -30,7 +30,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSyncTest do
       labels: %{"team" => "core"},
       source_exchange_id: nil,
       conditions: [%{"type" => "method", "value" => "POST"}],
-      on_receive: [
+      before: [
         rewrite("tag"),
         %{
           "id" => "pick",
@@ -47,7 +47,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSyncTest do
           "otherwise" => [Map.put(rewrite("other"), "enabled", false)]
         }
       ],
-      on_send: [
+      after: [
         %{
           "id" => "guard",
           "type" => "try",
@@ -182,14 +182,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSyncTest do
   test "rebuilding from the document keeps the editor's keys and collapsed state" do
     doc = doc()
     first = EditorTree.from_document(doc, nil)
-    [tag | _] = first["on_receive"]
+    [tag | _] = first["before"]
 
     collapsed =
-      Map.put(first, "on_receive", [Map.put(tag, :collapsed, true) | tl(first["on_receive"])])
+      Map.put(first, "before", [Map.put(tag, :collapsed, true) | tl(first["before"])])
 
     again = EditorTree.from_document(doc, collapsed)
-    [tag_again, pick_again] = again["on_receive"]
-    [_, pick] = first["on_receive"]
+    [tag_again, pick_again] = again["before"]
+    [_, pick] = first["before"]
     assert tag_again.key == tag.key
     assert tag_again.collapsed
     assert pick_again.key == pick.key

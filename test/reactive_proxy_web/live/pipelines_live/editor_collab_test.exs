@@ -41,10 +41,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
   }
   @answer_step %{"id" => "answer", "plugin" => "respond", "settings" => %{"status" => 200}}
 
-  # The cards of the three steps, in On receive.
-  @tag_card "pipeline-step-on_receive-0"
-  @script_card "pipeline-step-on_receive-1"
-  @answer_card "pipeline-step-on_receive-2"
+  # The cards of the three steps, in Before.
+  @tag_card "pipeline-step-before-0"
+  @script_card "pipeline-step-before-1"
+  @answer_card "pipeline-step-before-2"
 
   setup %{conn: conn} do
     tenant = create_tenant(%{name: "Editor Collab #{System.unique_integer([:positive])}"})
@@ -59,7 +59,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
         tenant_id: tenant.id,
         name: "Collab Pipeline #{System.unique_integer([:positive])}",
         host_pattern: "collab.example.com",
-        on_receive: [@tag_step, @script_step, @answer_step]
+        before: [@tag_step, @script_step, @answer_step]
       })
       |> Ash.create!(actor: ada)
 
@@ -108,7 +108,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
     |> Ash.read_one!(actor: SystemActor.new(), tenant: ctx.tenant.id)
   end
 
-  defp step(ctx, id), do: Enum.find(draft(ctx).document["on_receive"], &(&1["id"] == id))
+  defp step(ctx, id), do: Enum.find(draft(ctx).document["before"], &(&1["id"] == id))
 
   defp focus(view, node, field) do
     view
@@ -156,10 +156,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
 
   defp add_step(view) do
     view
-    |> element("#pipeline-add-step-on_receive")
+    |> element("#pipeline-add-step-before")
     |> render_change(%{
-      "_target" => ["add_step", "on_receive"],
-      "add_step" => %{"on_receive" => "rewrite"}
+      "_target" => ["add_step", "before"],
+      "add_step" => %{"before" => "rewrite"}
     })
   end
 
@@ -205,11 +205,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
     settle(ctx)
 
     doc = draft(ctx).document
-    assert length(doc["on_receive"]) == 4
+    assert length(doc["before"]) == 4
     assert doc["host_pattern"] == "both.example.com"
 
     for view <- [a, b] do
-      assert has_element?(view, "#pipeline-step-on_receive-3")
+      assert has_element?(view, "#pipeline-step-before-3")
       assert view |> element("#pipeline_host_pattern") |> render() =~ "both.example.com"
     end
   end
@@ -601,7 +601,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
     assert has_element?(a, "##{@answer_card}[data-error]")
     # Nothing was saved.
     stored = Ash.get!(Pipeline, ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id)
-    assert Enum.at(stored.on_receive, 2)["settings"]["status"] == 200
+    assert Enum.at(stored.before, 2)["settings"]["status"] == 200
   end
 
   test "scenario 8: without the gate a second editor watches until the first leaves", ctx do
@@ -721,8 +721,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
       a = open(ctx.ada, ctx)
       b = open(ctx.bob, ctx)
 
-      b |> element("#pipeline-section-on_receive-collapse") |> render_click()
-      assert has_element?(b, "#pipeline-section-on_receive-body.hidden")
+      b |> element("#pipeline-section-before-collapse") |> render_click()
+      assert has_element?(b, "#pipeline-section-before-body.hidden")
 
       focus(a, "tag", "description")
       settle(ctx)
@@ -730,20 +730,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
 
       assert has_element?(
                b,
-               "#pipeline-section-on_receive-editing-inside [data-editing-client]",
+               "#pipeline-section-before-editing-inside [data-editing-client]",
                "Ada"
              )
 
       # Unfolded, the header shows neither: the cards do.
-      refute has_element?(a, "#pipeline-section-on_receive-editing-inside")
+      refute has_element?(a, "#pipeline-section-before-editing-inside")
 
       type_description(a, @tag_card, "inside")
       settle(ctx)
       _ = render(b)
 
-      assert has_element?(b, "#pipeline-section-on_receive-editing-note", "Ada changed")
-      assert has_element?(b, "#pipeline-section-on_receive-editing-note code", "tag")
-      refute has_element?(b, "#pipeline-section-on_send-editing-note")
+      assert has_element?(b, "#pipeline-section-before-editing-note", "Ada changed")
+      assert has_element?(b, "#pipeline-section-before-editing-note code", "tag")
+      refute has_element?(b, "#pipeline-section-after-editing-note")
       # Nobody gets a note of their own change.
       refute has_element?(a, "[id$='-editing-note']")
 
@@ -752,22 +752,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
       [_, id] =
         Regex.run(
           ~r/data-note-id="(\d+)"/,
-          b |> element("#pipeline-section-on_receive-editing-note") |> render()
+          b |> element("#pipeline-section-before-editing-note") |> render()
         )
 
       Phoenix.LiveView.send_update(b.pid, Editor,
         id: ctx.pipeline.id,
-        editing_note_expired: {{:section, "on_receive"}, String.to_integer(id)}
+        editing_note_expired: {{:section, "before"}, String.to_integer(id)}
       )
 
       _ = render(b)
-      refute has_element?(b, "#pipeline-section-on_receive-editing-note")
-      assert has_element?(b, "#pipeline-section-on_receive-editing-inside", "Ada")
+      refute has_element?(b, "#pipeline-section-before-editing-note")
+      assert has_element?(b, "#pipeline-section-before-editing-inside", "Ada")
 
       blur(a)
       settle(ctx)
       _ = render(b)
-      refute has_element?(b, "#pipeline-section-on_receive-editing-inside")
+      refute has_element?(b, "#pipeline-section-before-editing-inside")
     end
 
     test "a folded card notes a change to it; an unfolded one does not", ctx do
@@ -790,7 +790,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
 
     test "a folded container shows who is in a step inside it, and a step moved in", ctx do
       ctx = with_choice(ctx)
-      choice_card = "pipeline-step-on_receive-1"
+      choice_card = "pipeline-step-before-1"
       a = open(ctx.ada, ctx)
       b = open(ctx.bob, ctx)
 
@@ -805,12 +805,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
       # Ada is in a step of the choice, not in the choice itself.
       refute has_element?(b, "##{choice_card}-editing-clients")
 
-      # A step dragged from On receive into the branch: a move into the
+      # A step dragged from Before into the branch: a move into the
       # folded card.
       a
-      |> element("#pipeline-list-on_receive")
+      |> element("#pipeline-list-before")
       |> render_hook("drop_node", %{
-        "key" => node_key(a, "pipeline-step-on_receive-2"),
+        "key" => node_key(a, "pipeline-step-before-2"),
         "list" => branch_list_key(a, choice_card),
         "index" => 0
       })
@@ -865,7 +865,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
     test "a branch shows who is in it or in a step inside it, and notes a change when folded",
          ctx do
       ctx = with_choice(ctx)
-      choice_card = "pipeline-step-on_receive-1"
+      choice_card = "pipeline-step-before-1"
       branch = "#{choice_card}-branch-0"
       a = open(ctx.ada, ctx)
       b = open(ctx.bob, ctx)
@@ -974,7 +974,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
         tenant_id: ctx.tenant.id,
         name: "Choice Pipeline #{System.unique_integer([:positive])}",
         host_pattern: "choice.example.com",
-        on_receive: [
+        before: [
           @tag_step,
           %{
             "id" => "pick",

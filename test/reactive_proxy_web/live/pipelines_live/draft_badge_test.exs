@@ -25,7 +25,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.DraftBadgeTest do
         tenant_id: tenant.id,
         name: "Badge Pipeline #{System.unique_integer([:positive])}",
         host_pattern: "badge.example.com",
-        on_receive: []
+        before: []
       })
       |> Ash.create!(actor: ada)
 

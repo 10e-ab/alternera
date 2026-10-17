@@ -198,7 +198,7 @@ defmodule ReactiveProxy.Mcp.EditingToolsTest do
       ops = [
         %{
           "type" => "insert_node",
-          "list" => "on_receive",
+          "list" => "before",
           "index" => 1,
           "node" => rewrite("added")
         },
@@ -223,7 +223,7 @@ defmodule ReactiveProxy.Mcp.EditingToolsTest do
       assert_receive {:a, {:editing, _, {:ops, 2, [%{by: "dev-agent"}]}}}
 
       assert Enum.any?(
-               Session.snapshot(ctx.session).document["on_receive"],
+               Session.snapshot(ctx.session).document["before"],
                &(&1["id"] == "added")
              )
     end
@@ -289,7 +289,7 @@ defmodule ReactiveProxy.Mcp.EditingToolsTest do
 
       assert version.user_id == ctx.bob.id
       stored = Ash.get!(Pipeline, ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id)
-      step = Enum.find(stored.on_receive, &(&1["id"] == "tag"))
+      step = Enum.find(stored.before, &(&1["id"] == "tag"))
       assert step["description"] == "saved by agent"
     end
 

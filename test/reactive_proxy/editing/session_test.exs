@@ -43,7 +43,7 @@ defmodule ReactiveProxy.Editing.SessionTest do
         tenant_id: tenant.id,
         name: "Orders #{System.unique_integer([:positive])}",
         host_pattern: "api.example.com",
-        on_receive: [rewrite("tag")]
+        before: [rewrite("tag")]
       })
       |> Ash.create!(actor: admin)
 
@@ -111,7 +111,7 @@ defmodule ReactiveProxy.Editing.SessionTest do
     assert is_binary(client)
     assert snap.rev == 0
     assert snap.dirty == false
-    assert [%{"id" => "tag"}] = snap.document["on_receive"]
+    assert [%{"id" => "tag"}] = snap.document["before"]
     assert [%{name: "Ada", mode: :edit}] = snap.clients
     assert %Draft{rev: 0, dirty: false} = draft(ctx)
   end
@@ -144,7 +144,7 @@ defmodule ReactiveProxy.Editing.SessionTest do
     {:ok, client, _} = Session.join(ctx.session, ctx.admin)
     {_other, _other_id, _} = join_from_other(ctx.session, ctx.admin)
 
-    op = %{"type" => "insert_node", "list" => "on_receive", "node" => rewrite("second")}
+    op = %{"type" => "insert_node", "list" => "before", "node" => rewrite("second")}
     assert {:ok, 1} = Session.apply(ctx.session, client, op)
 
     key = ctx.key
@@ -157,7 +157,7 @@ defmodule ReactiveProxy.Editing.SessionTest do
     draft = draft(ctx)
     assert draft.rev == 1
     assert draft.dirty
-    assert ["tag", "second"] == Enum.map(draft.document["on_receive"], & &1["id"])
+    assert ["tag", "second"] == Enum.map(draft.document["before"], & &1["id"])
     assert [%{"type" => "insert_node", "by" => "Ada", "rev" => 1}] = draft.log
     refute inspect(draft.log) =~ "x-tag"
   end
@@ -404,7 +404,7 @@ defmodule ReactiveProxy.Editing.SessionTest do
     {:ok, client, _} = Session.join(ctx.session, ctx.admin)
     Session.apply(ctx.session, client, %{"type" => "remove_node", "id" => "tag"})
     assert :ok = Session.discard(ctx.session, client)
-    assert [%{"id" => "tag"}] = Session.snapshot(ctx.session).document["on_receive"]
+    assert [%{"id" => "tag"}] = Session.snapshot(ctx.session).document["before"]
     refute draft(ctx).dirty
   end
 
@@ -413,7 +413,7 @@ defmodule ReactiveProxy.Editing.SessionTest do
     {:ok, session} = Sessions.open(key)
     ref = Process.monitor(session)
     {:ok, client, snap} = Session.join(session, ctx.admin)
-    assert snap.document["on_receive"] == []
+    assert snap.document["before"] == []
 
     Session.apply(session, client, %{
       "type" => "set_meta",

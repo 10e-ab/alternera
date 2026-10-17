@@ -43,7 +43,7 @@ defmodule ReactiveProxy.EditingSessionHelpers do
         tenant_id: tenant.id,
         name: "Orders #{System.unique_integer([:positive])}",
         host_pattern: "api.example.com",
-        on_receive: [rewrite("tag")]
+        before: [rewrite("tag")]
       })
       |> Ash.create!(actor: ada)
 

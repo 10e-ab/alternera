@@ -782,7 +782,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     given
     |> Map.take(
       Enum.map(Document.meta_fields(), &String.to_existing_atom/1) ++
-        [:conditions, :labels, :source_exchange_id | Sections.keys()]
+        [:conditions, :labels, :source_exchange_id | Flow.keys()]
     )
     |> Map.reject(fn {_field, value} -> is_nil(value) end)
   end
