@@ -136,6 +136,31 @@ defmodule ReactiveProxy.Pipelines.FlowMigrationTest do
              stored(pipeline.id)
   end
 
+  test "a step of a plugin this installation does not have is carried over as stored" do
+    tenant = create_tenant()
+    pipeline = insert_pipeline(%{tenant_id: tenant.id, host_pattern: "api.example.com"})
+
+    retired = %{
+      "id" => "retired-1",
+      "plugin" => "retired_plugin",
+      "settings" => %{"anything" => ["kept", 1]},
+      "on_error" => "continue"
+    }
+
+    Repo.query!(
+      "UPDATE pipelines SET on_receive = $1, on_send = $2, continue = $3, #{@empty_sections} WHERE id = $4",
+      [[retired | @recv], @send, true, Ecto.UUID.dump!(pipeline.id)]
+    )
+
+    @migration.convert_pipelines(Repo)
+
+    # The conversion moves nodes between sections and reads no plugin, so
+    # an unknown one is kept exactly as stored, for the editor to show as
+    # unavailable.
+    assert %{"before" => [^retired | _rest], "implementation" => [%{"plugin" => "continue"}]} =
+             stored(pipeline.id)
+  end
+
   test "continue: false with an upstream (no reverse site: the forward proxy) gets an Upstream" do
     tenant = create_tenant()
     pipeline = insert_pipeline(%{tenant_id: tenant.id, host_pattern: "api.example.com"})

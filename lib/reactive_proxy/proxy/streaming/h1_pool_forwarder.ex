@@ -1099,8 +1099,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # client: the answer replaces the upstream's response, which is kept as
   # `original_response` for the recording. The response sides outside the
   # step that answered already ran on it, in the runner's unwinding
-  # (`Pipelines.Runner.run_response/3`), so it goes out as it stands. The worker is dropped: the upstream body
-  # is unread (head phase) or its framing no longer matters.
+  # (`Pipelines.Runner.run_response/3`), so it goes out as it stands.
+  # The worker is dropped: the upstream body is unread (head phase) or its
+  # framing no longer matters.
   defp answer_response(state, conn, parsed, acc, upstream_status, upstream_headers, stop) do
     {_kind, answer} = LocalAnswer.for_stop(stop)
     report_fail_closed(state, stop)
