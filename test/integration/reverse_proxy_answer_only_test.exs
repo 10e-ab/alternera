@@ -105,11 +105,21 @@ defmodule ReactiveProxy.Integration.ReverseProxyAnswerOnlyTest do
     assert header_value(response.headers, "content-type") =~ "text/plain"
 
     assert_eventually(fn ->
-      assert [[404, "proxy_refused", "no_upstream", "not_called", nil, "reverse"]] =
+      assert [
+               [
+                 404,
+                 "proxy_refused",
+                 "no_upstream",
+                 "awaiting_response_head",
+                 "not_called",
+                 nil,
+                 "reverse"
+               ]
+             ] =
                exchange_rows(
                  ctx.tenant.id,
                  "/missing",
-                 "status_code, termination, termination_reason, upstream, " <>
+                 "status_code, termination, termination_reason, termination_phase, upstream, " <>
                    "outbound_connection_id, direction"
                )
     end)

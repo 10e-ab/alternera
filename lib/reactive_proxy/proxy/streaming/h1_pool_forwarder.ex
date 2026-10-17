@@ -5369,7 +5369,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       |> Recording.put_response_sent_headers(mock_sent_headers(parsed, wire_body, keep_alive?))
       |> Recording.capture_response_data(wire_body)
 
-    emit_failure_recording_with_status(state, parsed, acc, {:proxy_refused, :no_upstream})
+    # The head is synthesized: say so, as `emit_failure_recording/6` does, or
+    # the captured 404 head reads as a refusal in the response body.
+    emit_failure_recording_with_status(state, parsed, acc, {:proxy_refused, :no_upstream},
+      termination_phase: :awaiting_response_head
+    )
 
     case sent do
       :ok when keep_alive? ->
