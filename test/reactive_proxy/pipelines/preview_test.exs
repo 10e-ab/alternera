@@ -175,7 +175,7 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
 
     assert result.request_stop.status == :respond
     assert result.response.before.status == 201
-    assert result.response.before.headers == %{"content-type" => "text/plain"}
+    assert result.response.before.headers == %{"Content-Type" => "text/plain"}
     refute Map.has_key?(result.response.after.headers, "X-Seen")
     refute Map.has_key?(result.response.after.headers, "server")
     assert result.response.outcomes == []
@@ -320,7 +320,7 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
       assert result.response.before.status == 200
       assert result.response.after.status == 504
       assert result.response.changed.status
-      assert result.response.after.headers == %{"content-type" => "application/json"}
+      assert result.response.after.headers == %{"Content-Type" => "application/json"}
       refute Map.has_key?(result.response.after.headers, "server")
       assert %{status: :respond, answer: %{status: 504}} = result.response.stop
       assert [%{outcome: :responded}] = result.response.outcomes
@@ -366,7 +366,7 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
         result = run(pipeline([], %{on_send: steps}), exchange(xml))
 
         assert result.response.after.status == 502
-        assert result.response.after.headers["content-type"] == "application/xml"
+        assert result.response.after.headers["Content-Type"] == "application/xml"
 
         assert %{answer?: true, after: body} = result.bodies.response
         assert body =~ "<error>pipeline_failed</error>"

@@ -17,7 +17,7 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswerTest do
 
       assert {:respond, answer} = LocalAnswer.for_stop(stop)
       assert answer.status == 201
-      assert answer.headers == [{"x-a", "1"}, {"content-type", "text/plain"}]
+      assert answer.headers == [{"x-a", "1"}, {"Content-Type", "text/plain"}]
       assert answer.body == "ok"
     end
 
@@ -54,7 +54,7 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswerTest do
       assert {:fail_closed, answer} = LocalAnswer.for_stop(stop)
       assert answer.status == 502
       assert answer.body == ~s({"error":"pipeline_failed"})
-      assert answer.headers == [{"content-type", "application/json"}]
+      assert answer.headers == [{"Content-Type", "application/json"}]
       refute answer.body =~ "script-1"
     end
 
@@ -67,7 +67,7 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswerTest do
         assert answer.body ==
                  ~s(<?xml version="1.0" encoding="UTF-8"?><error>pipeline_failed</error>)
 
-        assert answer.headers == [{"content-type", type}]
+        assert answer.headers == [{"Content-Type", type}]
         assert answer.content_type == type
       end
     end

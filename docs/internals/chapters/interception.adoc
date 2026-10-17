@@ -2407,11 +2407,17 @@ for an answer, which `Streaming.Recording` writes to the new
 `http_exchanges.answered_by` column (nil otherwise; mock-served rows keep
 their own flag). The row's `upstream` and `on_error` columns follow from
 the same facts (<<exchange-termination>> describes the rule). A HEAD request, a 1xx, a 204 and a 304 get no body.
-The row's response headers are the answer's own plus what the door
+The row's response headers are the answer's own, each name as the step
+or mock wrote it, plus the `Content-Type` `LocalAnswer.with_content_type/1`
+adds for an answer that names a content type and carries no such header:
+on HTTP/1.1 `mock_resp_headers_list/1` keeps every name's case, for the
+wire and the row alike, since the proxy never changes a header's case,
+and the H2 door
+lowercases every name, as HTTP/2 requires. To those the row adds what the door
 wrote on the wire itself (`Recording.put_response_sent_headers/2`, which
 drops whatever was captured under content-length, transfer-encoding and
 connection, the names a door owns on a head it builds): on HTTP/1.1
-`build_mock_response_bytes/5` strips those from the answer and writes its
+`build_mock_response_bytes/5` strips those from the answer, in any case, and writes its
 own `Connection` (keep-alive or close, from the request) and
 `Content-Length`, or `Transfer-Encoding: chunked` for a body over the
 inline threshold unless the request was HTTP/1.0, and the recording gets those headers named as written;
