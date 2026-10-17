@@ -331,9 +331,9 @@ defmodule ReactiveProxy.Mcp.EditingTools do
 
   defp with_session(context, token, operation, fun) do
     with {:ok, tenant_id} <- tenant(context),
-         {:ok, key, client_id} <- resolve(token, tenant_id, context.actor, operation) do
+         {:ok, pid, client_id} <- resolve(token, tenant_id, context.actor, operation) do
       try do
-        fun.(Sessions.lookup(key), client_id)
+        fun.(pid, client_id)
       catch
         :exit, reason ->
           ErrorLog.log(operation, {:session_exit, reason})
@@ -348,7 +348,7 @@ defmodule ReactiveProxy.Mcp.EditingTools do
     with {:ok, {^tenant_id, _kind, _id} = key, client_id} <- decode_token(token),
          pid when is_pid(pid) <- Sessions.lookup(key),
          true <- held_by?(pid, client_id, actor) do
-      {:ok, key, client_id}
+      {:ok, pid, client_id}
     else
       _ ->
         ErrorLog.log(operation, :editing_session_gone)
