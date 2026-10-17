@@ -56,11 +56,9 @@ defmodule ReactiveProxy.Mcp.DraftGuard do
         {:ok, datetime}
 
       {:error, reason} ->
-        Logger.warning(
-          "#{tool}: bad expected_updated_at #{inspect(String.slice(value, 0, 64))}: #{reason}"
-        )
-
-        {:error, "expected_updated_at #{inspect(value)} is not an ISO 8601 timestamp"}
+        shown = inspect(String.slice(value, 0, 64))
+        Logger.warning("#{tool}: bad expected_updated_at #{shown}: #{reason}")
+        {:error, "expected_updated_at #{shown} is not an ISO 8601 timestamp"}
     end
   end
 
