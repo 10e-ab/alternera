@@ -70,11 +70,25 @@ defmodule ReactiveProxyWeb.EditingFeedback do
       kind = List.last(entries)[:client_kind]
       keys = setting_keys(entries, before)
 
+      toast_places =
+        entries
+        |> Enum.map(&toast_place(&1.op))
+        |> Enum.reject(&match?({nil, _}, unwrap(&1)))
+        |> Enum.uniq()
+
       socket
       |> flash(client_id, name, places, kind in [:agent, "agent"], keys)
-      |> maybe_toast(client_id, name, kind, places, doc)
+      |> maybe_toast(client_id, name, kind, toast_places, doc)
     end)
   end
+
+  # What a toast names: an inserted node as added to its list, anything
+  # else by its place.
+  defp toast_place(%{"type" => "insert_node"} = op), do: {:added, Fields.place(op)}
+  defp toast_place(op), do: Fields.place(op)
+
+  defp unwrap({:added, place}), do: place
+  defp unwrap(place), do: place
 
   # Which settings a step's `set_settings` changed, by step id: the flash
   # goes on those (a script's code editor, not the whole settings).
@@ -280,7 +294,7 @@ defmodule ReactiveProxyWeb.EditingFeedback do
     named =
       places
       |> Enum.take(-@max_places)
-      |> Enum.map(&label(&1, doc))
+      |> Enum.map(&phrase(&1, doc))
       |> Enum.uniq()
 
     more = length(places) - @max_places
@@ -290,9 +304,9 @@ defmodule ReactiveProxyWeb.EditingFeedback do
     |> push_event("notification", %{
       type: "info",
       id: "editing-changed-#{client_id}",
-      message: "#{name} changed #{what}",
+      message: "#{name} #{what}",
       duration: @toast_ms,
-      action: %{label: "Show", selector: selector(List.last(places))}
+      action: %{label: "Show", selector: selector(unwrap(List.last(places)))}
     })
     |> assign(:editing_feedback, %{
       feedback
@@ -340,6 +354,21 @@ defmodule ReactiveProxyWeb.EditingFeedback do
     "after" => "After",
     "on_error" => "On error"
   }
+
+  @doc """
+  What a client did at a place, for a toast: "added a step to Before" for
+  an inserted node, else "changed" and the place (`label/2`).
+  """
+  @spec phrase({:added, {String.t(), nil}} | {String.t() | nil, String.t() | nil}, map()) ::
+          String.t()
+  def phrase({:added, {list, _field}}, _doc) do
+    case Map.fetch(@section_titles, list) do
+      {:ok, title} -> "added a step to " <> title
+      :error -> "added a step to " <> (list |> to_string() |> String.split("/") |> hd())
+    end
+  end
+
+  def phrase(place, doc), do: "changed " <> label(place, doc)
 
   @doc "A place (`{node, field}`) in words, for a toast."
   @spec label({String.t() | nil, String.t() | nil}, map()) :: String.t()

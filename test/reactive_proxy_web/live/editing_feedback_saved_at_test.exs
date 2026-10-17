@@ -41,4 +41,14 @@ defmodule ReactiveProxyWeb.EditingFeedbackSavedAtTest do
     assert EditingFeedback.label({"on_error", nil}, %{}) == "a step in On error"
     assert EditingFeedback.label({"script-1", "settings"}, %{}) == "the settings of script-1"
   end
+
+  test "a toast says a step was added, and where; anything else changed" do
+    assert EditingFeedback.phrase({:added, {"before", nil}}, %{}) == "added a step to Before"
+
+    assert EditingFeedback.phrase({:added, {"pick/branches/b-3", nil}}, %{}) ==
+             "added a step to pick"
+
+    assert EditingFeedback.phrase({"script-1", "settings"}, %{}) ==
+             "changed the settings of script-1"
+  end
 end
