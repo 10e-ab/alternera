@@ -78,6 +78,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
 
   # Waits until the session has handled what it was sent, so a message it
   # sent the page is ahead of the next render.
+  # Renders until `selector` shows (up to two seconds): a session's message
+  # reaches the view, and through `send_update` its component, after the
+  # call that caused it returns.
+  defp await_element(view, selector, text \\ nil, tries \\ 100) do
+    _ = render(view)
+
+    cond do
+      if(text, do: has_element?(view, selector, text), else: has_element?(view, selector)) ->
+        :ok
+
+      tries == 0 ->
+        flunk("#{selector} did not show")
+
+      true ->
+        Process.sleep(20)
+        await_element(view, selector, text, tries - 1)
+    end
+  end
+
   defp settle(tenant, pipeline) do
     pid = Sessions.lookup(Sessions.key(tenant.id, :pipeline, pipeline.id))
     _ = :sys.get_state(pid)
@@ -155,6 +174,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
     |> Ash.update!(actor: ctx.user)
 
     settle(ctx.tenant, ctx.pipeline)
+    await_element(view, "#editing-diverged")
     assert render(view) =~ "Saved outside this editor"
     assert has_element?(view, "#editing-diverged")
 
@@ -177,6 +197,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
     |> Ash.update!(actor: ctx.user)
 
     settle(ctx.tenant, ctx.pipeline)
+    await_element(view, "#editing-overwrite")
     view |> element("#editing-overwrite") |> render_click()
     view |> element("#editing-overwrite-confirm") |> render_click()
 
@@ -196,6 +217,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
     |> Ash.update!(actor: ctx.user)
 
     settle(ctx.tenant, ctx.pipeline)
+    await_element(view, "#editing-take-theirs")
     refute has_element?(view, "#editing-take-theirs[data-confirm]")
     refute has_element?(view, "#editing-overwrite[data-confirm]")
 

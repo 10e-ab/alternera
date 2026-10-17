@@ -162,6 +162,7 @@ defmodule ReactiveProxyWeb.TestsLive.EditorSessionTest do
     type_name(view, "Mine")
 
     save_elsewhere(ctx, %{name: "Theirs"})
+    await_element(view, "#editing-diverged")
     assert render(view) =~ "Saved outside this editor"
     assert has_element?(view, "#editing-diverged")
 
@@ -179,6 +180,7 @@ defmodule ReactiveProxyWeb.TestsLive.EditorSessionTest do
     view = open(ctx)
     type_name(view, "Mine")
     save_elsewhere(ctx, %{name: "Theirs"})
+    await_element(view, "#editing-overwrite")
 
     view |> element("#editing-overwrite") |> render_click()
     view |> element("#editing-overwrite-confirm") |> render_click()
@@ -333,6 +335,25 @@ defmodule ReactiveProxyWeb.TestsLive.EditorSessionTest do
 
       view |> element("#test-editor-cancel") |> render_click()
       assert_redirect(view)
+    end
+  end
+
+  # Renders until `selector` shows (up to two seconds): a session's message
+  # reaches the view, and through `send_update` its component, after the
+  # call that caused it returns.
+  defp await_element(view, selector, tries \\ 100) do
+    _ = render(view)
+
+    cond do
+      has_element?(view, selector) ->
+        :ok
+
+      tries == 0 ->
+        flunk("#{selector} did not show")
+
+      true ->
+        Process.sleep(20)
+        await_element(view, selector, tries - 1)
     end
   end
 end

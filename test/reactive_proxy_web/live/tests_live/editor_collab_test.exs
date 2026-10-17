@@ -487,9 +487,7 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
 
       type_name(b, "Named by Bob")
       settle(ctx)
-      _ = render(a)
-
-      _ = render(a)
+      await_element(a, "#editing-mark-meta-status_code[data-editing-mark='dev-agent']")
 
       # One pill, the agent's, where it changed something: no separate
       # presence chip beside it; a person's change is not marked.
@@ -611,5 +609,24 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
       kind: :pointer,
       position: %{"node" => "meta", "field" => "name", "ry" => 1.0}
     })
+  end
+
+  # Renders until `selector` shows (up to two seconds): a session's message
+  # reaches the view, and through `send_update` its component, after the
+  # call that caused it returns.
+  defp await_element(view, selector, text \\ nil, tries \\ 100) do
+    _ = render(view)
+
+    cond do
+      if(text, do: has_element?(view, selector, text), else: has_element?(view, selector)) ->
+        :ok
+
+      tries == 0 ->
+        flunk("#{selector} did not show")
+
+      true ->
+        Process.sleep(20)
+        await_element(view, selector, text, tries - 1)
+    end
   end
 end
