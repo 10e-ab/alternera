@@ -280,6 +280,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
       refute has_element?(view, "#upstream-#{rows.legacy.id}")
     end
 
+    test "the Pipelines cell stays blank when no pipeline ran", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/monitor")
+
+      mock =
+        broadcast_exchange(view, "https://live.example.test/mock", %{
+          upstream: "not_called",
+          test_executed: true
+        })
+
+      failed = broadcast_exchange(view, "https://live.example.test/down", %{upstream: "failed"})
+
+      assert has_element?(view, row(mock.id))
+      refute has_element?(view, "#upstream-#{mock.id}")
+      refute has_element?(view, "#upstream-#{failed.id}")
+    end
+
     test "the pills sit under the timing badge, compact only with two of them",
          %{conn: conn} do
       {:ok, view, _html} = live(conn, "/monitor")

@@ -89,7 +89,9 @@ defmodule ReactiveProxyWeb.Components.TestExecutedBadgeColorTest do
     refute html =~ "bg-orange-100"
   end
 
-  test "an assertion-free mock hit stays purple", %{tenant: tenant} do
+  test "an assertion-free mock hit with no execution loaded is green, as when loaded", %{
+    tenant: tenant
+  } do
     mock = create_test!(tenant, :mock)
 
     html =
@@ -100,7 +102,8 @@ defmodule ReactiveProxyWeb.Components.TestExecutedBadgeColorTest do
         test_assertion_failed: false
       )
 
-    assert html =~ "bg-purple-100"
+    assert html =~ "bg-green-100"
+    assert html =~ "hero-check-circle"
     refute html =~ "bg-orange-100"
   end
 

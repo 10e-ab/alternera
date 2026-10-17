@@ -247,11 +247,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
       assert badge(test_kind: :spy) |> LazyHTML.text() |> String.trim() == "Spy"
     end
 
-    test "says Test when the row does not name the kind, purple when nothing failed" do
+    test "says Test when the row does not name the kind, green when nothing failed" do
       badge = badge(test_kind: nil)
 
       assert badge |> LazyHTML.text() |> String.trim() == "Test"
-      assert classes(badge) =~ "bg-purple-100"
+      assert classes(badge) =~ "bg-green-100"
     end
 
     test "a spy with failed assertions gets the solid red failure pill" do

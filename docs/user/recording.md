@@ -193,7 +193,9 @@ reads "No response was sent to the client" with the termination. The
 ### What happened to the upstream
 
 Each exchange also records what happened to the upstream, shown as a
-badge in the **Pipelines** column. The expanded row says it in words
+badge in the **Pipelines** column when a pipeline ran; with no pipeline
+the cell stays blank (a mock's answer shows in the **Test** column, a
+failed upstream in the status and termination). The expanded row says it in words
 where the cause is: what the network or the proxy did (the upstream
 answered, failed, or a refusal before the dial) under **Upstream** in
 the **Transport** group, and what a pipeline did under **Outcome** in the

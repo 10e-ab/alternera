@@ -598,7 +598,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           target={@target}
         />
         <.upstream_badge
-          :if={outcome_pills?(exchange)}
+          :if={pipeline_outcome_pills?(exchange)}
           upstream={Map.get(exchange, :upstream)}
           on_error={Map.get(exchange, :on_error)}
           exchange_id={Map.get(exchange, :id)}
@@ -3036,6 +3036,21 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   def outcome_pills?(exchange), do: outcome_pill_count(exchange) > 0
 
   @doc """
+  Whether the monitor's Pipelines cell shows the outcome pills: only when a
+  pipeline ran (applied, or its On error ran). A mock answering, or an
+  upstream failing with no pipeline involved, leaves the cell blank; the
+  Test and Status columns already say so.
+  """
+  @spec pipeline_outcome_pills?(map()) :: boolean()
+  def pipeline_outcome_pills?(exchange) do
+    pipeline_ran? =
+      Map.get(exchange, :pipelines_applied, false) == true or
+        Map.get(exchange, :on_error) in ["answered", "ran"]
+
+    pipeline_ran? and outcome_pills?(exchange)
+  end
+
+  @doc """
   Whether the Pipelines cell holds three items (the timing badge and two
   outcome pills), the one case where they are drawn compact to fit the row.
   """
@@ -3140,10 +3155,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   Colour carries the outcome:
 
-    * green  — spy assertions passed
+    * green  — assertions passed, or a mock served with nothing to complain
+      about. A row whose execution is not loaded (a fresh row streams in
+      before its execution is written) is green too when the exchange does
+      not flag a failed assertion, so it does not change colour later.
     * red    — spy assertions failed (the request went upstream and the result
       was wrong)
-    * purple — mock served, nothing to complain about
     * orange — mock SERVED but its request assertions failed. The response the
       client got is still the mock's; the request just didn't look like the one
       the mock was recorded from. Distinct from red on purpose: nothing failed
@@ -3235,16 +3252,22 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               </.link>
             </div>
           <% else %>
-            <%!-- Test normal --%>
+            <%!-- No execution loaded yet: a fresh row usually streams in
+                 before its execution is written. The exchange records whether
+                 assertions failed, so a row without the flag passed; it gets
+                 the same green pill the loaded execution gives it later. --%>
             <div class="flex flex-col gap-0.5 text-xs">
               <.link
                 navigate={execution_link}
                 data-no-expand="true"
                 phx-click={%JS{}}
-                class="inline-flex items-center px-2 py-0.5 rounded-full font-medium bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200 hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
-                title={"View #{@kind} test details"}
+                class={[
+                  "inline-flex items-center px-2 py-0.5 rounded-full font-medium transition-colors",
+                  test_result_badge_classes(@kind, :success)
+                ]}
+                title={test_result_badge_title(@kind, :success)}
               >
-                <.icon name="hero-beaker" class="w-3 h-3 mr-1" />
+                <.icon name={test_result_badge_icon(@kind, :success)} class="w-3 h-3 mr-1" />
                 {String.capitalize(to_string(@kind))}
               </.link>
             </div>
@@ -3347,13 +3370,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     do: "bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200"
 
   defp search_test_badge_classes(_kind, _failed?),
-    do: "bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200"
+    do: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
 
   defp search_test_badge_icon(kind, true = _failed?) when kind in [:mock, :spy],
     do: test_result_badge_icon(kind, :failure)
 
   defp search_test_badge_icon(_kind, true = _failed?), do: "hero-exclamation-circle"
-  defp search_test_badge_icon(_kind, _failed?), do: "hero-beaker"
+  defp search_test_badge_icon(_kind, _failed?), do: "hero-check-circle"
 
   defp search_test_badge_label(:mock), do: "Mock"
   defp search_test_badge_label(:spy), do: "Spy"
