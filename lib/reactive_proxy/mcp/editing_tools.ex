@@ -335,6 +335,12 @@ defmodule ReactiveProxy.Mcp.EditingTools do
       try do
         fun.(pid, client_id)
       catch
+        # A slow call (a save) may still finish: rejoining as if the session
+        # were gone could redo work it has already stored.
+        :exit, {:timeout, _call} = reason ->
+          ErrorLog.log(operation, {:session_timeout, reason})
+          busy()
+
         :exit, reason ->
           ErrorLog.log(operation, {:session_exit, reason})
           gone()
@@ -360,6 +366,13 @@ defmodule ReactiveProxy.Mcp.EditingTools do
     Session.held_by?(pid, client_id, actor)
   catch
     :exit, _ -> false
+  end
+
+  defp busy do
+    {:error,
+     "editing_session_busy: the session did not answer in time and may still finish the " <>
+       "call. Call get_editing_changes with your token to see whether it landed before you " <>
+       "retry"}
   end
 
   defp gone do
