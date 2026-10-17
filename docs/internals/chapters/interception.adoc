@@ -2029,7 +2029,8 @@ Request read its response body for the output (a spooled one into
 memory) instead of releasing it. `keep_values/3` stores a step's values
 after it applied, `body` and `outputs` only when `reads_of` names them,
 the others always; a value over the variable cap (`var_bytes/1`, as for a
-variable) fails the step with `step_output_too_large`. The outcome
+variable; a body handle measured by its length before it is read) fails
+the step with `step_output_too_large`. The outcome
 records what was kept as `outputs`, which `StepOutcomes.summary/1` cuts
 like `vars` and `StepVars.redact_summary/3` redacts, the `headers`
 output's entries as headers.

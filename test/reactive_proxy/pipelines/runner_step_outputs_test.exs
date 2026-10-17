@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Pipelines.RunnerStepOutputsTest do
   import ExUnit.CaptureLog
 
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Pipelines.StepOutputs
 
   defmodule StubCall do
     @moduledoc false
@@ -242,6 +243,19 @@ defmodule ReactiveProxy.Pipelines.RunnerStepOutputsTest do
       assert [%{id: "big", outcome: :failed, error_type: "step_output_too_large"} | _] =
                applied.step_outcomes
     end
+  end
+
+  test "a body handle is sized by its length, before anything reads it" do
+    # The file does not exist: reading it would raise.
+    assert {:error, message} =
+             StepOutputs.check_size(
+               %{"body" => {:file, "/nonexistent", 2_000_000}},
+               "s",
+               1_000_000
+             )
+
+    assert message =~ "2000000 bytes, over 1000000"
+    assert :ok = StepOutputs.check_size(%{"body" => {:inline, "abc"}}, "s", 3)
   end
 
   # ── case 9 ─────────────────────────────────────────────────────────────

@@ -112,8 +112,9 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
   end
 
   @doc """
-  `:ok` when every value holds at most `max_bytes` (as JSON; text by its
-  bytes), else `{:error, message}` naming the step and the output.
+  `:ok` when every value holds at most `max_bytes` (as JSON; text, and a
+  body handle the runner has not read, by its bytes), else
+  `{:error, message}` naming the step and the output.
   """
   @spec check_size(values(), String.t(), pos_integer()) :: :ok | {:error, String.t()}
   def check_size(values, step_id, max_bytes) do
@@ -128,6 +129,9 @@ defmodule ReactiveProxy.Pipelines.StepOutputs do
   end
 
   defp size(value) when is_binary(value), do: byte_size(value)
+  # A body the runner holds as a handle (`Pipelines.Body`), by its length.
+  defp size({:inline, body}) when is_binary(body), do: byte_size(body)
+  defp size({:file, _path, bytes}) when is_integer(bytes), do: bytes
 
   defp size(value) do
     case Jason.encode(value) do

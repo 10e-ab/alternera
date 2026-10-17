@@ -578,12 +578,15 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # was kept (`outputs`).
   defp keep_values({:applied, frame, out}, step, %{values: %{} = values})
        when map_size(values) > 0 do
-    kept = values |> plain_values() |> StepOutputs.kept(Map.get(step, :reads_of))
+    # Sized before anything is read: a body handle (`Pipelines.Body`) by its
+    # length, so a spooled body over the cap is refused without being read.
+    kept = StepOutputs.kept(values, Map.get(step, :reads_of))
 
     case Map.get(step, :id) do
       id when is_binary(id) and id != "" and map_size(kept) > 0 ->
         case StepOutputs.check_size(kept, id, var_bytes(tenant_of(frame))) do
           :ok ->
+            kept = plain_values(kept)
             frame = %{frame | ex: put_scope_outputs(frame.ex, scope_key(frame), id, kept)}
             {:applied, frame, Map.put(out, :outputs, kept)}
 
