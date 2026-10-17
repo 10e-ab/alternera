@@ -3727,26 +3727,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   # Flatten Response.headers (`%{name => binary() | [binary()]}`) into
-  # a list of lowercased `{name, value}` pairs. Multi-valued headers
+  # a list of `{name, value}` pairs, each name as its author wrote it (a
+  # mock's response, a Respond step's headers): HTTP/1.1 sends names as
+  # given, and the proxy never changes their case. Multi-valued headers
   # (Plug-style list) are emitted as one wire line per value, matching
   # RFC 7230 §3.2.2 "duplicate header field" behaviour.
   defp mock_resp_headers_list(headers) when is_map(headers) do
     Enum.flat_map(headers, fn
       {k, vs} when is_list(vs) ->
-        Enum.map(vs, fn v -> {String.downcase(to_string(k)), to_string(v)} end)
+        Enum.map(vs, fn v -> {to_string(k), to_string(v)} end)
 
       {k, v} ->
-        [{String.downcase(to_string(k)), to_string(v)}]
+        [{to_string(k), to_string(v)}]
     end)
   end
 
   defp mock_resp_headers_list(headers) when is_list(headers) do
     Enum.flat_map(headers, fn
       {k, vs} when is_list(vs) ->
-        Enum.map(vs, fn v -> {String.downcase(to_string(k)), to_string(v)} end)
+        Enum.map(vs, fn v -> {to_string(k), to_string(v)} end)
 
       {k, v} ->
-        [{String.downcase(to_string(k)), to_string(v)}]
+        [{to_string(k), to_string(v)}]
     end)
   end
 
@@ -3783,10 +3785,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # Authoritative framing: synthesize Content-Length / Transfer-Encoding +
     # Connection ourselves so the inbound client sees a well-formed response
     # regardless of what the mock author put in `headers`. Strip any
-    # conflicting framing headers from the mock.
+    # conflicting framing headers from the mock, in any case.
     filtered =
       Enum.reject(headers_list, fn {k, _} ->
-        k in ["content-length", "transfer-encoding", "connection"]
+        String.downcase(k) in ["content-length", "transfer-encoding", "connection"]
       end)
 
     header_block =

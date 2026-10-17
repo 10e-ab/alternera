@@ -66,7 +66,7 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
 
     %{
       status: @fail_closed_status,
-      headers: [{"content-type", content_type}],
+      headers: [{"Content-Type", content_type}],
       body: body,
       content_type: content_type
     }
@@ -147,9 +147,10 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
   def for_stop(_stop), do: nil
 
   @doc """
-  The answer's headers with its content type: a `content-type` header
-  added when the answer names one and its headers do not. Framing headers
-  are the codec's.
+  The answer's headers with its content type: a `Content-Type` header
+  added when the answer names one and its headers do not (any case counts).
+  The name is written as HTTP/1.1 sends the proxy's own headers; HTTP/2
+  lowercases every name. Framing headers are the codec's.
   """
   @spec with_content_type(map()) :: answer()
   def with_content_type(%{} = answer) do
@@ -163,7 +164,7 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
 
     headers =
       if content_type && not has_type?,
-        do: headers ++ [{"content-type", content_type}],
+        do: headers ++ [{"Content-Type", content_type}],
         else: headers
 
     %{
