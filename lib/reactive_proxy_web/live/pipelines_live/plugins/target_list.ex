@@ -355,6 +355,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
   attr :input_class, :string, required: true
   attr :select_class, :string, required: true
 
+  attr :empty_note, :string,
+    default: "Nothing is written: add a target.",
+    doc: "what an empty To list means for this step"
+
   @doc "The To list: its rows, their errors and Add target."
   def list(assigns) do
     assigns =
@@ -387,7 +391,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
         {@list_error}
       </p>
       <p :if={@rows == []} id={"#{@prefix}-to-empty"} class="text-xs text-gray-500 dark:text-gray-300">
-        Nothing is written: add a target.
+        {@empty_note}
       </p>
       <datalist :if={@keyed? and is_list(@key_suggestions)} id={"#{@prefix}-to-key-options"}>
         <option :for={name <- @key_suggestions} value={name} />

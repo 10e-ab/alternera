@@ -2870,7 +2870,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
             plugin: Atom.to_string(pivot.kind),
             outcome: :applied,
             summary: %{status: Map.get(st.msg || %{}, :status)},
-            error: nil
+            error: nil,
+            outputs: outputs
           }
         ])
 

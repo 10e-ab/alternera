@@ -2003,7 +2003,8 @@ step that returns its new body without extras gets that body as its
 `body` output from the runner (`body_output/3`), so Map, an in-place
 Transform and a whole-body Script keep their result shapes.
 `record_pivot/3` keeps a Continue's or an Upstream's `status` and
-`headers`, at the start of its pipeline's response head phase.
+`headers`, at the start of its pipeline's response head phase, and
+records them on the pivot's outcome as `outputs`.
 
 The runner keeps them in `ex.steps`, keyed `{pipeline_id, call_scope}`
 (`scope_key/1`: the frame's pipeline and `frame.scope`, the pipeline's

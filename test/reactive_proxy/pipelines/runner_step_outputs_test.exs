@@ -259,6 +259,12 @@ defmodule ReactiveProxy.Pipelines.RunnerStepOutputsTest do
       result = Runner.run_response([applied], response, Runner.exchange(request))
 
       assert result.exchange.vars["upstream_status"] == 203
+
+      # The pivot's outcome records them, as a step's does.
+      assert [[%{id: "next", outputs: %{"status" => 203, "headers" => %{}} = outputs} | _]] =
+               result.outcomes
+
+      assert outputs["headers"]["content-type"] == "text/plain"
     end
   end
 

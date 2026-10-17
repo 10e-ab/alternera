@@ -379,6 +379,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
 
   defp side(_settings), do: "request"
 
+  # What a Request with no To row does: among an Implementation's own steps
+  # its response is the one the flow makes; elsewhere it only keeps its
+  # outputs for the steps after it (`Pipelines.StepOutputs`).
+  defp empty_targets_note("answer"),
+    do: "No target: the call's status, body and Content-Type are the response this flow makes."
+
+  defp empty_targets_note(_side),
+    do:
+      "No target: nothing is written, and the call's body, status and headers are kept " <>
+        "for the steps after it to read (Step output)."
+
   # The URL as typed, checked as the plugin checks it: nil while it is
   # still only a scheme.
   defp url_error(url) when url in [nil, "", "http://", "https://"], do: nil
@@ -601,6 +612,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
           target={@myself}
           input_class={@input_class}
           select_class={@select_class}
+          empty_note={empty_targets_note(@side)}
         />
 
         <div>

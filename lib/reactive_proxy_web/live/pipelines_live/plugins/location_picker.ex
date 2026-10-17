@@ -437,8 +437,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
         offered?: Enum.any?(step_options, &(elem(&1, 0) == kind)),
         unoffered_label:
           if(assigns.role == "source",
-            do: "#{step.id} · #{step.output} (not a step before this one)",
-            else: "#{step.id} · #{step.output} (read only: not a target)"
+            do: "#{step.id} · output #{step.output} (not a step before this one)",
+            else: "#{step.id} · output #{step.output} (read only: not a target)"
           ),
         named?: not match?(%{kind: :status}, meta),
         address_field: if(keyed?, do: "key", else: "address"),
