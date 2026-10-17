@@ -228,6 +228,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.HostPattern
+  alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.ApiActions
@@ -236,11 +237,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.JsonPaths
   alias ReactiveProxy.Pipelines.Node
+  alias ReactiveProxy.Pipelines.PreviewInputs
   alias ReactiveProxy.Pipelines.PreviewUpstream
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.SiteUpstream
   alias ReactiveProxy.Pipelines.StepOutputs
+  alias ReactiveProxy.Pipelines.StepVars
   alias ReactiveProxy.Pipelines.TenantVars
+  alias ReactiveProxy.Pipelines.VarRefs
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Script.Starter
   alias ReactiveProxy.Proxy.HttpExchange
@@ -262,9 +266,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # What a read-only editor still answers: the history panel and the
   # preview are reads (the preview sends and writes nothing).
   @read_only_events ~w(toggle_history run_preview set_preview_source preview_sampling
-    preview_full_body)
+    preview_full_body preview_inputs_change preview_inputs_reset)
 
   @no_json_paths %{request: [], response: []}
+
+  # No value typed over a recorded input (`Pipelines.PreviewInputs`).
+  @no_input_edits %{start: %{}, inner: %{}}
 
   # Above this body size the preview runs in the background
   # (`background_preview?/2`).
@@ -479,6 +486,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign_new(:preview_failed, fn -> false end)
       |> assign_new(:preview_stale_full, fn -> false end)
       |> assign_new(:preview_generation, fn -> 0 end)
+      # The variables other pipelines gave this one on the previewed
+      # exchange (`Pipelines.PreviewInputs`), and the values typed over
+      # them, for this editor session only.
+      |> assign_new(:preview_inputs, fn -> PreviewInputs.none() end)
+      # The variables the tenant's other pipelines write, for the Reads
+      # line's check (`Pipelines.VarRefs`), read once per editor session.
+      |> assign_new(:tenant_var_writes, fn assigns ->
+        VarRefs.tenant_writes(socket_tenant_id, assigns[:current_user], pipeline.id)
+      end)
+      |> assign_new(:preview_input_edits, fn -> @no_input_edits end)
       |> assign_new(:response_paths_cache, fn -> nil end)
       # Sampling a large response body while editing, for this editor
       # session only (`Pipelines.BodySample`); `preview_full` while the
@@ -717,6 +734,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     |> assign(:preview_exchange, nil)
     |> assign(:preview_copy_at, nil)
     |> assign(:preview, nil)
+    |> assign(:preview_inputs, PreviewInputs.none())
+    |> assign(:preview_input_edits, @no_input_edits)
     |> assign(:json_paths, @no_json_paths)
     |> assign(:name_hints, NameHints.none())
   end
@@ -1810,6 +1829,35 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     {:noreply, refresh_preview(socket, true)}
   end
 
+  # A value typed over a recorded input (`PreviewPanel.inputs/1`): kept
+  # when it differs from the recorded text, and the preview runs again.
+  def handle_event("preview_inputs_change", %{"inputs" => params}, socket) do
+    inputs = socket.assigns.preview_inputs
+
+    edits =
+      Map.new([:start, :inner], fn group ->
+        recorded = Map.new(Map.fetch!(inputs, group), &{&1.name, PreviewInputs.text(&1.value)})
+        typed = Map.get(params, Atom.to_string(group), %{})
+
+        kept =
+          for {name, text} <- typed,
+              Map.has_key?(recorded, name),
+              text != Map.fetch!(recorded, name),
+              into: %{},
+              do: {name, text}
+
+        {group, kept}
+      end)
+
+    {:noreply, socket |> assign(:preview_input_edits, edits) |> refresh_preview()}
+  end
+
+  def handle_event("preview_inputs_change", _params, socket), do: {:noreply, socket}
+
+  def handle_event("preview_inputs_reset", _params, socket) do
+    {:noreply, socket |> assign(:preview_input_edits, @no_input_edits) |> refresh_preview()}
+  end
+
   def handle_event("run_preview", _params, socket) do
     case socket.assigns.preview_kind do
       nil ->
@@ -1953,6 +2001,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               socket
               |> assign(:preview_exchange, exchange)
               |> assign(:preview_copy_at, copy_at)
+              |> assign(:preview_inputs, load_preview_inputs(socket, exchange_id, copy_at))
               |> assign_json_paths()
               |> assign(:name_hints, NameHints.of_exchange(exchange, user, tenant_id))
 
@@ -1975,11 +2024,103 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           true ->
             # A change previews on a sample again after a full run.
             socket = assign(socket, :preview_full, full?)
-            opts = [sample: sample_opts(socket)]
+            opts = [sample: sample_opts(socket), inputs: preview_input_values(socket)]
             preview = PreviewPanel.run(preview_pipeline(socket), exchange, user, tenant_id, opts)
             assign(socket, :preview, preview)
         end
     end
+  end
+
+  # The variables the steps read (`VarRefs.reads/1`), and those of them
+  # nothing sets: no step of this pipeline (as the editor holds it) or of
+  # the tenant's other pipelines writes them, and the previewed exchange
+  # did not record them for this pipeline (`preview_inputs`).
+  defp var_refs(assigns) do
+    stored = stored_sections(assigns.sections)
+    reads = VarRefs.reads(stored)
+
+    recorded =
+      for group <- [:start, :inner],
+          input <- Map.fetch!(assigns.preview_inputs, group),
+          do: input.name
+
+    known =
+      stored
+      |> VarRefs.writes()
+      |> MapSet.new()
+      |> MapSet.union(assigns.tenant_var_writes)
+      |> MapSet.union(MapSet.new(recorded))
+
+    %{reads: reads, unknown: Enum.reject(reads, &MapSet.member?(known, &1))}
+  end
+
+  # The inputs of the pipeline on the previewed exchange, read with it:
+  # none for a pipeline not stored yet (no execution names it) or the copy
+  # of a deleted exchange (its executions went with it).
+  defp load_preview_inputs(_socket, _exchange_id, %DateTime{}), do: PreviewInputs.none()
+
+  defp load_preview_inputs(socket, exchange_id, _copy_at) do
+    %{pipeline: pipeline, form: form, current_user: user, tenant_id: tenant_id} = socket.assigns
+    priority = Ecto.Changeset.get_field(form.source, :priority)
+    PreviewInputs.load(exchange_id, pipeline.id, priority, user, tenant_id)
+  end
+
+  # What the preview runs with (`Preview`'s `:inputs`): the recorded values
+  # with the ones typed over them that read back (`PreviewInputs.parse/2`).
+  defp preview_input_values(socket) do
+    %{preview_inputs: inputs, preview_input_edits: edits} = socket.assigns
+
+    parsed =
+      Map.new(edits, fn {group, typed} ->
+        recorded = Map.new(Map.fetch!(inputs, group), &{&1.name, &1.value})
+
+        values =
+          for {name, text} <- typed,
+              Map.has_key?(recorded, name),
+              {:ok, value} <- [PreviewInputs.parse(text, Map.fetch!(recorded, name))],
+              into: %{},
+              do: {name, value}
+
+        {group, values}
+      end)
+
+    PreviewInputs.values(inputs, parsed)
+  end
+
+  # The inputs as the preview panel lists them (`PreviewPanel.inputs/1`):
+  # each with its text masked for the viewer, whether it can be typed over
+  # (recorded whole and shown unmasked), the text typed and whether it
+  # reads back.
+  defp preview_input_rows(assigns) do
+    %{preview_inputs: inputs, preview_input_edits: edits} = assigns
+    scope = MaskingAccess.scope(assigns.current_user, assigns.tenant_id)
+
+    rows =
+      for group <- [:start, :inner], input <- Map.fetch!(inputs, group) do
+        recorded_text = PreviewInputs.text(input.value)
+
+        shown =
+          input.name
+          |> then(&StepVars.shown(%{&1 => input.value}, assigns.tenant_id, scope))
+          |> Map.fetch!(input.name)
+
+        editable? = input.state == :ok and shown == recorded_text
+        typed = get_in(edits, [group, input.name])
+
+        %{
+          group: group,
+          name: input.name,
+          state: input.state,
+          editable?: editable?,
+          masked?: input.state == :ok and not editable?,
+          text: if(editable?, do: typed || recorded_text, else: shown),
+          edited?: editable? and typed != nil,
+          invalid?:
+            editable? and typed != nil and PreviewInputs.parse(typed, input.value) == :error
+        }
+      end
+
+    %{rows: rows, ran?: inputs.ran?}
   end
 
   # What the preview samples (`Preview`'s `:sample`): the editor session's
@@ -2075,7 +2216,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp start_background_preview(socket, exchange, full?) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
     socket = assign(socket, :preview_full, full?)
-    opts = [sample: sample_opts(socket)]
+    opts = [sample: sample_opts(socket), inputs: preview_input_values(socket)]
     pipeline = preview_pipeline(socket)
     generation = socket.assigns.preview_generation + 1
 
@@ -3276,23 +3417,32 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # streaming step gets no cues: holding is the norm, so it is only worth
   # saying beside one that streams. Worked out once per render of the step
   # list. A Script step gets its cue whatever its section does, since
-  # whether it streams is its mode, a choice the user makes.
+  # whether it streams is its mode, a choice the user makes; one that
+  # reads and writes no body runs on the head instead (`Script.requirements/1`),
+  # holding nothing, and its cue says that (`:head`).
   defp streaming_cues(sections) do
     Enum.reduce(side_groups(sections), %{}, fn {section, group}, acc ->
       cues =
         group
         |> EditorTree.walk()
         |> Enum.flat_map(fn {node, list, _index} ->
-          # A Script step always gets its cue, a body step or not: its
-          # mode says which it does.
-          if node.kind == :step and node_enabled?(node) and
-               (node.plugin == "script" or
-                  body_step?(node.plugin, node.settings, node_side(sections, section, list))),
-             do: [
-               {node.key,
-                step_streams(node.plugin, node.settings, node_side(sections, section, list))}
-             ],
-             else: []
+          side = node_side(sections, section, list)
+
+          cond do
+            node.kind != :step or not node_enabled?(node) ->
+              []
+
+            body_step?(node.plugin, node.settings, side) ->
+              [{node.key, step_streams(node.plugin, node.settings, side)}]
+
+            # A Script step always gets its cue: its mode says which it
+            # does, or that it runs before the body.
+            node.plugin == "script" ->
+              [{node.key, :head}]
+
+            true ->
+              []
+          end
         end)
 
       # A Script step always says which it does: its mode is the choice.
@@ -3431,6 +3581,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   attr :site, :atom, default: :forward
   attr :myself, :any, required: true
 
+  attr :var_refs, :map,
+    default: %{reads: [], unknown: []},
+    doc: "the variables the steps read and those of them nothing sets (`var_refs/1`)"
+
   attr :run, :map,
     required: true,
     doc:
@@ -3494,6 +3648,38 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         placeholders and tenant variables as <code phx-no-curly-interpolation>{{NAME}}</code>;
         <code phx-no-curly-interpolation>{{secret.NAME}}</code>
         only where the value goes to the upstream. <.help_link topic={:pipeline_variables} />
+      </p>
+
+      <%!-- The exchange variables the steps read: what this pipeline
+           counts on the others to set. A name nothing sets is flagged. --%>
+      <p
+        :if={@var_refs.reads != []}
+        id="pipeline-var-reads"
+        class="-mt-2 mb-4 flex flex-wrap items-center gap-1 text-xs text-gray-600 dark:text-gray-300"
+      >
+        <span class="font-medium">Reads variables:</span>
+        <code
+          :for={name <- @var_refs.reads}
+          id={"pipeline-var-read-#{name}"}
+          data-unset={to_string(name in @var_refs.unknown)}
+          title={
+            if(name in @var_refs.unknown,
+              do:
+                "Nothing sets it: no step of this pipeline or of the tenant's other pipelines writes it, and the previewed exchange did not record it",
+              else:
+                "Set by a step of this pipeline, another pipeline, or recorded on the previewed exchange"
+            )
+          }
+          class={[
+            "px-1.5 py-0.5 rounded font-mono",
+            if(name in @var_refs.unknown,
+              do: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300",
+              else: "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300"
+            )
+          ]}
+        >
+          {name}<span :if={name in @var_refs.unknown}> · not set anywhere</span>
+        </code>
       </p>
 
       <%!-- Each section: a coloured rail down its left edge and a header
@@ -6244,6 +6430,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     variables_licensed?={@variables_licensed?}
                     site={@site}
                     myself={@myself}
+                    var_refs={var_refs(assigns)}
                     run={
                       %{
                         read_only: @read_only,
@@ -6320,6 +6507,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               failed={@preview_failed}
               sampling={if @preview_large, do: @preview_sampling}
               full_body={@preview_full}
+              inputs={preview_input_rows(assigns)}
             />
           </div>
         </aside>

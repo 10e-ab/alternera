@@ -4017,6 +4017,30 @@ without sending or recording anything:
   still content-encoded, or over the cap is reported with the reason
   instead.
 
+The preview runs one pipeline, so what the others of its cascade set on
+the exchange is missing unless it is given. `:inputs`, `%{start: vars,
+inner: vars}`, stands in for them: `start` goes on the starting request
+as `pipeline_vars`, where the runner starts from (`Runner.exchange/1`),
+and `inner` is merged into the shared exchange's `vars` after the request
+side, before the response head, when the Implementation is a Continue and
+the response came back (the recorded one or a played call): where the
+pipelines inside the Continue would have run. `Pipelines.PreviewInputs`
+reads both from the exchange's `pipeline_executions`. A step entry's
+`vars` (and those of its later phases' entries) is the exchange's
+variables after it (`Pipelines.StepVars`), so the state at a point is the
+latest snapshot before it, ordered by phase, then by `pipeline_order`
+(reversed on the response side, which runs inner first), then by step.
+`start` is the latest request-side snapshot of the pipelines before this
+one; `inner` is what the latest snapshot of the pipelines after it holds
+that differs from the latest request-side snapshot up to and including
+this one's own, so an edit to its own Before steps still shows. A
+pipeline that did not run on the exchange is placed by its priority. A
+value the record redacted (`DataRedactor`) or cut (`StepVars.cut/1`) is
+listed and never put in. The editor reads them once with the exchange,
+lists them in the panel's Inputs block, and lets the viewer type over an
+unmasked one for the session; `PreviewInputs.parse/2` reads a typed value
+back as text when the recorded one was a string, as JSON otherwise.
+
 The editor (`PipelinesLive.Editor`, `PipelinesLive.PreviewPanel`) runs
 the preview against the linked exchange or the last match, whichever the
 selector names (the `preview=source|last` URL parameter, which

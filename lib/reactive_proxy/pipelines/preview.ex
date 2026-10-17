@@ -202,6 +202,11 @@ defmodule ReactiveProxy.Pipelines.Preview do
   answered and no step moved to another host or port gets the proxy's own
   404 there, so the upstream node is `"no_upstream"` and the response side
   shows that 404 with no step run on it, as on traffic.
+  `:inputs`, `%{start: vars, inner: vars}`
+  (`Pipelines.PreviewInputs.values/2`), stand in for the pipelines the
+  preview does not run: `start` are the variables the steps begin with,
+  `inner` are merged in at a Continue whose response comes back, before
+  After, as the pipelines inside it would have left them.
   """
   @spec run(map(), map(), keyword()) :: result()
   def run(pipeline, exchange, opts \\ []) do
@@ -224,10 +229,13 @@ defmodule ReactiveProxy.Pipelines.Preview do
     # with it.
     token = WireSecrets.new_token()
 
+    inputs = Keyword.get(opts, :inputs) || %{}
+
     request =
       exchange
       |> request_from_exchange(tenant_id, request_body)
       |> Map.put(:secret_token, token)
+      |> with_start_vars(Map.get(inputs, :start))
 
     request_result = prepared |> Runner.run_request(request) |> flow_answer(prepared)
     after_request = Map.drop(request_result.message, [:pipeline_state])
@@ -279,6 +287,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
         opts
       )
 
+    shared = with_inner_vars(shared, prepared, source, Map.get(inputs, :inner))
     {response, shared} = response(prepared, exchange, shared, source)
     response_type = response && header(response.after.headers, "content-type")
     response_input = response_input(exchange, source)
@@ -358,6 +367,30 @@ defmodule ReactiveProxy.Pipelines.Preview do
       cut_bodies: cut_bodies(exchange, request_body, response_input, source)
     }
   end
+
+  # The variables the pipelines outside this one had set when it began
+  # (`:inputs`' `start`, `Pipelines.PreviewInputs`): the runner starts from
+  # the request's `pipeline_vars`, as a door hands them over.
+  defp with_start_vars(request, vars) when is_map(vars) and map_size(vars) > 0,
+    do: Map.put(request, :pipeline_vars, vars)
+
+  defp with_start_vars(request, _vars), do: request
+
+  # What the pipelines inside this one changed (`:inputs`' `inner`), put in
+  # where they would have run: at a Continue whose response comes back
+  # (the recorded one or a played call), before After. An answer the
+  # request side gave never reached them, and an Upstream skips them.
+  defp with_inner_vars(shared, prepared, source, vars)
+       when is_map(vars) and map_size(vars) > 0 do
+    continue? = match?(%{kind: :continue}, Runner.pivot(prepared))
+    reached? = source == :recorded or match?({:played, _}, source)
+
+    if continue? and reached?,
+      do: %{shared | vars: Map.merge(shared.vars, vars)},
+      else: shared
+  end
+
+  defp with_inner_vars(shared, _prepared, _source, _vars), do: shared
 
   # The sides the preview has no body for because the recording kept only
   # part of it (`RecordedBody`'s `:truncated`), with the host the exchange

@@ -1647,14 +1647,19 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   only hand one out when some body step of the section streams: holding is
   the norm, so it is only worth saying beside one that streams. `title`
   replaces the streaming pill's title (the preview, which always holds the
-  body). It uses `<.icon>`: no stream row renders it, `step_outcomes/1`
-  gets a `streaming` map only from the editor's preview.
+  body). A Script step that reads and writes no body gets `:head`
+  instead: it runs on the head, before the body, and holds nothing,
+  whichever mode it is in. It uses `<.icon>`: no stream row renders it,
+  `step_outcomes/1` gets a `streaming` map only from the editor's preview.
   """
   attr :dom, :string,
     required: true,
-    doc: "the id prefix; the pill is `<dom>-streams` or `<dom>-holds`"
+    doc: "the id prefix; the pill is `<dom>-streams`, `<dom>-holds` or `<dom>-head`"
 
-  attr :streams, :any, required: true, doc: "`true` or `{:holds, reason}`"
+  attr :streams, :any,
+    required: true,
+    doc: "`true`, `{:holds, reason}`, or `:head` for a Script step that reads and writes no body"
+
   attr :title, :string, default: nil
 
   def streaming_cue(%{streams: true} = assigns) do
@@ -1667,6 +1672,22 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       class="inline-flex items-center gap-0.5 align-middle ml-1 px-1.5 py-0.5 rounded text-xs font-normal bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
     >
       <.icon name="hero-arrows-right-left" class="w-3 h-3" /> streams
+    </span>
+    """
+  end
+
+  # A Script step that reads and writes no body runs on the head, before
+  # the body arrives, and holds nothing, whatever its mode says.
+  def streaming_cue(%{streams: :head} = assigns) do
+    ~H"""
+    <span
+      id={"#{@dom}-head"}
+      data-head
+      title="Reads and writes no body: runs on the head, before the body arrives, and holds nothing"
+      aria-label="Runs on the head"
+      class="inline-flex items-center gap-0.5 align-middle ml-1 px-1.5 py-0.5 rounded text-xs font-normal bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+    >
+      <.icon name="hero-bolt" class="w-3 h-3" /> runs on the head
     </span>
     """
   end
@@ -1760,7 +1781,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   attr :streaming, :map,
     default: %{},
     doc:
-      "step id => `true` or `{:holds, reason}` (`ReactiveProxy.Plugin.streams/2`): the step's row carries `streaming_cue/1` (the editor's preview)"
+      "step id => `true`, `{:holds, reason}` (`ReactiveProxy.Plugin.streams/2`) or `:head`: the step's row carries `streaming_cue/1` (the editor's preview)"
 
   attr :streams_title, :string,
     default: nil,

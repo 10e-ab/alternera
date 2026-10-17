@@ -1256,7 +1256,11 @@ A Script step has a **mode**, chosen at the top of its configuration:
   and `tail` for the keys around it.
 
 A note under the choice says which of the two holds the body, and the
-step's header says **streams** or **holds the body**. A Stream script
+step's header says **streams** or **holds the body**. A script that
+reads and writes no body (it reads only headers or variables and writes
+only variables, headers or the status) runs on the head, before the body
+arrives, and holds nothing in either mode: its header says **runs on the
+head** instead. A Stream script
 never has its whole body and writes only the body it streams: one that
 reads `res.body` (`req.body` on the request), or uses `res` in a way the
 proxy cannot follow, is refused with a message saying so, and its **To**
@@ -3139,6 +3143,37 @@ carries the same state (`stale?`, `changed`, `call_then`, `call_now`).
 `forget_pipeline_step_output` with it forgets the called response,
 and the preview's `upstream` describes the node.
 
+### Inputs from other pipelines
+
+The preview runs this pipeline alone. A pipeline nested among others reads
+what they set: the outer pipelines' Before steps run first (a request id,
+a time stamp), and the pipelines inside its Continue run before its
+After, so its After steps see what those set too (a dependency's health,
+say). On the previewed exchange those values were recorded, and the
+preview runs with them. **Inputs from other pipelines**, at the top of
+the preview, lists them:
+
+- **At the start**: what the pipelines outside this one had set when it
+  began. The steps start with these.
+- **From the inner pipelines**: what the pipelines inside its Continue
+  added or changed. They are put in after the Continue, before After
+  runs, so a change to this pipeline's own Before steps still shows. An
+  Upstream, or an answer a step gives before the Continue, never reaches
+  the inner pipelines, and these are left out then.
+
+The values come from the exchange's [pipeline
+executions](recording.md#the-pipeline-executions), where each step that
+writes a variable records the variables as they stood after it. On an
+exchange this pipeline did not run on (the one it was made from), it is
+placed among the others by its priority.
+
+You can type over a value to see what the pipeline does with another
+one: a text value as it is, anything else as JSON. Text that is not JSON
+is marked, and the recorded value is used. Changes apply to this preview
+only and are not saved; **Reset to the recorded values** drops them. A
+value masked for you runs as recorded and cannot be typed over. A value
+the recording redacted or cut short is listed and not used.
+
 ### Steps
 
 The editor shows four sections top to bottom, **Before**,
@@ -3198,9 +3233,18 @@ it change the body as it passes, without holding it
 ([streaming](#streaming-the-body)). When a section has such a step, each
 of its other body steps is marked **holds the body**, and pointing at the
 mark says why (for example "regex_replace needs the whole body"). A
-section with no streaming step shows neither mark. The preview's step
-rows carry the same marks, though the preview itself always holds the
-body.
+section with no streaming step shows neither mark. A script step that
+reads and writes no body is marked **runs on the head**: it runs before
+the body arrives and holds nothing. The preview's step rows carry the
+same marks, though the preview itself always holds the body.
+
+Above the sections, **Reads variables** lists the exchange variables the
+steps read: `vars.name` and `vars["name"]` in a script, `${var.name}` in
+a template. These are what the pipeline counts on other pipelines to
+set. A name that nothing sets is marked **not set anywhere**: no step of
+this pipeline writes it, no step of the tenant's other pipelines does,
+and the previewed exchange did not record it. A name built while the
+script runs (`vars[k]`) is not found.
 
 Below the header, **Id & description** opens the node's id and
 description fields; they are closed until you open them, and open on

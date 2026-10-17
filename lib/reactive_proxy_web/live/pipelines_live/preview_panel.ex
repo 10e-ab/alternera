@@ -251,6 +251,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     default: false,
     doc: "the result shown ran on the full body although sampling is on"
 
+  attr :inputs, :map,
+    default: nil,
+    doc:
+      "the variables other pipelines gave this one on the exchange, as `inputs/1` lists them (`%{rows, ran?}`); nil or no rows hides the block"
+
   def panel(assigns) do
     assigns =
       assign(assigns, :viewer, %{
@@ -365,6 +370,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         The preview could not be updated; the one shown is from before your last change.
       </p>
 
+      <.inputs :if={@inputs && @inputs.rows != []} inputs={@inputs} target={@target} />
+
       <div class={[@updating && "opacity-60 transition-opacity"]}>
         <.result
           :if={match?({:ok, _}, @preview)}
@@ -378,6 +385,147 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     </section>
     """
   end
+
+  @doc """
+  The variables other pipelines gave this one on the previewed exchange
+  (`Pipelines.PreviewInputs`), which the preview runs with since it runs
+  this pipeline alone: those it began with (At the start) and those the
+  pipelines inside its Continue added or changed (From the inner
+  pipelines, put in before After). A value recorded whole and shown
+  unmasked can be typed over, for this editor session only: a string as
+  text, anything else as JSON; text that is not JSON is marked and the
+  recorded value runs. A masked value runs as recorded and cannot be typed
+  over; one the recording redacted or cut short is listed and not used.
+  `preview_inputs_change` and `preview_inputs_reset` go to `target`.
+  """
+  attr :inputs, :map, required: true, doc: "`%{rows, ran?}`"
+  attr :target, :any, required: true
+
+  def inputs(assigns) do
+    assigns =
+      assigns
+      |> assign(:groups, Enum.group_by(assigns.inputs.rows, & &1.group))
+      |> assign(:edited?, Enum.any?(assigns.inputs.rows, & &1.edited?))
+
+    ~H"""
+    <details
+      id="pipeline-preview-inputs"
+      open
+      phx-mounted={JS.ignore_attributes(["open"])}
+      class="mt-3 rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900/60 p-3"
+    >
+      <summary class="cursor-pointer select-none text-sm font-medium text-gray-700 dark:text-gray-300">
+        Inputs from other pipelines
+        <span class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">
+          ({length(@inputs.rows)})
+        </span>
+      </summary>
+      <p class="mt-2 text-xs text-gray-600 dark:text-gray-300">
+        The preview runs this pipeline alone. These are the variables the other pipelines gave it on this exchange{if(
+          @inputs.ran?,
+          do: "",
+          else: " (it did not run on it: placed by its priority)"
+        )}, and it runs with them. Changes are for this preview only.
+      </p>
+      <.form
+        for={%{}}
+        as={:inputs}
+        id="pipeline-preview-inputs-form"
+        phx-change="preview_inputs_change"
+        phx-target={@target}
+        class="mt-2 space-y-3"
+      >
+        <div
+          :for={{group, title, note} <- input_groups()}
+          :if={Map.has_key?(@groups, group)}
+          id={"pipeline-preview-inputs-#{group}"}
+        >
+          <h5 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
+            {title}
+          </h5>
+          <p class="text-xs text-gray-500 dark:text-gray-400">{note}</p>
+          <div class="mt-1 space-y-1">
+            <div
+              :for={row <- Map.fetch!(@groups, group)}
+              id={"pipeline-preview-input-#{group}-#{row.name}"}
+              data-input-state={row.state}
+              data-edited={to_string(row.edited?)}
+              class="grid grid-cols-[minmax(0,10rem)_1fr] gap-2 items-start"
+            >
+              <label
+                for={"pipeline-preview-input-#{group}-#{row.name}-value"}
+                class="pt-1 font-mono text-xs text-gray-700 dark:text-gray-300 break-all"
+              >
+                {row.name}
+              </label>
+              <div class="min-w-0">
+                <input
+                  :if={row.editable?}
+                  type="text"
+                  id={"pipeline-preview-input-#{group}-#{row.name}-value"}
+                  name={"inputs[#{group}][#{row.name}]"}
+                  value={row.text}
+                  phx-debounce="500"
+                  aria-invalid={to_string(row.invalid?)}
+                  class={[
+                    "w-full rounded-md border px-2 py-1 font-mono text-xs bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100",
+                    if(row.invalid?,
+                      do: "border-red-500",
+                      else: "border-gray-300 dark:border-gray-600"
+                    ),
+                    row.edited? && "ring-1 ring-blue-400"
+                  ]}
+                />
+                <p
+                  :if={not row.editable?}
+                  id={"pipeline-preview-input-#{group}-#{row.name}-value"}
+                  class="px-2 py-1 font-mono text-xs text-gray-600 dark:text-gray-300 break-all"
+                >
+                  {row.text}
+                </p>
+                <p
+                  :if={note = input_note(row)}
+                  class={[
+                    "text-xs",
+                    if(row.invalid?,
+                      do: "text-red-600 dark:text-red-400",
+                      else: "text-gray-500 dark:text-gray-400"
+                    )
+                  ]}
+                >
+                  {note}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </.form>
+      <button
+        :if={@edited?}
+        type="button"
+        id="pipeline-preview-inputs-reset"
+        phx-click="preview_inputs_reset"
+        phx-target={@target}
+        class="mt-2 inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
+      >
+        Reset to the recorded values
+      </button>
+    </details>
+    """
+  end
+
+  defp input_groups,
+    do: [
+      {:start, "At the start", "Set by the pipelines outside this one before it began."},
+      {:inner, "From the inner pipelines",
+       "Added or changed by the pipelines inside its Continue; put in before After runs."}
+    ]
+
+  defp input_note(%{invalid?: true}), do: "Not JSON: the recorded value runs."
+  defp input_note(%{state: :redacted}), do: "Redacted in the recording: not used."
+  defp input_note(%{state: :cut}), do: "Cut short in the recording: not used."
+  defp input_note(%{masked?: true}), do: "Masked: runs with the recorded value."
+  defp input_note(_row), do: nil
 
   attr :result, :map, required: true
   attr :descriptions, :map, default: %{}
