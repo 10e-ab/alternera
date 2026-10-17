@@ -750,6 +750,40 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
     |> Enum.filter(&(&1.kind == :step))
   end
 
+  @doc """
+  Every plugin step whose outputs the node `key` may read
+  (`Pipelines.StepOutputs`), in flow order: the steps the walk visits
+  before it across Before, Implementation and After (a step inside an
+  earlier Choice branch or Try counts; the node's own steps, after it in
+  the walk, do not). An On error node reads every step of those three
+  and the On error steps before it. `Pipelines.FlowCheck` refuses any
+  other at save. `[]` for a key not in `sections`.
+  """
+  @spec steps_before(sections(), String.t()) :: [node_map()]
+  def steps_before(sections, key) do
+    flow = walk(Map.take(sections, ~w(before implementation after)))
+    on_error = walk(%{"on_error" => Map.get(sections, "on_error", [])})
+
+    cond do
+      Enum.any?(flow, &(elem(&1, 0).key == key)) ->
+        flow |> nodes_until(key) |> only_steps()
+
+      Enum.any?(on_error, &(elem(&1, 0).key == key)) ->
+        only_steps(Enum.map(flow, &elem(&1, 0))) ++ (on_error |> nodes_until(key) |> only_steps())
+
+      true ->
+        []
+    end
+  end
+
+  defp nodes_until(walked, key) do
+    walked
+    |> Enum.take_while(fn {node, _list, _index} -> node.key != key end)
+    |> Enum.map(&elem(&1, 0))
+  end
+
+  defp only_steps(nodes), do: Enum.filter(nodes, &(&1.kind == :step))
+
   # ── changing ────────────────────────────────────────────────────────────
 
   @doc """

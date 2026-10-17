@@ -46,6 +46,22 @@ defmodule ReactiveProxy.Plugins.Map do
   alias ReactiveProxy.Plugins.Map.Mapper
   alias ReactiveProxy.Plugins.Map.Settings
 
+  # The mapped body, which later steps read as the step's `body` output
+  # (`Pipelines.StepOutputs`); a Map step has no To list.
+  @impl true
+  def outputs do
+    [
+      %{
+        name: "body",
+        label: "Result",
+        description: "The mapped body",
+        kind: :body,
+        keyed?: false,
+        default?: true
+      }
+    ]
+  end
+
   @impl true
   def init(settings), do: Settings.init(settings)
 

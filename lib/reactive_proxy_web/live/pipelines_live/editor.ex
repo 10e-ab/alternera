@@ -2985,8 +2985,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
          %{"_target" => ["condition", key, field]} = params,
          socket
        )
-       when field in ["name", "path", "operator", "value", "key"] do
+       when field in ["name", "path", "operator", "value", "key", "id", "output"] do
     case get_in(params, ["condition", key, field]) do
+      # A `step` condition's step picked anew: its output and key were the
+      # old step's, so they are picked again; a new output drops the key.
+      value when is_binary(value) and field in ["id", "output"] ->
+        {:noreply,
+         change_condition(socket, key, fn condition ->
+           cond do
+             Map.get(condition, field) == value ->
+               condition
+
+             field == "id" ->
+               condition |> Map.merge(%{"id" => value, "output" => ""}) |> Map.delete("key")
+
+             true ->
+               condition |> Map.put("output", value) |> Map.delete("key")
+           end
+         end)}
+
       value when is_binary(value) ->
         {:noreply, change_condition(socket, key, &Map.put(&1, field, value))}
 
@@ -4899,6 +4916,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     default: %{reads: [], unknown: []},
     doc: "the variables the steps read and those of them nothing sets (`var_refs/1`)"
 
+  attr :step_refs, :map,
+    default: %{reads: [], any?: false},
+    doc: "the step outputs the steps read of each other (`VarRefs.step_reads/1`)"
+
   attr :run, :map,
     required: true,
     doc:
@@ -4906,9 +4927,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp pipeline_sections(assigns) do
     sections = assigns.sections
+    info = node_info(sections, assigns.previous)
 
     ctx = %{
-      info: node_info(sections, assigns.previous),
+      info: info,
+      steps_before: readable_steps(sections, info),
       step_errors: assigns.step_errors,
       field_errors: field_errors(sections, assigns.step_errors),
       tenant_id: assigns.tenant_id,
@@ -4998,6 +5021,32 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         >
           {name}<span :if={name in @var_refs.unknown}> · not set anywhere</span>
         </code>
+      </p>
+
+      <%!-- The outputs the steps read of earlier steps (`Pipelines.StepOutputs`):
+           what a step leaves for the ones after it. A step that reads
+           one not before it is refused on save (`Pipelines.FlowCheck`). --%>
+      <p
+        :if={@step_refs.reads != [] or @step_refs.any?}
+        id="pipeline-step-reads"
+        class="-mt-2 mb-4 flex flex-wrap items-center gap-1 text-xs text-gray-600 dark:text-gray-300"
+      >
+        <span class="font-medium">Reads step outputs:</span>
+        <code
+          :for={ref <- @step_refs.reads}
+          id={"pipeline-step-read-#{String.replace(ref, ".", "-")}"}
+          class="px-1.5 py-0.5 rounded font-mono bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300"
+        >
+          {ref}
+        </code>
+        <span
+          :if={@step_refs.any?}
+          id="pipeline-step-read-any"
+          title="A script reaches steps by a name it computes at run time, so it may read any earlier step"
+          class="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300"
+        >
+          any step (a script picks it at run time)
+        </span>
       </p>
 
       <%!-- Each section: a coloured rail down its left edge and a header
@@ -6057,6 +6106,42 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp side_effect?(_plugin_id), do: false
 
+  # Per node key, the earlier steps whose outputs it may read
+  # (`EditorTree.steps_before/2`), as the location picker and the `step`
+  # condition offer them: `%{id, outputs}`, the id it has or gets on save
+  # (`node_info/2`) and its plugin's `outputs/0`. A step without an id or
+  # whose plugin has no outputs is left out.
+  defp readable_steps(sections, info) do
+    readable =
+      Enum.reduce(EditorTree.walk(sections), %{}, fn
+        {%{kind: :step} = node, _list, _index}, acc ->
+          case readable_step(node, info) do
+            nil -> acc
+            entry -> Map.put(acc, node.key, entry)
+          end
+
+        _container, acc ->
+          acc
+      end)
+
+    for {node, _list, _index} <- EditorTree.walk(sections), into: %{} do
+      {node.key,
+       sections
+       |> EditorTree.steps_before(node.key)
+       |> Enum.flat_map(&List.wrap(Map.get(readable, &1.key)))}
+    end
+  end
+
+  defp readable_step(node, info) do
+    with %{id: id} when is_binary(id) and id != "" <- Map.get(info, node.key),
+         {:ok, plugin} <- Plugins.fetch(node.plugin),
+         [_ | _] = outputs <- plugin.outputs() do
+      %{id: id, outputs: Enum.map(outputs, &Map.take(&1, [:name, :label, :keyed?, :kind]))}
+    else
+      _none -> nil
+    end
+  end
+
   defp node_name(%{kind: :choice}), do: "Choice"
   defp node_name(%{kind: :try}), do: "Try"
   defp node_name(%{plugin: plugin}), do: plugin_name(plugin)
@@ -6150,6 +6235,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             calls_back={@ctx.calls_back}
             granted_proxy_users={@ctx.granted_proxy_users}
             editing_in={@editing_in}
+            steps_before={Map.get(@ctx.steps_before, @node.key, [])}
             notify={@ctx.myself}
           />
         </fieldset>
@@ -6327,6 +6413,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             owner={branch.key}
             conditions={branch.conditions}
             types={@types}
+            steps_before={Map.get(@ctx.steps_before, @node.key, [])}
             ctx={@ctx}
           />
           <.node_list
@@ -6492,6 +6579,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             owner={handler.key}
             conditions={handler.conditions}
             types={@types}
+            steps_before={Map.get(@ctx.steps_before, @node.key, [])}
             ctx={@ctx}
           />
           <.node_list
@@ -6549,6 +6637,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   attr :owner, :string, required: true
   attr :conditions, :map, required: true
   attr :types, :list, required: true
+  attr :steps_before, :list, default: []
   attr :ctx, :map, required: true
 
   defp when_conditions(assigns) do
@@ -6572,6 +6661,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         target={@ctx.myself}
         proxy_user_options={@ctx.proxy_user_options}
         editing_field="condition"
+        steps_before={@steps_before}
       >
         <:presence :let={{_key, condition}}>
           <.condition_presence collab={@ctx.collab} condition={condition} />
@@ -8306,6 +8396,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     site={@site}
                     myself={@myself}
                     var_refs={var_refs(assigns)}
+                    step_refs={VarRefs.step_reads(stored_sections(@sections))}
                     run={
                       %{
                         read_only: @read_only,

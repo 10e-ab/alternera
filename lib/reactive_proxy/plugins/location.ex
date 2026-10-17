@@ -35,7 +35,15 @@ defmodule ReactiveProxy.Plugins.Location do
       (100..599);
     * `error` — the error a catch or On error handles, read only, by
       `name`: `type`, `message`, `step_id`, `status` or `attempt`.
-      Outside a catch or On error there is none: it reads as missing.
+      Outside a catch or On error there is none: it reads as missing;
+    * `steps` — an earlier step's output (`Pipelines.StepOutputs`), read
+      only: the step's `id`, its `output` (`body`, `status`, `headers`,
+      `outputs`, …), and an optional `key` (a header, matched in any case,
+      or a named output) or `path` (a JSON path inside the value). A step
+      that did not run, or did not keep the output, reads as missing.
+
+          {"in": "steps", "id": "item", "output": "body", "path": "PartNo"}
+          {"in": "steps", "id": "langs", "output": "headers", "key": "etag"}
 
   ## Directions
 
@@ -77,6 +85,7 @@ defmodule ReactiveProxy.Plugins.Location do
   """
 
   alias ReactiveProxy.Pipelines.Body
+  alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Proxy.Response
   alias ReactiveProxy.Proxy.Streaming.H1Grammar
@@ -90,7 +99,8 @@ defmodule ReactiveProxy.Plugins.Location do
     :response_body,
     :vars,
     :response_status,
-    :error
+    :error,
+    :steps
   ]
   @kind_names Enum.map(@kinds, &Atom.to_string/1)
   @bodies [:request_body, :response_body]
@@ -112,6 +122,7 @@ defmodule ReactiveProxy.Plugins.Location do
           | :vars
           | :response_status
           | :error
+          | :steps
 
   @typedoc """
   A parsed location: `name` for a query parameter, a header or a variable,
@@ -127,6 +138,13 @@ defmodule ReactiveProxy.Plugins.Location do
           | %{in: :request_body | :response_body, path: JsonPath.segments() | nil}
           | %{in: :response_status}
           | %{in: :error, name: String.t()}
+          | %{
+              in: :steps,
+              id: String.t(),
+              output: String.t(),
+              key: String.t() | nil,
+              path: JsonPath.segments() | nil
+            }
 
   @typedoc "What a step sees of its exchange; see the module doc."
   @type view :: %{
@@ -136,6 +154,7 @@ defmodule ReactiveProxy.Plugins.Location do
           required(:response_body) => binary() | Body.t() | nil,
           required(:vars) => map(),
           optional(:error) => map() | nil,
+          optional(:steps) => ReactiveProxy.Pipelines.StepOutputs.scope(),
           optional(:limits) => %{var_bytes: pos_integer()}
         }
 
@@ -193,6 +212,13 @@ defmodule ReactiveProxy.Plugins.Location do
     end
   end
 
+  def parse(%{"in" => "steps"} = settings) do
+    case Map.keys(settings) -- ["in", "id", "output", "key", "path"] do
+      [] -> parse_step_output(settings)
+      extra -> {:error, "steps takes no #{Enum.join(Enum.sort(extra), ", ")}"}
+    end
+  end
+
   def parse(%{"in" => kind} = settings) when kind in @kind_names do
     kind = String.to_existing_atom(kind)
 
@@ -214,6 +240,42 @@ defmodule ReactiveProxy.Plugins.Location do
 
   def parse(%{}), do: {:error, "no location (in)"}
   def parse(_settings), do: {:error, "a location is an object with an \"in\" key"}
+
+  defp parse_step_output(settings) do
+    id = trimmed(Map.get(settings, "id"))
+    output = trimmed(Map.get(settings, "output"))
+    key = trimmed(Map.get(settings, "key"))
+
+    case step_output_error(id, output, key, Map.get(settings, "path")) do
+      nil ->
+        path =
+          case JsonPath.segments(Map.get(settings, "path")) do
+            [] -> nil
+            segments -> segments
+          end
+
+        {:ok,
+         %{in: :steps, id: id, output: output, key: if(key == "", do: nil, else: key), path: path}}
+
+      message ->
+        {:error, message}
+    end
+  end
+
+  defp step_output_error(id, output, key, path) do
+    cond do
+      not text?(id) -> "a step output needs the step's id"
+      not text?(output) -> "a step output needs the output's name (body, status, headers, …)"
+      not (is_nil(key) or is_binary(key)) -> "the key of a step output is text"
+      not (is_nil(path) or is_binary(path)) -> "the path of a step output is text"
+      true -> nil
+    end
+  end
+
+  defp text?(value), do: is_binary(value) and value != ""
+
+  defp trimmed(text) when is_binary(text), do: String.trim(text)
+  defp trimmed(other), do: other
 
   defp parse_address(kind, settings) when kind in @bodies do
     case Map.get(settings, "path") do
@@ -292,6 +354,12 @@ defmodule ReactiveProxy.Plugins.Location do
   def to_settings(%{in: :response_status}), do: %{"in" => "response_status"}
   def to_settings(%{in: :error, name: name}), do: %{"in" => "error", "name" => name}
 
+  def to_settings(%{in: :steps, id: id, output: output} = location) do
+    %{"in" => "steps", "id" => id, "output" => output}
+    |> then(&if(location.key, do: Map.put(&1, "key", location.key), else: &1))
+    |> then(&if(location.path, do: Map.put(&1, "path", Enum.join(location.path, ".")), else: &1))
+  end
+
   def to_settings(%{in: :vars, name: name, path: segments}),
     do: %{"in" => "vars", "name" => name, "path" => Enum.join(segments, ".")}
 
@@ -305,7 +373,7 @@ defmodule ReactiveProxy.Plugins.Location do
 
   @doc """
   The side of the exchange a location belongs to: `:request`, `:response`,
-  or `:exchange` for a variable.
+  or `:exchange` for a variable, the error and a step output.
   """
   @spec side(t()) :: :request | :response | :exchange
   def side(%{in: kind}) when kind in [:query, :request_headers, :request_body], do: :request
@@ -313,7 +381,7 @@ defmodule ReactiveProxy.Plugins.Location do
   def side(%{in: kind}) when kind in [:response_headers, :response_body, :response_status],
     do: :response
 
-  def side(%{in: kind}) when kind in [:vars, :error], do: :exchange
+  def side(%{in: kind}) when kind in [:vars, :error, :steps], do: :exchange
 
   @doc "The body a location names, or nil."
   @spec body(t()) :: :request_body | :response_body | nil
@@ -326,7 +394,7 @@ defmodule ReactiveProxy.Plugins.Location do
   """
   @spec allowed(t(), :request | :response | :answer, :read | :write) ::
           :ok | {:error, String.t()}
-  def allowed(%{in: :error} = location, _direction, :write),
+  def allowed(%{in: kind} = location, _direction, :write) when kind in [:error, :steps],
     do: {:error, "the #{describe(location)} is read only"}
 
   def allowed(%{name: nil} = location, _direction, :write) do
@@ -406,6 +474,13 @@ defmodule ReactiveProxy.Plugins.Location do
   def describe(%{in: :vars, name: name}), do: "variable #{name}"
   def describe(%{in: :response_status}), do: "response status"
   def describe(%{in: :error, name: name}), do: "error #{name}"
+
+  def describe(%{in: :steps, id: id, output: output} = location) do
+    below = [location.key | location.path || []] |> Enum.reject(&is_nil/1) |> Enum.join(".")
+    base = "output #{output} of step #{id}"
+    if below == "", do: base, else: "#{base} at #{below}"
+  end
+
   def describe(%{in: :request_body, path: nil}), do: "request body"
   def describe(%{in: :response_body, path: nil}), do: "response body"
 
@@ -427,7 +502,9 @@ defmodule ReactiveProxy.Plugins.Location do
           " An object: `in`, one of #{Enum.map_join(@kind_names, ", ", &"`#{&1}`")}; " <>
           "`name` for a query parameter, a header or a variable; for a body, " <>
           "an optional JSON `path` (the whole body without one); for a variable, " <>
-          "an optional `path` inside it (a write into an unset variable creates it as an object)."
+          "an optional `path` inside it (a write into an unset variable creates it as an object); " <>
+          "for `steps` (read only), an earlier step's `id` and `output`, and an optional `key` " <>
+          "(a header, a named output) or `path` inside it."
     }
   end
 
@@ -447,6 +524,15 @@ defmodule ReactiveProxy.Plugins.Location do
 
       response ->
         if is_integer(status_of(response)), do: {:ok, status_of(response)}, else: :missing
+    end
+  end
+
+  def read(%{in: :steps} = location, view) do
+    segments = Enum.reject([location.key | location.path || []], &is_nil/1)
+
+    case StepOutputs.fetch(Map.get(view, :steps), {location.id, location.output}, segments) do
+      {:ok, value} -> {:ok, value}
+      :error -> :missing
     end
   end
 
@@ -623,7 +709,7 @@ defmodule ReactiveProxy.Plugins.Location do
   @spec write(t(), term(), view()) :: {:ok, view()} | {:error, String.t()}
   def write(_location, nil, _view), do: {:error, "no value to write"}
 
-  def write(%{in: :error} = location, _value, _view),
+  def write(%{in: kind} = location, _value, _view) when kind in [:error, :steps],
     do: {:error, "the #{describe(location)} is read only"}
 
   def write(%{in: :response_status}, value, view) do

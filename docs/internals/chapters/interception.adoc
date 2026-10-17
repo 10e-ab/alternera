@@ -1121,7 +1121,12 @@ section unless an earlier step of the section runs in the body phase; it
 then runs in the body phase, after that step. A phase-neutral step
 (`neutral?/1`, prepared with `neutral?: true`) keeps its head phase at
 the top level, even after a body step, so a later Rewrite still reads
-what it wrote; it moves only where the walk cannot reach it in the head:
+what it wrote, unless it also follows (`follows?/1`: Script, Request and
+Transform answer true for a neutral step that reads a step output,
+<<step-outputs>>): `prepare_loaded/6` places such a step as an
+any-phase one (`any_phase_needs/5`), in the body phase after a body
+step, so it runs right after the step whose output it reads. Otherwise
+it moves only where the walk cannot reach it in the head:
 a choice that waits, a catch or On error for a body-phase error, a
 called pipeline whose Call is first reached in the body phase. Without a
 held body it runs as an any-phase step does (`call_unheld/4`). A Call step counts as such
@@ -1921,8 +1926,9 @@ The exchange is carried as follows:
   variable is `:unchanged`.
 * `Runner.exchange/1` turns the request after the request phase into
   `%{vars, request, request_body: nil, response: nil, decisions, budgets,
-  call_depth, error: nil, stop: nil}`, the decisions and budgets taken
-  from the request's `:pipeline_state` and `call_depth` from the
+  call_depth, error: nil, stop: nil, steps}`, the decisions, budgets and
+  step outputs taken from the request's `:pipeline_state` (`steps` is in
+  it only once a step kept an output) and `call_depth` from the
   request's `:call_depth` (0 unless the door read a depth off the
   request, <<request-steps>>); a stop of the request phase is
   not carried (the codec reads it from `:pipeline_result`), and each later
@@ -1983,6 +1989,66 @@ own, its later phases' and its called pipelines' entries
 (`DataRedactor.redact_url_queries/2`, the walk `SavedStepOutputs` uses for a
 kept summary), and the executions views show those URLs masked as the
 exchange's (`DataMasker.shown_url/3` under the same `vars_scope`).
+
+[[step-outputs]]
+===== Step outputs
+
+A step leaves what it produced in the exchange under its id, for the
+later steps of the same pipeline (`Pipelines.StepOutputs`). A plugin
+returns it as `values` in its extras, output name to value, beside its
+`writes`: Request `body`, `status`, `headers` (`written_and_values/2`),
+Script `body` (what it returned) and `outputs` (`put_values/3`), a
+Transform writing elsewhere `body`, Validate `valid` and `errors`. A body
+step that returns its new body without extras gets that body as its
+`body` output from the runner (`body_output/3`), so Map, an in-place
+Transform and a whole-body Script keep their result shapes.
+`record_pivot/3` keeps a Continue's or an Upstream's `status` and
+`headers`, at the start of its pipeline's response head phase.
+
+The runner keeps them in `ex.steps`, keyed `{pipeline_id, call_scope}`
+(`scope_key/1`: the frame's pipeline and `frame.scope`, the pipeline's
+id at the top and `"<caller scope>><Call step path>"` in a call), then
+step id, then output. They ride in `:pipeline_state` (`with_state/2`,
+`exchange/1`) like the decisions. Each view (`head_view/2`,
+`body_view/2`) and the choice and catch subject (`subject/1`; for a catch
+around the pivot `matching_catch/3` reads the pipeline's top scope) carry
+the current scope's map as `steps`, so another pipeline, a callee and its
+caller never read each other's.
+
+`prepare/2` collects what the pipeline's steps read (`step_refs/1`):
+`{"in": "steps"}` locations, `${steps.…}` templates in any string and
+`step` conditions anywhere in the stored lists
+(`StepOutputs.settings_refs/1`), and what each Script's text names
+(`Script.Reads`: `"steps.<id>.<output>"`, `"steps.<id>"` for any output,
+`steps_unknown` for a use it cannot follow, which makes every step's
+outputs read). `with_step_reads/2` puts `reads_of` (`:all` or the output
+names) on each prepared step another step reads, and `keep_body?: true`
+in a Request's options when its `body` is read: only then does the
+Request read its response body for the output (a spooled one into
+memory) instead of releasing it. `keep_values/3` stores a step's values
+after it applied, `body` and `outputs` only when `reads_of` names them,
+the others always; a value over the variable cap (`var_bytes/1`, as for a
+variable) fails the step with `step_output_too_large`. The outcome
+records what was kept as `outputs`, which `StepOutcomes.summary/1` cuts
+like `vars` and `StepVars.redact_summary/3` redacts, the `headers`
+output's entries as headers.
+
+A step reads them through `Location.read/2` (`%{in: :steps, id:, output:,
+key:, path:}`, read only), `HttpUtils.resolve_variables/2`
+(`${steps.<id>.<output>[.<key or path>]}`, from `data[:pipeline_steps]`,
+which `Template.resolve/3` fills from the view; substituted last, so no
+other placeholder's value is read as one), `Matcher`'s `step` node
+condition, and a Script's `steps` global (`Script.Lua.steps_table/3`: a
+read-only table, an empty one whose metatable reads the data and refuses
+a write, at the top and in each step's entry). All of them go through
+`StepOutputs.fetch/3`: the first segment below `headers` is a header name
+matched in any case, any other segments walk the value with
+`JsonPath.dig/2`. `FlowCheck` refuses at save a reference to a step that
+is not before the reader in flow order (Before, Implementation, After,
+depth first; On error reads any flow step), naming both. In a dry-run
+preview, a Request replaying a saved output fills its values from the
+saved record (`saved_values/2`): `body` only from a whole text body,
+otherwise `saved_output.body_output` is false.
 
 ==== Tenant variables and secrets
 

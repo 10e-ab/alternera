@@ -4,7 +4,9 @@ defmodule ReactiveProxy.Plugins.Template do
   a Fail message) against the exchange view (`Plugins.Location.view/0`),
   the way a Rewrite value is resolved (`HttpUtils.resolve_variables/2`):
   `${var.<name>}` from the view's variables (`${var.<name>.<path>}` a value inside one), `${error.<name>}` from the
-  error a catch or On error handles, and the request's `${method}`,
+  error a catch or On error handles, `${steps.<id>.<output>}` from the
+  view's step outputs (`Pipelines.StepOutputs`, with an optional key or
+  path after it), and the request's `${method}`,
   `${path}`, `${client_ip}`, `${request_id}` and `${timestamp}`, and
   `${allowed_methods}` (`Pipelines.AllowedMethods`); and
   the tenant's variables, `{{NAME}}` and `{{secret.NAME}}`, from the view's
@@ -27,6 +29,7 @@ defmodule ReactiveProxy.Plugins.Template do
       (Map.get(view, :request) || %{})
       |> Map.put(:pipeline_vars, Map.get(view, :vars) || %{})
       |> Map.put(:pipeline_error, Map.get(view, :error))
+      |> Map.put(:pipeline_steps, Map.get(view, :steps))
       |> Map.put(:tenant_vars, Map.get(view, :tenant_vars))
       |> Map.put(:allow_secret?, Keyword.get(opts, :allow_secret?, true))
 

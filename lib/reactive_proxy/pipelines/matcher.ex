@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   require Logger
   alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Matching
+  alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Plugins.Location
@@ -182,7 +183,7 @@ defmodule ReactiveProxy.Pipelines.Matcher do
     end
   end
 
-  @node_condition_types ~w(var response_status response_header error)
+  @node_condition_types ~w(var step response_status response_header error)
 
   # What each head condition type reads and the operators its clause
   # below tells apart; any other operator is read as `equals`. Kept here,
@@ -266,7 +267,8 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   @doc """
   Whether every condition of a `choice` branch or a `try` catch holds
   (`Pipelines.Runner`). `subject` holds what they read: `:request`,
-  `:response` (nil before the response), `:vars` and `:error` (nil outside
+  `:response` (nil before the response), `:vars`, `:steps` (the current
+  scope's step outputs, `Pipelines.StepOutputs`) and `:error` (nil outside
   a catch or On error). An empty list holds.
 
   The pipeline match's types read the request as `matches?/2` does; a body
@@ -276,8 +278,13 @@ defmodule ReactiveProxy.Pipelines.Matcher do
     * `var` — `name`, an optional `path` inside the variable
       (`JsonPath.dig/2`: text read as JSON first; a path that leads
       nowhere is absent), `operator` (`equals`, `not_equals`, `exists`,
-      `contains`, `regex`), `value`. A value that is not text is
-      compared as its JSON;
+      `not_empty`, `contains`, `regex`), `value`. A value that is not text
+      is compared as its JSON; `not_empty` holds for a value that is
+      there and is not `""`, `[]` or `{}`;
+    * `step` — an earlier step's output (`Pipelines.StepOutputs`): `id`,
+      `output`, an optional `key` (a header, a named output) or `path`
+      inside it, then `operator` and `value` as for `var`; a step that did
+      not run is absent;
     * `response_status` — `operator` (`equals`, `in_list`, `class` like
       `"5xx"`, `range` like `"500-599"`), `value`; never holds without a
       response;
@@ -321,6 +328,21 @@ defmodule ReactiveProxy.Pipelines.Matcher do
       with {:ok, value} <- Map.fetch(vars, Map.get(condition, "name")) do
         JsonPath.dig(value, JsonPath.segments(Map.get(condition, "path")))
       end
+
+    compare_value(condition, found)
+  end
+
+  defp evaluate_node_condition(%{"type" => "step"} = condition, subject) do
+    segments =
+      [Map.get(condition, "key") | JsonPath.segments(Map.get(condition, "path"))]
+      |> Enum.reject(&(&1 in [nil, ""]))
+
+    found =
+      StepOutputs.fetch(
+        Map.get(subject, :steps),
+        {Map.get(condition, "id"), Map.get(condition, "output")},
+        segments
+      )
 
     compare_value(condition, found)
   end
@@ -412,11 +434,20 @@ defmodule ReactiveProxy.Pipelines.Matcher do
       {_operator, :error} -> false
       {"equals", {:ok, value}} -> value_text(value) == value_text(expected)
       {"not_equals", {:ok, value}} -> value_text(value) != value_text(expected)
+      {"not_empty", {:ok, value}} -> not empty_value?(value)
       {"contains", {:ok, value}} -> String.contains?(value_text(value), value_text(expected))
       {"regex", {:ok, value}} -> regex_holds?(value_text(value), expected)
       {_other, _found} -> false
     end
   end
+
+  # What `not_empty` calls empty: nothing, `""`, `[]` and `{}`.
+  defp empty_value?(nil), do: true
+  defp empty_value?(""), do: true
+  defp empty_value?([]), do: true
+  defp empty_value?(%Jason.OrderedObject{values: []}), do: true
+  defp empty_value?(value) when is_map(value) and map_size(value) == 0, do: true
+  defp empty_value?(_value), do: false
 
   defp regex_holds?(text, pattern) when is_binary(pattern), do: RegexCache.match?(pattern, text)
 

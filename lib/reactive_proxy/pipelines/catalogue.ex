@@ -67,7 +67,15 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
      %{
        "name" =>
          "one of type, message, step_id, status, attempt, step (the failed step: id, plugin, description, pipeline_id, pipeline_name), request (a Request step's call: method, url, query) or response (the response that failed it: status, headers, content_type, body, body_truncated, body_binary, exchange_id)"
-     }, "The error a catch or On error handles (read only)."}
+     }, "The error a catch or On error handles (read only)."},
+    {"steps", %{in: :steps, id: "s", output: "body", key: nil, path: nil},
+     %{
+       "id" => "an earlier step of the same pipeline",
+       "output" => "one of its outputs: body, status, headers, outputs, valid, errors",
+       "key" => "optional: a header (any case) or a named output",
+       "path" => "optional: a JSON dot path inside the output (`value.0.No`)"
+     },
+     "What an earlier step of the same pipeline left (read only); a step that did not run reads as missing. Variables share a value between pipelines."}
   ]
 
   @doc "The plugins and the vocabulary: what `describe_pipelines` returns."
@@ -260,6 +268,22 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
         "name" => "the variable",
         "path" =>
           "optional: a JSON path inside the variable, like items.0.sku (text is read as JSON first)",
+        "value" => "compared as text; a JSON value as its JSON; none for exists and not_empty"
+      },
+      sides: ["request", "response", "on_error"]
+    }
+  end
+
+  defp node_condition("step") do
+    %{
+      type: "step",
+      operators: FlowCheck.var_operators(),
+      keys: %{
+        "id" => "an earlier step of the same pipeline",
+        "output" => "one of its outputs: body, status, headers, outputs, …",
+        "key" => "optional: a header (any case) or a named output",
+        "path" =>
+          "optional: a JSON path inside the output, like value.0.No (text is read as JSON first)",
         "value" => "compared as text; a JSON value as its JSON"
       },
       sides: ["request", "response", "on_error"]

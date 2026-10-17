@@ -367,6 +367,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     runs the first catch that matches a failure in its steps. Branch and
     catch conditions use the conditions below (no body conditions) plus
     {"type": "var", "name": "kind", "path": "<optional dot path inside it>", "operator": "#{ops(FlowCheck.var_operators())}", "value": "x"},
+    {"type": "step", "id": "<an earlier step's id>", "output": "body", "key" | "path": "<optional>", "operator": ..., "value": ...}
+    (an earlier step's output, see Step outputs; a step that did not run is absent),
     {"type": "response_status", "operator": "#{ops(FlowCheck.status_operators())}", "value": "5xx"},
     {"type": "response_header", "name": "content-type", "operator": "#{ops(FlowCheck.var_operators())}", "value": "xml"}
     (on the response side and in On error only; a header condition reads the request) and
@@ -496,6 +498,31 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     variables. A header or query parameter sent twice reads as its values
     joined with ", ". Content-Length and Transfer-Encoding cannot be
     written.
+
+    #### Step outputs
+    Every step leaves what it produced under its id, for the later steps
+    of the same pipeline: a request step its body, status and headers
+    (the body is kept only when a later step reads it; a request step
+    with "targets": [] writes nothing and only keeps them), a script its
+    returned value as body and its named outputs as outputs, a transform
+    or map step its result as body, a validate step valid and errors, the
+    continue or upstream step the status and headers that came back. A
+    later step reads one as a source {"in": "steps", "id": "<step id>",
+    "output": "body", "path": "value.0.No"} ("key" for a header or a named
+    output: {"in": "steps", "id": "langs", "output": "headers", "key":
+    "etag"}), in a template as ${steps.<id>.<output>} or
+    ${steps.<id>.<output>.<key or dot path>} (a value that is not text is
+    written as JSON, a missing one as nothing), in a "step" condition, and
+    in a script as steps["<id>"].body (a table when the body is JSON),
+    .status, .headers["etag"], .outputs.<name>; steps is read only and
+    steps["<id>"] is nil for a step that did not run. Only steps before
+    the reader (before, implementation, after, depth first; on_error sees
+    them all) and only of the same pipeline: a save naming any other is
+    refused. Step outputs stay in their pipeline; variables share a value
+    between pipelines. A value over the variable cap fails its step with
+    step_output_too_large. A step that reads no body, writes only
+    variables and reads a step output runs right after the body step
+    before it, in the body phase.
 
     #### Plugins
     #{plugins()}

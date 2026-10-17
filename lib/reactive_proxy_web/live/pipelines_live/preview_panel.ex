@@ -1732,8 +1732,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   as the preview hands it): "<status> · ran <time>" or "<status> · from
   live traffic <time>", a link to the call's exchange, then, when it is
   stale, why (`changed`: the method or URL it calls now against the one
-  that made the output, else its headers, body or proxy user), and a note
-  when the writes were too large to keep. `ids` names the line (`line`),
+  that made the output, else its headers, body or proxy user), a note
+  when the writes were too large to keep, and one when its body leaves no
+  `body` output (`body_output: false`: cut or not text). `ids` names the line (`line`),
   the link (`exchange`), the reason (`stale_reason`) and the note
   (`dropped`), so the preview row and the step's card each have their own.
   `actions` goes after the link (the card's Forget).
@@ -1783,6 +1784,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       <% else %>
         The output was too large to keep ({saved(@saved, :writes_bytes) || 0} bytes, over 64 KB); the steps after this one see nothing from it.
       <% end %>
+    </p>
+    <%!-- A replayed call whose saved body was cut or not text leaves no
+         `body` output (`Runner`'s saved values): its status and headers only. --%>
+    <p
+      :if={saved(@saved, :body_output) == false}
+      id={"#{@ids.line}-no-body"}
+      class="text-xs text-gray-500 dark:text-gray-300"
+    >
+      Its body was cut or not text: the steps after it read no body from this saved output.
     </p>
     """
   end

@@ -159,12 +159,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.Pipelines.SecretParts
   alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.Step
+  alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Pipelines.Targets
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Pipelines.UnresolvedVariableError
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Location
+  alias ReactiveProxy.Plugins.Script.Reads
   alias ReactiveProxy.Plugins.Script.Sandbox
   alias ReactiveProxy.Proxy.ExchangeMetadata
   alias ReactiveProxy.Proxy.Streaming.H1Grammar
@@ -282,7 +284,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
   on the answer, and its own After too when its Implementation made the
   answer (`answered_own`); a Respond in Before skips it. `building` is the response an Implementation of own steps is making
   (`t:building/0`), carried from the request head to the request body
-  phase.
+  phase. `steps` holds what each step left (`Pipelines.StepOutputs`), by
+  scope (`{pipeline_id, call_scope}`) and step id, for the later steps of
+  the same pipeline.
   """
   @type exchange :: %{
           required(:vars) => map(),
@@ -298,7 +302,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
           optional(:phase_us) => phase_us(),
           optional(:answered_at) => String.t() | nil,
           optional(:answered_own) => boolean(),
-          optional(:building) => building() | nil
+          optional(:building) => building() | nil,
+          optional(:steps) => %{StepOutputs.scope_key() => StepOutputs.scope()}
         }
 
   @typedoc """
@@ -433,6 +438,188 @@ defmodule ReactiveProxy.Pipelines.Runner do
         response: prepare_section(on_error, :on_error, "response", identity)
       }
     }
+    |> with_step_reads(step_refs(lists))
+  end
+
+  # ── step outputs ───────────────────────────────────────────────────────
+
+  # What the pipeline's steps read of each other's outputs
+  # (`Pipelines.StepOutputs`): `steps` locations, `${steps.…}` templates
+  # and `step` conditions anywhere in its stored lists, and what its
+  # scripts name (`Script.Reads`); `:all` when a script may reach any step.
+  defp step_refs(lists) do
+    scripts =
+      lists
+      |> stored_nodes()
+      |> Node.steps_in()
+      |> Enum.flat_map(fn step ->
+        with "script" <- to_string(node_get(step, "plugin")),
+             %{} = settings <- node_get(step, "settings"),
+             source when is_binary(source) <- Map.get(settings, "source") do
+          case source |> Reads.analyse() |> StepOutputs.script_refs() do
+            {:ok, pairs} -> pairs
+            :unknown -> [:all]
+          end
+        else
+          _other -> []
+        end
+      end)
+
+    StepOutputs.refs(StepOutputs.settings_refs(lists) ++ scripts)
+  end
+
+  defp stored_nodes(lists) when is_map(lists) do
+    Enum.flat_map(lists, fn
+      {_key, nodes} when is_list(nodes) -> nodes
+      _other -> []
+    end)
+  end
+
+  defp stored_nodes(lists) when is_list(lists), do: lists
+  defp stored_nodes(_other), do: []
+
+  # Each prepared step whose outputs a later step reads carries what is
+  # read (`reads_of`, `StepOutputs.read_of/2`), so the runner keeps its
+  # `body` and `outputs` only then; a Request whose body is read keeps it
+  # (`keep_body?` in its options) instead of releasing it unread.
+  defp with_step_reads(prepared, refs) when refs == %{}, do: prepared
+
+  defp with_step_reads(%{flow: flow, on_error: on_error} = prepared, refs) do
+    nodes = &reads_in_nodes(&1, refs)
+
+    flow =
+      flow
+      |> update_present(:request, nodes)
+      |> update_present(:response, nodes)
+      |> update_present(:call, fn call ->
+        call |> update_present(:request, nodes) |> update_present(:response, nodes)
+      end)
+      |> update_present(:pivot, fn
+        %{catches: [_ | _] = catches} = pivot ->
+          %{pivot | catches: Enum.map(catches, &%{&1 | steps: nodes.(&1.steps)})}
+
+        pivot ->
+          pivot
+      end)
+
+    %{
+      prepared
+      | flow: flow,
+        on_error: %{request: nodes.(on_error.request), response: nodes.(on_error.response)}
+    }
+  end
+
+  defp update_present(map, key, fun) do
+    case map do
+      %{^key => value} when not is_nil(value) -> Map.put(map, key, fun.(value))
+      _ -> map
+    end
+  end
+
+  defp reads_in_nodes(nodes, refs) when is_list(nodes),
+    do: Enum.map(nodes, &reads_in_node(&1, refs))
+
+  defp reads_in_nodes(other, _refs), do: other
+
+  defp reads_in_node(%{type: :choice} = node, refs) do
+    %{
+      node
+      | branches: Enum.map(node.branches, &%{&1 | steps: reads_in_nodes(&1.steps, refs)}),
+        otherwise: reads_in_nodes(node.otherwise, refs)
+    }
+  end
+
+  defp reads_in_node(%{type: :try} = node, refs) do
+    %{
+      node
+      | steps: reads_in_nodes(node.steps, refs),
+        catches: Enum.map(node.catches, &%{&1 | steps: reads_in_nodes(&1.steps, refs)})
+    }
+  end
+
+  defp reads_in_node(%{} = step, refs) do
+    case StepOutputs.read_of(refs, Map.get(step, :id)) do
+      nil ->
+        step
+
+      read ->
+        step = Map.put(step, :reads_of, read)
+
+        if step.plugin == "request" and is_map(step.opts) and StepOutputs.reads?(read, "body"),
+          do: %{step | opts: Map.put(step.opts, :keep_body?, true)},
+          else: step
+    end
+  end
+
+  defp reads_in_node(other, _refs), do: other
+
+  # The scope a frame's steps keep their outputs in, and read them from:
+  # its pipeline in the call it runs in (`frame.scope`).
+  defp scope_key(frame), do: StepOutputs.scope_key(pipeline_id(frame.pipeline), frame.scope)
+
+  # A pipeline's own scope outside any call: what a catch around its pivot
+  # and its After read.
+  defp top_scope_key(pipeline),
+    do: StepOutputs.scope_key(pipeline_id(pipeline), pipeline_id(pipeline) || "")
+
+  defp scope_outputs(frame),
+    do: frame.ex |> Map.get(:steps, %{}) |> Map.get(scope_key(frame), %{})
+
+  defp put_scope_outputs(ex, key, step_id, values) do
+    steps = Map.get(ex, :steps) || %{}
+    scope = steps |> Map.get(key, %{}) |> Map.put(step_id, values)
+    Map.put(ex, :steps, Map.put(steps, key, scope))
+  end
+
+  # What a step returned of its outputs (`extras.values`), kept under its id
+  # when it applied: its `body` and `outputs` only when a later step reads
+  # them (`reads_of`), each value at most the variable cap. A value over it
+  # fails the step with `step_output_too_large`; the outcome records what
+  # was kept (`outputs`).
+  defp keep_values({:applied, frame, out}, step, %{values: %{} = values})
+       when map_size(values) > 0 do
+    kept = values |> plain_values() |> StepOutputs.kept(Map.get(step, :reads_of))
+
+    case Map.get(step, :id) do
+      id when is_binary(id) and id != "" and map_size(kept) > 0 ->
+        case StepOutputs.check_size(kept, id, var_bytes(tenant_of(frame))) do
+          :ok ->
+            frame = %{frame | ex: put_scope_outputs(frame.ex, scope_key(frame), id, kept)}
+            {:applied, frame, Map.put(out, :outputs, kept)}
+
+          {:error, message} ->
+            {:failed, step_error(step, frame, "step_output_too_large", message), frame}
+        end
+
+      _no_id_or_nothing ->
+        {:applied, frame, out}
+    end
+  end
+
+  defp keep_values(result, _step, _extras), do: result
+
+  # A body step's `body` output is the body it returned, unless it gave its
+  # own (a Script or a Transform writing elsewhere): taken only when a later
+  # step reads it.
+  defp body_output(extras, step, new_body) do
+    values = Map.get(extras, :values) || %{}
+
+    if not Map.has_key?(values, "body") and
+         StepOutputs.reads?(Map.get(step, :reads_of), "body") and
+         step.plugin != "request",
+       do: Map.put(extras, :values, Map.put(values, "body", new_body)),
+       else: extras
+  end
+
+  # A body a step returned as a handle is read: an output is a value.
+  defp plain_values(values) do
+    Map.new(values, fn
+      {name, value} when is_tuple(value) ->
+        {name, if(Body.is_body(value), do: Body.read(value), else: value)}
+
+      pair ->
+        pair
+    end)
   end
 
   defp prepare_legacy(lists, identity) do
@@ -881,12 +1068,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
           exported = Enum.filter(@phases, &function_exported?(module, &1, 3))
           any_phase? = optional_flag(module, :any_phase?, opts)
           neutral? = not any_phase? and optional_flag(module, :neutral?, opts)
+          follows? = neutral? and optional_flag(module, :follows?, opts)
 
           needs =
             module.requirements(opts)
             |> Enum.filter(&(&1 in exported))
             |> within_direction(ctx.direction)
-            |> any_phase_needs(any_phase?, exported, ctx.direction, body_seen?)
+            |> any_phase_needs(any_phase? or follows?, exported, ctx.direction, body_seen?)
             |> neutral_needs(neutral?, exported, ctx)
 
           # An any-phase step (Respond, Fail) may run in either phase of its
@@ -970,7 +1158,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   # An any-phase step answers or fails where the walk reaches it. After a
   # step that needs the body it runs in the body phase, so it sees what the
-  # body steps before it did; otherwise in the head phase.
+  # body steps before it did; otherwise in the head phase. A step that
+  # follows (`follows?/1`: phase-neutral, and it reads a step output) is
+  # placed the same way, so it runs right after the body step before it and
+  # reads what that step left.
   defp any_phase_needs(needs, false, _exported, _direction, _body_seen?), do: needs
 
   defp any_phase_needs(needs, true, exported, direction, body_seen?) do
@@ -1274,7 +1465,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
       secrets: [],
       answered_at: nil,
       answered_own: false,
-      building: nil
+      building: nil,
+      steps: %{}
     }
   end
 
@@ -1301,7 +1493,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
       secrets: Enum.uniq(Map.get(state, :secrets, []) ++ (Map.get(request, :secrets) || [])),
       answered_at: answered_at(Map.get(request, :pipeline_result)),
       answered_own: answered_own?(Map.get(request, :pipeline_result)),
-      building: Map.get(state, :building)
+      building: Map.get(state, :building),
+      steps: Map.get(state, :steps, %{})
     }
   end
 
@@ -1493,6 +1686,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
       secrets: Map.get(frame.ex, :secrets, []),
       building: Map.get(frame.ex, :building)
     }
+
+    # Absent while no step kept an output, as the request carried it before.
+    state =
+      case Map.get(frame.ex, :steps) do
+        steps when steps in [nil, %{}] -> state
+        steps -> Map.put(state, :steps, steps)
+      end
 
     Map.put(request, :pipeline_state, state)
   end
@@ -2403,7 +2603,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # `failed` are the `{pipeline, index}` it came from, innermost first: On
   # error starts there when no catch takes it.
   defp surface(rest, st, error, failed) do
-    subject = %{request: st.ex.request, response: st.msg, vars: st.ex.vars, error: error}
+    subject = %{
+      request: st.ex.request,
+      response: st.msg,
+      vars: st.ex.vars,
+      error: error,
+      all_steps: Map.get(st.ex, :steps, %{})
+    }
 
     case Enum.split_while(rest, fn {pipeline, _index} ->
            matching_catch(pipeline, error, subject) == nil
@@ -2621,6 +2827,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   defp matching_catch(pipeline, error, subject) do
+    # A catch around the pivot reads its own pipeline's step outputs.
+    steps = subject |> Map.get(:all_steps, %{}) |> Map.get(top_scope_key(pipeline), %{})
+    subject = Map.put(subject, :steps, steps)
+
     pipeline
     |> pivot_catches()
     |> Enum.with_index()
@@ -2641,6 +2851,15 @@ defmodule ReactiveProxy.Pipelines.Runner do
         st
 
       %{} = pivot ->
+        response = st.msg || %{}
+
+        outputs = %{
+          "status" => Map.get(response, :status),
+          "headers" => Location.headers(response)
+        }
+
+        st = %{st | ex: put_scope_outputs(st.ex, top_scope_key(pipeline), pivot.id, outputs)}
+
         add_outcomes(st, index, [
           %{
             id: pivot.id,
@@ -3083,7 +3302,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
         :response_body -> {frame.ex.request, frame.ex.response}
       end
 
-    %{request: request, response: response, vars: frame_vars(frame), error: frame.ex.error}
+    %{
+      request: request,
+      response: response,
+      vars: frame_vars(frame),
+      steps: scope_outputs(frame),
+      error: frame.ex.error
+    }
   end
 
   defp visit_try(%{disabled: true} = node, frame),
@@ -3669,13 +3894,17 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp with_saved({:cont, message, %{} = extras}, entry, step, tenant_id) do
     summary = Map.get(extras, :summary, %{})
     {writes, summary} = saved_writes(entry, step, summary, tenant_id)
-    extras = Map.put(extras, :summary, summary)
+    {values, summary} = saved_values(entry, summary)
+    extras = extras |> Map.put(:summary, summary) |> put_present(:values, values)
     {:cont, message, if(writes == [], do: extras, else: Map.put(extras, :writes, writes))}
   end
 
   defp with_saved({:ok, body, %{} = summary}, entry, step, tenant_id) do
     {writes, summary} = saved_writes(entry, step, summary, tenant_id)
-    if writes == [], do: {:ok, body, summary}, else: {:ok, body, summary, %{writes: writes}}
+    {values, summary} = saved_values(entry, summary)
+    extras = if writes == [], do: %{}, else: %{writes: writes}
+    extras = put_present(extras, :values, values)
+    if extras == %{}, do: {:ok, body, summary}, else: {:ok, body, summary, extras}
   end
 
   defp with_saved(result, _entry, _step, _tenant_id), do: result
@@ -3735,6 +3964,41 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp replayed_writes(_entry, _step), do: :none
 
+  # The step's outputs (`Pipelines.StepOutputs`) from the response its
+  # saved call got (decision 2A): the status, the headers and the body
+  # text, JSON when it is, as a live run keeps them. A body that was cut or
+  # is not text is left out, and the summary's `saved_output` says so
+  # (`body_output: false`); a redacted one reads as the marker it holds.
+  defp saved_values(
+         %{"record" => %{"response" => %{"status" => status} = response}},
+         summary
+       ) do
+    headers =
+      response
+      |> Map.get("headers", [])
+      |> Map.new(fn [name, value] -> {String.downcase(name), value} end)
+
+    values = %{"status" => status, "headers" => headers}
+
+    case Map.get(response, "body") do
+      %{"text" => text, "truncated" => false} when is_binary(text) ->
+        {Map.put(values, "body", replay_body(text, nil)), summary}
+
+      _cut_or_binary ->
+        {values, put_in_saved(summary, :body_output, false)}
+    end
+  end
+
+  defp saved_values(_entry, summary), do: {nil, summary}
+
+  defp put_in_saved(%{saved_output: %{} = shown} = summary, key, value),
+    do: %{summary | saved_output: Map.put(shown, key, value)}
+
+  defp put_in_saved(summary, _key, _value), do: summary
+
+  defp put_present(map, _key, nil), do: map
+  defp put_present(map, key, value), do: Map.put(map, key, value)
+
   # A whole body takes the text as it came; a variable or a JSON path takes
   # JSON when the text is JSON, as the step's own write does.
   defp replay_body(text, %{in: kind, path: nil}) when kind in [:request_body, :response_body],
@@ -3791,6 +4055,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
     step
     |> applied_head_writes(frame, new_message, extras)
+    |> keep_values(step, extras)
     |> put_calls(calls)
   end
 
@@ -3838,6 +4103,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         vars: Map.get(request, :pipeline_vars) || %{}
     }
     |> Map.put(:error, frame.ex.error)
+    |> Map.put(:steps, scope_outputs(frame))
     |> with_building(frame)
   end
 
@@ -3850,6 +4116,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         vars: frame.ex.vars
     }
     |> Map.put(:error, frame.ex.error)
+    |> Map.put(:steps, scope_outputs(frame))
   end
 
   defp from_head_view(%{phase: :request} = frame, view),
@@ -3939,6 +4206,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         vars: frame.ex.vars
     }
     |> Map.put(:error, frame.ex.error)
+    |> Map.put(:steps, scope_outputs(frame))
     |> with_building(frame)
   end
 
@@ -3952,6 +4220,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         vars: frame.ex.vars
     }
     |> Map.put(:error, frame.ex.error)
+    |> Map.put(:steps, scope_outputs(frame))
   end
 
   # An Implementation of own steps sees the response it is
@@ -4229,6 +4498,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       {:ok, new_body, %{} = summary} when Body.is_body(new_body) ->
         {:applied, %{frame | body: Body.wrap(new_body)},
          outcome(step, frame, :applied, summary, nil)}
+        |> keep_values(step, body_output(%{}, step, new_body))
 
       {:ok, new_body, %{} = summary, %{} = extras}
       when Body.is_body(new_body) ->
@@ -4267,6 +4537,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
     step
     |> applied_body_writes(frame, new_body, summary, extras)
+    |> keep_values(step, body_output(extras, step, new_body))
     |> put_calls(calls)
   end
 

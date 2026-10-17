@@ -134,6 +134,17 @@ defmodule ReactiveProxy.Plugins.Script do
 
   def neutral?(_opts), do: false
 
+  # A phase-neutral script that reads a step output runs after the body
+  # step before it (`ReactiveProxy.Plugin`'s `follows?/1`).
+  @impl true
+  def follows?(%{source: source} = opts) when is_binary(source) do
+    neutral?(opts) and
+      (Map.get(reads(opts), :steps_unknown) == true or
+         Enum.any?(reads(opts).fields, &String.starts_with?(&1, "steps.")))
+  end
+
+  def follows?(_opts), do: false
+
   defp vars_only?(nil), do: true
   defp vars_only?(%{in: :vars}), do: true
   defp vars_only?(_location), do: false
@@ -862,6 +873,38 @@ defmodule ReactiveProxy.Plugins.Script do
     |> after_calls(calls, whole_body?, body)
     |> put_counts(counts)
     |> put_outputs(body, Map.get(opts, :outputs, []), values, elapsed)
+    |> put_values(returned(result), values)
+  end
+
+  defp returned({:ok, value, _content_type}), do: value
+  defp returned(_result), do: nil
+
+  # What the script returned and the values it set in `outputs` are the
+  # step's `body` and `outputs` (`Pipelines.StepOutputs`), whatever its To
+  # list takes of them. A script that only returned its new body leaves the
+  # result as it is: the runner keeps the body it returns as the output.
+  defp put_values(result, returned, outputs) do
+    values =
+      %{}
+      |> then(&if(is_nil(returned), do: &1, else: Map.put(&1, "body", returned)))
+      |> then(&if(outputs == %{}, do: &1, else: Map.put(&1, "outputs", outputs)))
+
+    case result do
+      _result when values == %{} ->
+        result
+
+      {:ok, _body, _summary} when outputs == %{} ->
+        result
+
+      {:ok, new_body, summary} ->
+        {:ok, new_body, summary, %{values: values}}
+
+      {:ok, new_body, summary, extras} ->
+        {:ok, new_body, summary, Map.put(extras, :values, values)}
+
+      other ->
+        other
+    end
   end
 
   # The named values the script set in `outputs` (`Script.Lua`), beside
@@ -1127,6 +1170,7 @@ defmodule ReactiveProxy.Plugins.Script do
       res: res,
       own: own_key(direction),
       vars: (view && view.vars) || %{},
+      steps: (view && Map.get(view, :steps)) || %{},
       mode: mode,
       error: error_table(Map.get(context, :error)),
       # `tenant.var` / `tenant.secret`; the latter gives the reference text.

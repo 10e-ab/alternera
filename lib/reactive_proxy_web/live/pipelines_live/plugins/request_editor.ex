@@ -124,6 +124,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
      |> assign_new(:editing_in, fn -> nil end)
      |> assign_new(:json_paths, fn -> %{} end)
      |> assign_new(:name_hints, fn -> %{} end)
+     |> assign_new(:steps_before, fn -> [] end)
      |> assign_new(:played_header_names, fn -> [] end)
      |> assign_new(:granted_proxy_users, fn -> [] end)
      |> assign_new(:statuses_text, fn -> nil end)
@@ -584,6 +585,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
               hints={@location_hints}
               target={@myself}
               input_class={@input_class}
+              steps_before={@steps_before}
             />
           </LocationPicker.grid>
         </div>

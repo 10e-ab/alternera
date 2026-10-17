@@ -394,6 +394,43 @@ defmodule ReactiveProxy.Plugins.RequestRunTest do
       refute outcome(result, "a").summary.saved_output.writes_kept?
     end
 
+    # Decision 2A (spec 056 S2): the replay fills the step's outputs too, so
+    # a Script after a Request with no target reads them in a preview.
+    test "a dry run fills the step's outputs from it, for the steps after it" do
+      entry = saved()
+      flush_calls()
+
+      reader = %{
+        "plugin" => "script",
+        "id" => "read",
+        "settings" => %{
+          "source" => ~s|return steps.a.body.text .. "/" .. steps.a.status|,
+          "target" => %{"in" => "vars", "name" => "read"}
+        }
+      }
+
+      result =
+        run([step("a", settings(%{"targets" => []}) |> Map.delete("target")), reader], %{
+          dry_run?: true,
+          step_outputs: %{"a" => entry}
+        })
+
+      refute_received {:called, _}
+      assert var(result, "read") == "hej/200"
+
+      # A record whose body was cut gives no body output, and says so.
+      cut = put_in(entry, ["record", "response", "body", "truncated"], true)
+
+      result =
+        run([step("a", settings(%{"targets" => []}) |> Map.delete("target")), reader], %{
+          dry_run?: true,
+          step_outputs: %{"a" => cut}
+        })
+
+      assert outcome(result, "a").summary.saved_output.body_output == false
+      assert %{outcome: :failed} = outcome(result, "read")
+    end
+
     test "live traffic ignores saved outputs" do
       entry = saved()
       flush_calls()

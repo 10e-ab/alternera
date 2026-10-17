@@ -67,4 +67,51 @@ defmodule ReactiveProxy.Pipelines.VarRefsTest do
     assert VarRefs.reads(%{"before" => []}) == []
     assert VarRefs.writes(nil) == []
   end
+
+  describe "step_reads/1" do
+    test "locations, templates, step conditions and a script's steps table" do
+      sections = %{
+        "before" => [
+          %{"id" => "langs", "plugin" => "request", "settings" => %{"url" => "https://x"}},
+          %{
+            "id" => "pick",
+            "plugin" => "transform",
+            "settings" => %{
+              "source" => %{"in" => "steps", "id" => "langs", "output" => "body", "path" => "a"}
+            }
+          }
+        ],
+        "implementation" => [
+          %{
+            "id" => "c",
+            "type" => "choice",
+            "branches" => [
+              %{
+                "when" => [%{"type" => "step", "id" => "langs", "output" => "status"}],
+                "steps" => [
+                  %{
+                    "id" => "r",
+                    "plugin" => "respond",
+                    "settings" => %{"body" => "${steps.pick.body}"}
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "after" => [script("s", ~s|return steps.langs.headers["etag"]|)]
+      }
+
+      assert VarRefs.step_reads(sections) == %{
+               reads: ["langs.body", "langs.headers", "langs.status", "pick.body"],
+               any?: false
+             }
+    end
+
+    test "a script reaching steps by a computed name may read any step" do
+      sections = %{"before" => [script("s", ~s|local k = "a"\nreturn steps[k].body|)]}
+      assert VarRefs.step_reads(sections).any?
+      assert VarRefs.step_reads(%{"before" => []}) == %{reads: [], any?: false}
+    end
+  end
 end

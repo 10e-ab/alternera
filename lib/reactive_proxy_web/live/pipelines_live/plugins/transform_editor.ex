@@ -110,6 +110,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
       |> assign_new(:entries, fn -> %{} end)
       |> assign_new(:json_paths, fn -> %{} end)
       |> assign_new(:name_hints, fn -> %{} end)
+      |> assign_new(:steps_before, fn -> [] end)
       |> assign(:side, side_for(assigns[:settings] || socket.assigns[:settings]))
       |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])
 
@@ -692,6 +693,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
               hints={@location_hints}
               target={@myself}
               input_class={@input_class}
+              steps_before={@steps_before}
             />
             <LocationPicker.picker
               prefix={@prefix}

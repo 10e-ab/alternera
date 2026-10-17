@@ -399,22 +399,48 @@ defmodule ReactiveProxy.Plugins.Request do
   # What one response gives the rows: the body only when a row takes it
   # (as `written_value/2` reads it for that row's location), else its
   # spooled file is removed.
-  defp written(opts, response) do
-    body =
-      case opts.target do
-        nil ->
-          release_body(response)
-          nil
+  defp written(opts, response), do: opts |> written_and_values(response) |> elem(0)
 
-        target ->
-          written_value(target, response)
+  # The writes, and the step's outputs (`extras.values`,
+  # `Pipelines.StepOutputs`): the status and the headers always, the body
+  # only when a later step reads it (`keep_body?`, set by the runner): JSON
+  # when it is, as a variable takes it, else the text. Reading it for an
+  # output reads a spooled body into memory.
+  defp written_and_values(opts, response) do
+    {body, kept} =
+      case {opts.target, Map.get(opts, :keep_body?) == true} do
+        {nil, false} ->
+          release_body(response)
+          {nil, nil}
+
+        {target, false} ->
+          {written_value(target, response), nil}
+
+        {target, true} ->
+          bytes = response_bytes(response)
+          body = if target, do: written_value(target, %{response | body: bytes})
+          {body, decoded_or_text(bytes)}
       end
 
-    Targets.writes(rows(opts), %{
-      "body" => body,
-      "status" => response.status,
-      "headers" => Location.headers(response)
-    })
+    outputs = %{"status" => response.status, "headers" => Location.headers(response)}
+    writes = Targets.writes(rows(opts), Map.put(outputs, "body", body))
+    values = if kept == nil, do: outputs, else: Map.put(outputs, "body", kept)
+    {writes, values}
+  end
+
+  defp response_bytes(%{body: {:file, _path, _size} = body}) do
+    bytes = Body.read(body)
+    Body.release(body)
+    bytes
+  end
+
+  defp response_bytes(%{body: body}), do: body
+
+  defp decoded_or_text(bytes) do
+    case JsonPath.decode(bytes) do
+      {:ok, json} -> json
+      {:error, _reason} -> bytes
+    end
   end
 
   defp location(settings, key, direction, access) do
@@ -583,6 +609,17 @@ defmodule ReactiveProxy.Plugins.Request do
       Enum.all?(rows(opts), &match?(%{to: %{in: :vars}}, &1))
   end
 
+  # A phase-neutral call that reads a step output (its source, a template
+  # in its URL or a header) runs after the body step before it
+  # (`ReactiveProxy.Plugin`'s `follows?/1`).
+  @impl true
+  def follows?(opts) do
+    neutral?(opts) and
+      (match?(%{source: %{in: :steps}}, opts) or
+         String.contains?(opts.path, "${steps.") or
+         Enum.any?(opts.headers, fn {_name, value} -> String.contains?(value, "${steps.") end))
+  end
+
   @impl true
   def exchange?(_opts), do: true
 
@@ -632,8 +669,8 @@ defmodule ReactiveProxy.Plugins.Request do
 
       true ->
         case call(opts, context) do
-          {:ok, writes, summary, record} ->
-            {:cont, message, %{summary: summary, writes: writes, record: record}}
+          {:ok, {writes, values}, summary, record} ->
+            {:cont, message, %{summary: summary, writes: writes, values: values, record: record}}
 
           error ->
             error
@@ -646,8 +683,11 @@ defmodule ReactiveProxy.Plugins.Request do
       {:ok, body, would_call(opts, context)}
     else
       case call(opts, context) do
-        {:ok, writes, summary, record} -> {:ok, body, summary, %{writes: writes, record: record}}
-        error -> error
+        {:ok, {writes, values}, summary, record} ->
+          {:ok, body, summary, %{writes: writes, values: values, record: record}}
+
+        error ->
+          error
       end
     end
   end
@@ -950,7 +990,7 @@ defmodule ReactiveProxy.Plugins.Request do
         {:ok, response} ->
           record = record_if_played(request, response, context)
 
-          {:ok, written(opts, response),
+          {:ok, written_and_values(opts, response),
            summary |> Map.put(:status, response.status) |> with_marks(opts), record}
 
         # A status the step does not take: what the To rows select from

@@ -229,6 +229,11 @@ defmodule ReactiveProxy.Plugins.Transform do
 
   def neutral?(_opts), do: false
 
+  # A phase-neutral Transform that reads a step output runs after the body
+  # step before it (`ReactiveProxy.Plugin`'s `follows?/1`).
+  @impl true
+  def follows?(opts), do: neutral?(opts) and match?(%{source: %{in: :steps}}, opts)
+
   @impl true
   def exchange?(opts), do: not in_place?(opts)
 
@@ -311,6 +316,7 @@ defmodule ReactiveProxy.Plugins.Transform do
     if in_place?(opts) do
       {:ok, new_body, summary} = run(body, actions)
 
+      # The new body is the step's `body` output: the runner keeps it.
       case extras(opts, %{}) do
         extras when extras == %{} -> {:ok, new_body, summary}
         extras -> {:ok, new_body, summary, extras}
@@ -318,7 +324,8 @@ defmodule ReactiveProxy.Plugins.Transform do
     else
       case transform_source(opts, context) do
         {:ok, value, summary} ->
-          {:ok, body, summary, extras(opts, %{writes: [{opts.target, value}]})}
+          {:ok, body, summary,
+           extras(opts, %{writes: [{opts.target, value}], values: %{"body" => value}})}
 
         {:skip, reason} ->
           {:skip, reason}
@@ -340,7 +347,8 @@ defmodule ReactiveProxy.Plugins.Transform do
   defp head(message, opts, context) do
     case transform_source(opts, context) do
       {:ok, value, summary} ->
-        {:cont, message, %{summary: summary, writes: [{opts.target, value}]}}
+        {:cont, message,
+         %{summary: summary, writes: [{opts.target, value}], values: %{"body" => value}}}
 
       {:skip, reason} ->
         {:skip, reason}

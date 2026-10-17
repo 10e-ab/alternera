@@ -14,11 +14,19 @@ defmodule ReactiveProxy.Pipelines.VarRefs do
 
   Both walk the whole tree: steps in a Try, its catches, a Choice's
   branches and On error alike. The result is plain names, sorted.
+
+  `step_reads/1` does the same for the outputs a pipeline's steps read of
+  each other (`Pipelines.StepOutputs`): `{"in": "steps"}` locations,
+  `${steps.…}` templates and `step` conditions
+  (`StepOutputs.settings_refs/1`), and a script's `steps` table
+  (`Script.Reads`, `StepOutputs.script_refs/1`).
   """
 
   require Logger
 
   alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Pipelines.StepOutputs
+  alias ReactiveProxy.Plugins.Script.Reads
 
   @lua_dot ~r/\bvars\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)/
   @lua_index ~r/\bvars\s*\[\s*(["'])(.+?)\1\s*\]/
@@ -31,6 +39,48 @@ defmodule ReactiveProxy.Pipelines.VarRefs do
   @doc "The variable names `sections` (stored form, any nesting) write."
   @spec writes(term()) :: [String.t()]
   def writes(sections), do: sections |> collect(&written_names/2, MapSet.new()) |> sorted()
+
+  @doc """
+  The step outputs `sections` (stored form, any nesting) read, as
+  `%{reads: ["<id>.<output>", …], any?: boolean}`: sorted, `<id>` alone for
+  a script that reads a step's whole table, and `any?` when a script
+  reaches `steps` by a name it computes, which may be any step.
+  """
+  @spec step_reads(term()) :: %{reads: [String.t()], any?: boolean()}
+  def step_reads(sections) do
+    {pairs, any?} =
+      collect(
+        sections,
+        &step_read_pairs/2,
+        {MapSet.new(StepOutputs.settings_refs(sections)), false}
+      )
+
+    reads =
+      pairs
+      |> Enum.map(fn
+        {id, nil} -> id
+        {id, output} -> "#{id}.#{output}"
+      end)
+      |> Enum.uniq()
+      |> Enum.sort()
+
+    %{reads: reads, any?: any?}
+  end
+
+  defp step_read_pairs(%{} = map, {pairs, any?} = acc) do
+    with "script" <- to_string(get(map, :plugin)),
+         %{} = settings <- get(map, :settings),
+         source when is_binary(source) <- get(settings, :source) do
+      case source |> Reads.analyse() |> StepOutputs.script_refs() do
+        {:ok, found} -> {Enum.reduce(found, pairs, &MapSet.put(&2, &1)), any?}
+        :unknown -> {pairs, true}
+      end
+    else
+      _not_a_script -> acc
+    end
+  end
+
+  defp step_read_pairs(_text, acc), do: acc
 
   @doc """
   The names the tenant's other pipelines write, read as `actor`: the ones

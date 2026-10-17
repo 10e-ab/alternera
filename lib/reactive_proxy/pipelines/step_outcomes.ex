@@ -195,10 +195,15 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
       end
 
     # The record keeps a cut copy of a large value (`StepVars.cut/1`): the
-    # summary copies the variables after every step that wrote.
-    case outcome do
-      %{vars: vars} -> Map.put(base, :vars, StepVars.cut(vars))
-      _outcome -> base
+    # summary copies the variables after every step that wrote, and its
+    # outputs (`Pipelines.StepOutputs`) are cut alike.
+    base |> put_cut(outcome, :vars) |> put_cut(outcome, :outputs)
+  end
+
+  defp put_cut(base, outcome, key) do
+    case Map.get(outcome, key) do
+      %{} = values -> Map.put(base, key, StepVars.cut(values))
+      _none -> base
     end
   end
 
