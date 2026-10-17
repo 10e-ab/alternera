@@ -9,7 +9,9 @@ defmodule ReactiveProxy.Mcp.EditingTools do
   `join_editing_session` returns a `token`: url-safe Base64 (no padding) of
   `tenant_id|kind|document_id|client_id`. It carries no secret; every call
   checks that its tenant is the caller's, that its client id is a lease
-  client (`mcp:...`) and that the session still has that client. A token
+  client (`mcp:...`) and that the session still has that client, joined by
+  the caller: the same user with the same API key. Client ids are listed to
+  every participant, so a token built from another agent's id is refused. A token
   whose session or client is gone (left, lease run out, session closed) is
   `editing_session_gone`; the agent joins again.
 
@@ -329,7 +331,7 @@ defmodule ReactiveProxy.Mcp.EditingTools do
 
   defp with_session(context, token, operation, fun) do
     with {:ok, tenant_id} <- tenant(context),
-         {:ok, key, client_id} <- resolve(token, tenant_id, operation) do
+         {:ok, key, client_id} <- resolve(token, tenant_id, context.actor, operation) do
       try do
         fun.(Sessions.lookup(key), client_id)
       catch
@@ -340,11 +342,12 @@ defmodule ReactiveProxy.Mcp.EditingTools do
     end
   end
 
-  # The session behind the token, when it runs and still has the client.
-  defp resolve(token, tenant_id, operation) do
+  # The session behind the token, when it runs and still has the client,
+  # and the caller is who joined as it.
+  defp resolve(token, tenant_id, actor, operation) do
     with {:ok, {^tenant_id, _kind, _id} = key, client_id} <- decode_token(token),
          pid when is_pid(pid) <- Sessions.lookup(key),
-         true <- joined?(pid, client_id) do
+         true <- held_by?(pid, client_id, actor) do
       {:ok, key, client_id}
     else
       _ ->
@@ -353,8 +356,8 @@ defmodule ReactiveProxy.Mcp.EditingTools do
     end
   end
 
-  defp joined?(pid, client_id) do
-    pid |> Session.snapshot() |> Map.fetch!(:clients) |> Enum.any?(&(&1.id == client_id))
+  defp held_by?(pid, client_id, actor) do
+    Session.held_by?(pid, client_id, actor)
   catch
     :exit, _ -> false
   end

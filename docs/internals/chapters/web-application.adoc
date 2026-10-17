@@ -369,9 +369,13 @@ returns the others' since the revision the agent names. A save, *Take
 theirs*, a discard or a resync starts the history over, and a revision
 older than it gets the whole snapshot. An agent is named by its API key
 and is left out of the one-editor licence limit, which counts people.
-`Mcp.EditingTools` puts the six MCP tools on top: the token is the session
-key and client id, URL-safe Base64, checked against the caller's tenant
-on every call; `Sessions.list/1` finds the drafts people are in from the
+`Mcp.EditingTools` puts the seven MCP tools on top: the token is the
+session key and client id, URL-safe Base64, with no secret. Every call
+checks it against the caller's tenant and asks the session
+(`Session.held_by?/3`) whether the caller joined as that client: the
+same user with the same API key. Client ids are listed to every
+participant, watchers included, so a token built from another agent's
+id is refused as `editing_session_gone`; `Sessions.list/1` finds the drafts people are in from the
 live `editing_clients` rows (any instance) and the local sessions, and
 `Sessions.participants/3` is what makes `update_pipeline` (and
 `update_test`) refuse with `editing_session_open` unless `force: true`.

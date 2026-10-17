@@ -342,6 +342,54 @@ defmodule ReactiveProxy.Mcp.EditingToolsTest do
     end
   end
 
+  describe "a token belongs to whoever joined with it" do
+    # Client ids are listed to every participant: a watcher can read an
+    # editor's id and build its token.
+    test "a watcher presenting an editor's token is refused" do
+      ctx = setup_session()
+      bob = with_key_id(agent(ctx.bob), "key-bob")
+      viewer = with_key_id(agent(ctx.vic, "viewer", :log_viewer), "key-vic")
+
+      %{"token" => token} = join!(ctx, bob)
+      %{"clients" => clients} = join!(ctx, viewer, %{watch: true})
+      assert Enum.any?(clients, &(&1["id"] == decode_client(token)))
+
+      warnings(fn ->
+        assert {:error, message} =
+                 call(
+                   :apply_editing_ops,
+                   %{token: token, ops: [set_tag("description", "forged")], base_rev: 0},
+                   viewer,
+                   ctx.tenant
+                 )
+
+        assert message =~ "editing_session_gone"
+
+        assert {:error, message} =
+                 call(:commit_editing_session, %{token: token}, viewer, ctx.tenant)
+
+        assert message =~ "editing_session_gone"
+      end)
+
+      assert {:ok, %{"rev" => 0}} =
+               call(:get_editing_changes, %{token: token, since_rev: 0}, bob, ctx.tenant)
+    end
+
+    test "the same user's other key is refused too" do
+      ctx = setup_session()
+      first = with_key_id(agent(ctx.bob), "key-1")
+      second = with_key_id(agent(ctx.bob), "key-2")
+      %{"token" => token} = join!(ctx, first)
+
+      warnings(fn ->
+        assert {:error, message} =
+                 call(:get_editing_changes, %{token: token, since_rev: 0}, second, ctx.tenant)
+
+        assert message =~ "editing_session_gone"
+      end)
+    end
+  end
+
   describe "leave_editing_session and tokens" do
     test "leaving ends the place; the token is then gone" do
       ctx = setup_session()
@@ -427,6 +475,9 @@ defmodule ReactiveProxy.Mcp.EditingToolsTest do
   end
 
   defp names(session), do: Enum.map(session["clients"], & &1["name"])
+
+  defp with_key_id(actor, id),
+    do: %{actor | __metadata__: update_in(actor.__metadata__, [:api_key], &Map.put(&1, :id, id))}
 
   defp decode_client(token) do
     {:ok, raw} = Base.url_decode64(token, padding: false)

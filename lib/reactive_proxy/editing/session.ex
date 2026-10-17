@@ -281,6 +281,15 @@ defmodule ReactiveProxy.Editing.Session do
   @spec leave(pid(), String.t()) :: :ok
   def leave(session, client_id), do: GenServer.call(session, {:leave, client_id}, @call_timeout)
 
+  @doc """
+  Whether `client_id` is in the session and was joined by `actor`: the same
+  user with the same API key (or none). Client ids are shown to every
+  participant, so an MCP token naming one proves nothing on its own.
+  """
+  @spec held_by?(pid(), String.t(), term()) :: boolean()
+  def held_by?(session, client_id, actor),
+    do: GenServer.call(session, {:held_by?, client_id, actor}, @call_timeout)
+
   @doc "The session's current state, as a join returns it."
   @spec snapshot(pid()) :: map()
   def snapshot(session), do: GenServer.call(session, :snapshot, @call_timeout)
@@ -490,6 +499,16 @@ defmodule ReactiveProxy.Editing.Session do
   end
 
   def handle_call(:snapshot, _from, state), do: {:reply, snapshot_of(state), state}
+
+  def handle_call({:held_by?, client_id, actor}, _from, state) do
+    held? =
+      case state.clients do
+        %{^client_id => %Client{actor: joined}} -> identity(joined) == identity(actor)
+        _ -> false
+      end
+
+    {:reply, held?, state}
+  end
 
   @impl true
   def handle_cast({:focus, client_id, node, field}, state) do
@@ -1776,6 +1795,14 @@ defmodule ReactiveProxy.Editing.Session do
 
   defp actor_id(%{id: id}), do: id
   defp actor_id(_actor), do: nil
+
+  # Who an actor is, for `held_by?/3`: its user and the key it came with.
+  defp identity(nil), do: :nobody
+
+  defp identity(actor) do
+    key = ApiKey.from_actor(actor)
+    {actor_id(actor), key && Map.get(key, :id)}
+  end
 
   defp same_time?(nil, nil), do: true
   defp same_time?(%DateTime{} = a, %DateTime{} = b), do: DateTime.compare(a, b) == :eq
