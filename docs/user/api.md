@@ -192,7 +192,8 @@ recorded exchange exactly as the UI does, `POST
 generated access certificate's private key once in the response `meta`.
 
 A pipeline `PATCH` may carry `expected_updated_at`, the pipeline's
-`updated_at` as the program last read it. When the pipeline was saved
+`updated_at` as the program last read it, copied exactly: the value
+carries microseconds, and a rounded one never matches. When the pipeline was saved
 since, the answer is `409` with the code `stale`, and the error's `meta`
 gives the current `updated_at` and who saved it; nothing is written.
 Without it a `PATCH` writes whatever was saved in between.

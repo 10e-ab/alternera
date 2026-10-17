@@ -329,7 +329,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       end
 
       argument :expected_updated_at, :string do
-        description "ISO 8601 timestamp: the test's `updated_at` as you last read it. The update is refused (the error starts with `stale`) if the test changed since; the error gives the current updated_at and who changed it. Omit to update regardless"
+        description "ISO 8601 timestamp: the test's `updated_at` as you last read it, copied exactly (microseconds included; a rounded value never matches). The update is refused (the error starts with `stale`) if the test changed since; the error gives the current updated_at and who changed it. Omit to update regardless"
       end
 
       argument :force, :boolean do

@@ -20,6 +20,11 @@ defmodule ReactiveProxy.Mcp.DraftGuard do
           :ok | {:error, String.t()}
   def check(_tenant_id, _kind, _id, true), do: :ok
 
+  def check(nil, kind, id, false) do
+    Logger.error("update_#{kind} #{id} refused: the document has no tenant to check drafts in")
+    {:error, "editing_session_unknown: could not check this #{kind}'s open drafts"}
+  end
+
   def check(tenant_id, kind, id, false) when is_binary(tenant_id) do
     case Sessions.participants(tenant_id, kind, id) do
       [] ->
