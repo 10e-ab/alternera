@@ -373,6 +373,10 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         description "Replacement labels (the whole map); omit to keep the current labels"
       end
 
+      argument :expected_updated_at, :string do
+        description "ISO 8601 timestamp: the pipeline's `updated_at` as you last read it. The update is refused (the error starts with `stale`) if the pipeline changed since; the error gives the current updated_at and who changed it. Omit to update regardless"
+      end
+
       run fn input, context ->
         try do
           actor = Map.get(context, :actor)
@@ -385,31 +389,34 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
               [actor: ReactiveProxy.SystemActor.new()]
             end
 
-          case Ash.get(Pipeline, input.arguments[:pipeline_id], read_opts) do
-            {:ok, nil} ->
-              {:error, "Pipeline not found"}
+          with {:ok, expected} <- parse_expected_updated_at(input.arguments[:expected_updated_at]) do
+            case Ash.get(Pipeline, input.arguments[:pipeline_id], read_opts) do
+              {:ok, nil} ->
+                {:error, "Pipeline not found"}
 
-            {:ok, rule} ->
-              # Build update attributes from provided arguments - pass through as-is
-              attrs =
-                input.arguments
-                |> Map.drop([:pipeline_id])
-                |> Map.reject(fn {_k, v} -> is_nil(v) end)
+              {:ok, rule} ->
+                # Build update attributes from provided arguments - pass through as-is
+                attrs =
+                  input.arguments
+                  |> Map.drop([:pipeline_id, :expected_updated_at])
+                  |> Map.reject(fn {_k, v} -> is_nil(v) end)
+                  |> then(&if expected, do: Map.put(&1, :expected_updated_at, expected), else: &1)
 
-              update_opts = [actor: actor, tenant: tenant_id]
+                update_opts = [actor: actor, tenant: tenant_id]
 
-              case Ash.update(rule, attrs, update_opts) do
-                {:ok, updated_pipeline} ->
-                  {:ok, format_pipeline_full(updated_pipeline)}
+                case Ash.update(rule, attrs, update_opts) do
+                  {:ok, updated_pipeline} ->
+                    {:ok, format_pipeline_full(updated_pipeline)}
 
-                {:error, error} ->
-                  ErrorLog.log("update pipeline", error)
-                  {:error, "Failed to update pipeline: #{inspect(error)}"}
-              end
+                  {:error, error} ->
+                    ErrorLog.log("update pipeline", error)
+                    {:error, update_error_message(error)}
+                end
 
-            {:error, error} ->
-              ErrorLog.log("get pipeline for update", error)
-              {:error, "Failed to get pipeline: #{inspect(error)}"}
+              {:error, error} ->
+                ErrorLog.log("get pipeline for update", error)
+                {:error, "Failed to get pipeline: #{inspect(error)}"}
+            end
           end
         rescue
           error ->
@@ -1239,6 +1246,33 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       inserted_at: rule.inserted_at,
       updated_at: rule.updated_at
     }
+  end
+
+  # `expected_updated_at` of update_pipeline: nil when omitted.
+  defp parse_expected_updated_at(nil), do: {:ok, nil}
+
+  defp parse_expected_updated_at(value) when is_binary(value) do
+    case DateTime.from_iso8601(value) do
+      {:ok, datetime, _offset} ->
+        {:ok, datetime}
+
+      {:error, reason} ->
+        Logger.warning("update_pipeline: bad expected_updated_at #{inspect(value)}: #{reason}")
+        {:error, "expected_updated_at #{inspect(value)} is not an ISO 8601 timestamp"}
+    end
+  end
+
+  # A refused stale write says `stale` and gives the current updated_at and
+  # who changed the pipeline; any other failure keeps the generic text.
+  defp update_error_message(%{errors: errors} = error) do
+    case Enum.find(errors, &match?(%{field: :expected_updated_at}, &1)) do
+      %{updated_at: updated_at, by: by} ->
+        "stale: the pipeline was changed by #{by} at #{updated_at} after you read it " <>
+          "(updated_at: #{updated_at}, by: #{by}). Read it again and redo your change."
+
+      nil ->
+        "Failed to update pipeline: #{inspect(error)}"
+    end
   end
 
   # Format pipeline with full details

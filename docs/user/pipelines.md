@@ -151,6 +151,40 @@ way: nothing in it runs. A disabled Continue or Upstream step is no
 pivot: the Implementation then counts as own steps, and with nothing
 else in it, it makes no response.
 
+## Drafts and saving
+
+The editor keeps what you change as a draft of the pipeline, on the
+server, from the first change on. Close the tab, lose the connection or
+come back the next day: [**Pipelines**](app:/pipelines) marks the
+pipeline **Draft**, with who changed it last when you point at the badge,
+and opening it shows the editor as you left it, with the note "Unsaved
+changes are kept as a draft until you save or discard them". Nothing in
+a draft reaches traffic: the proxy runs the saved pipeline until you save.
+
+- **Update Pipeline** saves the draft as the pipeline's new version and
+  keeps the editor open, so you can go on editing.
+- **Save and close** saves and returns to the list, as Update did before.
+- **Discard**, beside the **Draft** badge in the list, drops the unsaved
+  changes and leaves the saved pipeline as it was.
+
+A draft is never thrown away on its own. Deleting the pipeline deletes
+its draft. A new pipeline that was never created has no draft to come
+back to once its editor is closed.
+
+If the pipeline is saved somewhere else while you edit it (an import, an
+assistant using the MCP tools, the JSON:API, a version restore), the
+editor says so at once, under **Saved outside this editor**, with who
+saved it and when. Update is refused until you choose:
+
+- **Take theirs** drops your unsaved changes and loads the pipeline as it
+  is saved now.
+- **Overwrite** saves your version over it. The other version stays in
+  the pipeline's history.
+
+A step id the save would refuse, one that is not a slug or that another
+step already has, is shown under the field as you type and keeps Update
+from saving until you correct it.
+
 ## The sections
 
 A pipeline's steps are in three sections, top to bottom, plus **On

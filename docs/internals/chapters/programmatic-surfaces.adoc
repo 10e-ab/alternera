@@ -147,6 +147,19 @@ keys only). `run_step` and `forget_step_output` take the reserved step id
 `__upstream__` for the upstream call (<<run-steps>>); the preview's
 JSON carries the node as `upstream`.
 
+A pipeline `PATCH` may carry `expected_updated_at` among its attributes,
+an argument of `Pipeline`'s `:update`: the `updated_at` the client last
+read. `Pipelines.Validations.ExpectedUpdatedAt` compares it with the
+stored value and, when they differ, fails the update with
+`Pipelines.Errors.StalePipeline`, which renders as `409` with code
+`stale`, the pointer `/data/attributes/expected_updated_at` and `meta`
+`{updated_at, by}` (the actor of the latest `Pipeline.Version`, read
+without the `version_history` gate, else "someone"). Without the
+argument the update is unchanged. The MCP `update_pipeline` tool takes the
+same value as an ISO 8601 string and answers a stale write with a tool
+error starting `stale:`; the editing session sets it on every save
+(<<web-application>>, editing sessions).
+
 Version history for resources that record it is exposed as sibling
 version routes only when the `version_history` feature is on. Only the
 multitenant version resources are wired this way; the global

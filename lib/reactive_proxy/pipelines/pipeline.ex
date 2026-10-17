@@ -263,6 +263,14 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
 
       require_atomic? false
 
+      argument :expected_updated_at, :utc_datetime_usec do
+        allow_nil? true
+
+        description "The pipeline's updated_at as you last read it; the update is refused if the pipeline changed since."
+      end
+
+      validate ReactiveProxy.Pipelines.Validations.ExpectedUpdatedAt
+
       # Extract and set tenant from route params for API requests
       # Note: For AshJsonApi routes, tenant is set in AshJsonApiRouter before reaching here
       change ReactiveProxy.Pipelines.Changes.SetTenantFromRoute
@@ -341,6 +349,9 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
 
       # The body file a "Call upstream now" kept (`PreviewUpstream.body_file/2`).
       change ReactiveProxy.Pipelines.Changes.RemoveKeptBody
+
+      # Its live-editing draft goes with it.
+      change ReactiveProxy.Pipelines.Changes.DiscardEditingDraft
     end
 
     # ── Capabilities a program needs besides CRUD (FR-083 to FR-088) ────

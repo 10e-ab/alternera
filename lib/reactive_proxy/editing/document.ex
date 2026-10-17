@@ -1,0 +1,929 @@
+defmodule ReactiveProxy.Editing.Document do
+  @moduledoc """
+  The working copy of a pipeline an editing session holds
+  (`Editing.Session`), and the operations that change it. Pure: no
+  process, no database.
+
+  A document is the pipeline in its stored shape, string keys, the fields
+  the `:update` action accepts: `"name"`, `"description"`,
+  `"host_pattern"`, `"priority"`, `"enabled"`, `"continue"`,
+  `"deadline_ms"`, `"body_max_bytes"`, `"over_limit"`, `"conditions"`,
+  `"labels"`, `"source_exchange_id"` and the three sections
+  (`Pipelines.Sections`) as node lists (`Pipelines.Node`). Two additions
+  live only in the document and are stripped by `to_stored/1`:
+
+    * every branch, catch and condition carries an editing id under
+      `"_eid"` (`b-<n>`, `c-<n>`, `cond-<n>`). Steps and containers are
+      addressed by their stored `"id"`; branches, catches and conditions
+      have no id of their own a client could address (a branch's optional
+      `"id"` is not required), so the session gives them one for the life
+      of the draft;
+    * `"_seq"`, the counter those ids are minted from.
+
+  Every node has its stored id from the moment the document is built
+  (`Pipelines.Step.assign_section_ids/2`, the rule a save applies), so two
+  clients always name a node the same way.
+
+  ## Operations
+
+  An operation is a string-keyed map with a `"type"`; the vocabulary is
+  `specs/055-live-shared-editing/contracts/session-protocol.md`.
+  `apply/2` returns the operation as applied: an id the reducer minted (a
+  new node's id, a branch's, a catch's or a condition's `"_eid"`) is
+  filled in, so a client that applies the returned operation to the same
+  document gets the same document.
+
+  A list is named by a path: a section (`"on_receive"`), or a container's
+  id and the list in it: `"<choice id>/branches/<eid>"`,
+  `"<choice id>/otherwise"`, `"<try id>/steps"`,
+  `"<try id>/catches/<eid>"`.
+
+  Conflicts: none are detected. A field set twice keeps the second value;
+  an operation on something removed is refused as `:gone`.
+  """
+
+  alias ReactiveProxy.Pipelines.Node
+  alias ReactiveProxy.Pipelines.Sections
+  alias ReactiveProxy.Pipelines.Step
+  alias ReactiveProxy.Plugins
+
+  @type t :: %{String.t() => term()}
+  @type op :: %{String.t() => term()}
+  @type reason :: :gone | {:invalid, String.t()}
+
+  @meta_fields ~w(name description host_pattern priority enabled continue deadline_ms body_max_bytes over_limit)
+  @node_fields ~w(step_id description enabled on_error timeout_ms)
+  @branch_fields ~w(step_id description)
+  @catch_fields ~w(errors then)
+  @max_op_bytes 65_536
+  @eid "_eid"
+  @seq "_seq"
+
+  @doc "The fields `set_meta` may set."
+  @spec meta_fields() :: [String.t()]
+  def meta_fields, do: @meta_fields
+
+  @doc "The largest operation `apply/2` accepts, in bytes of its term."
+  @spec max_op_bytes() :: pos_integer()
+  def max_op_bytes, do: @max_op_bytes
+
+  # ── building and storing ────────────────────────────────────────────────
+
+  @doc """
+  The document of a pipeline (a `Pipeline` struct or a map with atom or
+  string keys). Missing node ids are assigned as a save would; every
+  branch, catch and condition gets an editing id.
+  """
+  @spec from_stored(map()) :: t()
+  def from_stored(pipeline) when is_map(pipeline) do
+    fields =
+      Map.new(@meta_fields ++ ~w(conditions labels source_exchange_id), fn field ->
+        {field, read(pipeline, field)}
+      end)
+
+    sections =
+      Map.new(Sections.names(), fn name -> {name, List.wrap(read(pipeline, name))} end)
+
+    sections = Step.assign_section_ids(sections, sections)
+
+    doc =
+      fields
+      |> Map.merge(sections)
+      |> Map.update!("conditions", &condition_list/1)
+      |> Map.update!("labels", &(&1 || %{}))
+      |> Map.put(@seq, 0)
+
+    mint_missing(doc)
+  end
+
+  @doc "A document for a pipeline not saved yet."
+  @spec new(map()) :: t()
+  def new(fields \\ %{}) do
+    from_stored(
+      Map.merge(
+        %{
+          "name" => "",
+          "description" => nil,
+          "host_pattern" => "*",
+          "priority" => 100,
+          "enabled" => true,
+          "continue" => false,
+          "deadline_ms" => 10_000,
+          "body_max_bytes" => nil,
+          "over_limit" => "refuse",
+          "conditions" => [],
+          "labels" => %{},
+          "source_exchange_id" => nil
+        },
+        stringify(fields)
+      )
+    )
+  end
+
+  @doc """
+  The document as the `:update` (or `:create`) action takes it: atom
+  keys, editing ids and the counter stripped.
+  """
+  @spec to_stored(t()) :: map()
+  def to_stored(doc) do
+    sections = Map.new(Sections.names(), fn name -> {name, strip_nodes(doc[name] || [])} end)
+
+    (@meta_fields ++ ~w(labels source_exchange_id))
+    |> Map.new(fn field -> {String.to_existing_atom(field), doc[field]} end)
+    |> Map.put(:conditions, Enum.map(doc["conditions"] || [], &strip/1))
+    |> Map.merge(
+      Map.new(sections, fn {name, nodes} -> {String.to_existing_atom(name), nodes} end)
+    )
+  end
+
+  # ── reading ─────────────────────────────────────────────────────────────
+
+  @doc "The node with `id`, at any depth, or nil."
+  @spec find(t(), String.t()) :: map() | nil
+  def find(doc, id) do
+    Enum.find_value(Sections.names(), fn name ->
+      doc
+      |> Map.get(name, [])
+      |> Node.flatten(name)
+      |> Enum.find_value(fn {node, _path} -> if Node.id(node) == id, do: node end)
+    end)
+  end
+
+  @doc "The nodes of the list at `path`, or nil when there is none."
+  @spec list(t(), String.t()) :: [map()] | nil
+  def list(doc, path) do
+    {_doc, found} =
+      reduce_lists(doc, nil, fn list, list_path, acc ->
+        if list_path == path, do: {list, list}, else: {list, acc}
+      end)
+
+    found
+  end
+
+  @doc "Every list path of the document, in walk order."
+  @spec lists(t()) :: [String.t()]
+  def lists(doc) do
+    {_doc, paths} = reduce_lists(doc, [], fn list, path, acc -> {list, [path | acc]} end)
+    Enum.reverse(paths)
+  end
+
+  @doc "Every node id of the document."
+  @spec ids(t()) :: [String.t()]
+  def ids(doc), do: Enum.flat_map(Sections.names(), &Node.ids(doc[&1] || []))
+
+  # ── applying ────────────────────────────────────────────────────────────
+
+  @doc """
+  Applies `op`. Returns the new document and the operation as applied
+  (minted ids filled in), or the reason it was refused.
+  """
+  @spec apply(t(), op()) :: {:ok, t(), op()} | {:error, reason()}
+  def apply(doc, op) when is_map(op) do
+    cond do
+      :erlang.external_size(op) > @max_op_bytes ->
+        {:error, {:invalid, "operation larger than #{@max_op_bytes} bytes"}}
+
+      not is_binary(op["type"]) ->
+        {:error, {:invalid, "operation without a type"}}
+
+      true ->
+        run(doc, op["type"], op)
+    end
+  end
+
+  def apply(_doc, _op), do: {:error, {:invalid, "operation must be a map"}}
+
+  defp run(doc, "insert_node", %{"list" => path, "node" => node} = op)
+       when is_binary(path) and is_map(node) do
+    with :ok <- check_list(doc, path),
+         {:ok, node, doc} <- prepare_node(doc, stringify(node), section_of(doc, path)) do
+      index = clamp(op["index"], list(doc, path))
+      {:ok, doc} = update_list(doc, path, &{:ok, List.insert_at(&1, index, node)})
+      {:ok, doc, op |> Map.put("node", node) |> Map.put("index", index)}
+    end
+  end
+
+  defp run(doc, "remove_node", %{"id" => id} = op) when is_binary(id) do
+    case pop_node(doc, id) do
+      {nil, _doc} -> {:error, :gone}
+      {_node, doc} -> {:ok, doc, op}
+    end
+  end
+
+  defp run(doc, "move_node", %{"id" => id, "list" => path} = op)
+       when is_binary(id) and is_binary(path) do
+    with :ok <- check_list(doc, path) do
+      case pop_node(doc, id) do
+        {nil, _doc} ->
+          {:error, :gone}
+
+        {node, popped} ->
+          if list(popped, path) == nil do
+            {:error, {:invalid, "a node cannot move into itself"}}
+          else
+            with :ok <- check_section(node, section_of(popped, path)) do
+              index = clamp(op["index"], list(popped, path))
+
+              {:ok, doc} =
+                update_list(popped, path, &{:ok, List.insert_at(&1, index, node)})
+
+              {:ok, doc, Map.put(op, "index", index)}
+            end
+          end
+      end
+    end
+  end
+
+  defp run(doc, "set_node", %{"id" => id, "field" => field} = op)
+       when is_binary(id) and field in @node_fields do
+    value = op["value"]
+
+    with :ok <- check_node_field(doc, id, field, value) do
+      update_node(doc, id, fn node -> {:ok, put_node_field(node, field, value)} end, op)
+    end
+  end
+
+  defp run(_doc, "set_node", _op),
+    do:
+      {:error, {:invalid, "set_node takes an id and a field in #{Enum.join(@node_fields, ", ")}"}}
+
+  defp run(doc, "set_settings", %{"id" => id, "settings" => settings} = op)
+       when is_binary(id) and is_map(settings) do
+    update_node(
+      doc,
+      id,
+      fn node ->
+        if Node.type(node) == :step,
+          do: {:ok, Map.put(node, "settings", stringify(settings))},
+          else: {:error, {:invalid, "#{id} is a container, it has no settings"}}
+      end,
+      op
+    )
+  end
+
+  defp run(doc, "add_branch", %{"id" => id} = op) when is_binary(id) do
+    {eid, doc} = take_eid(doc, op["branch"], "b")
+    branch = %{@eid => eid, "when" => [], "steps" => []}
+
+    update_container(doc, id, :choice, op, fn node ->
+      {:ok, Map.update(node, "branches", [branch], &(&1 ++ [branch]))}
+    end)
+    |> with_op_field("branch", eid)
+  end
+
+  defp run(doc, "remove_branch", %{"id" => id, "branch" => eid} = op) when is_binary(id) do
+    update_container(doc, id, :choice, op, fn node ->
+      remove_part(node, "branches", eid)
+    end)
+  end
+
+  defp run(doc, "set_branch", %{"id" => id, "branch" => eid, "field" => field} = op)
+       when is_binary(id) and field in @branch_fields do
+    value = op["value"]
+
+    with :ok <- if(field == "step_id", do: check_branch_id(doc, value), else: :ok) do
+      update_container(doc, id, :choice, op, fn node ->
+        update_part(node, "branches", eid, &put_text(&1, branch_key(field), value))
+      end)
+    end
+  end
+
+  defp run(doc, "add_otherwise", %{"id" => id} = op) when is_binary(id) do
+    update_container(doc, id, :choice, op, fn node ->
+      if is_list(node["otherwise"]),
+        do: {:ok, node},
+        else: {:ok, Map.put(node, "otherwise", [])}
+    end)
+  end
+
+  defp run(doc, "remove_otherwise", %{"id" => id} = op) when is_binary(id) do
+    update_container(doc, id, :choice, op, &{:ok, Map.delete(&1, "otherwise")})
+  end
+
+  defp run(doc, "add_catch", %{"id" => id} = op) when is_binary(id) do
+    {eid, doc} = take_eid(doc, op["catch"], "c")
+    handler = %{@eid => eid, "errors" => [], "when" => [], "steps" => [], "then" => "continue"}
+
+    update_container(doc, id, :try, op, fn node ->
+      {:ok, Map.update(node, "catches", [handler], &(&1 ++ [handler]))}
+    end)
+    |> with_op_field("catch", eid)
+  end
+
+  defp run(doc, "remove_catch", %{"id" => id, "catch" => eid} = op) when is_binary(id) do
+    update_container(doc, id, :try, op, &remove_part(&1, "catches", eid))
+  end
+
+  defp run(doc, "set_catch", %{"id" => id, "catch" => eid, "field" => field} = op)
+       when is_binary(id) and field in @catch_fields do
+    with {:ok, value} <- catch_value(field, op["value"]) do
+      update_container(doc, id, :try, op, fn node ->
+        update_part(node, "catches", eid, &{:ok, Map.put(&1, field, value)})
+      end)
+    end
+  end
+
+  defp run(doc, "add_condition", %{"owner" => owner, "condition" => condition} = op)
+       when is_binary(owner) and is_map(condition) do
+    {eid, doc} = take_eid(doc, condition[@eid], "cond")
+    condition = condition |> stringify() |> Map.put(@eid, eid)
+    op = Map.put(op, "condition", condition)
+
+    if owner == "match" do
+      {:ok, Map.update(doc, "conditions", [condition], &(&1 ++ [condition])), op}
+    else
+      case update_parts(doc, fn part ->
+             if part[@eid] == owner,
+               do:
+                 {:found, Map.update(part, "when", [condition], &(List.wrap(&1) ++ [condition]))}
+           end) do
+        {:ok, doc} -> {:ok, doc, op}
+        :not_found -> {:error, :gone}
+      end
+    end
+  end
+
+  defp run(doc, "remove_condition", %{"id" => eid} = op) when is_binary(eid) do
+    update_condition_list(doc, eid, op, fn list ->
+      {:ok, Enum.reject(list, &(&1[@eid] == eid))}
+    end)
+  end
+
+  defp run(doc, "set_condition", %{"id" => eid, "field" => field} = op)
+       when is_binary(eid) and is_binary(field) and field != @eid do
+    update_condition_list(doc, eid, op, fn list ->
+      {:ok,
+       Enum.map(list, fn condition ->
+         if condition[@eid] == eid,
+           do: put_condition_field(condition, field, op["value"]),
+           else: condition
+       end)}
+    end)
+  end
+
+  defp run(doc, "replace_condition", %{"id" => eid, "condition" => condition} = op)
+       when is_binary(eid) and is_map(condition) do
+    condition = condition |> stringify() |> Map.put(@eid, eid)
+
+    update_condition_list(doc, eid, Map.put(op, "condition", condition), fn list ->
+      {:ok, Enum.map(list, &if(&1[@eid] == eid, do: condition, else: &1))}
+    end)
+  end
+
+  defp run(doc, "set_meta", %{"field" => field} = op) when field in @meta_fields do
+    {:ok, Map.put(doc, field, op["value"]), op}
+  end
+
+  defp run(_doc, "set_meta", _op),
+    do: {:error, {:invalid, "set_meta takes a field in #{Enum.join(@meta_fields, ", ")}"}}
+
+  defp run(doc, "set_label", %{"key" => key} = op) when is_binary(key) and key != "" do
+    {:ok, Map.update(doc, "labels", %{key => op["value"]}, &Map.put(&1 || %{}, key, op["value"])),
+     op}
+  end
+
+  defp run(doc, "remove_label", %{"key" => key} = op) when is_binary(key) do
+    {:ok, Map.update(doc, "labels", %{}, &Map.delete(&1 || %{}, key)), op}
+  end
+
+  defp run(doc, "set_linked_exchange", op) do
+    case op["exchange_id"] do
+      id when is_binary(id) or is_nil(id) -> {:ok, Map.put(doc, "source_exchange_id", id), op}
+      _other -> {:error, {:invalid, "exchange_id must be a string or null"}}
+    end
+  end
+
+  defp run(_doc, type, _op), do: {:error, {:invalid, "unknown or incomplete operation #{type}"}}
+
+  # ── nodes ───────────────────────────────────────────────────────────────
+
+  # A node inserted by a client: string keys, an id when it has none (a
+  # step's `default_id/2`, a container's `choice-<n>`/`try-<n>`), every
+  # branch, catch and condition in it given an editing id, its plugins
+  # checked against the section it goes to.
+  defp prepare_node(doc, node, section) do
+    with :ok <- check_new_node(node, section),
+         :ok <- check_new_ids(doc, node) do
+      [node] = assign_new_ids([node], ids(doc))
+      {[node], doc} = mint_nodes([node], doc)
+      {:ok, node, doc}
+    end
+  end
+
+  defp check_new_node(node, section) do
+    node
+    |> List.wrap()
+    |> Node.steps_in()
+    |> Enum.find_value(:ok, fn step -> step_refusal(step, section) end)
+  end
+
+  defp step_refusal(step, section) do
+    with plugin_id when is_binary(plugin_id) <- step["plugin"],
+         {:ok, plugin} <- Plugins.fetch(plugin_id),
+         true <- Plugins.licensed?(plugin),
+         true <- Plugins.allowed_in?(plugin, section) do
+      nil
+    else
+      _ -> {:error, {:invalid, "plugin #{inspect(step["plugin"])} cannot be used in #{section}"}}
+    end
+  end
+
+  defp check_section(node, section),
+    do: check_new_node(node, section)
+
+  defp check_new_ids(doc, node) do
+    taken = MapSet.new(ids(doc))
+
+    case Enum.find(Node.ids([node]), &MapSet.member?(taken, &1)) do
+      nil -> :ok
+      id -> {:error, {:invalid, "id #{id} is already used in this pipeline"}}
+    end
+  end
+
+  defp assign_new_ids(nodes, taken) do
+    {nodes, _taken} =
+      Node.map_reduce_tree(nodes, MapSet.new(taken), fn node, taken ->
+        case Node.id(node) do
+          nil ->
+            base =
+              case Node.type(node) do
+                :step -> node["plugin"]
+                type -> Atom.to_string(type)
+              end
+
+            id = Step.default_id(base, taken)
+            {Map.put(node, "id", id), MapSet.put(taken, id)}
+
+          id ->
+            {node, MapSet.put(taken, id)}
+        end
+      end)
+
+    nodes
+  end
+
+  defp check_node_field(doc, id, "step_id", value) do
+    cond do
+      not is_binary(value) ->
+        {:error, {:invalid, "a node id must be a string"}}
+
+      error = Step.id_error(value) ->
+        {:error, {:invalid, error}}
+
+      value != id and value in ids(doc) ->
+        {:error, {:invalid, "id #{value} is already used in this pipeline"}}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp check_node_field(_doc, _id, "description", value)
+       when not is_binary(value) and not is_nil(value),
+       do: {:error, {:invalid, "description must be text"}}
+
+  defp check_node_field(_doc, _id, "enabled", value) when not is_boolean(value),
+    do: {:error, {:invalid, "enabled must be true or false"}}
+
+  defp check_node_field(_doc, _id, "on_error", value) when value not in ["fail", "continue"],
+    do: {:error, {:invalid, "on_error must be fail or continue"}}
+
+  defp check_node_field(_doc, _id, _field, _value), do: :ok
+
+  defp put_node_field(node, "step_id", value), do: Map.put(node, "id", value)
+  defp put_node_field(node, "enabled", true), do: Map.delete(node, "enabled")
+  defp put_node_field(node, "enabled", false), do: Map.put(node, "enabled", false)
+  defp put_node_field(node, "on_error", "continue"), do: Map.put(node, "on_error", "continue")
+  defp put_node_field(node, "on_error", _fail), do: Map.delete(node, "on_error")
+
+  defp put_node_field(node, "timeout_ms", value) do
+    case timeout(value) do
+      nil -> Map.delete(node, "timeout_ms")
+      value -> Map.put(node, "timeout_ms", value)
+    end
+  end
+
+  defp put_node_field(node, "description", value) do
+    {:ok, node} = put_text(node, "description", value)
+    node
+  end
+
+  # A typed timeout is kept as typed when it is not a number, so the save
+  # check reports it on the step.
+  defp timeout(value) when is_integer(value), do: value
+  defp timeout(nil), do: nil
+
+  defp timeout(value) when is_binary(value) do
+    case String.trim(value) do
+      "" ->
+        nil
+
+      trimmed ->
+        case Integer.parse(trimmed) do
+          {integer, ""} -> integer
+          _ -> trimmed
+        end
+    end
+  end
+
+  defp timeout(value), do: value
+
+  defp put_text(map, key, value) do
+    case value do
+      text when is_binary(text) ->
+        if String.trim(text) == "",
+          do: {:ok, Map.delete(map, key)},
+          else: {:ok, Map.put(map, key, text)}
+
+      nil ->
+        {:ok, Map.delete(map, key)}
+
+      _other ->
+        {:error, {:invalid, "#{key} must be text"}}
+    end
+  end
+
+  defp branch_key("step_id"), do: "id"
+  defp branch_key(field), do: field
+
+  defp check_branch_id(_doc, value) when value in [nil, ""], do: :ok
+
+  defp check_branch_id(_doc, value) when is_binary(value) do
+    case Step.id_error(value) do
+      nil -> :ok
+      error -> {:error, {:invalid, error}}
+    end
+  end
+
+  defp check_branch_id(_doc, _value), do: {:error, {:invalid, "a branch id must be text"}}
+
+  defp catch_value("then", value) when value in ["continue", "propagate"], do: {:ok, value}
+  defp catch_value("then", _value), do: {:error, {:invalid, "then must be continue or propagate"}}
+
+  defp catch_value("errors", value) when is_binary(value) do
+    {:ok, value |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))}
+  end
+
+  defp catch_value("errors", value) when is_list(value) do
+    if Enum.all?(value, &is_binary/1),
+      do: {:ok, value},
+      else: {:error, {:invalid, "errors must be a list of error types"}}
+  end
+
+  defp catch_value("errors", _value),
+    do: {:error, {:invalid, "errors must be a list of error types"}}
+
+  defp put_condition_field(condition, field, nil), do: Map.delete(condition, field)
+  defp put_condition_field(condition, field, value), do: Map.put(condition, field, value)
+
+  # ── containers and their parts ──────────────────────────────────────────
+
+  defp update_container(doc, id, type, op, fun) do
+    update_node(
+      doc,
+      id,
+      fn node ->
+        if Node.type(node) == type,
+          do: fun.(node),
+          else: {:error, {:invalid, "#{id} is not a #{type}"}}
+      end,
+      op
+    )
+  end
+
+  defp with_op_field({:ok, doc, op}, field, value), do: {:ok, doc, Map.put(op, field, value)}
+  defp with_op_field(error, _field, _value), do: error
+
+  defp remove_part(node, key, eid) do
+    parts = node[key] || []
+
+    if Enum.any?(parts, &(&1[@eid] == eid)),
+      do: {:ok, Map.put(node, key, Enum.reject(parts, &(&1[@eid] == eid)))},
+      else: {:error, :gone}
+  end
+
+  defp update_part(node, key, eid, fun) do
+    parts = node[key] || []
+
+    case Enum.find_index(parts, &(&1[@eid] == eid)) do
+      nil ->
+        {:error, :gone}
+
+      index ->
+        with {:ok, part} <- fun.(Enum.at(parts, index)) do
+          {:ok, Map.put(node, key, List.replace_at(parts, index, part))}
+        end
+    end
+  end
+
+  # Calls `fun` on every branch and catch until it answers `{:found, part}`.
+  defp update_parts(doc, fun) do
+    {doc, found} =
+      reduce_lists(doc, false, fn list, _path, found ->
+        if found do
+          {list, found}
+        else
+          Enum.map_reduce(list, false, fn node, found ->
+            if found, do: {node, found}, else: replace_part_in(node, fun)
+          end)
+        end
+      end)
+
+    if found, do: {:ok, doc}, else: :not_found
+  end
+
+  defp replace_part_in(node, fun) do
+    key =
+      case Node.type(node) do
+        :choice -> "branches"
+        :try -> "catches"
+        :step -> nil
+      end
+
+    parts = (key && node[key]) || []
+
+    Enum.with_index(parts)
+    |> Enum.find_value({node, false}, fn {part, index} ->
+      case fun.(part) do
+        {:found, part} -> {Map.put(node, key, List.replace_at(parts, index, part)), true}
+        _ -> nil
+      end
+    end)
+  end
+
+  # The list holding the condition `eid` (the match conditions, or a
+  # branch's or catch's `when`), rebuilt by `fun`.
+  defp update_condition_list(doc, eid, op, fun) do
+    if Enum.any?(doc["conditions"] || [], &(&1[@eid] == eid)) do
+      with {:ok, list} <- fun.(doc["conditions"]) do
+        {:ok, Map.put(doc, "conditions", list), op}
+      end
+    else
+      result =
+        update_parts(doc, fn part ->
+          conditions = List.wrap(part["when"])
+
+          if Enum.any?(conditions, &(&1[@eid] == eid)) do
+            {:ok, list} = fun.(conditions)
+            {:found, Map.put(part, "when", list)}
+          end
+        end)
+
+      case result do
+        {:ok, doc} -> {:ok, doc, op}
+        :not_found -> {:error, :gone}
+      end
+    end
+  end
+
+  # ── lists ───────────────────────────────────────────────────────────────
+
+  # Visits every list of the document, a section first and then the lists
+  # of the nodes it holds, depth first. `fun.(list, path, acc)` returns
+  # the list to keep and the accumulator; the nodes of the returned list
+  # are visited next.
+  defp reduce_lists(doc, acc, fun) do
+    Enum.reduce(Sections.names(), {doc, acc}, fn name, {doc, acc} ->
+      {list, acc} = reduce_list(List.wrap(doc[name]), name, acc, fun)
+      {Map.put(doc, name, list), acc}
+    end)
+  end
+
+  defp reduce_list(list, path, acc, fun) do
+    {list, acc} = fun.(list, path, acc)
+
+    Enum.map_reduce(list, acc, fn node, acc ->
+      map_child_lists(node, acc, fn child, label, acc ->
+        reduce_list(child, "#{Node.id(node)}/#{label}", acc, fun)
+      end)
+    end)
+  end
+
+  defp map_child_lists(node, acc, fun) when is_map(node) do
+    case Node.type(node) do
+      :step ->
+        {node, acc}
+
+      :choice ->
+        {branches, acc} =
+          Enum.map_reduce(List.wrap(node["branches"]), acc, fn branch, acc ->
+            {steps, acc} = fun.(List.wrap(branch["steps"]), "branches/#{branch[@eid]}", acc)
+            {Map.put(branch, "steps", steps), acc}
+          end)
+
+        node = Map.put(node, "branches", branches)
+
+        case node["otherwise"] do
+          list when is_list(list) ->
+            {list, acc} = fun.(list, "otherwise", acc)
+            {Map.put(node, "otherwise", list), acc}
+
+          _ ->
+            {node, acc}
+        end
+
+      :try ->
+        {steps, acc} = fun.(List.wrap(node["steps"]), "steps", acc)
+
+        {catches, acc} =
+          Enum.map_reduce(List.wrap(node["catches"]), acc, fn handler, acc ->
+            {steps, acc} = fun.(List.wrap(handler["steps"]), "catches/#{handler[@eid]}", acc)
+            {Map.put(handler, "steps", steps), acc}
+          end)
+
+        {node |> Map.put("steps", steps) |> Map.put("catches", catches), acc}
+    end
+  end
+
+  defp map_child_lists(node, acc, _fun), do: {node, acc}
+
+  defp check_list(doc, path) do
+    if list(doc, path) == nil, do: {:error, :gone}, else: :ok
+  end
+
+  defp update_list(doc, path, fun) do
+    {doc, result} =
+      reduce_lists(doc, :not_found, fn list, list_path, acc ->
+        if list_path == path and acc == :not_found do
+          case fun.(list) do
+            {:ok, list} -> {list, :ok}
+            error -> {list, error}
+          end
+        else
+          {list, acc}
+        end
+      end)
+
+    case result do
+      :ok -> {:ok, doc}
+      :not_found -> {:error, :gone}
+      error -> error
+    end
+  end
+
+  # The section a list path sits in.
+  defp section_of(doc, path) do
+    if path in Sections.names() do
+      path
+    else
+      [container_id | _] = String.split(path, "/", parts: 2)
+
+      Enum.find(Sections.names(), fn name ->
+        container_id in Node.ids(List.wrap(doc[name]))
+      end)
+    end
+  end
+
+  defp update_node(doc, id, fun, op) do
+    {doc, result} =
+      reduce_lists(doc, :not_found, fn list, _path, acc ->
+        case acc == :not_found && Enum.find_index(list, &(Node.id(&1) == id)) do
+          index when is_integer(index) ->
+            case fun.(Enum.at(list, index)) do
+              {:ok, node} -> {List.replace_at(list, index, node), :ok}
+              error -> {list, error}
+            end
+
+          _ ->
+            {list, acc}
+        end
+      end)
+
+    case result do
+      :ok -> {:ok, doc, op}
+      :not_found -> {:error, :gone}
+      error -> error
+    end
+  end
+
+  defp pop_node(doc, id) do
+    reduce_lists(doc, nil, fn list, _path, found ->
+      case found == nil && Enum.find_index(list, &(Node.id(&1) == id)) do
+        index when is_integer(index) -> {List.delete_at(list, index), Enum.at(list, index)}
+        _ -> {list, found}
+      end
+    end)
+    |> then(fn {doc, found} -> {found, doc} end)
+  end
+
+  defp clamp(index, list) when is_integer(index) and index >= 0, do: min(index, length(list))
+  defp clamp(_index, list), do: length(list)
+
+  # ── editing ids ─────────────────────────────────────────────────────────
+
+  defp mint_missing(doc) do
+    {conditions, doc} = mint_conditions(doc["conditions"], doc)
+    doc = Map.put(doc, "conditions", conditions)
+
+    Enum.reduce(Sections.names(), doc, fn name, doc ->
+      {nodes, doc} = mint_nodes(doc[name], doc)
+      Map.put(doc, name, nodes)
+    end)
+  end
+
+  defp mint_nodes(nodes, doc) do
+    Node.map_reduce_tree(List.wrap(nodes), doc, fn node, doc ->
+      case Node.type(node) do
+        :choice -> mint_parts(node, "branches", "b", doc)
+        :try -> mint_parts(node, "catches", "c", doc)
+        :step -> {node, doc}
+      end
+    end)
+  end
+
+  defp mint_parts(node, key, prefix, doc) do
+    {parts, doc} =
+      Enum.map_reduce(List.wrap(node[key]), doc, fn part, doc ->
+        {eid, doc} = take_eid(doc, part[@eid], prefix)
+        {conditions, doc} = mint_conditions(part["when"], doc)
+        {part |> Map.put(@eid, eid) |> Map.put("when", conditions), doc}
+      end)
+
+    {Map.put(node, key, parts), doc}
+  end
+
+  defp mint_conditions(conditions, doc) do
+    Enum.map_reduce(List.wrap(conditions), doc, fn condition, doc ->
+      {eid, doc} = take_eid(doc, condition[@eid], "cond")
+      {Map.put(condition, @eid, eid), doc}
+    end)
+  end
+
+  # An editing id: the one given, else the next from the counter.
+  defp take_eid(doc, given, _prefix) when is_binary(given) and given != "" do
+    {given, bump_past(doc, given)}
+  end
+
+  defp take_eid(doc, _given, prefix) do
+    seq = (doc[@seq] || 0) + 1
+    {"#{prefix}-#{seq}", Map.put(doc, @seq, seq)}
+  end
+
+  # A given id from the counter's series moves the counter past it, so a
+  # client replaying an applied operation leaves the same counter.
+  defp bump_past(doc, given) do
+    case Regex.run(~r/-(\d+)\z/, given) do
+      [_, digits] ->
+        Map.update(doc, @seq, String.to_integer(digits), &max(&1, String.to_integer(digits)))
+
+      _ ->
+        doc
+    end
+  end
+
+  # ── stripping ───────────────────────────────────────────────────────────
+
+  defp strip_nodes(nodes) do
+    Node.map_tree(List.wrap(nodes), "", fn node, _path ->
+      case Node.type(node) do
+        :choice ->
+          Map.update(node, "branches", [], &Enum.map(&1, fn part -> strip_part(part) end))
+
+        :try ->
+          Map.update(node, "catches", [], &Enum.map(&1, fn part -> strip_catch(part) end))
+
+        :step ->
+          node
+      end
+    end)
+  end
+
+  # A catch is stored without an empty `errors` or `when`: none means any
+  # error, unconditionally.
+  defp strip_catch(part) do
+    part
+    |> strip_part()
+    |> Map.reject(fn {key, value} -> key in ["errors", "when"] and value == [] end)
+  end
+
+  defp strip_part(part) do
+    part
+    |> strip()
+    |> Map.update("when", [], &Enum.map(List.wrap(&1), fn condition -> strip(condition) end))
+  end
+
+  defp strip(map) when is_map(map), do: Map.delete(map, @eid)
+
+  # ── helpers ─────────────────────────────────────────────────────────────
+
+  # Conditions as a list; the condition editor's map of key to condition
+  # gives its values.
+  defp condition_list(conditions) when is_list(conditions), do: Enum.filter(conditions, &is_map/1)
+  defp condition_list(%{} = conditions), do: conditions |> Map.values() |> Enum.filter(&is_map/1)
+  defp condition_list(_conditions), do: []
+
+  defp read(map, field) do
+    case Map.fetch(map, field) do
+      {:ok, value} -> value
+      :error -> Map.get(map, String.to_existing_atom(field))
+    end
+  end
+
+  defp stringify(%_{} = struct), do: struct
+
+  defp stringify(map) when is_map(map),
+    do: Map.new(map, fn {key, value} -> {to_string(key), stringify(value)} end)
+
+  defp stringify(list) when is_list(list), do: Enum.map(list, &stringify/1)
+  defp stringify(other), do: other
+end

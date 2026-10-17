@@ -90,6 +90,110 @@ pauses timers when the browser tab is hidden, lets the process hibernate,
 and shows a short "woke up" indicator when the tab returns after long
 enough that hibernation happened.
 
+=== Editing sessions
+
+While the pipeline editor is open, the pipeline's working copy lives in an
+editing session, `Editing.Session`: one process per open document, keyed
+`{tenant_id, kind, document_id}`, where `document_id` is the pipeline id
+or `new:<uuid>` for a pipeline not saved yet. `Editing.Sessions.open/2`
+finds the session in `Editing.SessionRegistry` or starts it under
+`Editing.SessionSupervisor` (at most 200 children per instance); both are
+children of the application supervisor next to `LiveViewRegistry`, outside
+the proxy and recording supervisors. A session is `:transient` and stops
+`:editing_idle_ms` after its last client left (ten minutes; 100 ms in the
+test environment, where every editor test starts one). A stopped session
+loses nothing: the working copy is in its draft row.
+
+The working copy is an `Editing.Document`: the pipeline in its stored
+shape, string keys, the fields the `:update` action accepts. Steps and
+containers are addressed by their stored ids; branches, catches and
+conditions, which have none a client could address, get an editing id
+under `"_eid"` (`b-<n>`, `c-<n>`, `cond-<n>`) for the life of the draft,
+stripped by `Document.to_stored/1` before anything is saved. Every change
+is an operation (`insert_node`, `move_node`, `set_node`, `set_settings`,
+`add_branch`, `set_meta` and so on, listed in `Document`'s moduledoc and
+the feature's session-protocol contract) applied by the pure
+`Document.apply/2`. There is no merging: a field set twice keeps the
+second value, and an operation on something removed is refused as `:gone`.
+
+ifdef::env-github[]
+image::images/editing-session.svg[editing session]
+endif::[]
+ifndef::env-github[]
+[mermaid, target=editing-session, format=svg]
+....
+sequenceDiagram
+    participant E as PipelinesLive.Editor
+    participant S as Editing.Session
+    participant D as editing_drafts row
+    participant P as Pipeline :update
+    E->>E: change its own state (EditorTree, form)
+    E->>E: EditorSync.assign_ids, Editing.Diff.diff
+    E->>S: Session.apply(op) per operation
+    S->>D: apply_op, rev = base_rev + 1 (filter rev == base_rev)
+    S-->>E: {:editing, key, {:ops, rev, ops}} to every client
+    E->>S: Session.commit (Update)
+    S->>P: for_update(:update, to_stored, expected_updated_at) as the saver
+    S->>D: rebase, rev + 1, dirty = false
+    S-->>E: {:committed, info}, {:resync, snapshot}
+....
+endif::[]
+
+*The draft row.* `Editing.Draft` (`editing_drafts`) holds the document,
+`rev`, `dirty`, the stored pipeline's `updated_at` and latest version id
+when the draft started (`base_updated_at`, `base_version_id`), whether it
+diverged, and a log of the last 500 operations (what and where, who and
+when; never a value, since settings can hold secrets). The session writes
+every operation to the row before it broadcasts it. `apply_op` carries
+`Ash.Changeset.filter(rev == ^base_rev)`, so a row another instance's
+session moved updates nothing and AshPostgres raises
+`Ash.Error.Changes.StaleRecord`; the session reloads the row, applies the
+operation again on it and sends its clients `{:resync, snapshot}`. That
+compare-and-set is what keeps two instances apart without a cluster
+(<<multi-instance>>): their sessions lag, they never diverge. `rev` only
+grows; a save and *Take theirs* advance it with `rebase`. Nothing deletes
+a draft by age: a save, *Discard* on the list, or the pipeline's destroy
+(`Pipelines.Changes.DiscardEditingDraft`) does, and so does a session
+that idles out on a `new:` key, whose draft nobody can reopen.
+`Editing.Client` (`editing_clients`) is in place for presence across
+instances; phase 1 of the feature does not write it yet.
+
+*Saving.* `Session.commit/3` re-reads the pipeline and refuses with
+`{:base_moved, info}` when its `updated_at` is not the draft's base. It
+then runs the pipeline's own `:update` (or `:create` for a `new:` key) as
+the saving user with `expected_updated_at` set, so every change of a
+save runs as before (validation, `ClearCacheAfterChange`, the paper
+trail) and a write that slipped in between the check and the update is
+refused the same way (`Pipelines.Errors.StalePipeline`). The session also
+subscribes to `"pipelines:<tenant_id>"`: on `{:pipeline_changed, _}` it
+re-reads its pipeline, and a moved `updated_at` either marks the draft
+diverged and sends `{:diverged, info}` (unsaved edits) or rebases the
+draft quietly (none). `resolve_divergence/3` is *Take theirs* (rebase on
+the stored pipeline) or *Overwrite* (commit with the base check skipped).
+
+*The editor as a client.* `PipelinesLive.Editor` keeps its own state for
+the page and edits it as before; every event goes through one
+`handle_event/3` that runs the handler and then `sync_session/1`.
+`EditorSync.assign_ids/3` gives everything new in the editor the id the
+session will know it by (a typed step id when it is a free slug, else
+`Step.default_id/2`; a branch, catch or condition its editor key), so the
+editor never waits for the session to name what it added.
+`EditorSync.wanted/1` reads the editor as a document, `Editing.Diff.diff/2`
+turns the difference into operations, applying each to a working copy so
+positions are right, and reports the ones the reducer refuses (a
+malformed or taken step id) instead of sending them; such a change stays
+on the page with its error and blocks Update. The editor joins on its
+connected render, from the session's snapshot, so a draft reopens as it
+was left; the session's messages reach the page's process and
+`PipelinesLive.Index` forwards them to the component with `send_update`.
+Update keeps the editor open; *Save and close* commits with `close: true`.
+A page that could not reach a session edits without one and saves through
+the action directly, as before.
+
+In tests a session inherits its opener's `$callers` and settings-cache
+instance (`SettingsCache.instance_pdict_entries/0`), as a Task would, so
+it reaches the opener's sandboxed connection.
+
 === Bounded queries
 
 Traffic tables are bounded in the query, never sliced in memory. Three

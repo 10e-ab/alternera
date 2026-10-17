@@ -163,7 +163,12 @@ passes a save:
    exchange, as the editor's preview does: whether it matches, the
    request and response before and after, the bodies and what each step
    did. Nothing is sent.
-4. `create_pipeline` or `update_pipeline` saves it.
+4. `create_pipeline` or `update_pipeline` saves it. Give
+   `update_pipeline` the pipeline's `updated_at` as you last read it in
+   `expected_updated_at`, and an update made since (someone in the
+   editor, another assistant) is refused instead of overwritten: the
+   error starts with `stale` and names the current `updated_at` and who
+   saved it. Read the pipeline again and apply your change to that.
 5. `match_test_pipelines` runs a request you describe through the
    tenant's saved pipelines, as the editor's Test tab does, and lists
    every pipeline that matched with what its steps did.

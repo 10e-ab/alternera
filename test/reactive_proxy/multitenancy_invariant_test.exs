@@ -87,7 +87,8 @@ defmodule ReactiveProxy.MultitenancyInvariantTest do
     ReactiveProxy.Testing,
     ReactiveProxy.Observatory,
     ReactiveProxy.Mcp,
-    ReactiveProxy.Search
+    ReactiveProxy.Search,
+    ReactiveProxy.Editing
   ]
 
   test "every Ash resource with a tenant_id attribute uses attribute multitenancy on tenant_id" do

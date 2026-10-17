@@ -191,6 +191,12 @@ recorded exchange exactly as the UI does, `POST
 `POST /tenants/:tenant_id/proxy-client-certificates/generate` returns a
 generated access certificate's private key once in the response `meta`.
 
+A pipeline `PATCH` may carry `expected_updated_at`, the pipeline's
+`updated_at` as the program last read it. When the pipeline was saved
+since, the answer is `409` with the code `stale`, and the error's `meta`
+gives the current `updated_at` and who saved it; nothing is written.
+Without it a `PATCH` writes whatever was saved in between.
+
 Four pipeline routes give a program what the
 [pipeline editor](pipelines.md) gives a person, and answer as the MCP
 tools of the same purpose do ([Using MCP](mcp.md#building-a-pipeline-from-a-program)):

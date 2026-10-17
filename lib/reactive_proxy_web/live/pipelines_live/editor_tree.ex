@@ -97,6 +97,135 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
     end)
   end
 
+  @doc """
+  The editor's sections from an editing session's document
+  (`ReactiveProxy.Editing.Document`), reusing the keys of `previous` (the
+  tree the editor showed) for every node, branch, catch and condition it
+  still has, by document id: a step's plugin editor keeps its component,
+  a collapsed node stays collapsed, a condition row keeps its inputs.
+  """
+  @spec from_document(map(), sections() | nil, function()) :: sections()
+  def from_document(doc, previous, skipped \\ fn _plugin, _settings, _section -> [] end) do
+    fresh = from_pipeline(doc, skipped)
+    known = known_keys(previous || %{})
+    Map.new(fresh, fn {name, nodes} -> {name, Enum.map(nodes, &rekey(&1, known))} end)
+  end
+
+  defp known_keys(sections) do
+    sections
+    |> Map.values()
+    |> List.flatten()
+    |> Enum.reduce(%{}, &collect_keys/2)
+  end
+
+  defp collect_keys(node, acc) do
+    acc =
+      case Map.get(node, :doc_id) do
+        nil -> acc
+        id -> Map.put(acc, {:node, id}, Map.take(node, [:key, :collapsed, :generated]))
+      end
+
+    acc = collect_container_lists(node, acc)
+
+    node
+    |> parts()
+    |> Enum.reduce(acc, fn {kind, part}, acc ->
+      acc =
+        case Map.get(part, :eid) do
+          nil -> acc
+          eid -> Map.put(acc, {kind, eid}, Map.take(part, [:key, :collapsed]))
+        end
+
+      acc = collect_condition_keys(Map.get(part, :conditions, %{}), acc)
+      Enum.reduce(part_nodes(kind, part), acc, &collect_keys/2)
+    end)
+  end
+
+  defp collect_condition_keys(conditions, acc) do
+    Enum.reduce(conditions, acc, fn {key, condition}, acc ->
+      case is_map(condition) && Map.get(condition, "_eid") do
+        eid when is_binary(eid) -> Map.put(acc, {:condition, eid}, key)
+        _ -> acc
+      end
+    end)
+  end
+
+  defp rekey(node, known) do
+    node =
+      case Map.get(known, {:node, node.doc_id}) do
+        nil -> node
+        kept -> Map.merge(node, kept)
+      end
+
+    case node.kind do
+      :step ->
+        node
+
+      :choice ->
+        %{
+          node
+          | branches: Enum.map(node.branches, &rekey_part(&1, :branch, known)),
+            otherwise: node.otherwise && Enum.map(node.otherwise, &rekey(&1, known))
+        }
+
+      :try ->
+        %{
+          node
+          | steps: Enum.map(node.steps, &rekey(&1, known)),
+            catches: Enum.map(node.catches, &rekey_part(&1, :catch, known))
+        }
+    end
+  end
+
+  defp rekey_part(part, kind, known) do
+    part =
+      case Map.get(known, {kind, part.eid}) do
+        nil -> part
+        kept -> Map.merge(part, kept)
+      end
+
+    %{
+      part
+      | conditions: rekey_conditions(part.conditions, known),
+        steps: Enum.map(part.steps, &rekey(&1, known))
+    }
+  end
+
+  @doc """
+  A condition map rebuilt with the keys `known` gives their `"_eid"`
+  (`from_document/3`); `known` may also be a condition map the editor
+  showed.
+  """
+  @spec rekey_conditions(map(), map()) :: map()
+  def rekey_conditions(conditions, known) do
+    known =
+      if Enum.any?(Map.keys(known), &is_binary/1),
+        do: collect_condition_keys(known, %{}),
+        else: known
+
+    Map.new(conditions, fn {key, condition} ->
+      case Map.get(known, {:condition, is_map(condition) && Map.get(condition, "_eid")}) do
+        nil -> {key, condition}
+        kept -> {kept, condition}
+      end
+    end)
+  end
+
+  defp parts(%{kind: :choice} = node), do: Enum.map(node.branches, &{:branch, &1})
+  defp parts(%{kind: :try} = node), do: Enum.map(node.catches, &{:catch, &1})
+  defp parts(_node), do: []
+
+  defp part_nodes(_kind, part), do: Map.get(part, :steps, [])
+
+  # The otherwise list and a try's body hold nodes outside any part.
+  defp collect_container_lists(%{kind: :choice, otherwise: list}, acc) when is_list(list),
+    do: Enum.reduce(list, acc, &collect_keys/2)
+
+  defp collect_container_lists(%{kind: :try, steps: steps}, acc),
+    do: Enum.reduce(steps, acc, &collect_keys/2)
+
+  defp collect_container_lists(_node, acc), do: acc
+
   @doc "The editor nodes of a stored list (`from_pipeline/2`)."
   @spec editor_nodes(term(), String.t(), function()) :: [node_map()]
   def editor_nodes(nodes, section, skipped) when is_list(nodes) do
@@ -129,6 +258,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
         plugin
         |> new_step(settings, text(normalized, "id"))
         |> Map.merge(%{
+          doc_id: doc_id(Map.get(normalized, "id")),
           description: text(normalized, "description"),
           enabled: Step.enabled?(normalized),
           on_error:
@@ -155,6 +285,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
       |> Enum.map(fn branch ->
         %{
           key: new_key("b"),
+          eid: Map.get(branch, "_eid"),
           step_id: text_value(get(branch, "id")),
           description: text_value(get(branch, "description")),
           collapsed: false,
@@ -183,6 +314,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
       |> Enum.map(fn handler ->
         %{
           key: new_key("c"),
+          eid: Map.get(handler, "_eid"),
           errors: handler |> get("errors") |> List.wrap() |> Enum.map_join(", ", &to_string/1),
           collapsed: false,
           conditions: conditions_map(get(handler, "when")),
@@ -200,6 +332,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
     %{
       kind: kind,
       key: new_key("n"),
+      doc_id: doc_id(get(node, "id")),
       step_id: text_value(get(node, "id")),
       description: text_value(get(node, "description")),
       enabled: get(node, "enabled") != false,
@@ -298,6 +431,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
 
   defp conditions_map(_conditions), do: %{}
 
+  defp doc_id(id) when is_binary(id) and id != "", do: id
+  defp doc_id(_id), do: nil
+
   defp text(map, key) do
     case Map.fetch(map, key) do
       {:ok, value} -> text_value(value)
@@ -336,56 +472,108 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
     end)
   end
 
+  @doc """
+  The sections as the editing session's document holds them
+  (`ReactiveProxy.Editing.Document`): as `to_stored/2`, but every node
+  under the id the session knows it by (`doc_id`), with the id typed in
+  the editor as `"_rename"` when it differs, and every branch, catch and
+  condition with its `"_eid"`. Every node, branch, catch and condition
+  must have its ids (`ReactiveProxyWeb.PipelinesLive.EditorSync.assign_ids/3`).
+  """
+  @spec to_document(sections(), (String.t(), map() -> map())) :: %{String.t() => [map()]}
+  def to_document(sections, strip) do
+    Map.new(section_names(), fn name ->
+      {name, Enum.map(Map.get(sections, name, []), &stored_node(&1, strip, true))}
+    end)
+  end
+
   @doc "One list of editor nodes in its stored form (`to_stored/2`)."
   @spec stored_nodes([node_map()], function()) :: [map()]
-  def stored_nodes(nodes, strip), do: Enum.map(nodes, &stored_node(&1, strip))
+  def stored_nodes(nodes, strip), do: Enum.map(nodes, &stored_node(&1, strip, false))
 
-  defp stored_node(%{kind: :step} = step, strip) do
+  defp stored_nodes(nodes, strip, ids?), do: Enum.map(nodes, &stored_node(&1, strip, ids?))
+
+  defp stored_node(%{kind: :step} = step, strip, ids?) do
     %{"plugin" => step.plugin, "settings" => strip.(step.plugin, step.settings || %{})}
-    |> identity(step)
+    |> identity(step, ids?)
     |> put_policy(Map.get(step, :on_error))
     |> put_timeout(Map.get(step, :timeout_ms))
   end
 
-  defp stored_node(%{kind: :choice} = choice, strip) do
+  defp stored_node(%{kind: :choice} = choice, strip, ids?) do
     stored =
       %{
         "type" => "choice",
         "branches" =>
           Enum.map(choice.branches, fn branch ->
             %{
-              "when" => conditions_list(branch.conditions),
-              "steps" => stored_nodes(branch.steps, strip)
+              "when" => conditions_list(branch.conditions, ids?),
+              "steps" => stored_nodes(branch.steps, strip, ids?)
             }
             |> put_typed("id", Map.get(branch, :step_id))
             |> put_typed("description", Map.get(branch, :description))
+            |> put_eid(branch, ids?)
           end)
       }
-      |> identity(choice)
+      |> identity(choice, ids?)
 
     case choice.otherwise do
       nil -> stored
-      list -> Map.put(stored, "otherwise", stored_nodes(list, strip))
+      list -> Map.put(stored, "otherwise", stored_nodes(list, strip, ids?))
     end
   end
 
-  defp stored_node(%{kind: :try} = node, strip) do
+  defp stored_node(%{kind: :try} = node, strip, ids?) do
     %{
       "type" => "try",
-      "steps" => stored_nodes(node.steps, strip),
+      "steps" => stored_nodes(node.steps, strip, ids?),
       "catches" =>
         Enum.map(node.catches, fn handler ->
-          %{"steps" => stored_nodes(handler.steps, strip), "then" => handler.then}
-          |> put_list("errors", error_types(handler.errors))
-          |> put_list("when", conditions_list(handler.conditions))
+          handler_map =
+            %{"steps" => stored_nodes(handler.steps, strip, ids?), "then" => handler.then}
+            |> put_list("errors", error_types(handler.errors))
+            |> put_eid(handler, ids?)
+
+          # The document always holds the catch's lists, as
+          # `Editing.Document` builds them.
+          if ids?,
+            do:
+              handler_map
+              |> Map.put("errors", error_types(handler.errors))
+              |> Map.put("when", conditions_list(handler.conditions, true)),
+            else: put_list(handler_map, "when", conditions_list(handler.conditions))
         end)
     }
-    |> identity(node)
+    |> identity(node, ids?)
   end
 
-  defp identity(stored, node) do
+  defp put_eid(stored, part, true), do: Map.put(stored, "_eid", Map.get(part, :eid))
+  defp put_eid(stored, _part, false), do: stored
+
+  # In the document a node goes by the id the session knows it by; one
+  # typed differently is a rename the session is asked for.
+  defp identity(stored, node, true) do
+    typed = String.trim(Map.get(node, :step_id) || "")
+
+    stored
+    |> Map.put("id", Map.get(node, :doc_id))
+    |> then(
+      &if(typed != "" and typed != Map.get(node, :doc_id),
+        do: Map.put(&1, "_rename", typed),
+        else: &1
+      )
+    )
+    |> identity_rest(node)
+  end
+
+  defp identity(stored, node, false) do
     stored
     |> put_typed("id", Map.get(node, :step_id))
+    |> identity_rest(node)
+  end
+
+  defp identity_rest(stored, node) do
+    stored
     |> put_typed("description", Map.get(node, :description))
     |> then(
       &if(Map.get(node, :enabled, true) == false, do: Map.put(&1, "enabled", false), else: &1)
@@ -434,16 +622,32 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
   (keys end in a number that only grows).
   """
   @spec conditions_list(map() | list() | nil) :: [map()]
-  def conditions_list(conditions) when is_map(conditions) do
+  def conditions_list(conditions), do: conditions_list(conditions, false)
+
+  @doc """
+  As `conditions_list/1`; with `keep_eid?` each condition keeps the
+  editing session's `"_eid"` (`to_document/2`), else it is dropped, as
+  nothing but the session may see it.
+  """
+  @spec conditions_list(map() | list() | nil, boolean()) :: [map()]
+  def conditions_list(conditions, keep_eid?) when is_map(conditions) do
     conditions
     |> Enum.sort_by(fn {key, _condition} -> key_order(key) end)
-    |> Enum.map(fn {_key, condition} -> condition end)
+    |> Enum.map(fn {_key, condition} -> eid(condition, keep_eid?) end)
   end
 
-  def conditions_list(conditions) when is_list(conditions), do: conditions
-  def conditions_list(_conditions), do: []
+  def conditions_list(conditions, keep_eid?) when is_list(conditions),
+    do: Enum.map(conditions, &eid(&1, keep_eid?))
 
-  defp key_order(key) do
+  def conditions_list(_conditions, _keep_eid?), do: []
+
+  defp eid(condition, true), do: condition
+  defp eid(condition, false) when is_map(condition), do: Map.delete(condition, "_eid")
+  defp eid(condition, false), do: condition
+
+  @doc "The order of a condition key: its prefix, then its number."
+  @spec key_order(term()) :: {String.t(), integer()}
+  def key_order(key) do
     case Regex.run(~r/^(.*?)(\d+)$/, to_string(key), capture: :all_but_first) do
       [prefix, number] -> {prefix, String.to_integer(number)}
       nil -> {to_string(key), 0}
