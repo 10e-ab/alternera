@@ -551,6 +551,8 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
       insert_pipeline(%{
         tenant_id: ctx.tenant.id,
         name: "answer-only: path-only rewrite",
+        # Rewrites, then carries on (a Continue): to the moved host, or the 404.
+        continue: true,
         host_pattern: host,
         enabled: true,
         priority: 20,
@@ -563,6 +565,8 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
       insert_pipeline(%{
         tenant_id: ctx.tenant.id,
         name: "answer-only: moved",
+        # Rewrites, then carries on (a Continue): to the moved host, or the 404.
+        continue: true,
         host_pattern: host,
         enabled: true,
         priority: 30,
