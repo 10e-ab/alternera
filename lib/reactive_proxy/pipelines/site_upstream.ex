@@ -108,7 +108,10 @@ defmodule ReactiveProxy.Pipelines.SiteUpstream do
   end
 
   # A `*.suffix` hostname stands for the names below the suffix: the
-  # pattern is tried against one of them.
+  # pattern is tried against one of them. A probe, not a comparison of
+  # patterns: it decides `*.suffix` against a pattern for the same suffix,
+  # and a pattern that matches only some names below it (a regex over the
+  # first label) may be judged by the probe's name alone.
   defp matches?(pattern, "*." <> suffix, true),
     do: HostPattern.match?(pattern, "site-upstream-probe." <> suffix)
 

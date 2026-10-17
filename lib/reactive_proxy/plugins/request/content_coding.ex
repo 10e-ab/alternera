@@ -92,6 +92,10 @@ defmodule ReactiveProxy.Plugins.Request.ContentCoding do
 
   defp decode_body({:file, path, _size} = body, coding, cap) do
     head = Body.read_prefix(body, 2)
+    # One attempt only: a spooled body is streamed once, so the in-memory
+    # fallback to the other deflate framing is not tried. A raw-deflate
+    # body whose first two bytes happen to read as a zlib header fails as
+    # corrupt here.
     window = coding |> attempts(head) |> hd()
     out = "#{path}.decoded-#{System.unique_integer([:positive])}"
 
