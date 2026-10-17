@@ -130,6 +130,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       |> assign(:current_uri, current_uri)
       |> assign(:selected_pipeline, nil)
       |> assign(:show_editor, false)
+      |> assign(:editor_dirty, false)
+      |> assign(:editor_close_warning, false)
       |> assign(:editor_watching, false)
       |> assign(:editor_preview, nil)
       |> assign(:show_test, false)
@@ -533,6 +535,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     |> assign(:page_title, "Pipelines")
     |> assign(:selected_pipeline, nil)
     |> assign(:show_editor, false)
+    |> assign(:editor_dirty, false)
+    |> assign(:editor_close_warning, false)
     |> assign(:return_to, nil)
     |> then(fn s ->
       # The Executions tab owns its own data - skip reloading the (hidden)
@@ -672,17 +676,26 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     end
   end
 
+  # Close, the modal's ✕, Escape and the backdrop. A draft with unsaved
+  # changes is not closed at once: the action row says so in the page and
+  # offers Keep editing, Close and keep the draft, and Save and close (an
+  # in-page question: a browser that suppresses dialogs answers
+  # `window.confirm` with false at once). A member who may not write, or
+  # one who watches, has nothing of theirs to lose and closes at once.
   def handle_event("close_editor", _params, socket) do
-    return_path = get_return_path(socket)
+    %{editor_dirty: dirty?, can_write_pipelines: can_write?, editor_watching: watching?} =
+      socket.assigns
 
-    socket =
-      socket
-      |> assign(:show_editor, false)
-      |> assign(:selected_pipeline, nil)
-      |> push_navigate(to: return_path)
-
-    {:noreply, socket}
+    if dirty? and can_write? and not watching?,
+      do: {:noreply, assign(socket, :editor_close_warning, true)},
+      else: {:noreply, close_editor(socket)}
   end
+
+  def handle_event("close_editor_stay", _params, socket),
+    do: {:noreply, assign(socket, :editor_close_warning, false)}
+
+  # The draft stays in the session (and on the list's badge).
+  def handle_event("close_editor_keep", _params, socket), do: {:noreply, close_editor(socket)}
 
   @impl true
   def handle_event("close_test", _params, socket) do
@@ -1515,6 +1528,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   def handle_info({:pipeline_editor_watching, watching?}, socket),
     do: {:noreply, assign(socket, :editor_watching, watching?)}
 
+  # Whether the open editor's draft has unsaved changes, sent when it
+  # changes: Close asks first while it has. Once clean (saved or
+  # discarded, here or elsewhere) there is nothing left to ask about.
+  def handle_info({:pipeline_editor_dirty, dirty?}, socket) do
+    {:noreply,
+     socket
+     |> assign(:editor_dirty, dirty?)
+     |> assign(:editor_close_warning, dirty? and socket.assigns.editor_close_warning)}
+  end
+
   # The editing session sends to this process; the open editor is the one
   # it is about.
   def handle_info({:editing, _key, message}, socket) do
@@ -1542,12 +1565,28 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       socket
       |> notify_success(message)
       |> assign(:show_editor, false)
+      |> assign(:editor_dirty, false)
+      |> assign(:editor_close_warning, false)
       |> assign(:selected_pipeline, nil)
       |> maybe_load_view()
       |> mark_pipelines_changed()
       |> push_navigate(to: return_path)
 
     {:noreply, socket}
+  end
+
+  # The open editor discarded its draft and closes: a new pipeline's
+  # (its session is gone), or any, from the close warning's Discard and
+  # close.
+  def handle_info({:pipeline_draft_discarded, message}, socket) do
+    {:noreply,
+     socket
+     |> notify_success(message)
+     |> assign(:show_editor, false)
+     |> assign(:editor_dirty, false)
+     |> assign(:editor_close_warning, false)
+     |> assign(:selected_pipeline, nil)
+     |> push_navigate(to: get_return_path(socket))}
   end
 
   @impl true
@@ -2404,17 +2443,51 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
             >
               Draft
             </span>
+            <%!-- Asks in place, client-side (not data-confirm, which a
+                 browser that suppresses dialogs cancels at once). --%>
             <button
               :if={@ctx.can_write? and @ctx[:drafts][to_string(@item.id)]}
               type="button"
               id={"pipeline-tree-discard-draft-#{@item.id}"}
-              phx-click="discard_draft"
-              phx-value-id={@item.id}
-              data-confirm="Discard the unsaved changes to this pipeline?"
+              phx-click={
+                JS.hide()
+                |> JS.show(
+                  to: "#pipeline-tree-discard-draft-#{@item.id}-ask",
+                  display: "inline-flex"
+                )
+              }
               class="flex-shrink-0 text-[10px] text-gray-500 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400 underline"
             >
               Discard
             </button>
+            <span
+              :if={@ctx.can_write? and @ctx[:drafts][to_string(@item.id)]}
+              id={"pipeline-tree-discard-draft-#{@item.id}-ask"}
+              class="hidden flex-shrink-0 items-center gap-1 text-[10px] text-gray-700 dark:text-gray-300"
+            >
+              Discard?
+              <button
+                type="button"
+                id={"pipeline-tree-discard-draft-#{@item.id}-confirm"}
+                phx-click="discard_draft"
+                phx-value-id={@item.id}
+                class="font-medium text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 underline"
+              >
+                Yes
+              </button>
+              ·
+              <button
+                type="button"
+                id={"pipeline-tree-discard-draft-#{@item.id}-cancel"}
+                phx-click={
+                  JS.hide(to: "#pipeline-tree-discard-draft-#{@item.id}-ask")
+                  |> JS.show(to: "#pipeline-tree-discard-draft-#{@item.id}", display: "inline")
+                }
+                class="text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-100 underline"
+              >
+                No
+              </button>
+            </span>
             <code
               :if={@item.host_pattern}
               class="hidden sm:inline text-xs bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded truncate"
@@ -3689,6 +3762,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       [] -> by
       names -> by <> "; " <> Enum.join(names, ", ") <> " editing"
     end
+  end
+
+  # Closing the editor, by any of its ways out: back to the list it opened
+  # over.
+  defp close_editor(socket) do
+    socket
+    |> assign(:show_editor, false)
+    |> assign(:editor_dirty, false)
+    |> assign(:editor_close_warning, false)
+    |> assign(:selected_pipeline, nil)
+    |> push_navigate(to: get_return_path(socket))
   end
 
   # The pipelines with unsaved edits (feature 055): the table's rows read

@@ -39,12 +39,26 @@ defmodule ReactiveProxy.Editing.Session do
   persisted or logged. Mouse pointers and text carets (`cursor/4`) are
   passed straight on to the other clients and not kept at all.
 
+  ## Lease clients (MCP agents)
+
+  A client without a process joins with `lease: true` (`"mcp:<uuid>"`):
+  it gets no messages and asks instead, `changes_since/3` and
+  `apply_many/4` answering with what others did since a revision it
+  names, from a history of the last `ops_history` operations (default
+  500), which a save, *Take theirs*, a discard or a resync clears (a
+  revision older than the history gets a snapshot). Each call renews its
+  lease (`lease_ms`, default 5 min); the heartbeat drops a lease not
+  renewed. A lease client may make `rate_per_s` calls a second (default
+  20).
+
   ## Editors, watchers and the licence
 
   Without the `:collaborative_editing` gate a session takes one editing
   user, counting editors of other instances by their rows; a second is
-  refused with `{:editor_cap, names}` and may watch. The gate is read at
-  every join, so a lapse never throws anyone out.
+  refused with `{:editor_cap, names}` and may watch. Agents (a client
+  whose actor is an API key) neither count nor are refused: one person
+  plus their agents may edit without the gate. The gate is read at every
+  join, so a lapse never throws anyone out.
 
   ## Other instances
 
@@ -104,6 +118,10 @@ defmodule ReactiveProxy.Editing.Session do
   @default_heartbeat_ms 15_000
   @default_poll_ms 5_000
   @default_typing_ms 3_000
+  @default_lease_ms :timer.minutes(5)
+  @default_ops_history 500
+  @default_rate_per_s 20
+  @max_ops_per_call 100
   @activity_cap 50
   @persist_attempts 3
 
@@ -121,7 +139,9 @@ defmodule ReactiveProxy.Editing.Session do
       :field,
       :typing,
       :typing_ref,
-      :joined_at
+      :lease_until,
+      :joined_at,
+      calls: []
     ]
   end
 
@@ -142,6 +162,9 @@ defmodule ReactiveProxy.Editing.Session do
     :heartbeat_ms,
     :poll_ms,
     :typing_ms,
+    :lease_ms,
+    :ops_history,
+    :rate_per_s,
     :poll_timer,
     seed: %{},
     errors: %{},
@@ -149,6 +172,8 @@ defmodule ReactiveProxy.Editing.Session do
     remote: %{},
     activity: [],
     log: [],
+    history: [],
+    history_from: 0,
     changes: [],
     base_cache: nil
   ]
@@ -201,6 +226,28 @@ defmodule ReactiveProxy.Editing.Session do
   def commit(session, client_id, opts \\ []),
     do: GenServer.call(session, {:commit, client_id, opts}, @call_timeout)
 
+  @doc """
+  Applies up to 100 operations from a lease client, each on its own.
+  Returns `results` (`:applied`, `:gone`, `{:invalid, msg}` or the
+  refusal, one per operation), the new `rev`, and `others`: what other
+  clients did after `base_rev` (or `snapshot` when that is older than the
+  history).
+  """
+  @spec apply_many(pid(), String.t(), [map()], non_neg_integer()) ::
+          {:ok, map()} | {:error, term()}
+  def apply_many(session, client_id, ops, base_rev),
+    do: GenServer.call(session, {:apply_many, client_id, ops, base_rev}, @call_timeout)
+
+  @doc """
+  What changed after `rev`: `{:ok, %{ops, rev, errors, changes, activity,
+  clients, diverged}}`, or `{:resync, snapshot}` when `rev` is older than
+  the history.
+  """
+  @spec changes_since(pid(), String.t(), non_neg_integer()) ::
+          {:ok, map()} | {:resync, map()} | {:error, term()}
+  def changes_since(session, client_id, rev),
+    do: GenServer.call(session, {:changes_since, client_id, rev}, @call_timeout)
+
   @doc "After an outside change: `:take_theirs` (reload, edits lost) or `:overwrite` (save anyway)."
   @spec resolve_divergence(pid(), String.t(), :take_theirs | :overwrite) ::
           {:ok, map()} | {:error, term()}
@@ -241,7 +288,10 @@ defmodule ReactiveProxy.Editing.Session do
       idle_ms: setting.(:idle_ms, :editing_idle_ms, @default_idle_ms),
       heartbeat_ms: setting.(:heartbeat_ms, :editing_heartbeat_ms, @default_heartbeat_ms),
       poll_ms: setting.(:poll_ms, :editing_poll_ms, @default_poll_ms),
-      typing_ms: setting.(:typing_ms, :editing_typing_ms, @default_typing_ms)
+      typing_ms: setting.(:typing_ms, :editing_typing_ms, @default_typing_ms),
+      lease_ms: setting.(:lease_ms, :editing_lease_ms, @default_lease_ms),
+      ops_history: setting.(:ops_history, :editing_ops_history, @default_ops_history),
+      rate_per_s: setting.(:rate_per_s, :editing_rate_per_s, @default_rate_per_s)
     }
 
     case load(state) do
@@ -270,17 +320,24 @@ defmodule ReactiveProxy.Editing.Session do
       if access == :granted and mode == :edit, do: editor_cap(state, actor), else: access
 
     if access == :granted do
-      pid = Keyword.fetch!(opts, :pid)
+      client =
+        if Keyword.get(opts, :lease, false) do
+          %Client{
+            id: "mcp:" <> Ecto.UUID.generate(),
+            lease_until: now_ms() + state.lease_ms
+          }
+        else
+          pid = Keyword.fetch!(opts, :pid)
+          %Client{id: "lv:" <> Ecto.UUID.generate(), pid: pid, ref: Process.monitor(pid)}
+        end
 
-      client = %Client{
-        id: "lv:" <> Ecto.UUID.generate(),
-        pid: pid,
-        ref: Process.monitor(pid),
-        actor: actor,
-        name: display_name(actor),
-        client_kind: if(ApiKey.from_actor(actor), do: :agent, else: :user),
-        mode: mode,
-        joined_at: DateTime.utc_now()
+      client = %{
+        client
+        | actor: actor,
+          name: display_name(actor),
+          client_kind: if(ApiKey.from_actor(actor), do: :agent, else: :user),
+          mode: mode,
+          joined_at: DateTime.utc_now()
       }
 
       state = cancel_idle(%{state | clients: Map.put(state.clients, client.id, client)})
@@ -297,42 +354,79 @@ defmodule ReactiveProxy.Editing.Session do
   end
 
   def handle_call({:apply, client_id, op}, _from, state) do
-    started = System.monotonic_time()
-
-    with {:ok, client} <- editor(state, client_id),
-         {:ok, document, applied} <- Document.apply(state.document, op),
-         {:ok, state, how, entry} <-
-           persist(state, client, op, document, applied, @persist_attempts) do
-      state =
-        state
-        |> typing(client_id, op)
-        |> log_activity(entry, how)
-        |> announce(how)
-        |> revalidate()
-
-      :telemetry.execute(
-        [:reactive_proxy, :editing, :op],
-        %{duration: System.monotonic_time() - started},
-        %{tenant_id: state.tenant_id, kind: state.kind, type: op["type"]}
-      )
-
-      {:reply, {:ok, state.rev}, state}
+    with {:ok, state} <- leased(state, client_id),
+         {:ok, client} <- editor(state, client_id) do
+      case do_apply(state, client, op) do
+        {:ok, state} -> {:reply, {:ok, state.rev}, state}
+        {:error, reason, state} -> {:reply, {:error, reason}, state}
+      end
     else
+      {:error, reason} -> {:reply, {:error, reason}, state}
+    end
+  end
+
+  def handle_call({:apply_many, client_id, ops, base_rev}, _from, state)
+      when is_list(ops) and is_integer(base_rev) do
+    with {:ok, state} <- leased(state, client_id),
+         :ok <- not_too_many(state, client_id, ops) do
+      {results, state} =
+        case editor(state, client_id) do
+          {:ok, client} ->
+            Enum.map_reduce(ops, state, fn op, state ->
+              case do_apply(state, client, op) do
+                {:ok, state} -> {:applied, state}
+                {:error, reason, state} -> {reason, state}
+              end
+            end)
+
+          {:error, reason} ->
+            Logger.warning(
+              "Editing session #{inspect(state.key)}: #{length(ops)} operations from #{client_id} refused: #{inspect(reason)}"
+            )
+
+            {Enum.map(ops, fn _op -> reason end), state}
+        end
+
+      reply =
+        Map.merge(%{results: results, rev: state.rev}, others_since(state, client_id, base_rev))
+
+      {:reply, {:ok, reply}, state}
+    else
+      {:error, reason} -> {:reply, {:error, reason}, state}
+    end
+  end
+
+  def handle_call({:changes_since, client_id, rev}, _from, state) when is_integer(rev) do
+    case leased(state, client_id) do
+      {:ok, state} ->
+        if rev >= history_floor(state) do
+          ops = state.history |> Enum.filter(&(&1.rev > rev)) |> Enum.reverse()
+
+          {:reply,
+           {:ok,
+            %{
+              ops: Enum.map(ops, &Map.delete(&1, :client_id)),
+              rev: state.rev,
+              errors: state.errors,
+              changes: state.changes,
+              activity: state.activity,
+              clients: client_list(state),
+              diverged: state.diverged
+            }}, state}
+        else
+          {:reply, {:resync, snapshot_of(state)}, state}
+        end
+
       {:error, reason} ->
-        Logger.warning(
-          "Editing session #{inspect(state.key)}: #{inspect(op["type"])} from #{client_id} refused: #{inspect(reason)}"
-        )
-
-        {:reply, {:error, reason}, state}
-
-      {:error, reason, state} ->
         {:reply, {:error, reason}, state}
     end
   end
 
   def handle_call({:commit, client_id, opts}, _from, state) do
-    case editor(state, client_id) do
-      {:ok, client} -> commit_as(state, client, client_id, opts)
+    with {:ok, state} <- leased(state, client_id),
+         {:ok, client} <- editor(state, client_id) do
+      commit_as(state, client, client_id, opts)
+    else
       {:error, reason} -> {:reply, {:error, reason}, state}
     end
   end
@@ -388,6 +482,7 @@ defmodule ReactiveProxy.Editing.Session do
 
         Enum.each(state.clients, fn
           {^client_id, _client} -> :ok
+          {_id, %Client{pid: nil}} -> :ok
           {_id, other} -> send(other.pid, {:editing, state.key, message})
         end)
 
@@ -523,6 +618,8 @@ defmodule ReactiveProxy.Editing.Session do
         base_version_id: draft.base_version_id,
         activity: Enum.take(draft.log || [], -@activity_cap),
         log: draft.log || [],
+        history: [],
+        history_from: draft.rev,
         diverged:
           draft.diverged_at &&
             %{by: draft.diverged_by, at: draft.diverged_at, version_id: nil}
@@ -912,7 +1009,9 @@ defmodule ReactiveProxy.Editing.Session do
             dirty: false,
             base_updated_at: stored.updated_at,
             base_version_id: version_id,
-            diverged: nil
+            diverged: nil,
+            history: [],
+            history_from: state.rev + 1
         }
 
         # Every rebase is followed by a resync, whose snapshot carries it.
@@ -1091,7 +1190,7 @@ defmodule ReactiveProxy.Editing.Session do
         state
 
       {client, clients} ->
-        Process.demonitor(client.ref, [:flush])
+        if client.ref, do: Process.demonitor(client.ref, [:flush])
         delete_row(state, client_id)
         state = %{state | clients: clients}
         broadcast(state, {:presence, client_list(state)})
@@ -1114,8 +1213,9 @@ defmodule ReactiveProxy.Editing.Session do
   end
 
   defp broadcast(state, message) do
-    Enum.each(state.clients, fn {_id, client} ->
-      send(client.pid, {:editing, state.key, message})
+    Enum.each(state.clients, fn
+      {_id, %Client{pid: nil}} -> :ok
+      {_id, client} -> send(client.pid, {:editing, state.key, message})
     end)
   end
 
@@ -1134,6 +1234,110 @@ defmodule ReactiveProxy.Editing.Session do
       base: %{updated_at: state.base_updated_at, version_id: state.base_version_id},
       clients: client_list(state)
     }
+  end
+
+  # ── applying, for one operation or many ─────────────────────────────────
+
+  defp do_apply(state, client, op) do
+    started = System.monotonic_time()
+
+    with {:ok, document, applied} <- Document.apply(state.document, op),
+         {:ok, state, how, entry} <-
+           persist(state, client, op, document, applied, @persist_attempts) do
+      state =
+        state
+        |> typing(client.id, op)
+        |> remember(how, client.id)
+        |> log_activity(entry, how)
+        |> announce(how)
+        |> revalidate()
+
+      :telemetry.execute(
+        [:reactive_proxy, :editing, :op],
+        %{duration: System.monotonic_time() - started},
+        %{tenant_id: state.tenant_id, kind: state.kind, type: op["type"]}
+      )
+
+      {:ok, state}
+    else
+      {:error, reason} ->
+        Logger.warning(
+          "Editing session #{inspect(state.key)}: #{inspect(op["type"])} from #{client.id} refused: #{inspect(reason)}"
+        )
+
+        {:error, reason, state}
+
+      {:error, reason, state} ->
+        {:error, reason, state}
+    end
+  end
+
+  # The history `changes_since/3` answers from. A resync means operations
+  # this session never saw, so the history starts over.
+  defp remember(state, {:ops, ops}, client_id) do
+    entries = Enum.map(ops, &Map.put(&1, :client_id, client_id))
+    %{state | history: Enum.take(Enum.reverse(entries) ++ state.history, state.ops_history)}
+  end
+
+  defp remember(state, :resync, _client_id), do: %{state | history: [], history_from: state.rev}
+
+  # The oldest revision the history can answer from: where it started, or,
+  # once full, just before the oldest operation it still holds.
+  defp history_floor(state) do
+    case {length(state.history) >= state.ops_history, List.last(state.history)} do
+      {true, %{rev: rev}} -> max(state.history_from, rev - 1)
+      _ -> state.history_from
+    end
+  end
+
+  defp others_since(state, client_id, base_rev) do
+    if base_rev >= history_floor(state) or base_rev >= state.rev do
+      others =
+        state.history
+        |> Enum.filter(&(&1.rev > base_rev and &1.client_id != client_id))
+        |> Enum.reverse()
+        |> Enum.map(&Map.delete(&1, :client_id))
+
+      %{others: others}
+    else
+      %{others: nil, snapshot: snapshot_of(state)}
+    end
+  end
+
+  defp not_too_many(state, client_id, ops) do
+    if length(ops) <= @max_ops_per_call do
+      :ok
+    else
+      Logger.warning(
+        "Editing session #{inspect(state.key)}: #{length(ops)} operations from #{client_id} refused: too many"
+      )
+
+      {:error, :too_many}
+    end
+  end
+
+  # A lease client's call renews its lease and counts against its rate;
+  # a process client's passes untouched.
+  defp leased(state, client_id) do
+    case state.clients do
+      %{^client_id => %Client{lease_until: until} = client} when is_integer(until) ->
+        now = now_ms()
+        calls = Enum.filter(client.calls, &(now - &1 < 1_000))
+
+        if length(calls) >= state.rate_per_s do
+          Logger.warning(
+            "Editing session #{inspect(state.key)}: #{client_id} refused: more than #{state.rate_per_s} calls a second"
+          )
+
+          {:error, :rate_limited}
+        else
+          client = %{client | calls: [now | calls], lease_until: now + state.lease_ms}
+          {:ok, put_in(state.clients[client_id], client)}
+        end
+
+      _ ->
+        {:ok, state}
+    end
   end
 
   # ── where everyone is ───────────────────────────────────────────────────
@@ -1163,19 +1367,20 @@ defmodule ReactiveProxy.Editing.Session do
   # second tab, anyone else watches. Editors of other instances count by
   # their rows, read now rather than at the last beat.
   defp editor_cap(state, actor) do
-    if Licensing.feature_enabled?(:collaborative_editing) do
+    if Licensing.feature_enabled?(:collaborative_editing) or ApiKey.from_actor(actor) do
       :granted
     else
       me = actor_id(actor)
 
       local =
-        for {_id, %Client{mode: :edit} = client} <- state.clients,
+        for {_id, %Client{mode: :edit, client_kind: :user} = client} <- state.clients,
             actor_id(client.actor) != me,
             do: client.name
 
       remote =
         for row <- read_rows(state),
             row.mode == :edit,
+            row.client_kind != :agent,
             row.instance_id != InstanceIdentity.id(),
             do: row.name
 
@@ -1205,6 +1410,16 @@ defmodule ReactiveProxy.Editing.Session do
   defp beat(%{clients: clients} = state) when clients == %{}, do: state
 
   defp beat(state) do
+    now = now_ms()
+
+    state =
+      state.clients
+      |> Enum.filter(fn {_id, client} -> client.lease_until && client.lease_until < now end)
+      |> Enum.reduce(state, fn {client_id, _client}, state ->
+        Logger.info("Editing session #{inspect(state.key)}: lease of #{client_id} ran out")
+        drop_client(state, client_id)
+      end)
+
     Enum.each(state.clients, fn {_id, client} -> upsert_row(state, client) end)
     sweep_rows(state)
     me = InstanceIdentity.id()
@@ -1456,6 +1671,7 @@ defmodule ReactiveProxy.Editing.Session do
   defp same_time?(_a, _b), do: false
 
   defp now_iso, do: DateTime.utc_now() |> DateTime.to_iso8601()
+  defp now_ms, do: System.monotonic_time(:millisecond)
 
   defp system(state), do: [actor: SystemActor.new(), tenant: state.tenant_id]
 end

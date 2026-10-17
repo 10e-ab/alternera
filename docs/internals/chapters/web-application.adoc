@@ -205,7 +205,7 @@ on the page with its error and blocks Update. The editor joins on its
 connected render, from the session's snapshot, so a draft reopens as it
 was left; the session's messages reach the page's process and
 `PipelinesLive.Index` forwards them to the component with `send_update`.
-Update keeps the editor open; *Save and close* commits with `close: true`.
+*Save* keeps the editor open. *Close* asks first while the draft is dirty (the editor tells the page `{:pipeline_editor_dirty, _}`); the warning's *Save and close* commits with `close: true`, and *Close and keep the draft* leaves the draft for the list's badge. *Discard draft* (on the draft note) and *Take theirs* / *Overwrite* confirm in the page, never with `data-confirm`, which some embedded browsers answer with an immediate cancel.
 A page that could not reach a session edits without one and saves through
 the action directly, as before.
 
@@ -287,6 +287,26 @@ session's value back. A join refused with `{:editor_cap, names}` joins
 again to watch; the editor is then read-only and tells the page
 (`{:pipeline_editor_watching, _}`), which hides its Update buttons, until
 *Start editing* rejoins it as an editor once no other editor is left.
+
+*Agents.* An MCP agent has no process to send to, so it joins as a lease
+client (`join(…, lease: true)`, client id `mcp:<uuid>`): it receives
+nothing and asks instead. Each of its calls renews a five-minute lease
+(`:editing_lease_ms`) and counts against 20 calls a second
+(`:editing_rate_per_s`); the heartbeat drops a lease not renewed, as a
+`:DOWN` drops a process client. To answer "what changed since revision
+N" the session keeps the last 500 applied operations, with their values,
+in memory (`:editing_ops_history`): `changes_since/3` returns those after
+N, and `apply_many/4` applies up to 100 operations each on its own and
+returns the others' since the revision the agent names. A save, *Take
+theirs*, a discard or a resync starts the history over, and a revision
+older than it gets the whole snapshot. An agent is named by its API key
+and is left out of the one-editor licence limit, which counts people.
+`Mcp.EditingTools` puts the six MCP tools on top: the token is the session
+key and client id, URL-safe Base64, checked against the caller's tenant
+on every call; `Sessions.list/1` finds the drafts people are in from the
+live `editing_clients` rows (any instance) and the local sessions, and
+`Sessions.participants/3` is what makes `update_pipeline` refuse with
+`editing_session_open` unless `force: true`.
 
 In tests a session inherits its opener's `$callers` and settings-cache
 instance (`SettingsCache.instance_pdict_entries/0`), as a Task would, so

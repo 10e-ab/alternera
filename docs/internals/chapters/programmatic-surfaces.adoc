@@ -187,6 +187,7 @@ through `ash_ai`; the tool implementations are grouped by area under
 | `ObservatoryTools` | Running and reading system, load, conformance and download runs.
 | `SessionTools` | Listing tenants and switching the active one.
 | `VersionTools` | Version history, export and import.
+| `EditingTools` | Joining a pipeline's shared draft as a lease client: listing drafts, joining, reading changes, applying operations, committing, leaving.
 |===
 
 Declaring a tool in the domain is not enough to expose it. The router
@@ -197,7 +198,7 @@ a tool therefore means two edits, not one, and `McpToolAllowlistTest`
 holds the two lists together: it fails while a declared tool is neither
 routed nor named in its `@unrouted` map with a reason, while the router
 lists a tool the domain does not declare, and while a tool is both routed
-and listed as unrouted. Today the domain declares 140 tools and routes
+and listed as unrouted. Today the domain declares 150 tools and routes
 every one of them. Before the test existed 22 sat unrouted, among them
 the whole `ReverseProxyTools` and `VersionTools` groups, with policies and
 tests but no client able to call them. A tool's description and arguments
@@ -211,7 +212,9 @@ A client sees the tool's description, not the action's:
 `AshAi.Tools.description/1` takes `tool.description || action.description`.
 `create_pipeline` therefore carries the whole pipeline format on the tool
 itself, `"Create a new pipeline." <> Mcp.PipelineGuide.format()`, built at
-compile time. Every fact a save enforces in that text comes from the code
+compile time, and `join_editing_session` the editing loop and the
+operation vocabulary, `Mcp.PipelineGuide.editing/0`, whose field lists
+come from `Editing.Document`. Every fact a save enforces in that text comes from the code
 that enforces it: the error types (`Runner.Error.types/0`), the limits,
 the condition operators (`Matcher.match_vocabulary/0`, the
 `FlowCheck` lists) and where each shipped plugin's steps stand (its

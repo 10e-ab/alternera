@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
   require Ash.Query
   require Logger
 
+  alias ReactiveProxy.Editing.Sessions
   alias ReactiveProxy.Mcp.ErrorLog
   alias ReactiveProxy.Mcp.PipelineGuide
   alias ReactiveProxy.Partition.UUIDv7
@@ -377,6 +378,10 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         description "ISO 8601 timestamp: the pipeline's `updated_at` as you last read it. The update is refused (the error starts with `stale`) if the pipeline changed since; the error gives the current updated_at and who changed it. Omit to update regardless"
       end
 
+      argument :force, :boolean do
+        description "true to save although people or agents have the pipeline's draft open (their drafts then show the pipeline changed). Omit to be refused with `editing_session_open`, naming them, and join their draft with join_editing_session instead"
+      end
+
       run fn input, context ->
         try do
           actor = Map.get(context, :actor)
@@ -398,19 +403,21 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
                 # Build update attributes from provided arguments - pass through as-is
                 attrs =
                   input.arguments
-                  |> Map.drop([:pipeline_id, :expected_updated_at])
+                  |> Map.drop([:pipeline_id, :expected_updated_at, :force])
                   |> Map.reject(fn {_k, v} -> is_nil(v) end)
                   |> then(&if expected, do: Map.put(&1, :expected_updated_at, expected), else: &1)
 
                 update_opts = [actor: actor, tenant: tenant_id]
 
-                case Ash.update(rule, attrs, update_opts) do
-                  {:ok, updated_pipeline} ->
-                    {:ok, format_pipeline_full(updated_pipeline)}
+                with :ok <- ensure_draft_free(tenant_id, rule, input.arguments[:force] == true) do
+                  case Ash.update(rule, attrs, update_opts) do
+                    {:ok, updated_pipeline} ->
+                      {:ok, format_pipeline_full(updated_pipeline)}
 
-                  {:error, error} ->
-                    ErrorLog.log("update pipeline", error)
-                    {:error, update_error_message(error)}
+                    {:error, error} ->
+                      ErrorLog.log("update pipeline", error)
+                      {:error, update_error_message(error)}
+                  end
                 end
 
               {:error, error} ->
@@ -1095,6 +1102,31 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
   end
 
   # Private helper functions
+
+  # An update while people or agents have the pipeline's draft open would
+  # leave their drafts on a stale base: refused unless forced.
+  defp ensure_draft_free(_tenant_id, _pipeline, true), do: :ok
+  defp ensure_draft_free(nil, _pipeline, _force), do: :ok
+
+  defp ensure_draft_free(tenant_id, pipeline, false) do
+    case Sessions.participants(tenant_id, :pipeline, pipeline.id) do
+      [] ->
+        :ok
+
+      people ->
+        names =
+          Enum.map_join(people, ", ", fn person ->
+            "#{person.name || "someone"} (#{person.client_kind}, #{person.mode})"
+          end)
+
+        Logger.warning("update_pipeline #{pipeline.id} refused: its draft is open (#{names})")
+
+        {:error,
+         "editing_session_open: #{names} have this pipeline's draft open. Work in the draft " <>
+           "with join_editing_session (or list_editing_sessions), or pass force: true to save " <>
+           "anyway; their drafts then show the pipeline changed"}
+    end
+  end
 
   # Compiled-pipelines is a licensed feature. MCP actions that activate a compiled
   # version do so via a SystemActor (bypassing authorization), so gate them

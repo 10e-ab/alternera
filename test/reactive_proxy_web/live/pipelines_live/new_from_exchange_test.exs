@@ -90,7 +90,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.NewFromExchangeTest do
     test "gets the editor seeded from the exchange", ctx do
       {:ok, view, _html} = live(ctx.conn, new_path(ctx.exchange.id))
 
-      assert has_element?(view, "#pipeline-editor-save", "Create Pipeline")
+      assert has_element?(view, "#pipeline-editor-save", "Save")
       assert has_element?(view, "#pipeline_name[value='POST seed.example.test/orders/7']")
       assert has_element?(view, "#pipeline_host_pattern[value='seed.example.test']")
 
@@ -161,7 +161,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.NewFromExchangeTest do
           {:ok, view, _html} = live(ctx.conn, new_path(Ecto.UUID.generate()))
 
           assert flash_error(view) == "Request not found."
-          assert has_element?(view, "#pipeline-editor-save", "Create Pipeline")
+          assert has_element?(view, "#pipeline-editor-save", "Save")
           refute has_element?(view, "#pipeline_host_pattern[value='seed.example.test']")
           refute has_element?(view, "#pipeline-condition-item_0")
           assert has_element?(view, "#pipeline-step-implementation-0[data-plugin='upstream']")

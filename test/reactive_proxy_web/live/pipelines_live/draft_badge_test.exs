@@ -70,10 +70,58 @@ defmodule ReactiveProxyWeb.PipelinesLive.DraftBadgeTest do
 
     ref = Process.monitor(editor.pid)
     render_click(editor, "close_editor")
+    # Unsaved changes: Close asks first.
+    render_click(editor, "close_editor_keep")
     assert_receive {:DOWN, ^ref, :process, _pid, _reason}, 2_000
     _ = :sys.get_state(Sessions.lookup(ctx.key))
 
     {:ok, list, _html} = live(ctx.bob, "/pipelines?pipelines_view=table")
     assert badge_title(list, "#pipeline-draft-#{ctx.pipeline.id}") == "Unsaved changes by Ada"
+  end
+
+  # Not data-confirm: a browser that suppresses dialogs answers
+  # window.confirm with false and cancels the click. The first click and
+  # No are client-side (JS.hide/JS.show), so only their markup is checked.
+  defp assert_asks_in_place(view, first) do
+    assert has_element?(view, first)
+    refute has_element?(view, "#{first}[data-confirm]")
+    refute view |> element(first) |> render() =~ "discard_draft"
+    assert has_element?(view, "#{first}-ask.hidden", "Discard?")
+    assert has_element?(view, "#{first}-ask #{first}-confirm[phx-click='discard_draft']")
+    assert has_element?(view, "#{first}-ask #{first}-cancel", "No")
+  end
+
+  defp edit_name(ctx) do
+    {:ok, editor, _html} = live(ctx.ada, "/pipelines/#{ctx.pipeline.id}/edit")
+
+    editor
+    |> form("#pipeline-editor-form", %{"pipeline" => %{"name" => "Edited by Ada"}})
+    |> render_change()
+
+    _ = :sys.get_state(Sessions.lookup(ctx.key))
+    editor
+  end
+
+  test "the table's Discard asks in the row; Yes drops the draft", ctx do
+    edit_name(ctx)
+    {:ok, list, _html} = live(ctx.bob, "/pipelines?pipelines_view=table")
+    first = "#pipeline-discard-draft-#{ctx.pipeline.id}"
+    assert_asks_in_place(list, first)
+
+    list |> element("#{first}-confirm") |> render_click()
+    refute has_element?(list, "#pipeline-draft-#{ctx.pipeline.id}")
+    refute has_element?(list, first)
+  end
+
+  test "the tree's Discard asks in the leaf; Yes drops the draft", ctx do
+    edit_name(ctx)
+    {:ok, list, _html} = live(ctx.bob, "/pipelines")
+    list |> element("button[data-tree-node='group']") |> render_click()
+    first = "#pipeline-tree-discard-draft-#{ctx.pipeline.id}"
+    assert_asks_in_place(list, first)
+
+    list |> element("#{first}-confirm") |> render_click()
+    refute has_element?(list, "#pipeline-tree-draft-#{ctx.pipeline.id}")
+    refute has_element?(list, first)
   end
 end

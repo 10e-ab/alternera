@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Mcp.PipelineGuideTest do
   """
   use ExUnit.Case, async: true
 
+  alias ReactiveProxy.Editing.Document
   alias ReactiveProxy.Mcp.PipelineGuide
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.Runner.Error
@@ -60,5 +61,42 @@ defmodule ReactiveProxy.Mcp.PipelineGuideTest do
   test "no example puts a direction in a step's settings" do
     refute PipelineGuide.format() =~ ~s("direction":)
     refute sent(:create_pipeline) =~ ~s("direction":)
+  end
+
+  describe "editing/0" do
+    test "join_editing_session sends it" do
+      assert sent(:join_editing_session) =~ String.trim(PipelineGuide.editing())
+    end
+
+    test "names the six editing tools and every operation" do
+      text = PipelineGuide.editing()
+
+      for tool <-
+            ~w(list_editing_sessions join_editing_session apply_editing_ops get_editing_changes
+               commit_editing_session leave_editing_session) do
+        assert text =~ tool, tool
+      end
+
+      for type <-
+            ~w(insert_node remove_node move_node set_node set_settings add_branch remove_branch
+               set_branch add_otherwise remove_otherwise add_catch remove_catch set_catch
+               add_condition remove_condition set_condition set_meta set_label remove_label
+               set_linked_exchange) do
+        assert text =~ type, type
+      end
+
+      assert text =~ "editing_session_open"
+      assert text =~ "later change wins"
+    end
+
+    test "its field lists are the ones the draft accepts" do
+      text = PipelineGuide.editing()
+
+      for field <-
+            Document.node_fields() ++
+              Document.meta_fields() do
+        assert text =~ field, field
+      end
+    end
   end
 end

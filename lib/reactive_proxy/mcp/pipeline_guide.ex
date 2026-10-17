@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
   The tool `describe_pipelines` returns the same facts as data.
   """
 
+  alias ReactiveProxy.Editing.Document
   alias ReactiveProxy.Pipelines.Catalogue
   alias ReactiveProxy.Pipelines.FlowCheck
   alias ReactiveProxy.Pipelines.Matcher
@@ -237,6 +238,75 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
   @doc "The plugins with notes of their own (the rest are listed from the catalogue)."
   @spec noted_plugins() :: [String.t()]
   def noted_plugins, do: Map.keys(@plugin_notes)
+
+  @doc """
+  How an agent works on a pipeline together with the people editing it:
+  the text `join_editing_session` describes the editing tools with. The
+  field lists come from `Editing.Document`, which refuses any other.
+  """
+  @spec editing() :: String.t()
+  def editing do
+    """
+    Working together on a pipeline. A pipeline open in the editor has one
+    shared draft; people in the browser and agents over MCP edit it at the
+    same time and see each other's changes. Nothing is locked: when two
+    clients change the same field, the later change wins. The draft is
+    kept until someone saves or discards it; saving makes one new version.
+
+    1. list_editing_sessions shows the drafts people are in.
+    2. join_editing_session (pipeline_id, or none for a new pipeline;
+       watch: true to only read) returns a token and the draft: document,
+       rev, errors, changes (what the draft changes against the saved
+       pipeline, and who changed it), activity, clients.
+    3. apply_editing_ops (token, ops, base_rev: the rev you last saw)
+       applies each operation on its own: applied, gone (removed in the
+       meantime) or invalid with a reason. It also returns "others": what
+       other clients did after base_rev. Apply them to your copy, or join
+       again when the result carries a snapshot instead.
+    4. get_editing_changes (token, since_rev) returns what changed after
+       since_rev: call it before each decision; every call keeps you in
+       the draft for five minutes.
+    5. commit_editing_session saves the draft (refused as base_moved when
+       the saved pipeline changed outside the draft: get the changes,
+       decide, and commit again or tell the people). Then
+       leave_editing_session.
+
+    update_pipeline is refused with editing_session_open while people are
+    in a pipeline's draft: join it instead, or pass force: true to write
+    over them (they are told the pipeline changed).
+
+    #### Operations
+    Each operation is a JSON object with a "type". Steps and containers
+    are addressed by their "id"; branches, catches and conditions by the
+    "_eid" the draft gives them. A list is "on_receive", "on_send",
+    "on_error", "<choice id>/branches/<branch _eid>",
+    "<choice id>/otherwise", "<try id>/steps" or
+    "<try id>/catches/<catch _eid>".
+    - insert_node: list, index, node (a step or container as in the
+      pipeline format; an id is given if it has none)
+    - remove_node: id
+    - move_node: id, list, index
+    - set_node: id, field (#{Enum.join(Document.node_fields(), ", ")}), value
+    - set_settings: id, settings (the step's whole settings object)
+    - add_branch / remove_branch: id (the choice), branch;
+      set_branch: id, branch, field (#{Enum.join(Document.branch_fields(), ", ")}), value
+    - add_otherwise / remove_otherwise: id
+    - add_catch / remove_catch: id (the try), catch;
+      set_catch: id, catch, field (#{Enum.join(Document.catch_fields(), ", ")}), value
+    - add_condition: owner ("match", a branch _eid or a catch _eid),
+      condition; remove_condition: id; set_condition: id, field, value
+    - set_meta: field (#{Enum.join(Document.meta_fields(), ", ")}), value
+    - set_label: key, value; remove_label: key
+    - set_linked_exchange: exchange_id (or null)
+
+    Example: add a Script step at the end of On receive and set a step's
+    settings:
+    [{"type": "insert_node", "list": "on_receive", "index": 99,
+      "node": {"plugin": "script", "settings": {"source": "return req.body"}}},
+     {"type": "set_settings", "id": "tag",
+      "settings": {"rewrites": [{"type": "headers", "set": {"x-tag": "1"}}]}}]
+    """
+  end
 
   @doc "The text `create_pipeline` describes the pipeline format with."
   @spec format() :: String.t()

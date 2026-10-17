@@ -402,8 +402,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
 
       refute has_element?(view, "#pipeline-editor-read-only-note")
       refute has_element?(view, "fieldset#pipeline-editor-fields[disabled]")
-      assert has_element?(view, "#pipeline-editor-save", "Update Pipeline")
-      assert has_element?(view, "#pipeline-editor-cancel", "Cancel")
+      assert has_element?(view, "#pipeline-editor-save", "Save")
+      assert has_element?(view, "#pipeline-editor-cancel", "Close")
 
       view
       |> element("#pipeline-editor-form")
@@ -419,7 +419,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
     test "creates a pipeline from /pipelines/new", %{conn: conn, tenant: tenant} do
       {:ok, view, _html} = live(conn, "/pipelines/new")
 
-      assert has_element?(view, "#pipeline-editor-save", "Create Pipeline")
+      assert has_element?(view, "#pipeline-editor-save", "Save")
 
       view
       |> element("#pipeline-editor-form")

@@ -198,7 +198,11 @@ defmodule ReactiveProxy.Mcp do
       describes; a section given replaces that section. Steps keep their
       step ids when sent back with them. A step's "enabled": false disables
       it (kept, not run); true or no key enables it. validate_pipeline with
-      pipeline_id checks an update without saving it.
+      pipeline_id checks an update without saving it. While people or
+      agents have the pipeline's draft open the update is refused (the
+      error starts with editing_session_open and names them): join with
+      join_editing_session to work in the draft, or pass force: true to
+      save anyway, which marks the open drafts as diverged.
       """
     end
 
@@ -265,6 +269,74 @@ defmodule ReactiveProxy.Mcp do
       Describe the plugins (settings, sections, phases) and the pipeline
       vocabulary (locations, conditions, error types, limits) as data. Call
       it before writing a pipeline.
+      """
+    end
+
+    # Editing a pipeline together with others (lease clients in a session)
+    tool :list_editing_sessions, ReactiveProxy.Mcp.EditingTools, :list_editing_sessions do
+      description """
+      List the pipeline drafts that people or agents are editing now: kind,
+      document_id ("new:..." for a pipeline not saved yet), name, rev,
+      diverged (the saved pipeline changed under the draft) and the clients
+      in it (name, client_kind user or agent, mode edit or watch, focus).
+      Join one with join_editing_session.
+      """
+    end
+
+    tool :join_editing_session, ReactiveProxy.Mcp.EditingTools, :join_editing_session do
+      description """
+                  Join a pipeline's shared draft, the one open in the browser editor,
+                  to read and change it together with the people in it. Pass the
+                  pipeline's document_id (its id), or omit it to start a draft of a new
+                  pipeline. watch: true only reads (any role); editing needs
+                  tenant_admin. Returns a token for the other editing tools and the
+                  draft: document, rev, errors, changes (what the draft changes against
+                  the saved pipeline, with who), activity, clients, diverged.
+                  Nothing is locked: if you and someone else change the same field the
+                  later change wins. Your place expires after 5 minutes without a call;
+                  any editing call renews it. The operations apply_editing_ops takes,
+                  and the whole loop, follow.
+
+                  """ <> PipelineGuide.editing()
+    end
+
+    tool :get_editing_changes, ReactiveProxy.Mcp.EditingTools, :get_editing_changes do
+      description """
+      What the others did in a joined draft after since_rev: ops (each with
+      by, at, rev), the new rev, errors, changes, activity, clients and
+      diverged. Call it in a loop with the rev you last saw, before you
+      apply operations that depend on what is there. If since_rev is older
+      than the history kept, resync is true and the whole snapshot comes
+      back instead.
+      """
+    end
+
+    tool :apply_editing_ops, ReactiveProxy.Mcp.EditingTools, :apply_editing_ops do
+      description """
+      Apply operations (at most 100, in order) to a joined draft; the people
+      in it see them at once, named by your API key. Pass base_rev, the rev
+      you last saw. Returns one result per operation (applied, gone,
+      watching, denied or {invalid: message}), the new rev, and others: the
+      operations other clients made after base_rev. An operation on a node
+      that was removed meanwhile is gone. Nothing is saved until
+      commit_editing_session.
+      """
+    end
+
+    tool :commit_editing_session, ReactiveProxy.Mcp.EditingTools, :commit_editing_session do
+      description """
+      Save the draft as the pipeline, as any editor does (the version is
+      yours, subject to your key's role). If the pipeline was changed
+      outside the draft meanwhile, committed is false and base_moved says
+      by whom, when, and what they changed (diff). close: true also leaves.
+      A pipeline that fails validation is refused with the reasons.
+      """
+    end
+
+    tool :leave_editing_session, ReactiveProxy.Mcp.EditingTools, :leave_editing_session do
+      description """
+      Leave a joined draft. The draft and what others did stay; unsaved
+      changes are kept for whoever continues.
       """
     end
 
@@ -977,6 +1049,7 @@ defmodule ReactiveProxy.Mcp do
     resource ReactiveProxy.Mcp.ProxyTools
     resource ReactiveProxy.Mcp.TestingTools
     resource ReactiveProxy.Mcp.PipelinesTools
+    resource ReactiveProxy.Mcp.EditingTools
     resource ReactiveProxy.Mcp.SessionTools
     resource ReactiveProxy.Mcp.SettingsTools
     resource ReactiveProxy.Mcp.AdminTools

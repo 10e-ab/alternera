@@ -21,6 +21,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
   import ExUnit.CaptureLog
 
   alias ReactiveProxy.Editing.Draft
+  alias ReactiveProxy.Editing.Session
   alias ReactiveProxy.Editing.Sessions
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.MaskingFixtures
@@ -344,6 +345,77 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
     again = open(ctx.ada, ctx)
     assert has_element?(again, "#editing-activity li", "Bob set host_pattern")
     assert has_element?(again, "#editing-activity li", "Saved by Ada")
+  end
+
+  test "Discard draft by one puts the other back on the stored pipeline, with an Activity line",
+       ctx do
+    a = open(ctx.ada, ctx)
+    b = open(ctx.bob, ctx)
+
+    set_host(a, "discarded.example.com")
+    settle(ctx)
+    assert b |> element("#pipeline_host_pattern") |> render() =~ "discarded.example.com"
+    assert has_element?(b, "#editing-draft-note")
+
+    a |> element("#editing-discard") |> render_click()
+    a |> element("#editing-discard-confirm") |> render_click()
+    settle(ctx)
+
+    refute draft(ctx).dirty
+
+    for view <- [a, b] do
+      assert view |> element("#pipeline_host_pattern") |> render() =~ "collab.example.com"
+      refute has_element?(view, "#editing-draft-note")
+      assert has_element?(view, "#editing-activity li", "Unsaved changes discarded by Ada")
+    end
+  end
+
+  test "a watcher's Close closes at once, whatever the draft holds", ctx do
+    gate(false)
+    a = open(ctx.ada, ctx)
+    {b, _log} = with_log(fn -> open(ctx.bob, ctx) end)
+    set_host(a, "unsaved.example.com")
+    settle(ctx)
+    assert has_element?(b, "#editing-watching")
+
+    b |> element("#pipeline-editor-cancel") |> render_click()
+    assert_redirect(b)
+
+    a |> element("#pipeline-editor-cancel") |> render_click()
+    assert has_element?(a, "#pipeline-editor-close-warning")
+  end
+
+  test "Discard and close by one closes their editor; the other gets the stored pipeline back",
+       ctx do
+    a = open(ctx.ada, ctx)
+    b = open(ctx.bob, ctx)
+    set_host(a, "closing.example.com")
+    settle(ctx)
+    assert b |> element("#pipeline_host_pattern") |> render() =~ "closing.example.com"
+
+    a |> element("#pipeline-editor-cancel") |> render_click()
+    a |> element("#pipeline-editor-close-discard") |> render_click()
+    assert_redirect(a)
+    settle(ctx)
+
+    refute draft(ctx).dirty
+    assert b |> element("#pipeline_host_pattern") |> render() =~ "collab.example.com"
+    refute has_element?(b, "#editing-draft-note")
+    assert has_element?(b, "#editing-activity li", "Unsaved changes discarded by Ada")
+  end
+
+  test "a log viewer has no Discard draft", ctx do
+    a = open(ctx.ada, ctx)
+    v = open(ctx.vic, ctx)
+    set_host(a, "watched.example.com")
+    settle(ctx)
+
+    assert has_element?(a, "#editing-discard")
+    refute has_element?(v, "#editing-discard")
+
+    v |> with_target("#pipeline-editor") |> render_click("editing_discard", %{})
+    settle(ctx)
+    assert draft(ctx).dirty
   end
 
   test "live errors: a setting the other breaks shows on the node before a save", ctx do
@@ -933,6 +1005,53 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
       settle(ctx)
       render(a)
       assert_push_event(a, "editing:clients", %{ids: [_one]})
+    end
+  end
+
+  describe "agents" do
+    test "an agent shows by its key's name in the heading, the changes and the activity", ctx do
+      a = open(ctx.ada, ctx)
+
+      owner = create_user(%{name: "Key Owner"})
+      create_membership(owner, ctx.tenant, "tenant_admin")
+
+      agent = %{
+        owner
+        | __metadata__:
+            Map.put(owner.__metadata__ || %{}, :api_key, %{role: :tenant_admin, name: "dev-agent"})
+      }
+
+      session = Sessions.lookup(ctx.key)
+      {:ok, id, _snap} = Session.join(session, agent, lease: true)
+      settle(ctx)
+
+      assert has_element?(a, "#editing-presence [data-editing-client]", "dev-agent")
+      assert has_element?(a, "#editing-presence .hero-cpu-chip")
+
+      {:ok, _rev} =
+        Session.apply(session, id, %{
+          "type" => "set_node",
+          "id" => "tag",
+          "field" => "description",
+          "value" => "from the agent"
+        })
+
+      settle(ctx)
+
+      assert eventually(fn ->
+               has_element?(a, "#editing-draft-changes", "dev-agent") and
+                 has_element?(a, "#editing-activity", "dev-agent")
+             end)
+
+      assert step(ctx, "tag")["description"] == "from the agent"
+      assert render(a) =~ "from the agent"
+
+      :ok = Session.leave(session, id)
+      settle(ctx)
+
+      assert eventually(fn ->
+               not has_element?(a, "#editing-presence [data-editing-client]", "dev-agent")
+             end)
     end
   end
 end

@@ -63,6 +63,18 @@ defmodule ReactiveProxy.Editing.Document do
   @spec meta_fields() :: [String.t()]
   def meta_fields, do: @meta_fields
 
+  @doc "The fields `set_node` may set."
+  @spec node_fields() :: [String.t()]
+  def node_fields, do: @node_fields
+
+  @doc "The fields `set_branch` may set."
+  @spec branch_fields() :: [String.t()]
+  def branch_fields, do: @branch_fields
+
+  @doc "The fields `set_catch` may set."
+  @spec catch_fields() :: [String.t()]
+  def catch_fields, do: @catch_fields
+
   @doc "The largest operation `apply/2` accepts, in bytes of its term."
   @spec max_op_bytes() :: pos_integer()
   def max_op_bytes, do: @max_op_bytes

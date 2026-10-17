@@ -77,6 +77,136 @@ defmodule ReactiveProxy.Editing.Sessions do
   end
 
   @doc """
+  Who is in a document's draft now: its local session's clients and the
+  live `Editing.Client` rows of every instance, one entry per client id,
+  as `%{id, name, client_kind, mode, focus}`. Empty when nobody is.
+  """
+  @spec participants(String.t(), :pipeline | :test, String.t()) :: [map()]
+  def participants(tenant_id, kind, document_id) do
+    local = local_clients({tenant_id, kind, document_id})
+
+    rows =
+      tenant_id
+      |> live_rows(kind, document_id)
+      |> Enum.map(&row_client/1)
+
+    Enum.uniq_by(local ++ rows, & &1.id)
+  end
+
+  @doc """
+  The tenant's drafts with people in them, on any instance: a local session
+  with clients, or live `Editing.Client` rows. Each is `%{kind,
+  document_id, name, rev, diverged, clients}`; `name` is the draft
+  document's, "New pipeline" for a document not saved yet that has none.
+  """
+  @spec list(String.t()) :: [map()]
+  def list(tenant_id) do
+    rows = tenant_id |> live_rows(nil, nil) |> Enum.group_by(&{&1.kind, &1.document_id})
+
+    local =
+      for {^tenant_id, kind, document_id} = key <- local_keys(),
+          clients = local_clients(key),
+          clients != [],
+          into: %{},
+          do: {{kind, document_id}, clients}
+
+    keys = Enum.uniq(Map.keys(rows) ++ Map.keys(local))
+    drafts = drafts_by_key(tenant_id, keys)
+
+    keys
+    |> Enum.map(fn {kind, document_id} = doc_key ->
+      draft = Map.get(drafts, doc_key)
+
+      clients =
+        Map.get(local, doc_key) ||
+          rows |> Map.get(doc_key, []) |> Enum.map(&row_client/1)
+
+      %{
+        kind: kind,
+        document_id: document_id,
+        name: draft_name(draft, document_id),
+        rev: draft && draft.rev,
+        diverged: draft != nil and draft.diverged_at != nil,
+        clients: clients
+      }
+    end)
+    |> Enum.sort_by(&{&1.name, &1.document_id})
+  end
+
+  defp local_keys, do: Registry.select(@registry, [{{:"$1", :_, :_}, [], [:"$1"]}])
+
+  defp local_clients(key) do
+    case lookup(key) do
+      nil -> []
+      pid -> snapshot_clients(key, pid)
+    end
+  end
+
+  defp snapshot_clients(key, pid) do
+    pid
+    |> Session.snapshot()
+    |> Map.fetch!(:clients)
+    |> Enum.map(&Map.take(&1, [:id, :name, :client_kind, :mode, :focus]))
+  catch
+    :exit, reason ->
+      Logger.warning("Editing session #{inspect(key)} not reachable: #{inspect(reason)}")
+      []
+  end
+
+  defp row_client(row),
+    do: %{
+      id: row.client_id,
+      name: row.name,
+      client_kind: row.client_kind,
+      mode: row.mode,
+      focus: row.focus,
+      last_seen: row.last_seen
+    }
+
+  defp live_rows(tenant_id, kind, document_id) do
+    query =
+      ReactiveProxy.Editing.Client
+      |> Ash.Query.filter(last_seen > ago(90, :second))
+      |> then(fn q -> if kind, do: Ash.Query.filter(q, kind == ^kind), else: q end)
+      |> then(fn q ->
+        if document_id, do: Ash.Query.filter(q, document_id == ^document_id), else: q
+      end)
+
+    case Ash.read(query, actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id) do
+      {:ok, rows} ->
+        rows
+
+      {:error, error} ->
+        Logger.error("Editing clients of tenant #{tenant_id} not read: #{inspect(error)}")
+        []
+    end
+  end
+
+  defp drafts_by_key(_tenant_id, []), do: %{}
+
+  defp drafts_by_key(tenant_id, keys) do
+    ids = Enum.map(keys, &elem(&1, 1))
+
+    ReactiveProxy.Editing.Draft
+    |> Ash.Query.filter(document_id in ^ids)
+    |> Ash.read(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+    |> case do
+      {:ok, drafts} ->
+        Map.new(drafts, &{{&1.kind, &1.document_id}, &1})
+
+      {:error, error} ->
+        Logger.error("Drafts of tenant #{tenant_id} not read: #{inspect(error)}")
+        %{}
+    end
+  end
+
+  defp draft_name(%{document: %{"name" => name}}, _id) when is_binary(name) and name != "",
+    do: name
+
+  defp draft_name(_draft, "new:" <> _), do: "New pipeline"
+  defp draft_name(_draft, _id), do: "Untitled"
+
+  @doc """
   Drops a document's unsaved edits: through its session when one runs (its
   clients follow), else on the draft row.
   """

@@ -163,6 +163,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
     assert has_element?(view, "#editing-diverged")
 
     view |> element("#editing-take-theirs") |> render_click()
+    view |> element("#editing-take-theirs-confirm") |> render_click()
     refute has_element?(view, "#editing-diverged")
     assert view |> element("#pipeline_name") |> render() =~ "Theirs"
   end
@@ -177,9 +178,288 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
 
     settle(ctx.tenant, ctx.pipeline)
     view |> element("#editing-overwrite") |> render_click()
+    view |> element("#editing-overwrite-confirm") |> render_click()
 
     assert stored(ctx.tenant, ctx.pipeline).name == "Mine"
     refute has_element?(view, "#editing-diverged")
+  end
+
+  # In-page, not data-confirm: a browser that suppresses dialogs answers
+  # window.confirm with false and would cancel every click.
+  test "Take theirs and Overwrite ask in the callout first; Cancel takes the question back",
+       %{conn: conn} = ctx do
+    {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    type_name(view, "Mine")
+
+    ctx.pipeline
+    |> Ash.Changeset.for_update(:update, %{name: "Theirs"})
+    |> Ash.update!(actor: ctx.user)
+
+    settle(ctx.tenant, ctx.pipeline)
+    refute has_element?(view, "#editing-take-theirs[data-confirm]")
+    refute has_element?(view, "#editing-overwrite[data-confirm]")
+
+    view |> element("#editing-take-theirs") |> render_click()
+    assert has_element?(view, "#editing-resolve-confirm", "will be lost")
+    assert has_element?(view, "#editing-take-theirs-confirm")
+    refute has_element?(view, "#editing-take-theirs")
+    assert has_element?(view, "#editing-diverged")
+    assert view |> element("#pipeline_name") |> render() =~ "Mine"
+
+    view |> element("#editing-resolve-cancel") |> render_click()
+    refute has_element?(view, "#editing-resolve-confirm")
+    assert has_element?(view, "#editing-take-theirs")
+    assert has_element?(view, "#editing-diverged")
+
+    view |> element("#editing-overwrite") |> render_click()
+    assert has_element?(view, "#editing-resolve-confirm", "theirs stays in History")
+    refute has_element?(view, "#editing-take-theirs-confirm")
+    assert stored(ctx.tenant, ctx.pipeline).name == "Theirs"
+
+    view |> element("#editing-resolve-cancel") |> render_click()
+    view |> element("#editing-take-theirs") |> render_click()
+    view |> element("#editing-take-theirs-confirm") |> render_click()
+    refute has_element?(view, "#editing-diverged")
+    refute has_element?(view, "#editing-resolve-confirm")
+    assert view |> element("#pipeline_name") |> render() =~ "Theirs"
+  end
+
+  describe "Close" do
+    test "with no unsaved changes closes at once", %{conn: conn} = ctx do
+      {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/edit")
+      assert has_element?(view, "#pipeline-editor-save", "Save")
+      refute has_element?(view, "#pipeline-editor-save-close")
+
+      view |> element("#pipeline-editor-cancel", "Close") |> render_click()
+      assert_redirect(view)
+    end
+
+    # In the page, not data-confirm: a browser that suppresses dialogs
+    # answers window.confirm with false at once.
+    test "with unsaved changes asks; Keep editing stays; Close and keep the draft keeps it",
+         %{conn: conn} = ctx do
+      {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/edit")
+      type_name(view, "Kept in the draft")
+      settle(ctx.tenant, ctx.pipeline)
+
+      view |> element("#pipeline-editor-cancel") |> render_click()
+      assert has_element?(view, "#pipeline-editor-close-warning", "unsaved changes")
+      assert has_element?(view, "#pipeline-editor-close-stay", "Keep editing")
+      assert has_element?(view, "#pipeline-editor-close-keep", "Close and keep the draft")
+      assert has_element?(view, "#pipeline-editor-close-save", "Save and close")
+      refute has_element?(view, "#pipeline-editor-cancel")
+      refute has_element?(view, "#pipeline-editor-save")
+      assert has_element?(view, "#pipeline-editor-form")
+
+      view |> element("#pipeline-editor-close-stay") |> render_click()
+      refute has_element?(view, "#pipeline-editor-close-warning")
+      assert has_element?(view, "#pipeline-editor-cancel")
+      assert has_element?(view, "#pipeline-editor-form")
+
+      view |> element("#pipeline-editor-cancel") |> render_click()
+      view |> element("#pipeline-editor-close-keep") |> render_click()
+      assert_redirect(view)
+
+      assert draft(ctx.tenant, ctx.pipeline).dirty
+      assert stored(ctx.tenant, ctx.pipeline).name == ctx.pipeline.name
+
+      {:ok, table, _html} = live(conn, "/pipelines?pipelines_view=table")
+      assert has_element?(table, "#pipeline-draft-#{ctx.pipeline.id}")
+    end
+
+    test "with unsaved changes, Save and close saves and closes", %{conn: conn} = ctx do
+      {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/edit")
+      type_name(view, "Saved on the way out")
+      settle(ctx.tenant, ctx.pipeline)
+
+      view |> element("#pipeline-editor-cancel") |> render_click()
+
+      assert has_element?(
+               view,
+               "#pipeline-editor-close-save[type='submit'][form='pipeline-editor-form'][name='close'][value='true']"
+             )
+
+      # What the button submits: the editor's form, with close=true.
+      view |> form("#pipeline-editor-form") |> render_submit(%{"close" => "true"})
+
+      assert_redirect(view)
+      assert stored(ctx.tenant, ctx.pipeline).name == "Saved on the way out"
+      refute draft(ctx.tenant, ctx.pipeline).dirty
+    end
+
+    test "with unsaved changes, Discard and close drops the draft and closes",
+         %{conn: conn} = ctx do
+      {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/edit")
+      type_name(view, "Thrown away")
+      settle(ctx.tenant, ctx.pipeline)
+      assert draft(ctx.tenant, ctx.pipeline).dirty
+
+      view |> element("#pipeline-editor-cancel") |> render_click()
+      assert has_element?(view, "#pipeline-editor-close-warning", "discard them for everyone")
+
+      view |> element("#pipeline-editor-close-discard", "Discard and close") |> render_click()
+      {_path, flash} = assert_redirect(view)
+      assert inspect(flash) =~ "Unsaved changes discarded"
+
+      refute draft(ctx.tenant, ctx.pipeline).dirty
+      assert stored(ctx.tenant, ctx.pipeline).name == ctx.pipeline.name
+
+      {:ok, table, _html} = live(conn, "/pipelines?pipelines_view=table")
+      refute has_element?(table, "#pipeline-draft-#{ctx.pipeline.id}")
+    end
+
+    test "on a new pipeline, Discard and close deletes the draft and closes",
+         %{conn: conn} = ctx do
+      {:ok, view, _html} = live(conn, "/pipelines/new")
+      type_name(view, "Never saved")
+
+      view |> element("#pipeline-editor-cancel") |> render_click()
+      view |> element("#pipeline-editor-close-discard") |> render_click()
+      assert_redirect(view)
+
+      refute ctx.tenant.id
+             |> Sessions.drafts(:pipeline)
+             |> Map.keys()
+             |> Enum.any?(&String.starts_with?(to_string(&1), "new:"))
+    end
+
+    test "a new pipeline's note and close warning offer no draft to keep", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/pipelines/new")
+      type_name(view, "Never saved")
+
+      assert has_element?(
+               view,
+               "#editing-draft-note",
+               "Not saved yet: Save creates the pipeline."
+             )
+
+      refute has_element?(view, "#editing-draft-note", "kept as a draft")
+      assert has_element?(view, "#editing-discard", "Discard draft")
+
+      view |> element("#pipeline-editor-cancel") |> render_click()
+
+      assert has_element?(
+               view,
+               "#pipeline-editor-close-warning",
+               "This pipeline is not saved yet. Save it, or discard it."
+             )
+
+      refute has_element?(view, "#pipeline-editor-close-warning", "Close and keep the draft")
+      refute has_element?(view, "#pipeline-editor-close-keep")
+      assert has_element?(view, "#pipeline-editor-close-stay")
+      assert has_element?(view, "#pipeline-editor-close-discard")
+      assert has_element?(view, "#pipeline-editor-close-save")
+    end
+
+    test "a saved pipeline's note and close warning keep the draft", %{conn: conn} = ctx do
+      {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/edit")
+      type_name(view, "Mine")
+      settle(ctx.tenant, ctx.pipeline)
+
+      assert has_element?(
+               view,
+               "#editing-draft-note",
+               "Unsaved changes are kept as a draft until you save or discard them."
+             )
+
+      refute has_element?(view, "#editing-draft-note", "Not saved yet")
+
+      view |> element("#pipeline-editor-cancel") |> render_click()
+
+      assert has_element?(
+               view,
+               "#pipeline-editor-close-warning",
+               "Close and keep the draft to come back"
+             )
+
+      refute has_element?(view, "#pipeline-editor-close-warning", "not saved yet")
+      assert has_element?(view, "#pipeline-editor-close-keep")
+      assert has_element?(view, "#pipeline-editor-close-stay")
+      assert has_element?(view, "#pipeline-editor-close-discard")
+      assert has_element?(view, "#pipeline-editor-close-save")
+    end
+
+    test "the corner ✕, the backdrop and Escape ask too while there are unsaved changes",
+         %{conn: conn} = ctx do
+      {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/edit")
+      type_name(view, "Mine")
+      settle(ctx.tenant, ctx.pipeline)
+
+      view |> element("#pipeline-editor-modal-close-x") |> render_click()
+      assert has_element?(view, "#pipeline-editor-close-warning")
+      view |> element("#pipeline-editor-close-stay") |> render_click()
+
+      view |> element("#pipeline-editor-modal-backdrop") |> render_click()
+      assert has_element?(view, "#pipeline-editor-close-warning")
+      view |> element("#pipeline-editor-close-stay") |> render_click()
+
+      view |> element("#pipeline-editor-modal") |> render_keydown(%{"key" => "Escape"})
+      assert has_element?(view, "#pipeline-editor-close-warning")
+      assert has_element?(view, "#pipeline-editor-form")
+    end
+
+    test "once the draft is saved there is nothing left to ask", %{conn: conn} = ctx do
+      {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/edit")
+      type_name(view, "Saved, then closed")
+      view |> form("#pipeline-editor-form") |> render_submit()
+      assert has_element?(view, "#pipeline-editor-form")
+
+      view |> element("#pipeline-editor-cancel") |> render_click()
+      assert_redirect(view)
+    end
+  end
+
+  test "Discard draft asks on the note's line first; Yes puts the draft back on the stored pipeline",
+       %{conn: conn} = ctx do
+    {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    refute has_element?(view, "#editing-discard")
+    type_name(view, "Mine")
+    settle(ctx.tenant, ctx.pipeline)
+    refute has_element?(view, "#editing-discard[data-confirm]")
+
+    view |> element("#editing-discard") |> render_click()
+
+    assert has_element?(
+             view,
+             "#editing-draft-note #editing-discard-question",
+             "lost for everyone"
+           )
+
+    assert has_element?(view, "#editing-discard-confirm")
+    refute has_element?(view, "#editing-discard")
+    assert draft(ctx.tenant, ctx.pipeline).dirty
+
+    view |> element("#editing-discard-cancel") |> render_click()
+    refute has_element?(view, "#editing-discard-question")
+    assert has_element?(view, "#editing-discard")
+    assert draft(ctx.tenant, ctx.pipeline).dirty
+
+    view |> element("#editing-discard") |> render_click()
+    view |> element("#editing-discard-confirm") |> render_click()
+    settle(ctx.tenant, ctx.pipeline)
+
+    refute draft(ctx.tenant, ctx.pipeline).dirty
+    refute has_element?(view, "#editing-draft-note")
+    assert has_element?(view, "#editing-draft-note-space")
+    assert view |> element("#pipeline_name") |> render() =~ ctx.pipeline.name
+    assert stored(ctx.tenant, ctx.pipeline).name == ctx.pipeline.name
+  end
+
+  test "Discard draft on a new pipeline deletes its draft and closes the editor",
+       %{conn: conn} = ctx do
+    {:ok, view, _html} = live(conn, "/pipelines/new")
+    type_name(view, "Never saved")
+    assert has_element?(view, "#editing-discard")
+
+    view |> element("#editing-discard") |> render_click()
+    view |> element("#editing-discard-confirm") |> render_click()
+
+    assert_redirect(view)
+
+    refute ctx.tenant.id
+           |> Sessions.drafts(:pipeline)
+           |> Map.keys()
+           |> Enum.any?(&String.starts_with?(to_string(&1), "new:"))
   end
 
   test "the list marks a pipeline with unsaved edits, and Discard drops them",
@@ -194,7 +474,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
     list |> element("button[data-tree-node='group']") |> render_click()
     assert has_element?(list, "#pipeline-tree-draft-#{ctx.pipeline.id}")
 
-    list |> element("#pipeline-tree-discard-draft-#{ctx.pipeline.id}") |> render_click()
+    list |> element("#pipeline-tree-discard-draft-#{ctx.pipeline.id}-confirm") |> render_click()
     refute has_element?(list, "#pipeline-tree-draft-#{ctx.pipeline.id}")
     refute draft(ctx.tenant, ctx.pipeline).dirty
 

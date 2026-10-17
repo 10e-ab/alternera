@@ -350,7 +350,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                      ~w(save toggle_section_collapsed toggle_step_collapsed
                         toggle_part_collapsed update_new_label set_exchange_id_input
                         run_step forget_step_output use_recorded_call
-                        editing_take_theirs editing_overwrite)
+                        editing_confirm_resolve editing_take_theirs editing_overwrite
+                        editing_discard_ask editing_discard_cancel editing_discard
+                        editing_discard_close)
 
   @no_json_paths %{request: [], response: []}
 
@@ -633,6 +635,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign_variable_warnings()
       |> assign_new(:editing, fn -> nil end)
       |> assign_new(:editing_diverged, fn -> nil end)
+      |> assign_new(:editing_confirm, fn -> nil end)
+      |> assign_new(:editing_discard_confirm, fn -> false end)
       |> assign_new(:editing_dirty, fn -> false end)
       |> assign_new(:editing_clients, fn -> [] end)
       |> assign_new(:editing_refused, fn -> [] end)
@@ -757,6 +761,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     |> assign(:editing_watching_told, watching?)
   end
 
+  # Whether the draft has unsaved changes. The page, whose Close sits
+  # outside the component and asks first while it has, hears when it
+  # changes.
+  defp put_dirty(socket, dirty?) do
+    if socket.assigns[:editing_dirty_told] != dirty?,
+      do: send(self(), {:pipeline_editor_dirty, dirty?})
+
+    socket
+    |> assign(:editing_dirty, dirty?)
+    |> assign(:editing_dirty_told, dirty?)
+  end
+
   # What a pipeline not saved yet starts with: the fields the page gave the
   # editor (a seed from an exchange), the session's defaults for the rest.
   defp seed(%{id: nil} = given) do
@@ -773,7 +789,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp assign_snapshot_state(socket, snapshot) do
     socket
     |> assign(:editing_diverged, snapshot.diverged)
-    |> assign(:editing_dirty, snapshot.dirty)
+    |> assign(:editing_confirm, nil)
+    |> assign(:editing_discard_confirm, false)
+    |> put_dirty(snapshot.dirty)
     |> assign(:editing_clients, snapshot.clients)
     |> assign(:editing_activity, Map.get(snapshot, :activity, []))
     |> assign_changes(Map.get(snapshot, :changes, []))
@@ -889,7 +907,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       {:ok, rev, []} ->
         socket
         |> assign(:editing, %{editing | doc: doc, rev: rev})
-        |> assign(:editing_dirty, socket.assigns.editing_dirty or ops != [])
+        |> put_dirty(socket.assigns.editing_dirty or ops != [])
         |> apply_renames(ops)
         |> assign(:editing_refused, refused)
         |> show_refusals(refused)
@@ -904,7 +922,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
         socket
         |> assign(:editing, %{editing | doc: doc_with(editing.doc, applied), rev: rev})
-        |> assign(:editing_dirty, socket.assigns.editing_dirty or applied != [])
+        |> put_dirty(socket.assigns.editing_dirty or applied != [])
         |> apply_renames(applied)
         |> then(&show_document(&1, &1.assigns.editing.doc))
         |> assign(:editing_refused, [])
@@ -1092,7 +1110,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
         socket
         |> assign(:editing, %{editing | doc: doc, rev: rev})
-        |> assign(:editing_dirty, true)
+        |> put_dirty(true)
         # A step another client renamed keeps its key (its card, its step
         # editor and its folding) under the new id: without this the tree
         # took it for a new node and remounted its card on every keystroke
@@ -1115,7 +1133,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     |> refresh_preview()
   end
 
-  defp on_session_message(socket, {:diverged, info}), do: assign(socket, :editing_diverged, info)
+  defp on_session_message(socket, {:diverged, info}),
+    do: socket |> assign(:editing_diverged, info) |> assign(:editing_confirm, nil)
 
   defp on_session_message(socket, {:presence, clients}) do
     socket
@@ -1143,7 +1162,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp on_session_message(socket, {:errors, errors}), do: assign_session_errors(socket, errors)
 
-  defp on_session_message(socket, {:committed, _info}), do: assign(socket, :editing_dirty, false)
+  defp on_session_message(socket, {:committed, _info}) do
+    socket
+    |> put_dirty(false)
+    |> assign(:editing_confirm, nil)
+    |> assign(:editing_discard_confirm, false)
+  end
 
   defp on_session_message(socket, :discarded) do
     socket
@@ -1383,6 +1407,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         {:noreply,
          socket
          |> assign(:editing_diverged, info)
+         |> assign(:editing_confirm, nil)
          |> assign(:form_error, nil)}
 
       {:error, access} when access in [:denied, :unknown] ->
@@ -1417,7 +1442,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
          |> assign(:step_outputs, read_step_outputs(pipeline, socket.assigns, socket))
          |> assign(:step_errors, %{})
          |> assign(:form_error, nil)
-         |> assign(:editing_diverged, nil)}
+         |> assign(:editing_diverged, nil)
+         |> assign(:editing_confirm, nil)}
 
       {:error, error} ->
         Logger.error(
@@ -2188,6 +2214,79 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp editor_event("editing_start_editing", _params, socket) do
     Logger.warning("PipelinesLive.Editor ignored editing_start_editing: not watching")
+    {:noreply, socket}
+  end
+
+  # The first click on *Take theirs* or *Overwrite* only asks: the
+  # callout's button row turns into a sentence and a Yes/Cancel pair. An
+  # in-page question, not `data-confirm`: a browser that suppresses
+  # dialogs answers `window.confirm` with false at once, and every click
+  # would be cancelled.
+  defp editor_event("editing_confirm_resolve", %{"choice" => choice}, socket)
+       when choice in ["take_theirs", "overwrite"] do
+    {:noreply, assign(socket, :editing_confirm, String.to_existing_atom(choice))}
+  end
+
+  defp editor_event("editing_confirm_resolve", %{"choice" => "cancel"}, socket),
+    do: {:noreply, assign(socket, :editing_confirm, nil)}
+
+  defp editor_event("editing_confirm_resolve", params, socket) do
+    Logger.warning("PipelinesLive.Editor ignored editing_confirm_resolve: #{inspect(params)}")
+    {:noreply, socket}
+  end
+
+  # *Discard draft*: the first click asks on the draft note's own line,
+  # in the page (not `data-confirm`, which a browser that suppresses
+  # dialogs cancels at once).
+  defp editor_event("editing_discard_ask", _params, socket),
+    do: {:noreply, assign(socket, :editing_discard_confirm, true)}
+
+  defp editor_event("editing_discard_cancel", _params, socket),
+    do: {:noreply, assign(socket, :editing_discard_confirm, false)}
+
+  # A saved pipeline's draft goes back to the stored pipeline: every client
+  # gets `{:resync, snapshot}`, this one too. A new pipeline's draft is
+  # deleted and its session stops: the editor closes. *Discard and close*,
+  # in the page's close warning (which is its confirmation), discards the
+  # same way and closes either way.
+  defp editor_event(event, _params, %{assigns: %{editing: %{} = editing}} = socket)
+       when event in ["editing_discard", "editing_discard_close"] do
+    new? = editing.key |> elem(2) |> String.starts_with?("new:")
+    close? = event == "editing_discard_close"
+    socket = assign(socket, :editing_discard_confirm, false)
+
+    case session_call(fn -> Session.discard(editing.pid, editing.client_id) end) do
+      :ok when close? ->
+        send(self(), {:pipeline_draft_discarded, "Unsaved changes discarded"})
+        {:noreply, assign(socket, :editing, nil)}
+
+      :ok when new? ->
+        send(self(), {:pipeline_draft_discarded, "Draft discarded"})
+        {:noreply, assign(socket, :editing, nil)}
+
+      :ok ->
+        {:noreply,
+         socket
+         |> assign(:step_errors, %{})
+         |> assign(:form_error, nil)
+         |> NotificationHelpers.notify_info("Unsaved changes discarded")}
+
+      {:error, access} when access in [:denied, :unknown] ->
+        {:noreply, refuse_write(socket, event, access)}
+
+      {:error, reason} ->
+        Logger.error("PipelinesLive.Editor: discarding the draft failed: #{inspect(reason)}")
+
+        {:noreply,
+         socket
+         |> assign(:form_error, "The draft was not discarded: try again.")
+         |> NotificationHelpers.notify_error("The draft was not discarded")}
+    end
+  end
+
+  defp editor_event(event, _params, socket)
+       when event in ["editing_discard", "editing_discard_close"] do
+    Logger.warning("PipelinesLive.Editor ignored #{event}: not in an editing session")
     {:noreply, socket}
   end
 
@@ -7478,13 +7577,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           <span :if={@editing_diverged[:at]}>at {format_diverged_at(@editing_diverged[:at])}</span>
           after you started editing. Your changes are not saved yet.
         </p>
-        <div :if={not @read_only} class="mt-2 flex gap-2">
+        <%!-- One line either way: the question replaces the buttons in
+             place, so nothing under the callout moves. --%>
+        <div
+          :if={not @read_only and is_nil(@editing_confirm)}
+          id="editing-resolve-actions"
+          class="mt-2 flex gap-2"
+        >
           <button
             type="button"
             id="editing-take-theirs"
-            phx-click="editing_take_theirs"
+            phx-click="editing_confirm_resolve"
+            phx-value-choice="take_theirs"
             phx-target={@myself}
-            data-confirm="Drop your unsaved changes and load the saved pipeline?"
             class="px-3 py-1 text-sm font-medium rounded-md bg-gray-200 hover:bg-gray-300 text-gray-800 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
           >
             Take theirs
@@ -7492,12 +7597,62 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           <button
             type="button"
             id="editing-overwrite"
-            phx-click="editing_overwrite"
+            phx-click="editing_confirm_resolve"
+            phx-value-choice="overwrite"
             phx-target={@myself}
-            data-confirm="Save your version over the one saved in the meantime?"
             class="px-3 py-1 text-sm font-medium rounded-md bg-amber-600 hover:bg-amber-700 text-white"
           >
             Overwrite
+          </button>
+        </div>
+        <div
+          :if={not @read_only and not is_nil(@editing_confirm)}
+          id="editing-resolve-confirm"
+          class="mt-2 flex items-center gap-2 min-w-0"
+        >
+          <span
+            :if={@editing_confirm == :take_theirs}
+            class="min-w-0 truncate text-sm text-gray-800 dark:text-gray-200"
+          >
+            Your unsaved changes in this draft will be lost.
+          </span>
+          <span
+            :if={@editing_confirm == :overwrite}
+            class="min-w-0 truncate text-sm text-gray-800 dark:text-gray-200"
+          >
+            Your version replaces the one saved {if @editing_diverged[:at],
+              do: "at #{format_diverged_at(@editing_diverged[:at])}",
+              else: "in the meantime"}; theirs stays in History.
+          </span>
+          <button
+            :if={@editing_confirm == :take_theirs}
+            type="button"
+            id="editing-take-theirs-confirm"
+            phx-click="editing_take_theirs"
+            phx-target={@myself}
+            class="shrink-0 px-3 py-1 text-sm font-medium rounded-md bg-gray-200 hover:bg-gray-300 text-gray-800 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
+          >
+            Yes, take theirs
+          </button>
+          <button
+            :if={@editing_confirm == :overwrite}
+            type="button"
+            id="editing-overwrite-confirm"
+            phx-click="editing_overwrite"
+            phx-target={@myself}
+            class="shrink-0 px-3 py-1 text-sm font-medium rounded-md bg-amber-600 hover:bg-amber-700 text-white"
+          >
+            Yes, overwrite
+          </button>
+          <button
+            type="button"
+            id="editing-resolve-cancel"
+            phx-click="editing_confirm_resolve"
+            phx-value-choice="cancel"
+            phx-target={@myself}
+            class="shrink-0 px-3 py-1 text-sm font-medium rounded-md text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
+          >
+            Cancel
           </button>
         </div>
       </.callout>
@@ -7505,12 +7660,57 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       <%!-- The note's line is kept while the editor edits in a session,
            empty until the draft has changes: another client's first
            change must not push the editor down. --%>
+      <%!-- One 16px line in every state, the reserved space's height: the
+           discard question replaces the note in place. --%>
       <p
         :if={@editing_dirty and is_nil(@editing_diverged) and not @read_only}
         id="editing-draft-note"
-        class="text-xs text-gray-500 dark:text-gray-400 mb-2"
+        class="flex items-center gap-2 min-w-0 text-xs leading-4 mb-2 text-gray-500 dark:text-gray-400"
       >
-        Unsaved changes are kept as a draft until you save or discard them.
+        <%= if @editing_discard_confirm do %>
+          <span
+            id="editing-discard-question"
+            class="min-w-0 truncate text-gray-800 dark:text-gray-200"
+          >
+            Your unsaved changes will be lost for everyone in this draft.
+          </span>
+          <button
+            type="button"
+            id="editing-discard-confirm"
+            phx-click="editing_discard"
+            phx-target={@myself}
+            class="shrink-0 leading-4 font-medium underline text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+          >
+            Yes, discard
+          </button>
+          <button
+            type="button"
+            id="editing-discard-cancel"
+            phx-click="editing_discard_cancel"
+            phx-target={@myself}
+            class="shrink-0 leading-4 underline text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100"
+          >
+            Cancel
+          </button>
+        <% else %>
+          <%!-- A pipeline never saved has no stored version to keep a
+               draft against: Save creates it. --%>
+          <span :if={is_nil(@given_pipeline.id)} class="min-w-0 truncate">
+            Not saved yet: Save creates the pipeline.
+          </span>
+          <span :if={not is_nil(@given_pipeline.id)} class="min-w-0 truncate">
+            Unsaved changes are kept as a draft until you save or discard them.
+          </span>
+          <button
+            type="button"
+            id="editing-discard"
+            phx-click="editing_discard_ask"
+            phx-target={@myself}
+            class="shrink-0 leading-4 underline text-gray-600 hover:text-red-600 dark:text-gray-300 dark:hover:text-red-400"
+          >
+            Discard draft
+          </button>
+        <% end %>
       </p>
       <p
         :if={
