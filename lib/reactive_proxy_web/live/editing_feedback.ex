@@ -334,6 +334,13 @@ defmodule ReactiveProxyWeb.EditingFeedback do
 
   # ── naming a place ──────────────────────────────────────────────────────
 
+  @section_titles %{
+    "before" => "Before",
+    "implementation" => "Implementation",
+    "after" => "After",
+    "on_error" => "On error"
+  }
+
   @doc "A place (`{node, field}`) in words, for a toast."
   @spec label({String.t() | nil, String.t() | nil}, map()) :: String.t()
   def label({"meta", field}, _doc), do: "the " <> field_name(field)
@@ -350,6 +357,10 @@ defmodule ReactiveProxyWeb.EditingFeedback do
       _ -> "a response header"
     end
   end
+
+  # A step added to a section names the section, as the editor titles it.
+  def label({section, nil}, _doc) when is_map_key(@section_titles, section),
+    do: "a step in " <> Map.fetch!(@section_titles, section)
 
   def label({_eid, "condition"}, _doc), do: "a condition"
   def label({node, "settings"}, _doc), do: "the settings of #{node}"

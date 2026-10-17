@@ -35,4 +35,10 @@ defmodule ReactiveProxyWeb.EditingFeedbackSavedAtTest do
 
     capture_log(fn -> assert EditingFeedback.saved_at("soon", nil) == nil end)
   end
+
+  test "a step added to a section names the section as the editor titles it" do
+    assert EditingFeedback.label({"before", nil}, %{}) == "a step in Before"
+    assert EditingFeedback.label({"on_error", nil}, %{}) == "a step in On error"
+    assert EditingFeedback.label({"script-1", "settings"}, %{}) == "the settings of script-1"
+  end
 end
