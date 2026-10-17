@@ -20,6 +20,8 @@ defmodule ReactiveProxy.Plugins.Request.ContentCoding do
   the proxy cannot hold what the body decodes to.
   """
 
+  require Logger
+
   alias ReactiveProxy.Pipelines.Body
 
   @chunk_bytes 65_536
@@ -113,11 +115,25 @@ defmodule ReactiveProxy.Plugins.Request.ContentCoding do
         File.rm(out)
         too_large(cap)
 
+      {:ok, {:error, {:write, reason}}} ->
+        File.rm(out)
+
+        Logger.error(
+          "Request step: could not write the decoded response to #{out}: #{inspect(reason)}"
+        )
+
+        {:error, "unsupported_encoding",
+         "the decoded response could not be written (#{inspect(reason)})"}
+
       {:ok, {:error, _data}} ->
         File.rm(out)
         {:error, "unsupported_encoding", corrupt(coding)}
 
       {:error, reason} ->
+        Logger.error(
+          "Request step: could not open #{out} for the decoded response: #{inspect(reason)}"
+        )
+
         {:error, "unsupported_encoding",
          "the decoded response could not be written (#{inspect(reason)})"}
     end
@@ -149,6 +165,7 @@ defmodule ReactiveProxy.Plugins.Request.ContentCoding do
           error -> {:halt, error}
         end
       end)
+      |> ended(z)
       |> case do
         {:ok, {:binary, parts}, _size} -> {:ok, Enum.reverse(parts)}
         {:ok, {:file, _fd, size}, _total} -> {:ok, size}
@@ -160,6 +177,18 @@ defmodule ReactiveProxy.Plugins.Request.ContentCoding do
       :zlib.close(z)
     end
   end
+
+  # The whole body was fed: the stream must have reached its end too.
+  # `safeInflate/2` answers `:finished` once it used up the input it was
+  # given, which a body cut short does as well; `inflateEnd/1` raises
+  # `data_error` (rescued as `{:error, :data}`) when the stream is not
+  # complete, so a shortened body fails instead of passing shorter.
+  defp ended({:ok, _sink, _size} = result, z) do
+    :ok = :zlib.inflateEnd(z)
+    result
+  end
+
+  defp ended(error, _z), do: error
 
   defp feed(z, chunk, sink, size, cap) do
     case :zlib.safeInflate(z, chunk) do
@@ -191,8 +220,10 @@ defmodule ReactiveProxy.Plugins.Request.ContentCoding do
             {:ok, {:binary, [IO.iodata_to_binary(output) | parts]}, size}
 
           {:file, fd, written} ->
-            :ok = IO.binwrite(fd, output)
-            {:ok, {:file, fd, written + bytes}, size}
+            case :file.write(fd, output) do
+              :ok -> {:ok, {:file, fd, written + bytes}, size}
+              {:error, reason} -> {:error, {:write, reason}}
+            end
         end
     end
   end

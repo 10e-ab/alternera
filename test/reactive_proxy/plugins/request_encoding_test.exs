@@ -130,6 +130,14 @@ defmodule ReactiveProxy.Plugins.RequestEncodingTest do
     assert_received {:result, %{status: :error, error: %{type: "unsupported_encoding"}}}
   end
 
+  test "a gzip body cut short fails unsupported_encoding instead of passing a shorter body" do
+    gzipped = :zlib.gzip(String.duplicate(@json, 50))
+    backend("gzip", binary_part(gzipped, 0, div(byte_size(gzipped), 2)))
+
+    capture_log(fn -> send(self(), {:result, run([step(to_vars())])}) end)
+    assert_received {:result, %{status: :error, error: %{type: "unsupported_encoding"}}}
+  end
+
   test "as the last producing step of a pivotless flow: the decoded body, no Content-Encoding" do
     backend("gzip", :zlib.gzip(@json))
 
