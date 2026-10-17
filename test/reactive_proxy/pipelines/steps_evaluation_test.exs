@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Pipelines.StepsEvaluationTest do
 
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Runner
 
   @tenant "00000000-0000-0000-0000-000000000000"
@@ -20,21 +21,29 @@ defmodule ReactiveProxy.Pipelines.StepsEvaluationTest do
     :ok
   end
 
+  # Stated in the old sections; stored as Before, Implementation and After
+  # as the migration makes them (`Flow.from_legacy/2`): `continue` true
+  # makes the Implementation a Continue, false an Upstream.
   defp pipeline(attrs) do
-    Map.merge(
-      %{
-        "id" => Ecto.UUID.generate(),
-        "name" => "p-#{System.unique_integer([:positive])}",
-        "enabled" => true,
-        "priority" => 100,
-        "continue" => false,
-        "host_pattern" => "*",
-        "conditions" => [],
-        "on_receive" => [],
-        "on_send" => []
-      },
-      attrs
-    )
+    legacy =
+      Map.merge(
+        %{
+          "id" => Ecto.UUID.generate(),
+          "name" => "p-#{System.unique_integer([:positive])}",
+          "enabled" => true,
+          "priority" => 100,
+          "continue" => false,
+          "host_pattern" => "*",
+          "conditions" => [],
+          "on_receive" => [],
+          "on_send" => []
+        },
+        attrs
+      )
+
+    legacy
+    |> Map.drop(["on_receive", "on_send", "continue"])
+    |> Map.merge(Flow.from_legacy(legacy, true))
   end
 
   defp as_struct(p) do
@@ -42,11 +51,12 @@ defmodule ReactiveProxy.Pipelines.StepsEvaluationTest do
       id: p["id"],
       name: p["name"],
       priority: p["priority"],
-      continue: p["continue"],
       host_pattern: p["host_pattern"],
       conditions: p["conditions"],
-      on_receive: p["on_receive"],
-      on_send: p["on_send"]
+      before: p["before"],
+      implementation: p["implementation"],
+      after: p["after"],
+      on_error: p["on_error"]
     }
   end
 
@@ -157,7 +167,10 @@ defmodule ReactiveProxy.Pipelines.StepsEvaluationTest do
     end
   end
 
-  test "the applied pipelines carry prepared steps the response phase runs, in order" do
+  # Response sides unwind inner to outer (FR-016): the second pipeline's
+  # step runs first, so the first one has the last word. Each pipeline
+  # records its pivot first in the response head phase.
+  test "the applied pipelines carry prepared steps the response phase runs, inner to outer" do
     first =
       pipeline(%{
         "priority" => 10,
@@ -171,12 +184,18 @@ defmodule ReactiveProxy.Pipelines.StepsEvaluationTest do
           interpreted([first, second], request()),
           compiled([first, second], request())
         ] do
-      %Runner.Result{status: :cont, message: response, outcomes: [[first_o], [second_o]]} =
+      %Runner.Result{
+        status: :cont,
+        message: response,
+        outcomes: [[first_pivot, first_o], [second_pivot, second_o]]
+      } =
         Runner.run_response(applied, %{status: 200, headers: %{}})
 
-      assert response.headers["X-R"] == "2"
-      assert %{path: "on_send/0", outcome: :applied} = first_o
-      assert %{path: "on_send/0", outcome: :applied} = second_o
+      assert response.headers["X-R"] == "1"
+      assert %{plugin: "continue", outcome: :applied} = first_pivot
+      assert %{plugin: "upstream", outcome: :applied} = second_pivot
+      assert %{path: "after/0", outcome: :applied} = first_o
+      assert %{path: "after/0", outcome: :applied} = second_o
     end
   end
 

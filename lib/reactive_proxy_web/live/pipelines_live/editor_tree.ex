@@ -1,7 +1,8 @@
 defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
   @moduledoc """
-  The pipeline editor's state for a pipeline's sections
-  (`Pipelines.Sections`): three trees of node maps (`Pipelines.Node`), held
+  The pipeline editor's state for a pipeline's steps (`Pipelines.Flow`):
+  four trees of node maps (`Pipelines.Node`), the sections Before,
+  Implementation and After, and On error, held
   the way the editor edits them, and the conversions to and from the stored
   form. Pure: no socket, no database.
 
@@ -23,29 +24,48 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
   condition (`ReactiveProxyWeb.Components.ConditionEditor`); their keys are
   unique across the editor, so an event names a condition by its key alone.
 
-  A list of nodes is named by a list key: a section's name (`on_receive`),
-  a branch's key, `<choice key>/otherwise`, `<try key>/try` or a catch's
+  A list of nodes is named by a list key: a top-level list's name
+  (`before`, `implementation`, `after`, `on_error`), a branch's key, `<choice key>/otherwise`, `<try key>/try` or a catch's
   key. `drop` and `insert` take one.
 
   `info/2` gives every node the step id it has or will get on save
-  (`Pipelines.Step.assign_section_ids/2`, the rule the resource applies)
+  (`Pipelines.Step.assign_flow_ids/2`, the rule the resource applies)
   and its path (`Pipelines.Node.path/2`), the walk of the stored form being
   the walk of the editor's: one stored node per editor node, in the same
   depth-first order.
+
+  ## Sides
+
+  A node's side is its section's (`section_side/2`): Before
+  `"request"`, After `"response"`, On error `"on_error"`, and
+  Implementation `"answer"` for its own steps (the request side that may
+  write the response it makes, `Runner.side_direction/2`), or
+  `"response"` when it holds the pivot (a Continue or Upstream step, or a
+  Try whose only step is one, `Pipelines.Flow`): the pivot and the Try
+  around it, whose catches run on the response. `side_of/2` and
+  `side_of_list/2` give a node's or a list's side as the editor hands it
+  to a step's editor.
+
+  The pivot stays in Implementation: `move/4` refuses to move it out, or
+  to move another node into an Implementation that holds it.
   """
 
   require Logger
 
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Node
-  alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.Step
 
   @type node_map :: map()
+  # The editor's lists by top-level name (`before`, `implementation`,
+  # `after`, `on_error`).
   @type sections :: %{String.t() => [node_map()]}
 
-  @doc "The section names, in order."
+  @pivot_plugins ~w(continue upstream)
+
+  @doc "The top-level list names, in order: `before`, `implementation`, `after`, `on_error`."
   @spec section_names() :: [String.t()]
-  def section_names, do: Sections.names()
+  def section_names, do: Flow.names()
 
   @doc "A key no other node, branch, catch or condition has."
   @spec new_key(String.t()) :: String.t()
@@ -54,16 +74,26 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
   # ── stored → editor ─────────────────────────────────────────────────────
 
   @doc """
-  The editor's sections from a pipeline (struct or map) with `on_receive`,
-  `on_send` and `on_error`. `skipped` is called with a plugin id and
-  its settings for the entries a lenient load skips (the note under a
-  stored step), and `section` for the side a plugin's settings take.
+  The editor's lists from a pipeline (struct or map) with its sections
+  and `on_error` (`Flow.get/2`). `skipped` is called with a plugin id and its settings for the
+  entries a lenient load skips (the note under a stored step), and the
+  side a plugin's settings take (see "Sides").
   """
   @spec from_pipeline(map(), (String.t(), map(), String.t() -> [String.t()])) :: sections()
   def from_pipeline(pipeline, skipped \\ fn _plugin, _settings, _section -> [] end) do
-    Map.new(section_names(), fn name ->
-      nodes = Sections.get(pipeline, String.to_existing_atom(name))
-      {name, editor_nodes(nodes, name, skipped)}
+    implementation_side =
+      if Flow.pivot_kind(Flow.get(pipeline, :implementation)), do: "response", else: "answer"
+
+    sides = %{
+      before: "request",
+      implementation: implementation_side,
+      after: "response",
+      on_error: "on_error"
+    }
+
+    Map.new(Flow.keys(), fn key ->
+      {Atom.to_string(key),
+       editor_nodes(Flow.get(pipeline, key), Map.fetch!(sides, key), skipped)}
     end)
   end
 
@@ -291,13 +321,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
   # ── editor → stored ─────────────────────────────────────────────────────
 
   @doc """
-  The sections in their stored form (string keys), each node as save
+  The sections and On error in their stored form (string keys), each node as save
   writes it. A blank step id or description is left out (the resource gives
   the node its id); `enabled` only when false; `on_error` only when
   `continue`; `timeout_ms` when typed (a whole number as an integer,
   anything else as typed, for the save to refuse by name). `strip` is
   called with a plugin id and its settings and returns the settings to
-  store (the editor drops the `direction` the section gives).
+  store (the editor drops the `direction` the step's side gives).
   """
   @spec to_stored(sections(), (String.t(), map() -> map())) :: %{String.t() => [map()]}
   def to_stored(sections, strip \\ fn _plugin, settings -> settings end) do
@@ -423,7 +453,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
   # ── walking ─────────────────────────────────────────────────────────────
 
   @doc """
-  Every node of every section, depth first in `Pipelines.Node.walk/4`'s
+  Every node of the sections and On error, depth first in `Pipelines.Node.walk/4`'s
   order (a container before its lists: a choice's branches then its
   otherwise, a try's body then its catches), as `{node, list_key, index}`.
   """
@@ -481,7 +511,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
     end
   end
 
-  @doc "The section (name) a list key lies in, or nil."
+  @doc "The top-level list (a section or `on_error`) a list key lies in, or nil."
   @spec section_of_list(sections(), String.t()) :: String.t() | nil
   def section_of_list(sections, list_key) do
     if list_key in section_names() do
@@ -493,7 +523,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
     end
   end
 
-  @doc "The section (name) the node with `key` lies in, or nil."
+  @doc "The top-level list (a section or `on_error`) the node with `key` lies in, or nil."
   @spec section_of(sections(), String.t()) :: String.t() | nil
   def section_of(sections, key) do
     case find(sections, key) do
@@ -503,7 +533,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
   end
 
   @doc """
-  Every plugin step of the section `section` that the walk visits before
+  Every plugin step of the top-level list `section` that the walk visits before
   the node `key`, in walk order: the steps whose output the node gets
   (a container's branching is not followed; every earlier step counts).
   """
@@ -602,27 +632,40 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
 
   @doc """
   Moves the node `key` to `index` of the list `list_key`: `{:ok,
-  sections}`, or `{:error, reason}` when there is no such node or list, or
-  the list lies inside the node itself.
+  sections}`, or `{:error, reason}` when there is no such node or list,
+  the list lies inside the node itself, the node is the pivot (or the Try
+  around it) and the list is another, or the list is an Implementation
+  holding the pivot, or the body of the Try around it.
   """
   @spec move(sections(), String.t(), String.t(), integer()) ::
           {:ok, sections()} | {:error, String.t()}
   def move(sections, key, list_key, index) do
-    case find(sections, key) do
-      {:ok, node, _from, _at} ->
-        cond do
-          list_key not in list_keys(sections) ->
-            {:error, "no list #{inspect(list_key)}"}
+    with {:ok, node, from, _at} <- find(sections, key),
+         :ok <- movable(sections, node, from, list_key) do
+      {:ok, sections |> remove(key) |> insert(list_key, index, node)}
+    else
+      :error -> {:error, "no node #{inspect(key)}"}
+      {:error, reason} -> {:error, reason}
+    end
+  end
 
-          list_key in inner_list_keys(node) ->
-            {:error, "a node cannot move into itself"}
+  # Why `node`, now in `from`, may not go to `list_key`; `:ok` when it may.
+  defp movable(sections, node, from, list_key) do
+    cond do
+      list_key not in list_keys(sections) ->
+        {:error, "no list #{inspect(list_key)}"}
 
-          true ->
-            {:ok, sections |> remove(key) |> insert(list_key, index, node)}
-        end
+      list_key in inner_list_keys(node) ->
+        {:error, "a node cannot move into itself"}
 
-      :error ->
-        {:error, "no node #{inspect(key)}"}
+      (pivot?(node) or pivot_try?(node)) and list_key != from ->
+        {:error, "the Continue or Upstream step stays in Implementation"}
+
+      from != list_key and pivot_list?(sections, list_key) ->
+        {:error, "the list holds the Continue or Upstream step alone"}
+
+      true ->
+        :ok
     end
   end
 
@@ -660,11 +703,115 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
     end
   end
 
+  # ── sides ───────────────────────────────────────────────────────────────
+
+  @doc """
+  The index of the pivot in Implementation: an enabled Continue or
+  Upstream step, or a Try whose only step is one, as its first node
+  (`Pipelines.Flow.split/1`'s rule, on the editor's nodes); nil without
+  one.
+  """
+  @spec pivot_index(sections()) :: non_neg_integer() | nil
+  def pivot_index(sections) do
+    case Map.get(sections, "implementation", []) do
+      [node | _rest] -> if pivot?(node) or pivot_try?(node), do: 0, else: nil
+      _empty -> nil
+    end
+  end
+
+  @doc "The key of the pivot step itself (inside its Try when it has one), or nil."
+  @spec pivot_key(sections()) :: String.t() | nil
+  def pivot_key(sections) do
+    case pivot_index(sections) && hd(Map.fetch!(sections, "implementation")) do
+      nil -> nil
+      %{kind: :try, steps: [step]} -> step.key
+      step -> step.key
+    end
+  end
+
+  @doc "The Try around the pivot, or nil (no pivot, or one standing alone)."
+  @spec pivot_try(sections()) :: node_map() | nil
+  def pivot_try(sections) do
+    case pivot_index(sections) && hd(Map.fetch!(sections, "implementation")) do
+      %{kind: :try} = node -> node
+      _none -> nil
+    end
+  end
+
+  @doc ~s|The kind of the pivot (`"continue"`, `"upstream"`), or nil.|
+  @spec pivot_kind(sections()) :: String.t() | nil
+  def pivot_kind(sections) do
+    case pivot_key(sections) do
+      nil -> nil
+      key -> with {:ok, %{plugin: plugin}, _list, _index} <- find(sections, key), do: plugin
+    end
+  end
+
+  @doc "Whether an editor node is an enabled pivot step."
+  @spec pivot?(node_map()) :: boolean()
+  def pivot?(%{kind: :step, plugin: plugin} = node) when plugin in @pivot_plugins,
+    do: Map.get(node, :enabled, true) != false
+
+  def pivot?(_node), do: false
+
+  defp pivot_try?(%{kind: :try, steps: [step]} = node),
+    do: Map.get(node, :enabled, true) != false and pivot?(step)
+
+  defp pivot_try?(_node), do: false
+
+  # A list that holds the pivot alone: Implementation with a pivot, the
+  # body of the Try around it.
+  defp pivot_list?(sections, list_key) do
+    case pivot_index(sections) do
+      nil -> false
+      _index -> list_key == "implementation" or list_key == pivot_try_list(sections)
+    end
+  end
+
+  defp pivot_try_list(sections) do
+    case pivot_try(sections) do
+      nil -> nil
+      node -> node.key <> "/try"
+    end
+  end
+
+  @doc """
+  The side of a top-level list (see "Sides"): Before `"request"`,
+  Implementation `"answer"`, or `"response"` while it holds the pivot,
+  After `"response"`, On error `"on_error"`.
+  """
+  @spec section_side(sections(), String.t()) :: String.t()
+  def section_side(_sections, "before"), do: "request"
+
+  def section_side(sections, "implementation"),
+    do: if(pivot_index(sections), do: "response", else: "answer")
+
+  def section_side(_sections, "after"), do: "response"
+  def section_side(_sections, "on_error"), do: "on_error"
+
+  @doc "The side of the node with `key` (see \"Sides\"), or nil when there is no such node."
+  @spec side_of(sections(), String.t()) :: String.t() | nil
+  def side_of(sections, key) do
+    case find(sections, key) do
+      {:ok, _node, list, _index} -> side_of_list(sections, list)
+      :error -> nil
+    end
+  end
+
+  @doc "The side of the list `list_key` (see \"Sides\"), nil for a list there is not."
+  @spec side_of_list(sections(), String.t()) :: String.t() | nil
+  def side_of_list(sections, list_key) do
+    case section_of_list(sections, list_key) do
+      nil -> nil
+      section -> section_side(sections, section)
+    end
+  end
+
   # ── ids and paths ───────────────────────────────────────────────────────
 
   @doc """
   Every node's step id (the typed one, else the one save gives it,
-  `Step.assign_section_ids/2` against the pipeline's `previous` sections)
+  `Step.assign_flow_ids/2` against the pipeline's `previous` lists)
   and path: `%{key => %{id: id | nil, path: path}}`. `stored` is
   `to_stored/2`'s answer for the same sections.
   """
@@ -672,7 +819,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
           String.t() => %{id: String.t() | nil, path: String.t()}
         }
   def info(sections, stored, previous) do
-    assigned = Step.assign_section_ids(stored, previous || %{})
+    assigned = Step.assign_flow_ids(stored, previous || %{})
 
     pairs =
       Enum.flat_map(section_names(), fn name ->
@@ -693,9 +840,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
   save even when nothing else changed.
   """
   @spec with_ids(map(), map()) :: map()
-  def with_ids(stored, previous), do: Step.assign_section_ids(stored, previous || %{})
+  def with_ids(stored, previous), do: Step.assign_flow_ids(stored, previous || %{})
 
-  @doc "A path as a DOM id fragment: `on_receive/2/branch:0/1` → `on_receive-2-branch-0-1`."
+  @doc "A path as a DOM id fragment: `after/2/branch:0/1` → `after-2-branch-0-1`."
   @spec dom(String.t()) :: String.t()
   def dom(path), do: String.replace(path, ~r/[^A-Za-z0-9_]+/, "-")
 

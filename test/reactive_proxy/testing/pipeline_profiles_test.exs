@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Pipelines.Engine
   alias ReactiveProxy.Pipelines.Evaluator
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.Storage
   alias ReactiveProxy.ScopedEnv
@@ -182,7 +183,15 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
     [changed | _] =
       Ash.read!(ReactiveProxy.Pipelines.Pipeline, authorize?: false, tenant: tenant_id)
 
-    Ash.update!(changed, %{on_error: [], continue: true, deadline_ms: 5},
+    Ash.update!(
+      changed,
+      %{
+        on_error: [],
+        before: [],
+        implementation: [%{"id" => "continue", "plugin" => "continue"}],
+        after: [],
+        deadline_ms: 5
+      },
       authorize?: false,
       tenant: tenant_id
     )
@@ -196,7 +205,9 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
     restored =
       Ash.get!(ReactiveProxy.Pipelines.Pipeline, changed.id, authorize?: false, tenant: tenant_id)
 
-    assert restored.continue == false
+    # Its sections again: the profile's steps around an Upstream pivot.
+    assert Flow.pivot_kind(restored) == :upstream
+    assert restored.before != []
     # The definition's budget: a script pipeline's 120 s, a neighbour's 10 s.
     assert restored.deadline_ms ==
              if(String.contains?(restored.name, "neighbour"), do: 10_000, else: 120_000)
@@ -268,9 +279,11 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
       # The full ones hold the body with no limit, so a large one is spooled.
       assert pipeline.body_max_bytes == if(unquote(streams?), do: nil, else: 0)
 
+      %{request: request, response: response} = Flow.split(pipeline)
+
       for {[step], direction, mark} <- [
-            {pipeline.on_receive, "request", "req"},
-            {pipeline.on_send, "response", "res"}
+            {request, "request", "req"},
+            {response, "response", "res"}
           ] do
         {out, streams?} = run_step(step, direction, @records)
         assert streams? == unquote(streams?)
@@ -335,7 +348,8 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
 
       for pipeline <- own do
         assert pipeline.deadline_ms == 120_000
-        steps = pipeline.on_receive ++ pipeline.on_send
+        %{request: request, response: response} = Flow.split(pipeline)
+        steps = request ++ response
         assert Enum.all?(steps, &(&1["plugin"] == "script" and &1["timeout_ms"] == 60_000))
       end
 

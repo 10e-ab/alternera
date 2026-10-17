@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Pipelines.TenantVariablesSurfacesTest do
 
   import ReactiveProxy.TenantVarFixtures
 
+  alias ReactiveProxy.PipelineFactory
   alias ReactiveProxy.Pipelines.Engine
   alias ReactiveProxy.Pipelines.MatchTest
   alias ReactiveProxy.Pipelines.Pipeline
@@ -23,34 +24,37 @@ defmodule ReactiveProxy.Pipelines.TenantVariablesSurfacesTest do
     create_variable(tenant.id, "ENV", "staging")
 
     Pipeline
-    |> Ash.Changeset.for_create(:create, %{
-      tenant_id: tenant.id,
-      name: "secrets",
-      host_pattern: "shop.example.test",
-      priority: 10,
-      enabled: true,
-      conditions: [
-        %{"type" => "header", "name" => "x-env", "operator" => "equals", "value" => "{{ENV}}"}
-      ],
-      on_receive: [
-        %{
-          "plugin" => "rewrite",
-          "settings" => %{
-            "rewrites" => [
-              %{"type" => "headers", "set" => %{"Authorization" => "Bearer {{secret.TOKEN}}"}},
-              %{"type" => "query", "add" => %{"key" => "{{secret.TOKEN}}"}}
-            ]
+    |> Ash.Changeset.for_create(
+      :create,
+      PipelineFactory.to_flow(%{
+        tenant_id: tenant.id,
+        name: "secrets",
+        host_pattern: "shop.example.test",
+        priority: 10,
+        enabled: true,
+        conditions: [
+          %{"type" => "header", "name" => "x-env", "operator" => "equals", "value" => "{{ENV}}"}
+        ],
+        on_receive: [
+          %{
+            "plugin" => "rewrite",
+            "settings" => %{
+              "rewrites" => [
+                %{"type" => "headers", "set" => %{"Authorization" => "Bearer {{secret.TOKEN}}"}},
+                %{"type" => "query", "add" => %{"key" => "{{secret.TOKEN}}"}}
+              ]
+            }
+          },
+          %{
+            "plugin" => "script",
+            "settings" => %{
+              "source" => ~s|return tenant.secret("TOKEN")|,
+              "target" => %{"in" => "vars", "name" => "tok"}
+            }
           }
-        },
-        %{
-          "plugin" => "script",
-          "settings" => %{
-            "source" => ~s|return tenant.secret("TOKEN")|,
-            "target" => %{"in" => "vars", "name" => "tok"}
-          }
-        }
-      ]
-    })
+        ]
+      })
+    )
     |> Ash.create!(authorize?: false, tenant: tenant.id)
 
     {:ok, tenant: tenant}

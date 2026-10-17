@@ -432,7 +432,7 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
                "Answered by step fallback of pipeline p2"
 
       assert text(doc, "#stop [data-stop='error']") =~ "Error connection: refused, status 502"
-      assert text(doc, "#stop [data-stop='handled']") =~ "Handled by the On error of pipeline p2"
+      assert text(doc, "#stop [data-stop='handled']") =~ "Answered by the On error of pipeline p2"
     end
 
     test "says this pipeline for its own, and nothing for steps that went on" do

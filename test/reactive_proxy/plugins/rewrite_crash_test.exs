@@ -60,7 +60,7 @@ defmodule ReactiveProxy.Plugins.RewriteCrashTest do
             }
           }
         ]
-      }).on_receive
+      }).flow.request
 
     %{step | path: "on_receive/1"}
   end

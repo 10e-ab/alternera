@@ -361,9 +361,11 @@ defmodule ReactiveProxy.Pipelines.Targets do
   defp selected_name(%{output: output, key: nil}), do: output
   defp selected_name(%{output: output, key: key}), do: "#{output}.#{key}"
 
-  defp pick(%{output: output, key: nil}, values), do: Map.get(values, output)
+  @doc "What one row picks from `values` (`writes/2`), or nil."
+  @spec pick(row(), map()) :: term()
+  def pick(%{output: output, key: nil}, values), do: Map.get(values, output)
 
-  defp pick(%{output: output, key: key}, values) do
+  def pick(%{output: output, key: key}, values) do
     case Map.get(values, output) do
       %{} = set -> Map.get(set, key)
       _none -> nil

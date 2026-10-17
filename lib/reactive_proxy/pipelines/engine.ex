@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
 
   alias Ecto.Adapters.SQL.Sandbox
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Pipelines.StepOutcomes
@@ -699,11 +700,11 @@ defmodule ReactiveProxy.Pipelines.Engine do
   # Private Functions
 
   # One cache entry: the pipeline as a map, its host pattern compiled, and its
-  # sections prepared once (`Runner.prepare/2`, which logs any step that
+  # flow and On error prepared once (`Runner.prepare/2`, which logs any step that
   # cannot run) so the interpreted request path never re-reads stored
   # settings.
   # What a cached pipeline carries: the record's fields the runtime reads,
-  # its compiled host pattern and its prepared sections. Ash's metadata, the
+  # its compiled host pattern and its prepared steps. Ash's metadata, the
   # timestamps, the editor's saved step outputs and linked exchange, and the
   # relationships and calculations that were not loaded are left out: they
   # were half of the list's size, and nothing on a request reads them.
@@ -726,11 +727,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
     |> Map.put(:compiled_pattern, Pipelines.Matcher.compile_pattern(pipeline.host_pattern))
     |> Map.merge(
       Runner.prepare(
-        %{
-          on_receive: pipeline.on_receive,
-          on_send: pipeline.on_send,
-          on_error: pipeline.on_error
-        },
+        Flow.sections(pipeline),
         %{
           tenant_id: pipeline.tenant_id,
           pipeline_id: pipeline.id,
@@ -758,8 +755,11 @@ defmodule ReactiveProxy.Pipelines.Engine do
   # `caught`, a call's nested `calls`, and, for a stored step loaded
   # leniently, the entries its plugin skipped (`skipped_entries`). The
   # later phases add theirs (`Pipelines.StepOutcomes`). `answered_by`,
-  # `error` and `handled_by` carry the cascade's answer or failure
-  # (`Runner.finish_cascade/2`). A failed step, or a failure that ended the
+  # `error` (with its `cause`), `handled_by` (the On error that answered,
+  # nil when none did) and `handlers` (every On error that ran, in order)
+  # carry the cascade's answer or failure (`Runner.finish_cascade/2`); a
+  # Implementation of own steps names the step that made its response in
+  # `answered_by.step_id`. A failed step, or a failure that ended the
   # cascade, makes the row `success: false` and puts the failure in
   # `error_message`.
   #
@@ -809,6 +809,12 @@ defmodule ReactiveProxy.Pipelines.Engine do
       evaluation_mode: transformed_request[:pipeline_evaluation_mode],
       compiled_pipelines_version: transformed_request[:compiled_pipelines_version]
     }
+
+    summary =
+      case stop && Map.get(stop, :handlers) do
+        handlers when is_list(handlers) -> Map.put(summary, :handlers, handlers)
+        _none -> summary
+      end
 
     execution_data = %{
       pipeline_id: nil,

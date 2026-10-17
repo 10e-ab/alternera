@@ -36,17 +36,31 @@ defmodule ReactiveProxy.Pipelines.SharedErrorHandlingTest do
   defp cache(tenant, pipelines),
     do: :ets.insert(:pipelines_cache, {{tenant, :pipelines}, pipelines})
 
+  # A callee as the cache holds it: its steps as its own Implementation (a
+  # Call runs those and would skip a pivot).
   defp stored(tenant, id, sections) do
     Map.merge(
-      %{id: id, name: id, tenant_id: tenant, on_receive: [], on_send: [], on_error: []},
+      %{
+        id: id,
+        name: id,
+        tenant_id: tenant,
+        before: [],
+        implementation: [],
+        after: [],
+        on_error: []
+      },
       sections
     )
   end
 
+  # `continue: true` in `extra` goes into the map `Runner.prepare/2` reads,
+  # which makes a Continue pivot of it; the cascade reads the pivot.
   defp pipeline(id, sections, extra \\ %{}) do
     tenant = Map.get(extra, :tenant_id, "t")
+    {continue, extra} = Map.pop(extra, :continue, false)
+    sections = Map.put(sections, :continue, continue)
 
-    %{id: id, name: id, tenant_id: tenant, priority: 100, continue: false}
+    %{id: id, name: id, tenant_id: tenant, priority: 100}
     |> Map.merge(
       Runner.prepare(sections, %{tenant_id: tenant, pipeline_id: id, pipeline_name: id})
     )
@@ -170,7 +184,7 @@ defmodule ReactiveProxy.Pipelines.SharedErrorHandlingTest do
     end
 
     test "a called pipeline's failure keeps the callee's step", %{tenant: t} do
-      cache(t, [stored(t, "inner", %{on_receive: [fail("inner_failed")]})])
+      cache(t, [stored(t, "inner", %{implementation: [fail("inner_failed")]})])
 
       p =
         pipeline(
@@ -248,7 +262,7 @@ defmodule ReactiveProxy.Pipelines.SharedErrorHandlingTest do
       }
 
       p = pipeline("api", sections)
-      [_body, %{type: :choice, waits?: true, branches: [%{steps: [neutral, _]}]}] = p.on_receive
+      [_body, %{type: :choice, waits?: true, branches: [%{steps: [neutral, _]}]}] = p.flow.request
       assert neutral.needs == [:request_body]
       refute Map.has_key?(neutral, :stranded)
 
@@ -265,14 +279,14 @@ defmodule ReactiveProxy.Pipelines.SharedErrorHandlingTest do
       }
 
       p = pipeline("api", %{on_receive: [body_step("size"), choice([{[], [rewrite]}])]})
-      [_, %{branches: [%{steps: [stranded]}]}] = p.on_receive
+      [_, %{branches: [%{steps: [stranded]}]}] = p.flow.request
       assert Map.has_key?(stranded, :stranded)
     end
   end
 
   test "at the top level a phase-neutral step after a body step keeps its head phase" do
     p = pipeline("api", %{on_receive: [body_step("size"), mark("early", ~s("x"))]})
-    [_, neutral] = p.on_receive
+    [_, neutral] = p.flow.request
     assert neutral.needs == [:request]
     assert neutral.neutral?
   end
@@ -286,7 +300,7 @@ defmodule ReactiveProxy.Pipelines.SharedErrorHandlingTest do
 
     test "run in the body phase when the Call is first reached there", %{tenant: t} do
       cache(t, [
-        stored(t, "shared", %{on_receive: [mark("from_shared", ~s("ran"))]})
+        stored(t, "shared", %{implementation: [mark("from_shared", ~s("ran"))]})
       ])
 
       p =
@@ -312,7 +326,7 @@ defmodule ReactiveProxy.Pipelines.SharedErrorHandlingTest do
         }
       }
 
-      cache(t, [stored(t, "shared", %{on_receive: [counting]})])
+      cache(t, [stored(t, "shared", %{implementation: [counting]})])
 
       p = caller(t, %{on_receive: [call_shared(), body_step("size")]})
       {head, body} = head_then_body(p, "{}")

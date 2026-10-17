@@ -376,7 +376,7 @@ spins until the response arrives.
   version. The time comes in three parts: **matching** (finding the
   tenant's pipelines and matching them), **request** (the steps on the
   request head and body) and **response** (the steps on the response
-  head and body, On send and On error included). The time the proxy
+  head and body, After and On error included). The time the proxy
   waits for a held body is in none of them. Each step also records its
   own time in the execution. Exchanges recorded before the split show
   the request-head time alone: matching and the request-head steps.

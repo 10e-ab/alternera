@@ -39,7 +39,7 @@ defmodule ReactiveProxy.Plugins.Configuration do
 
   # Its overrides apply to the upstream call, decided before it starts.
   @impl true
-  def sections, do: [:on_receive]
+  def sides, do: [:request]
 
   @impl true
   def init(settings) when is_map(settings) do

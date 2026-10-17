@@ -4,7 +4,8 @@ defmodule ReactiveProxy.Pipelines.Changes.SeedFromExchange do
   (`Pipelines.PipelineFromExchange.seed/2`, the seed the editor opens on
   from the monitor and Search): the host the client sent as the host
   pattern, a method and a path condition (the head before the pipelines,
-  when one changed it), and no steps. The action's `name`, `enabled` and `priority` arguments
+  when one changed it), and the default Implementation for the door the exchange came in by
+  (`Flow.default_implementation/1`). The action's `name`, `enabled` and `priority` arguments
   replace the seed's when given.
 
   Runs after `SetTenantFromRoute`, so the exchange is read in the tenant the
@@ -38,8 +39,9 @@ defmodule ReactiveProxy.Pipelines.Changes.SeedFromExchange do
         name: argument_or(changeset, :name, seed.name),
         host_pattern: seed.host_pattern,
         conditions: seed.conditions,
-        on_receive: seed.on_receive,
-        continue: seed.continue,
+        before: seed.before,
+        implementation: seed.implementation,
+        after: seed.after,
         enabled: argument_or(changeset, :enabled, seed.enabled),
         priority: argument_or(changeset, :priority, seed.priority)
       })

@@ -11,9 +11,10 @@ defmodule ReactiveProxy.ExportImport.Importer do
   alias ReactiveProxy.ExportImport.{Archive, Exporter, Format}
   alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Pipelines.Changes.ValidateSections
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.Pipeline
-  alias ReactiveProxy.Pipelines.Sections
+  alias ReactiveProxy.Pipelines.SiteUpstream
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Plugins
@@ -74,7 +75,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     with {:ok, parsed} <- parse_input(data),
          {:ok, version} <- validate_format_version(parsed),
          {:ok, parsed} <- migrate_format(parsed, version) do
-      build_preview(parsed, tenant_id, opts)
+      parsed |> to_flow(tenant_id) |> build_preview(tenant_id, opts)
     end
   end
 
@@ -89,6 +90,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     with {:ok, parsed} <- parse_input(data),
          {:ok, version} <- validate_format_version(parsed),
          {:ok, parsed} <- migrate_format(parsed, version),
+         parsed = to_flow(parsed, tenant_id),
          :ok <- refuse_unrecognised(parsed) do
       results = %{
         tests: %{created: 0, updated: 0, skipped: 0, failed: 0},
@@ -114,6 +116,55 @@ defmodule ReactiveProxy.ExportImport.Importer do
       Logger.info("Import completed for tenant #{tenant_id}: #{inspect(results)}")
 
       {:ok, results}
+    end
+  end
+
+  # The sections
+
+  # A document pipeline in the shape before the sections (`on_receive`,
+  # `on_send`, `continue`: an export older than format 5, or one written by
+  # hand) is converted with the migration's rule (`Flow.from_legacy/3`),
+  # its host matched against this tenant's reverse sites
+  # (`Pipelines.SiteUpstream`). The row it took is kept beside it for the
+  # preview's warning (`flow_warnings/1`) and never written.
+  @conversion_key "__flow_conversion"
+
+  defp to_flow(%{pipelines: pipelines} = parsed, tenant_id) when is_list(pipelines),
+    do: %{parsed | pipelines: Enum.map(pipelines, &pipeline_to_flow(&1, tenant_id))}
+
+  defp to_flow(parsed, _tenant_id), do: parsed
+
+  defp pipeline_to_flow(%{} = pipeline, tenant_id) do
+    if Flow.legacy?(pipeline) do
+      upstream? = SiteUpstream.for_host(tenant_id, pipeline["host_pattern"])
+
+      row =
+        cond do
+          pipeline["continue"] == true ->
+            "on_receive in Before, a Continue as Implementation, on_send in After"
+
+          upstream? ->
+            "on_receive in Before, an Upstream as Implementation, on_send in After"
+
+          true ->
+            "on_receive as Implementation (its host reaches a site with no upstream), on_send in After"
+        end
+
+      pipeline
+      |> Map.drop(["on_receive", "on_send", "continue"])
+      |> Map.merge(Flow.from_legacy(pipeline, upstream?))
+      |> Map.put(@conversion_key, row)
+    else
+      pipeline
+    end
+  end
+
+  defp pipeline_to_flow(other, _tenant_id), do: other
+
+  defp flow_warnings(pipelines) do
+    for %{@conversion_key => row} = pipeline <- pipelines do
+      "Pipeline #{inspect(pipeline["name"])} was exported before pipelines had sections: " <>
+        "it imports with #{row}, as the upgrade converts stored pipelines"
     end
   end
 
@@ -408,6 +459,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     warnings =
       warnings ++
         probe_skip_warnings(parsed.tests) ++
+        flow_warnings(parsed.pipelines) ++
         unlicensed_step_warnings(parsed.pipelines) ++
         unknown_plugin_warnings(parsed.pipelines) ++
         undefined_variable_warnings(parsed.pipelines, tenant_id)
@@ -670,10 +722,10 @@ defmodule ReactiveProxy.ExportImport.Importer do
     host_pattern: ".*",
     priority: 100,
     enabled: true,
-    continue: false,
     conditions: [],
-    on_receive: [],
-    on_send: [],
+    before: [],
+    implementation: [],
+    after: [],
     on_error: [],
     deadline_ms: 10_000,
     body_max_bytes: nil,
@@ -838,11 +890,11 @@ defmodule ReactiveProxy.ExportImport.Importer do
       {"host_pattern", :host_pattern},
       {"priority", :priority},
       {"enabled", :enabled},
-      {"continue", :continue},
       {"description", :description},
       {"conditions", :conditions},
-      {"on_receive", :on_receive},
-      {"on_send", :on_send},
+      {"before", :before},
+      {"implementation", :implementation},
+      {"after", :after},
       {"on_error", :on_error},
       {"deadline_ms", :deadline_ms},
       {"body_max_bytes", :body_max_bytes},
@@ -850,7 +902,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
       {"labels", :labels}
     ]
 
-    unstated = unstated_for(mode, @pipeline_defaults)
+    unstated = unstated_for(mode, pipeline_defaults(imported_data, Map.get(existing, :tenant_id)))
     imported_data = with_step_ids(imported_data, existing)
 
     Enum.reduce(field_mappings, %{}, fn {import_key, existing_key}, acc ->
@@ -864,17 +916,17 @@ defmodule ReactiveProxy.ExportImport.Importer do
     end)
   end
 
-  # The imported sections with the ids the write would give their nodes
-  # (`Pipelines.Step.assign_section_ids/2`): an export made before steps had
-  # ids does not read as a change to steps that are otherwise the same.
+  # The imported flow and On error with the ids the write would give their
+  # nodes (`Pipelines.Step.assign_flow_ids/2`): an export made before steps
+  # had ids does not read as a change to steps that are otherwise the same.
   defp with_step_ids(data, existing) do
-    given = Map.take(data, Sections.names())
+    given = Map.take(data, Flow.names())
 
     if given != %{} and Enum.all?(given, fn {_name, nodes} -> is_list(nodes) end) do
       previous =
-        Map.new(Sections.keys(), &{Atom.to_string(&1), Sections.get(existing || %{}, &1)})
+        Map.new(Flow.keys(), &{Atom.to_string(&1), Flow.get(existing || %{}, &1)})
 
-      Map.merge(data, Step.assign_section_ids(given, previous))
+      Map.merge(data, Step.assign_flow_ids(given, previous))
     else
       data
     end
@@ -1071,7 +1123,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
   # means (`fix_earlier_imports/5`). A pipeline made by hand under that
   # name does not fix it; the call is re-pointed in the editor.
   def remap_calls(data, targets) do
-    Enum.reduce(Sections.names(), data, fn name, acc ->
+    Enum.reduce(Flow.names(), data, fn name, acc ->
       case Map.get(acc, name) do
         nodes when is_list(nodes) ->
           Map.put(
@@ -1103,8 +1155,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
   # exported id: written again, remapped, now that every pipeline has.
   defp fix_late_calls(written, targets, tenant_id, actor) do
     Enum.each(written, fn {record, data} ->
-      remapped = data |> remap_calls(targets) |> Map.take(Sections.names()) |> clean_sections()
-      stored = Map.new(Sections.names(), &{&1, Map.get(record, String.to_existing_atom(&1))})
+      remapped = data |> remap_calls(targets) |> Map.take(Flow.names()) |> clean_sections()
+      stored = Map.new(Flow.names(), &{&1, Map.get(record, String.to_existing_atom(&1))})
 
       if call_ids(remapped) != call_ids(stored) do
         params = Map.new(remapped, fn {name, nodes} -> {String.to_existing_atom(name), nodes} end)
@@ -1140,7 +1192,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
   end
 
   defp remap_earlier_import(record, arrived, tenant_id, actor) do
-    stored = Map.new(Sections.names(), &{&1, Map.get(record, String.to_existing_atom(&1)) || []})
+    stored = Map.new(Flow.names(), &{&1, Map.get(record, String.to_existing_atom(&1)) || []})
 
     if Enum.any?(call_ids(stored), &Map.has_key?(arrived, &1)) do
       remapped = remap_calls(stored, %{ids: arrived, names: %{}})
@@ -1431,7 +1483,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     params =
       data
       |> pipeline_params()
-      |> with_defaults(@pipeline_defaults)
+      |> with_defaults(pipeline_defaults(data, tenant_id))
       |> Map.put(:tenant_id, tenant_id)
 
     opts = build_ash_opts(tenant_id, actor)
@@ -1447,7 +1499,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
   end
 
   defp overwrite_pipeline_from_import(existing, data, tenant_id, actor) do
-    params = data |> pipeline_params() |> with_defaults(@pipeline_defaults)
+    params = data |> pipeline_params() |> with_defaults(pipeline_defaults(data, tenant_id))
     write_pipeline(existing, params, tenant_id, actor)
   end
 
@@ -1471,6 +1523,21 @@ defmodule ReactiveProxy.ExportImport.Importer do
   # nil means "the document does not say"; a default fills it where there is
   # one, and a stated value (false and %{} included) wins over the default.
   # A nil with no default stays nil — that is what clears the field.
+  # A document pipeline that states no steps means what a pipeline without
+  # steps and without Continue Processing meant: it forwards. Its
+  # Implementation is the migration's rule for that (`Flow.from_legacy/3`):
+  # an Upstream where its host reaches a site with an upstream, nothing on
+  # a site with none.
+  defp pipeline_defaults(data, tenant_id) do
+    upstream? = SiteUpstream.for_host(tenant_id, data["host_pattern"])
+
+    Map.put(
+      @pipeline_defaults,
+      :implementation,
+      Flow.from_legacy(%{}, upstream?)["implementation"]
+    )
+  end
+
   defp with_defaults(params, defaults) do
     Map.merge(params, defaults, fn _key, stated, default ->
       if is_nil(stated), do: default, else: stated
@@ -1604,10 +1671,10 @@ defmodule ReactiveProxy.ExportImport.Importer do
       host_pattern: data["host_pattern"],
       priority: data["priority"],
       enabled: data["enabled"],
-      continue: data["continue"],
       conditions: data["conditions"],
-      on_receive: import_section(data, "on_receive"),
-      on_send: import_section(data, "on_send"),
+      before: import_section(data, "before"),
+      implementation: import_section(data, "implementation"),
+      after: import_section(data, "after"),
       on_error: import_section(data, "on_error"),
       deadline_ms: data["deadline_ms"],
       body_max_bytes: data["body_max_bytes"],
@@ -1693,9 +1760,9 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
   defp clean_step(node), do: node
 
-  # Every plugin step of a document pipeline, at any depth of any section.
+  # Every plugin step of a document pipeline, at any depth of its sections or On error.
   defp document_steps(pipeline) do
-    Sections.names()
+    Flow.names()
     |> Enum.flat_map(fn name ->
       case Map.get(pipeline, name) do
         list when is_list(list) -> list
@@ -1721,7 +1788,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
   defp references_variables?(step) do
     step
-    |> TenantVars.step_templates(:on_receive)
+    |> TenantVars.step_templates("request")
     |> Enum.map(&elem(&1, 0))
     |> TenantVars.refs_in()
     |> TenantVars.none?()
@@ -1749,7 +1816,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     for %{} = pipeline <- pipelines,
         warning <-
           TenantVars.warnings(
-            Map.new(Sections.names(), &{&1, List.wrap(Map.get(pipeline, &1))}),
+            Map.new(Flow.names(), &{&1, List.wrap(Map.get(pipeline, &1))}),
             Map.get(pipeline, "conditions"),
             tenant_id
           ) do

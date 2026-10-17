@@ -35,7 +35,8 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   ## Fallthrough and cascade
 
   A clause whose body checks fail must continue the scan, and a matched pipeline
-  with `continue: true` must re-evaluate later pipelines against the
+  whose flow has a Continue pivot (`continue?`, `Pipelines.Flow.pivot_kind/1`)
+  must re-evaluate later pipelines against the
   *transformed* request. Both use `resume/N` + `try_pipeline/N`, generated only
   when needed: pipelines with identical heads share one clause (`cond`), and a
   clause falls through only to the first later pipeline whose head is not
@@ -247,7 +248,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   # through). The generated cascade fills in `directives` and
   # `step_outcomes` when it runs the steps.
   defp matched_pipeline_data(pipeline) do
-    # Prepared once here (`Runner.prepare/2`): the three sections' trees,
+    # Prepared once here (`Runner.prepare/2`): the sections and On error,
     # plugin modules, their prepared settings and each phase's context,
     # plain data embedded as a literal, so the request path builds none of
     # it.
@@ -263,7 +264,6 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       name: pipeline["name"] || "",
       tenant_id: pipeline["tenant_id"],
       priority: pipeline["priority"] || 100,
-      continue: pipeline["continue"] == true,
       deadline_ms: pipeline["deadline_ms"] || Runner.default_timeout_ms(),
       # The pipeline's own body limit and what happens over it
       # (`BodyRewrite.hold_cap/3`); nil keeps the tenant's cap.
@@ -305,6 +305,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     conditions = if is_list(conditions), do: conditions, else: []
 
     head = Matching.heads(conditions, host_pattern, slots: @head_slots)
+    data = matched_pipeline_data(pipeline)
 
     residual =
       conditions
@@ -325,8 +326,10 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       host_pattern: host_pattern,
       host_proven?: head.host_proven?,
       residual_conditions: residual,
-      continue?: pipeline["continue"] == true,
-      data: matched_pipeline_data(pipeline)
+      # From the prepared pivot, so a map in the shape before the flow
+      # (`Runner.prepare/2` reads its `continue`) cascades as it is prepared.
+      continue?: match?(%{kind: :continue}, Runner.pivot(data)),
+      data: data
     }
   end
 
@@ -339,9 +342,9 @@ defmodule ReactiveProxy.Pipelines.Compiler do
         "host_pattern" => pipeline["host_pattern"],
         "priority" => pipeline["priority"] || 100,
         "enabled" => pipeline["enabled"] != false,
-        "continue" => pipeline["continue"] == true,
-        "on_receive" => pipeline["on_receive"] || [],
-        "on_send" => pipeline["on_send"] || [],
+        "before" => pipeline["before"] || [],
+        "implementation" => pipeline["implementation"] || [],
+        "after" => pipeline["after"] || [],
         "on_error" => pipeline["on_error"] || [],
         "deadline_ms" => pipeline["deadline_ms"],
         "body_max_bytes" => pipeline["body_max_bytes"],
@@ -357,7 +360,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   #   clauses in priority order plus a catch-all, returning
   #   {index, matched_pipeline} or nil.
   #
-  #   When a matched pipeline has continue: true the cascade runs its steps,
+  #   When a matched pipeline's flow continues the cascade runs its steps,
   #   RE-DERIVES from the transformed request every component whose inputs the
   #   steps changed (rederive_slots/3; a rewrite_host or rewrite_url changes
   #   what later pipelines match on, a header added elsewhere leaves host and
@@ -403,7 +406,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     """
     '''
 
-    # With no continue pipelines the first match ends the cascade, so the loop
+    # With no flow that continues the first match ends the cascade, so the loop
     # collapses to a single dispatch.
     body =
       if cascade? do
@@ -444,7 +447,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
         '''
       else
         ~S'''
-        # No pipeline in this version has continue: true, so the first match ends
+        # No pipeline's flow in this version continues, so the first match ends
         # the cascade and no re-dispatch is possible.
         def evaluate_cascade(request) do
           case find_match(0, match_slots(request), request) do

@@ -66,9 +66,22 @@ defmodule ReactiveProxy.Pipelines.Runner.Result do
       error: result.error,
       pipeline_id: pipeline_id,
       step_id: step_id(result),
-      handled_by: nil
+      handled_by: nil,
+      own: own?(result)
     }
   end
+
+  # A Respond among the Implementation's own steps made the pipeline's
+  # response, so the pipeline's After runs on it (`Runner`'s
+  # `answered_own`); one in Before answered early.
+  defp own?(%__MODULE__{status: :respond, outcomes: outcomes}) do
+    case Enum.find(Enum.reverse(outcomes), &(Map.get(&1, :outcome) == :responded)) do
+      %{path: "implementation/" <> _rest} -> true
+      _ -> false
+    end
+  end
+
+  defp own?(_result), do: false
 
   defp step_id(%__MODULE__{status: :error, error: %{step_id: step_id}}), do: step_id
 

@@ -201,9 +201,20 @@ itself, `"Create a new pipeline." <> Mcp.PipelineGuide.format()`, built at
 compile time. Every fact a save enforces in that text comes from the code
 that enforces it: the error types (`Runner.Error.types/0`), the limits,
 the condition operators (`Matcher.match_vocabulary/0`, the
-`SectionsCheck` lists) and each shipped plugin's sections, timeout
-behaviour and settings keys (`Pipelines.Catalogue`); only the
-explanations are written by hand. `PipelineGuideTest` compares the text
+`FlowCheck` lists) and where each shipped plugin's steps stand (its
+`sides/0`), timeout behaviour and settings keys (`Pipelines.Catalogue`);
+only the explanations are written by hand. The pipeline tools take and
+give the sections `before`, `implementation` and `after` and
+`on_error` (the old `on_receive`, `on_send` and `continue` are gone);
+`create_pipeline` without an `implementation` gives the default of
+`Flow.default_implementation/1` for where the pipeline's host comes in
+(`SiteUpstream.site/3`: `[Upstream]` forward, `[Continue]` on a reverse
+site with an upstream, `[]` on an answer-only one), as the JSON:API
+create does (`Changes.DefaultFlow`). `list_pipelines` names each
+pipeline's `pivot` (`continue`, `upstream` or `none`) and labels each
+section's steps, and `match_test_pipelines` says what each matched
+pipeline's Implementation did (`implementation`: `continues`,
+`calls_upstream`, `ends_here`). `PipelineGuideTest` compares the text
 the server sends with the guide and checks that it names every plugin,
 location kind and error type. The guide's headings are level four,
 because the generated tool reference nests each tool's description under

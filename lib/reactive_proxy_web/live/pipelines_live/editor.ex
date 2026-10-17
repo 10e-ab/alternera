@@ -1,26 +1,61 @@
 defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   @moduledoc """
   The pipeline editor: the match fields (name, description, host pattern,
-  priority, enabled, continue, deadline, labels, conditions) and the
-  pipeline's three sections, **On receive**, **On send** and **On
-  error** (`Pipelines.Sections`), each a tree of steps and containers
-  (`Pipelines.Node`).
+  priority, enabled, deadline, labels, conditions) and the pipeline's
+  steps (`Pipelines.Flow`): four sections, top to bottom, **Before**,
+  **Implementation**, **After** and **On error**, each a tree of steps and
+  containers (`Pipelines.Node`) under a heading with a one-line note and
+  its own **Add step...** picker (`add_step[<section>]`).
+
+  ## The sections
+
+  Before runs on the request (request targets only), After on the
+  response, whichever made it (response targets). Implementation says
+  where the response comes from and is a list like the others: while it
+  is empty its picker offers **Continue** and **Upstream** first (their
+  own optgroup, "Where the response comes from"; Upstream left out while
+  the host reaches only an answer-only site, `SiteUpstream.site/3`, held
+  in `site`), then the other plugins and the containers. Own steps there
+  make the response (`answer` direction: response targets offered), and
+  the picker then offers the other plugins only. A pivot (a Continue or
+  Upstream step, or a Try whose only step is one) stands alone: the
+  section has no picker then. Inside a Try that is Implementation's only
+  node, the Try's picker offers Continue and Upstream while its steps are
+  empty. Switching kind is delete and add. `#pipeline-section-implementation`
+  carries `data-state`: the pivot's kind, else `none` when an own step can
+  make the response (`Pipelines.Runner.produces_response?/1`), else
+  `empty`, with a warning (`#pipeline-implementation-empty`): nothing
+  makes the response yet, or requests fail `no_response`.
+
+  The pivot is an ordinary step card (no drag handle, no move up or
+  down): Id & description, then in place of a plugin form the call
+  (`PreviewPanel.upstream_node/1`, with Call upstream now and Use the
+  recording again, without its own Upstream title on an Upstream card),
+  then Advanced. The
+  pivot plugins are offered in no other picker, and the pivot never
+  leaves Implementation (`EditorTree.move/4`).
+
+  A new pipeline starts with `Flow.default_sections/1` for where its
+  requests come in: the page gives `[Upstream]` (no host yet: the forward
+  proxy's) or the exchange's door's, and while its sections are a
+  default left as it was (`Flow.default?/1`) it follows the host pattern
+  typed (`follow_host_default/3`).
 
   ## The tree
 
-  The editor holds the sections as trees of node maps
+  The editor holds the sections and On error as trees of node maps
   (`PipelinesLive.EditorTree`), every node with a key that stays with it
   when it moves; every event names a node by its key. DOM ids derive from
   the node's path (`pipeline-step-<path>`, the path's `/` and `:` as `-`:
-  `pipeline-step-on_receive-0`, `pipeline-step-on_receive-2-branch-0-1`),
+  `pipeline-step-before-0`, `pipeline-step-after-2-branch-0-1`),
   so they follow the node where it sits; a step's plugin editor keeps its
   LiveComponent id (`pipeline-step-editor-<key>`) and gets the path-based
   prefix as `prefix`.
 
-  Each list (a section, a branch's steps, a choice's **Otherwise**, a
-  try's **Try**, a catch's steps) has an **Add step...** picker
-  (`ReactiveProxy.Plugins.available/0`, each plugin only in the sections
-  its `sections/0` names: Configuration in On receive only)
+  Each list (a section, On error, a branch's steps, a choice's
+  **Otherwise**, a try's **Try**, a catch's steps) has an **Add step...**
+  picker (`ReactiveProxy.Plugins.available/0`, each plugin only on the
+  sides its `sides/0` names: Configuration on the request only)
   whose last entries, **Choice** and **Try**, add a container: a
   section's in its header, which stays in view while the section scrolls,
   a nested list's under it. A section folds to its header
@@ -40,7 +75,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   `set_branch_description`; the id is a slug, unique within the choice,
   shown after "Branch N"), its **When** conditions (the condition
   editor, `Components.ConditionEditor`, as for the match: head conditions,
-  variables, the response status outside On receive, the error) and its
+  variables, the response status in After and On error, the error) and its
   steps; **Add otherwise** adds the **Otherwise** list, which can be
   removed again. A try holds its **Try** list and catches, each with
   **Errors** (error types, comma separated; empty: any), **When**
@@ -49,7 +84,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   ## A node's card
 
   A card's header names the node's step id (typed, or the one save gives
-  it, `Step.assign_section_ids/2`) and its plugin (or Choice, Try), with a
+  it, `Step.assign_flow_ids/2`) and its plugin (or Choice, Try), with a
   drag handle, a chevron that collapses the card to its header
   (`toggle_step_collapsed`, from the chevron or a click on the title;
   the flag moves with the node, save never
@@ -65,10 +100,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   A plugin step has, under its plugin's editor and behind an "Advanced"
   toggle (`disclosure/1`, shown when the timeout has an error), an
   **On failure** select
-  (`set_step_on_error`: **Fail**, the default, or **Continue**) and, when
+  (`set_step_on_error`: **Fail**, the default, or **on failure: go on**,
+  worded apart from the Continue step) and, when
   its plugin's `stoppable?/1` says a timeout interrupts it (Script, Call),
   **Timeout (ms)** (`set_step_timeout`); the card's header badge says
-  "Continue on failure" whatever the toggle shows. Its plugin's editor (`plugin.editor/0`) is a
+  "Goes on after a failure" whatever the toggle shows. Its plugin's editor (`plugin.editor/0`) is a
   LiveComponent given `id`, `prefix`, `node_key`, `plugin`, `section`,
   `settings`, `errors`, `tenant_id`, `read_only`, `json_paths`,
   `name_hints`, `step_input?`, `starter`, `pipelines`,
@@ -78,10 +114,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   editor's `@myself`). Under
   it, the first enabled step whose plugin asks for a body phase carries the
   note that body transformations are off for the tenant, when they are. The
-  section is the step's phase: a step's settings carry no `direction`, so
+  step's side is its phase: a step's settings carry no `direction`, so
   the editor hands a directional plugin's editor (Rewrite, Transform, Map,
-  Script) its settings with the section's side in `direction` (On error:
-  the request) and drops it again from what the editor sends back.
+  Script, Request, Validate) its settings with the side's direction
+  (`Runner.side_direction/2`: `request` in Before, `answer` for the own
+  Implementation steps, `response` in After; On error: the request) and drops it
+  again from what the editor sends back.
   `pipelines` lists the tenant's other pipelines (`%{id, name}`) and
   `calls_back` the ids of those that call this one back, directly or
   through others (the Call editor notes the cycle).
@@ -97,8 +135,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   A node with an error, from the live check of its fields or from the last
   save, is marked as a whole (`data-error`, a red border), and the save's
   message is shown in a red box under its header. Save refusals name the
-  node by its step id or path (`"on_receive step rewrite-1: …"`,
-  `Pipelines.SectionsCheck`); everything else goes above the form.
+  node by its step id or path (`"after step rewrite-1: …"`,
+  `Pipelines.FlowCheck`); everything else goes above the form.
 
   A stored step whose plugin is not licensed, or not installed, is shown
   read-only with a note and can be moved, switched or removed, never
@@ -159,11 +197,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   After each the editor reads `step_outputs` again and re-runs the
   preview; a failure is logged and shown on the card (`run_error`).
 
-  Between On receive and On send sits the upstream call
+  Implementation with a pivot carries the upstream call
   (`#pipeline-upstream-node`, `PreviewPanel.upstream_node/1`, as in the
-  preview): a fixed part of the flow, not a node of the tree, on a dashed
-  rail in On receive's colour. It names the request the steps forward and
-  says, as one sentence, what On send runs on (the preview's `upstream`,
+  preview). It names the request the steps forward and says, as one
+  sentence, what the response side runs on (the preview's `upstream`,
   `Pipelines.PreviewUpstream`: the recorded response, the response of a call, either
   with the request changed since, or no call because a step answered).
   For editors, Call upstream now (`run_step` with `PreviewUpstream.key/0`;
@@ -179,7 +216,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   (`ApiActions.keep_upstream_output/3`, a failure logged without undoing
   the create).
 
-  Save writes `on_receive`, `on_send`, `on_error` and `deadline_ms`,
+  Save writes `before`, `implementation`, `after`, `on_error` and `deadline_ms`,
   building the update from the pipeline as the page handed it in
   (`given_pipeline`), not from `@pipeline`: label and condition edits are
   made on `@pipeline` in place, and a changeset whose data already holds
@@ -196,10 +233,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Pipelines.ApiActions
   alias ReactiveProxy.Pipelines.BodySample
   alias ReactiveProxy.Pipelines.Catalogue
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.JsonPaths
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.PreviewUpstream
-  alias ReactiveProxy.Pipelines.Sections
+  alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Pipelines.SiteUpstream
   alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Plugins
@@ -232,14 +271,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   @background_preview_bytes 262_144
 
   @section_titles %{
-    "on_receive" => "On receive",
-    "on_send" => "On send",
+    "before" => "Before",
+    "implementation" => "Implementation",
+    "after" => "After",
     "on_error" => "On error"
   }
 
   @section_notes %{
-    "on_receive" => "After the request is received, before it goes upstream.",
-    "on_send" => "Before the response is sent back to the client.",
+    "before" => "Runs on the request, on its way in.",
+    "implementation" => "Where the response comes from.",
+    "after" => "Runs on the response, on its way out.",
     "on_error" =>
       "Steps run when an error no try caught reaches the pipeline, in the phase it happened in; they can read the error and answer with Respond."
   }
@@ -248,13 +289,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # band and its title, so the section a step sits in reads at a glance
   # however far the list scrolls. Literal class strings, as Tailwind needs.
   @section_styles %{
-    "on_receive" => %{
+    "before" => %{
       rail: "border-sky-400 dark:border-sky-600",
       head: "bg-sky-50 dark:bg-gray-800 border-sky-200 dark:border-sky-900",
       title: "text-sky-900 dark:text-sky-300",
       dot: "bg-sky-500"
     },
-    "on_send" => %{
+    "implementation" => %{
+      rail: "border-violet-400 dark:border-violet-600",
+      head: "bg-violet-50 dark:bg-gray-800 border-violet-200 dark:border-violet-900",
+      title: "text-violet-900 dark:text-violet-300",
+      dot: "bg-violet-500"
+    },
+    "after" => %{
       rail: "border-emerald-400 dark:border-emerald-600",
       head: "bg-emerald-50 dark:bg-gray-800 border-emerald-200 dark:border-emerald-900",
       title: "text-emerald-900 dark:text-emerald-300",
@@ -408,6 +455,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign_new(:read_only, fn -> false end)
       |> assign(:pipeline, pipeline)
       |> assign(:sections, EditorTree.from_pipeline(pipeline, &stored_skipped/3))
+      |> assign(:site, read_site(socket_tenant_id, pipeline))
       |> assign(:step_errors, %{})
       |> assign(:form, to_form(changeset))
       |> assign(:form_params, %{})
@@ -484,11 +532,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     assign(socket, :variable_warnings, warnings)
   end
 
-  # The pipeline's stored sections, for the step ids save gives and the
-  # exemptions of stored steps.
+  # The pipeline's stored sections and On error, for the step ids save gives
+  # and the exemptions of stored steps.
   defp previous_sections(socket_or_assigns) do
     pipeline = Map.get(socket_or_assigns, :given_pipeline) || %{}
-    Map.new(Sections.keys(), &{Atom.to_string(&1), Sections.get(pipeline, &1)})
+    Map.new(Flow.keys(), &{Atom.to_string(&1), Flow.get(pipeline, &1)})
   end
 
   # The tenant's other pipelines a Call step may name, `%{id, name, calls}`,
@@ -510,7 +558,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     own_id = assigns.pipeline.id
 
     Pipelines.Pipeline
-    |> Ash.Query.select([:id, :name, :on_receive, :on_send, :on_error])
+    |> Ash.Query.select([:id, :name | Flow.keys()])
     |> Ash.Query.sort(name: :asc)
     |> Ash.read(actor: user, tenant: tenant_id)
     |> case do
@@ -535,8 +583,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   # The pipeline ids a stored pipeline's Call steps name.
   defp stored_calls(pipeline) do
-    Sections.keys()
-    |> Enum.flat_map(&Sections.get(pipeline, &1))
+    Flow.keys()
+    |> Enum.flat_map(&Flow.get(pipeline, &1))
     |> Node.steps_in()
     |> Enum.flat_map(fn step ->
       case step do
@@ -793,8 +841,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # body itself goes nowhere else. `{:ok, %{source, mode}}`
   # (`Starter.starter/2`) or `{:none, why}`.
   defp step_input_starter(socket, sections, key, mode \\ :full_body) do
-    section = EditorTree.section_of(sections, key)
-    side = if side(section) == "response", do: :response, else: :request
+    side = side_atom(EditorTree.side_of(sections, key))
 
     case step_input_pipeline(socket, sections, key) do
       {:ok, pipeline, exchange} ->
@@ -836,28 +883,63 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         section = EditorTree.section_of(sections, key)
         before = EditorTree.steps_before(sections, section, key)
 
-        truncated =
-          sections
-          |> Map.new(fn {name, _list} -> {name, []} end)
-          |> Map.put(section, before)
-          |> then(fn truncated ->
-            # A response step's input comes after every request step.
-            if section == "on_send",
-              do: Map.put(truncated, "on_receive", Map.get(sections, "on_receive", [])),
-              else: truncated
-          end)
-
-        {:ok, preview_pipeline(socket, truncated), exchange}
+        {:ok, preview_pipeline(socket, truncated_sections(sections, section, before)), exchange}
 
       _no_exchange ->
         {:none, "no exchange to preview against"}
     end
   end
 
-  # The side a section's steps run on: On error's take the phase of the
+  # The sections a step of `section` sees run before it: the sections
+  # above its own whole, its own cut to `before`, the ones below empty. A
+  # Before step keeps the pivot, so the steps before it run on the request
+  # as they do in the whole pipeline; an Implementation or After step has
+  # what makes the response above it.
+  defp truncated_sections(sections, section, before) do
+    empty = Map.new(sections, fn {name, _list} -> {name, []} end)
+
+    case section do
+      "before" ->
+        implementation =
+          if EditorTree.pivot_index(sections),
+            do: Map.get(sections, "implementation", []),
+            else: []
+
+        Map.merge(empty, %{"before" => before, "implementation" => implementation})
+
+      "implementation" ->
+        Map.merge(empty, %{
+          "before" => Map.get(sections, "before", []),
+          "implementation" => before
+        })
+
+      "after" ->
+        Map.merge(empty, %{
+          "before" => Map.get(sections, "before", []),
+          "implementation" => Map.get(sections, "implementation", []),
+          "after" => before
+        })
+
+      other ->
+        Map.put(empty, other, before)
+    end
+  end
+
+  # The direction a step on `side` (`EditorTree.side_of/2`) is prepared
+  # with (`Runner.side_direction/2`): On error's take the phase of the
   # error, and their editors show the request's.
-  defp side("on_send"), do: "response"
-  defp side(_section), do: "request"
+  defp side("response"), do: Runner.side_direction(:response, false)
+  defp side("answer"), do: Runner.side_direction(:request, true)
+  defp side(_request_or_on_error), do: Runner.side_direction(:request, false)
+
+  # The message a step on `side` works on: an `answer` step runs on the
+  # request (the Implementation makes the response before any upstream).
+  defp side_atom("response"), do: :response
+  defp side_atom(_request_answer_or_on_error), do: :request
+
+  # The side `Plugins.allowed_in?/2` takes for a step on `side`.
+  defp plugin_side("answer"), do: "request"
+  defp plugin_side(side), do: side
 
   # Whether a plugin's settings take a `direction` the section gives
   # (`directional: true`).
@@ -926,8 +1008,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     %{
       "language" => "lua",
       "mode" => "full_body",
-      "source" =>
-        Starter.default_source(if side(section) == "response", do: :response, else: :request)
+      "source" => Starter.default_source(side_atom(section))
     }
   end
 
@@ -958,6 +1039,42 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       )
 
       false
+  end
+
+  # A new pipeline's sections follow its host pattern while they are still
+  # a default left as it was (`Flow.default?/1`): `[Upstream]` on the
+  # forward proxy, `[Continue]` on a reverse site with an upstream, an
+  # empty Implementation on an answer-only one (`SiteUpstream.site/3`,
+  # `Flow.default_sections/1`). Sections the user edited, or a saved
+  # pipeline's, stay as they are. The site is kept either way, for the
+  # mode control's Upstream.
+  defp follow_host_default(socket, previous, changeset) do
+    host = Ecto.Changeset.get_field(changeset, :host_pattern)
+
+    if host == Ecto.Changeset.get_field(previous, :host_pattern) do
+      socket
+    else
+      site = SiteUpstream.site(socket.assigns.tenant_id, host)
+      socket = assign(socket, :site, site)
+      stored = stored_sections(socket.assigns.sections)
+
+      if is_nil(socket.assigns.pipeline.id) and Flow.default?(stored) do
+        defaults = Flow.default_sections(site)
+
+        if defaults == stored,
+          do: socket,
+          else: put_sections(socket, EditorTree.from_pipeline(defaults))
+      else
+        socket
+      end
+    end
+  end
+
+  # Where the pipeline's requests come in, for the mode control
+  # (`SiteUpstream.site/3`): read when the editor opens and when the host
+  # pattern changes.
+  defp read_site(tenant_id, pipeline) do
+    SiteUpstream.site(tenant_id, Map.get(pipeline, :host_pattern))
   end
 
   # The tree as save writes it, without the ids save gives.
@@ -1129,6 +1246,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       socket
       |> assign(:form, to_form(changeset))
       |> assign(:form_params, Map.delete(pipeline_params, "conditions"))
+      |> follow_host_default(previous, changeset)
 
     socket =
       if preview_form_fields(changeset) == preview_form_fields(previous),
@@ -1164,6 +1282,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       end
 
     form_params = Map.put(socket.assigns.form_params, "host_pattern", host_pattern)
+    previous = socket.assigns.form.source
 
     changeset =
       socket.assigns.pipeline
@@ -1173,6 +1292,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     {:noreply,
      socket
      |> assign(form: to_form(changeset), form_params: form_params)
+     |> follow_host_default(previous, changeset)
      |> refresh_preview()}
   end
 
@@ -1250,7 +1370,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # A section folds to its header (its count in place of its list); adding
   # a node to a folded section unfolds it, so the node is seen.
   def handle_event("toggle_section_collapsed", %{"name" => name}, socket)
-      when name in ["on_receive", "on_send", "on_error"] do
+      when name in ["before", "implementation", "after", "on_error"] do
     collapsed = socket.assigns.collapsed_sections
 
     collapsed =
@@ -1483,7 +1603,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       when is_map(picked) do
     sections = socket.assigns.sections
     type = Map.get(picked, owner)
-    allowed = ConditionEditor.node_types(section_of_part(sections, owner))
+    allowed = ConditionEditor.node_types(side_of_part(sections, owner))
 
     cond do
       type in [nil, ""] ->
@@ -2268,8 +2388,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       tenant_id: tenant_id,
       host_pattern: Ecto.Changeset.get_field(form.source, :host_pattern),
       conditions: params["conditions"],
-      on_receive: Map.get(stored, "on_receive", []),
-      on_send: Map.get(stored, "on_send", []),
+      before: Map.get(stored, "before", []),
+      implementation: Map.get(stored, "implementation", []),
+      after: Map.get(stored, "after", []),
       on_error: Map.get(stored, "on_error", []),
       deadline_ms: deadline(Ecto.Changeset.get_field(form.source, :deadline_ms)),
       body_max_bytes: body_limit(Ecto.Changeset.get_field(form.source, :body_max_bytes)),
@@ -2352,13 +2473,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           description: params["description"],
           priority: params["priority"],
           enabled: params["enabled"],
-          continue: params["continue"],
           deadline_ms: params["deadline_ms"],
           body_max_bytes: params["body_max_bytes"],
           over_limit: params["over_limit"] || "refuse",
           conditions: params["conditions"] || [],
-          on_receive: Map.get(sections, "on_receive", []),
-          on_send: Map.get(sections, "on_send", []),
+          before: Map.get(sections, "before", []),
+          implementation: Map.get(sections, "implementation", []),
+          after: Map.get(sections, "after", []),
           on_error: Map.get(sections, "on_error", []),
           labels: params["labels"] || %{},
           # The Linked Exchange box (a seed from an exchange starts
@@ -2393,7 +2514,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       description: params["description"],
       priority: params["priority"],
       enabled: params["enabled"],
-      continue: params["continue"],
       deadline_ms: params["deadline_ms"],
       # Always present: nil (the field cleared) unsets the limit.
       body_max_bytes: params["body_max_bytes"],
@@ -2401,8 +2521,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       # policy is kept.
       over_limit: params["over_limit"] || socket.assigns.given_pipeline.over_limit || "refuse",
       conditions: params["conditions"] || [],
-      on_receive: Map.get(sections, "on_receive", []),
-      on_send: Map.get(sections, "on_send", []),
+      before: Map.get(sections, "before", []),
+      implementation: Map.get(sections, "implementation", []),
+      after: Map.get(sections, "after", []),
       on_error: Map.get(sections, "on_error", []),
       labels: params["labels"] || %{},
       # The Linked Exchange box; `ValidateSourceExchange` checks a new link.
@@ -2457,35 +2578,55 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  # A step added from a picker, at the end of its list. Configuration only
-  # in On receive (its overrides are read before the upstream is dialled).
+  # A container from a picker, at the end of its list. Implementation
+  # takes none while it holds the pivot.
   defp add_container(socket, list_key, type) do
     sections = socket.assigns.sections
 
-    if list_key in EditorTree.list_keys(sections) do
-      kind = String.to_existing_atom(type)
-      section = EditorTree.section_of_list(sections, list_key)
-      # A new choice's branch starts with no condition: the user picks one.
-      node = EditorTree.new_container(kind, "", nil)
-      index = length(EditorTree.list_nodes(sections, list_key))
-      sections = EditorTree.insert(sections, list_key, index, node)
+    cond do
+      list_key not in EditorTree.list_keys(sections) ->
+        Logger.warning("PipelinesLive.Editor ignored add_container: no list #{inspect(list_key)}")
+        {:noreply, socket}
 
-      {:noreply,
-       socket
-       |> put_sections(sections)
-       |> unfold_section(section)
-       |> scroll_to_node(node)
-       |> refresh_preview()}
-    else
-      Logger.warning("PipelinesLive.Editor ignored add_container: no list #{inspect(list_key)}")
-      {:noreply, socket}
+      pivot_list?(sections, list_key) ->
+        Logger.warning(
+          "PipelinesLive.Editor ignored add_container to #{list_key}: it holds the Continue or Upstream step"
+        )
+
+        {:noreply, socket}
+
+      true ->
+        kind = String.to_existing_atom(type)
+        index = length(EditorTree.list_nodes(sections, list_key))
+        section = EditorTree.section_of_list(sections, list_key)
+        # A new choice's branch starts with no condition: the user picks one.
+        node = EditorTree.new_container(kind, "", nil)
+        sections = EditorTree.insert(sections, list_key, index, node)
+
+        {:noreply,
+         socket
+         |> put_sections(sections)
+         |> unfold_section(section)
+         |> scroll_to_node(node)
+         |> refresh_preview()}
+    end
+  end
+
+  # The lists that hold the pivot alone, where no picker adds: an
+  # Implementation with a pivot and the body of the Try around it.
+  defp pivot_list?(sections, list_key) do
+    case EditorTree.pivot_try(sections) do
+      nil -> list_key == "implementation" and EditorTree.pivot_index(sections) != nil
+      try_node -> list_key in ["implementation", try_node.key <> "/try"]
     end
   end
 
   # The sections that open folded: those with no steps, so an empty
   # On error does not take room from the ones that do something.
+  # Implementation never folds by default: it says where the response
+  # comes from, or warns that nothing does.
   defp empty_section_names(sections),
-    do: MapSet.new(for {name, []} <- sections, do: name)
+    do: MapSet.new(for {name, []} <- sections, name != "implementation", do: name)
 
   # The browser brings the new node's card into view once it is drawn
   # (`phx:pipeline_scroll_to_node` in app.js, by the card's data-node-key).
@@ -2500,14 +2641,31 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         MapSet.delete(socket.assigns.collapsed_sections, section)
       )
 
+  # Whether a plugin (module) is a pivot, Continue or Upstream.
+  defp pivot_plugin?(plugin), do: :pivot in plugin.sides()
+
+  # A pivot's default id: the plugin's own (`continue`, `upstream`), or
+  # the next free one when another node has it.
+  defp pivot_id(plugin, taken),
+    do: if(plugin in taken, do: Pipelines.Step.default_id(plugin, taken), else: plugin)
+
+  # A step from a picker, at the end of its list: a plugin allowed on the
+  # list's side, never into a list that holds the pivot; a pivot only
+  # where a picker offers one (`pivot_place?/3`).
   defp add_step(socket, list_key, id) do
     sections = socket.assigns.sections
-    section = EditorTree.section_of_list(sections, list_key)
+    known? = list_key in EditorTree.list_keys(sections)
 
-    with {:list, section} when is_binary(section) <- {:list, section},
+    with {:list, true} <- {:list, known?},
          {:plugin, {:ok, plugin}} <- {:plugin, Plugins.fetch(id)},
          {:licensed, true} <- {:licensed, Plugins.licensed?(plugin)},
-         {:section, true} <- {:section, Plugins.allowed_in?(plugin, section)} do
+         place_list = list_key,
+         index = length(EditorTree.list_nodes(sections, list_key)),
+         side = EditorTree.side_of_list(sections, list_key),
+         {:section, true} <-
+           {:section, step_allowed?(socket, sections, list_key, plugin, side)} do
+      section = EditorTree.section_of_list(sections, place_list)
+
       taken =
         sections
         |> node_info(previous_sections(socket.assigns))
@@ -2516,14 +2674,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         |> Enum.reject(&is_nil/1)
 
       step =
-        EditorTree.new_step(
-          id,
-          initial_settings(id, section, socket.assigns.granted_proxy_users),
-          Pipelines.Step.default_id(id, taken)
-        )
+        if pivot_plugin?(plugin),
+          do: EditorTree.new_step(id, %{}, pivot_id(id, taken)),
+          else:
+            EditorTree.new_step(
+              id,
+              initial_settings(id, side, socket.assigns.granted_proxy_users),
+              Pipelines.Step.default_id(id, taken)
+            )
 
-      index = length(EditorTree.list_nodes(sections, list_key))
-      sections = EditorTree.insert(sections, list_key, index, step)
+      sections = EditorTree.insert(sections, place_list, index, step)
       sections = with_starter(socket, sections, step)
 
       {:noreply,
@@ -2533,7 +2693,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
        |> scroll_to_node(step)
        |> refresh_preview()}
     else
-      {:list, nil} ->
+      {:list, false} ->
         Logger.warning("PipelinesLive.Editor refused to add a step: no list #{inspect(list_key)}")
         {:noreply, socket}
 
@@ -2547,12 +2707,32 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
       {:section, false} ->
         Logger.warning(
-          "PipelinesLive.Editor refused to add a #{id} step outside On receive (#{list_key})"
+          "PipelinesLive.Editor refused to add a #{id} step to #{list_key}: not allowed on that side, " <>
+            "a pivot where none may stand, or a list that holds the pivot"
         )
 
         {:noreply, socket}
     end
   end
+
+  # Whether a picker on `list_key` may add `plugin`: a pivot only where
+  # one may stand alone (Upstream not on an answer-only site), any other
+  # plugin of the list's side unless the list holds the pivot.
+  defp step_allowed?(socket, sections, list_key, plugin, side) do
+    if pivot_plugin?(plugin),
+      do: pivot_offered?(plugin, socket.assigns.site, sections, list_key),
+      else: not pivot_list?(sections, list_key) and Plugins.allowed_in?(plugin, plugin_side(side))
+  end
+
+  defp pivot_offered?(plugin, site, sections, list_key),
+    do:
+      pivot_place?(sections, list_key) and
+        not (plugin.__plugin__().id == "upstream" and site == :answer_only)
+
+  # The lists where a pivot may be added: an empty Implementation, and the
+  # empty steps of a Try that is Implementation's only node. A pivot
+  # cannot stand beside other nodes (`Pipelines.FlowCheck`).
+  defp pivot_place?(sections, list_key), do: pivot_place(sections) == list_key
 
   # A Script step just added gets the Full body starter of its input in
   # its source when there is one (Stream is the user's switch); the
@@ -2578,7 +2758,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp with_starter(socket, sections, %{plugin: plugin, key: key} = step)
        when plugin in ["transform", "respond"] do
     side =
-      if plugin == "respond" or side(EditorTree.section_of(sections, key)) == "response",
+      if plugin == "respond" or EditorTree.side_of(sections, key) == "response",
         do: :response,
         else: :request
 
@@ -2603,17 +2783,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     |> Map.put("mode", Atom.to_string(starter.mode))
   end
 
-  # The condition a new branch starts with: a variable in On receive, the
-  # response status's class elsewhere (the commonest choices).
-  # The section a branch or catch lies in.
-  defp section_of_part(sections, part_key) do
+  # The side a branch or catch lies on (`EditorTree.side_of/2` of its
+  # container).
+  defp side_of_part(sections, part_key) do
     case Enum.find(EditorTree.walk(sections), fn {node, _list, _index} ->
            Enum.any?(
              Map.get(node, :branches, []) ++ Map.get(node, :catches, []),
              &(&1.key == part_key)
            )
          end) do
-      {node, _list, _index} -> EditorTree.section_of(sections, node.key)
+      {node, _list, _index} -> EditorTree.side_of(sections, node.key)
       nil -> nil
     end
   end
@@ -2766,7 +2945,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   # A refused save: a message that names a node ("<section> step <id or
-  # path>: …", `Pipelines.SectionsCheck`) goes to that node, everything
+  # path>: …", `Pipelines.FlowCheck`) goes to that node, everything
   # else to the message above the form.
   defp assign_save_error(socket, %Ash.Error.Invalid{errors: errors}) do
     info = node_info(socket.assigns.sections, previous_sections(socket.assigns))
@@ -2797,7 +2976,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     |> assign(:form_error, format_error(error))
   end
 
-  @section_fields [:on_receive, :on_send, :on_error]
+  @section_fields Flow.keys()
 
   defp node_error(%{field: field, message: message}, info)
        when field in @section_fields and is_binary(message) do
@@ -2851,7 +3030,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       body_max_bytes: :integer,
       over_limit: :string,
       enabled: :boolean,
-      continue: :boolean,
       conditions: :map
     }
 
@@ -2900,12 +3078,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp prepare_params(params, tenant_id) do
     # The checkbox sends "on" when checked, nothing when unchecked (but the form ensures it's always present)
     enabled_value = Map.get(params, "enabled") in ["on", "true", true]
-    continue_value = Map.get(params, "continue") in ["on", "true", true]
 
     params
     |> Map.put("tenant_id", tenant_id)
     |> Map.put("enabled", enabled_value)
-    |> Map.put("continue", continue_value)
     |> Map.update("priority", 100, fn p ->
       case p do
         p when is_binary(p) -> String.to_integer(p)
@@ -3083,35 +3259,39 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # Script writing or reading a body, a Map. The note is the same for every
   # such step, so it is shown once.
   defp body_note_key(sections) do
-    Enum.find_value(EditorTree.section_names(), fn section ->
-      %{section => Map.get(sections, section, [])}
+    Enum.find_value(side_groups(sections), fn {section, group} ->
+      group
       |> EditorTree.walk()
-      |> Enum.find_value(fn {node, _list, _index} ->
+      |> Enum.find_value(fn {node, list, _index} ->
         if node.kind == :step and node_enabled?(node) and
-             body_step?(node.plugin, node.settings, section),
+             body_step?(node.plugin, node.settings, node_side(sections, section, list)),
            do: node.key
       end)
     end)
   end
 
   # Per enabled body step's node key, whether it streams for its settings
-  # (`true`) or holds its body (`{:holds, reason}`), judged per section (a
-  # side streams only when all its body steps do). A section without a
+  # (`true`) or holds its body (`{:holds, reason}`), judged per side (a
+  # side streams only when all its body steps do). A side without a
   # streaming step gets no cues: holding is the norm, so it is only worth
   # saying beside one that streams. Worked out once per render of the step
   # list. A Script step gets its cue whatever its section does, since
   # whether it streams is its mode, a choice the user makes.
   defp streaming_cues(sections) do
-    Enum.reduce(EditorTree.section_names(), %{}, fn section, acc ->
+    Enum.reduce(side_groups(sections), %{}, fn {section, group}, acc ->
       cues =
-        %{section => Map.get(sections, section, [])}
+        group
         |> EditorTree.walk()
-        |> Enum.flat_map(fn {node, _list, _index} ->
+        |> Enum.flat_map(fn {node, list, _index} ->
           # A Script step always gets its cue, a body step or not: its
           # mode says which it does.
           if node.kind == :step and node_enabled?(node) and
-               (node.plugin == "script" or body_step?(node.plugin, node.settings, section)),
-             do: [{node.key, step_streams(node.plugin, node.settings, section)}],
+               (node.plugin == "script" or
+                  body_step?(node.plugin, node.settings, node_side(sections, section, list))),
+             do: [
+               {node.key,
+                step_streams(node.plugin, node.settings, node_side(sections, section, list))}
+             ],
              else: []
         end)
 
@@ -3125,20 +3305,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end)
   end
 
-  # The steps that see their section's body as the exchange recorded it:
-  # no enabled body step comes before them in the section. Only for those
+  # The steps that see their side's body as the exchange recorded it:
+  # no enabled body step comes before them on that side. Only for those
   # do the exchange's JSON paths describe the step's input (a Script
   # step's check of its `stream` line, `ScriptEditor`).
   defp as_recorded_keys(sections) do
-    Enum.reduce(EditorTree.section_names(), MapSet.new(), fn section, acc ->
-      %{section => Map.get(sections, section, [])}
+    Enum.reduce(side_groups(sections), MapSet.new(), fn {section, group}, acc ->
+      group
       |> EditorTree.walk()
-      |> Enum.reduce_while(acc, fn {node, _list, _index}, acc ->
+      |> Enum.reduce_while(acc, fn {node, list, _index}, acc ->
         cond do
           node.kind != :step ->
             {:cont, acc}
 
-          node_enabled?(node) and body_step?(node.plugin, node.settings, section) ->
+          node_enabled?(node) and
+              body_step?(node.plugin, node.settings, node_side(sections, section, list)) ->
             {:halt, MapSet.put(acc, node.key)}
 
           true ->
@@ -3146,6 +3327,35 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         end
       end)
     end)
+  end
+
+  # A node's side within its group: the request side's group holds Before
+  # (`request`) and the own Implementation steps (`answer`) together, as
+  # they share the request body.
+  defp node_side(sections, "answer", list),
+    do: EditorTree.side_of_list(sections, list) || "answer"
+
+  defp node_side(_sections, side, _list), do: side
+
+  # The steps by side, `{side, lists}` with `lists` as `EditorTree.walk/1`
+  # takes them: Before, Implementation (`answer`, or the pivot), After,
+  # then On error. A side's steps share its body, so the body cues are
+  # judged per side; the own Implementation steps run on the request body
+  # Before leaves.
+  defp side_groups(sections) do
+    before = Map.get(sections, "before", [])
+    implementation = Map.get(sections, "implementation", [])
+
+    request_groups =
+      if EditorTree.pivot_index(sections),
+        do: [{"request", %{"before" => before}}],
+        else: [{"answer", %{"before" => before, "implementation" => implementation}}]
+
+    request_groups ++
+      [
+        {"response", %{"after" => Map.get(sections, "after", [])}},
+        {"on_error", %{"on_error" => Map.get(sections, "on_error", [])}}
+      ]
   end
 
   defp script_key?(sections, key) do
@@ -3201,8 +3411,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp node_enabled?(node), do: Map.get(node, :enabled, true) != false
 
-  # The three sections, each a list of nodes with its pickers. Everything
-  # a node needs from the editor travels in `ctx`.
+  # The sections and On error, each a list of nodes with its picker, and
+  # Implementation's mode control. Everything a node needs from the editor
+  # travels in `ctx`.
   attr :sections, :map, required: true
   attr :previous, :map, required: true
   attr :step_errors, :map, required: true
@@ -3217,6 +3428,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   attr :pipeline_id, :string, default: nil
   attr :collapsed_sections, :any, required: true
   attr :variables_licensed?, :boolean, default: false
+  attr :site, :atom, default: :forward
   attr :myself, :any, required: true
 
   attr :run, :map,
@@ -3246,6 +3458,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       calls_back: calls_back(assigns.call_targets, assigns.pipeline_id),
       granted_proxy_users: assigns.granted_proxy_users,
       pipeline_id: assigns.pipeline_id,
+      pivot_key: EditorTree.pivot_key(sections),
+      pivot_try: EditorTree.pivot_try(sections),
+      pivot_lists: pivot_lists(sections),
+      pivot_state: pivot_state(sections),
+      pivot_place: pivot_place(sections),
+      site: assigns.site,
       run: assigns.run,
       myself: assigns.myself
     }
@@ -3289,6 +3507,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           <section
             id={"pipeline-section-#{name}"}
             data-section={name}
+            data-state={name == "implementation" && @ctx.pivot_state}
             class={["space-y-2 border-l-4 pl-3", section_style(name, :rail)]}
           >
             <%!-- The whole header line folds the section on a click and
@@ -3351,27 +3570,78 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               </div>
               <%!-- The section's picker lives here, in the header that stays
                  in view, so a node can be added however far its list
-                 scrolls; nested lists keep theirs at their foot. --%>
-              <.add_row list_key={name} dom={EditorTree.dom(name)} section={name} ctx={@ctx} />
+                 scrolls; nested lists keep theirs at their foot.
+                 Implementation has none while it holds the pivot. --%>
+              <.add_row
+                :if={name not in @ctx.pivot_lists}
+                list_key={name}
+                dom={EditorTree.dom(name)}
+                section={EditorTree.side_of_list(@sections, name)}
+                ctx={@ctx}
+              />
             </div>
             <div id={"pipeline-section-#{name}-body"} class={name in @collapsed_sections && "hidden"}>
               <.node_list
                 nodes={Map.get(@sections, name, [])}
                 list_key={name}
                 list_path={name}
-                section={name}
+                section={EditorTree.side_of_list(@sections, name)}
                 ctx={@ctx}
                 pickers={:none}
               />
+              <.callout
+                :if={name == "implementation" and @ctx.pivot_state == "empty"}
+                id="pipeline-implementation-empty"
+                kind={:warning}
+                size={:sm}
+                class="mt-2"
+              >
+                <%= if Map.get(@sections, "implementation", []) == [] do %>
+                  Nothing makes the response yet: add Continue or Upstream, or steps that make it.
+                <% else %>
+                  Nothing here makes the response: requests fail with <code class="font-mono">no_response</code>.
+                <% end %>
+              </.callout>
             </div>
           </section>
-          <%!-- The upstream call, fixed between the request side and the
-             response side: not a node of the tree. --%>
-          <.upstream_node :if={name == "on_receive"} run={@ctx.run} myself={@myself} />
         <% end %>
       </div>
     </div>
     """
+  end
+
+  # Implementation's state (`#pipeline-section-implementation`'s
+  # `data-state`): the pivot's kind, else `none` when an own step can make
+  # the response (`Runner.produces_response?/1`), else `empty`.
+  defp pivot_state(sections) do
+    case EditorTree.pivot_kind(sections) do
+      kind when kind in ["continue", "upstream"] ->
+        kind
+
+      nil ->
+        implementation = sections |> stored_sections() |> Map.get("implementation", [])
+        if Runner.produces_response?(implementation), do: "none", else: "empty"
+    end
+  end
+
+  # The list whose picker offers Continue and Upstream (`pivot_place?/2`),
+  # or nil.
+  defp pivot_place(sections) do
+    case Map.get(sections, "implementation", []) do
+      [] -> "implementation"
+      [%{kind: :try, steps: [], key: key}] -> key <> "/try"
+      _other -> nil
+    end
+  end
+
+  # The list keys that hold the pivot alone (`pivot_list?/2`): no picker
+  # there, and no drop.
+  defp pivot_lists(sections) do
+    case {EditorTree.pivot_index(sections), EditorTree.pivot_try(sections)} do
+      {nil, _try} -> []
+      {_index, nil} -> ["implementation"]
+      {_index, try_node} -> ["implementation", try_node.key <> "/try"]
+    end
   end
 
   defp node_count([]), do: "no steps"
@@ -3408,11 +3678,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       >
         No steps.
       </p>
+      <%!-- A list that holds the pivot alone takes no drop. --%>
       <div
         id={"pipeline-list-#{@dom}"}
         data-node-list={@list_key}
         data-list-path={@list_path}
-        data-read-only={to_string(@ctx.read_only)}
+        data-read-only={to_string(@ctx.read_only or @list_key in @ctx.pivot_lists)}
         phx-hook="SortableNodes"
         phx-target={@ctx.myself}
         class="space-y-3 min-h-2"
@@ -3427,7 +3698,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         />
       </div>
       <.add_row
-        :if={@pickers == :foot}
+        :if={@pickers == :foot and @list_key not in @ctx.pivot_lists}
         list_key={@list_key}
         dom={@dom}
         section={@section}
@@ -3444,14 +3715,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   attr :dom, :string, required: true
   attr :section, :string, required: true
   attr :ctx, :map, required: true
+  attr :prompt, :string, default: "Add step..."
 
   defp add_row(assigns) do
+    %{ctx: ctx, list_key: list_key} = assigns
+    pivots = offered_pivots(ctx, list_key)
+
     assigns =
-      assign(
-        assigns,
-        :plugins,
-        Enum.filter(assigns.ctx.available, &Plugins.allowed_in?(&1, assigns.section))
-      )
+      assigns
+      |> assign(:pivots, pivots)
+      |> assign(:plugins, offered_plugins(ctx, assigns.section))
 
     ~H"""
     <div
@@ -3468,21 +3741,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         aria-label="Add step"
         class="peer px-2 py-1 text-xs border border-gray-300 rounded hover:border-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:hover:border-gray-500"
       >
-        <option value="" selected>Add step...</option>
-        <%!-- An option holds text only: a plugin that reaches outside the
-             proxy carries a muted arrow and says so in its title. --%>
-        <option
-          :for={plugin <- @plugins}
-          value={plugin.__plugin__().id}
-          data-outside={Catalogue.side_effect?(plugin) && "true"}
-          title={
-            if Catalogue.side_effect?(plugin),
-              do: "#{plugin.__plugin__().description} Reaches outside the proxy.",
-              else: plugin.__plugin__().description
-          }
-        >
-          {plugin.__plugin__().name}{if Catalogue.side_effect?(plugin), do: " ↗"}
-        </option>
+        <option value="" selected>{@prompt}</option>
+        <%!-- Continue and Upstream first, where a pivot may stand alone:
+             an empty Implementation, the empty steps of a Try that is
+             its only node. --%>
+        <optgroup :if={@pivots != []} label="Where the response comes from">
+          <.plugin_option :for={plugin <- @pivots} plugin={plugin} />
+        </optgroup>
+        <%= if @pivots == [] do %>
+          <.plugin_option :for={plugin <- @plugins} plugin={plugin} />
+        <% else %>
+          <optgroup label="Own steps">
+            <.plugin_option :for={plugin <- @plugins} plugin={plugin} />
+          </optgroup>
+        <% end %>
         <optgroup label="Containers">
           <option
             value="container:choice"
@@ -3512,6 +3784,49 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     """
   end
 
+  # A picker's option for a plugin. An option holds text only: a plugin
+  # that reaches outside the proxy carries a muted arrow and says so in
+  # its title.
+  attr :plugin, :atom, required: true
+
+  defp plugin_option(assigns) do
+    ~H"""
+    <option
+      value={@plugin.__plugin__().id}
+      data-outside={Catalogue.side_effect?(@plugin) && "true"}
+      title={
+        if Catalogue.side_effect?(@plugin),
+          do: "#{@plugin.__plugin__().description} Reaches outside the proxy.",
+          else: @plugin.__plugin__().description
+      }
+    >
+      {@plugin.__plugin__().name}{if Catalogue.side_effect?(@plugin), do: " ↗"}
+    </option>
+    """
+  end
+
+  # The pivots a picker on `list_key` offers: Continue and Upstream where
+  # a pivot may stand alone (`pivot_place/1`), Upstream not while the host
+  # reaches only an answer-only site; none elsewhere.
+  defp offered_pivots(%{pivot_place: list_key} = ctx, list_key) do
+    ctx.available
+    |> Enum.filter(
+      &(pivot_plugin?(&1) and not (&1.__plugin__().id == "upstream" and ctx.site == :answer_only))
+    )
+    |> Enum.sort_by(&(&1.__plugin__().id != "continue"))
+  end
+
+  defp offered_pivots(_ctx, _list_key), do: []
+
+  # The plugins a picker on `side` offers: those of its side, never a
+  # pivot (`offered_pivots/2` adds those where one may stand).
+  defp offered_plugins(ctx, side),
+    do:
+      Enum.filter(
+        ctx.available,
+        &(not pivot_plugin?(&1) and Plugins.allowed_in?(&1, plugin_side(side)))
+      )
+
   # The small outlined buttons of a container (Add branch, Add otherwise,
   # Add catch).
   defp add_button_class,
@@ -3538,6 +3853,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign(:error?, error?)
       |> assign(:collapsed?, Map.get(node, :collapsed, false) and not error?)
       |> assign(:enabled?, node_enabled?(node))
+      # The pivot and the Try around it stay where they are: no drag
+      # handle, no move up or down.
+      |> assign(
+        :pinned?,
+        node.key == ctx.pivot_key or (ctx.pivot_try != nil and node.key == ctx.pivot_try.key)
+      )
 
     ~H"""
     <div
@@ -3571,6 +3892,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       <div class={["flex items-center justify-between gap-2", not @collapsed? && "mb-2"]}>
         <span class="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium text-gray-800 dark:text-gray-200">
           <span
+            :if={not @pinned?}
             class="node-drag-handle cursor-move text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
             title="Drag to move"
             aria-hidden="true"
@@ -3628,11 +3950,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             title="A failure of this step is recorded and the exchange goes on"
             class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
           >
-            Continue on failure
+            Goes on after a failure
           </span>
         </span>
         <div class="flex items-center gap-1">
           <button
+            :if={not @pinned?}
             type="button"
             id={"#{@dom}-move-up"}
             phx-click="move_node"
@@ -3646,6 +3969,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             <.icon name="hero-arrow-up" class="h-3 w-3" />
           </button>
           <button
+            :if={not @pinned?}
             type="button"
             id={"#{@dom}-move-down"}
             phx-click="move_node"
@@ -3742,14 +4066,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     """
   end
 
-  # The upstream call between On receive and On send: a fixed part of the
-  # flow, not a node (no drag, no remove), drawn by
-  # `PreviewPanel.upstream_node/1` as in the preview. For editors, Call
-  # upstream now (Call again once called; not when a step answers
-  # locally; confirmed for a method that is not safe) and, once called,
-  # Use the recording again (Forget).
+  # The upstream call in the pivot's card, drawn by
+  # `PreviewPanel.upstream_node/1` as in the preview (`title` nil on an
+  # Upstream card, whose title says it). On a Continue card (`kind`
+  # `:continue`) it is "Inner pipelines, then the upstream", the response
+  # After runs on, with no call of its own. For an Upstream, Call upstream now
+  # (Call again once called; not when a step answers locally; confirmed
+  # for a method that is not safe) and, once called, Use the recording
+  # again (Forget).
   attr :run, :map, required: true
   attr :myself, :any, required: true
+  attr :title, :string, default: "Upstream"
+  attr :kind, :atom, default: :upstream
 
   defp upstream_node(assigns) do
     %{run: run} = assigns
@@ -3775,17 +4103,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     <PreviewPanel.upstream_node
       id="pipeline-upstream-node"
       prefix="pipeline-upstream"
+      title={@title}
+      kind={@kind}
       upstream={@upstream}
       recorded={@run.recorded}
       current_user={@run.current_user}
       hint={
-        not @run.read_only &&
+        (@kind == :upstream and not @run.read_only) &&
           "Call upstream now sends this request to #{PreviewPanel.upstream_host(@upstream)} once and uses its answer instead of the recording."
       }
       stale_tail={not @run.read_only && "Call upstream now to get a fresh response."}
     >
       <:actions :if={
-        not @run.read_only and
+        @kind == :upstream and not @run.read_only and
           (is_nil(@upstream) or @upstream.state not in ["answered", "no_upstream"])
       }>
         <button
@@ -3803,7 +4133,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           title={
             cond do
               not @run.can_call ->
-                "Link an exchange first: the call sends its request as On receive leaves it"
+                "Link an exchange first: the call sends its request as the steps above leave it"
 
               not @callable? ->
                 upstream_uncallable(@upstream)
@@ -3812,7 +4142,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                 "Sending the request to the upstream"
 
               true ->
-                "Send the request as On receive leaves it to the upstream, and run On send on its response"
+                "Send the request as the steps above leave it to the upstream, and run the steps below on its response"
             end
           }
           class="inline-flex items-center px-2 py-0.5 font-medium rounded-md border border-gray-300 bg-white text-gray-700 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
@@ -3833,13 +4163,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           phx-click="forget_step_output"
           phx-value-step-id={PreviewUpstream.key()}
           phx-target={@myself}
-          title="Forget the response of your call: On send runs on the recorded one again"
+          title="Forget the response of your call: the steps below run on the recorded one again"
           class="text-blue-600 hover:text-blue-800 hover:underline dark:text-blue-400 dark:hover:text-blue-300"
         >
           Use the recording again
         </button>
       </:actions>
-      <:cut_action :if={not @run.read_only and @callable? and @run.can_call}>
+      <:cut_action :if={@kind == :upstream and not @run.read_only and @callable? and @run.can_call}>
         <button
           type="button"
           id="pipeline-upstream-cut-call"
@@ -3851,7 +4181,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             not @upstream.safe_method? &&
               "This sends #{PreviewPanel.upstream_call(@upstream.forwarded)} to the upstream again. Continue?"
           }
-          title="Send the request as On receive leaves it to the upstream, and run On send on its response"
+          title="Send the request as the steps above leave it to the upstream, and run the steps below on its response"
           class="inline-flex items-center px-2 py-0.5 font-medium rounded-md border border-gray-300 bg-white text-gray-700 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
         >
           <%= if @running? do %>
@@ -3861,7 +4191,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           <% end %>
         </button>
         <span>
-          gets the whole response, up to {ReactiveProxyWeb.CoreComponents.format_bytes(@hold_max)}, and the preview runs On send on it.
+          gets the whole response, up to {ReactiveProxyWeb.CoreComponents.format_bytes(@hold_max)}, and the preview runs the steps below on it.
         </span>
       </:cut_action>
       <p
@@ -4137,6 +4467,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
     ~H"""
     <%= case step_state(@node.plugin) do %>
+      <% {:ok, plugin} when plugin in [Plugins.Continue, Plugins.Upstream] -> %>
+        <%!-- A pivot has no settings: its card shows the call, not the
+             plugin's description, which the title already names. --%>
+        <.upstream_node
+          :if={@node.key == @ctx.pivot_key}
+          run={@ctx.run}
+          myself={@ctx.myself}
+          title={if @node.plugin == "upstream", do: nil, else: "Inner pipelines, then the upstream"}
+          kind={if @node.plugin == "upstream", do: :upstream, else: :continue}
+        />
       <% {:ok, plugin} -> %>
         <.live_component
           module={plugin.editor()}
@@ -4203,12 +4543,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             name={"step_on_error[#{@node.key}]"}
             phx-change="set_step_on_error"
             phx-target={@ctx.myself}
-            title="Fail: the error goes to the nearest try, else On error, else the exchange fails. Continue: the failure is recorded and the exchange goes on."
+            title="Fail: the error goes to the nearest try, else On error, else the exchange fails. Go on: the failure is recorded and the exchange goes on."
             class="mt-1 px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
           >
-            <option value="fail" selected={Map.get(@node, :on_error) != "continue"}>Fail</option>
+            <%!-- Worded apart from the Continue step, which hands the
+                 exchange to the next pipeline. --%>
+            <option value="fail" selected={Map.get(@node, :on_error) != "continue"}>
+              on failure: fail
+            </option>
             <option value="continue" selected={Map.get(@node, :on_error) == "continue"}>
-              Continue
+              on failure: go on
             </option>
           </select>
         </div>
@@ -4486,7 +4830,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               phx-target={@ctx.myself}
               class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             >
-              <option value="continue" selected={handler.then == "continue"}>Continue</option>
+              <%!-- Worded apart from the Continue step. --%>
+              <option value="continue" selected={handler.then == "continue"}>Go on</option>
               <option value="propagate" selected={handler.then == "propagate"}>Propagate</option>
             </select>
             <span class="text-xs text-gray-500 dark:text-gray-300">
@@ -4726,7 +5071,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     """
   end
 
-  # A save error about a node's id ("id …", `Pipelines.SectionsCheck`)
+  # A save error about a node's id ("id …", `Pipelines.FlowCheck`)
   # shows under its Id field, one about its description ("description …")
   # under that field; the others under its settings.
   @own_field_prefixes ["id ", "description "]
@@ -5764,17 +6109,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     label="Enabled"
                   />
 
-                  <div>
-                    <.input
-                      field={@form[:continue]}
-                      type="checkbox"
-                      label="Continue Processing"
-                    />
-                    <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
-                      When enabled, matching pipelines with lower priority will also be evaluated and applied
-                    </p>
-                  </div>
-
                   <%!-- Labels Section --%>
                   <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
                     <div class="flex items-center justify-between mb-3">
@@ -5908,6 +6242,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     pipeline_id={@pipeline.id}
                     collapsed_sections={@collapsed_sections}
                     variables_licensed?={@variables_licensed?}
+                    site={@site}
                     myself={@myself}
                     run={
                       %{

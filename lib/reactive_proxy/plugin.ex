@@ -93,8 +93,10 @@ defmodule ReactiveProxy.Plugin do
   `load/1` that raises, throws or exits makes its step unavailable: logged,
   never run, and the pipeline's other steps still run and compile.
 
-  The context of every phase carries `:section` (`:on_receive`,
-  `:on_send` or `:on_error`), `:path` (the step's place in the tree),
+  The context of every phase carries `:section` (`:flow` or `:on_error`),
+  `:side` (`:request` above the flow's pivot and in a flow without one,
+  `:response` below it; On error's is the side of the error it handles),
+  `:path` (the step's place in the tree),
   `:time_left_ms` (the step's timeout or the pipeline's budget left,
   whichever is less), `:call_depth`, `:body_max_bytes` (the step's
   pipeline's body limit, 0 for none, nil when it sets none), `:error`
@@ -169,10 +171,13 @@ defmodule ReactiveProxy.Plugin do
   run recorded, `{:ok, writes, summary, record}` or `{:error, reason}`.
   The editor offers "Use the recorded call" only for a plugin that has it.
 
-  `sections/0` names the sections a step of the plugin may sit in; the
-  default is all three. A write that places a step elsewhere is refused
-  (`Pipelines.SectionsCheck`), the editor offers the plugin only there,
-  and `Pipelines.Catalogue` reports it to the APIs.
+  `sides/0` names where a step of the plugin may stand: `:request` (above
+  the flow's pivot, or anywhere in a flow without one), `:response` (below
+  the pivot) and `:on_error`; the default is all three. The two pivot
+  plugins say `[:pivot]`: where they stand is `Pipelines.Flow`'s rule. A write that
+  places a step elsewhere is refused (`Pipelines.FlowCheck`), the editor
+  offers the plugin only there, and `Pipelines.Catalogue` reports it to
+  the APIs.
 
   `body_required?/1` (optional, false when absent) says a body step cannot
   be left out: when the codec cannot hold the body (body transformations
@@ -293,7 +298,8 @@ defmodule ReactiveProxy.Plugin do
           required(:step) => String.t(),
           required(:phase) => phase(),
           optional(:path) => String.t(),
-          optional(:section) => :on_receive | :on_send | :on_error,
+          optional(:section) => :flow | :on_error,
+          optional(:side) => :request | :response,
           optional(:time_left_ms) => pos_integer(),
           optional(:call_depth) => non_neg_integer(),
           optional(:body_max_bytes) => non_neg_integer() | nil,
@@ -449,7 +455,7 @@ defmodule ReactiveProxy.Plugin do
   @callback neutral?(opts()) :: boolean()
   @callback stoppable?(opts()) :: boolean()
   @callback calls(opts()) :: [String.t()]
-  @callback sections() :: [:on_receive | :on_send | :on_error]
+  @callback sides() :: [:request | :response | :on_error | :pivot]
   @callback body_required?(opts()) :: boolean()
   @callback run_in_task?(opts()) :: boolean()
   @callback body_handles?(opts()) :: boolean()
@@ -569,7 +575,7 @@ defmodule ReactiveProxy.Plugin do
 
   # The defaults for a plugin that does not define its own: `requirements/1`
   # names the request phase when the plugin has it, `settings_schema/0`
-  # describes no settings, `sections/0` allows all three sections,
+  # describes no settings, `sides/0` allows both sides and On error,
   # `load/1` is `init/1` skipping nothing, `side_effect?/0` is false and
   # `outputs/0` registers none.
   defmacro __before_compile__(env) do
@@ -601,10 +607,10 @@ defmodule ReactiveProxy.Plugin do
          @impl ReactiveProxy.Plugin
          def settings_schema, do: []
        end},
-      {{:sections, 0},
+      {{:sides, 0},
        quote do
          @impl ReactiveProxy.Plugin
-         def sections, do: [:on_receive, :on_send, :on_error]
+         def sides, do: [:request, :response, :on_error]
        end},
       {{:load, 1},
        quote do

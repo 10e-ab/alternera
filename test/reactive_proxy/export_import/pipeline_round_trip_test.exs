@@ -10,6 +10,7 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
 
   alias ReactiveProxy.ExportImport.{Exporter, Importer}
   alias ReactiveProxy.Licensing
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.TestHelpers
 
@@ -23,6 +24,7 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
   }
   @configuration %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 30_000}}
   @conditions [%{"type" => "path", "operator" => "starts_with", "value" => "/api"}]
+  @continue %{"id" => "continue", "plugin" => "continue"}
 
   setup do
     on_exit(fn -> Licensing.delete_test_override(:features) end)
@@ -33,26 +35,31 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
     Pipeline
     |> Ash.Changeset.for_create(
       :create,
-      Map.merge(
-        %{
-          tenant_id: tenant.id,
-          name: "Round trip",
-          host_pattern: "^api\\.example\\.com$",
-          priority: 25,
-          continue: true,
-          conditions: @conditions,
-          on_receive: [@configuration, @request_rewrite],
-          on_send: [@response_rewrite]
-        },
-        attrs
-      )
+      %{
+        tenant_id: tenant.id,
+        name: "Round trip",
+        host_pattern: "^api\\.example\\.com$",
+        priority: 25,
+        conditions: @conditions
+      }
+      |> Map.merge(flow([@configuration, @request_rewrite], [@response_rewrite]))
+      |> Map.merge(attrs)
     )
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
   defp read_all(tenant), do: Ash.read!(Pipeline, authorize?: false, tenant: tenant.id)
 
-  defp sections(pipeline), do: Map.take(pipeline, [:on_receive, :on_send, :on_error])
+  # Sections that continue: the request steps in Before, the Continue
+  # pivot, the response steps in After (the old `continue: true` with On
+  # receive and On send).
+  defp flow(request, response),
+    do: %{before: request, implementation: [@continue], after: response}
+
+  defp sections(pipeline), do: Map.take(pipeline, [:before, :implementation, :after, :on_error])
+
+  defp request_side(pipeline), do: Flow.split(pipeline).request
+  defp response_side(pipeline), do: Flow.split(pipeline).response
 
   defp ids(nodes), do: Enum.map(nodes, & &1["id"])
 
@@ -62,8 +69,9 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
 
     %{
       pipeline
-      | on_receive: strip.(pipeline.on_receive),
-        on_send: strip.(pipeline.on_send),
+      | before: strip.(pipeline.before),
+        implementation: strip.(pipeline.implementation),
+        after: strip.(pipeline.after),
         on_error: strip.(pipeline.on_error)
     }
   end
@@ -80,13 +88,13 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
 
     assert imported.host_pattern == original.host_pattern
     assert imported.priority == 25
-    assert imported.continue
+    assert Flow.pivot_kind(imported) == :continue
     assert imported.conditions == @conditions
     assert sections(imported) == sections(original)
     assert imported.deadline_ms == original.deadline_ms
 
-    assert Enum.map(imported.on_receive, & &1["plugin"]) == ["configuration", "rewrite"]
-    assert Enum.map(imported.on_send, & &1["plugin"]) == ["rewrite"]
+    assert Enum.map(request_side(imported), & &1["plugin"]) == ["configuration", "rewrite"]
+    assert Enum.map(response_side(imported), & &1["plugin"]) == ["rewrite"]
   end
 
   test "export then import keeps the body limit and its policy", %{source: s, target: t} do
@@ -119,27 +127,27 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
 
   test "an export carries the step ids and import keeps them", %{source: s, target: t} do
     original =
-      create_pipeline(s, %{
-        on_receive: [Map.put(@configuration, "id", "timeouts"), @request_rewrite],
-        on_send: [@response_rewrite]
-      })
+      create_pipeline(
+        s,
+        flow([Map.put(@configuration, "id", "timeouts"), @request_rewrite], [@response_rewrite])
+      )
 
-    assert ids(original.on_receive) == ["timeouts", "rewrite-1"]
-    assert ids(original.on_send) == ["rewrite-2"]
+    assert ids(request_side(original)) == ["timeouts", "rewrite-1"]
+    assert ids(response_side(original)) == ["rewrite-2"]
     assert yaml(original) =~ "timeouts"
 
     assert {:ok, %{pipelines: %{created: 1}}} =
              Importer.apply_import(yaml(original), t.id, :create_only)
 
     assert [imported] = read_all(t)
-    assert ids(imported.on_receive) == ["timeouts", "rewrite-1"]
-    assert ids(imported.on_send) == ["rewrite-2"]
+    assert ids(request_side(imported)) == ["timeouts", "rewrite-1"]
+    assert ids(response_side(imported)) == ["rewrite-2"]
   end
 
   test "an export carries step descriptions and import keeps them; a changed one is an update",
        %{source: s, target: t} do
     described = Map.put(@request_rewrite, "description", "Marks proxied\ntraffic")
-    original = create_pipeline(s, %{on_receive: [@configuration, described], on_send: []})
+    original = create_pipeline(s, flow([@configuration, described], []))
 
     assert {:ok, %{pipelines: %{created: 1}}} =
              Importer.apply_import(yaml(original), t.id, :create_only)
@@ -147,7 +155,7 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
     assert [imported] = read_all(t)
 
     assert [%{"id" => "configuration-1"}, %{"id" => "rewrite-1", "description" => text}] =
-             imported.on_receive
+             request_side(imported)
 
     assert text == "Marks proxied\ntraffic"
 
@@ -156,7 +164,7 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
 
     changed = %{
       original
-      | on_receive: List.update_at(original.on_receive, 1, &Map.put(&1, "description", "Other"))
+      | before: List.update_at(original.before, 1, &Map.put(&1, "description", "Other"))
     }
 
     assert {:ok, preview} = Importer.validate(yaml(changed), s.id, mode: :update_existing)
@@ -176,18 +184,19 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
 
     assert [imported] = read_all(t)
 
-    # Numbered across the pipeline, On receive before On send.
-    assert ids(imported.on_receive) == ["configuration-1", "rewrite-1"]
-    assert ids(imported.on_send) == ["rewrite-2"]
+    # Numbered across the pipeline in flow order, the request side first;
+    # the pivot gets its plugin's default id.
+    assert ids(request_side(imported)) == ["configuration-1", "rewrite-1"]
+    assert ids(response_side(imported)) == ["rewrite-2"]
   end
 
   test "an export without ids over the same pipeline is no change, and keeps the stored ids",
        %{source: s} do
     original =
-      create_pipeline(s, %{
-        on_receive: [@configuration, Map.put(@request_rewrite, "id", "via")],
-        on_send: [@response_rewrite]
-      })
+      create_pipeline(
+        s,
+        flow([@configuration, Map.put(@request_rewrite, "id", "via")], [@response_rewrite])
+      )
 
     document = yaml(without_ids(original))
 
@@ -196,15 +205,18 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
 
     {:ok, _} =
       original
-      |> Ash.Changeset.for_update(:update, %{on_receive: Enum.reverse(original.on_receive)})
+      |> Ash.Changeset.for_update(
+        :update,
+        flow(Enum.reverse(request_side(original)), response_side(original))
+      )
       |> Ash.update(authorize?: false, tenant: s.id)
 
     assert {:ok, %{pipelines: %{updated: 1}}} =
              Importer.apply_import(document, s.id, :update_existing)
 
     assert [updated] = read_all(s)
-    assert ids(updated.on_receive) == ["configuration-1", "via"]
-    assert ids(updated.on_send) == ["rewrite-1"]
+    assert ids(request_side(updated)) == ["configuration-1", "via"]
+    assert ids(response_side(updated)) == ["rewrite-1"]
   end
 
   test "import updates the pipeline with the same id, even after a rename", %{source: s} do
@@ -213,11 +225,10 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
 
     {:ok, _} =
       original
-      |> Ash.Changeset.for_update(:update, %{
-        name: "Renamed",
-        on_receive: [@request_rewrite],
-        on_send: [@response_rewrite]
-      })
+      |> Ash.Changeset.for_update(
+        :update,
+        Map.put(flow([@request_rewrite], [@response_rewrite]), :name, "Renamed")
+      )
       |> Ash.update(authorize?: false, tenant: s.id)
 
     assert {:ok, %{pipelines: %{updated: 1, created: 0}}} =
@@ -234,7 +245,7 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
     target: t
   } do
     original = create_pipeline(s, %{})
-    existing = create_pipeline(t, %{on_receive: [], on_send: []})
+    existing = create_pipeline(t, flow([], []))
     refute existing.id == original.id
 
     assert {:ok, %{pipelines: %{updated: 1, created: 0}}} =
@@ -266,7 +277,7 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
 
     assert [imported] = read_all(t)
 
-    assert imported.on_receive == [Map.put(@request_rewrite, "id", "rewrite-1")]
-    assert imported.on_send == [Map.put(@response_rewrite, "id", "rewrite-2")]
+    assert request_side(imported) == [Map.put(@request_rewrite, "id", "rewrite-1")]
+    assert response_side(imported) == [Map.put(@response_rewrite, "id", "rewrite-2")]
   end
 end

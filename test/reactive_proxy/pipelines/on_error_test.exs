@@ -25,8 +25,13 @@ defmodule ReactiveProxy.Pipelines.OnErrorTest do
     id: "exch-1"
   }
 
+  # `continue: true` in `extra` goes into the map `Runner.prepare/2` reads,
+  # which makes a Continue pivot of it; the cascade reads the pivot.
   defp pipeline(id, sections, extra \\ %{}) do
-    %{id: id, name: id, tenant_id: "t", priority: 100, continue: false}
+    {continue, extra} = Map.pop(extra, :continue, false)
+    sections = Map.put(sections, :continue, continue)
+
+    %{id: id, name: id, tenant_id: "t", priority: 100}
     |> Map.merge(Runner.prepare(sections, %{tenant_id: "t", pipeline_id: id, pipeline_name: id}))
     |> Map.merge(extra)
   end
@@ -210,10 +215,14 @@ defmodule ReactiveProxy.Pipelines.OnErrorTest do
   test "an On error that does not answer leaves the error" do
     p = pipeline("route", %{on_receive: [fail("failed")], on_error: [set("X-Seen", "1")]})
     {request, _applied} = cascade([p])
-    assert %{status: :error, handled_by: "route"} = request.pipeline_result
+    # FR-018: `handled_by` names a handler that answered; the ones tried are
+    # in `handlers`.
+    assert %{status: :error, handled_by: nil, handlers: ["route"]} = request.pipeline_result
   end
 
-  test "a failure inside On error fails closed with the original error" do
+  # FR-018: an On error that fails passes its own error on, with the
+  # original as its cause.
+  test "a failure inside On error fails closed with its own error, the original its cause" do
     log =
       capture_log(fn ->
         Logger.put_module_level(Runner, :error)
@@ -226,7 +235,9 @@ defmodule ReactiveProxy.Pipelines.OnErrorTest do
           })
 
         {request, _applied} = cascade([p])
-        assert %{status: :error, error: %Error{type: "original"}} = request.pipeline_result
+
+        assert %{status: :error, error: %Error{type: "again", cause: %Error{type: "original"}}} =
+                 request.pipeline_result
       end)
 
     assert log =~ "On error failed"

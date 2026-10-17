@@ -160,15 +160,16 @@ defmodule ReactiveProxy.Plugins.RequestTest do
       assert Request.origin("http://h${var.p}/a") == nil
     end
 
-    test "it refuses framing headers, a missing user and a missing target" do
+    test "it refuses framing headers and a missing user, and takes a missing target" do
       assert {:error, ["Request: header Host is the proxy's to set"]} =
                Request.init(settings(%{"headers" => [%{"name" => "Host", "value" => "x"}]}))
 
       assert {:error, ["Request: proxy_user_id is required" <> _]} =
                Request.init(Map.delete(settings(), "proxy_user_id"))
 
-      assert {:error, ["Request: target is required" <> _]} =
-               Request.init(Map.delete(settings(), "target"))
+      # A step without a target is allowed now (spec 056): its targets may
+      # be empty, the call made for its side effect alone.
+      assert {:ok, %{target: nil, targets: []}} = Request.init(Map.delete(settings(), "target"))
     end
 
     test "success statuses and the retry group are bounded" do
@@ -601,7 +602,7 @@ defmodule ReactiveProxy.Plugins.RequestTest do
       result =
         Runner.run_request(
           pipeline(:on_receive, settings(%{"retry" => retry}))
-          |> put_in([:on_receive, Access.at(0), :timeout_ms], 500),
+          |> put_in([:flow, :request, Access.at(0), :timeout_ms], 500),
           @request
         )
 
@@ -708,7 +709,7 @@ defmodule ReactiveProxy.Plugins.RequestTest do
 
       prepared =
         pipeline(:on_receive, settings())
-        |> put_in([:on_receive, Access.at(0), :timeout_ms], 200)
+        |> put_in([:flow, :request, Access.at(0), :timeout_ms], 200)
 
       started = System.monotonic_time(:millisecond)
 

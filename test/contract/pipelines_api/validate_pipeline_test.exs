@@ -2,7 +2,8 @@ defmodule ReactiveProxy.Contract.PipelinesApi.ValidatePipelineTest do
   @moduledoc """
   `POST /api/tenants/:tenant_id/pipelines/validate` checks a pipeline as a
   save would and writes nothing: `valid`, `errors` keyed by field, section
-  and node, and `sections` as save would store them. Any member of the
+  and node, and `before`, `implementation`, `after` and `on_error` as save
+  would store them. Any member of the
   tenant may call it, a log viewer included; a stranger may not.
   """
   use ReactiveProxyWeb.ConnCase, async: true
@@ -68,11 +69,21 @@ defmodule ReactiveProxy.Contract.PipelinesApi.ValidatePipelineTest do
       post_validate(conn, key, tenant.id, %{
         name: "checked",
         host_pattern: "api.example.com",
-        on_receive: [@header]
+        implementation: [@header]
       })
 
-    assert %{"valid" => true, "errors" => [], "sections" => sections} = json_response(conn, 201)
-    assert [%{"id" => "rewrite-1", "plugin" => "rewrite"}] = sections["on_receive"]
+    # The sections and On error come back as save would store them (no `flow`).
+    assert %{
+             "valid" => true,
+             "errors" => [],
+             "before" => [],
+             "implementation" => implementation,
+             "after" => [],
+             "on_error" => []
+           } = json = json_response(conn, 201)
+
+    refute Map.has_key?(json, "flow")
+    assert [%{"id" => "rewrite-1", "plugin" => "rewrite"}] = implementation
     assert count(tenant.id) == 0
   end
 
@@ -84,12 +95,12 @@ defmodule ReactiveProxy.Contract.PipelinesApi.ValidatePipelineTest do
       post_validate(conn, key, tenant.id, %{
         name: "checked",
         host_pattern: "api.example.com",
-        on_send: [bad]
+        implementation: [bad]
       })
 
     assert %{"valid" => false, "errors" => [error]} = json_response(conn, 201)
-    assert error["field"] == "on_send"
-    assert error["section"] == "on_send"
+    assert error["field"] == "implementation"
+    assert error["section"] == "implementation"
     assert error["node"] == "broken"
     assert is_binary(error["message"])
   end
@@ -109,8 +120,8 @@ defmodule ReactiveProxy.Contract.PipelinesApi.ValidatePipelineTest do
       })
       |> Ash.create(authorize?: false, tenant: tenant.id)
 
-    # Only the sections are given: no name needed, as for an update.
-    conn = post_validate(conn, key, tenant.id, %{pipeline_id: pipeline.id, on_receive: [@header]})
+    # Only Before is given: no name needed, as for an update.
+    conn = post_validate(conn, key, tenant.id, %{pipeline_id: pipeline.id, before: [@header]})
     assert %{"valid" => true} = json_response(conn, 201)
   end
 

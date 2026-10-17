@@ -11,6 +11,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewMaskingTest do
   # async: false — the LiveView process reads the application-wide settings
   # cache, so the tenant's mask lists have to be in the global one.
   use ReactiveProxyWeb.ConnCase, async: false
+  alias ReactiveProxy.PipelineFactory
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
@@ -61,7 +62,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewMaskingTest do
       Pipeline
       |> Ash.Changeset.for_create(
         :create,
-        %{
+        PipelineFactory.to_flow(%{
           tenant_id: tenant.id,
           name: "Preview masking #{System.unique_integer([:positive])}",
           host_pattern: "preview-mask.example.test",
@@ -97,7 +98,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewMaskingTest do
               }
             }
           ]
-        },
+        }),
         authorize?: false,
         tenant: tenant.id
       )
@@ -175,7 +176,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewMaskingTest do
 
       assert has_element?(
                view,
-               "#pipeline-step-on_receive-0-request-0-modify-0-value[placeholder='#{@mask}']"
+               "#pipeline-step-before-0-request-0-modify-0-value[placeholder='#{@mask}']"
              )
 
       page = render(view)
@@ -215,7 +216,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewMaskingTest do
 
       assert has_element?(
                view,
-               "#pipeline-step-on_receive-0-request-0-modify-0-value[placeholder='recorded-secret']"
+               "#pipeline-step-before-0-request-0-modify-0-value[placeholder='recorded-secret']"
              )
     end
   end

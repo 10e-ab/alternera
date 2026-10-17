@@ -20,6 +20,9 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPreviewTest do
     "settings" => %{"rewrites" => [%{"type" => "headers", "add" => %{"X-Added" => "yes"}}]}
   }
 
+  # The pivot that sends the request on to the upstream.
+  @upstream %{"id" => "upstream", "plugin" => "upstream"}
+
   setup do
     tenant = TestHelpers.create_tenant()
     actor = TestHelpers.member_with_key(tenant, :log_viewer)
@@ -67,7 +70,8 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPreviewTest do
     args = %{
       exchange_id: exchange.id,
       host_pattern: "preview.example.test",
-      on_receive: [@header]
+      before: [@header],
+      implementation: [@upstream]
     }
 
     assert {:ok, result} = ApiActions.preview(args, context)
@@ -82,14 +86,14 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPreviewTest do
 
   test "a stored pipeline, with a section given replacing its own",
        %{tenant: tenant, exchange: exchange, context: context} do
-    pipeline = create_pipeline(tenant, %{on_receive: [@header]})
+    pipeline = create_pipeline(tenant, %{before: [@header], implementation: [@upstream]})
 
     assert {:ok, %{request_outcomes: [_]}} =
              ApiActions.preview(%{pipeline_id: pipeline.id, exchange_id: exchange.id}, context)
 
     assert {:ok, %{request_outcomes: []}} =
              ApiActions.preview(
-               %{pipeline_id: pipeline.id, exchange_id: exchange.id, on_receive: []},
+               %{pipeline_id: pipeline.id, exchange_id: exchange.id, before: []},
                context
              )
   end
@@ -99,7 +103,12 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPreviewTest do
     exchange: exchange,
     context: context
   } do
-    pipeline = create_pipeline(tenant, %{on_receive: [@header], source_exchange_id: exchange.id})
+    pipeline =
+      create_pipeline(tenant, %{
+        before: [@header],
+        implementation: [@upstream],
+        source_exchange_id: exchange.id
+      })
 
     assert {:ok, %{exchange: %{id: id}}} =
              ApiActions.preview(%{pipeline_id: pipeline.id}, context)
@@ -109,7 +118,10 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPreviewTest do
 
   test "with no exchange to run against: an error that says what to pass", %{context: context} do
     assert {:error, %Ash.Error.Action.InvalidArgument{field: :exchange_id} = error} =
-             ApiActions.preview(%{host_pattern: "x", on_receive: [@header]}, context)
+             ApiActions.preview(
+               %{host_pattern: "x", before: [@header], implementation: [@upstream]},
+               context
+             )
 
     assert Exception.message(error) =~ "pass exchange_id"
   end
@@ -163,7 +175,8 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPreviewTest do
                %{
                  exchange_id: exchange.id,
                  host_pattern: "preview.example.test",
-                 on_receive: [choice]
+                 before: [choice],
+                 implementation: [@upstream]
                },
                context
              )

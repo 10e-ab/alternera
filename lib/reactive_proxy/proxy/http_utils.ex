@@ -290,7 +290,9 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   step's To rows selected (`Runner.Error`'s `outputs`, by the variable a
   row writes, else its output, `headers.etag`), as a variable is read;
   `${error.step}`, `${error.request}` and `${error.response}`, the failed
-  step and its call (`Runner.Error`), each with an optional path inside it
+  step and its call (`Runner.Error`), and `${error.cause}`, the error an
+  On error was handling when it failed itself, each with an optional path
+  inside it
   (`${error.response.body.error.message}`), read as a variable with a
   path is. A value without `${` or `{{` is returned as it
   came: most rewritten header values are literals, and the replacement
@@ -374,7 +376,7 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   @exchange_variable ~r/\$\{var\.([A-Za-z_][A-Za-z0-9_]{0,63})(?:\.([^}]*))?\}/
   @error_field ~r/\$\{error\.(type|message|step_id|status|attempt)\}/
   @error_output ~r/\$\{error\.outputs\.([A-Za-z0-9_][A-Za-z0-9_.-]{0,319})\}/
-  @error_detail ~r/\$\{error\.(step|request|response)(?:\.([^}]*))?\}/
+  @error_detail ~r/\$\{error\.(step|request|response|cause)(?:\.([^}]*))?\}/
 
   defp substitute_error_fields(value, error) do
     if String.contains?(value, "${error.") do
@@ -437,8 +439,17 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
 
   defp error_fields(%{__struct__: _} = error), do: error |> Map.from_struct() |> error_fields()
 
-  defp error_fields(%{} = error),
-    do: Map.new(error, fn {key, value} -> {to_string(key), value} end)
+  # The cause (the error an On error was handling when it failed) reads as
+  # the error does, one level deep.
+  defp error_fields(%{} = error) do
+    Map.new(error, fn
+      {key, %{__struct__: _} = cause} when key in [:cause, "cause"] ->
+        {"cause", cause |> Map.from_struct() |> Map.delete(:cause) |> error_fields()}
+
+      {key, value} ->
+        {to_string(key), value}
+    end)
+  end
 
   defp error_fields(_none), do: %{}
 

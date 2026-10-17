@@ -1,12 +1,12 @@
 defmodule ReactiveProxy.Pipelines.Changes.PruneStepOutputs do
   @moduledoc """
   Drops, from `step_outputs`, the entries of steps the pipeline no longer
-  has: when `on_receive`, `on_send` or `on_error` changes, the entries whose
-  step id is not among the ids of the new sections (`Pipelines.Node.ids/1`).
-  A write that leaves the sections alone leaves the outputs alone.
+  has: when `flow` or `on_error` changes, the entries whose step id is not
+  among the ids of the new lists (`Pipelines.Node.ids/1`). A write that
+  leaves both alone leaves the outputs alone.
 
   `step_outputs` is not selected by default, so the current map is read in
-  a `before_action` only when the sections changed, with
+  a `before_action` only when the steps changed, with
   `Changes.UpdateStepOutput.current/1` (`FOR UPDATE` inside the action's
   transaction): a step run that saves its output while the sections are
   being edited waits for this update instead of having its entry
@@ -23,7 +23,7 @@ defmodule ReactiveProxy.Pipelines.Changes.PruneStepOutputs do
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.StepOutputs
 
-  @sections [:on_receive, :on_send, :on_error]
+  @sections [:before, :implementation, :after, :on_error]
 
   @impl true
   def change(changeset, _opts, _context) do

@@ -53,9 +53,13 @@ defmodule ReactiveProxy.Pipelines.PipelineStepOutputsTest do
     |> Ash.update(tenant: pipeline.tenant_id, actor: actor)
   end
 
+  # Old-shape sections in `params` become the flow (`PipelineFactory.to_flow/1`).
   defp update_sections(pipeline, params) do
     pipeline
-    |> Ash.Changeset.for_update(:update, params, tenant: pipeline.tenant_id, authorize?: false)
+    |> Ash.Changeset.for_update(:update, ReactiveProxy.PipelineFactory.to_flow(params),
+      tenant: pipeline.tenant_id,
+      authorize?: false
+    )
     |> Ash.update!(tenant: pipeline.tenant_id)
   end
 

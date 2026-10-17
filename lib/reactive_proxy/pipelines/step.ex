@@ -1,8 +1,7 @@
 defmodule ReactiveProxy.Pipelines.Step do
   @moduledoc """
-  One step of a pipeline, as stored in one of the pipeline's sections
-  (`on_receive`, `on_send`, `on_error`, `Pipelines.Sections`), at any
-  depth of the step tree (`Pipelines.Node`):
+  One step of a pipeline, as stored in its flow or its On error
+  (`Pipelines.Flow`), at any depth of the step tree (`Pipelines.Node`):
 
       %{
         "id" => "rewrite-1",
@@ -15,8 +14,9 @@ defmodule ReactiveProxy.Pipelines.Step do
 
   `plugin` is a plugin id (`ReactiveProxy.Plugins`); `settings` belongs to
   that plugin and is checked by its `init/1` on every write
-  (`Pipelines.Changes.ValidateSections`). The section is the step's phase,
-  so its settings carry no `direction` (the runner injects it). Steps run
+  (`Pipelines.Changes.ValidateSections`). The step's side of the flow's
+  pivot is its phase, so its settings carry no `direction` (the runner
+  injects it). Steps run
   in tree order.
 
   `on_error` is the step's error policy: `"continue"` (a failure is
@@ -28,7 +28,7 @@ defmodule ReactiveProxy.Pipelines.Step do
   `id` is the step id, which identifies the step within its pipeline (not
   to be confused with the plugin id in `plugin`): a slug of lowercase
   letters, digits and `-`, starting with a letter or digit, at most 64
-  characters, unique within the pipeline (all sections, all depths; a
+  characters, unique within the pipeline (the flow and On error, all depths; a
   container's id included). It is optional on every write: a node without
   one gets `default_id/2` (`assign_ids/2`, run by `ValidateSections`),
   once, and keeps it — moving the node never changes it.
@@ -55,7 +55,7 @@ defmodule ReactiveProxy.Pipelines.Step do
   change the step.
   """
 
-  alias ReactiveProxy.Pipelines.Sections
+  alias ReactiveProxy.Pipelines.Flow
 
   @type t :: %{required(String.t()) => term()}
 
@@ -293,16 +293,16 @@ defmodule ReactiveProxy.Pipelines.Step do
   end
 
   @doc """
-  `assign_ids/2` across a pipeline's sections at once (`Pipelines.Sections`,
-  string keys): ids are unique across all of them. `previous` holds the
-  stored sections. Only the section keys present are returned.
+  `assign_ids/2` across a pipeline's flow and On error at once (`Pipelines.Flow`,
+  string keys): ids are unique across both. `previous` holds the stored
+  lists. Only the keys present are returned.
   """
-  @spec assign_section_ids(map(), map()) :: map()
-  def assign_section_ids(sections, previous \\ %{}) do
-    names = Enum.filter(Sections.names(), &Map.has_key?(sections, &1))
+  @spec assign_flow_ids(map(), map()) :: map()
+  def assign_flow_ids(lists, previous \\ %{}) do
+    names = Enum.filter(Flow.names(), &Map.has_key?(lists, &1))
 
     previous_nodes =
-      Enum.flat_map(Sections.names(), fn name ->
+      Enum.flat_map(Flow.names(), fn name ->
         case Map.get(
                previous || %{},
                name,
@@ -313,8 +313,8 @@ defmodule ReactiveProxy.Pipelines.Step do
         end
       end)
 
-    lists = assign_lists(Enum.map(names, &List.wrap(Map.get(sections, &1))), previous_nodes)
-    names |> Enum.zip(lists) |> Map.new()
+    assigned = assign_lists(Enum.map(names, &List.wrap(Map.get(lists, &1))), previous_nodes)
+    names |> Enum.zip(assigned) |> Map.new()
   end
 
   defp assign_lists(lists, previous) do

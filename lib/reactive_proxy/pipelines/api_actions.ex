@@ -20,12 +20,12 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   alias Ash.Error.Forbidden
   alias Ash.Error.Query.NotFound
   alias ReactiveProxy.MaskingAccess
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.MatchTest
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.PipelineExecution
   alias ReactiveProxy.Pipelines.Preview
   alias ReactiveProxy.Pipelines.PreviewUpstream
-  alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Pipelines.Validation
@@ -59,8 +59,9 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
     :name,
     :host_pattern,
     :conditions,
-    :on_receive,
-    :on_send,
+    :before,
+    :implementation,
+    :after,
     :on_error,
     :deadline_ms,
     :body_max_bytes,
@@ -125,7 +126,14 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
     base =
       case stored do
         nil ->
-          %{host_pattern: "", conditions: [], on_receive: [], on_send: [], on_error: []}
+          %{
+            host_pattern: "",
+            conditions: [],
+            before: [],
+            implementation: [],
+            after: [],
+            on_error: []
+          }
 
         pipeline ->
           pipeline
@@ -158,7 +166,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   to the upstream of a forward-door exchange and not recorded; its response
   is what later previews run the response side on.
 
-  `pipeline` may be given (the editor's unsaved sections, atom keys as
+  `pipeline` may be given (the editor's unsaved flow and On error, atom keys as
   `Preview.run/3` takes them) to play the step as the editor holds it;
   the output still goes on the stored pipeline. Refused before anything is
   sent unless the actor may update the pipeline.
@@ -642,10 +650,10 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
     end
   end
 
-  # The stored node of step `step_id`, anywhere in the sections.
+  # The stored node of step `step_id`, anywhere in the sections or On error.
   defp find_step(pipeline, step_id) do
     pipeline
-    |> Map.take(Sections.keys())
+    |> Map.take(Flow.keys())
     |> Map.values()
     |> Enum.find_value(&find_node(&1, step_id))
   end

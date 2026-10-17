@@ -7,6 +7,7 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
   use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Accounts
+  alias ReactiveProxy.PipelineFactory
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Proxy.HttpUtils
@@ -521,8 +522,8 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
         assert [
                  %{
                    id: "rewrite-1",
-                   path: "on_receive/0",
-                   section: :on_receive,
+                   path: "before/0",
+                   section: :flow,
                    phase: :request,
                    plugin: "rewrite",
                    outcome: :applied,
@@ -742,7 +743,8 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
                 "settings" => %{"status" => 200, "body" => "UP"}
               }
             ]
-          },
+          }
+          |> PipelineFactory.to_flow(),
           authorize?: false
         )
         |> Ash.create(tenant: tenant.id)

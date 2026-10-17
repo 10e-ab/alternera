@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
   alias ReactiveProxy.Pipelines.Calculations.NeedsRecompile
   alias ReactiveProxy.Pipelines.CompilationStatus
   alias ReactiveProxy.Pipelines.CompilationSupervisor
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.PipelineExecution
   alias ReactiveProxy.Pipelines.Step
@@ -152,24 +153,21 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         default true
       end
 
-      argument :continue, :boolean do
-        description "Continue to next pipeline after match (default: false)"
-        default false
-      end
-
       argument :conditions, {:array, :map} do
         description "Array of condition objects for matching requests"
         default []
       end
 
-      argument :on_receive, {:array, :map} do
-        description "On receive nodes (steps, choice, try); see Sections above"
-        default []
+      argument :before, {:array, :map} do
+        description ~s|Before: nodes (steps, choice, try) run on the request; see The sections above. No Continue or Upstream here|
       end
 
-      argument :on_send, {:array, :map} do
-        description ~s(On send nodes; see Sections above)
-        default []
+      argument :implementation, {:array, :map} do
+        description ~s|Implementation: one pivot step, {"plugin": "continue"} or {"plugin": "upstream"} (optionally alone in a try), or the pipeline's own nodes that make the response; see The sections above. Omitted: [Upstream] when no reverse site's hostname matches the host (the forward proxy), [Continue] on a reverse site with an upstream, [] on a site with no upstream|
+      end
+
+      argument :after, {:array, :map} do
+        description ~s|After: nodes run on the response, whichever made it. No Continue or Upstream here|
       end
 
       argument :on_error, {:array, :map} do
@@ -203,7 +201,10 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
             raise "Tenant context required"
           end
 
-          # Build create attributes - conditions and sections pass through as given
+          # Build create attributes - conditions and the sections pass through as
+          # given; an omitted implementation gets its default on create
+          # (`Changes.DefaultFlow`).
+
           attrs = %{
             tenant_id: tenant_id,
             name: input.arguments[:name],
@@ -211,10 +212,10 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
             host_pattern: input.arguments[:host_pattern],
             priority: input.arguments[:priority],
             enabled: input.arguments[:enabled],
-            continue: input.arguments[:continue],
             conditions: input.arguments[:conditions] || [],
-            on_receive: input.arguments[:on_receive] || [],
-            on_send: input.arguments[:on_send] || [],
+            before: input.arguments[:before],
+            implementation: input.arguments[:implementation],
+            after: input.arguments[:after],
             on_error: input.arguments[:on_error] || [],
             deadline_ms: input.arguments[:deadline_ms],
             body_max_bytes: input.arguments[:body_max_bytes],
@@ -336,20 +337,20 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         description "Updated enabled status"
       end
 
-      argument :continue, :boolean do
-        description "Updated continue flag"
-      end
-
       argument :conditions, {:array, :map} do
         description "Updated conditions array"
       end
 
-      argument :on_receive, {:array, :map} do
-        description ~s|Replacement On receive nodes (see create_pipeline); omit to keep them. Send each node's "id" back to keep it; a step without an id identical to a stored one keeps that step's id, any other gets its default. "enabled": false disables a node (it is kept but does not run)|
+      argument :before, {:array, :map} do
+        description ~s|Replacement Before (see create_pipeline); omit to keep it. Send each node's "id" back to keep it; a step without an id identical to a stored one keeps that step's id, any other gets its default. "enabled": false disables a node (it is kept but does not run)|
       end
 
-      argument :on_send, {:array, :map} do
-        description "Replacement On send nodes; omit to keep them"
+      argument :implementation, {:array, :map} do
+        description "Replacement Implementation (see create_pipeline); omit to keep it"
+      end
+
+      argument :after, {:array, :map} do
+        description "Replacement After (see create_pipeline); omit to keep it"
       end
 
       argument :on_error, {:array, :map} do
@@ -476,9 +477,12 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       With pipeline_id, check it as update_pipeline would change that
       pipeline: only the given fields change, and a stored step left as it
       was is exempt as on save. Returns valid, errors (each with field,
-      section, node and message: node is the node's id, or its path like
-      on_receive/2 when it has none), sections (as save would store
-      them, every node with its id) and, when valid, streaming: per side
+      section, node and message: section is before, implementation, after
+      or on_error, node the node's id, or its path like before/2 when it
+      has none), warnings (an implementation of own steps that cannot make
+      a response), before, implementation, after and on_error
+      (as save would store them, every node with its id) and, when valid,
+      streaming: per side
       (request, response) null when no step works on that body, true when
       every body step streams it as it passes, or {holds: reason} naming
       the first step that holds it whole. The same as the JSON:API route
@@ -509,20 +513,20 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         description "Whether the pipeline is enabled"
       end
 
-      argument :continue, :boolean do
-        description "Whether lower-priority pipelines run after it"
-      end
-
       argument :conditions, {:array, :map} do
         description "Match conditions (see create_pipeline)"
       end
 
-      argument :on_receive, {:array, :map} do
-        description "On receive nodes (see create_pipeline)"
+      argument :before, {:array, :map} do
+        description "Before nodes (see create_pipeline)"
       end
 
-      argument :on_send, {:array, :map} do
-        description "On send nodes"
+      argument :implementation, {:array, :map} do
+        description "Implementation nodes (see create_pipeline)"
+      end
+
+      argument :after, {:array, :map} do
+        description "After nodes (see create_pipeline)"
       end
 
       argument :on_error, {:array, :map} do
@@ -594,12 +598,16 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         description "Match conditions"
       end
 
-      argument :on_receive, {:array, :map} do
-        description "On receive nodes"
+      argument :before, {:array, :map} do
+        description "Before nodes (see create_pipeline)"
       end
 
-      argument :on_send, {:array, :map} do
-        description "On send nodes"
+      argument :implementation, {:array, :map} do
+        description "Implementation nodes (see create_pipeline)"
+      end
+
+      argument :after, {:array, :map} do
+        description "After nodes (see create_pipeline)"
       end
 
       argument :on_error, {:array, :map} do
@@ -1201,6 +1209,16 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
     end
   end
 
+  # What a pipeline's Implementation is: `continue` (the next matched
+  # pipeline), `upstream` (the site's upstream now; the matched set ends
+  # there) or `none` (its own steps make the response and end the set).
+  defp pivot_name(rule) do
+    case Flow.pivot_kind(rule.implementation || []) do
+      nil -> "none"
+      kind -> Atom.to_string(kind)
+    end
+  end
+
   defp format_pipeline(rule) do
     %{
       id: rule.id,
@@ -1209,10 +1227,11 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       host_pattern: rule.host_pattern,
       priority: rule.priority,
       enabled: rule.enabled,
-      continue: rule.continue,
+      pivot: pivot_name(rule),
       conditions_count: length(rule.conditions || []),
-      on_receive: section_labels(rule.on_receive),
-      on_send: section_labels(rule.on_send),
+      before: section_labels(rule.before),
+      implementation: section_labels(rule.implementation),
+      after: section_labels(rule.after),
       on_error: section_labels(rule.on_error),
       deadline_ms: rule.deadline_ms,
       body_max_bytes: rule.body_max_bytes,
@@ -1231,10 +1250,10 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       host_pattern: rule.host_pattern,
       priority: rule.priority,
       enabled: rule.enabled,
-      continue: rule.continue,
       conditions: rule.conditions,
-      on_receive: rule.on_receive,
-      on_send: rule.on_send,
+      before: rule.before,
+      implementation: rule.implementation,
+      after: rule.after,
       on_error: rule.on_error,
       deadline_ms: rule.deadline_ms,
       body_max_bytes: rule.body_max_bytes,

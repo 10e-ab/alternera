@@ -109,9 +109,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.NewFromExchangeTest do
                "#pipeline-condition-item_1-operator option[value='equals'][selected]"
              )
 
-      # No step is seeded: the operator adds the ones the pipeline should run.
-      refute has_element?(view, "#pipeline-step-on_receive-0")
-      assert has_element?(view, "#pipeline-list-on_receive-empty")
+      # No step is seeded: Implementation holds only the Upstream step a new
+      # pipeline on the forward proxy starts with (no reverse site here), and
+      # the operator adds the ones it should run.
+      assert has_element?(view, "#pipeline-step-implementation-0[data-plugin='upstream']")
+      refute has_element?(view, "#pipeline-step-implementation-1")
+      refute has_element?(view, "#pipeline-step-before-0")
+      refute has_element?(view, "#pipeline-step-after-0")
 
       assert pipelines(ctx.tenant) == []
     end
@@ -135,8 +139,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.NewFromExchangeTest do
                %{"type" => "path", "pattern" => "/orders/7", "operator" => "equals"}
              ]
 
-      assert pipeline.on_receive == []
-      assert pipeline.on_send == []
+      # The forward proxy's default Implementation (no reverse site here).
+      assert pipeline.before == []
+      assert [%{"id" => "upstream", "plugin" => "upstream"}] = pipeline.implementation
+      assert pipeline.after == []
       assert pipeline.on_error == []
     end
 
@@ -158,7 +164,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.NewFromExchangeTest do
           assert has_element?(view, "#pipeline-editor-save", "Create Pipeline")
           refute has_element?(view, "#pipeline_host_pattern[value='seed.example.test']")
           refute has_element?(view, "#pipeline-condition-item_0")
-          assert has_element?(view, "#pipeline-list-on_receive-empty")
+          assert has_element?(view, "#pipeline-step-implementation-0[data-plugin='upstream']")
+          refute has_element?(view, "#pipeline-step-implementation-1")
         end)
 
       assert log =~ "[PipelinesLive] Failed to load exchange"

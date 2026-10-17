@@ -39,11 +39,28 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   @request_kinds ~w(query request_headers request_body vars)
   @bodies ["request_body", "response_body"]
 
-  @doc "The kinds a role may name on a side, as `{value, label}`."
+  @doc """
+  The kinds a role may name on a side, as `{value, label}`. `side` is the
+  step's direction (`Runner.side_direction/2`): `"request"` in Before
+  reads and writes the request only, `"response"` in After writes the
+  response only, `"answer"` (the own Implementation steps, which make
+  the response) reads and writes both (`Plugins.Location.allowed/3`).
+  """
   @spec kinds(String.t(), String.t()) :: [{String.t(), String.t()}]
   def kinds("source", "response"), do: @kinds
+  def kinds(_role, "answer"), do: @kinds
   def kinds(_role, "request"), do: only(@request_kinds)
   def kinds("target", "response"), do: only(~w(response_headers response_body vars))
+
+  @doc """
+  The kind a role names when nothing is stored: the side's whole body, and
+  for an `answer` step the request body it reads and the response body it
+  writes (`Plugins.Location.own_body/1`).
+  """
+  @spec default_body(String.t(), String.t()) :: String.t()
+  def default_body("source", "answer"), do: "request_body"
+  def default_body(_role, "answer"), do: "response_body"
+  def default_body(_role, side), do: "#{side}_body"
 
   defp only(names), do: Enum.filter(@kinds, fn {kind, _label} -> kind in names end)
 
@@ -94,7 +111,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   defp stored_kind(settings, role, side) do
     case Map.get(settings, role) do
       %{"in" => kind} when is_binary(kind) -> kind
-      _ -> "#{side}_body"
+      _ -> default_body(role, side)
     end
   end
 
@@ -121,7 +138,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
           %{"in" => kind, "name" => address}
       end
 
-    if location == %{"in" => "#{side}_body"},
+    if location == %{"in" => default_body(role, side)},
       do: Map.delete(settings, role),
       else: Map.put(settings, role, location)
   end
@@ -274,7 +291,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
     location =
       case Map.get(assigns.settings, assigns.role) do
         %{"in" => _} = location -> location
-        _ -> %{"in" => "#{assigns.side}_body"}
+        _ -> %{"in" => default_body(assigns.role, assigns.side)}
       end
 
     kind = location["in"]

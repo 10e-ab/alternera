@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Pipelines.TreeIdsTest do
   @moduledoc """
-  `Step.assign_ids/2` and `Step.assign_section_ids/2` give ids tree-wide:
-  every node of every section, containers included (`choice-<n>`,
+  `Step.assign_ids/2` and `Step.assign_flow_ids/2` give ids tree-wide:
+  every node of the sections and On error, containers included (`choice-<n>`,
   `try-<n>`), unique across the pipeline; a stored identical step keeps
   its id wherever it moved.
   """
@@ -39,12 +39,12 @@ defmodule ReactiveProxy.Pipelines.TreeIdsTest do
     assert ids(Step.assign_ids(tree)) == ~w(choice-1 rewrite-1 rewrite-2 try-1 rewrite-3 choice-2)
   end
 
-  test "ids are unique across sections" do
-    sections = %{"on_receive" => [@header], "on_send" => [@header], "on_error" => [@other]}
-    assigned = Step.assign_section_ids(sections)
+  test "ids are unique across the sections and On error" do
+    lists = %{"before" => [@header], "after" => [@header], "on_error" => [@other]}
+    assigned = Step.assign_flow_ids(lists)
 
-    assert ids(assigned["on_receive"]) == ["rewrite-1"]
-    assert ids(assigned["on_send"]) == ["rewrite-2"]
+    assert ids(assigned["before"]) == ["rewrite-1"]
+    assert ids(assigned["after"]) == ["rewrite-2"]
     assert ids(assigned["on_error"]) == ["rewrite-3"]
   end
 
@@ -61,22 +61,22 @@ defmodule ReactiveProxy.Pipelines.TreeIdsTest do
     assert ids(Step.assign_ids(tree)) == ~w(guard rewrite-1 rewrite-2)
   end
 
-  test "a stored step keeps its id when it moves into a container or another section" do
-    previous = %{"on_receive" => [Map.put(@header, "id", "tagger")]}
+  test "a stored step keeps its id when it moves into a container or another list" do
+    previous = %{"on_error" => [Map.put(@header, "id", "tagger")]}
 
-    sections = %{
-      "on_receive" => [
+    lists = %{
+      "after" => [
         %{"type" => "choice", "branches" => [%{"when" => [], "steps" => [@header]}]}
       ],
-      "on_send" => []
+      "on_error" => []
     }
 
-    assigned = Step.assign_section_ids(sections, previous)
-    assert ids(assigned["on_receive"]) == ["choice-1", "tagger"]
+    assigned = Step.assign_flow_ids(lists, previous)
+    assert ids(assigned["after"]) == ["choice-1", "tagger"]
   end
 
-  test "only the section keys given come back" do
-    assert Map.keys(Step.assign_section_ids(%{"on_receive" => [@header]})) == ["on_receive"]
+  test "only the list keys given come back" do
+    assert Map.keys(Step.assign_flow_ids(%{"implementation" => [@header]})) == ["implementation"]
   end
 
   test "normalize/1 keeps on_error continue and timeout_ms, drops fail" do

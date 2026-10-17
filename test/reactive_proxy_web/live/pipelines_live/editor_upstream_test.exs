@@ -1,8 +1,8 @@
 defmodule ReactiveProxyWeb.PipelinesLive.EditorUpstreamTest do
   @moduledoc """
-  The upstream call as a fixed node in the pipeline editor, between On
-  receive and On send, and in the preview between the request side and the
-  response: its state (recorded, stale, called, answered), a call through
+  The upstream call as a fixed node in the pipeline editor, in
+  Implementation's Upstream card between Before and After, and in the
+  preview between the request side and the response: its state (recorded, stale, called, answered), a call through
   the sender seam, Forget, the confirmation for a method that is not safe,
   a reverse-door exchange that cannot be called, a failed call, and a
   read-only viewer.
@@ -15,6 +15,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorUpstreamTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.MaskingFixtures
+  alias ReactiveProxy.PipelineFactory
   alias ReactiveProxy.Pipelines.ApiActions
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Proxy.HttpExchange
@@ -98,7 +99,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorUpstreamTest do
           on_receive: [@rewrite]
         },
         attrs
-      ),
+      )
+      |> PipelineFactory.to_flow(),
       authorize?: false,
       tenant: tenant.id
     )
@@ -126,16 +128,29 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorUpstreamTest do
     render_async(view)
   end
 
-  test "the node sits between On receive and On send, on the recorded response", %{
-    conn: conn,
-    tenant: tenant
-  } do
+  test "the node sits in the Upstream card, between Before and After, on the recorded response",
+       %{
+         conn: conn,
+         tenant: tenant
+       } do
     exchange = exchange(tenant)
     pipeline = create_pipeline(tenant, exchange)
     view = edit(conn, tenant, "tenant_admin", pipeline)
 
-    assert has_element?(view, "#pipeline-section-on_receive + #pipeline-upstream-node")
-    assert has_element?(view, "#pipeline-upstream-node + #pipeline-section-on_send")
+    # The Rewrite step stands in Before, the Upstream pivot in
+    # Implementation, whose card carries the node in place of a plugin
+    # form; the card's title names Upstream, the node does not again.
+    assert has_element?(view, "#pipeline-step-before-0[data-plugin='rewrite']")
+    assert has_element?(view, "#pipeline-step-implementation-0[data-plugin='upstream']")
+
+    assert has_element?(
+             view,
+             "#pipeline-section-implementation #pipeline-step-implementation-0-card-body #pipeline-upstream-node"
+           )
+
+    refute has_element?(view, "#pipeline-implementation-pivot")
+    refute has_element?(view, "#pipeline-step-implementation-0-pivot")
+    refute has_element?(view, "#pipeline-upstream-node span.font-medium", "Upstream")
     assert has_element?(view, "#pipeline-upstream-outside")
 
     assert has_element?(
@@ -147,7 +162,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorUpstreamTest do
     assert has_element?(
              view,
              "#pipeline-upstream-summary[data-state='recorded']",
-             "On send runs on the recorded response"
+             "The steps below run on the recorded response"
            )
 
     # The recorded response in use: its status, when, and its exchange.
@@ -164,7 +179,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorUpstreamTest do
 
     refute has_element?(view, "#pipeline-preview-upstream-hint")
 
-    # A dashed rail in On receive's colour.
+    # A dashed rail in the request side's colour.
     for id <- ["pipeline-upstream-node", "pipeline-preview-upstream"] do
       assert has_element?(view, "##{id}.border-dashed.border-sky-400")
     end
@@ -182,7 +197,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorUpstreamTest do
     assert has_element?(
              view,
              "#pipeline-preview-upstream-summary[data-state='recorded']",
-             "On send runs on the recorded response"
+             "The steps below run on the recorded response"
            )
 
     refute has_element?(view, "#pipeline-preview-upstream button")
@@ -193,12 +208,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorUpstreamTest do
     pipeline = create_pipeline(tenant, exchange)
     view = edit(conn, tenant, "tenant_admin", pipeline)
 
-    view |> element("#pipeline-step-on_receive-0-enabled") |> render_click()
+    view |> element("#pipeline-step-before-0-enabled") |> render_click()
 
     assert has_element?(
              view,
              "#pipeline-upstream-summary[data-state='stale']",
-             "On send runs on the recorded response, but the request has changed"
+             "The steps below run on the recorded response, but the request has changed"
            )
 
     assert has_element?(
@@ -222,7 +237,54 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorUpstreamTest do
     refute has_element?(view, "#pipeline-upstream-node[class*='amber']")
   end
 
-  test "Call upstream now sends the request once and On send runs on its response; Forget drops it",
+  test "a Continue card shows what came back: the linked exchange's response, no call, never stale",
+       %{conn: conn, tenant: tenant} do
+    exchange = exchange(tenant)
+    pipeline = create_pipeline(tenant, exchange, %{continue: true})
+    view = edit(conn, tenant, "tenant_admin", pipeline)
+
+    assert has_element?(view, "#pipeline-step-implementation-0[data-plugin='continue']")
+
+    # Inner pipelines, then the upstream, answer here: the editor cannot
+    # call that chain, so there is no call and no forwarded request.
+    assert has_element?(
+             view,
+             "#pipeline-upstream-node span.font-medium",
+             "Inner pipelines, then the upstream"
+           )
+
+    assert has_element?(
+             view,
+             "#pipeline-upstream-chain",
+             "After runs on what comes back."
+           )
+
+    refute has_element?(view, "#pipeline-upstream-forwarded")
+    refute has_element?(view, "#pipeline-upstream-call")
+    refute has_element?(view, "#pipeline-upstream-hint")
+
+    # The linked exchange's response is what came back; After runs on it.
+    for id <- ["pipeline-upstream-output", "pipeline-preview-upstream-output"] do
+      assert has_element?(view, "##{id}[data-source='recorded']", "200 came back on")
+    end
+
+    # A Before step that changes the request does not make it stale: the
+    # chain's request is not this pipeline's.
+    view |> element("#pipeline-step-before-0-enabled") |> render_click()
+
+    for id <- ["pipeline-upstream", "pipeline-preview-upstream"] do
+      assert has_element?(view, "##{id}-summary[data-state='recorded']")
+      refute has_element?(view, "##{id}-stale-reason")
+    end
+
+    assert has_element?(
+             view,
+             "#pipeline-preview-upstream span.font-medium",
+             "Inner pipelines, then the upstream"
+           )
+  end
+
+  test "Call upstream now sends the request once and the response side runs on its response; Forget drops it",
        %{conn: conn, tenant: tenant} do
     exchange = exchange(tenant)
     pipeline = create_pipeline(tenant, exchange)
@@ -238,7 +300,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorUpstreamTest do
     assert has_element?(
              view,
              "#pipeline-upstream-summary[data-state='called']",
-             "On send runs on the response from your call"
+             "The steps below run on the response from your call"
            )
 
     assert has_element?(view, "#pipeline-upstream-call", "Call again")
@@ -378,15 +440,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorUpstreamTest do
     assert_received {:sent, _attrs}
 
     view
-    |> element("#pipeline-add-step-on_send")
+    |> element("#pipeline-add-step-after")
     |> render_change(%{
-      "_target" => ["add_step", "on_send"],
-      "add_step" => %{"on_send" => "script"}
+      "_target" => ["add_step", "after"],
+      "add_step" => %{"after" => "script"}
     })
 
     source =
       view
-      |> element("#pipeline-step-on_send-0-source")
+      |> element("#pipeline-step-after-0-source")
       |> render()
       |> LazyHTML.from_fragment()
       |> LazyHTML.text()
@@ -512,10 +574,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorUpstreamTest do
 
     defp add_script(view) do
       view
-      |> element("#pipeline-add-step-on_send")
+      |> element("#pipeline-add-step-after")
       |> render_change(%{
-        "_target" => ["add_step", "on_send"],
-        "add_step" => %{"on_send" => "script"}
+        "_target" => ["add_step", "after"],
+        "add_step" => %{"after" => "script"}
       })
 
       render_async(view)
@@ -634,7 +696,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorUpstreamTest do
 
   test "Add step carries its progress indicator", %{conn: conn, tenant: tenant} do
     view = edit(conn, tenant, "tenant_admin", create_pipeline(tenant, exchange(tenant)))
-    assert has_element?(view, "#pipeline-add-step-on_send-adding", "Adding step")
+    assert has_element?(view, "#pipeline-add-step-before-adding", "Adding step")
   end
 
   test "Calling asks for a confirmation for a method that is not safe", %{

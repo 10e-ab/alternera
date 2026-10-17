@@ -92,8 +92,8 @@ defmodule ReactiveProxy.ExportImport.Exporter do
   end
 
   @doc """
-  Export a Pipeline resource to a YAML-ready map: its sections, deadline
-  and match. A call step carries the called pipeline's name
+  Export a Pipeline resource to a YAML-ready map: its flow and On error,
+  deadline and match. A call step carries the called pipeline's name
   (`pipeline_name`) next to its id, so an import into another tenant can
   find the pipeline it means (`Importer`). `names` maps pipeline ids to
   names (an archive passes the tenant's); without it the names are read.
@@ -110,10 +110,10 @@ defmodule ReactiveProxy.ExportImport.Exporter do
       "host_pattern" => rule.host_pattern,
       "priority" => rule.priority,
       "enabled" => rule.enabled,
-      "continue" => rule.continue,
       "conditions" => rule.conditions || [],
-      "on_receive" => with_call_names(Map.get(rule, :on_receive) || [], names),
-      "on_send" => with_call_names(Map.get(rule, :on_send) || [], names),
+      "before" => with_call_names(Map.get(rule, :before) || [], names),
+      "implementation" => with_call_names(Map.get(rule, :implementation) || [], names),
+      "after" => with_call_names(Map.get(rule, :after) || [], names),
       "on_error" => with_call_names(Map.get(rule, :on_error) || [], names),
       "deadline_ms" => Map.get(rule, :deadline_ms) || Pipelines.Runner.default_timeout_ms(),
       "body_max_bytes" => Map.get(rule, :body_max_bytes),
@@ -144,8 +144,8 @@ defmodule ReactiveProxy.ExportImport.Exporter do
   # The names of the pipelines a pipeline calls, read from its tenant.
   defp call_names(rule) do
     ids =
-      Pipelines.Sections.keys()
-      |> Enum.flat_map(&Pipelines.Sections.get(rule, &1))
+      Pipelines.Flow.keys()
+      |> Enum.flat_map(&Pipelines.Flow.get(rule, &1))
       |> Pipelines.Node.steps_in()
       |> Enum.flat_map(fn
         %{"plugin" => "call", "settings" => %{"pipeline_id" => id}} -> [id]

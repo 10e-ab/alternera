@@ -1178,9 +1178,9 @@ and NULL for a client abort, a proxy error or another refusal, where the
 termination already says it. A dial that failed before an HTTP/2 stream
 was promoted is answered on the local serve path, which is why a
 termination wins over the flag. `on_error_outcome/1` gives `on_error`
-from the executions' summaries: `answered` when one names an On error
-(`handled_by`) and an answer (`answered_by`), `ran` when only the
-handler, NULL when none ran.
+from the executions' summaries: `answered` when one names the On error
+that answered (`handled_by`), `ran` when one lists handlers tried
+(`handlers`) but none answered, NULL when none ran.
 
 An On error that ran on an upstream failure and did not answer must leave
 its trace for `ran`: the H1 forwarder's `on_error_answer/7` returns

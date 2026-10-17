@@ -24,8 +24,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Pipelines.Catalogue
   alias ReactiveProxy.Pipelines.DeletedNames
-  alias ReactiveProxy.Pipelines.Node
-  alias ReactiveProxy.Pipelines.Sections
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.StepVars
   alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -836,9 +835,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   @doc """
   How the exchange's steps ended, from an execution's summary (format 2,
   `Pipelines.Engine`): the step that answered it (`answered_by`), the error
-  no try caught (`error`: its type, message and step), and the pipeline
-  whose On error ran (`handled_by`). Nothing for an exchange whose steps
-  went on. Pipelines are named by id, or as "this pipeline" when it is the
+  no try caught (`error`: its type, message, step and `cause`), every
+  pipeline whose On error was tried (`handlers`, in order) and the one
+  that answered (`handled_by`), or that none did. Nothing for an exchange
+  whose steps went on. Pipelines are named by id, or as "this pipeline" when it is the
   execution's own. No icon: it renders in stream rows.
   """
   attr :id, :string, required: true
@@ -850,14 +850,14 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     answered = execution_context(assigns.execution, :answered_by)
     error = execution_context(assigns.execution, :error)
     handled = execution_context(assigns.execution, :handled_by)
+    handlers = List.wrap(execution_context(assigns.execution, :handlers))
 
     lines =
       [
         answered_line(answered, own_id),
         error_line(error),
-        if(handled,
-          do: {:handled, "Handled by the On error of #{stop_pipeline_name(handled, own_id)}"}
-        )
+        handlers_line(handlers, own_id),
+        handled_line(handled, handlers, own_id)
       ]
       |> Enum.reject(&is_nil/1)
 
@@ -901,10 +901,37 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     {:error,
      "Error #{detail(error, :type) || "failed"}: #{detail(error, :message)}" <>
        if(step, do: " (step #{step})", else: "") <>
-       if(status, do: ", status #{status}", else: "")}
+       if(status, do: ", status #{status}", else: "") <>
+       cause_text(detail(error, :cause))}
   end
 
   defp error_line(_error), do: nil
+
+  # The error an On error step raised while handling another: the first
+  # one, which the handler was given.
+  defp cause_text(%{} = cause) do
+    step = detail(cause, :step_id)
+
+    "; while handling #{detail(cause, :type) || "an error"}: #{detail(cause, :message)}" <>
+      if(step, do: " (step #{step})", else: "")
+  end
+
+  defp cause_text(_cause), do: ""
+
+  # Every pipeline whose On error ran, in order.
+  defp handlers_line([], _own_id), do: nil
+
+  defp handlers_line(handlers, own_id),
+    do:
+      {:handlers,
+       "On error tried: " <> Enum.map_join(handlers, ", ", &stop_pipeline_name(&1, own_id))}
+
+  # The On error that answered, or that none did once some were tried.
+  defp handled_line(nil, [], _own_id), do: nil
+  defp handled_line(nil, _handlers, _own_id), do: {:handled, "No On error answered"}
+
+  defp handled_line(handled, _handlers, own_id),
+    do: {:handled, "Answered by the On error of #{stop_pipeline_name(handled, own_id)}"}
 
   defp stop_pipeline_name(id, own_id),
     do: if(to_string(id) == own_id, do: "this pipeline", else: "pipeline #{id}")
@@ -1384,6 +1411,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         data-step-outcome={row.outcome}
         data-depth={row.depth}
         data-section={row.section}
+        data-side={row.side}
         class={[
           "py-2 first:pt-0",
           depth_class(row.depth),
@@ -1443,6 +1471,16 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             class="px-1.5 py-0.5 rounded text-xs font-medium bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200"
           >
             On error
+          </span>
+          <%!-- The side a step ran on: Before (request), After (response),
+               or the own Implementation steps'. --%>
+          <span
+            :if={row.section != "on_error" and row.side}
+            id={"#{@id}-#{row.position}-side"}
+            data-step-side={row.side}
+            class="px-1.5 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+          >
+            {row.side}
           </span>
           <span
             :if={@step_state != [] and stated?(row, @controls_for)}
@@ -1640,6 +1678,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       name: step_row_name(type, plugin),
       depth: depth(detail(step, :path)),
       section: to_string(detail(step, :section) || section_of(detail(step, :path)) || ""),
+      side: step_side(step),
       note: container_note(outcome, step),
       error_type: detail(step, :error_type),
       calls: calls,
@@ -2147,6 +2186,15 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   defp section_of(path) when is_binary(path), do: path |> String.split("/") |> List.first()
   defp section_of(_path), do: nil
 
+  # The side a step's outcome names (`side`, the runner's `:request` or
+  # `:response`), as text; nil for an older entry without one.
+  defp step_side(step) do
+    case detail(step, :side) do
+      side when side in [:request, :response, "request", "response"] -> to_string(side)
+      _none -> nil
+    end
+  end
+
   # Literal classes, so Tailwind sees them.
   defp depth_class(0), do: nil
   defp depth_class(1), do: "ml-4"
@@ -2302,18 +2350,18 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     end)
   end
 
-  # The pipeline's current nodes by path, `%{path => {section, node}}`, or
-  # nil when the pipeline is not loaded.
+  # The pipeline's current nodes by path, `%{path => {side, node}}`
+  # (`Flow.flatten_sided/1`; `:either` for the own Implementation steps,
+  # which make the response on the request), or nil when the pipeline is
+  # not loaded.
   defp step_definitions(execution) do
     if loaded?(Map.get(execution, :pipeline)) do
-      Sections.keys()
-      |> Enum.flat_map(fn section ->
-        execution.pipeline
-        |> Sections.get(section)
-        |> Node.flatten(section)
-        |> Enum.map(fn {node, path} -> {path, {section, node}} end)
+      execution.pipeline
+      |> Flow.flatten_sided()
+      |> Map.new(fn
+        {node, path, :implementation} -> {path, {:either, node}}
+        {node, path, side} -> {path, {side, node}}
       end)
-      |> Map.new()
     end
   end
 
@@ -2326,17 +2374,18 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
   defp body_step?(_step, _side, _definition), do: false
 
-  # A step of that side's section (On error's take either side): a
-  # Transform step with an action, or a Map or Script step (they have no
-  # list; the step itself is the body work).
-  defp body_definition?({section, definition}, side) when is_map(definition) do
+  # A step on that side (On error's and the own Implementation steps take
+  # either side): a Transform step with an action, or a Map or Script
+  # step (they have no list; the step itself is the body work).
+  defp body_definition?({node_side, definition}, side) when is_map(definition) do
     settings = detail(definition, :settings)
     plugin = to_string(detail(definition, :plugin))
 
     on_side? =
-      case Sections.direction(section) do
-        nil -> true
-        direction -> direction == to_string(side)
+      case node_side do
+        :request -> side == :request
+        response when response in [:response, :pivot] -> side == :response
+        _either_or_on_error -> true
       end
 
     case is_map(settings) && detail(settings, :actions) do

@@ -8,12 +8,22 @@ defmodule ReactiveProxy.PipelineFactory do
   written for pipelines keeps its intent. `steps` given directly wins.
 
   Steps given as one flat list, each with its `settings.direction`, the
-  shape before sections, become the pipeline's `on_receive` and
-  `on_send` (`Pipelines.Sections.split_flat/2`, `sections_from/1`).
-  Sections given directly (`on_receive`, `on_send`, `on_error`) win.
+  shape before sections, become `on_receive` and `on_send`
+  (`Pipelines.Sections.split_flat/2`, `sections_from/1`), and those, with
+  `continue`, the shape before the sections, become the pipeline's
+  `before`, `implementation` and `after` with the migration's rule
+  (`Pipelines.Flow.from_legacy/3`, an upstream as `Pipelines.SiteUpstream`
+  tells it from the tenant's reverse sites): `continue: true` makes the
+  Implementation a Continue, otherwise an Upstream, or on an answer-only
+  site the `on_receive` steps themselves. A `flow` given as one list with
+  a pivot step in it is cut into the sections (`Flow.from_list/1`).
+  Sections given directly win; so do `on_error` and the old lists given
+  directly over steps.
   """
 
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Sections
+  alias ReactiveProxy.Pipelines.SiteUpstream
 
   @override_keys ~w(retry_policy timeout_ms protocol_preference)
   @section_keys [:on_receive, :on_send, :on_error]
@@ -59,10 +69,66 @@ defmodule ReactiveProxy.PipelineFactory do
   @doc """
   `attrs` with any `request_transformations`, `response_transformations`
   and `metadata` (atom or string keys), and any flat `steps`, replaced by
-  the sections they become (`steps_from/1`, `sections_from/1`). Attributes
-  that are already sections pass through.
+  the flow they become (`steps_from/1`, `sections_from/1`, `to_flow/1`),
+  and `on_receive`, `on_send` and `continue` likewise. Attributes that
+  already hold a flow pass through.
   """
-  def with_steps(attrs) when is_map(attrs) do
+  def with_steps(attrs) when is_map(attrs), do: attrs |> with_sections() |> to_flow()
+
+  @doc """
+  `attrs` with the sections (`before`, `implementation`, `after`, and
+  `on_error`) in place of the older shapes: one `flow` list with a pivot
+  step in it is cut at the pivot (`Flow.from_list/1`); `on_receive`,
+  `on_send` and `continue` become sections by the migration's rule
+  (`Flow.from_legacy/3`), the site's upstream read from the tenant's
+  reverse sites when `tenant_id` and `host_pattern` are given, else
+  assumed. Attributes with sections, or with none of the old keys, pass
+  through.
+  """
+  def to_flow(attrs) when is_map(attrs) do
+    string? = Enum.any?(Map.keys(attrs), &is_binary/1)
+    fetch = fn key -> Map.get(attrs, key, Map.get(attrs, Atom.to_string(key))) end
+
+    cond do
+      Flow.sectioned?(attrs) ->
+        Map.drop(attrs, [:flow, "flow"])
+
+      is_list(fetch.(:flow)) ->
+        attrs
+        |> Map.drop([
+          :flow,
+          "flow",
+          :on_receive,
+          :on_send,
+          :continue,
+          "on_receive",
+          "on_send",
+          "continue"
+        ])
+        |> put_sections(Flow.from_list(fetch.(:flow)), string?)
+
+      Flow.legacy?(attrs) ->
+        upstream? = SiteUpstream.for_host(fetch.(:tenant_id), fetch.(:host_pattern))
+
+        attrs
+        |> Map.drop([:on_receive, :on_send, :continue, "on_receive", "on_send", "continue"])
+        |> put_sections(Flow.from_legacy(attrs, upstream?), string?)
+
+      true ->
+        attrs
+    end
+  end
+
+  @doc "`to_flow/1`: the sections a test's attributes stand for."
+  def to_sections(attrs) when is_map(attrs), do: to_flow(attrs)
+
+  defp put_sections(attrs, sections, string?) do
+    Enum.reduce(sections, attrs, fn {key, nodes}, acc ->
+      Map.put(acc, if(string?, do: key, else: String.to_existing_atom(key)), nodes)
+    end)
+  end
+
+  defp with_sections(attrs) when is_map(attrs) do
     old_keys = [:request_transformations, :response_transformations, :metadata, :steps]
     string_keys = Enum.map(old_keys, &Atom.to_string/1)
 
@@ -89,14 +155,28 @@ defmodule ReactiveProxy.PipelineFactory do
     end
   end
 
-  @doc "A pipeline's steps as one flat list, each with its section's direction."
+  @doc """
+  A pipeline's steps as one flat list, each with its side's direction:
+  Before and the Implementation's own steps as request steps, After as
+  response steps (`on_receive` and `on_send` for a map in the old shape).
+  The pivot is left out.
+  """
   def flat_steps(pipeline) do
-    {steps, _dropped} =
-      Sections.flatten(%{
-        on_receive: Map.get(pipeline, :on_receive) || [],
-        on_send: Map.get(pipeline, :on_send) || []
-      })
+    {request, response} =
+      cond do
+        Flow.sectioned?(pipeline) ->
+          split = Flow.split(pipeline)
+          {split.request ++ split.own, split.response}
 
+        is_list(Map.get(pipeline, :flow)) ->
+          split = pipeline |> Map.get(:flow) |> Flow.from_list() |> Flow.split()
+          {split.request ++ split.own, split.response}
+
+        true ->
+          {Map.get(pipeline, :on_receive) || [], Map.get(pipeline, :on_send) || []}
+      end
+
+    {steps, _dropped} = Sections.flatten(%{on_receive: request, on_send: response})
     steps
   end
 
@@ -183,6 +263,23 @@ defmodule ReactiveProxy.PipelineFactory do
     }
     |> Map.merge(sections_from(attrs[:steps] || steps_from(attrs)))
     |> Map.merge(Map.take(attrs, @section_keys ++ [:deadline_ms, :body_max_bytes, :over_limit]))
+    |> with_given_flow(attrs)
+  end
+
+  # Sections, or one `flow` list, given directly win over the old lists;
+  # otherwise those become the sections.
+  defp with_given_flow(built, attrs) do
+    given = Map.take(attrs, [:flow, :before, :implementation, :after])
+
+    if given != %{} do
+      built
+      |> Map.drop([:on_receive, :on_send, :continue])
+      |> Map.merge(given)
+      |> Map.put(:on_error, Map.get(attrs, :on_error, []))
+      |> to_flow()
+    else
+      to_flow(built)
+    end
   end
 
   @doc """

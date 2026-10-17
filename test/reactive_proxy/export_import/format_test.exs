@@ -4,8 +4,9 @@ defmodule ReactiveProxy.ExportImport.FormatTest do
   alias ReactiveProxy.ExportImport.Format
 
   describe "current_version/0" do
-    test "returns 4" do
-      assert Format.current_version() == 4
+    # Version 5 writes the flow (spec 056).
+    test "returns 5" do
+      assert Format.current_version() == 5
     end
   end
 
@@ -18,7 +19,8 @@ defmodule ReactiveProxy.ExportImport.FormatTest do
       assert Format.supported?(2)
       assert Format.supported?(3)
       assert Format.supported?(4)
-      refute Format.supported?(5)
+      assert Format.supported?(5)
+      refute Format.supported?(6)
     end
 
     test "returns false for version 0" do

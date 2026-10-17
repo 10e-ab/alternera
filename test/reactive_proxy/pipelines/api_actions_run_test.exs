@@ -118,6 +118,9 @@ defmodule ReactiveProxy.Pipelines.ApiActionsRunTest do
     }
   end
 
+  # The pivot that sends the request on to the upstream.
+  @upstream %{"id" => "upstream", "plugin" => "upstream"}
+
   @rewrite %{
     "id" => "rewrite-1",
     "plugin" => "rewrite",
@@ -131,7 +134,8 @@ defmodule ReactiveProxy.Pipelines.ApiActionsRunTest do
       name: "run #{System.unique_integer([:positive])}",
       host_pattern: "runs.example.test",
       source_exchange_id: exchange.id,
-      on_receive: [request_step(proxy_user), @rewrite]
+      before: [request_step(proxy_user), @rewrite],
+      implementation: [@upstream]
     })
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
@@ -257,7 +261,7 @@ defmodule ReactiveProxy.Pipelines.ApiActionsRunTest do
 
       pipeline
       |> Ash.Changeset.for_update(:update, %{
-        on_receive: [request_step(proxy_user, "https://service.example/other"), @rewrite]
+        before: [request_step(proxy_user, "https://service.example/other"), @rewrite]
       })
       |> Ash.update!(actor: context.actor, tenant: tenant.id)
 
@@ -275,7 +279,7 @@ defmodule ReactiveProxy.Pipelines.ApiActionsRunTest do
                ApiActions.run_step(%{pipeline_id: pipeline.id, step_id: "call-1"}, context)
 
       pipeline
-      |> Ash.Changeset.for_update(:update, %{on_receive: [@rewrite]})
+      |> Ash.Changeset.for_update(:update, %{before: [@rewrite]})
       |> Ash.update!(actor: context.actor, tenant: tenant.id)
 
       assert outputs(pipeline, tenant) == %{}

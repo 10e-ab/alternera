@@ -6,8 +6,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
   comes from the code that enforces it (FR-084): the error types
   (`Runner.Error.types/0`), the limits (`Runner`, `Step`,
   `Plugins.Location`), the condition operators (`Pipelines.Matcher`,
-  `Pipelines.SectionsCheck`), and the plugin list with each plugin's
-  sections, timeout behaviour and settings keys (`Pipelines.Catalogue`).
+  `Pipelines.FlowCheck`), and the plugin list with where each plugin's
+  steps stand, timeout behaviour and settings keys (`Pipelines.Catalogue`).
   What the code cannot say, how the pieces fit and what a setting means,
   is written here; a plugin's own notes are in `@plugin_notes`, and a
   shipped plugin without notes is listed from its catalogue entry alone.
@@ -16,31 +16,36 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
   """
 
   alias ReactiveProxy.Pipelines.Catalogue
+  alias ReactiveProxy.Pipelines.FlowCheck
   alias ReactiveProxy.Pipelines.Matcher
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.Runner.Error
-  alias ReactiveProxy.Pipelines.SectionsCheck
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Pipelines.StepVars
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Settings.Defaults
 
-  @section_labels %{on_receive: "On receive", on_send: "On send", on_error: "On error"}
+  @side_labels %{
+    request: "Before (and Implementation's own steps)",
+    response: "After",
+    on_error: "On error",
+    pivot: "Implementation, as its pivot"
+  }
 
   # What each shipped plugin's settings mean, beyond the catalogue's keys.
   @plugin_notes %{
     "rewrite" => """
     settings: {"rewrites": [<rewrite>...]}
-    In On receive: headers, query, path, rewrite_host, protocol. In On
-    send: headers only. A value may name a variable: "${var.user}", or a
+    In before (or implementation's own steps): headers, query, path,
+    rewrite_host, protocol. In after: headers only. A value may name a variable: "${var.user}", or a
     value inside one: "${var.order.items.0.sku}"
     (a JSON value as JSON text, nothing when unset).
     """,
     "transform" => """
     settings: {"source": <location>, "target": <location>,
                "actions": [<body action>...]}
-    source and target default to the section's whole body; target may
+    source and target default to the side's whole body; target may
     also be given as a one-row "targets": [{"output": "body", "to": <location>}];
     no actions copies the value; an action has no "type". A value that
     is not a string goes through the actions as JSON. A source with
@@ -55,7 +60,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     so is a stream script that reads req.body/res.body or has a target
     other than its own body;
     absent, the mode follows the source.
-    target defaults to the section's whole body. Or a To list:
+    target defaults to the side's whole body (among implementation's own
+    steps, the response body: what it returns is the response). Or a To list:
     "targets": [{"output": "body", "to": <location>} (at most one),
     {"output": "outputs", "key": "<name>", "to": <location>}...]: the
     script sets named values in its global outputs table
@@ -146,23 +152,37 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     "respond" => """
     settings: {"status": 200 or "${error.status}", "headers": [{"name": ..., "value": ...}],
                "body": "<template>" | "body_from": <location>, "content_type": "..."}
-    In On receive the upstream is not contacted (every matched
-    pipeline's On send runs on the answer); in On send it replaces the
-    upstream's response; in a catch or On error it answers the error.
+    In before the upstream is not contacted, this pipeline's after is
+    skipped, and the after of the pipelines outside this one run on the
+    answer; among implementation's own steps it is the response, and this
+    pipeline's after runs on it too; in after it replaces the response that
+    came back; in a catch or On error it answers the error.
+    """,
+    "continue" => """
+    settings: none. Stands only in implementation, alone (or alone in a
+    try): the next matched pipeline runs, then the upstream (the proxy's
+    404 on a site with no upstream); after runs on what comes back.
+    """,
+    "upstream" => """
+    settings: none. Stands only in implementation, alone (or alone in a
+    try): the site's upstream is called now, inner pipelines are skipped
+    and the matched set ends; refused on a site with no upstream.
     """,
     "fail" => """
     settings: {"type": "<slug>" (default failed), "message": "<template>", "status": 404}
     """,
     "call" => """
-    settings: {"pipeline_id": "<id>"}. Runs the called pipeline's section
-    for the current phase on the exchange; its failures are this step's.
+    settings: {"pipeline_id": "<id>"}. Runs the called pipeline's before,
+    implementation's own steps and after, in that order, on the exchange,
+    on this step's side (a continue or upstream in its implementation is
+    skipped); its failures are this step's.
     A called step that reads no body and writes only variables runs in the
     first phase the Call runs in, so a shared pipeline of such steps works
     from a head step and from a choice that waits for the body alike.
     A pipeline another calls cannot be deleted.
     """,
     "validate" => """
-    settings: {"schema": {...}}. Checks the section's body against a JSON
+    settings: {"schema": {...}}. Checks the side's body against a JSON
     Schema (draft 4, 6 or 7) and fails with type validation (error.status
     400 on a request, 502 on a response, for On error to answer with) when
     it does not match or is not JSON; the message names where it failed,
@@ -192,8 +212,11 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     most), "status" (the final status, to a variable or response_status)
     and "headers" (with "key" one header by name, to a variable or one
     header; without a key all of them as an object of lower-case names,
-    to a variable). At least one row; no two rows to one variable or
-    header. A single "target": <location> still works as one body row
+    to a variable). No row: among implementation's own steps its status,
+    body and Content-Type are the response (no other header of the service's),
+    elsewhere the call is made and its response only kept. No two rows to
+    one variable or header. A gzip or deflate body is decoded first;
+    another coding fails with unsupported_encoding. A single "target": <location> still works as one body row
     (never beside "targets"). A variable a headers row writes is redacted
     and masked as that header. The URL's scheme, host and
     port are fixed; only the path and query take templates (each value
@@ -220,18 +243,30 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
   def format do
     """
     A pipeline matches requests by host pattern and conditions, then runs
-    its steps. Pipelines are evaluated by priority (lower first); the first
-    match ends evaluation unless continue is true. Call describe_pipelines
-    for the plugins and the vocabulary as data, and validate_pipeline to
-    check a pipeline before saving it.
+    its steps. Matched pipelines nest by priority (lower first, outermost).
+    Call describe_pipelines for the plugins and the vocabulary as data, and
+    validate_pipeline to check a pipeline before saving it.
 
-    #### Sections
-    The steps sit in three sections, each a list of nodes:
-    "on_receive" (run on the request, before the upstream), "on_send"
-    (run on the response, also on an answer a pipeline gave) and
-    "on_error" (run when an error no try caught reaches the pipeline, in
-    the phase it happened in). The section is a step's phase: settings
-    carry no "direction". A node is a step:
+    #### The sections
+    A pipeline's steps are in three lists of nodes, "before",
+    "implementation" and "after", plus "on_error" (run when an error no try
+    caught reaches the pipeline, in the phase it happened in). Before runs
+    on the request. Implementation says where the response comes from:
+    either one pivot step, with no settings, {"plugin": "continue"} (run
+    the next matched pipeline, then the upstream; the proxy's 404 on a site
+    with no upstream) or {"plugin": "upstream"} (call the site's upstream
+    now, skipping inner pipelines; refused on a site with no upstream),
+    optionally as the only step of a try whose catches handle what fails
+    behind it; or the pipeline's own nodes, which make the response: what
+    they write to response_status, response_headers and response_body,
+    else a producing step's own output (a request step's status, body and
+    Content-Type, a script's result); nothing written fails with
+    no_response. A pivot stands nowhere else. A pipeline whose
+    implementation is upstream or its own nodes ends the matched set.
+    After runs on the response, whichever made it, inner pipelines' after
+    before outer ones'. Response targets are allowed in implementation's
+    own nodes and in after, never in before. A step's side is its section:
+    settings carry no "direction". A node is a step:
     {"plugin": "<plugin id>", "settings": {...}, "id": "<step id>",
     "description": "<text>", "enabled": false, "on_error": "continue",
     "timeout_ms": 2000}, or a container:
@@ -245,19 +280,24 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
      "when": [<condition>...], "steps": [<node>...], "then": "continue|propagate"}]}
     runs the first catch that matches a failure in its steps. Branch and
     catch conditions use the conditions below (no body conditions) plus
-    {"type": "var", "name": "kind", "path": "<optional dot path inside it>", "operator": "#{ops(SectionsCheck.var_operators())}", "value": "x"},
-    {"type": "response_status", "operator": "#{ops(SectionsCheck.status_operators())}", "value": "5xx"},
-    {"type": "response_header", "name": "content-type", "operator": "#{ops(SectionsCheck.var_operators())}", "value": "xml"}
-    (both On send and On error only; a header condition reads the request) and
-    {"type": "error", "name": "#{ops(SectionsCheck.error_fields())}", "operator": ..., "value": ...}
+    {"type": "var", "name": "kind", "path": "<optional dot path inside it>", "operator": "#{ops(FlowCheck.var_operators())}", "value": "x"},
+    {"type": "response_status", "operator": "#{ops(FlowCheck.status_operators())}", "value": "5xx"},
+    {"type": "response_header", "name": "content-type", "operator": "#{ops(FlowCheck.var_operators())}", "value": "xml"}
+    (on the response side and in On error only; a header condition reads the request) and
+    {"type": "error", "name": "#{ops(FlowCheck.error_fields())}", "operator": ..., "value": ...}
     ("outputs" takes a "key": a value the failed step's To rows selected, by
     the variable a row writes; templates read it as ${error.outputs.<key>};
     "step", "request" and "response" take an optional "path" inside them).
 
     #### Errors
-    "on_error" on a step is its error policy: absent means fail (the
-    failure goes to the nearest try, else the On error section of this
-    pipeline or of an earlier matched one, else the client gets 502
+    "on_error" on a step is its error policy (not the continue step):
+    absent means fail (the failure goes to the nearest try, else On error,
+    this pipeline's first and then outward: an On error that does not
+    answer passes the error on, one that fails passes its own with the
+    original as ${error.cause.type}; a failure in after or in an inner
+    pipeline first surfaces at the outer pipeline's pivot, where a try
+    around the continue step catches it; when none answers the client
+    gets 502
     {"error": "pipeline_failed"}, or <error>pipeline_failed</error> as XML
     when the failing message is XML and the client's Accept takes it, or
     the Accept asks for XML alone);
@@ -330,7 +370,7 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     "id" identifies the node in its pipeline ("plugin" is the plugin id).
     It is optional: a slug of lowercase letters, digits and "-", starting
     with a letter or digit, at most #{Step.max_id_length()} characters, unique across all
-    sections. A node without one gets "<plugin>-<n>" (or "choice-<n>",
+    the sections and On error. A node without one gets "<plugin>-<n>" (or "choice-<n>",
     "try-<n>"), n the smallest number not already used ("rewrite-1",
     "transform-1", "transform-2"); a step without an id identical to a
     stored step keeps that step's id. A step id is kept when steps move
@@ -438,7 +478,7 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
 
   defp plugin(plugin) do
     meta = plugin.__plugin__()
-    sections = Enum.map_join(plugin.sections(), ", ", &Map.fetch!(@section_labels, &1))
+    sides = Enum.map_join(plugin.sides(), ", ", &Map.fetch!(@side_labels, &1))
     stop = if Catalogue.stoppable?(plugin), do: " A timeout stops it.", else: ""
     gate = if meta.feature, do: " Licence-gated (#{meta.feature}).", else: ""
 
@@ -452,7 +492,7 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     keys = if keys == "", do: "none", else: keys
     notes = @plugin_notes |> Map.get(meta.id, "") |> indent()
 
-    "- #{meta.id}: #{meta.description} Sections: #{sections}.#{stop}#{gate}\n" <>
+    "- #{meta.id}: #{meta.description} Stands on: #{sides}.#{stop}#{gate}\n" <>
       "  settings keys: #{keys}\n" <> notes
   end
 
@@ -469,7 +509,7 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
   defp match_conditions do
     vocabulary = Matcher.match_vocabulary()
 
-    Enum.map_join(SectionsCheck.match_types() -- ["header"], "\n", fn type ->
+    Enum.map_join(FlowCheck.match_types() -- ["header"], "\n", fn type ->
       %{operators: operators, keys: keys} = Map.fetch!(vocabulary, type)
       keys = Enum.map_join(keys, "; ", fn {key, text} -> "#{key}: #{text}" end)
       "- #{type}: operators #{ops(operators, ", ")}; #{keys}"

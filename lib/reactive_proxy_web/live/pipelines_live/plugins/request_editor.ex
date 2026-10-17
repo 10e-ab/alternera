@@ -161,7 +161,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
       {:ok, changed} ->
         changed =
           if Map.has_key?(settings, "source"),
-            do: Map.put_new(changed, "source", %{"in" => "#{side}_body"}),
+            do:
+              Map.put_new(changed, "source", %{
+                "in" => LocationPicker.default_body("source", side)
+              }),
             else: changed
 
         put_settings(socket, changed)
@@ -266,7 +269,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
   defp field_change(socket, settings, "send-body", value) do
     if value == "true",
       do:
-        put_settings(socket, Map.put_new(settings, "source", %{"in" => "#{side(settings)}_body"})),
+        put_settings(
+          socket,
+          Map.put_new(settings, "source", %{
+            "in" => LocationPicker.default_body("source", side(settings))
+          })
+        ),
       else: put_settings(socket, Map.delete(settings, "source"))
   end
 
@@ -362,7 +370,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
 
   defp settings(_settings), do: %{"targets" => []}
 
-  defp side(%{"direction" => "response"}), do: "response"
+  # The step's direction as the pipeline editor hands it in: `answer` for
+  # an own Implementation step, whose To rows may write the response.
+  defp side(%{"direction" => direction}) when direction in ["response", "answer"],
+    do: direction
+
   defp side(_settings), do: "request"
 
   # The URL as typed, checked as the plugin checks it: nil while it is

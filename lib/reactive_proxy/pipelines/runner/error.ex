@@ -34,6 +34,10 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
       parses, else text, at most `max_body_bytes/1`; nil when it is not
       UTF-8 text, with `"body_binary"` true), `"body_truncated"`,
       `"exchange_id"` (the call's own exchange); or nil.
+    * `cause` — the error an On error was handling when it failed itself,
+      or a catch of the Try around a pivot when its own steps failed; the
+      next handler outward gets this error with the original here. nil
+      otherwise.
 
   Errors travel as plain data, so a compiled module and the recording can
   carry them.
@@ -50,7 +54,8 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
             header_vars: nil,
             step: nil,
             request: nil,
-            response: nil
+            response: nil,
+            cause: nil
 
   @type t :: %__MODULE__{
           type: String.t(),
@@ -63,7 +68,8 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
           header_vars: map() | nil,
           step: %{String.t() => term()} | nil,
           request: %{String.t() => term()} | nil,
-          response: %{String.t() => term()} | nil
+          response: %{String.t() => term()} | nil,
+          cause: t() | nil
         }
 
   # The most of a failed call's response body an error keeps.
@@ -209,7 +215,8 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
       header_vars: Keyword.get(opts, :header_vars),
       step: Keyword.get(opts, :step),
       request: Keyword.get(opts, :request),
-      response: Keyword.get(opts, :response)
+      response: Keyword.get(opts, :response),
+      cause: Keyword.get(opts, :cause)
     }
   end
 
@@ -234,10 +241,16 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
 
   @doc """
   The error as the `error` location and Lua see it: string keys, the
-  values as they are.
+  values as they are; `cause` the same, one level deep.
   """
   @spec to_map(t()) :: %{String.t() => term()}
   def to_map(%__MODULE__{} = error) do
+    error
+    |> flat_map()
+    |> Map.put("cause", if(error.cause, do: flat_map(error.cause)))
+  end
+
+  defp flat_map(%__MODULE__{} = error) do
     %{
       "type" => error.type,
       "message" => error.message,
@@ -252,9 +265,22 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
     }
   end
 
-  @doc "The error as recorded on an execution summary (atom keys, nils dropped)."
+  @doc """
+  The error as recorded on an execution summary (atom keys, nils dropped),
+  with its `cause` nested one level: the cause's own cause is left out.
+  """
   @spec summary(t()) :: map()
   def summary(%__MODULE__{} = error) do
+    case flat_summary(error) do
+      %{cause: %__MODULE__{} = cause} = summary ->
+        Map.put(summary, :cause, cause |> flat_summary() |> Map.delete(:cause))
+
+      summary ->
+        summary
+    end
+  end
+
+  defp flat_summary(error) do
     error
     |> Map.from_struct()
     |> Enum.reject(fn {_key, value} -> is_nil(value) end)

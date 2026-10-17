@@ -35,16 +35,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
   one adds an action of that kind with its fields empty, labelled with the
   action's name. Changing an action's kind is a remove and an add.
 
-  A headers or query row edits its `add`, `modify` and `remove` as one input
-  row per entry (a name and a value; a name alone for `remove`), added with
-  `entry_add` and removed with `entry_remove`. The rows as typed are kept in
-  `:entries` (`%{row => %{"add" => [{name, value}], "modify" => [...],
-  "remove" => [name]}}`) and the stored value is derived from them on every
-  change: names trimmed, a row without a name left out, the last of two
-  rows with one name kept. The rows as typed are shown for as long as they
-  still derive the stored value; once it was changed elsewhere (a version
-  restore), the rows are rebuilt from it. Keys of a row the editor does not
-  edit (`set`, from the API) are kept as they are.
+  A headers row edits its `add`, `set`, `modify` and `remove`, a query row
+  its `add`, `modify` and `remove`, as one input row per entry (a name and
+  a value; a name alone for `remove`), added with `entry_add` and removed
+  with `entry_remove`. The rows as typed are kept in `:entries` (`%{row =>
+  %{"add" => [{name, value}], "set" => [...], "modify" => [...], "remove"
+  => [name]}}`) and the stored value is derived from them on every change:
+  names trimmed, a row without a name left out, the last of two rows with
+  one name kept. The rows as typed are shown for as long as they still
+  derive the stored value; once it was changed elsewhere (a version
+  restore), the rows are rebuilt from it. Keys of a row the editor does
+  not edit are kept as they are.
 
   Moving a Rewrite step to another section keeps its rows. A row the new
   side does not take (on the response a Rewrite changes headers only,
@@ -94,7 +95,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
 
   # The entry lists of a headers or query row: `add` and `modify` are maps
   # of name to value, `remove` a list of names.
-  @entry_lists ~w(add modify remove)
+  @entry_lists ~w(add set modify remove)
   @entry_types ~w(headers query)
 
   @impl true
@@ -279,7 +280,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
       [list, entry, "name"] when list in @entry_lists ->
         {:ok, {:entry, list, entry, :name}}
 
-      [list, entry, "value"] when list in ["add", "modify"] ->
+      [list, entry, "value"] when list in ["add", "set", "modify"] ->
         {:ok, {:entry, list, entry, :value}}
 
       _ ->
@@ -949,12 +950,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
     %{transformation: transformation, entries: cache, row: row} = assigns
     noun = if type == "headers", do: "headers", else: "query parameters"
 
+    # `set` (add, or replace one of the same name) is a headers list only
+    # (`Plugins.Rewrite`); query parameters have add, modify and remove.
+    labels =
+      if type == "headers",
+        do: [
+          {"add", "Add headers"},
+          {"set", "Set headers (adds the header, or replaces one of the same name)"},
+          {"modify", "Modify headers (changes a header that is there; adds none)"},
+          {"remove", "Remove headers"}
+        ],
+        else: [
+          {"add", "Add #{noun}"},
+          {"modify", "Modify #{noun} (replaces existing values)"},
+          {"remove", "Remove #{noun}"}
+        ]
+
     lists =
-      for {list, label} <- [
-            {"add", "Add #{noun}"},
-            {"modify", "Modify #{noun} (replaces existing values)"},
-            {"remove", "Remove #{noun}"}
-          ] do
+      for {list, label} <- labels do
         entries = entries_for(cache, row, list, transformation)
 
         %{

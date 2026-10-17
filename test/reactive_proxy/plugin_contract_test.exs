@@ -7,7 +7,6 @@ defmodule ReactiveProxy.PluginContractTest do
   """
   use ExUnit.Case, async: true
 
-  alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Plugins
 
   @context %{
@@ -96,14 +95,16 @@ defmodule ReactiveProxy.PluginContractTest do
     refute "response_transform" in ids
   end
 
-  test "Configuration sits in On receive only; every other plugin anywhere" do
+  test "Configuration stands on the request side only, the pivots at the pivot; every other plugin anywhere" do
     for plugin <- Plugins.all() do
       expected =
-        if plugin.__plugin__().id == "configuration",
-          do: [:on_receive],
-          else: Sections.keys()
+        case plugin.__plugin__().id do
+          "configuration" -> [:request]
+          pivot when pivot in ["continue", "upstream"] -> [:pivot]
+          _other -> [:request, :response, :on_error]
+        end
 
-      assert plugin.sections() == expected, inspect(plugin)
+      assert plugin.sides() == expected, inspect(plugin)
     end
   end
 
@@ -199,11 +200,11 @@ defmodule ReactiveProxy.PluginContractTest do
         end
       end
 
-      test "names the sections it may sit in, a non-empty subset of all three" do
-        sections = call(@plugin, :sections, [])
-        assert is_list(sections) and sections != []
-        assert sections -- Sections.keys() == []
-        assert sections == Enum.uniq(sections)
+      test "names the sides it may stand on, a non-empty subset of the four" do
+        sides = call(@plugin, :sides, [])
+        assert is_list(sides) and sides != []
+        assert sides -- [:request, :response, :on_error, :pivot] == []
+        assert sides == Enum.uniq(sides)
       end
     end
   end

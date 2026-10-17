@@ -428,7 +428,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
     end
   end
 
-  defp default_row(side), do: %{"output" => "body", "to" => %{"in" => "#{side}_body"}}
+  defp default_row(side),
+    do: %{"output" => "body", "to" => %{"in" => LocationPicker.default_body("target", side)}}
 
   # The rows stored in the shape the step had before when they fit one:
   # nothing for the default Result row (or no row at all, which the plugin
@@ -463,7 +464,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   # key names and array positions, never values), for the code editor's
   # field completions after `input.`; nil without any.
   defp fields_json(json_paths, direction) do
-    case Map.get(json_paths || %{}, String.to_existing_atom(direction), []) do
+    case Map.get(json_paths || %{}, side_atom(direction), []) do
       [] -> nil
       paths -> Jason.encode!(paths)
     end

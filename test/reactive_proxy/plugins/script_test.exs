@@ -66,6 +66,9 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
 
       assert opts == %{
                direction: :request,
+               # Whether the step answers a pivotless flow (spec 056); a request
+               # step does not.
+               answer?: false,
                source: source,
                hash: :sha256 |> :crypto.hash(source) |> Base.encode16(case: :lower),
                target: %{in: :request_body, path: nil},

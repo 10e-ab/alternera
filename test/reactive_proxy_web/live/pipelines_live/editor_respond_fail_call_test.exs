@@ -11,6 +11,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRespondFailCallTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.PipelineFactory
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
 
   setup %{conn: conn} do
@@ -28,18 +30,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRespondFailCallTest do
      conn: log_in_user(conn, user), tenant: tenant, pipeline: create_pipeline(tenant, "Main")}
   end
 
-  defp create_pipeline(tenant, name, attrs \\ %{}) do
+  # Without attributes: Implementation holds only its Upstream step.
+  defp create_pipeline(tenant, name, attrs \\ %{on_receive: []}) do
     Pipeline
     |> Ash.Changeset.for_create(
       :create,
-      Map.merge(
-        %{
-          tenant_id: tenant.id,
-          name: "#{name} #{System.unique_integer([:positive])}",
-          host_pattern: "#{String.downcase(name)}.example.com",
-          priority: 50
-        },
-        attrs
+      PipelineFactory.to_flow(
+        Map.merge(
+          %{
+            tenant_id: tenant.id,
+            name: "#{name} #{System.unique_integer([:positive])}",
+            host_pattern: "#{String.downcase(name)}.example.com",
+            priority: 50
+          },
+          attrs
+        )
       ),
       authorize?: false,
       tenant: tenant.id
@@ -50,7 +55,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRespondFailCallTest do
   defp stored(pipeline, tenant),
     do: Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
 
-  defp add_step(view, plugin, list \\ "on_receive") do
+  # The stored steps of Before.
+  defp request_steps(pipeline, tenant),
+    do: stored(pipeline, tenant) |> Flow.split() |> Map.fetch!(:request)
+
+  # By default the step goes at Before's end, on the request side.
+  defp add_step(view, plugin, list \\ "before") do
     view
     |> element("#pipeline-add-step-#{list}")
     |> render_change(%{"_target" => ["add_step", list], "add_step" => %{list => plugin}})
@@ -74,7 +84,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRespondFailCallTest do
     |> render_submit()
   end
 
-  @card "pipeline-step-on_receive-0"
+  @card "pipeline-step-before-0"
 
   describe "Respond" do
     test "its fields are saved as the plugin reads them", %{
@@ -139,7 +149,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRespondFailCallTest do
 
       save(view, pipeline)
 
-      assert [%{"settings" => settings}] = stored(pipeline, tenant).on_receive
+      assert [%{"settings" => settings}] = request_steps(pipeline, tenant)
       assert settings["status"] == 201
       assert settings["body_from"] == %{"in" => "vars", "name" => "result"}
       refute Map.has_key?(settings, "body")
@@ -174,7 +184,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRespondFailCallTest do
                    %{"type" => "not_found", "message" => "no route for ${path}"} =
                      settings
                }
-             ] = stored(pipeline, tenant).on_receive
+             ] = request_steps(pipeline, tenant)
 
       refute Map.has_key?(settings, "status")
     end
@@ -186,6 +196,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRespondFailCallTest do
       tenant: tenant,
       pipeline: pipeline
     } do
+      # A call skips the callee's pivot, so Tax keeps its default Upstream.
       tax = create_pipeline(tenant, "Tax")
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
       add_step(view, "call")
@@ -202,16 +213,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRespondFailCallTest do
       save(view, pipeline)
 
       assert [%{"plugin" => "call", "settings" => %{"pipeline_id" => id}}] =
-               stored(pipeline, tenant).on_receive
+               request_steps(pipeline, tenant)
 
       assert id == tax.id
     end
 
     test "notes a cycle: the chosen pipeline calls this one back", %{
       conn: conn,
-      tenant: tenant,
-      pipeline: pipeline
+      tenant: tenant
     } do
+      # Back calls this pipeline, which keeps its pivot: a call skips the
+      # callee's pivot.
+      pipeline = create_pipeline(tenant, "Main")
+
       back =
         create_pipeline(tenant, "Back", %{
           on_receive: [%{"plugin" => "call", "settings" => %{"pipeline_id" => pipeline.id}}]
@@ -232,9 +246,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRespondFailCallTest do
 
     test "a cycle through another pipeline is noted too", %{
       conn: conn,
-      tenant: tenant,
-      pipeline: pipeline
+      tenant: tenant
     } do
+      # This pipeline and Last are called and keep their pivots: a call
+      # skips the callee's pivot.
+      pipeline = create_pipeline(tenant, "Main")
+
       last =
         create_pipeline(tenant, "Last", %{
           on_receive: [%{"plugin" => "call", "settings" => %{"pipeline_id" => pipeline.id}}]
@@ -265,16 +282,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRespondFailCallTest do
 
       for plugin <- ~w(script call respond fail rewrite), do: add_step(view, plugin)
 
-      assert has_element?(view, "#pipeline-step-on_receive-0-timeout")
-      assert has_element?(view, "label[for='pipeline-step-on_receive-0-timeout']", "Timeout (ms)")
-      assert has_element?(view, "#pipeline-step-on_receive-1-timeout")
-      refute has_element?(view, "#pipeline-step-on_receive-2-timeout")
-      refute has_element?(view, "#pipeline-step-on_receive-3-timeout")
-      refute has_element?(view, "#pipeline-step-on_receive-4-timeout")
+      assert has_element?(view, "#pipeline-step-before-0-timeout")
+      assert has_element?(view, "label[for='pipeline-step-before-0-timeout']", "Timeout (ms)")
+      assert has_element?(view, "#pipeline-step-before-1-timeout")
+      refute has_element?(view, "#pipeline-step-before-2-timeout")
+      refute has_element?(view, "#pipeline-step-before-3-timeout")
+      refute has_element?(view, "#pipeline-step-before-4-timeout")
 
       # Every step has its On failure policy.
       for index <- 0..4 do
-        assert has_element?(view, "#pipeline-step-on_receive-#{index}-on-error")
+        assert has_element?(view, "#pipeline-step-before-#{index}-on-error")
       end
     end
   end

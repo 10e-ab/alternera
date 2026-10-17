@@ -11,12 +11,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptTargetTest do
   # async: false — the editor reads the body transformations setting from
   # the application-wide settings cache.
   use ReactiveProxyWeb.ConnCase, async: false
+  alias ReactiveProxy.PipelineFactory
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
 
-  @card "pipeline-step-on_send-0"
+  # The Script step in After, on the response side.
+  @card "pipeline-step-after-0"
 
   setup %{conn: conn} do
     tenant = create_tenant(%{name: "Script Target #{System.unique_integer([:positive])}"})
@@ -36,7 +39,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptTargetTest do
     Pipeline
     |> Ash.Changeset.for_create(
       :create,
-      %{
+      PipelineFactory.to_flow(%{
         tenant_id: ctx.tenant.id,
         name: "Script Target #{System.unique_integer([:positive])}",
         host_pattern: "api.example.com",
@@ -51,7 +54,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptTargetTest do
               )
           }
         ]
-      },
+      }),
       authorize?: false,
       tenant: ctx.tenant.id
     )
@@ -71,8 +74,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptTargetTest do
   end
 
   defp stored(ctx, pipeline) do
-    [%{"settings" => settings}] =
-      Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: ctx.tenant.id).on_send
+    %{response: [%{"settings" => settings}]} =
+      Pipeline
+      |> Ash.get!(pipeline.id, authorize?: false, tenant: ctx.tenant.id)
+      |> Flow.split()
 
     settings
   end

@@ -20,14 +20,12 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
   @shape_keys [
     :body_conditions,
     :body_max_bytes,
-    :continue,
     :deadline_ms,
     :directives,
+    :flow,
     :id,
     :name,
     :on_error,
-    :on_receive,
-    :on_send,
     :over_limit,
     :priority,
     :result,
@@ -59,16 +57,16 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
       "name" => "shape",
       "enabled" => true,
       "priority" => 10,
-      "continue" => false,
       "host_pattern" => "shape.example.com",
       "conditions" => [%{"type" => "path", "operator" => "starts_with", "pattern" => "/api"}],
-      "on_receive" =>
+      "before" =>
         PipelineFactory.steps_from(%{
           request_transformations: [%{"type" => "headers", "add" => %{"X-Shape" => "1"}}],
           metadata: %{"timeout_ms" => 1_500}
         })
         |> PipelineFactory.sections_from()
-        |> Map.fetch!(:on_receive)
+        |> Map.fetch!(:on_receive),
+      "implementation" => [%{"id" => "upstream", "plugin" => "upstream"}]
     }
   end
 
@@ -99,11 +97,11 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
     tenant = Ecto.UUID.generate()
     pipeline = stored_pipeline()
     module = Pipelines.Compiler.module_name_for_tenant(tenant, 3)
-    # Sections prepared before a Rewrite step's opts carried `:prepared`.
+    # The flow prepared before a Rewrite step's opts carried `:prepared`.
     sections =
       pipeline
       |> Pipelines.Runner.prepare(%{tenant_id: tenant})
-      |> Map.update!(:on_receive, fn steps ->
+      |> update_in([:flow, :request], fn steps ->
         Enum.map(steps, fn step -> Map.update!(step, :opts, &Map.delete(&1, :prepared)) end)
       end)
 
@@ -116,7 +114,6 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
         pipeline_name: "shape",
         tenant_id: tenant,
         priority: 10,
-        continue: false,
         body_conditions: false
       })
 
@@ -154,8 +151,8 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
     assert applied.directives == %{timeout_ms: 1_500}
 
     assert [
-             %{path: "on_receive/0", outcome: :applied},
-             %{path: "on_receive/1", outcome: :applied}
+             %{path: "before/0", outcome: :applied},
+             %{path: "before/1", outcome: :applied}
            ] = applied.step_outcomes
   end
 

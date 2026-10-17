@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Pipelines.Changes.ValidateTenantVars do
   @moduledoc """
   Checks the tenant-variable references (`Pipelines.TenantVars`) of what a
-  pipeline write changes: its sections (as `Changes.ValidateSections`
+  pipeline write changes: its flow and On error (as `Changes.ValidateSections`
   left them) and its match conditions.
 
     * **Placement.** A secret reference (`{{secret.NAME}}`) only in a
@@ -27,13 +27,13 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateTenantVars do
   require Logger
 
   alias ReactiveProxy.Pipelines.Changes.ValidateSections
-  alias ReactiveProxy.Pipelines.Sections
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.TenantVars
 
   @impl true
   def change(changeset, _opts, _context) do
     sections =
-      Enum.reduce(Sections.keys(), %{}, fn section, acc ->
+      Enum.reduce(Flow.keys(), %{}, fn section, acc ->
         case Ash.Changeset.fetch_change(changeset, section) do
           {:ok, nodes} -> Map.put(acc, section, nodes || [])
           :error -> acc

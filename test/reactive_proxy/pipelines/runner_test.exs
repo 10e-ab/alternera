@@ -102,7 +102,7 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
 
   describe "prepare/2" do
     test "fetches each plugin, injects the section's direction and prepares the settings once" do
-      %{on_receive: [step]} = Runner.prepare(%{on_receive: [header_step("X-A", "1")]})
+      %{flow: %{request: [step]}} = Runner.prepare(%{on_receive: [header_step("X-A", "1")]})
       assert step.plugin == "rewrite"
       assert step.module == ReactiveProxy.Plugins.Rewrite
       assert step.opts.rewrites == [header("X-A", "1")]
@@ -114,7 +114,7 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
     end
 
     test "an On send step is prepared for the response" do
-      %{on_send: [step]} = Runner.prepare(%{"on_send" => [header_step("X-R", "1")]})
+      %{flow: %{response: [step]}} = Runner.prepare(%{"on_send" => [header_step("X-R", "1")]})
       assert step.opts.direction == :response
       assert step.needs == [:response]
     end
@@ -131,7 +131,7 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
     test "an unknown plugin is kept, marked, and never called" do
       log =
         capture_log(fn ->
-          %{on_receive: [step]} =
+          %{flow: %{request: [step]}} =
             Runner.prepare(%{on_receive: [%{"plugin" => "nope", "settings" => %{}}]})
 
           assert step.module == nil
@@ -144,7 +144,7 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
     test "each step carries its context per phase it runs in, and what it needs" do
       identity = %{tenant_id: "t", pipeline_id: "p", pipeline_name: "Orders"}
 
-      %{on_send: [rewrite]} =
+      %{flow: %{response: [rewrite]}} =
         Runner.prepare(
           %{
             on_receive: [config_step(%{"timeout_ms" => 30_000})],
@@ -161,6 +161,7 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
                  step: "tag",
                  path: "on_send/0",
                  section: :on_send,
+                 side: :response,
                  phase: :response
                }
 
@@ -169,7 +170,7 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
     end
 
     test "a flat list is the pre-sections form: split by direction, every step continue" do
-      %{on_receive: [request_step], on_send: [response_step]} =
+      %{flow: %{request: [request_step], response: [response_step]}} =
         Runner.prepare([
           %{
             "plugin" => "rewrite",
@@ -188,7 +189,7 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
     end
 
     test "a step's error policy and timeout come from the node" do
-      %{on_receive: [step]} =
+      %{flow: %{request: [step]}} =
         Runner.prepare(%{
           on_receive: [
             header_step("X-A", "1")
@@ -203,7 +204,7 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
 
     test "settings the plugin refuses are kept with the plugin's message" do
       capture_log(fn ->
-        %{on_receive: [step]} =
+        %{flow: %{request: [step]}} =
           Runner.prepare(%{on_receive: [config_step(%{"timeout_ms" => 50})]})
 
         assert [message] = step.error
@@ -232,7 +233,8 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
 
       assert request.headers == %{"X-A" => "1"}
       assert directives == %{timeout_ms: 2000}
-      assert %{id: "first", path: "on_receive/0", section: :on_receive, outcome: :applied} = first
+      # An outcome names the flow as its section; the path keeps the stored position.
+      assert %{id: "first", path: "on_receive/0", section: :flow, outcome: :applied} = first
       assert %{path: "on_receive/1", outcome: :applied, plugin: "configuration"} = second
     end
 
@@ -320,7 +322,8 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
 
       on_exit(fn -> :telemetry.detach("runner-test-#{inspect(ref)}") end)
 
-      %{on_receive: after_steps} = Runner.prepare(%{on_receive: [header_step("X-After", "yes")]})
+      %{flow: %{request: after_steps}} =
+        Runner.prepare(%{on_receive: [header_step("X-After", "yes")]})
 
       pipeline =
         pipeline(%{on_receive: [raw(Boom, %{id: "boom-1", path: "on_receive/0"}) | after_steps]})
@@ -352,7 +355,9 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
     end
 
     test "a failing step under continue is recorded and later steps still run" do
-      %{on_receive: after_steps} = Runner.prepare(%{on_receive: [header_step("X-After", "yes")]})
+      %{flow: %{request: after_steps}} =
+        Runner.prepare(%{on_receive: [header_step("X-After", "yes")]})
+
       pipeline = pipeline(%{on_receive: [raw(Boom, %{policy: :continue}) | after_steps]})
 
       capture_log(fn ->
@@ -373,7 +378,8 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
                  Map.put(@request, :pipeline_state, %{
                    decisions: %{},
                    budgets: result.message.pipeline_state.budgets,
-                   secrets: []
+                   secrets: [],
+                   building: nil
                  })
 
         assert [%{outcome: :failed}] = result.outcomes
@@ -405,7 +411,7 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
     # The time a step ran goes on its outcome, applied or failed, as it
     # comes off the pipeline's budget (`StepOutcomes.step_time/1` sums it).
     test "each outcome carries the time its step ran" do
-      %{on_receive: [rewrite]} = Runner.prepare(%{on_receive: [header_step("X-A", "1")]})
+      %{flow: %{request: [rewrite]}} = Runner.prepare(%{on_receive: [header_step("X-A", "1")]})
 
       pipeline =
         pipeline(%{
@@ -445,7 +451,9 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
   end
 
   describe "run_response/3" do
-    test "runs the On send section of every applied pipeline, in order" do
+    # Response sides unwind inner to outer (FR-016): the last applied
+    # pipeline runs first, so the outer one has the last word.
+    test "runs the response side of every applied pipeline, inner to outer" do
       pipelines = [
         prepared(%{on_send: [header_step("X-R", "1")]}, "a"),
         prepared(%{on_send: [header_step("X-R", "2")]}, "bb")
@@ -453,7 +461,7 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
 
       result = Runner.run_response(pipelines, %{status: 200, headers: %{}})
       assert %Result{status: :cont, message: response, outcomes: [[_], [_]]} = result
-      assert response.headers["X-R"] == "2"
+      assert response.headers["X-R"] == "1"
       assert result.exchange.response == response
     end
 
@@ -484,7 +492,9 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
 
         assert result.status == :error
         assert result.error.type == "crashed"
-        assert [[%{outcome: :failed}], []] = result.outcomes
+        # Inner to outer (FR-016): "later" is the inner pipeline and runs
+        # before the failing outer one.
+        assert [[%{outcome: :failed}], [%{outcome: :applied}]] = result.outcomes
 
         assert %{status: :error, error: %{step_id: "b"}, handled_by: nil} =
                  Runner.stop(result.exchange)
@@ -493,7 +503,7 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
 
     test "outcomes carry their step's path" do
       capture_log(fn ->
-        %{on_send: [rewrite]} = Runner.prepare(%{on_send: [header_step("X-A", "1")]})
+        %{flow: %{response: [rewrite]}} = Runner.prepare(%{on_send: [header_step("X-A", "1")]})
         steps = [rewrite, raw(Boom, %{path: "on_send/1", policy: :continue})]
 
         assert %Result{

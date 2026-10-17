@@ -12,7 +12,9 @@ defmodule ReactiveProxy.Pipelines.RunnerResultTest do
 
   @request %{method: "GET", host: "h", url: "http://h/", headers: %{}}
 
-  defp pipeline(sections) do
+  defp pipeline(sections, continue \\ false) do
+    sections = Map.put(sections, :continue, continue)
+
     Map.merge(
       %{id: "pipeline-1", name: "p", tenant_id: "tenant-1"},
       Runner.prepare(sections, %{
@@ -48,7 +50,9 @@ defmodule ReactiveProxy.Pipelines.RunnerResultTest do
     assert result.message.headers == %{"X-A" => "1", "X-B" => "2"}
 
     assert [
-             %{id: "a", path: "on_receive/0", section: :on_receive, phase: :request},
+             # An outcome names the flow as its section; the path keeps the
+             # stored position.
+             %{id: "a", path: "on_receive/0", section: :flow, phase: :request},
              %{id: "b", path: "on_receive/1"}
            ] =
              result.outcomes
@@ -109,8 +113,10 @@ defmodule ReactiveProxy.Pipelines.RunnerResultTest do
 
     assert {_request, _applied, false} = Runner.cascade_step(pipeline, @request)
 
-    assert {request, _applied, true} =
-             Runner.cascade_step(Map.put(pipeline, :continue, true), @request)
+    # The cascade reads the prepared pivot: `continue: true` goes into the
+    # map `Runner.prepare/2` reads, which makes a Continue of it.
+    continuing = pipeline(%{on_receive: [set("X-A", "1", "a")]}, true)
+    assert {request, _applied, true} = Runner.cascade_step(continuing, @request)
 
     assert request.headers["X-A"] == "1"
   end

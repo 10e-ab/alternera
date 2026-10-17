@@ -2922,7 +2922,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     else
       # On error ran and did not answer: the fallback 502 goes out, and the
       # owner records the stop and the handler's outcomes.
-      {:none, %{handled_by: handler} = handled} when not is_nil(handler) ->
+      {:none, %{outcomes_by_handler: [_ | _]} = handled} ->
         state
         |> Map.update!(
           :response_step_outcomes,
@@ -2954,14 +2954,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   defp upstream_failure_message(kind),
     do: "the upstream failed before a response head (#{kind})"
 
-  defp handler_outcomes(_applied, %{handled_by: nil}), do: %{}
-
-  defp handler_outcomes(applied, %{handled_by: handler_id, outcomes: outcomes}) do
-    case Enum.find(applied, &(Runner.pipeline_id(&1) == handler_id)) do
-      nil -> %{}
-      pipeline -> %{StepOutcomes.key(pipeline) => outcomes}
-    end
-  end
+  # Each On error that ran keeps its outcomes on its own pipeline.
+  defp handler_outcomes(applied, handled), do: StepOutcomes.by_handler(applied, handled)
 
   # Exchange aborted while a body-assertion spy was still buffering the
   # response head + body (`spy_buffer` set, `head_sent?: false`): the head and

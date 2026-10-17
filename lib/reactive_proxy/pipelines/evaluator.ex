@@ -661,7 +661,7 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
   defp merged_directives(applied_pipelines),
     do: applied_pipelines |> Enum.map(&Map.get(&1, :directives, %{})) |> Runner.merge_directives()
 
-  # Pipelines from the engine's cache arrive with prepared sections; a list
+  # Pipelines from the engine's cache arrive with prepared steps; a list
   # read here, or handed in by a caller, holds them as stored.
   defp prepare_pipelines(pipelines, tenant_id) do
     Enum.map(pipelines, fn pipeline ->
@@ -683,7 +683,7 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
     # Sort pipelines by priority
     sorted_pipelines = Enum.sort_by(pipelines, & &1.priority)
 
-    # Apply pipelines one by one, respecting continue parameter, tracking timing
+    # Apply pipelines one by one, outer to inner, while their flows continue
     {result, match_time, transform_time} =
       Enum.reduce_while(sorted_pipelines, {{request, []}, 0, 0}, fn pipeline, acc ->
         {{acc_request, acc_pipelines}, acc_match, acc_transform} = acc
@@ -694,7 +694,7 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
         match_duration = System.monotonic_time(:microsecond) - match_start
 
         if matches do
-          # Run the pipeline's On receive section (and measure it)
+          # Run the pipeline's request side (and measure it)
           transform_start = System.monotonic_time(:microsecond)
           {transformed, applied, continue?} = Runner.cascade_step(pipeline, acc_request)
           transform_duration = System.monotonic_time(:microsecond) - transform_start
@@ -704,8 +704,9 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
           new_match_time = acc_match + match_duration
           new_transform_time = acc_transform + transform_duration
 
-          # A terminal pipeline, or one whose steps answered or failed, ends
-          # the cascade; a `continue` pipeline hands the changed request on.
+          # A pipeline whose flow has Upstream or no pivot, or whose steps
+          # answered or failed, ends the cascade; one whose flow reaches its
+          # Continue hands the changed request on.
           if continue? do
             {:cont, {{transformed, applied_pipelines}, new_match_time, new_transform_time}}
           else
@@ -723,8 +724,8 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
   end
 
   # A compiled pipeline payload in the shape interpreted evaluation produces,
-  # so everything downstream reads one shape: id, name, priority, continue,
-  # prepared sections, the directives, step outcomes and result the cascade
+  # so everything downstream reads one shape: id, name, priority, the
+  # prepared flow and On error, the directives, step outcomes and result the cascade
   # recorded, and whether the pipeline reads the request body
   # (`Pipelines.BodyMatch.body_conditions?/1`).
   #
@@ -740,9 +741,7 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
       name: get_pipeline_field(pipeline_map, :pipeline_name),
       tenant_id: get_pipeline_field(pipeline_map, :tenant_id),
       priority: get_pipeline_field(pipeline_map, :priority, 100),
-      continue: get_pipeline_field(pipeline_map, :continue, false),
-      on_receive: get_pipeline_field(pipeline_map, :on_receive, []),
-      on_send: get_pipeline_field(pipeline_map, :on_send, []),
+      flow: get_pipeline_field(pipeline_map, :flow, %{request: [], pivot: nil, response: []}),
       on_error: get_pipeline_field(pipeline_map, :on_error, %{request: [], response: []}),
       deadline_ms: get_pipeline_field(pipeline_map, :deadline_ms),
       body_max_bytes: get_pipeline_field(pipeline_map, :body_max_bytes),

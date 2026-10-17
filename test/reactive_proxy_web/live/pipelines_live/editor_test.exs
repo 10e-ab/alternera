@@ -1,10 +1,14 @@
 defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
   use ReactiveProxyWeb.ConnCase, async: true
+  alias ReactiveProxy.PipelineFactory
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Licensing
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
+
+  defp request_steps(pipeline), do: Flow.split(pipeline).request
 
   describe "pipeline editor conditions" do
     setup %{conn: conn} do
@@ -32,7 +36,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
             conditions: [
               %{"type" => "path", "pattern" => "/api/*", "operator" => "matches"},
               %{"type" => "method", "value" => "GET"}
-            ]
+            ],
+            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
           },
           authorize?: false,
           tenant: tenant.id
@@ -127,7 +132,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
             tenant_id: tenant.id,
             name: "User Pipeline",
             host_pattern: "*.test.com",
-            priority: 50
+            priority: 50,
+            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
           },
           authorize?: false,
           tenant: tenant.id
@@ -229,13 +235,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
-          %{
+          PipelineFactory.to_flow(%{
             tenant_id: tenant.id,
             name: "Overrides Pipeline",
             host_pattern: "*.test.com",
             priority: 50,
             on_receive: [step]
-          },
+          }),
           authorize?: false,
           tenant: tenant.id
         )
@@ -252,17 +258,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
 
       assert has_element?(
                view,
-               "#pipeline-step-on_receive-0-retry-policy option[value='safe'][selected]"
+               "#pipeline-step-before-0-retry-policy option[value='safe'][selected]"
              )
 
-      assert has_element?(view, "#pipeline-step-on_receive-0-timeout-ms[value='2000']")
+      assert has_element?(view, "#pipeline-step-before-0-timeout-ms[value='2000']")
 
       assert has_element?(
                view,
-               "#pipeline-step-on_receive-0-protocol-preference option[value='http2'][selected]"
+               "#pipeline-step-before-0-protocol-preference option[value='http2'][selected]"
              )
 
-      refute has_element?(view, "#pipeline-step-on_receive-0-unlicensed")
+      refute has_element?(view, "#pipeline-step-before-0-unlicensed")
     end
 
     test "Use Tenant Default removes the key from the step", %{
@@ -273,8 +279,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       view
-      |> element("#pipeline-step-on_receive-0-retry-policy")
-      |> render_change(%{"pipeline-step-on_receive-0-retry-policy" => ""})
+      |> element("#pipeline-step-before-0-retry-policy")
+      |> render_change(%{"pipeline-step-before-0-retry-policy" => ""})
 
       view
       |> form("form[phx-submit='save']", %{
@@ -288,7 +294,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
 
       saved = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
 
-      assert [%{"plugin" => "configuration", "settings" => settings}] = saved.on_receive
+      assert [%{"plugin" => "configuration", "settings" => settings}] = request_steps(saved)
       refute Map.has_key?(settings, "retry_policy")
       assert settings["timeout_ms"] == 2000
     end
@@ -300,7 +306,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
     } do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      name = "pipeline-step-on_receive-0-spool-threshold-bytes"
+      name = "pipeline-step-before-0-spool-threshold-bytes"
       assert has_element?(view, "##{name}[min='65536'][value='']")
 
       save = fn view ->
@@ -315,7 +321,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
         |> render_submit()
 
         assert [%{"plugin" => "configuration", "settings" => settings}] =
-                 Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id).on_receive
+                 request_steps(
+                   Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
+                 )
 
         settings
       end
@@ -352,9 +360,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
         {:ok, view, html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
         refute html =~ "configuration_plugin"
-        refute has_element?(view, "#pipeline-step-on_receive-0-retry-policy")
-        refute has_element?(view, "#pipeline-step-on_receive-0-timeout-ms")
-        assert has_element?(view, "#pipeline-step-on_receive-0-unlicensed")
+        refute has_element?(view, "#pipeline-step-before-0-retry-policy")
+        refute has_element?(view, "#pipeline-step-before-0-timeout-ms")
+        assert has_element?(view, "#pipeline-step-before-0-unlicensed")
 
         view
         |> form("form[phx-submit='save']", %{
@@ -367,7 +375,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
         |> render_submit()
 
         saved = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
-        assert saved.on_receive == [Map.put(step, "id", "configuration-1")]
+        assert request_steps(saved) == [Map.put(step, "id", "configuration-1")]
       after
         Licensing.delete_test_override(:features)
       end
@@ -390,14 +398,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
-          %{
+          PipelineFactory.to_flow(%{
             tenant_id: tenant.id,
             name: "Legacy Pipeline",
             host_pattern: "*.test.com",
             priority: 50,
             on_receive: [%{"plugin" => "rewrite", "settings" => %{}}],
             on_send: [%{"plugin" => "transform", "settings" => %{}}]
-          },
+          }),
           authorize?: false,
           tenant: tenant.id
         )
@@ -413,10 +421,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTest do
     } do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      refute has_element?(view, "#pipeline-step-on_receive-0-add-request option[value='body']")
-      assert has_element?(view, "#pipeline-step-on_receive-0-add-request option[value='headers']")
-      assert has_element?(view, "#pipeline-step-on_send-0-add-response option[value='append']")
-      refute has_element?(view, "#pipeline-step-on_send-0-add-response option[value='headers']")
+      refute has_element?(view, "#pipeline-step-before-0-add-request option[value='body']")
+      assert has_element?(view, "#pipeline-step-before-0-add-request option[value='headers']")
+      # The Rewrite in Before, the Transform in After.
+      assert has_element?(view, "#pipeline-step-after-0-add-response option[value='append']")
+      refute has_element?(view, "#pipeline-step-after-0-add-response option[value='headers']")
     end
   end
 end

@@ -32,8 +32,9 @@ defmodule ReactiveProxy.ExportImport.FormatV4Test do
     }
   end
 
-  test "the current version is 4" do
-    assert Format.current_version() == 4
+  # Version 5 (the flow) came after; 4's migration still runs on the way.
+  test "the current version is past 4" do
+    assert Format.current_version() > 4
   end
 
   test "3 → 4 twins bare entries in the three lists of the importer's document" do

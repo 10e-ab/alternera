@@ -316,10 +316,10 @@ defmodule ReactiveProxy.Pipelines.TenantVariablesTest do
   end
 
   test "a step without references does not read the variables" do
-    [step] = Runner.prepare(%{on_receive: [headers(%{"X-A" => "1"})]}).on_receive
+    [step] = Runner.prepare(%{flow: [headers(%{"X-A" => "1"})]}).flow.request
     refute step.tenant_vars?
 
-    [named] = Runner.prepare(%{on_receive: [headers(%{"X-A" => "{{A}}"})]}).on_receive
+    [named] = Runner.prepare(%{flow: [headers(%{"X-A" => "{{A}}"})]}).flow.request
     assert named.tenant_vars?
   end
 end

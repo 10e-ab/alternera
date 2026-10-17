@@ -119,15 +119,17 @@ defmodule ReactiveProxy.Proxy.Streaming.AnyPhaseWithoutBodyTest do
         },
         sections
       )
+      |> ReactiveProxy.PipelineFactory.to_flow()
     )
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
-  # A pipeline that needs no body, called by the one under test.
+  # A pipeline that needs no body, called by the one under test. A called
+  # pipeline cannot hold a pivot, so its flow is written without one.
   defp callee!(tenant) do
     pipeline!(tenant, "callee", %{
       conditions: [%{"type" => "path", "operator" => "equals", "pattern" => "/never"}],
-      on_receive: [
+      flow: [
         %{
           "plugin" => "rewrite",
           "settings" => %{

@@ -141,6 +141,8 @@ defmodule ReactiveProxy.Plugins.Map.Settings do
 
   defp direction("request"), do: {:ok, :request}
   defp direction("response"), do: {:ok, :response}
+  # An Implementation of own steps: Map works on the request body.
+  defp direction("answer"), do: {:ok, :request}
   defp direction(nil), do: {:error, "Map needs a direction: request or response"}
 
   defp direction(other),

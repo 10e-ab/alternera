@@ -30,11 +30,19 @@ defmodule ReactiveProxy.ExportImport.Format do
       (`20261009140000_twin_bare_host_entries.exs`) gives stored lists, so
       the lists import meaning what they meant (`twin_host_list/1`). The
       TLS skip list is left as it is.
+    * 5 — a pipeline's steps are in three sections, `before`,
+      `implementation` (a `continue` or `upstream` step, or the pipeline's
+      own steps) and `after`, plus `on_error`; `on_receive`, `on_send`
+      and `continue` are gone. A version 4 document's pipelines are
+      converted by the importer, not here: the rule needs the importing
+      tenant's reverse sites (`Pipelines.Flow.from_legacy/3`,
+      `Pipelines.SiteUpstream`), and the importer takes the old shape
+      whatever version a document claims.
   """
 
   alias ReactiveProxy.Pipelines.Sections
 
-  @current_version 4
+  @current_version 5
 
   # A name `body` or `content_type` not preceded by a dot nor part of a
   # longer name: what the old globals were read as.
@@ -61,6 +69,9 @@ defmodule ReactiveProxy.ExportImport.Format do
   def migrate(data, 2), do: data |> split_sections() |> migrate(3)
 
   def migrate(data, 3), do: data |> twin_host_lists() |> migrate(4)
+
+  # The flow conversion is the importer's (see version 5 above).
+  def migrate(data, 4), do: migrate(data, 5)
 
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}

@@ -1030,8 +1030,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # with no upstream contact. `body` is `:drain` (the request body is
   # still on the socket: drained first on keep-alive, 400 on refused
   # framing, as for a mock) or `{:read, raw}` (read already for the
-  # rules). An answer goes through every applied pipeline's On send
-  # (`MockResponseSteps`); a failure closed is 502 and goes through none.
+  # rules). An answer goes through the response sides of the pipelines
+  # outside the one that answered (`MockResponseSteps`, the runner skips
+  # the others by the exchange's `answered_at`); a failure closed is 502 and
+  # goes through none.
   # Recorded with no upstream and `answered_by: "pipeline"` for an answer.
   defp serve_pipeline_answer(state, parsed, stop, body) do
     {acc0, state, drain_outcome} =
@@ -1095,8 +1097,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   # A response step answered or failed with the head not yet sent to the
   # client: the answer replaces the upstream's response, which is kept as
-  # `original_response` for the recording. No On send runs on it (the
-  # steps are where it came from). The worker is dropped: the upstream body
+  # `original_response` for the recording. The response sides outside the
+  # step that answered already ran on it, in the runner's unwinding
+  # (`Pipelines.Runner.run_response/3`), so it goes out as it stands. The worker is dropped: the upstream body
   # is unread (head phase) or its framing no longer matters.
   defp answer_response(state, conn, parsed, acc, upstream_status, upstream_headers, stop) do
     {_kind, answer} = LocalAnswer.for_stop(stop)
@@ -1184,7 +1187,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   # On error's outcomes and the stop on the executions, when one ran.
-  defp record_handler(parsed, _applied, %{handled_by: nil}), do: parsed
+  defp record_handler(parsed, _applied, %{outcomes_by_handler: []}), do: parsed
 
   defp record_handler(parsed, applied, handled) do
     parsed
@@ -1232,12 +1235,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp report_failure(_state, _type, _message), do: :ok
 
-  defp handler_outcomes(applied, %{handled_by: handler_id, outcomes: outcomes}) do
-    case Enum.find(applied, &(Runner.pipeline_id(&1) == handler_id)) do
-      nil -> %{}
-      pipeline -> %{StepOutcomes.key(pipeline) => outcomes}
-    end
-  end
+  # Each On error that ran keeps its outcomes on its own pipeline.
+  defp handler_outcomes(applied, handled), do: StepOutcomes.by_handler(applied, handled)
 
   # The upstream's headers an earlier response step kept, or nil.
   defp upstream_headers_of(%{original_response: %{headers: headers}}), do: headers

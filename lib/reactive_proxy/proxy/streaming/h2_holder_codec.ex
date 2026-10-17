@@ -3392,8 +3392,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # A response step (head phase) or a response body step answered or failed
   # before the head went to the client: the answer goes out in place of the
   # upstream's response, which the recording keeps as `original_response`;
-  # the upstream side is cancelled when it is still sending. No On send
-  # runs on the answer (the steps are where it came from).
+  # the upstream side is cancelled when it is still sending. The response
+  # sides outside the step that answered already ran on it, in the runner's
+  # unwinding (`Pipelines.Runner.run_response/3`), so it goes out as it stands.
   defp answer_response_stream(state, sid, upstream_decoded, stop, upstream_open?) do
     {_kind, answer} = LocalAnswer.for_stop(stop)
     entry = Map.fetch!(state.streams, sid)
@@ -5263,7 +5264,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   # `{metadata, status, headers, body_to_send, body_to_record}` for a
   # mock (`stop` nil) or a pipeline's stop (`Streaming.LocalAnswer`): an
-  # answer goes through every applied pipeline's On send, which may
+  # answer goes through the response sides of the pipelines outside the one
+  # that answered (the runner skips the others by `answered_at`), which may
   # answer or fail in turn; a failure closed through none. A stop is put on
   # the meta for the recorder.
   defp mock_response_steps(state, metadata, request_headers, {status, headers, body}, stop) do
@@ -7770,7 +7772,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {:answered, stop, handler_outcomes(applied, handled)}
     else
-      {:none, %{handled_by: handler} = handled} when not is_nil(handler) ->
+      {:none, %{outcomes_by_handler: [_ | _]} = handled} ->
         {:ran, handled.summary, handler_outcomes(applied, handled)}
 
       _ ->
@@ -7844,14 +7846,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp mark_head_sent(state, sid),
     do: update_stream_entry(state, sid, &Map.put(&1, :head_sent?, true))
 
-  defp handler_outcomes(_applied, %{handled_by: nil}), do: %{}
-
-  defp handler_outcomes(applied, %{handled_by: handler_id, outcomes: outcomes}) do
-    case Enum.find(applied, &(Runner.pipeline_id(&1) == handler_id)) do
-      nil -> %{}
-      pipeline -> %{StepOutcomes.key(pipeline) => outcomes}
-    end
-  end
+  # Each On error that ran keeps its outcomes on its own pipeline.
+  defp handler_outcomes(applied, handled), do: StepOutcomes.by_handler(applied, handled)
 
   defp record_response_outcomes(metadata, outcomes) when outcomes == %{}, do: metadata
 

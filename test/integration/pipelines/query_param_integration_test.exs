@@ -4,6 +4,7 @@ defmodule ReactiveProxy.Integration.Pipelines.QueryParamIntegrationTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.Flow
 
   setup do
     # Create test tenant and user using helpers
@@ -205,8 +206,9 @@ defmodule ReactiveProxy.Integration.Pipelines.QueryParamIntegrationTest do
         )
         |> Ash.create(tenant: tenant.id)
 
-      assert pipeline1.continue == true
-      assert pipeline2.continue == false
+      # `continue: true` becomes a Continue pivot, the default an Upstream one.
+      assert Flow.pivot_kind(pipeline1) == :continue
+      assert Flow.pivot_kind(pipeline2) == :upstream
 
       # Verify both pipelines exist and have correct transformations
       require Ash.Query

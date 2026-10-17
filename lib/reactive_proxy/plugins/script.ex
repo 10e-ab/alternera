@@ -791,7 +791,7 @@ defmodule ReactiveProxy.Plugins.Script do
         type: :string,
         required: false,
         description:
-          "The script, at most #{div(Settings.max_source_bytes(), 1024)} KiB; it must compile. It reads `req`, the request, and in On send `res`, the response: each has `headers` (lower-case names), `body` (a string, nil when not held) and `content_type`, and `req` has `query` and the request facts a template reads: `path` (`${path}`, no query, after any earlier Rewrite), `method`, `request_id`, `timestamp` (Unix seconds, a number) and `client_ip`; assigning to any of these changes nothing; `vars` holds the exchange's variables, and in a catch or On error `err` the error it handles; it may set named values in its global `outputs` table (`outputs.order_id = 42`) for `targets` outputs rows. It returns what goes to `target`: a string for a body, a header or a query parameter, any JSON value for a variable; nil leaves it unchanged, anything else fails the step. A body target is the whole body, never a path in it. For a body target, a second return value, a string, replaces the Content-Type header (`return json.encode(v), \"application/json\"`); without one the header stays, unless the body is exactly what `json.encode` or `xml.encode` returned: it then becomes application/json or application/xml, when the header is not already of that kind; for any other target it is ignored. The bodies the step holds follow from what its text reads. JSON goes through `json.decode(req.body)` and `json.encode(value)`, XML through `xml.decode(res.body)` (an element tree of name, attrs and children; a DOCTYPE is refused) and `xml.encode(tree)`, with `xml.find`, `xml.findall`, `xml.text`, `xml.attr`, `xml.element` and `xml.totable`. `pipeline.call(\"<name>\")` runs another pipeline of the tenant on the exchange and returns true; its failure is the step's. Each call has the step's timeout (default 10 s) and a memory limit; an error or a limit fails the step. Without a source the step does nothing."
+          "The script, at most #{div(Settings.max_source_bytes(), 1024)} KiB; it must compile. It reads `req`, the request, and in After `res`, the response: each has `headers` (lower-case names), `body` (a string, nil when not held) and `content_type`, and `req` has `query` and the request facts a template reads: `path` (`${path}`, no query, after any earlier Rewrite), `method`, `request_id`, `timestamp` (Unix seconds, a number) and `client_ip`; assigning to any of these changes nothing; `vars` holds the exchange's variables, and in a catch or On error `err` the error it handles; it may set named values in its global `outputs` table (`outputs.order_id = 42`) for `targets` outputs rows. It returns what goes to `target`: a string for a body, a header or a query parameter, any JSON value for a variable; nil leaves it unchanged, anything else fails the step. A body target is the whole body, never a path in it. For a body target, a second return value, a string, replaces the Content-Type header (`return json.encode(v), \"application/json\"`); without one the header stays, unless the body is exactly what `json.encode` or `xml.encode` returned: it then becomes application/json or application/xml, when the header is not already of that kind; for any other target it is ignored. The bodies the step holds follow from what its text reads. JSON goes through `json.decode(req.body)` and `json.encode(value)`, XML through `xml.decode(res.body)` (an element tree of name, attrs and children; a DOCTYPE is refused) and `xml.encode(tree)`, with `xml.find`, `xml.findall`, `xml.text`, `xml.attr`, `xml.element` and `xml.totable`. `pipeline.call(\"<name>\")` runs another pipeline of the tenant on the exchange and returns true; its failure is the step's. Each call has the step's timeout (default 10 s) and a memory limit; an error or a limit fails the step. Without a source the step does nothing."
       },
       Location.schema_field(
         "target",
@@ -857,6 +857,7 @@ defmodule ReactiveProxy.Plugins.Script do
     result
     |> encoded_type(body)
     |> settle(body, target, whole_body?, elapsed, limits, context)
+    |> answer_type(result, target, opts)
     |> after_calls(calls, whole_body?, body)
     |> put_counts(counts)
     |> put_outputs(body, Map.get(opts, :outputs, []), values, elapsed)
@@ -950,6 +951,35 @@ defmodule ReactiveProxy.Plugins.Script do
         settle_failure(failure, limits, context)
     end
   end
+
+  # An `answer` step (an Implementation of own steps) that
+  # writes the response body sets the response's Content-Type as a body
+  # step sets its own: from a second return value, or from what
+  # `json.encode` / `xml.encode` returned.
+  defp answer_type(
+         {:ok, body, summary, %{writes: writes} = extras},
+         result,
+         %{in: :response_body, path: nil},
+         %{answer?: true}
+       ) do
+    case answer_content_type(result) do
+      nil ->
+        {:ok, body, summary, extras}
+
+      type ->
+        {:ok, header} = Location.parse(%{"in" => "response_headers", "name" => "content-type"})
+
+        {:ok, body, Map.put(summary, :content_type, type),
+         %{extras | writes: writes ++ [{header, type}]}}
+    end
+  end
+
+  defp answer_type(settled, _result, _target, _opts), do: settled
+
+  defp answer_content_type({:ok, _value, {:encoded, :json, _type}}), do: "application/json"
+  defp answer_content_type({:ok, _value, {:encoded, :xml, _type}}), do: "application/xml"
+  defp answer_content_type({:ok, _value, type}) when is_binary(type), do: type
+  defp answer_content_type(_result), do: nil
 
   defp settle_failure(result, limits, context) do
     case result do
@@ -1070,9 +1100,10 @@ defmodule ReactiveProxy.Plugins.Script do
   end
 
   # A body, a header or a query parameter takes a string; a variable any
-  # JSON value.
+  # JSON value, the response status a number (or its text).
   defp string_target?(nil), do: false
   defp string_target?(%{in: :vars}), do: false
+  defp string_target?(%{in: :response_status}), do: false
   defp string_target?(_target), do: true
 
   # What the script reads (`Script.Lua.env/0`). With the exchange view, the

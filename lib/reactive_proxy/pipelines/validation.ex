@@ -8,25 +8,30 @@ defmodule ReactiveProxy.Pipelines.Validation do
   `validate/2` builds the changeset the `:create` action (or, given a
   stored pipeline, the `:update` action) would build, so every change
   that checks a write runs exactly as on save: the match conditions
-  (`Changes.ValidateConditions`), the sections with every node, plugin
-  setting, container and id (`Changes.ValidateSections`, through
-  `Pipelines.SectionsCheck`), the called pipelines' existence, the linked
+  (`Changes.ValidateConditions`), the sections and On error with every node,
+  plugin setting, container, id and the pivot's place
+  (`Changes.ValidateSections`, through `Pipelines.FlowCheck`), the called
+  pipelines' existence, the linked
   exchange. The changeset is never submitted, so nothing is written and no
   policy is asked. What only the database decides (a name another
   pipeline of the tenant already has) is not checked.
 
-  Errors are keyed: `field` (the input it is about), and for a section
-  error the `section` and the `node` (the node's id, or its path such as
-  `on_receive/2` when it has none) with the message's own text.
-  `locate/1` reads a section message in the form `SectionsCheck` writes
-  it, `"<section> step <id or path>: <text>"`.
+  Errors are keyed: `field` (the input it is about), and for an error in
+  a section or On error the `section` (`before`, `implementation`,
+  `after` or `on_error`) and the `node` (the node's id, or its path such
+  as `after/2` when it has none) with the
+  message's own text. `locate/1` reads such a message in the form
+  `FlowCheck` writes it, `"<list> step <id or path>: <text>"`. Warnings
+  are what an accepted write is accepted with (an Implementation of own
+  steps that cannot produce a response).
   """
 
   require Logger
 
+  alias ReactiveProxy.Pipelines.Changes.ValidateSections
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.Runner
-  alias ReactiveProxy.Pipelines.Sections
 
   @type error :: %{
           field: String.t() | nil,
@@ -38,11 +43,15 @@ defmodule ReactiveProxy.Pipelines.Validation do
   @type result :: %{
           valid: boolean(),
           errors: [error()],
-          sections: %{String.t() => [map()]},
+          warnings: [String.t()],
+          before: [map()],
+          implementation: [map()],
+          after: [map()],
+          on_error: [map()],
           streaming: %{request: term(), response: term()} | nil
         }
 
-  @locate ~r/\A(on_receive|on_send|on_error) step (\S+?)(?::\s|\s)(.*)\z/s
+  @locate ~r/\A(before|implementation|after|on_error) step (\S+?)(?::\s|\s)(.*)\z/s
 
   @doc """
   Checks `attrs` (atom or string keys, the inputs of the create or update
@@ -56,9 +65,9 @@ defmodule ReactiveProxy.Pipelines.Validation do
       exempt as on save;
     * `:actor` — passed to the changeset (no policy is checked).
 
-  `sections` holds every section: when the check passes, as save would
-  store it (the given ones normalized, every node with its id; the others
-  as stored, or empty); when it fails, as given.
+  The sections and `on_error`: when the check passes, as save would store them
+  (the given ones normalized, every node with its id; the others as
+  stored, or empty); when it fails, as given.
   """
   @spec validate(map(), keyword()) :: result()
   def validate(attrs, opts) when is_map(attrs) do
@@ -73,13 +82,17 @@ defmodule ReactiveProxy.Pipelines.Validation do
       )
     end
 
-    sections = sections(changeset)
+    lists = lists(changeset)
 
     %{
       valid: errors == [],
       errors: errors,
-      sections: sections,
-      streaming: if(errors == [], do: streaming(sections, tenant_id))
+      warnings: Map.get(changeset.context, ValidateSections.warnings_key(), []),
+      before: lists["before"],
+      implementation: lists["implementation"],
+      after: lists["after"],
+      on_error: lists["on_error"],
+      streaming: if(errors == [], do: streaming(lists, tenant_id))
     }
   end
 
@@ -98,16 +111,16 @@ defmodule ReactiveProxy.Pipelines.Validation do
   defp drop_key(attrs, key), do: attrs |> Map.delete(key) |> Map.delete(Atom.to_string(key))
 
   # Whether each side's body steps stream (`Runner.body_streaming/1`), from
-  # the sections as save would store them.
-  defp streaming(sections, tenant_id) do
-    sections
+  # the lists as save would store them.
+  defp streaming(lists, tenant_id) do
+    lists
     |> Map.new(fn {key, nodes} -> {String.to_existing_atom(key), nodes} end)
     |> Runner.prepare(%{tenant_id: tenant_id})
     |> Runner.body_streaming()
   end
 
-  defp sections(changeset) do
-    Map.new(Sections.keys(), fn section ->
+  defp lists(changeset) do
+    Map.new(Flow.keys(), fn section ->
       nodes =
         case Ash.Changeset.get_attribute(changeset, section) do
           list when is_list(list) -> list
@@ -122,7 +135,7 @@ defmodule ReactiveProxy.Pipelines.Validation do
     field = field(error)
     message = message(error)
 
-    case field in Sections.names() && locate(message) do
+    case field in Flow.names() && locate(message) do
       {section, node, text} -> %{field: field, section: section, node: node, message: text}
       _ -> %{field: field, section: nil, node: nil, message: message}
     end
@@ -149,7 +162,7 @@ defmodule ReactiveProxy.Pipelines.Validation do
   end
 
   @doc """
-  Splits a section error message (`"<section> step <id or path>: <text>"`)
+  Splits an error message about a node (`"<list> step <id or path>: <text>"`)
   into `{section, node, text}`; a further detail after the node (`"branch
   0: …"`) stays in `text`. Nil for a message in another form.
   """

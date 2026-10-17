@@ -63,7 +63,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
       |> Enum.map(&LazyHTML.text/1)
       |> Enum.map(&String.trim/1)
 
-    assert names == ["rewrite-1 · Rewrite", "configuration-1 · Configuration"]
+    # The row names Implementation's Upstream pivot as a step too.
+    assert names == [
+             "rewrite-1 · Rewrite",
+             "configuration-1 · Configuration",
+             "upstream · Upstream"
+           ]
 
     assert has_element?(
              view,
@@ -85,15 +90,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
     render_click(view, "toggle_expand", %{"id" => pipeline.id})
     html = render(view)
 
-    assert html =~ "On receive · rewrite-1 · Rewrite"
+    assert html =~ "Before · rewrite-1 · Rewrite"
     assert html =~ "/v2"
-    assert html =~ "On receive · configuration-1 · Configuration"
+    assert html =~ "Before · configuration-1 · Configuration"
     assert html =~ "3000"
 
-    assert view |> element("#pipeline-#{pipeline.id}-step-on_receive-1-description") |> render() =~
+    assert view |> element("#pipeline-#{pipeline.id}-step-before-1-description") |> render() =~
              "Slow upstream"
 
-    refute has_element?(view, "#pipeline-#{pipeline.id}-step-on_receive-0-description")
+    refute has_element?(view, "#pipeline-#{pipeline.id}-step-before-0-description")
   end
 
   # A list override reads as its entries; a stored pattern that no longer
@@ -114,7 +119,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
       from(p in "pipelines", where: p.id == type(^pipeline.id, :binary_id))
       |> ReactiveProxy.Repo.update_all(
         set: [
-          on_receive: [
+          before: [
             %{
               "id" => "configuration-1",
               "plugin" => "configuration",
@@ -123,7 +128,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
                 "redact_response_body" => ["(unclosed"]
               }
             }
-          ]
+          ],
+          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
         ]
       )
 
@@ -178,9 +184,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
     render_click(view, "toggle_expand", %{"id" => disabled.id})
 
     assert view
-           |> element("#pipeline-#{disabled.id}-step-on_receive-0[data-disabled='true']")
+           |> element("#pipeline-#{disabled.id}-step-before-0[data-disabled='true']")
            |> render() =~
-             "On receive · off · Rewrite (disabled)"
+             "Before · off · Rewrite (disabled)"
   end
 
   test "the expanded details list a Map step's fields", %{conn: conn, tenant: tenant} do
@@ -210,7 +216,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.StepsDisplayTest do
     render_click(view, "toggle_expand", %{"id" => mapped.id})
     html = render(view)
 
-    assert html =~ "On send · map-1 · Map"
+    assert html =~ "After · map-1 · Map"
     assert html =~ "Response: each of resultSet1 → 3 fields"
     assert html =~ "company_code ← CompanyCode"
     assert html =~ "source = &quot;erp&quot;"

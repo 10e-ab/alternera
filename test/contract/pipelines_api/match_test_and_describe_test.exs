@@ -48,12 +48,13 @@ defmodule ReactiveProxy.Contract.PipelinesApi.MatchTestAndDescribeTest do
         name: "shop",
         host_pattern: "shop.example.test",
         enabled: true,
-        on_receive: [
+        before: [
           %{
             "plugin" => "rewrite",
             "settings" => %{"rewrites" => [%{"type" => "headers", "add" => %{"X-Shop" => "1"}}]}
           }
-        ]
+        ],
+        implementation: [%{"plugin" => "upstream"}]
       })
       |> Ash.create!(authorize?: false, tenant: tenant.id)
 

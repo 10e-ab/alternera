@@ -121,6 +121,7 @@ defmodule ReactiveProxy.Proxy.Streaming.ValidateUnheldBodyTest do
         enabled: true
       }
       |> Map.put(section, [step])
+      |> ReactiveProxy.PipelineFactory.to_flow()
     )
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end

@@ -11,6 +11,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepEnabledTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Licensing
+  alias ReactiveProxy.PipelineFactory
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
 
   @header %{
@@ -35,6 +37,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepEnabledTest do
     {:ok, conn: log_in_user(conn, user), tenant: tenant}
   end
 
+  # The steps split by direction: request steps in Before, the Upstream
+  # step in Implementation, response steps in After.
   defp create_pipeline(tenant, steps) do
     Pipeline
     |> Ash.Changeset.for_create(
@@ -45,7 +49,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepEnabledTest do
         host_pattern: "enabled.example.com",
         priority: 50
       }
-      |> Map.merge(ReactiveProxy.PipelineFactory.sections_from(steps)),
+      |> Map.merge(PipelineFactory.sections_from(steps))
+      |> PipelineFactory.to_flow(),
       authorize?: false,
       tenant: tenant.id
     )
@@ -67,16 +72,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepEnabledTest do
   defp stored_steps(tenant, pipeline) do
     Pipeline
     |> Ash.get!(pipeline.id, authorize?: false, tenant: tenant.id)
-    |> Map.fetch!(:on_receive)
+    |> Flow.split()
+    |> Map.fetch!(:request)
   end
 
   defp toggle(view, index),
-    do: view |> element("#pipeline-step-on_receive-#{index}-enabled") |> render_click()
+    do: view |> element("#pipeline-step-before-#{index}-enabled") |> render_click()
 
   defp checked(view, index) do
     [value] =
       view
-      |> element("#pipeline-step-on_receive-#{index}-enabled")
+      |> element("#pipeline-step-before-#{index}-enabled")
       |> render()
       |> LazyHTML.from_fragment()
       |> LazyHTML.attribute("aria-checked")
@@ -89,25 +95,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepEnabledTest do
     pipeline = create_pipeline(tenant, [@header, Map.put(@header, "id", "second")])
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-    assert has_element?(view, "#pipeline-step-on_receive-0-enabled[role='switch']")
+    assert has_element?(view, "#pipeline-step-before-0-enabled[role='switch']")
 
     assert has_element?(
              view,
-             "#pipeline-step-on_receive-0-enabled[aria-label='rewrite-1 enabled']"
+             "#pipeline-step-before-0-enabled[aria-label='rewrite-1 enabled']"
            )
 
     assert checked(view, 0) == "true"
-    refute has_element?(view, "#pipeline-step-on_receive-0-disabled")
-    refute has_element?(view, "#pipeline-step-on_receive-0[data-disabled]")
+    refute has_element?(view, "#pipeline-step-before-0-disabled")
+    refute has_element?(view, "#pipeline-step-before-0[data-disabled]")
 
     toggle(view, 0)
 
     assert checked(view, 0) == "false"
-    assert view |> element("#pipeline-step-on_receive-0-disabled") |> render() =~ "Disabled"
-    assert has_element?(view, "#pipeline-step-on_receive-0[data-disabled='true']")
+    assert view |> element("#pipeline-step-before-0-disabled") |> render() =~ "Disabled"
+    assert has_element?(view, "#pipeline-step-before-0[data-disabled='true']")
     # Its fields stay editable.
-    assert has_element?(view, "#pipeline-step-on_receive-0-id:not([disabled])")
-    refute has_element?(view, "#pipeline-step-on_receive-1[data-disabled]")
+    assert has_element?(view, "#pipeline-step-before-0-id:not([disabled])")
+    refute has_element?(view, "#pipeline-step-before-1[data-disabled]")
 
     save(view, pipeline)
 
@@ -117,7 +123,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepEnabledTest do
     # Reloaded, it is still off; moving it keeps it off.
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
     assert checked(view, 0) == "false"
-    view |> element("#pipeline-step-on_receive-0-move-down") |> render_click()
+    view |> element("#pipeline-step-before-0-move-down") |> render_click()
     assert checked(view, 1) == "false"
     assert checked(view, 0) == "true"
 
@@ -136,31 +142,31 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepEnabledTest do
 
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-    assert has_element?(view, "#pipeline-step-on_receive-0-collapse[aria-expanded='true']")
-    refute has_element?(view, "#pipeline-step-on_receive-0-card-body.hidden")
-    refute has_element?(view, "#pipeline-step-on_receive-0-summary")
+    assert has_element?(view, "#pipeline-step-before-0-collapse[aria-expanded='true']")
+    refute has_element?(view, "#pipeline-step-before-0-card-body.hidden")
+    refute has_element?(view, "#pipeline-step-before-0-summary")
 
-    view |> element("#pipeline-step-on_receive-0-collapse") |> render_click()
+    view |> element("#pipeline-step-before-0-collapse") |> render_click()
 
-    assert has_element?(view, "#pipeline-step-on_receive-0[data-collapsed='true']")
-    assert has_element?(view, "#pipeline-step-on_receive-0-collapse[aria-expanded='false']")
-    assert has_element?(view, "#pipeline-step-on_receive-0-card-body.hidden")
-    assert view |> element("#pipeline-step-on_receive-0-summary") |> render() =~ "Adds X-A"
-    refute has_element?(view, "#pipeline-step-on_receive-1[data-collapsed]")
+    assert has_element?(view, "#pipeline-step-before-0[data-collapsed='true']")
+    assert has_element?(view, "#pipeline-step-before-0-collapse[aria-expanded='false']")
+    assert has_element?(view, "#pipeline-step-before-0-card-body.hidden")
+    assert view |> element("#pipeline-step-before-0-summary") |> render() =~ "Adds X-A"
+    refute has_element?(view, "#pipeline-step-before-1[data-collapsed]")
 
     # The title toggles it too.
-    view |> element("#pipeline-step-on_receive-0-title") |> render_click()
-    refute has_element?(view, "#pipeline-step-on_receive-0[data-collapsed]")
-    view |> element("#pipeline-step-on_receive-0-title") |> render_click()
-    assert has_element?(view, "#pipeline-step-on_receive-0[data-collapsed='true']")
+    view |> element("#pipeline-step-before-0-title") |> render_click()
+    refute has_element?(view, "#pipeline-step-before-0[data-collapsed]")
+    view |> element("#pipeline-step-before-0-title") |> render_click()
+    assert has_element?(view, "#pipeline-step-before-0[data-collapsed='true']")
 
-    view |> element("#pipeline-step-on_receive-0-move-down") |> render_click()
-    assert has_element?(view, "#pipeline-step-on_receive-1[data-collapsed='true']")
-    refute has_element?(view, "#pipeline-step-on_receive-0[data-collapsed]")
+    view |> element("#pipeline-step-before-0-move-down") |> render_click()
+    assert has_element?(view, "#pipeline-step-before-1[data-collapsed='true']")
+    refute has_element?(view, "#pipeline-step-before-0[data-collapsed]")
 
-    view |> element("#pipeline-step-on_receive-1-collapse") |> render_click()
-    refute has_element?(view, "#pipeline-step-on_receive-1-card-body.hidden")
-    view |> element("#pipeline-step-on_receive-1-collapse") |> render_click()
+    view |> element("#pipeline-step-before-1-collapse") |> render_click()
+    refute has_element?(view, "#pipeline-step-before-1-card-body.hidden")
+    view |> element("#pipeline-step-before-1-collapse") |> render_click()
 
     save(view, pipeline)
     refute Enum.any?(stored_steps(tenant, pipeline), &Map.has_key?(&1, "collapsed"))
@@ -176,7 +182,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepEnabledTest do
     pipeline = create_pipeline(tenant, [@header, script])
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-    for section <- ["pipeline-step-on_receive-0-list", "pipeline-step-on_send-0-code"] do
+    # The Rewrite step first in Before, the Script first in After.
+    for section <- ["pipeline-step-before-0-list", "pipeline-step-after-0-code"] do
       assert has_element?(view, "##{section}.group\\/code")
 
       assert has_element?(
@@ -187,28 +194,28 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepEnabledTest do
       assert has_element?(view, "##{section}-content")
     end
 
-    assert view |> element("#pipeline-step-on_receive-0-list-toggle") |> render() =~
+    assert view |> element("#pipeline-step-before-0-list-toggle") |> render() =~
              "Configuration"
 
     assert has_element?(
              view,
-             "#pipeline-step-on_receive-0-list-content #pipeline-step-on_receive-0-request-0"
+             "#pipeline-step-before-0-list-content #pipeline-step-before-0-request-0"
            )
 
     # The section is the step's side: no direction field.
-    refute has_element?(view, "#pipeline-step-on_receive-0-direction")
+    refute has_element?(view, "#pipeline-step-before-0-direction")
 
     assert has_element?(
              view,
-             "#pipeline-step-on_receive-0-list-content #pipeline-step-on_receive-0-add-request"
+             "#pipeline-step-before-0-list-content #pipeline-step-before-0-add-request"
            )
 
-    assert view |> element("#pipeline-step-on_send-0-code-toggle") |> render() =~ "Configuration"
-    refute has_element?(view, "#pipeline-step-on_send-0-direction")
+    assert view |> element("#pipeline-step-after-0-code-toggle") |> render() =~ "Configuration"
+    refute has_element?(view, "#pipeline-step-after-0-direction")
 
     assert has_element?(
              view,
-             "#pipeline-step-on_send-0-code-content #pipeline-step-on_send-0-source"
+             "#pipeline-step-after-0-code-content #pipeline-step-after-0-source"
            )
   end
 
@@ -217,10 +224,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepEnabledTest do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
     view
-    |> element("#pipeline-add-step-on_receive")
+    |> element("#pipeline-add-step-before")
     |> render_change(%{
-      "_target" => ["add_step", "on_receive"],
-      "add_step" => %{"on_receive" => "rewrite"}
+      "_target" => ["add_step", "before"],
+      "add_step" => %{"before" => "rewrite"}
     })
 
     toggle(view, 0)
@@ -239,7 +246,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepEnabledTest do
     Licensing.put_test_override(:features, %{configuration_plugin: false})
 
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
-    assert has_element?(view, "#pipeline-step-on_receive-0-unlicensed")
+    assert has_element?(view, "#pipeline-step-before-0-unlicensed")
 
     toggle(view, 0)
     save(view, pipeline)

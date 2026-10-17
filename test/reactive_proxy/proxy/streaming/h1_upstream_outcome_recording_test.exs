@@ -32,6 +32,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1UpstreamOutcomeRecordingTest do
         },
         sections
       )
+      |> ReactiveProxy.PipelineFactory.to_flow()
     )
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
@@ -173,7 +174,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1UpstreamOutcomeRecordingTest do
   end
 
   test "an On error that runs on a failed upstream and does not answer", %{tenant: tenant} do
-    pipeline!(tenant, %{on_error: [set_header()]})
+    # A flow defaults to empty (no pivot, the pipeline answers itself), so the
+    # pipeline that only adds On error names its Upstream pivot.
+    pipeline!(tenant, %{
+      flow: [%{"id" => "upstream", "plugin" => "upstream"}],
+      on_error: [set_header()]
+    })
+
     {response, row} = exchange(tenant, unused_port())
 
     assert response =~ "HTTP/1.1 502"

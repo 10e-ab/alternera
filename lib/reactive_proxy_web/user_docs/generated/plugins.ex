@@ -18,7 +18,12 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
   alias ReactiveProxy.Pipelines.Catalogue
   alias ReactiveProxyWeb.UserDocs.Generated.Markdown
 
-  @section_labels %{on_receive: "On receive", on_send: "On send", on_error: "On error"}
+  @side_labels %{
+    request: "Request side",
+    response: "Response side",
+    on_error: "On error",
+    pivot: "The pivot"
+  }
 
   @doc "The complete page, front matter included."
   @spec markdown() :: String.t()
@@ -47,12 +52,14 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
       from running; see [Step ids](pipelines.md#step-ids) and [Disabling a
       step](pipelines.md#disabling-a-step).
 
-      A step sits in one of the sections listed for its plugin, and a save
+      A step stands where its plugin's "Stands on" column allows: on the
+      request side (above the flow's pivot, or anywhere in a flow without
+      one), on the response side (below the pivot) or in On error; a save
       that puts it anywhere else is refused. It runs in the phases listed
       for the plugin, and only in those its settings ask for: a Rewrite,
-      Transform or Script step runs on the side of its section, the
-      request in On receive and the response in On send. A body phase runs
-      only on a body the proxy can hold within the tenant's limits.
+      Transform or Script step runs on the request above the pivot and on
+      the response below it. A body phase runs only on a body the proxy
+      can hold within the tenant's limits.
 
       Each plugin's settings table lists the keys a step's `settings` object
       takes; a key marked required must be there, and a step whose
@@ -66,10 +73,10 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
   @spec phases(module()) :: [String.t()]
   def phases(plugin), do: Catalogue.phases(plugin)
 
-  @doc "The sections a step of `plugin` may sit in, in words (\"On receive, On send, On error\")."
-  @spec sections_label(module()) :: String.t()
-  def sections_label(plugin),
-    do: Enum.map_join(plugin.sections(), ", ", &Map.fetch!(@section_labels, &1))
+  @doc "Where a step of `plugin` may stand, in words (\"Request side, Response side, On error\")."
+  @spec sides_label(module()) :: String.t()
+  def sides_label(plugin),
+    do: Enum.map_join(plugin.sides(), ", ", &Map.fetch!(@side_labels, &1))
 
   defp section(plugin) do
     meta = plugin.__plugin__()
@@ -79,11 +86,11 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
     "## #{meta.name}#{marker}\n\n" <>
       meta.description <>
       "\n\n" <>
-      Markdown.table(["Plugin id", "Licence feature", "Sections", "Phases", "Reaches outside"], [
+      Markdown.table(["Plugin id", "Licence feature", "Stands on", "Phases", "Reaches outside"], [
         [
           Markdown.code(meta.id),
           feature,
-          sections_label(plugin),
+          sides_label(plugin),
           Enum.join(phases(plugin), ", "),
           if(Catalogue.side_effect?(plugin), do: "yes, can be run", else: "no")
         ]
@@ -101,7 +108,7 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
 
   defp direction_note(%{directional: true}),
     do:
-      "The step takes its direction from its section (On receive or On send); " <>
+      "The step takes its direction from its section (Before, Implementation or After); " <>
         "its settings name none.\n\n"
 
   defp direction_note(_meta), do: ""

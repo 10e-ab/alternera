@@ -157,7 +157,9 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
     assert run(pipeline([]), exchange(%{status_code: nil})).response == nil
   end
 
-  test "a request answered by Respond: On send runs on the answer, not the recorded response" do
+  # An answer on the request side is the pipeline's own: its response side
+  # does not run on it (only the pipelines outside it would, FR-016).
+  test "a request answered by Respond: the response is the answer, not the recorded response" do
     respond = %{
       "plugin" => "respond",
       "settings" => %{"status" => 201, "body" => "hi", "content_type" => "text/plain"}
@@ -174,10 +176,10 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
     assert result.request_stop.status == :respond
     assert result.response.before.status == 201
     assert result.response.before.headers == %{"content-type" => "text/plain"}
-    assert result.response.after.headers["X-Seen"] == "1"
+    refute Map.has_key?(result.response.after.headers, "X-Seen")
     refute Map.has_key?(result.response.after.headers, "server")
-    assert Enum.all?(result.response.outcomes, &(&1.outcome == :applied))
-    assert %{before: "hi", after: "hi!"} = result.bodies.response
+    assert result.response.outcomes == []
+    assert %{before: "hi", after: "hi"} = result.bodies.response
   end
 
   test "an answer on an exchange with no recorded response still previews the response" do
@@ -409,11 +411,15 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
     test "after a Call, on an exchange with no recorded request body, it answers", %{
       tenant: tenant
     } do
+      # A callee as the cache holds it: its steps as its own Implementation
+      # (a Call runs those and would skip a pivot).
       callee = %{
         id: "callee",
         name: "callee",
         tenant_id: tenant,
-        on_receive: [
+        before: [],
+        after: [],
+        implementation: [
           %{
             "plugin" => "rewrite",
             "settings" => %{
@@ -421,7 +427,6 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
             }
           }
         ],
-        on_send: [],
         on_error: []
       }
 

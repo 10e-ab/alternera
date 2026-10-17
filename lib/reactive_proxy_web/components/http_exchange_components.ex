@@ -51,7 +51,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   # What an exchange's `pipeline_evaluation_time_us` covers, for the table
   # badge's tooltip and the expanded row's title. `Pipelines.Evaluator`
-  # measures it around the request-head pass only; body and On send steps
+  # measures it around the request-head pass only; body and response-side steps
   # run later and carry their own `time_us` in the pipeline executions.
   @pipeline_head_time_explanation "Request-head pipeline time: host check, pipeline lookup, " <>
                                     "matching and the request-head steps. Body steps and " <>
@@ -1506,7 +1506,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             <%!-- A row recorded before `pipeline_time`, or without it:
                   the request-head pass (host check, pipeline lookup,
                   matching and the request-head steps), as the table's
-                  badge shows it. Body steps and On send steps run later
+                  badge shows it. Body steps and response-side steps run later
                   and are not in it; their per-step times are in the
                   pipeline executions. Labelled so a few µs here is not
                   read as the cost of the whole pipeline. --%>
@@ -2757,7 +2757,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   # `pipeline_evaluation_time_us`, the request-head pass only — host check,
   # pipeline-list lookup (interpreted only), mode resolution, matching and
   # the steps that run on the request head — and the tooltip says so: body
-  # steps and On send steps are not in it; their `time_us` is in the
+  # steps and response-side steps are not in it; their `time_us` is in the
   # pipeline executions.
   defp pipeline_mode_title(mode, version, pieces) do
     mode = normalize_pipeline_mode(mode)
@@ -2983,11 +2983,27 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           if(step, do: [{:text, " with step "}, {:step, step}], else: []) ++ [{:text, "."}]
 
       "ran" ->
-        [{:text, "On error of "}, handler, {:text, " ran on "}] ++
+        [{:text, "On error of "}] ++
+          handlers_segments(stop, handler, names) ++
+          [{:text, " ran on "}] ++
           error ++ [{:text, " and did not answer, so the error stood."}]
 
       _other ->
         []
+    end
+  end
+
+  # Every pipeline whose On error ran (`handlers`, in order), joined; the
+  # one handler named when the summary does not list them.
+  defp handlers_segments(stop, handler, names) do
+    case List.wrap(stop_value(stop, :handlers)) do
+      [] ->
+        [handler]
+
+      handlers ->
+        handlers
+        |> Enum.map(&pipeline_name(&1, names))
+        |> Enum.intersperse({:text, ", "})
     end
   end
 
