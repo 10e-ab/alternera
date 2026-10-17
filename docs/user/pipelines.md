@@ -3330,8 +3330,7 @@ the most recent rows and a notice names the cap and points to
 [Search](app:/search) for older history; a query that takes longer than
 five seconds is abandoned with a message.
 
-An expanded row is laid out like the **Pipeline Executions** dialog on
-the monitor. On the left are the pipeline's **Steps** with each step's
+An expanded row shows one pipeline's execution. On the left are the pipeline's **Steps** with each step's
 outcome, then the match **Status** (**Conditions Matched** or **No
 Match**), **Result**, when it ran, the method, the **Evaluation Mode**
 badge, **Total Pipeline Engine Time** against **Pipeline Evaluation

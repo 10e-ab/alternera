@@ -113,17 +113,172 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModalChangesTest do
     assert count(doc, "#steps-e1-list-1[data-step-outcome='applied']") == 1
   end
 
-  test "execution details on the left; the steps and the changes on the right" do
+  test "the shared facts once on top; the cards on the left, the changes on the right" do
     steps = [%{"plugin" => "rewrite", "outcome" => "applied", "summary" => %{}}]
     doc = render_modal(exchange(%{}), [execution("e1", steps)])
 
-    left = "#pipeline-executions-modal-content > div:nth-child(1)"
-    right = "#pipeline-executions-modal-content > div:nth-child(2)"
+    assert count(doc, "#pipeline-executions-header #pipeline-executions-exchange-id") == 1
+    assert count(doc, "#pipeline-executions-cascade #pipeline-execution-card-e1") == 1
+    assert count(doc, "#pipeline-executions-cascade #steps-e1") == 1
+    assert count(doc, "#pipeline-executions-cascade #pipeline-changes") == 0
+    assert count(doc, "#pipeline-changes") == 1
+  end
 
-    assert count(doc, "#{left} #pipeline-execution-e1") == 1
-    assert count(doc, "#{left} #steps-e1") == 0
-    assert count(doc, "#{right} #steps-e1") == 1
-    assert count(doc, "#{right} #pipeline-changes") == 1
+  describe "a cascade of pipelines" do
+    defp step(id, plugin, path, outcome \\ "applied"),
+      do: %{
+        "id" => id,
+        "plugin" => plugin,
+        "outcome" => outcome,
+        "path" => path,
+        "summary" => %{}
+      }
+
+    defp cascade_execution(id, pipeline_id, order, steps, summary \\ %{}) do
+      execution(
+        id,
+        steps,
+        Map.merge(
+          %{
+            "pipeline_order" => order,
+            "answered_by" => %{"pipeline_id" => "p3", "step_id" => "respond"}
+          },
+          summary
+        )
+      )
+      |> Map.put(:pipeline_id, pipeline_id)
+    end
+
+    defp cascade(outer_steps \\ nil) do
+      [
+        cascade_execution(
+          "e1",
+          "p1",
+          0,
+          outer_steps ||
+            [
+              step("stamp", "rewrite", "before/0"),
+              step("continue", "continue", "implementation/0"),
+              step("response-headers", "rewrite", "after/0")
+            ]
+        ),
+        cascade_execution("e2", "p2", 1, [
+          step("check", "request", "before/0"),
+          step("continue", "continue", "implementation/0")
+        ]),
+        cascade_execution("e3", "p3", 2, [
+          step("health", "script", "implementation/0"),
+          step("respond", "respond", "implementation/1", "responded")
+        ])
+      ]
+    end
+
+    test "each pipeline sits inside the one before it, between its Before and its After" do
+      doc = render_modal(exchange(%{}), cascade())
+
+      outer = "#pipeline-execution-card-e1"
+      assert count(doc, "#{outer} > [data-inner-pipelines] > #pipeline-execution-card-e2") == 1
+
+      assert count(
+               doc,
+               "#pipeline-execution-card-e2 > [data-inner-pipelines] > #pipeline-execution-card-e3"
+             ) == 1
+
+      # The outer pipeline's After comes after the inner pipelines, as it ran.
+      assert count(doc, "#{outer} > #{outer}-request ~ [data-inner-pipelines]") == 1
+      assert count(doc, "#{outer} > [data-inner-pipelines] ~ #{outer}-response") == 1
+      assert count(doc, "#{outer}-request > #steps-e1-before") == 1
+      assert count(doc, "#{outer}-request > #steps-e1-implementation") == 1
+      assert count(doc, "#{outer}-response > #steps-e1-after") == 1
+      assert count(doc, "#steps-e1-after-list-1[data-step-outcome='applied']") == 1
+    end
+
+    test "the innermost card is unfolded, the outer ones folded" do
+      doc = render_modal(exchange(%{}), cascade())
+
+      assert count(doc, "#pipeline-execution-card-e3[data-innermost='true']") == 1
+      assert count(doc, "#steps-e3-implementation[open]") == 1
+      assert count(doc, "#steps-e1-before[open]") == 0
+      assert count(doc, "#steps-e1-after[open]") == 0
+      assert count(doc, "#steps-e2-before[open]") == 0
+      # A folded section still names its steps.
+      assert text(doc, "#steps-e1-before > summary") =~ "stamp"
+    end
+
+    test "a section with a failed step stays unfolded on an outer card" do
+      doc =
+        render_modal(
+          exchange(%{}),
+          cascade([
+            step("stamp", "rewrite", "before/0", "failed"),
+            step("continue", "continue", "implementation/0")
+          ])
+        )
+
+      assert count(doc, "#steps-e1-before[open]") == 1
+      assert count(doc, "#steps-e1-implementation[open]") == 0
+    end
+
+    test "the pipeline that answered is marked, and the header names it once" do
+      doc = render_modal(exchange(%{}), cascade())
+
+      assert count(doc, "#pipeline-execution-card-e3[data-answered='true']") == 1
+      assert count(doc, "#pipeline-execution-card-e1[data-answered='false']") == 1
+      assert count(doc, "[data-stop='answered']") == 1
+
+      assert text(doc, "#pipeline-executions-stop [data-stop='answered']") =~
+               "Answered by step respond of Pipeline p3"
+    end
+
+    test "a record from before the sections draws on_receive above and on_send below" do
+      doc =
+        render_modal(
+          exchange(%{}),
+          cascade([
+            step("stamp", "rewrite", "on_receive/0"),
+            step("response-headers", "rewrite", "on_send/0")
+          ])
+        )
+
+      assert count(doc, "#pipeline-execution-card-e1-request > #steps-e1-before") == 1
+      assert count(doc, "#pipeline-execution-card-e1-response > #steps-e1-after") == 1
+    end
+
+    test "a card collapses its own steps and details, never its inner pipelines" do
+      doc = render_modal(exchange(%{}), cascade())
+
+      toggle = "#pipeline-execution-card-e1-toggle"
+      assert count(doc, "#{toggle}[aria-expanded='true']") == 1
+
+      click =
+        doc |> LazyHTML.query(toggle) |> LazyHTML.attribute("phx-click") |> List.first()
+
+      assert click =~ "#pipeline-execution-card-e1-request"
+      assert click =~ "#pipeline-execution-card-e1-response"
+      refute click =~ "e2"
+      # What it hides holds the card's own steps and details only.
+      assert count(doc, "#pipeline-execution-card-e1-request #pipeline-execution-card-e2") == 0
+      assert count(doc, "#pipeline-execution-card-e1-response #pipeline-execution-card-e2") == 0
+
+      assert count(
+               doc,
+               "#pipeline-execution-card-e1-response > #pipeline-execution-card-e1-details"
+             ) == 1
+    end
+
+    test "Edit Pipeline opens the innermost pipeline that still exists" do
+      [e1, e2, e3] = cascade()
+      pipeline = fn id -> %{id: id, tenant_id: "t", name: id, priority: 1, description: nil} end
+
+      executions = [
+        %{e1 | pipeline: pipeline.("p1")},
+        %{e2 | pipeline: pipeline.("p2")},
+        e3
+      ]
+
+      assert PipelineExecutionComponents.edit_target_execution(executions).id == "e2"
+      assert PipelineExecutionComponents.edit_target_execution([e3]) == nil
+    end
   end
 
   test "a response body a pipeline rewrote shows as a line diff, and its step reads applied" do
