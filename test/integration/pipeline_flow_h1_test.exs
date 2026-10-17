@@ -288,9 +288,9 @@ defmodule ReactiveProxy.Integration.PipelineFlowH1Test do
 
   test "case 15: an Upstream step on a site that lost its upstream fails no_upstream", ctx do
     answer_only_host = unique_hostname("lost")
-    create_reverse_site!(ctx.tenant, hostname: answer_only_host, answer_only: true)
+    site = create_reverse_site!(ctx.tenant, hostname: answer_only_host, upstream_port: 1)
 
-    # Stored as if the site had an upstream when it was saved.
+    # Saved while the site had an upstream; the site loses it afterwards.
     insert_pipeline(%{
       tenant_id: ctx.tenant.id,
       name: "lost upstream",
@@ -307,7 +307,20 @@ defmodule ReactiveProxy.Integration.PipelineFlowH1Test do
       ]
     })
 
+    site
+    |> Ash.Changeset.for_update(:update, %{
+      upstream_scheme: nil,
+      upstream_host: nil,
+      upstream_port: nil
+    })
+    |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
     Pipelines.Engine.clear_cache(ctx.tenant.id)
+
+    # The test env logs nothing (`level: :none`); the runner logs the
+    # failure, so raise only its level while the request runs.
+    Logger.put_module_level(ReactiveProxy.Pipelines.Runner, :error)
+    on_exit(fn -> Logger.delete_module_level(ReactiveProxy.Pipelines.Runner) end)
 
     log =
       capture_log(fn ->

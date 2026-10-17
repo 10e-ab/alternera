@@ -121,6 +121,55 @@ defmodule ReactiveProxy.Integration.PipelineFlowH2Test do
     assert RP.upstream_connection_count(ctx.upstream) == 0
   end
 
+  test "case 15: on a site that lost its upstream, an Upstream step fails no_upstream; a Continue gets the 404",
+       ctx do
+    host = RP.unique_hostname("lost-h2")
+    {cert, _fixture} = RP.create_server_certificate!(ctx.tenant, hostname: host)
+
+    site =
+      RP.create_reverse_site!(ctx.tenant,
+        hostnames: [host],
+        upstream_port: 1,
+        server_certificate_id: cert.id
+      )
+
+    # Saved while the site had an upstream; the site loses it afterwards.
+    lost = fn name, prefix, flow ->
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: name,
+        host_pattern: host,
+        enabled: true,
+        priority: 10,
+        conditions: [%{"type" => "path", "operator" => "starts_with", "pattern" => prefix}],
+        flow: flow,
+        on_error: [
+          %{
+            "id" => "handles",
+            "plugin" => "respond",
+            "settings" => %{"status" => 502, "body" => "${error.type}"}
+          }
+        ]
+      })
+    end
+
+    lost.("up", "/up", [%{"id" => "up", "plugin" => "upstream"}])
+    lost.("cont", "/cont", [continue()])
+
+    site
+    |> Ash.Changeset.for_update(:update, %{
+      upstream_scheme: nil,
+      upstream_host: nil,
+      upstream_port: nil
+    })
+    |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
+    Pipelines.Engine.clear_cache(ctx.tenant.id)
+
+    assert {"502", _headers, "no_upstream"} = h2_get(ctx.tls_port, host, "/up")
+    assert {"404", _headers, "Not Found"} = h2_get(ctx.tls_port, host, "/cont")
+  end
+
   test "case 14: two streams on one connection, an answer and a forward", ctx do
     add(ctx, "C", 100, "/answered", [
       %{

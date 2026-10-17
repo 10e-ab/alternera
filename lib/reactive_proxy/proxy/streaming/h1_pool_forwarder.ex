@@ -2484,7 +2484,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       # itself has not arrived, and a chunked one may still turn out empty.
       has_body: parsed.body_mode != :none
     }
+    |> with_no_upstream(state)
   end
+
+  # An answer-only reverse site (`fixed_upstream: nil`) tells the runner so:
+  # a cascade that ends at an Upstream step then fails `no_upstream` and
+  # goes to On error (`Runner.finish_cascade/2`), where a Continue that
+  # ends there gets the site's 404 (`serve_no_upstream/2`).
+  defp with_no_upstream(request, %{reverse: %{fixed_upstream: nil}}),
+    do: Map.put(request, :no_upstream?, true)
+
+  defp with_no_upstream(request, _state), do: request
 
   # Scheme for rule/mock/test matching. Forward path: the upstream scheme
   # (unchanged legacy behavior). Reverse mode (feature 026): rules/mocks/
@@ -5320,7 +5330,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # matching or a body step) so the connection can stay open for the
   # client's next request, as API clients expect. A drain that fails is
   # answered 400 and closed, as for a pipeline answer. Recorded as
-  # `proxy_refused` / `no_upstream`, with no outbound connection. On send
+  # `proxy_refused` / `no_upstream`, with no outbound connection. After
   # does not run: no pipeline answered.
   defp serve_no_upstream(state, parsed) do
     {acc, state, drain_outcome} =

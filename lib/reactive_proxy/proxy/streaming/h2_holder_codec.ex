@@ -4829,7 +4829,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       body: <<>>,
       call_depth: ForwardCall.call_depth(regular)
     }
+    |> with_no_upstream(state)
   end
+
+  # An answer-only reverse site (`fixed_upstream: nil`) tells the runner so:
+  # a cascade that ends at an Upstream step then fails `no_upstream` and
+  # goes to On error (`Runner.finish_cascade/2`), where a Continue that
+  # ends there gets the site's 404 (`refuse_no_upstream/4`).
+  defp with_no_upstream(request, %{reverse: %{fixed_upstream: nil}}),
+    do: Map.put(request, :no_upstream?, true)
+
+  defp with_no_upstream(request, _state), do: request
 
   @doc """
   Run TestExecutor against a pipeline_request built from `(state, headers, body)`.
