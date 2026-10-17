@@ -266,6 +266,9 @@ defmodule ReactiveProxy.Testing.Test do
 
       validate ReactiveProxy.Testing.Validations.ExpectedUpdatedAt
 
+      change {ReactiveProxy.Editing.RecheckUpdatedAt,
+              validation: ReactiveProxy.Testing.Validations.ExpectedUpdatedAt}
+
       # See the :create action above — restore a masked-read caller's mask
       # token before anything else reads the incoming values.
       change {ReactiveProxy.Testing.Changes.RestoreMaskedWrites, []}

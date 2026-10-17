@@ -154,7 +154,9 @@ stored value and, when they differ, fails the update with
 `Pipelines.Errors.StalePipeline`, which renders as `409` with code
 `stale`, the pointer `/data/attributes/expected_updated_at` and `meta`
 `{updated_at, by}` (the actor of the latest `Pipeline.Version`, read
-without the `version_history` gate, else "someone"). Without the
+without the `version_history` gate, else "someone"). `Editing.RecheckUpdatedAt` repeats the comparison inside the
+update's transaction under a row lock (`FOR UPDATE`), so two writers naming
+the same value cannot both pass. Without the
 argument the update is unchanged. The MCP `update_pipeline` tool takes the
 same value as an ISO 8601 string and answers a stale write with a tool
 error starting `stale:`; the editing session sets it on every save

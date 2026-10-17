@@ -8,6 +8,10 @@ defmodule ReactiveProxy.Pipelines.Validations.ExpectedUpdatedAt do
 
   Without the argument nothing is checked.
 
+  This check reads the record before the update's transaction and is the
+  early, cheap refusal; `ReactiveProxy.Editing.RecheckUpdatedAt` repeats it
+  under a row lock inside the transaction.
+
   The version is read with `authorize?: false`: version reads are gated by
   the version-history licence (`Pipeline.Version`), and a refusal must name
   its cause on every tier.
@@ -25,13 +29,22 @@ defmodule ReactiveProxy.Pipelines.Validations.ExpectedUpdatedAt do
     with %DateTime{} = expected <- Ash.Changeset.get_argument(changeset, :expected_updated_at),
          %DateTime{} = current <- changeset.data.updated_at,
          true <- DateTime.compare(expected, current) != :eq do
-      updated_at = DateTime.to_iso8601(current)
-      by = last_editor(changeset.data.id, changeset.tenant)
-
-      {:error, StalePipeline.exception(updated_at: updated_at, by: by)}
+      {:error, stale_error(changeset, current)}
     else
       _ -> :ok
     end
+  end
+
+  @doc """
+  The `StalePipeline` for `changeset`'s record, naming `current_updated_at` and the
+  latest version's author. Shared by `validate/3` and
+  `ReactiveProxy.Editing.RecheckUpdatedAt`, so both refusals are identical.
+  """
+  def stale_error(changeset, %DateTime{} = current_updated_at) do
+    StalePipeline.exception(
+      updated_at: DateTime.to_iso8601(current_updated_at),
+      by: last_editor(changeset.data.id, changeset.tenant)
+    )
   end
 
   @impl true

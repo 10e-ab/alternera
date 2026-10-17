@@ -273,6 +273,9 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
 
       validate ReactiveProxy.Pipelines.Validations.ExpectedUpdatedAt
 
+      change {ReactiveProxy.Editing.RecheckUpdatedAt,
+              validation: ReactiveProxy.Pipelines.Validations.ExpectedUpdatedAt}
+
       # Extract and set tenant from route params for API requests
       # Note: For AshJsonApi routes, tenant is set in AshJsonApiRouter before reaching here
       change ReactiveProxy.Pipelines.Changes.SetTenantFromRoute
