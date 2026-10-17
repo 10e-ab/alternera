@@ -143,7 +143,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
       <div
         data-actions-menu
-        class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
+        class="hidden absolute right-0 mt-2 w-80 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
       >
         <%!-- The create items carry no id of their own: this renders inside
               stream rows, where every dynamic is sent again per row. They are
@@ -304,35 +304,45 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           </button>
         </div>
 
-        <div :if={@show_file_storage_buttons} class="py-1">
+        <%!-- Named after the entries they write, as the passthrough items
+              are: "(Host)" and "(Domain)" did not say which host. --%>
+        <div :if={@show_file_storage_buttons && @passthrough_host} class="py-1">
           <button
             type="button"
             phx-click="add_host_to_file_storage"
             phx-value-url={display_url(@exchange.url)}
             phx-target={@target}
             class="rp-menu-item"
-            data-confirm="Add this exact host to file storage domains? Large payloads from this host only will be saved to files instead of being truncated."
+            data-confirm={"Store large payloads from #{@passthrough_host} in files? Bodies over the size limit from this host only will be saved to files instead of being truncated."}
           >
             <.icon
               name="hero-document-arrow-down"
-              class="w-4 h-4 mr-2 text-teal-600 dark:text-teal-400"
+              class="w-4 h-4 mr-2 shrink-0 text-teal-600 dark:text-teal-400"
             />
-            <span>Store Large Payloads (Host)</span>
+            <span class="min-w-0 break-all">
+              Store large payloads <span class="font-mono text-xs">{@passthrough_host}</span>
+            </span>
           </button>
 
           <button
+            :if={@passthrough_domain}
             type="button"
             phx-click="add_domain_to_file_storage"
             phx-value-url={display_url(@exchange.url)}
             phx-target={@target}
             class="rp-menu-item"
-            data-confirm="Add this host's domain to file storage domains? Large payloads from the domain and every host below it will be saved to files instead of being truncated (two entries: example.com and *.example.com)."
+            data-confirm={"Store large payloads from #{@passthrough_domain} and every host below it in files? Bodies over the size limit will be saved to files instead of being truncated. The file-storage domains gain #{@passthrough_domain} and *.#{@passthrough_domain}."}
           >
             <.icon
               name="hero-document-arrow-down"
-              class="w-4 h-4 mr-2 text-cyan-600 dark:text-cyan-400"
+              class="w-4 h-4 mr-2 shrink-0 text-cyan-600 dark:text-cyan-400"
             />
-            <span>Store Large Payloads (Domain)</span>
+            <span class="min-w-0 break-all">
+              Store large payloads <span class="font-mono text-xs">*.{@passthrough_domain}</span>
+              <span class="block text-xs text-gray-500 dark:text-gray-400">
+                and {@passthrough_domain} itself
+              </span>
+            </span>
           </button>
         </div>
 
@@ -357,11 +367,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     """
   end
 
-  # The host and the domain the passthrough items name, computed as the
-  # host-list writers compute them, so the label shows the entry the click
-  # writes. The domain item is dropped when it would write nothing beyond
-  # the host item (an IP address is its own domain and has no `*.` twin).
-  defp passthrough_targets(%{show_ignore_buttons: true, exchange: exchange}) do
+  # The host and the domain the passthrough and file-storage items name,
+  # computed as the host-list writers compute them, so the label shows the
+  # entry the click writes. The domain items are dropped when they would
+  # write nothing beyond the host items (an IP address is its own domain and
+  # has no `*.` twin).
+  defp passthrough_targets(%{exchange: exchange} = assigns)
+       when assigns.show_ignore_buttons or assigns.show_file_storage_buttons do
     host = Settings.extract_host_from_input(display_url(Map.get(exchange, :url)))
     domain = host && Settings.domain_of_host(host)
 

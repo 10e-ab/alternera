@@ -282,8 +282,9 @@ in the tenant's
 [Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab (tenant
 admins) the body is spilled to a file instead, and the expanded row
 offers **Download full content**. The row's **Actions** menu adds a host
-or domain to that list with **Store Large Payloads (Host)** or
-**(Domain)**. On the monitor the menu ends with **Extract cert from
+or domain to that list with **Store large payloads `api.example.com`**
+or **Store large payloads `*.example.com`**, named like the passthrough
+items below. On the monitor the menu ends with **Extract cert from
 host**, which opens the tenant's SSL Verification tab with the host and
 port filled in
 ([adding a CA from a host](certificates.md#adding-a-ca-by-upload-or-from-a-host)).
@@ -591,7 +592,7 @@ no domain, so for one only the first entry is shown. In **Record
 Selected** mode the same two entries remove from the **Recorded Hosts**
 instead: the first every entry that matches the host (a `*.` entry above
 it included), the second the domain, its `*.` entry and every entry for
-a host below it. **Store Large Payloads (Domain)** writes the same two
+a host below it. **Store large payloads `*.example.com`** writes the same two
 entries to the file-storage domains. The host list syntax is on
 [tenant settings](tenant-settings.md#recording). A
 passed-through HTTPS host is tunnelled without interception; a
@@ -599,7 +600,7 @@ plain-HTTP request to one is still forwarded but no exchange is written.
 Both count on the [Passthrough tab](monitor-tabs.md#passthrough), whose
 own **Actions** menu
 [starts recording the host again](monitor-tabs.md#recording-a-passthrough-host-again).
-These entries, like **Store Large Payloads**, change the tenant's
+These entries, like **Store large payloads**, change the tenant's
 settings, so they work for tenant admins only: every member sees them,
 and anyone else gets "Failed to update the passthrough hosts" (or
 "Failed to update recorded list", "… file storage domains").

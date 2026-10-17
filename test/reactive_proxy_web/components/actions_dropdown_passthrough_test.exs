@@ -78,4 +78,34 @@ defmodule ReactiveProxyWeb.Components.ActionsDropdownPassthroughTest do
     assert html |> item("add_host_to_ignore") |> Enum.empty?()
     assert html |> item("ignore_domain") |> Enum.empty?()
   end
+
+  describe "Store large payloads" do
+    defp storage_menu(url) do
+      render_component(&HttpExchangeComponents.actions_dropdown/1,
+        exchange: %{id: "01a096b7-3bc8-7752-b583-ba88cf0963cd", url: url, method: "GET"},
+        id_prefix: "detail",
+        target: nil,
+        show_file_storage_buttons: true
+      )
+    end
+
+    test "names the host and the domain entries it writes" do
+      html = storage_menu("https://api.Open-Meteo.com/v1/forecast?lat=59")
+
+      assert text(item(html, "add_host_to_file_storage")) ==
+               "Store large payloads api.open-meteo.com"
+
+      assert text(item(html, "add_domain_to_file_storage")) ==
+               "Store large payloads *.open-meteo.com and open-meteo.com itself"
+
+      refute html =~ "lat=59"
+    end
+
+    test "an IP address gets the host item only" do
+      html = storage_menu("http://10.0.0.1:8080/health")
+
+      assert text(item(html, "add_host_to_file_storage")) == "Store large payloads 10.0.0.1"
+      assert html |> item("add_domain_to_file_storage") |> Enum.empty?()
+    end
+  end
 end
