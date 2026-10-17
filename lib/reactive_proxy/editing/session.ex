@@ -503,8 +503,11 @@ defmodule ReactiveProxy.Editing.Session do
   def handle_call({:held_by?, client_id, actor}, _from, state) do
     held? =
       case state.clients do
-        %{^client_id => %Client{actor: joined}} -> identity(joined) == identity(actor)
-        _ -> false
+        %{^client_id => %Client{actor: joined}} ->
+          identity(actor) != :nobody and identity(joined) == identity(actor)
+
+        _ ->
+          false
       end
 
     {:reply, held?, state}
@@ -1797,11 +1800,16 @@ defmodule ReactiveProxy.Editing.Session do
   defp actor_id(_actor), do: nil
 
   # Who an actor is, for `held_by?/3`: its user and the key it came with.
-  defp identity(nil), do: :nobody
-
+  # An actor without a user id is nobody, and nobody holds a client.
   defp identity(actor) do
-    key = ApiKey.from_actor(actor)
-    {actor_id(actor), key && Map.get(key, :id)}
+    case actor_id(actor) do
+      nil ->
+        :nobody
+
+      id ->
+        key = ApiKey.from_actor(actor)
+        {id, key && Map.get(key, :id)}
+    end
   end
 
   defp same_time?(nil, nil), do: true

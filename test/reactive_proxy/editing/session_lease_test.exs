@@ -62,6 +62,17 @@ defmodule ReactiveProxy.Editing.SessionLeaseTest do
       Map.put(ctx, :a, a)
     end
 
+    test "a client is held by the user and key that joined, never by an actor without an id",
+         ctx do
+      {id, _snap} = join_agent(ctx)
+
+      assert Session.held_by?(ctx.session, id, agent(ctx.bob))
+      refute Session.held_by?(ctx.session, id, agent(ctx.ada))
+      refute Session.held_by?(ctx.session, id, nil)
+      refute Session.held_by?(ctx.session, id, %{name: "no id"})
+      refute Session.held_by?(ctx.session, "mcp:unknown", agent(ctx.bob))
+    end
+
     test "an agent joins without a process and shows as an agent by its key's name", ctx do
       {id, snap} = join_agent(ctx)
 
