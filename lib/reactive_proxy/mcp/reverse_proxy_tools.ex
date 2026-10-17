@@ -85,6 +85,12 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
       description """
       Create a reverse-proxy site mapping public hostnames to one upstream.
 
+      Leave upstream_scheme, upstream_host and upstream_port all out to create
+      an answer-only site: its pipelines answer every request, and a request
+      no pipeline answered (or moved elsewhere with a rewrite) gets the
+      proxy's own 404 Not Found. Give all three or none; a partial upstream is
+      refused.
+
       Hostnames are claimed globally (across all tenants); wildcards like
       *.example.com are supported. Requires the reverse_proxy licensed feature.
       """
@@ -101,19 +107,16 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
       end
 
       argument :upstream_scheme, :atom do
-        description "Upstream scheme: http or https"
-        allow_nil? false
+        description "Upstream scheme: http or https. Omit, with host and port, for an answer-only site"
         constraints one_of: [:http, :https]
       end
 
       argument :upstream_host, :string do
-        description "Upstream host (IP or hostname)"
-        allow_nil? false
+        description "Upstream host (IP or hostname). Omit, with scheme and port, for an answer-only site"
       end
 
       argument :upstream_port, :integer do
-        description "Upstream port (1-65535)"
-        allow_nil? false
+        description "Upstream port (1-65535). Omit, with scheme and host, for an answer-only site"
         constraints min: 1, max: 65_535
       end
 
@@ -179,6 +182,12 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
       description """
       Update a reverse-proxy site. Only provided fields are changed.
       Providing hostnames replaces the full hostname set.
+
+      Send upstream_host: null to remove the upstream (scheme and port are
+      cleared with it), making the site answer-only: its pipelines answer
+      every request, and a request no pipeline answered gets the proxy's own
+      404 Not Found. To give an answer-only site an upstream, send scheme,
+      host and port together.
       """
 
       argument :reverse_site_id, :string do
@@ -198,7 +207,9 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
         constraints one_of: [:http, :https]
       end
 
-      argument :upstream_host, :string, description: "Upstream host (IP or hostname)"
+      argument :upstream_host, :string,
+        description:
+          "Upstream host (IP or hostname). Send null to remove the upstream (answer-only site)"
 
       argument :upstream_port, :integer do
         description "Upstream port (1-65535)"
@@ -244,6 +255,7 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
             ])
             |> Map.reject(fn {_k, v} -> is_nil(v) end)
             |> keep_explicit_cap_nil(input.arguments)
+            |> clear_upstream_on_explicit_nil(input.arguments)
 
           case Ash.get(ReverseSite, input.arguments[:reverse_site_id], get_opts(opts)) do
             {:ok, nil} ->
@@ -635,6 +647,7 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
       upstream_scheme: site.upstream_scheme,
       upstream_host: site.upstream_host,
       upstream_port: site.upstream_port,
+      answer_only: is_nil(site.upstream_host),
       host_header_policy: site.host_header_policy,
       forward_headers: site.forward_headers,
       server_certificate_id: site.server_certificate_id,
@@ -650,6 +663,16 @@ defmodule ReactiveProxy.Mcp.ReverseProxyTools do
     if Map.has_key?(arguments, :max_concurrent_connections) and
          is_nil(arguments.max_concurrent_connections) do
       Map.put(attrs, :max_concurrent_connections, nil)
+    else
+      attrs
+    end
+  end
+
+  # A null sent for the host removes the upstream: the scheme and port go
+  # with it, since the three are set together or not at all.
+  defp clear_upstream_on_explicit_nil(attrs, arguments) do
+    if Map.has_key?(arguments, :upstream_host) and is_nil(arguments.upstream_host) do
+      Map.merge(attrs, %{upstream_scheme: nil, upstream_host: nil, upstream_port: nil})
     else
       attrs
     end

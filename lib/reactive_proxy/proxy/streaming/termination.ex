@@ -64,8 +64,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Termination do
     :upstream_send_failed
   ]
 
-  # The proxy said no, and said it properly: a complete 400/403/413/503 the
-  # client received in full, or a reset the protocol mandates. Correct
+  # The proxy said no, and said it properly: a complete 400/403/404/413/503
+  # the client received in full, or a reset the protocol mandates.
+  # `no_upstream` is the 404 of an answer-only reverse site (no upstream)
+  # for a request no pipeline answered. Correct
   # behaviour, deliberately NOT filed with the malfunctions below — a rate
   # limit doing its job must not read as a proxy bug in the monitor.
   @proxy_refused_reasons [
@@ -73,7 +75,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Termination do
     :request_too_large,
     :refused_policy,
     :refused_capacity,
-    :protocol_error
+    :protocol_error,
+    :no_upstream
   ]
 
   # The proxy failed or gave up. Nothing was decided: `idle_timeout` is us

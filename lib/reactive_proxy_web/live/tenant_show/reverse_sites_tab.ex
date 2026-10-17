@@ -2,7 +2,9 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
   @moduledoc """
   LiveComponent for managing reverse-proxy sites in the tenant page
   (026-reverse-proxy-support, T030). Tenant admins map public hostnames to a
-  single upstream target, toggle serving per site, and control the
+  single upstream target, or to no upstream at all (an answer-only site,
+  whose pipelines answer every request), toggle serving per site, and
+  control the
   tenant-level reverse-proxy master switch (`:update_reverse_proxy`).
 
   License gating (FR-030): the parent hides the tab and its body while the
@@ -249,6 +251,8 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
   def scheme_options, do: @scheme_options
   def host_header_policy_options, do: @host_header_policy_options
 
+  def upstream_label(%{upstream_host: nil}), do: "No upstream (pipelines answer)"
+
   def upstream_label(site) do
     "#{site.upstream_scheme}://#{site.upstream_host}:#{site.upstream_port}"
   end
@@ -391,6 +395,7 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
     %{
       "name" => "",
       "hostnames" => "",
+      "answer_only" => "false",
       "upstream_scheme" => "http",
       "upstream_host" => "",
       "upstream_port" => "",
@@ -406,7 +411,10 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
     %{
       "name" => site.name || "",
       "hostnames" => Enum.join(site.hostnames || [], "\n"),
-      "upstream_scheme" => to_string(site.upstream_scheme),
+      "answer_only" => to_string(is_nil(site.upstream_host)),
+      # An answer-only site has none; the scheme box still needs a choice
+      # for when the box is unchecked.
+      "upstream_scheme" => to_string(site.upstream_scheme || :http),
       "upstream_host" => site.upstream_host || "",
       "upstream_port" => to_string(site.upstream_port),
       "host_header_policy" => to_string(site.host_header_policy),
@@ -419,12 +427,11 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
   end
 
   defp site_attrs(params, hostnames) do
-    %{
+    params
+    |> upstream_attrs()
+    |> Map.merge(%{
       name: params["name"],
       enabled: params["enabled"] == "true",
-      upstream_scheme: params["upstream_scheme"],
-      upstream_host: params["upstream_host"],
-      upstream_port: params["upstream_port"],
       host_header_policy: params["host_header_policy"],
       forward_headers: params["forward_headers"] == "true",
       # An empty box is nil: no cap, and on an edit it clears a stored one.
@@ -433,6 +440,19 @@ defmodule ReactiveProxyWeb.TenantShow.ReverseSitesTab do
       max_concurrent_connections: blank_to_nil(params["max_concurrent_connections"]),
       server_certificate_id: blank_to_nil(params["server_certificate_id"]),
       hostnames: hostnames
+    })
+  end
+
+  # "No upstream" sends all three as nil, which also clears a stored
+  # upstream on an edit; the resource holds them all-or-none.
+  defp upstream_attrs(%{"answer_only" => "true"}),
+    do: %{upstream_scheme: nil, upstream_host: nil, upstream_port: nil}
+
+  defp upstream_attrs(params) do
+    %{
+      upstream_scheme: params["upstream_scheme"],
+      upstream_host: params["upstream_host"],
+      upstream_port: params["upstream_port"]
     }
   end
 

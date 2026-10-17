@@ -354,7 +354,8 @@ defmodule ReactiveProxy.ReverseProxyTestHelpers do
   Creates a `ReactiveProxy.Proxy.ReverseSite` for the tenant.
 
   Required: `:upstream_port` and one of `:hostname` / `:hostnames`.
-  Defaults: upstream `http://127.0.0.1`, `host_header_policy: :preserve`,
+  `answer_only: true` instead of `:upstream_port` creates a site with no
+  upstream. Defaults: upstream `http://127.0.0.1`, `host_header_policy: :preserve`,
   `forward_headers: true`, `enabled: true`.
   """
   def create_reverse_site!(tenant, opts) do
@@ -370,17 +371,27 @@ defmodule ReactiveProxy.ReverseProxyTestHelpers do
         name: Keyword.get(opts, :name, "reverse-site-#{System.unique_integer([:positive])}"),
         hostnames: hostnames,
         enabled: Keyword.get(opts, :enabled, true),
-        upstream_scheme: Keyword.get(opts, :upstream_scheme, :http),
-        upstream_host: Keyword.get(opts, :upstream_host, "127.0.0.1"),
-        upstream_port: Keyword.fetch!(opts, :upstream_port),
         host_header_policy: Keyword.get(opts, :host_header_policy, :preserve),
         forward_headers: Keyword.get(opts, :forward_headers, true)
       }
       |> maybe_put(:server_certificate_id, Keyword.get(opts, :server_certificate_id))
+      |> Map.merge(site_upstream(opts))
 
     ReactiveProxy.Proxy.ReverseSite
     |> Ash.Changeset.for_create(:create, attrs)
     |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  defp site_upstream(opts) do
+    if Keyword.get(opts, :answer_only, false) do
+      %{}
+    else
+      %{
+        upstream_scheme: Keyword.get(opts, :upstream_scheme, :http),
+        upstream_host: Keyword.get(opts, :upstream_host, "127.0.0.1"),
+        upstream_port: Keyword.fetch!(opts, :upstream_port)
+      }
+    end
   end
 
   @doc "Updates a reverse site via its `:update` action (tenant-scoped)."

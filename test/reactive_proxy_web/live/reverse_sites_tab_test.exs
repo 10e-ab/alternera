@@ -201,6 +201,78 @@ defmodule ReactiveProxyWeb.ReverseSitesTabTest do
     end
   end
 
+  describe "an answer-only site (no upstream)" do
+    test "the list says the site has no upstream", %{conn: conn, admin: admin, tenant: tenant} do
+      create_site(tenant, %{
+        name: "Answer Only",
+        upstream_scheme: nil,
+        upstream_host: nil,
+        upstream_port: nil
+      })
+
+      {:ok, view, _html} = live(log_in_user(conn, admin), tab_path(tenant))
+
+      assert render(view) =~ "No upstream (pipelines answer)"
+    end
+
+    test "checking No upstream hides the upstream fields and creates the site without one", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      {:ok, view, _html} = live(log_in_user(conn, admin), tab_path(tenant))
+
+      view |> element("#new-reverse-site") |> render_click()
+      assert has_element?(view, "#reverse-site-upstream-fields")
+
+      view
+      |> form("form#reverse-site-form", %{
+        "site_form" => %{"name" => "API platform", "answer_only" => "true"}
+      })
+      |> render_change()
+
+      refute has_element?(view, "#reverse-site-upstream-fields")
+      assert has_element?(view, "#reverse-site-answer-only[checked]")
+
+      view
+      |> form("form#reverse-site-form", %{
+        "site_form" => %{"hostnames" => "api-platform.rp-test.example"}
+      })
+      |> render_submit()
+
+      refute has_element?(view, "form#reverse-site-form")
+
+      {:ok, [site]} = Ash.read(ReverseSite, tenant: tenant.id, authorize?: false)
+      assert {site.upstream_scheme, site.upstream_host, site.upstream_port} == {nil, nil, nil}
+    end
+
+    test "an edit removes a site's upstream and opens with the box checked", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      site = create_site(tenant, %{name: "Fronting"})
+      {:ok, view, _html} = live(log_in_user(conn, admin), tab_path(tenant))
+
+      view |> element("#edit-site-#{site.id}") |> render_click()
+      refute has_element?(view, "#reverse-site-answer-only[checked]")
+
+      view
+      |> form("form#reverse-site-form", %{"site_form" => %{"answer_only" => "true"}})
+      |> render_change()
+
+      view |> form("form#reverse-site-form") |> render_submit()
+
+      updated = Ash.get!(ReverseSite, site.id, tenant: tenant.id, authorize?: false)
+      assert updated.upstream_host == nil
+      assert updated.name == "Fronting"
+
+      view |> element("#edit-site-#{site.id}") |> render_click()
+      assert has_element?(view, "#reverse-site-answer-only[checked]")
+      refute has_element?(view, "#reverse-site-upstream-fields")
+    end
+  end
+
   describe "error surfacing" do
     test "hostname conflict surfaces the taken-hostname error", %{
       conn: conn,

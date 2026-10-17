@@ -1203,13 +1203,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   @doc """
   What the response side runs on, from the preview's `upstream` node
-  (`Pipelines.PreviewUpstream`): `"answered"`, `"recorded"`, `"called"`,
+  (`Pipelines.PreviewUpstream`): `"answered"`, `"no_upstream"` (an
+  answer-only reverse site's own 404), `"recorded"`, `"called"`,
   `"stale"` (a recorded or called response for another request), or nil
   without a node.
   """
   @spec upstream_state(map() | nil) :: String.t() | nil
   def upstream_state(nil), do: nil
   def upstream_state(%{state: "answered"}), do: "answered"
+  def upstream_state(%{state: "no_upstream"}), do: "no_upstream"
   def upstream_state(%{stale?: true}), do: "stale"
   def upstream_state(%{state: state}), do: state
 
@@ -1268,7 +1270,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           id={"#{@prefix}-forwarded"}
           class="min-w-0 font-mono text-xs text-gray-700 dark:text-gray-300 break-all"
         >
-          {upstream_call(@upstream && @upstream.forwarded)}
+          {if @state == "no_upstream",
+            do: "no upstream",
+            else: upstream_call(@upstream && @upstream.forwarded)}
         </span>
         <span :if={@actions != []} class="ml-auto flex flex-wrap items-center gap-2 text-xs">
           {render_slot(@actions)}
@@ -1294,12 +1298,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             case @state do
               "called" -> "hero-play"
               "answered" -> "hero-arrow-uturn-left"
+              "no_upstream" -> "hero-no-symbol"
               _recorded -> "hero-clock"
             end
           }
           class={[
             "w-4 h-4 mt-px flex-shrink-0",
-            if(@state == "answered",
+            if(@state in ["answered", "no_upstream"],
               do: "text-gray-500 dark:text-gray-400",
               else: "text-blue-600 dark:text-blue-400"
             )
@@ -1374,6 +1379,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   end
 
   defp upstream_summary(%{state: "answered"}), do: "No upstream call: a step answered locally"
+
+  defp upstream_summary(%{state: "no_upstream"}),
+    do:
+      "This site has no upstream: live traffic gets the proxy's 404 Not Found, and On send does not run."
 
   defp upstream_summary(%{state: "called", stale?: true}),
     do: "On send runs on the response from your call, but the request has changed"

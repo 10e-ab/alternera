@@ -8,8 +8,9 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
     * `:reverse_proxy_vhosts` — SNI/Host → site resolution on the hot path.
       Rows: `{hostname, entry}` for exact hostnames and
       `{{:wildcard, suffix}, entry}` for `*.suffix` patterns, where `entry`
-      is `%{site_id:, tenant_id:, upstream: %{scheme:, host:, port:},
-      host_header_policy:, forward_headers:, cert_id:, hostname:}`.
+      is `%{site_id:, tenant_id:, upstream: %{scheme:, host:, port:} | nil,
+      host_header_policy:, forward_headers:, cert_id:, hostname:}`;
+      `upstream` is nil for an answer-only site (no upstream).
     * `:reverse_proxy_cert_keys` — `cert_id → [cert: [der], key: {type, der}]`,
       the `:ssl.handshake_continue/3` options for a site's certificate,
       decoded from the database row on first use. The key never touches
@@ -70,7 +71,7 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
   @type entry :: %{
           site_id: String.t(),
           tenant_id: String.t(),
-          upstream: %{scheme: :http | :https, host: String.t(), port: pos_integer()},
+          upstream: %{scheme: :http | :https, host: String.t(), port: pos_integer()} | nil,
           host_header_policy: :preserve | :rewrite,
           forward_headers: boolean(),
           max_concurrent_connections: pos_integer() | nil,
@@ -392,11 +393,7 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
     %{
       site_id: site.id,
       tenant_id: site.tenant_id,
-      upstream: %{
-        scheme: site.upstream_scheme,
-        host: site.upstream_host,
-        port: site.upstream_port
-      },
+      upstream: entry_upstream(site),
       host_header_policy: site.host_header_policy,
       forward_headers: site.forward_headers,
       # The site's own connection cap, nil for none. `Ingress` reads it when
@@ -405,6 +402,14 @@ defmodule ReactiveProxy.ReverseProxy.SiteCache do
       cert_id: site.server_certificate_id,
       hostname: hostname_row.hostname
     }
+  end
+
+  # An answer-only site has no upstream: its three columns are all nil (the
+  # resource holds them all-or-none).
+  defp entry_upstream(%{upstream_host: nil}), do: nil
+
+  defp entry_upstream(site) do
+    %{scheme: site.upstream_scheme, host: site.upstream_host, port: site.upstream_port}
   end
 
   @doc """

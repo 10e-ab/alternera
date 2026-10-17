@@ -2875,6 +2875,12 @@ response side of the preview runs on:
 - **No upstream call: a step answered locally**: a Respond step, or On
   error, answered the request; live traffic would not call the upstream
   either.
+- **This site has no upstream: live traffic gets the proxy's 404 Not
+  Found, and On send does not run**: the exchange came through a
+  [reverse site with no upstream](reverse-proxy.md#a-site-with-no-upstream)
+  and no step answered it or moved it to another host. The node's call
+  reads **no upstream**, it cannot be called, and the response shown is
+  that `404`.
 - **…, but the request has changed**, in an amber box: the request the
   pipeline sends now differs from the one that got the response, in its
   method, URL, headers or body, and the box says which. For the recorded

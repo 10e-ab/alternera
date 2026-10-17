@@ -5,10 +5,14 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
   response the response side then runs on.
 
   The preview shows it as a node between On receive and On send, in one of
-  three states:
+  four states:
 
     * `"answered"`: a step answered (a Respond, or On error), so live
       traffic would not contact the upstream;
+    * `"no_upstream"`: the exchange came through an answer-only reverse
+      site (no upstream) and no step answered it or moved it to another
+      host or port, so live traffic gets the proxy's own 404 and On send
+      does not run;
     * `"recorded"`: the response side runs on the exchange's recorded
       response. It is `stale?` when the request the preview forwards
       differs from the one the exchange forwarded (`recorded/1`): the

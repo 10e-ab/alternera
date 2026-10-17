@@ -99,6 +99,14 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   @no_recorded_body "the exchange has no recorded body"
 
+  # What an answer-only reverse site answers a request nothing answered
+  # (`no_upstream_source/4`), as the doors send it.
+  @no_upstream_answer %{
+    status: 404,
+    headers: %{"content-type" => "text/plain; charset=utf-8"},
+    body: "Not Found"
+  }
+
   # `stored_body/2`'s reason for a body the recording kept only part of.
   @cut_body "the body " <> RecordedBody.describe(:truncated)
 
@@ -185,7 +193,12 @@ defmodule ReactiveProxy.Pipelines.Preview do
   what its staleness compares. The cap and the limit still judge the
   whole body, so a body live traffic would not hold is not held here
   either. The pipeline's `:step_outputs`, when given, are the outputs
-  saved of its played steps.
+  saved of its played steps. `:answer_only`, true when the exchange came
+  through an answer-only reverse site (no upstream; by default what
+  `load_exchange/3` put in the exchange's metadata): a request no step
+  answered and no step moved to another host or port gets the proxy's own
+  404 there, so the upstream node is `"no_upstream"` and the response side
+  shows that 404 with no step run on it, as on traffic.
   """
   @spec run(map(), map(), keyword()) :: result()
   def run(pipeline, exchange, opts \\ []) do
@@ -243,6 +256,14 @@ defmodule ReactiveProxy.Pipelines.Preview do
       after_request
       |> forwarded_request(shared, request_body, request_body_result)
       |> PreviewUpstream.with_wire(token)
+
+    source =
+      no_upstream_source(
+        source,
+        request,
+        forwarded,
+        Keyword.put(opts, :answer_only, answer_only?(exchange, opts))
+      )
 
     {source, upstream, upstream_played} =
       upstream(
@@ -475,7 +496,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
   def load_exchange(exchange_id, actor, tenant_id) do
     case Ash.get(ReactiveProxy.Proxy.HttpExchange, exchange_id, actor: actor, tenant: tenant_id) do
       {:ok, exchange} ->
-        {:ok, exchange}
+        {:ok, put_answer_only(exchange, tenant_id)}
 
       {:error, error} ->
         if not_found?(error) do
@@ -489,6 +510,38 @@ defmodule ReactiveProxy.Pipelines.Preview do
           :error
         end
     end
+  end
+
+  # An exchange of a reverse site whose site has no upstream (an answer-only
+  # site) carries `answer_only: true` in its metadata, which `run/3` reads
+  # for its `:answer_only` option. The site as it is now: the preview shows
+  # what traffic would get today. A site since deleted reads as having one.
+  defp put_answer_only(%{reverse_site_id: site_id} = exchange, tenant_id)
+       when is_binary(site_id) do
+    case Ash.get(ReactiveProxy.Proxy.ReverseSite, site_id, tenant: tenant_id, authorize?: false) do
+      {:ok, %{upstream_host: nil}} ->
+        Ash.Resource.put_metadata(exchange, :answer_only, true)
+
+      {:ok, _site} ->
+        exchange
+
+      {:error, error} ->
+        if not not_found?(error) do
+          Logger.error(
+            "Pipeline preview: failed to read reverse site #{site_id}: #{inspect(error)}"
+          )
+        end
+
+        exchange
+    end
+  end
+
+  defp put_answer_only(exchange, _tenant_id), do: exchange
+
+  defp answer_only?(exchange, opts) do
+    Keyword.get_lazy(opts, :answer_only, fn ->
+      match?(%{__metadata__: %{answer_only: true}}, exchange)
+    end)
   end
 
   defp not_found?(%Ash.Error.Query.NotFound{}), do: true
@@ -726,6 +779,10 @@ defmodule ReactiveProxy.Pipelines.Preview do
     {source, upstream_node("answered", forwarded, exchange), nil}
   end
 
+  defp upstream(_pipeline, exchange, {:no_upstream, _answer} = source, forwarded, _, _, _opts) do
+    {source, upstream_node("no_upstream", forwarded, exchange), nil}
+  end
+
   defp upstream(pipeline, exchange, :recorded, forwarded, request_body, request_result, opts) do
     saved = pipeline |> Map.get(:step_outputs) |> saved_upstream()
     node = upstream_node(nil, forwarded, exchange)
@@ -775,7 +832,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
       state: state,
       forwarded: %{method: forwarded.method, url: forwarded.url},
       safe_method?: PreviewUpstream.safe_method?(forwarded.method),
-      playable?: playable? and state != "answered",
+      playable?: playable? and state not in ["answered", "no_upstream"],
       unplayable_reason: reason,
       stale?: false,
       changed: [],
@@ -1020,8 +1077,33 @@ defmodule ReactiveProxy.Pipelines.Preview do
     end
   end
 
+  # On an answer-only reverse site (`:answer_only`), a request that reaches
+  # the upstream call unanswered and unmoved gets the proxy's 404
+  # (`H1PoolForwarder.serve_no_upstream/2`, `H2HolderCodec`). Moved means
+  # another host or port than the client's, as on traffic: a step that
+  # rewrote only the path still gets the 404.
+  defp no_upstream_source(:recorded, request, forwarded, opts) do
+    if Keyword.get(opts, :answer_only, false) and
+         same_host_and_port?(request.url, forwarded.url),
+       do: {:no_upstream, @no_upstream_answer},
+       else: :recorded
+  end
+
+  defp no_upstream_source(source, _request, _forwarded, _opts), do: source
+
+  defp same_host_and_port?(url_a, url_b) do
+    a = URI.parse(url_a || "")
+    b = URI.parse(url_b || "")
+    String.downcase(a.host || "") == String.downcase(b.host || "") and a.port == b.port
+  end
+
   defp body_stop(%{stop: stop}), do: stop
   defp body_stop(_result), do: nil
+
+  # An answer-only site's own 404 (`no_upstream_source/4`) goes out as it
+  # is, like a fail-closed answer: no pipeline answered, so no step runs.
+  defp response(prepared, exchange, shared, {:no_upstream, answer}),
+    do: response(prepared, exchange, shared, {:fail_closed, answer})
 
   defp response(_prepared, _exchange, shared, {:fail_closed, answer}) do
     head = Map.take(answer, [:status, :headers])
@@ -1085,8 +1167,9 @@ defmodule ReactiveProxy.Pipelines.Preview do
   # recorded body, or the answer's. A fail-closed answer runs no steps. The
   # body of an answer the steps did not run on is shown as it is
   # (`answer_body/1`), since it is what the client gets.
-  defp response_body(_prepared, _exchange, {:fail_closed, answer}, _input, _type, _opts, shared),
-    do: {answer_body(answer), shared}
+  defp response_body(_prepared, _exchange, {kind, answer}, _input, _type, _opts, shared)
+       when kind in [:fail_closed, :no_upstream],
+       do: {answer_body(answer), shared}
 
   defp response_body(prepared, _exchange, {:played, _played}, input, type, opts, shared),
     do: body(prepared, :response_body, input, type, opts, shared)

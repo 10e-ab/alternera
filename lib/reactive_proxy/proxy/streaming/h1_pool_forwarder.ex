@@ -170,7 +170,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     try do
       # Feature 026 (defense in depth): a reverse connection whose fixed
       # upstream is malformed must fail CLOSED, never fall back to the client's
-      # Host (which would make the reverse listener an open proxy). Mirrors the
+      # Host (which would make the reverse listener an open proxy). An
+      # answer-only site's nil upstream is valid. Mirrors the
       # WS path's reverse_dial_override/1. The forward path (reverse == nil) is
       # unaffected. Routed through the same flush/close below via its result.
       result =
@@ -210,6 +211,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp close_reason_from(:ok), do: :normal
   defp close_reason_from({:error, _}), do: :error
   defp close_reason_from(_), do: :normal
+
+  # The body of the proxy's own 404 on an answer-only reverse site
+  # (`serve_no_upstream/2`); the H2 holder codec and `WebSocketUpgrade` send
+  # the same.
+  @no_upstream_body "Not Found"
 
   # Indices into the per-connection `:counters` ref (`state.pool_counters`).
   @ctr_requests 1
@@ -3868,6 +3874,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         # `:hijacked` branch in `handle_connection/2` does exactly that.
         :hijacked
 
+      {:error, :no_upstream} ->
+        # An answer-only site's 404, already sent, logged and recorded; the
+        # outer cleanup closes the inbound.
+        :ok
+
       {:error, reason} ->
         # `upgrade_and_relay` already wrote a 4xx/5xx (or forwarded the
         # upstream's declined-upgrade response) and torn down upstream;
@@ -4821,9 +4832,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   ## ── Feature 026 (T022/T023): reverse-proxy mode ───────────────────────
   #
   # `state.reverse` (nil on the forward path) carries the matched site's
-  # config: `%{site_id:, fixed_upstream: %{scheme:, host:, port:},
+  # config: `%{site_id:, fixed_upstream: %{scheme:, host:, port:} | nil,
   # host_header_policy: :preserve | :rewrite, forward_headers: boolean,
-  # client_ip:}`. Two seams:
+  # client_ip:}`. `fixed_upstream` is nil for an answer-only site, which
+  # `forward/2` answers 404 unless a rule moved the target
+  # (`serve_no_upstream/2`). Two seams:
   #
   #   * `apply_reverse_baseline/2` — the fixed upstream replaces the
   #     Host-derived (or absolute-form) target as the pool/dial target.
@@ -4905,6 +4918,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # rejected at parse, so at most one line matches). `:preserve` (and any
   # unknown value, fail-safe) — verbatim. Port is appended only when it
   # isn't the scheme default, mirroring what clients themselves send.
+  # An answer-only site has no upstream name to write: a pipeline-moved
+  # target keeps the Host the rules left.
+  defp reverse_apply_host_policy(lines, _reverse, nil), do: lines
+
   defp reverse_apply_host_policy(lines, %{host_header_policy: :rewrite}, fixed) do
     new_value = reverse_host_value(fixed)
 
@@ -5282,10 +5299,92 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # path and after a rule rewrite.
     parsed = apply_reverse_baseline(state, parsed)
 
-    if parsed.host == "" do
-      refuse_empty_host(state)
+    cond do
+      no_upstream?(state, parsed) -> serve_no_upstream(state, parsed)
+      parsed.host == "" -> refuse_empty_host(state)
+      true -> forward_with_bridge_decision(state, parsed)
+    end
+  end
+
+  # An answer-only reverse site (`fixed_upstream: nil`) and a request that
+  # no pipeline, mock or test answered and no `rewrite_host`/`rewrite_url`
+  # moved to another host or port: there is nothing to dial. A rewrite of
+  # the path alone is not a move; dialing it would send the request to the
+  # site's own hostname, which is this proxy.
+  defp no_upstream?(%{reverse: %{fixed_upstream: nil}}, parsed),
+    do: not reverse_pipeline_rewrote_target?(parsed)
+
+  defp no_upstream?(_state, _parsed), do: false
+
+  # The proxy's own 404 for `no_upstream?/2`, served the way a pipeline
+  # answer is: the request body is drained (or was read already, by body
+  # matching or a body step) so the connection can stay open for the
+  # client's next request, as API clients expect. A drain that fails is
+  # answered 400 and closed, as for a pipeline answer. Recorded as
+  # `proxy_refused` / `no_upstream`, with no outbound connection. On send
+  # does not run: no pipeline answered.
+  defp serve_no_upstream(state, parsed) do
+    {acc, state, drain_outcome} =
+      case parsed do
+        %{prebuffered_body: raw_body} ->
+          acc =
+            state
+            |> start_mock_recording(parsed)
+            |> capture_request_body(
+              recordable_request_body(parsed, raw_body),
+              Map.get(parsed, :body_received_mono)
+            )
+
+          {acc, state, :complete}
+
+        _ ->
+          drain_request_body_for_mock(state, parsed)
+      end
+
+    if drain_outcome == :refused do
+      emit_failure_recording(state, parsed, acc, 400, nil, termination_phase: :request_body)
+      send_error_safe(state, 400)
+      {:ok, :close, state}
     else
-      forward_with_bridge_decision(state, parsed)
+      answer_no_upstream(state, parsed, acc, parsed.keep_alive? and drain_outcome == :complete)
+    end
+  end
+
+  defp answer_no_upstream(state, parsed, acc, keep_alive?) do
+    site_id = state.reverse.site_id
+
+    Logger.info(
+      "[H1PoolForwarder] no pipeline answered #{parsed.method} #{recorded_path(parsed)} " <>
+        "on answer-only reverse site #{site_id}: 404"
+    )
+
+    headers = [{"content-type", "text/plain; charset=utf-8"}]
+    wire_body = if answer_has_body?(parsed.method, 404), do: @no_upstream_body, else: <<>>
+    bytes = build_mock_response_bytes(parsed, 404, headers, wire_body, keep_alive?)
+    sent = send_inbound(state, bytes)
+
+    acc =
+      acc
+      |> Recording.capture_response_headers([{":status", "404"} | headers])
+      |> Recording.put_response_sent_headers(mock_sent_headers(parsed, wire_body, keep_alive?))
+      |> Recording.capture_response_data(wire_body)
+
+    # The head is synthesized: say so, as `emit_failure_recording/6` does, or
+    # the captured 404 head reads as a refusal in the response body.
+    emit_failure_recording_with_status(state, parsed, acc, {:proxy_refused, :no_upstream},
+      termination_phase: :awaiting_response_head
+    )
+
+    case sent do
+      :ok when keep_alive? ->
+        {:ok, :keep_alive, state}
+
+      :ok ->
+        {:ok, :close, state}
+
+      {:error, reason} ->
+        Logger.warning("[H1PoolForwarder] no-upstream 404 send failed: #{inspect(reason)}")
+        {:ok, :close, state}
     end
   end
 
@@ -9508,7 +9607,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp upstream_path_and_query(target), do: target
 
   defp forwarded_host_header(
-         %{reverse: %{host_header_policy: :rewrite, fixed_upstream: fixed}},
+         %{reverse: %{host_header_policy: :rewrite, fixed_upstream: %{} = fixed}},
          _parsed,
          :pool
        ),
@@ -10524,7 +10623,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # or `rewrite_url` rule wins over the fixed upstream
   # (`apply_reverse_baseline/2`), and where it sends the request is not the
   # site's configuration: that dial goes through the guard like any forward
-  # one, and into the pool under an untrusted key.
+  # one, and into the pool under an untrusted key. An answer-only site
+  # (`fixed_upstream: nil`) has no configured origin to trust, so its moved
+  # targets are never trusted either.
   defp reverse_trusted?(state, parsed) do
     case Map.get(state, :reverse) do
       %{fixed_upstream: %{host: host, port: port}} ->
@@ -10539,6 +10640,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # Forward path (`reverse == nil`) is always valid. A reverse map is valid only
   # with a well-formed `%{scheme:, host:, port:}`; anything else fails closed.
   defp reverse_upstream_valid?(%{reverse: nil}), do: true
+
+  # An answer-only site has no upstream. That is a valid reverse context, not
+  # a malformed one: a request nothing answered gets the 404 of
+  # `serve_no_upstream/2`, and a pipeline-moved target is dialed untrusted.
+  defp reverse_upstream_valid?(%{reverse: %{fixed_upstream: nil}}), do: true
 
   defp reverse_upstream_valid?(%{reverse: %{fixed_upstream: %{host: h, port: p, scheme: s}}})
        when is_binary(h) and is_integer(p) and s in [:http, :https],

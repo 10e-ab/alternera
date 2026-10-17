@@ -684,6 +684,84 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorUpstreamTest do
     assert has_element?(view, "#pipeline-preview-upstream-summary[data-state='answered']")
   end
 
+  describe "an exchange of an answer-only reverse site (no upstream)" do
+    setup %{tenant: tenant} do
+      ReactiveProxy.ReverseProxyTestHelpers.put_reverse_proxy_feature(true)
+
+      site =
+        ReactiveProxy.Proxy.ReverseSite
+        |> Ash.Changeset.for_create(
+          :create,
+          %{name: "answer-only", hostnames: ["shop.example.test"]},
+          tenant: tenant.id
+        )
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      %{exchange: exchange(tenant, %{direction: :reverse, reverse_site_id: site.id})}
+    end
+
+    test "shows the proxy's 404 instead of an upstream call", %{
+      conn: conn,
+      tenant: tenant,
+      exchange: exchange
+    } do
+      pipeline = create_pipeline(tenant, exchange)
+      view = edit(conn, tenant, "tenant_admin", pipeline)
+
+      assert has_element?(
+               view,
+               "#pipeline-upstream-summary[data-state='no_upstream']",
+               "This site has no upstream: live traffic gets the proxy's 404 Not Found"
+             )
+
+      assert has_element?(view, "#pipeline-upstream-forwarded", "no upstream")
+      refute has_element?(view, "#pipeline-upstream-call")
+      assert has_element?(view, "#pipeline-preview-upstream-summary[data-state='no_upstream']")
+      assert has_element?(view, "#pipeline-preview-response-status", "404")
+    end
+
+    test "a step that moves the request to another host keeps the upstream call", %{
+      conn: conn,
+      tenant: tenant,
+      exchange: exchange
+    } do
+      pipeline =
+        create_pipeline(tenant, exchange, %{
+          on_receive: [
+            %{
+              "id" => "move",
+              "plugin" => "rewrite",
+              "settings" => %{
+                "rewrites" => [%{"type" => "rewrite_host", "target_host" => "other.example.test"}]
+              }
+            }
+          ]
+        })
+
+      view = edit(conn, tenant, "tenant_admin", pipeline)
+
+      refute has_element?(view, "#pipeline-upstream-summary[data-state='no_upstream']")
+      assert has_element?(view, "#pipeline-upstream-forwarded", "other.example.test")
+    end
+
+    test "a step that answers keeps the answered state", %{
+      conn: conn,
+      tenant: tenant,
+      exchange: exchange
+    } do
+      pipeline =
+        create_pipeline(tenant, exchange, %{
+          on_receive: [
+            %{"id" => "answer", "plugin" => "respond", "settings" => %{"status" => 204}}
+          ]
+        })
+
+      view = edit(conn, tenant, "tenant_admin", pipeline)
+
+      assert has_element?(view, "#pipeline-upstream-summary[data-state='answered']")
+    end
+  end
+
   test "a read-only viewer sees the node's state but no buttons", %{conn: conn, tenant: tenant} do
     exchange = exchange(tenant)
     pipeline = create_pipeline(tenant, exchange)
