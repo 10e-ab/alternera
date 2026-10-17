@@ -32,6 +32,7 @@ const MEMBERS = {
     val("request_id", "string", "The exchange's request id, as ${request_id}."),
     val("timestamp", "number", "Unix seconds when the script started, as ${timestamp}."),
     val("client_ip", "string", "The client's address, as ${client_ip}."),
+    val("allowed_methods", "table", "The methods of the pipelines matching this request but for their method condition, as ${allowed_methods}; empty when none (answer 405 with Allow, else 404)."),
   ],
   res: MESSAGE,
   json: [

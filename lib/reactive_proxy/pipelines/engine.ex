@@ -202,7 +202,9 @@ defmodule ReactiveProxy.Pipelines.Engine do
     # and the cascade's answer or failure.
     :pipeline_vars,
     :pipeline_state,
-    :pipeline_result
+    :pipeline_result,
+    # Which pipeline set evaluated the request (`Pipelines.AllowedMethods`).
+    :pipeline_set
   ]
 
   defp transformed_equivalent?(transformed, request) do

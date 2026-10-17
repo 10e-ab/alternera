@@ -8,6 +8,12 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
   `match_test_pipelines` and the JSON:API route
   `POST /tenants/:tenant_id/pipelines/match-test` share it.
 
+  `allowed_methods` lists the methods of the pipelines that match the
+  request but for their method condition (`Pipelines.AllowedMethods`,
+  read against the pipeline set that evaluated it): what a step reading
+  `${allowed_methods}` or `req.allowed_methods` gets, so a 404 pipeline
+  that answers 405 with `Allow` can be checked here.
+
   The request comes from `127.0.0.1` with no proxy user, so a condition on
   either reads that.
 
@@ -21,6 +27,7 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
   require Logger
 
   alias Ash.Error.Action.InvalidArgument
+  alias ReactiveProxy.Pipelines.AllowedMethods
   alias ReactiveProxy.Pipelines.Engine
   alias ReactiveProxy.Pipelines.Runner
 
@@ -31,6 +38,7 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
           transformed: view(),
           changes: [String.t()],
           matched: boolean() | nil,
+          allowed_methods: [String.t()],
           pipelines: [
             %{
               id: String.t(),
@@ -65,6 +73,7 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
          transformed: view(shown),
          changes: changes(built, shown),
          matched: if(pipeline_id, do: Enum.any?(pipelines, &(&1.id == to_string(pipeline_id)))),
+         allowed_methods: allowed_methods(built, transformed),
          pipelines: pipelines
        }}
     end
@@ -105,6 +114,13 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
   end
 
   defp view(request), do: Map.take(request, [:method, :url, :headers])
+
+  # For the request as sent, against the set that evaluated it.
+  defp allowed_methods(built, transformed) do
+    built
+    |> Map.put(:pipeline_set, Map.get(transformed, :pipeline_set))
+    |> AllowedMethods.for_request()
+  end
 
   # The URL and header diff between the request as built and the request
   # after every matching pipeline, in words.

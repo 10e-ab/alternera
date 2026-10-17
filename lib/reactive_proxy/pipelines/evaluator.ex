@@ -66,12 +66,22 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
           get_evaluation_mode(tenant_id, Keyword.get(opts, :compiled_version_override))
       end
 
+    # Which pipelines the request is evaluated against, the compiled module
+    # or `:interpreted`, for a step that reads the methods its path allows
+    # (`Pipelines.AllowedMethods`). An atom, so a request map stays
+    # JSON-encodable.
     case mode do
       {:compiled, module_name, version} ->
+        request = Map.put(request, :pipeline_set, module_name)
         evaluate_compiled(request, tenant_id, module_name, version, pipelines, start_time)
 
       :interpreted ->
-        evaluate_interpreted(request, tenant_id, pipelines, start_time)
+        evaluate_interpreted(
+          Map.put(request, :pipeline_set, :interpreted),
+          tenant_id,
+          pipelines,
+          start_time
+        )
     end
   end
 
@@ -609,7 +619,9 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
         # `evaluate_interpreted/4` then reads the engine's cache, so a module
         # that keeps raising costs one database read per cache fill, not one
         # per request.
-        evaluate_interpreted(request, tenant_id, pipelines, start_time)
+        request
+        |> Map.put(:pipeline_set, :interpreted)
+        |> evaluate_interpreted(tenant_id, pipelines, start_time)
     end
   end
 

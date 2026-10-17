@@ -5,7 +5,8 @@ defmodule ReactiveProxy.Plugins.Template do
   the way a Rewrite value is resolved (`HttpUtils.resolve_variables/2`):
   `${var.<name>}` from the view's variables (`${var.<name>.<path>}` a value inside one), `${error.<name>}` from the
   error a catch or On error handles, and the request's `${method}`,
-  `${path}`, `${client_ip}`, `${request_id}` and `${timestamp}`; and
+  `${path}`, `${client_ip}`, `${request_id}` and `${timestamp}`, and
+  `${allowed_methods}` (`Pipelines.AllowedMethods`); and
   the tenant's variables, `{{NAME}}` and `{{secret.NAME}}`, from the view's
   `tenant_vars` (`Pipelines.TenantVars`), which the runner puts on the view
   of a step that references one.

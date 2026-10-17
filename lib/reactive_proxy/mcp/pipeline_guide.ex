@@ -83,7 +83,7 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     facts templates resolve (req.path as ${path}, no query and after any
     earlier Rewrite; req.method, req.request_id, req.timestamp in Unix
     seconds as a number, req.client_ip; read-only copies like the rest),
-    and vars. It
+    req.allowed_methods (see respond), and vars. It
     returns a string for a body, a header or a query parameter, any
     JSON value for a variable; a body target is the whole body, never a
     path in it; nil leaves the target unchanged; anything else fails the
@@ -158,6 +158,18 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     answer; among implementation's own steps it is the response, and this
     pipeline's after runs on it too; in after it replaces the response that
     came back; in a catch or On error it answers the error.
+    ${allowed_methods} (and a script's req.allowed_methods, a list) gives
+    the methods of the enabled pipelines whose host pattern and conditions
+    hold for the request except their method condition ("GET, POST", empty
+    when none; a pipeline without a method condition, with a negated one or
+    with a body condition never counts). A last-resort pipeline with no
+    conditions answers 405 with Allow: ${allowed_methods} when it is not
+    empty, else 404: a script step keeps the list in a variable only when
+    it is not empty (if #req.allowed_methods > 0 then return
+    table.concat(req.allowed_methods, ", ") end, target vars "allow"), then a
+    choice on {"type": "var", "name": "allow", "operator": "exists"}
+    responds 405 with that header, otherwise 404. match_test_pipelines
+    reports the list as allowed_methods.
     """,
     "continue" => """
     settings: none. Stands only in implementation, alone (or alone in a
