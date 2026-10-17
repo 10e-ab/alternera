@@ -1634,7 +1634,7 @@ A plugin whose steps act outside the proxy says so with `side_effect?/0`
 editor handle such a step without knowing what it does. Its summary
 carries `fingerprint`, `"hmac-sha256:"` and an HMAC of the resolved
 call (Request: method, URL, headers with lowercased names sorted, body
-and proxy user), written length-prefixed by `StepOutputs.fingerprint/1`
+and proxy user), written length-prefixed by `SavedStepOutputs.fingerprint/1`
 so it does not depend on the runtime's term encoding, and keyed from the
 endpoint's `secret_key_base` so a stored fingerprint cannot confirm a
 guessed secret in a header without that key; in the dry run and the
@@ -1661,13 +1661,13 @@ attaches its entry as `saved` unless it is the played step.
 `call_held_body/3`. For the played step it pops `record` from the extras
 and adds `played` (`plugin`, `fingerprint`, `writes`, `summary`, `record`)
 to the summary. For a dry-run step with a saved entry it adds the
-entry's writes (`StepOutputs.writes/1` parses the stored locations back)
+entry's writes (`SavedStepOutputs.writes/1` parses the stored locations back)
 to the result, so they go through the ordinary writes path
 (`Location.allowed/3`, `write_all/3`) and a refused location fails the
-step; the summary gets `saved_output` (`StepOutputs.shown/3`), with
+step; the summary gets `saved_output` (`SavedStepOutputs.shown/3`), with
 `stale?` true when the entry's fingerprint differs from the one the dry
 run resolved. A dry run that cannot resolve its call has no fingerprint
-and is not called stale. `StepOutputs.shown/3` takes the dry run's
+and is not called stale. `SavedStepOutputs.shown/3` takes the dry run's
 summary: a Request dry run also returns `call`, `%{method, url}`, and
 for a stale entry `shown/2` compares it with the method and URL of the
 saved record's request (`call_then`, `call_now`) and lists what differs
@@ -1682,7 +1682,7 @@ so `mask/2` never shows the raw call: it drops `played` and masks a
 `saved_output`'s record with the exchange masking (`shown_headers/3`,
 `shown_url/3`, `shown_body/3`).
 
-`Pipelines.StepOutputs.entry/2` turns `played` into the stored entry:
+`Pipelines.SavedStepOutputs.entry/2` turns `played` into the stored entry:
 string keys, the locations as settings (`Location.to_settings/1`), each
 write kept when its value is at most 64 KB as JSON (`writes_kept` when
 all are, `writes_partial` when some are, `writes_bytes` the sum, each
@@ -1746,7 +1746,7 @@ names the parts that differ (a binary body by its bytes, when the copy
 kept it whole); a kept copy was redacted when it was saved,
 so the request it is compared with is redacted the same way first
 (`PreviewUpstream.redacted/2`, and for a step's call the URL query in
-`StepOutputs.shown/3`), and a redacted value never reads as changed.
+`SavedStepOutputs.shown/3`), and a redacted value never reads as changed.
 
 `play: "__upstream__"` sends the forwarded request through the
 `:upstream_play` seam, `Proxy.ReplayExecutor.replay/2` in `:direct` mode
@@ -1757,7 +1757,7 @@ forward-door exchange calls its upstream (`playable/1`): a reverse site's upstre
 its own and direct mode applies no upstream client certificate. The
 played entry (`plugin` `"upstream"`, empty writes) goes into the result's
 `played` like a run step's, and `ApiActions.run_step/2` saves it the
-same way; `StepOutputs.prune/2` always keeps the key, and no step id can
+same way; `SavedStepOutputs.prune/2` always keeps the key, and no step id can
 take it, since a step id starts with a letter or digit. A failed call
 leaves the response side on what it ran on before and sets
 `play_error`. `mask/2` masks the node's URLs and its copy as a step's.
@@ -1766,7 +1766,7 @@ The kept copy holds the request body cut at 64 KB like a step's, and the
 response body whole up to `Defaults.in_memory_hold_max_bytes/0` (16 MiB,
 the most the preview holds), so a later preview runs the response side
 on the body the call answered. A body over 64 KB does not stay in the
-row: after `StepOutputs.entry/2` has redacted it, `ApiActions.run_step/2`
+row: after `SavedStepOutputs.entry/2` has redacted it, `ApiActions.run_step/2`
 hands the entry to `PreviewUpstream.keep_body/3`, which writes the bytes
 to `PreviewUpstream.body_file/2`,
 `{root}/{tenant_id}/pipelines/{pipeline_id}/upstream_response.bin` beside
@@ -1980,7 +1980,7 @@ from its whole result and `step_outcomes/1` from its steps. The
 executions view drops `header_vars` from the summary it shows. The same record redacts
 the query of every URL the entries name, a Request step's `calls` in its
 own, its later phases' and its called pipelines' entries
-(`DataRedactor.redact_url_queries/2`, the walk `StepOutputs` uses for a
+(`DataRedactor.redact_url_queries/2`, the walk `SavedStepOutputs` uses for a
 kept summary), and the executions views show those URLs masked as the
 exchange's (`DataMasker.shown_url/3` under the same `vars_scope`).
 
@@ -2160,7 +2160,7 @@ request. The row records the parts in `http_exchanges.metadata`.
 token: `WireSecrets.unstamp_term/1` puts every stamped reference back to
 `{{secret.NAME}}` in the request the recorder takes, the pending row
 (`Recording`), the execution rows (`Engine.execution_rows/2`), a played
-step's saved output (`StepOutputs.entry/2`) and the preview's result
+step's saved output (`SavedStepOutputs.entry/2`) and the preview's result
 (`Preview.run/3`). The request a mock or test is matched against is
 unstamped by `WireSecrets.unstamp_request/1` in `TestExecutor`
 (`execute_timed/2`, `find_match/2`, `find_match_measured/3`,

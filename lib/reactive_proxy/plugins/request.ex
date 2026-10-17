@@ -119,8 +119,8 @@ defmodule ReactiveProxy.Plugins.Request do
 
   alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.Runner.Error
+  alias ReactiveProxy.Pipelines.SavedStepOutputs
   alias ReactiveProxy.Pipelines.SecretParts
-  alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Pipelines.Targets
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Plugins.JsonPath
@@ -859,7 +859,7 @@ defmodule ReactiveProxy.Plugins.Request do
     do: "#{output} #{key} → #{Location.describe(to)}"
 
   @doc """
-  The fingerprint of a resolved call (`StepOutputs.fingerprint/1`, a keyed
+  The fingerprint of a resolved call (`SavedStepOutputs.fingerprint/1`, a keyed
   HMAC) of its method, URL, headers (names lowercased, sorted with their
   values), body and proxy user. The dry run and the real run compute it from the
   same request, so equal fingerprints mean the same call. A secret reference
@@ -876,7 +876,7 @@ defmodule ReactiveProxy.Plugins.Request do
       |> Enum.map(fn {name, value} -> {String.downcase(name), WireSecrets.unstamp(value)} end)
       |> Enum.sort()
 
-    StepOutputs.fingerprint([
+    SavedStepOutputs.fingerprint([
       request.method,
       WireSecrets.unstamp(request.url),
       headers,

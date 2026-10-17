@@ -305,8 +305,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Pipelines.PreviewInputs
   alias ReactiveProxy.Pipelines.PreviewUpstream
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Pipelines.SavedStepOutputs
   alias ReactiveProxy.Pipelines.SiteUpstream
-  alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Pipelines.StepVars
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Pipelines.VarRefs
@@ -3704,7 +3704,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   # The outputs the pipeline saved of its steps' runs
-  # (`Pipelines.StepOutputs`), a private attribute the page's read does not
+  # (`Pipelines.SavedStepOutputs`), a private attribute the page's read does not
   # select. A new pipeline has none.
   defp read_step_outputs(%{id: id}, assigns, socket) when is_binary(id) do
     user = Map.get(assigns, :current_user) || socket.assigns[:current_user]
@@ -5981,7 +5981,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   # The response header names of a step's played call or saved output
-  # (its record, `StepOutputs.shown/2`), for a To row's key suggestions;
+  # (its record, `SavedStepOutputs.shown/2`), for a To row's key suggestions;
   # [] when it has none. Names only, never values.
   defp played_header_names(%{outputs: %{} = outputs}, step_id) when is_binary(step_id) do
     case get_in(outputs, [step_id, :record, "response", "headers"]) do
@@ -5993,7 +5993,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp played_header_names(_run, _step_id), do: []
 
   # Each run step's saved output for its card, `step id => shown output`
-  # (`StepOutputs.shown/2`): as the last preview run judged it (stale or
+  # (`SavedStepOutputs.shown/2`): as the last preview run judged it (stale or
   # not), across the request, response and body steps; a stored entry the
   # preview did not reach (or before it ran) without a stale verdict.
   defp card_outputs(preview, step_outputs) do
@@ -6001,7 +6001,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       (step_outputs || %{})
       |> Map.delete(PreviewUpstream.key())
       |> Map.new(fn {step_id, entry} ->
-        {step_id, entry |> StepOutputs.shown(%{}) |> Map.put(:stale?, nil)}
+        {step_id, entry |> SavedStepOutputs.shown(%{}) |> Map.put(:stale?, nil)}
       end)
 
     Map.merge(stored, previewed_outputs(preview))

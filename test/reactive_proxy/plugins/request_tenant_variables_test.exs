@@ -15,7 +15,7 @@ defmodule ReactiveProxy.Plugins.RequestTenantVariablesTest do
   import ReactiveProxy.TenantVarFixtures
 
   alias ReactiveProxy.Pipelines.Runner
-  alias ReactiveProxy.Pipelines.StepOutputs
+  alias ReactiveProxy.Pipelines.SavedStepOutputs
   alias ReactiveProxy.Pipelines.WireSecrets
 
   defmodule StubCall do
@@ -158,7 +158,7 @@ defmodule ReactiveProxy.Plugins.RequestTenantVariablesTest do
       )
 
     played = outcome.summary.played
-    entry = StepOutputs.entry(played, %{tenant_id: tenant.id})
+    entry = SavedStepOutputs.entry(played, %{tenant_id: tenant.id})
 
     serialized = Jason.encode!(entry)
     refute serialized =~ "s3cr3t"

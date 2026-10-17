@@ -155,10 +155,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Pipelines.Runner.Result
+  alias ReactiveProxy.Pipelines.SavedStepOutputs
   alias ReactiveProxy.Pipelines.SecretParts
   alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.Step
-  alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Pipelines.Targets
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Pipelines.UnresolvedVariableError
@@ -335,7 +335,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   `dry_run?` (steps that reach outside describe their effect instead),
   `run_step_id` (the one step that runs for real all the same) and
   `step_outputs` (the outputs the pipeline saved of its played steps,
-  `Pipelines.StepOutputs`, which their dry runs write).
+  `Pipelines.SavedStepOutputs`, which their dry runs write).
   """
   @type identity :: %{
           optional(:tenant_id) => String.t() | nil,
@@ -1002,7 +1002,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   # A step that reaches outside (`side_effect?/0`) is marked so; in a
   # preview, unless it is the step being played, it carries the output the
-  # pipeline saved for it (`Pipelines.StepOutputs`), which its dry run then
+  # pipeline saved for it (`Pipelines.SavedStepOutputs`), which its dry run then
   # writes.
   defp with_saved_output(step, module, step_id, identity) do
     if function_exported?(module, :side_effect?, 0) and module.side_effect?() == true do
@@ -3622,7 +3622,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # ── steps that reach outside, in a preview ─────────────────────────────
 
   # The step a preview plays ran for real: its summary carries `played`,
-  # what the preview saves (`Pipelines.StepOutputs.entry/2`), and the
+  # what the preview saves (`Pipelines.SavedStepOutputs.entry/2`), and the
   # plugin's `record` leaves the extras. A dry-run step with a saved output
   # writes the saved writes, and its summary carries `saved_output`, what
   # the preview shows of it, stale when the call it resolves now differs.
@@ -3685,7 +3685,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # changed since the call writes where it now points. A record whose body
   # was cut or is not text gives the writes saved with it instead.
   defp saved_writes(entry, step, summary, tenant_id) do
-    shown = StepOutputs.shown(entry, summary, tenant_id)
+    shown = SavedStepOutputs.shown(entry, summary, tenant_id)
 
     writes =
       case replayed_writes(entry, step) do
@@ -3693,7 +3693,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
           writes
 
         :none ->
-          case StepOutputs.writes(entry) do
+          case SavedStepOutputs.writes(entry) do
             {:ok, writes} -> writes
             _not_kept -> []
           end

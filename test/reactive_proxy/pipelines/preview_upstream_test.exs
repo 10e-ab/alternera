@@ -12,7 +12,7 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstreamTest do
   alias ReactiveProxy.PipelineFactory
   alias ReactiveProxy.Pipelines.Preview
   alias ReactiveProxy.Pipelines.PreviewUpstream
-  alias ReactiveProxy.Pipelines.StepOutputs
+  alias ReactiveProxy.Pipelines.SavedStepOutputs
 
   defmodule StubSender do
     @moduledoc false
@@ -185,7 +185,7 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstreamTest do
   describe "a saved upstream response" do
     defp saved_entry do
       result = run(pipeline([]), exchange(), play: PreviewUpstream.key())
-      StepOutputs.entry(result.played.played, %{tenant_id: nil, source: "run"})
+      SavedStepOutputs.entry(result.played.played, %{tenant_id: nil, source: "run"})
     end
 
     test "later previews run the response side on it, stale once the request changes" do
@@ -229,7 +229,7 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstreamTest do
 
     test "the prune keeps it" do
       assert %{"__upstream__" => _} =
-               StepOutputs.prune(%{"__upstream__" => %{}, "gone" => %{}}, [])
+               SavedStepOutputs.prune(%{"__upstream__" => %{}, "gone" => %{}}, [])
     end
 
     test "masking keeps the node" do
@@ -262,7 +262,7 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstreamTest do
       result = run(pipeline([], %{id: @pipeline_id}), exchange(), play: PreviewUpstream.key())
 
       result.played.played
-      |> StepOutputs.entry(%{tenant_id: nil, source: "run"})
+      |> SavedStepOutputs.entry(%{tenant_id: nil, source: "run"})
       |> PreviewUpstream.keep_body(@tenant, @pipeline_id)
     end
 
@@ -355,7 +355,7 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstreamTest do
 
     defp call_and_keep(attrs \\ %{}) do
       result = run(pipeline([], attrs), exchange(), play: PreviewUpstream.key())
-      entry = StepOutputs.entry(result.played.played, %{tenant_id: nil, source: "run"})
+      entry = SavedStepOutputs.entry(result.played.played, %{tenant_id: nil, source: "run"})
       {result, entry}
     end
 
@@ -455,7 +455,7 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstreamTest do
       end)
 
       called = run(pipeline([]), cut, play: PreviewUpstream.key())
-      entry = StepOutputs.entry(called.played.played, %{tenant_id: nil, source: "run"})
+      entry = SavedStepOutputs.entry(called.played.played, %{tenant_id: nil, source: "run"})
       kept = pipeline([], %{step_outputs: %{PreviewUpstream.key() => entry}})
 
       assert Preview.step_input(kept, cut, :response, opts) ==

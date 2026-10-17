@@ -1741,7 +1741,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   A step whose plugin reaches outside the proxy (`side_effect?/0`,
   `Pipelines.Catalogue.side_effect?/1`) carries a muted globe beside its
   plugin's name. In the editor's preview such a step may have a saved
-  output (`saved_output` in its summary, `Pipelines.StepOutputs.shown/2`),
+  output (`saved_output` in its summary, `Pipelines.SavedStepOutputs.shown/2`),
   which is never listed as a summary entry, nor is the call's
   `fingerprint`; the caller renders it in `step_controls`, a slot rendered
   under each such row that has a step id (`controls_for` narrows it to
@@ -2154,7 +2154,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
   @doc """
   What a step that reaches outside uses in the editor's preview, from its
-  `saved_output` (`Pipelines.StepOutputs.shown/2`, nil for none): `"dry"`
+  `saved_output` (`Pipelines.SavedStepOutputs.shown/2`, nil for none): `"dry"`
   (no output: its dry run writes nothing), `"dropped"` (the output's writes
   were too large to keep), `"partial"` (some of its writes were, the rest
   are used), `"stale"` (the call it resolves now differs),
@@ -2250,7 +2250,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     end
   end
 
-  # A saved output a dry-run step wrote (`Pipelines.StepOutputs.shown/2`),
+  # A saved output a dry-run step wrote (`Pipelines.SavedStepOutputs.shown/2`),
   # from the head's summary or a body phase's.
   defp saved_output(summaries) do
     Enum.find_value(summaries, fn

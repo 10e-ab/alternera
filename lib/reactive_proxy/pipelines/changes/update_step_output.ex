@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Pipelines.Changes.UpdateStepOutput do
   @moduledoc """
-  Writes one entry of `step_outputs` (`Pipelines.StepOutputs`): `op: :save`
+  Writes one entry of `step_outputs` (`Pipelines.SavedStepOutputs`): `op: :save`
   puts the `entry` argument under the `step_id` argument, `op: :forget` drops
   `step_id`.
 

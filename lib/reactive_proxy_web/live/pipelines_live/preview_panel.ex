@@ -1728,7 +1728,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   end
 
   @doc """
-  The line of a step's saved output (`Pipelines.StepOutputs.shown/2`,
+  The line of a step's saved output (`Pipelines.SavedStepOutputs.shown/2`,
   as the preview hands it): "<status> · ran <time>" or "<status> · from
   live traffic <time>", a link to the call's exchange, then, when it is
   stale, why (`changed`: the method or URL it calls now against the one

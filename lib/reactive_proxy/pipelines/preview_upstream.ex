@@ -20,7 +20,7 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
       not be what the upstream would give it;
     * `"called"`: the response side runs on the response of a call made
       from the preview ("Call upstream now"), kept in
-      `pipelines.step_outputs` under `key/0` (`Pipelines.StepOutputs`, the
+      `pipelines.step_outputs` under `key/0` (`Pipelines.SavedStepOutputs`, the
       same entry as a played step's), `stale?` when its fingerprint
       differs from the forwarded request's.
 
@@ -41,7 +41,7 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
   The kept copy holds the response body whole up to
   `Defaults.in_memory_hold_max_bytes/0`, the most the preview holds of a
   body, so a later preview runs the response side on the body the call
-  answered and not on a cut of it. Up to 64 KB (`StepOutputs.max_value_bytes/0`)
+  answered and not on a cut of it. Up to 64 KB (`SavedStepOutputs.max_value_bytes/0`)
   it stays in the entry; above, `keep_body/3` writes it, redacted as the
   entry is, to `body_file/2` in the tenant's part of the body storage
   directory (one file per pipeline, replaced by the next call) and the
@@ -64,7 +64,7 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
 
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Compression
-  alias ReactiveProxy.Pipelines.StepOutputs
+  alias ReactiveProxy.Pipelines.SavedStepOutputs
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.ReplayExecutor
   alias ReactiveProxy.Settings.Defaults
@@ -86,8 +86,8 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
     x-reactive-proxy-depth)
 
   # Above this a kept response body goes to a file (`keep_body/3`): the cap
-  # of one saved value. Read at run time: `StepOutputs` aliases this module.
-  defp inline_body_max, do: StepOutputs.max_value_bytes()
+  # of one saved value. Read at run time: `SavedStepOutputs` aliases this module.
+  defp inline_body_max, do: SavedStepOutputs.max_value_bytes()
 
   defp inline_body_kb, do: div(inline_body_max(), 1024)
 
@@ -137,7 +137,7 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
   @doc "The fingerprint of a forwarded request (see the module doc)."
   @spec fingerprint(map()) :: String.t()
   def fingerprint(forwarded) do
-    StepOutputs.fingerprint([
+    SavedStepOutputs.fingerprint([
       forwarded.method,
       forwarded.url,
       comparable_headers(forwarded.headers),
@@ -146,7 +146,7 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
   end
 
   @doc """
-  What changed between two forwarded requests, as `StepOutputs.shown/2`
+  What changed between two forwarded requests, as `SavedStepOutputs.shown/2`
   says it for a step: `"method"`, `"URL"`, `"headers"`, `"body"`; `[]` when
   nothing did. A body that is unknown on either side (nil) is not compared.
   """
@@ -163,7 +163,7 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
 
   @doc """
   `forwarded` as a kept copy of it would read: header values, the URL's
-  query and a text body redacted for `tenant_id` (`StepOutputs.redact_record/2`),
+  query and a text body redacted for `tenant_id` (`SavedStepOutputs.redact_record/2`),
   so it can be compared with the request a kept response was called with.
   """
   @spec redacted(map(), String.t() | nil) :: map()
@@ -174,7 +174,7 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
         else: %{"base64" => Base.encode64(forwarded.body)}
 
     %{"request" => request} =
-      StepOutputs.redact_record(
+      SavedStepOutputs.redact_record(
         %{
           "request" => %{
             "url" => forwarded.url,
@@ -289,7 +289,7 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
 
   @doc """
   Sends `forwarded` to the upstream once (the sender seam, see the module
-  doc) and answers the played entry for `StepOutputs.entry/2` and the
+  doc) and answers the played entry for `SavedStepOutputs.entry/2` and the
   response, `%{status, headers, body}` with `body` as `decoded_body/2`
   answers it; or `{:error, message}` (logged) when the call failed.
   """
@@ -387,7 +387,7 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
   body kept in a file (`keep_body/3`) is read from `file`, the pipeline's
   `body_file/2`; without one it is not read.
   """
-  @spec saved_response(StepOutputs.entry(), Path.t() | nil) :: map() | nil
+  @spec saved_response(SavedStepOutputs.entry(), Path.t() | nil) :: map() | nil
   def saved_response(entry, file \\ nil)
 
   def saved_response(%{"record" => %{"response" => %{"status" => status} = response}}, file) do
@@ -463,7 +463,8 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
   as one over the bound is (logged), so the entry never grows past what
   the pipeline row is meant to hold.
   """
-  @spec keep_body(StepOutputs.entry(), String.t() | nil, String.t() | nil) :: StepOutputs.entry()
+  @spec keep_body(SavedStepOutputs.entry(), String.t() | nil, String.t() | nil) ::
+          SavedStepOutputs.entry()
   def keep_body(%{"record" => %{"response" => %{"body" => body}}} = entry, tenant_id, pipeline_id)
       when is_map(body) do
     path = body_file(tenant_id, pipeline_id)

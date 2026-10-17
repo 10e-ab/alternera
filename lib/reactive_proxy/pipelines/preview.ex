@@ -67,7 +67,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
   Request step) runs for real when `run/3` is asked to play it (`:play`,
   its step id). Its call is sent and recorded as on traffic, its writes
   reach the steps after it, and the result carries `played`: the step id
-  and what `Pipelines.StepOutputs.entry/2` saves. Every other such step
+  and what `Pipelines.SavedStepOutputs.entry/2` saves. Every other such step
   runs dry; one with a saved output (the pipeline map's `:step_outputs`)
   writes the saved writes, so the steps after it can be previewed, and its
   outcome's summary carries `saved_output` (when, from where, stale or
@@ -88,7 +88,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Pipelines.{BodySample, Flow, Matcher, PreviewUpstream, Runner}
-  alias ReactiveProxy.Pipelines.{StepOutputs, StepVars, WireSecrets}
+  alias ReactiveProxy.Pipelines.{SavedStepOutputs, StepVars, WireSecrets}
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.OriginalRequest
   alias ReactiveProxy.Proxy.OriginalResponse
@@ -917,7 +917,10 @@ defmodule ReactiveProxy.Pipelines.Preview do
     now = %{method: forwarded.method, url: forwarded.url}
 
     shown =
-      StepOutputs.shown(saved, %{fingerprint: PreviewUpstream.fingerprint(forwarded), call: now})
+      SavedStepOutputs.shown(saved, %{
+        fingerprint: PreviewUpstream.fingerprint(forwarded),
+        call: now
+      })
 
     changed =
       if shown.stale? do

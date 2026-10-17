@@ -26,8 +26,8 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   alias ReactiveProxy.Pipelines.PipelineExecution
   alias ReactiveProxy.Pipelines.Preview
   alias ReactiveProxy.Pipelines.PreviewUpstream
+  alias ReactiveProxy.Pipelines.SavedStepOutputs
   alias ReactiveProxy.Pipelines.Step
-  alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Pipelines.Validation
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Proxy.HttpExchange
@@ -156,7 +156,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   linked exchange or its copy, with that one step run for real. Its call is
   sent as the step's proxy user and recorded with the preview's exchange as
   its parent. On success the output is saved
-  (`Pipelines.StepOutputs.entry/2`, action `:save_step_output`) and the
+  (`Pipelines.SavedStepOutputs.entry/2`, action `:save_step_output`) and the
   answer is the preview run again on it, masked, with `played`: the step id
   and whether its writes were kept. A play whose step failed saves nothing
   and answers the playing run, with `played` nil.
@@ -189,7 +189,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
         %{played: played} ->
           entry =
             played
-            |> StepOutputs.entry(%{
+            |> SavedStepOutputs.entry(%{
               tenant_id: tenant_id,
               source: "run",
               ran_by_user_id: actor_id(actor),
@@ -222,7 +222,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   stored yet: `pipeline` is the editor's (atom keys, as `Preview.run/3`
   takes it), `exchange_id` the exchange the preview runs on. Nothing is
   saved; the answer is `%{entry: entry | nil, play_error: message | nil}`,
-  `entry` the kept copy as `StepOutputs.entry/2` makes it (redacted), for
+  `entry` the kept copy as `SavedStepOutputs.entry/2` makes it (redacted), for
   the editor to hold and preview on until the pipeline is created
   (`keep_upstream_output/3`); the editor runs its own preview on it, so
   none is run here. Refused before anything is sent unless the actor may
@@ -243,7 +243,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
       case result.played do
         %{played: played} ->
           entry =
-            StepOutputs.entry(played, %{
+            SavedStepOutputs.entry(played, %{
               tenant_id: tenant_id,
               source: "run",
               ran_by_user_id: actor_id(actor),
@@ -394,7 +394,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
       fingerprint = dry_fingerprint(pipeline, exchange, step_id)
 
       entry =
-        StepOutputs.entry(
+        SavedStepOutputs.entry(
           %{
             plugin: module.__plugin__().id,
             fingerprint: fingerprint,

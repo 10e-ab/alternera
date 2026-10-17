@@ -1,4 +1,4 @@
-defmodule ReactiveProxy.Pipelines.StepOutputs do
+defmodule ReactiveProxy.Pipelines.SavedStepOutputs do
   @moduledoc """
   The outputs a pipeline keeps of its played steps (`pipelines.step_outputs`):
   what a step that reaches outside (`ReactiveProxy.Plugin`'s `side_effect?/0`)
