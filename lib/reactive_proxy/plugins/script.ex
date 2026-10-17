@@ -1108,11 +1108,14 @@ defmodule ReactiveProxy.Plugins.Script do
   # request by the same function, so `req.path` is `${path}` at this step:
   # the path without the query, after any earlier Rewrite of it. A copy,
   # like the rest of `req`: a script that assigns to one changes nothing.
-  @facts [:path, :method, :request_id, :timestamp, :client_ip]
-
   defp with_facts(message, view) do
     request = view && Map.get(view, :request)
-    Enum.reduce(@facts, message, &Map.put(&2, &1, HttpUtils.request_fact(&1, request)))
+
+    Enum.reduce(
+      HttpUtils.request_facts(),
+      message,
+      &Map.put(&2, &1, HttpUtils.request_fact(&1, request))
+    )
   end
 
   # The error a catch or On error handles, as the script reads it (`err`).

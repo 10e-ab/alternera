@@ -339,6 +339,15 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
     |> String.replace("${path}", fn _ -> request_fact(:path, data) end)
   end
 
+  @request_facts [:path, :method, :request_id, :timestamp, :client_ip]
+
+  @typedoc "A request fact `request_fact/2` reads."
+  @type request_fact :: :path | :method | :request_id | :timestamp | :client_ip
+
+  @doc "The request facts, in the order a script's `req` lists them (`Plugins.Script`)."
+  @spec request_facts() :: [request_fact()]
+  def request_facts, do: @request_facts
+
   @doc """
   The request facts `${client_ip}`, `${request_id}`, `${timestamp}`,
   `${method}` and `${path}` resolve to, read from `request` (a request
@@ -349,7 +358,7 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   integer. A request without one reads `"unknown"`, a new
   `generate_request_id/0`, `"GET"` or `"/"`.
   """
-  @spec request_fact(:client_ip | :request_id | :timestamp | :method | :path, map() | nil) ::
+  @spec request_fact(request_fact(), map() | nil) ::
           String.t() | integer()
   def request_fact(:timestamp, _request), do: System.system_time(:second)
   def request_fact(:client_ip, request), do: fact(request, :client_ip) || "unknown"

@@ -102,6 +102,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   alias ReactiveProxy.Plugins.Script.Omit
   alias ReactiveProxy.Plugins.Script.Xml
   alias ReactiveProxy.Plugins.XmlRecordStream
+  alias ReactiveProxy.Proxy.HttpUtils
 
   Record.defrecordp(:table, Record.extract(:table, from_lib: "luerl/include/luerl.hrl"))
 
@@ -150,7 +151,6 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   @own :own_message
   @incoming :incoming_content_type
   @tenant_vars :tenant_vars
-  @request_facts [:path, :method, :request_id, :timestamp, :client_ip]
 
   # The strings `json.encode` and `xml.encode` returned last in a call, so
   # a body returned without a content type can be told apart from one the
@@ -906,12 +906,12 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
 
   # A message as a Lua table: an object of `headers`, `query`, `body` and
   # `content_type`, and on the request its facts (`path`, `method`,
-  # `request_id`, `timestamp`, `client_ip`), a key left out when its value
+  # `request_id`, `timestamp`, `client_ip`; `HttpUtils.request_facts/0`), a key left out when its value
   # is nil (so a script's `if req.body then` reads as it should;
   # `json.null` would be true).
   defp message_table(message, st, markers) do
     values =
-      for key <- [:headers, :query, :body, :content_type | @request_facts],
+      for key <- [:headers, :query, :body, :content_type | HttpUtils.request_facts()],
           value = Map.get(message, key),
           value != nil,
           do: {Atom.to_string(key), if(is_map(value), do: json_object(value), else: value)}
