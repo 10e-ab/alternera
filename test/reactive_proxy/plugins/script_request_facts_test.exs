@@ -129,10 +129,10 @@ defmodule ReactiveProxy.Plugins.ScriptRequestFactsTest do
       pipeline(%{
         on_receive: [new_path("/v2/orders")],
         on_send: [
-          script(@facts_source, %{"in" => "response_headers", "name" => "X-Facts"}),
+          script(@facts_source, var("facts")),
           %{
             "plugin" => "respond",
-            "settings" => %{"status" => 200, "body" => @facts_template}
+            "settings" => %{"status" => 200, "body" => "${var.facts}~" <> @facts_template}
           }
         ]
       })
@@ -142,12 +142,13 @@ defmodule ReactiveProxy.Plugins.ScriptRequestFactsTest do
     response = %{status: 200, headers: %{"content-type" => "text/plain"}}
 
     # A Respond on the response resolves its template against the same
-    # request.
-    assert %{message: response, answer: %{body: answered}} =
-             Runner.run_response([p], response, exchange)
+    # request. It replaces the response as it stands, so the script's
+    # value reaches it through a variable.
+    assert %{answer: %{body: answered}} = Runner.run_response([p], response, exchange)
 
-    assert_facts(response.headers["X-Facts"], "/v2/orders")
-    same_but_time(response.headers["X-Facts"], answered)
+    [from_script, from_template] = String.split(answered, "~")
+    assert_facts(from_script, "/v2/orders")
+    same_but_time(from_script, from_template)
   end
 
   test "an On error script reads the facts" do

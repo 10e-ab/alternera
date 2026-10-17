@@ -762,12 +762,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorUpstreamTest do
       %{exchange: exchange(tenant, %{direction: :reverse, reverse_site_id: site.id})}
     end
 
+    # On an answer-only site the request reaches the site's 404 through a
+    # Continue (the old `continue: true`); a pipeline without one makes
+    # its own response and has no upstream node.
+
     test "shows the proxy's 404 instead of an upstream call", %{
       conn: conn,
       tenant: tenant,
       exchange: exchange
     } do
-      pipeline = create_pipeline(tenant, exchange)
+      pipeline = create_pipeline(tenant, exchange, %{continue: true})
       view = edit(conn, tenant, "tenant_admin", pipeline)
 
       assert has_element?(
@@ -776,7 +780,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorUpstreamTest do
                "This site has no upstream: live traffic gets the proxy's 404 Not Found"
              )
 
-      assert has_element?(view, "#pipeline-upstream-forwarded", "no upstream")
+      # A Continue's card names no call (only an Upstream's does).
+      refute has_element?(view, "#pipeline-upstream-forwarded")
       refute has_element?(view, "#pipeline-upstream-call")
       assert has_element?(view, "#pipeline-preview-upstream-summary[data-state='no_upstream']")
       assert has_element?(view, "#pipeline-preview-response-status", "404")
@@ -789,6 +794,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorUpstreamTest do
     } do
       pipeline =
         create_pipeline(tenant, exchange, %{
+          continue: true,
           on_receive: [
             %{
               "id" => "move",
@@ -803,7 +809,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorUpstreamTest do
       view = edit(conn, tenant, "tenant_admin", pipeline)
 
       refute has_element?(view, "#pipeline-upstream-summary[data-state='no_upstream']")
-      assert has_element?(view, "#pipeline-upstream-forwarded", "other.example.test")
+      assert has_element?(view, "#pipeline-preview-request-url", "other.example.test")
     end
 
     test "a step that answers keeps the answered state", %{
@@ -813,6 +819,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorUpstreamTest do
     } do
       pipeline =
         create_pipeline(tenant, exchange, %{
+          continue: true,
           on_receive: [
             %{"id" => "answer", "plugin" => "respond", "settings" => %{"status" => 204}}
           ]
