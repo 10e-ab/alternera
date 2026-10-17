@@ -70,7 +70,9 @@ defmodule ReactiveProxy.Mcp.DraftGuard do
   """
   @spec stale_message(term(), String.t()) :: String.t() | nil
   def stale_message(%{errors: errors}, noun) when is_list(errors) do
-    case Enum.find(errors, &match?(%{field: :expected_updated_at}, &1)) do
+    # Only the stale refusal carries `updated_at` and `by`; any other error
+    # on the field (a cast error) is left to the caller's own message.
+    case Enum.find(errors, &match?(%{field: :expected_updated_at, updated_at: _, by: _}, &1)) do
       %{updated_at: updated_at, by: by} ->
         "stale: the #{noun} was changed by #{by} at #{updated_at} after you read it " <>
           "(updated_at: #{updated_at}, by: #{by}). Read it again and redo your change."
