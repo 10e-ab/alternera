@@ -121,6 +121,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
      |> assign(assigns)
      |> assign_new(:errors, fn -> [] end)
      |> assign_new(:read_only, fn -> false end)
+     |> assign_new(:editing_in, fn -> nil end)
      |> assign_new(:json_paths, fn -> %{} end)
      |> assign_new(:name_hints, fn -> %{} end)
      |> assign_new(:played_header_names, fn -> [] end)
@@ -459,7 +460,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
 
     ~H"""
     <div id={@id} data-step-editor="request" data-side={@side} class="group/code">
-      <Editor.section_toggle id={@id}>Configuration</Editor.section_toggle>
+      <Editor.section_toggle id={@id} editing={@editing_in}>Configuration</Editor.section_toggle>
       <div id={"#{@id}-content"} class="mt-2 space-y-3 group-data-[collapsed]/code:hidden">
         <p class="text-xs text-gray-500 dark:text-gray-300">
           Calls an HTTP or HTTPS service as a proxy user, through the forward side (its pipelines add the service's credentials), and writes its response body, status or headers where the To rows say. The path, query and header values are templates: <code class="font-mono">{template_example()}</code>. The preview sends nothing until you run the step: Run, on this card, sends the call once and keeps its output for later previews.

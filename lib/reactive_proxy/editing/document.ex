@@ -171,6 +171,21 @@ defmodule ReactiveProxy.Editing.Document do
   @spec ids(t()) :: [String.t()]
   def ids(doc), do: Enum.flat_map(Sections.names(), &Node.ids(doc[&1] || []))
 
+  @doc """
+  Everything a client can address in the document: every node id and
+  every branch's, catch's and condition's editing id.
+  """
+  @spec addresses(t()) :: MapSet.t()
+  def addresses(doc), do: doc |> eids([]) |> MapSet.new() |> MapSet.union(MapSet.new(ids(doc)))
+
+  defp eids(%{} = map, acc) do
+    acc = if is_binary(map[@eid]), do: [map[@eid] | acc], else: acc
+    Enum.reduce(map, acc, fn {_key, value}, acc -> eids(value, acc) end)
+  end
+
+  defp eids(list, acc) when is_list(list), do: Enum.reduce(list, acc, &eids/2)
+  defp eids(_value, acc), do: acc
+
   # ── applying ────────────────────────────────────────────────────────────
 
   @doc """

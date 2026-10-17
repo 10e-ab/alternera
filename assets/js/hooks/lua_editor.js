@@ -29,6 +29,14 @@
 // paths, names only) and data-error-line/data-error-message (the error
 // marker). The textarea's `hidden` attribute is set by the hook and kept
 // out of patches with ignoreAttributes.
+//
+// Editing together (the EditingFocus hook on the pipeline form): the
+// editor's caret goes out as the DOM event "editing:caret" {offset} on the
+// textarea (bubbling), on every selection change while it has the focus,
+// and {offset: null} when it loses it. The others' carets in this source
+// come in as "editing:remote-carets" [{client_id, name, color, offset}] on
+// the textarea (the latest also as textarea.editingRemoteCarets, for an
+// editor that opens later) and are drawn by CodeMirror.
 
 let loader = null;
 
@@ -77,6 +85,11 @@ export default {
     loadEditor(this.el.dataset.editorSrc)
       .then((lib) => this.open(lib))
       .catch((err) => console.error("LuaEditor:", err));
+
+    this.onRemoteCarets = (event) => {
+      if (this.editor) this.editor.setRemoteCarets(Array.isArray(event.detail) ? event.detail : []);
+    };
+    this.el.addEventListener("editing:remote-carets", this.onRemoteCarets);
   },
 
   open(lib) {
@@ -95,7 +108,12 @@ export default {
         this.dirty = true;
         this.el.dispatchEvent(new Event("input", { bubbles: true }));
       },
+      onCaret: (offset) => {
+        this.el.dispatchEvent(new CustomEvent("editing:caret", { bubbles: true, detail: { offset } }));
+      },
     });
+
+    if (Array.isArray(this.el.editingRemoteCarets)) this.editor.setRemoteCarets(this.el.editingRemoteCarets);
 
     this.js().ignoreAttributes(this.el, ["hidden"]);
     this.el.hidden = true;
@@ -132,6 +150,7 @@ export default {
 
   destroyed() {
     this.gone = true;
+    this.el.removeEventListener("editing:remote-carets", this.onRemoteCarets);
     if (this.themeObserver) this.themeObserver.disconnect();
     if (this.editor) this.editor.destroy();
     this.editor = null;

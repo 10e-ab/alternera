@@ -33,6 +33,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
      |> assign(assigns)
      |> assign_new(:errors, fn -> [] end)
      |> assign_new(:read_only, fn -> false end)
+     |> assign_new(:editing_in, fn -> nil end)
      |> assign_new(:pipelines, fn -> [] end)
      |> assign_new(:pipeline_id, fn -> nil end)
      |> assign_new(:calls_back, fn -> MapSet.new() end)
@@ -101,7 +102,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
 
     ~H"""
     <div id={@id} data-step-editor="call" class="group/code">
-      <Editor.section_toggle id={@id}>Configuration</Editor.section_toggle>
+      <Editor.section_toggle id={@id} editing={@editing_in}>Configuration</Editor.section_toggle>
       <div id={"#{@id}-content"} class="mt-2 space-y-2 group-data-[collapsed]/code:hidden">
         <p class="text-xs text-gray-500 dark:text-gray-300">
           Runs the chosen pipeline's steps on this exchange, on the side this step stands on. A called pipeline holds no Continue or Upstream step. Its host pattern, conditions and priority do not apply to the call; its failures are this step's.

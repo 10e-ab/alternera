@@ -221,6 +221,67 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   (`given_pipeline`), not from `@pipeline`: label and condition edits are
   made on `@pipeline` in place, and a changeset whose data already holds
   the new values sees no change to write.
+
+  ## Editing together
+
+  The editor is a client of the pipeline's editing session
+  (`ReactiveProxy.Editing.Session`). The header (`#editing-presence`,
+  `PipelinesLive.EditingPresence`) shows everyone in it. The
+  `EditingFocus` hook on the form reports where this client is
+  (`editing_focus` with a node and a field or none, `editing_blur`): a
+  click or focus anywhere in a node's card puts it in that node, and a
+  field marked `data-editing-node` and `data-editing-field` puts it in
+  that field. A node card shows the others in it, a solid chip each in
+  their colour, with a left border and ring in the first one's colour
+  (`<dom>-editing-clients`); a field shows the others in it and who is
+  typing in it (`editing-in-<node>-<field>`). Nothing is held: every field
+  stays enabled for everyone and the last change wins. A step's plugin
+  settings are one field, a fieldset around the plugin's editor
+  (`<dom>-step-settings`). An operation the session refuses (a node
+  removed meanwhile) does not stop the others of the same change; the
+  refused field shows the session's value again with the reason on its
+  node. The session's save
+  check shows on the cards as it changes. Under the editor
+  (`PipelinesLive.EditingPanels`), *Changes in this draft*
+  (`#editing-draft-changes`) lists what the draft changes against the
+  stored pipeline (the session's `{:changes, items}`), with the values and
+  who changed each, and the Activity panel (`#editing-activity`) the
+  session's log, back-to-back repeats as one line, the newest eight until
+  *Show all*.
+
+  A folded section or container card shows on its header who else is
+  inside it (`<dom>-editing-inside`, `PipelinesLive.EditingInside`), and
+  a folded section or card another client's operation lands in says so
+  for a few seconds (`<dom>-editing-note`, cleared by `send_update_after`).
+  A branch or catch does the same on its header line, its chips open or
+  folded. A card's subsections show who is in one of their fields on
+  their heading line, open or closed (`<disclosure id>-editing`): Id &
+  description (`step_id`, `description`), Advanced (`on_error`,
+  `timeout_ms`), a plugin's Configuration (`settings`), a branch's Id &
+  description. Header chips are the first client and "+N" for the rest,
+  names cut short, and give way to the title when the header is narrow.
+
+  Presence never moves the page: field chips are drawn over it, a card's
+  accent is a box shadow, header chips sit in one row of a fixed height,
+  the draft note's line is kept from the start, and a step another client
+  renames keeps its key (and so its card, step editor and folding).
+
+  The same hook draws the others' mouse pointers and text carets
+  (`#editing-cursors`, an overlay over the form): it pushes
+  `editing_cursor` `{kind, position}` (`"pointer"` with `node`, `field`,
+  `rx`, `ry`: fractions of the box of the field, or else the node, under
+  the mouse; `"caret"` with `node`, `field`, `offset` and `input`, the
+  index of the text input among the field's; nil for none), which goes
+  to the session as it is (`Session.cursor/4`), and gets the others' as
+  the push event `"editing:cursor"`, with `"editing:clients"` (the ids
+  still in the session) on every presence change. Nothing of it is kept
+  in the assigns.
+
+  Without the `:collaborative_editing` gate the session takes one editing
+  user: a second one watches (`#editing-watching`, read-only), and gets
+  *Start editing* once nobody else edits. The page's `read_only` (a member
+  who may not write pipelines) is kept as `read_only_access`; `read_only`
+  is that or watching.
   """
   use ReactiveProxyWeb, :live_component
   require Ash.Query
@@ -259,6 +320,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxyWeb.Components.PipelineExecutionComponents
   alias ReactiveProxyWeb.Components.ProxyUserCondition
   alias ReactiveProxyWeb.Components.ReactiveDetailsView
+  alias ReactiveProxyWeb.NotificationHelpers
+  alias ReactiveProxyWeb.PipelinesLive.EditingInside
+  alias ReactiveProxyWeb.PipelinesLive.EditingPanels
+  alias ReactiveProxyWeb.PipelinesLive.EditingPresence
   alias ReactiveProxyWeb.PipelinesLive.EditorSync
   alias ReactiveProxyWeb.PipelinesLive.EditorTree
   alias ReactiveProxyWeb.PipelinesLive.LastMatch
@@ -269,9 +334,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxyWeb.PipelineWriteAccess
 
   # What a read-only editor still answers: the history panel and the
-  # preview are reads (the preview sends and writes nothing).
+  # preview are reads (the preview sends and writes nothing), and so are
+  # where this client is in the editing session, and *Start editing*
+  # (which checks for itself that it may). A watcher points and has a
+  # caret too.
   @read_only_events ~w(toggle_history run_preview set_preview_source preview_sampling
-    preview_full_body preview_inputs_change preview_inputs_reset)
+    preview_full_body preview_inputs_change preview_inputs_reset editing_focus editing_blur
+    editing_cursor editing_start_editing toggle_change_diff toggle_activity_all)
 
   # Events that change nothing the editing session holds: reads, the
   # page's own folding, buffers that are not the pipeline yet, the step
@@ -287,6 +356,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   # No value typed over a recorded input (`Pipelines.PreviewInputs`).
   @no_input_edits %{start: %{}, inner: %{}}
+
+  # The Activity panel keeps as many entries as the session's snapshot
+  # carries.
+  @activity_kept 50
+
+  # How long a folded section's or card's header shows what another
+  # client just did inside it.
+  @note_ms 5_000
 
   # Above this body size the preview runs in the background
   # (`background_preview?/2`).
@@ -387,6 +464,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   def update(%{editing_message: message}, socket),
     do: {:ok, on_session_message(socket, message)}
 
+  # A folded header's note has been shown long enough (`@note_ms`); a
+  # newer note in its place stays.
+  def update(%{editing_note_expired: {region, id}}, socket) do
+    notes =
+      case socket.assigns.editing_notes do
+        %{^region => %{id: ^id}} = notes -> Map.delete(notes, region)
+        notes -> notes
+      end
+
+    {:ok, assign(socket, :editing_notes, notes)}
+  end
+
   # A step editor's change (`notify_step_settings_changed/2`). A key the
   # tree no longer has (the step was removed in between) changes nothing.
   def update(%{step_settings_changed: {key, settings}}, socket) do
@@ -460,6 +549,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     {:ok,
      socket
      |> assign(Map.delete(assigns, :pipeline))
+     |> assign(:read_only_access, Map.get(assigns, :read_only, socket.assigns.read_only_access))
+     |> put_read_only()
      |> assign_preview_target()
      |> refresh_preview()}
   end
@@ -480,6 +571,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       socket
       |> assign(assigns)
       |> assign_new(:read_only, fn -> false end)
+      |> assign(:read_only_access, Map.get(assigns, :read_only, false))
       |> assign(:pipeline, pipeline)
       |> assign(:sections, EditorTree.from_pipeline(pipeline, &stored_skipped/3))
       |> assign(:site, read_site(socket_tenant_id, pipeline))
@@ -544,7 +636,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign_new(:editing_dirty, fn -> false end)
       |> assign_new(:editing_clients, fn -> [] end)
       |> assign_new(:editing_refused, fn -> [] end)
+      |> assign_new(:editing_activity, fn -> [] end)
+      |> assign_new(:editing_activity_all, fn -> false end)
+      |> assign_new(:editing_changes, fn -> [] end)
+      |> assign_new(:editing_change_open, fn -> MapSet.new() end)
+      |> assign_new(:editing_notes, fn -> %{} end)
+      |> assign_new(:editing_focus, fn -> nil end)
+      |> assign_new(:editing_watching, fn -> nil end)
+      |> assign_new(:editing_can_start, fn -> false end)
+      |> assign_new(:session_errors, fn -> %{} end)
+      |> assign_new(:session_form_errors, fn -> [] end)
       |> join_session()
+      |> put_read_only()
       |> refresh_preview()
 
     {:ok, socket}
@@ -585,10 +688,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         do: Sessions.key(tenant_id, :pipeline, given.id),
         else: Sessions.new_key(tenant_id, :pipeline)
 
-    mode = if socket.assigns.read_only, do: :watch, else: :edit
+    mode = if socket.assigns.read_only_access, do: :watch, else: :edit
 
     with {:ok, pid} <- Sessions.open(key, seed: seed(given)),
-         {:ok, client_id, snapshot} <- Session.join(pid, user, mode: mode) do
+         {:ok, client_id, snapshot, watching} <- join_as(pid, user, mode) do
       socket
       |> assign(:editing, %{
         pid: pid,
@@ -597,6 +700,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         doc: snapshot.document,
         rev: snapshot.rev
       })
+      |> assign(:editing_watching, watching)
+      |> put_read_only()
       |> assign_snapshot_state(snapshot)
       |> show_document(snapshot.document)
     else
@@ -612,6 +717,44 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     :exit, reason ->
       Logger.error("PipelinesLive.Editor: the editing session did not answer: #{inspect(reason)}")
       assign(socket, :editing, nil)
+  end
+
+  # Joins in `mode`. Without the `:collaborative_editing` gate a session
+  # takes one editing user: refused, the editor watches instead and names
+  # who edits (`watching`, nil when editing).
+  defp join_as(pid, user, mode) do
+    case Session.join(pid, user, mode: mode) do
+      {:ok, client_id, snapshot} ->
+        {:ok, client_id, snapshot, nil}
+
+      {:error, {:editor_cap, names}} ->
+        Logger.warning(
+          "PipelinesLive.Editor: #{Enum.join(names, ", ")} edits this pipeline and the licence allows one editor, watching"
+        )
+
+        case Session.join(pid, user, mode: :watch) do
+          {:ok, client_id, snapshot} -> {:ok, client_id, snapshot, names}
+          other -> other
+        end
+
+      other ->
+        other
+    end
+  end
+
+  # The editor is read-only for a member who may not write pipelines (the
+  # page's `read_only`, kept as `read_only_access`) and while it watches
+  # someone else edit. The page, whose Update buttons sit outside the
+  # component, hears when watching starts or ends.
+  defp put_read_only(socket) do
+    watching? = not is_nil(socket.assigns[:editing_watching])
+
+    if socket.assigns[:editing_watching_told] != watching?,
+      do: send(self(), {:pipeline_editor_watching, watching?})
+
+    socket
+    |> assign(:read_only, socket.assigns.read_only_access or watching?)
+    |> assign(:editing_watching_told, watching?)
   end
 
   # What a pipeline not saved yet starts with: the fields the page gave the
@@ -632,6 +775,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     |> assign(:editing_diverged, snapshot.diverged)
     |> assign(:editing_dirty, snapshot.dirty)
     |> assign(:editing_clients, snapshot.clients)
+    |> assign(:editing_activity, Map.get(snapshot, :activity, []))
+    |> assign_changes(Map.get(snapshot, :changes, []))
+    |> assign_can_start()
+  end
+
+  # A watcher may start editing once nobody else edits, here or on another
+  # instance, unless it may not write pipelines at all.
+  defp assign_can_start(socket) do
+    me = socket.assigns.editing && socket.assigns.editing.client_id
+
+    can? =
+      not is_nil(socket.assigns.editing_watching) and not socket.assigns.read_only_access and
+        not Enum.any?(socket.assigns.editing_clients, fn client ->
+          client.id != me and to_string(client.mode) == "edit"
+        end)
+
+    assign(socket, :editing_can_start, can?)
   end
 
   # The editor's state from the session's document: the tree (keeping the
@@ -726,13 +886,29 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign(:pipeline, %{socket.assigns.pipeline | conditions: conditions})
 
     case send_ops(editing, ops) do
-      {:ok, rev} ->
+      {:ok, rev, []} ->
         socket
         |> assign(:editing, %{editing | doc: doc, rev: rev})
         |> assign(:editing_dirty, socket.assigns.editing_dirty or ops != [])
         |> apply_renames(ops)
         |> assign(:editing_refused, refused)
         |> show_refusals(refused)
+
+      # Some operations were refused (a node removed in the meantime), the
+      # others landed: the copy is the
+      # session's document with those, and the refused fields show the
+      # session's values again, with the reason on their node.
+      {:ok, rev, session_refused} ->
+        refused_ops = Enum.map(session_refused, &elem(&1, 0))
+        applied = Enum.reject(ops, &(&1 in refused_ops))
+
+        socket
+        |> assign(:editing, %{editing | doc: doc_with(editing.doc, applied), rev: rev})
+        |> assign(:editing_dirty, socket.assigns.editing_dirty or applied != [])
+        |> apply_renames(applied)
+        |> then(&show_document(&1, &1.assigns.editing.doc))
+        |> assign(:editing_refused, [])
+        |> show_refusals(session_refused)
 
       {:error, reason} ->
         Logger.warning(
@@ -745,15 +921,49 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp sync_session(socket), do: socket
 
+  # Sends the operations in order. A refusal of one operation (a node
+  # already gone) does not stop the others; any other refusal does, and
+  # the editor then takes the session's copy.
   defp send_ops(editing, ops) do
-    Enum.reduce_while(ops, {:ok, editing.rev}, fn op, {:ok, _rev} ->
+    ops
+    |> Enum.reduce_while({:ok, editing.rev, []}, fn op, {:ok, last, refused} ->
       case Session.apply(editing.pid, editing.client_id, op) do
-        {:ok, rev} -> {:cont, {:ok, rev}}
-        {:error, reason} -> {:halt, {:error, reason}}
+        {:ok, rev} ->
+          {:cont, {:ok, rev, refused}}
+
+        {:error, :gone = reason} ->
+          Logger.warning(
+            "PipelinesLive.Editor: the editing session refused #{inspect(op["type"])}: #{inspect(reason)}"
+          )
+
+          {:cont, {:ok, last, [{op, reason} | refused]}}
+
+        {:error, reason} ->
+          {:halt, {:error, reason}}
       end
     end)
+    |> case do
+      {:ok, rev, refused} -> {:ok, rev, Enum.reverse(refused)}
+      error -> error
+    end
   catch
     :exit, reason -> {:error, {:session_down, reason}}
+  end
+
+  defp doc_with(doc, ops) do
+    Enum.reduce(ops, doc, fn op, doc ->
+      case Document.apply(doc, op) do
+        {:ok, doc, _applied} ->
+          doc
+
+        {:error, reason} ->
+          Logger.warning(
+            "PipelinesLive.Editor: an operation the session took does not apply to the copy: #{inspect(reason)}"
+          )
+
+          doc
+      end
+    end)
   end
 
   # The form's fields as the document holds them (string keys); a value the
@@ -786,9 +996,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           end
         end)
 
-      assign(socket, :sections, sections)
+      socket
+      |> assign(:sections, sections)
+      |> follow_rename(renames)
     end
   end
+
+  # Where this client is goes by the node's id: typing in its Id field
+  # renames it, so the editor tells the session it is in the new id.
+  defp follow_rename(%{assigns: %{editing_focus: {old, field}}} = socket, renames)
+       when is_map_key(renames, old) do
+    socket
+    |> assign(:editing_focus, nil)
+    |> move_focus(Map.fetch!(renames, old), field)
+  end
+
+  defp follow_rename(socket, _renames), do: socket
 
   # A change the session would refuse (a taken or malformed step id, a
   # plugin moved where it may not run) stays on the page, with the reason
@@ -853,15 +1076,30 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         doc =
           Enum.reduce(entries, editing.doc, fn %{op: op}, doc ->
             case Document.apply(doc, op) do
-              {:ok, doc, _applied} -> doc
-              {:error, _reason} -> doc
+              {:ok, doc, _applied} ->
+                doc
+
+              {:error, reason} ->
+                Logger.warning(
+                  "PipelinesLive.Editor: another client's #{inspect(op["type"])} does not apply to the copy: #{inspect(reason)}"
+                )
+
+                doc
             end
           end)
+
+        before = EditingInside.places(socket.assigns.sections)
 
         socket
         |> assign(:editing, %{editing | doc: doc, rev: rev})
         |> assign(:editing_dirty, true)
+        # A step another client renamed keeps its key (its card, its step
+        # editor and its folding) under the new id: without this the tree
+        # took it for a new node and remounted its card on every keystroke
+        # in the other's Id field.
+        |> apply_renames(Enum.map(entries, & &1.op))
         |> show_document(doc)
+        |> note_inside(entries, before)
         |> refresh_preview()
 
       true ->
@@ -879,8 +1117,31 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp on_session_message(socket, {:diverged, info}), do: assign(socket, :editing_diverged, info)
 
-  defp on_session_message(socket, {:presence, clients}),
-    do: assign(socket, :editing_clients, clients)
+  defp on_session_message(socket, {:presence, clients}) do
+    socket
+    |> assign(:editing_clients, clients)
+    |> assign_can_start()
+    |> push_event("editing:clients", %{ids: Enum.map(clients, & &1.id)})
+  end
+
+  # Another client's pointer or caret: straight on to the EditingFocus
+  # hook, which draws it. No assign, no render.
+  defp on_session_message(socket, {:cursor, info}) do
+    push_event(socket, "editing:cursor", %{
+      client_id: info.client_id,
+      name: info.name,
+      kind: info.kind,
+      position: info.position,
+      color: EditingPresence.solid_color(info.client_id)
+    })
+  end
+
+  defp on_session_message(socket, {:activity, entries}),
+    do: update(socket, :editing_activity, &Enum.take(&1 ++ entries, -@activity_kept))
+
+  defp on_session_message(socket, {:changes, items}), do: assign_changes(socket, items)
+
+  defp on_session_message(socket, {:errors, errors}), do: assign_session_errors(socket, errors)
 
   defp on_session_message(socket, {:committed, _info}), do: assign(socket, :editing_dirty, false)
 
@@ -891,6 +1152,185 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   defp on_session_message(socket, _message), do: socket
+
+  # The session's save check, live: messages about a node go on its card
+  # (by its key), the others above the steps. They replace the previous
+  # check's, never the refusals the editor itself shows.
+  defp assign_session_errors(socket, errors) do
+    keys =
+      socket.assigns.sections
+      |> EditorTree.walk()
+      |> Map.new(fn {node, _list, _index} -> {Map.get(node, :doc_id), node.key} end)
+
+    {by_node, other} =
+      Enum.reduce(errors, {%{}, []}, fn {where, messages}, {by_node, other} ->
+        case Map.fetch(keys, where) do
+          {:ok, key} -> {Map.put(by_node, key, messages), other}
+          :error -> {by_node, other ++ messages}
+        end
+      end)
+
+    socket
+    |> assign(:session_errors, by_node)
+    |> assign(:session_form_errors, other)
+  end
+
+  # The draft's changes (`Editing.DraftDiff`); a diff left open stays open
+  # while its item is still there.
+  defp assign_changes(socket, items) when is_list(items) do
+    keys = MapSet.new(items, & &1.key)
+
+    socket
+    |> assign(:editing_changes, items)
+    |> update(:editing_change_open, &MapSet.intersection(&1, keys))
+  end
+
+  # Another client's operations that land inside a folded section or card:
+  # its header says so, in that client's colour, for `@note_ms`. An
+  # unfolded part shows the change itself.
+  defp note_inside(socket, entries, before) do
+    now = EditingInside.places(socket.assigns.sections)
+    folded = folded_regions(socket.assigns)
+
+    entries
+    |> Enum.flat_map(fn %{op: op} = entry ->
+      op
+      |> EditingInside.touched(before, now)
+      |> Enum.filter(&MapSet.member?(folded, &1))
+      |> Enum.map(&{&1, entry})
+    end)
+    |> Enum.reduce(socket, fn {region, entry}, socket ->
+      {text, code} = EditingInside.note(entry[:by], entry.op)
+      id = System.unique_integer([:positive])
+
+      note = %{
+        id: id,
+        text: text,
+        code: code,
+        color: EditingPresence.name_solid_color(entry[:by], socket.assigns.editing_clients)
+      }
+
+      Phoenix.LiveView.send_update_after(
+        socket.assigns.myself,
+        %{editing_note_expired: {region, id}},
+        @note_ms
+      )
+
+      update(socket, :editing_notes, &Map.put(&1, region, note))
+    end)
+  end
+
+  # The folded sections, cards and branches or catches
+  # (`toggle_section_collapsed`, `toggle_step_collapsed`,
+  # `toggle_part_collapsed`), as regions (`EditingInside`).
+  defp folded_regions(assigns) do
+    sections = Enum.map(assigns.collapsed_sections, &{:section, &1})
+    walked = EditorTree.walk(assigns.sections)
+
+    cards =
+      for {node, _list, _index} <- walked,
+          Map.get(node, :collapsed, false),
+          do: {:card, node.key}
+
+    parts =
+      for {node, _list, _index} <- walked,
+          part <- node_parts(node),
+          Map.get(part, :collapsed, false),
+          do: {:part, part.key}
+
+    MapSet.new(sections ++ cards ++ parts)
+  end
+
+  defp node_parts(%{kind: :choice, branches: branches}), do: branches
+  defp node_parts(%{kind: :try, catches: catches}), do: catches
+  defp node_parts(_step), do: []
+
+  # The save's refusals and the session's live check, per node: the card's
+  # error box shows both.
+  defp node_errors(step_errors, session_errors) do
+    Map.merge(session_errors, step_errors, fn _key, live, saved -> Enum.uniq(saved ++ live) end)
+  end
+
+  # ── where this client is ────────────────────────────────────────────────
+  #
+  # The `EditingFocus` hook reports the node this client is in, and the
+  # field in it (or none); the session shows it to the others. Nothing is
+  # held: the others' fields stay enabled and the last change wins.
+
+  defp move_focus(%{assigns: %{editing: nil}} = socket, _node, _field),
+    do: assign(socket, :editing_focus, nil)
+
+  defp move_focus(socket, node, field) do
+    %{editing: editing, editing_focus: old} = socket.assigns
+    new = if node, do: {node, field}
+
+    if new == old do
+      socket
+    else
+      Session.focus(editing.pid, editing.client_id, node, field)
+      assign(socket, :editing_focus, new)
+    end
+  end
+
+  defp session_call(fun) do
+    fun.()
+  catch
+    :exit, reason ->
+      Logger.error("PipelinesLive.Editor: the editing session did not answer: #{inspect(reason)}")
+      {:error, {:session_down, reason}}
+  end
+
+  defp field_param(field) when is_binary(field) and field != "", do: field
+  defp field_param(_field), do: nil
+
+  # An `editing_cursor` event's kind and position, with only the keys the
+  # session protocol names: a pointer's `rx`/`ry` clamped to 0..1, a
+  # caret's `offset` (and `input`, the text input's index in its field) a
+  # non-negative integer. nil is no pointer or caret.
+  @cursor_name_max 200
+
+  defp cursor_params(%{"kind" => kind} = params) when kind in ["pointer", "caret"] do
+    kind = String.to_existing_atom(kind)
+
+    case cursor_position(kind, Map.get(params, "position")) do
+      {:ok, position} -> {:ok, kind, position}
+      :error -> {:error, "bad #{kind} position"}
+    end
+  end
+
+  defp cursor_params(_params), do: {:error, "bad kind"}
+
+  defp cursor_position(_kind, nil), do: {:ok, nil}
+
+  defp cursor_position(:pointer, %{"node" => node, "rx" => rx, "ry" => ry} = position)
+       when is_number(rx) and is_number(ry) do
+    with {:ok, node, field} <- cursor_place(node, Map.get(position, "field")) do
+      {:ok, %{"node" => node, "field" => field, "rx" => unit(rx), "ry" => unit(ry)}}
+    end
+  end
+
+  defp cursor_position(:caret, %{"node" => node, "offset" => offset} = position)
+       when is_integer(offset) and offset >= 0 do
+    input = Map.get(position, "input", 0)
+
+    with true <- is_integer(input) and input >= 0,
+         {:ok, node, field} <- cursor_place(node, Map.get(position, "field")) do
+      {:ok, %{"node" => node, "field" => field, "offset" => offset, "input" => input}}
+    else
+      _bad -> :error
+    end
+  end
+
+  defp cursor_position(_kind, _position), do: :error
+
+  defp cursor_place(node, field)
+       when is_binary(node) and node != "" and byte_size(node) <= @cursor_name_max and
+              (is_nil(field) or (is_binary(field) and byte_size(field) <= @cursor_name_max)),
+       do: {:ok, node, field_param(field)}
+
+  defp cursor_place(_node, _field), do: :error
+
+  defp unit(value), do: value |> max(0) |> min(1) |> Kernel.*(1.0)
 
   # Save, through the session: the editor's last changes first (a field
   # typed just before Save), then the session stores the working copy.
@@ -1657,7 +2097,98 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # page itself. One pushed by hand changes nothing, not even the form state.
   defp editor_event(event, _params, %{assigns: %{read_only: true}} = socket)
        when event not in @read_only_events do
-    {:noreply, refuse_write(socket, event, read_only_access(socket))}
+    if socket.assigns.read_only_access do
+      {:noreply, refuse_write(socket, event, read_only_access(socket))}
+    else
+      # Watching: someone else edits and the licence allows one editor.
+      names = Enum.join(socket.assigns.editing_watching || [], ", ")
+      Logger.warning("PipelinesLive.Editor refused #{event}: watching while #{names} edits")
+
+      {:noreply,
+       NotificationHelpers.notify_info(
+         socket,
+         "You are watching: #{names} is editing this pipeline."
+       )}
+    end
+  end
+
+  # Where this client is: the field (or node) with the focus.
+  defp editor_event("editing_focus", %{"node" => node} = params, socket) when is_binary(node),
+    do: {:noreply, move_focus(socket, node, field_param(params["field"]))}
+
+  defp editor_event("editing_focus", params, socket) do
+    Logger.warning("PipelinesLive.Editor ignored editing_focus: #{inspect(params)}")
+    {:noreply, socket}
+  end
+
+  defp editor_event("editing_blur", _params, socket), do: {:noreply, move_focus(socket, nil, nil)}
+
+  # This client's mouse pointer or text caret, for the others to see.
+  defp editor_event("editing_cursor", params, socket) do
+    with %{editing: %{pid: pid, client_id: client_id}} <- socket.assigns,
+         {:ok, kind, position} <- cursor_params(params) do
+      Session.cursor(pid, client_id, kind, position)
+    else
+      {:error, reason} ->
+        Logger.warning(
+          "PipelinesLive.Editor ignored editing_cursor (#{reason}): #{inspect(params, limit: 20)}"
+        )
+
+      # Not in a session (it could not be joined): nobody to tell.
+      _no_session ->
+        :ok
+    end
+
+    {:noreply, socket}
+  end
+
+  # *Start editing*, once nobody else edits: the watcher joins as an
+  # editor, then leaves as a watcher.
+  defp editor_event(
+         "editing_start_editing",
+         _params,
+         %{assigns: %{editing: %{} = editing, editing_watching: [_ | _], read_only_access: false}} =
+           socket
+       ) do
+    user = socket.assigns.current_user
+
+    case session_call(fn -> Session.join(editing.pid, user, mode: :edit) end) do
+      {:ok, client_id, snapshot} ->
+        session_call(fn -> Session.leave(editing.pid, editing.client_id) end)
+
+        {:noreply,
+         socket
+         |> assign(:editing, %{
+           editing
+           | client_id: client_id,
+             doc: snapshot.document,
+             rev: snapshot.rev
+         })
+         |> assign(:editing_watching, nil)
+         |> assign(:editing_focus, nil)
+         |> put_read_only()
+         |> assign_snapshot_state(snapshot)
+         |> show_document(snapshot.document)}
+
+      {:error, {:editor_cap, names}} ->
+        Logger.warning(
+          "PipelinesLive.Editor: start editing refused, #{Enum.join(names, ", ")} edits"
+        )
+
+        {:noreply,
+         socket
+         |> assign(:editing_watching, names)
+         |> assign(:editing_can_start, false)}
+
+      {:error, reason} ->
+        Logger.warning("PipelinesLive.Editor: start editing refused: #{inspect(reason)}")
+        {:noreply, socket}
+    end
+  end
+
+  defp editor_event("editing_start_editing", _params, socket) do
+    Logger.warning("PipelinesLive.Editor ignored editing_start_editing: not watching")
+    {:noreply, socket}
   end
 
   # The stored pipeline changed outside the session: *Take theirs* drops
@@ -1913,6 +2444,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   # A section folds to its header (its count in place of its list); adding
   # a node to a folded section unfolds it, so the node is seen.
+  # The Changes panel's *Show diff* of one item.
+  defp editor_event("toggle_change_diff", %{"key" => key}, socket) when is_binary(key) do
+    open = socket.assigns.editing_change_open
+
+    open =
+      if MapSet.member?(open, key), do: MapSet.delete(open, key), else: MapSet.put(open, key)
+
+    {:noreply, assign(socket, :editing_change_open, open)}
+  end
+
+  defp editor_event("toggle_change_diff", params, socket) do
+    Logger.warning("PipelinesLive.Editor ignored toggle_change_diff: #{inspect(params)}")
+    {:noreply, socket}
+  end
+
+  # The Activity panel's *Show all* / *Show fewer*.
+  defp editor_event("toggle_activity_all", _params, socket),
+    do: {:noreply, update(socket, :editing_activity_all, &(not &1))}
+
   defp editor_event("toggle_section_collapsed", %{"name" => name}, socket)
        when name in ["before", "implementation", "after", "on_error"] do
     collapsed = socket.assigns.collapsed_sections
@@ -4114,6 +4664,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   attr :variables_licensed?, :boolean, default: false
   attr :site, :atom, default: :forward
   attr :myself, :any, required: true
+  attr :collab, :map, default: nil, doc: "the editing session's clients (`collab/1`)"
+
+  attr :notes, :map,
+    default: %{},
+    doc: "what another client just did inside a folded section or card, by region"
+
+  attr :live_errors, :map,
+    default: %{},
+    doc:
+      "the editing session's save check, by node key: shown on the card, not handed to the step editor"
 
   attr :var_refs, :map,
     default: %{reads: [], unknown: []},
@@ -4153,6 +4713,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       pivot_place: pivot_place(sections),
       site: assigns.site,
       run: assigns.run,
+      collab: assigns.collab,
+      places: EditingInside.places(sections),
+      notes: assigns.notes,
+      live_errors: assigns.live_errors,
       myself: assigns.myself
     }
 
@@ -4270,21 +4834,29 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               </button>
               <div id={"pipeline-section-#{name}-head"} class="min-w-0 flex-1 basis-56">
                 <h4 class={[
-                  "text-sm font-semibold flex items-center gap-1.5",
+                  "text-sm font-semibold flex h-5 min-w-0 items-center gap-1.5",
                   section_style(name, :title)
                 ]}>
                   <span
                     class={["inline-block w-2 h-2 rounded-full", section_style(name, :dot)]}
                     aria-hidden="true"
                   ></span>
-                  {section_title(name)}
+                  <span class="shrink-0">{section_title(name)}</span>
                   <span
                     :if={name in @collapsed_sections}
                     id={"pipeline-section-#{name}-count"}
-                    class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-white/70 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+                    class="ml-1 inline-flex shrink-0 items-center px-1.5 py-0.5 rounded text-xs font-medium bg-white/70 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
                   >
                     {node_count(Map.get(@sections, name, []))}
                   </span>
+                  <%!-- Folded: who is inside and what just happened there,
+                       on the title's line, never a line of their own. --%>
+                  <.folded_signals
+                    :if={name in @collapsed_sections}
+                    dom={"pipeline-section-#{name}"}
+                    region={{:section, name}}
+                    ctx={@ctx}
+                  />
                 </h4>
                 <p class="text-xs text-gray-600 dark:text-gray-300">{section_note(name)}</p>
               </div>
@@ -4362,6 +4934,55 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       {_index, nil} -> ["implementation"]
       {_index, try_node} -> ["implementation", try_node.key <> "/try"]
     end
+  end
+
+  # On a folded section's or container card's header: chips of the others
+  # inside it (`EditingInside.clients_inside/3`) and the note of what one
+  # of them just did there. One line of a fixed height that cuts off what
+  # does not fit, so the header keeps its size.
+  attr :dom, :string, required: true
+  attr :region, :any, required: true
+  attr :ctx, :map, required: true
+
+  defp folded_signals(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :inside,
+        EditingInside.clients_inside(assigns.ctx.collab, assigns.ctx.places, assigns.region)
+      )
+
+    ~H"""
+    <span class="flex h-5 min-w-0 flex-[0_1000_auto] items-center gap-1 overflow-hidden">
+      <EditingPresence.chips id={"#{@dom}-editing-inside"} clients={@inside} where="inside" />
+      <.folded_note dom={@dom} region={@region} ctx={@ctx} />
+    </span>
+    """
+  end
+
+  attr :dom, :string, required: true
+  attr :region, :any, required: true
+  attr :ctx, :map, required: true
+
+  defp folded_note(assigns) do
+    assigns = assign(assigns, :note, Map.get(assigns.ctx.notes, assigns.region))
+
+    ~H"""
+    <span
+      :if={@note}
+      id={"#{@dom}-editing-note"}
+      data-note-id={@note.id}
+      role="status"
+      class={[
+        "inline-flex h-5 min-w-0 flex-[0_1000_auto] items-center gap-1 px-2 rounded-full text-xs leading-none font-medium text-white whitespace-nowrap overflow-hidden",
+        @note.color
+      ]}
+    >
+      <span class="truncate">
+        {@note.text}<code :if={@note.code} class="ml-1 font-mono">{@note.code}</code>
+      </span>
+    </span>
+    """
   end
 
   defp node_count([]), do: "no steps"
@@ -4563,7 +5184,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp node_card(assigns) do
     %{node: node, ctx: ctx} = assigns
     info = Map.get(ctx.info, node.key, %{id: nil, path: node.key})
-    error? = Map.has_key?(ctx.step_errors, node.key) or Map.has_key?(ctx.field_errors, node.key)
+
+    error? =
+      Map.has_key?(ctx.step_errors, node.key) or Map.has_key?(ctx.field_errors, node.key) or
+        Map.has_key?(ctx.live_errors, node.key)
 
     assigns =
       assigns
@@ -4579,6 +5203,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         :pinned?,
         node.key == ctx.pivot_key or (ctx.pivot_try != nil and node.key == ctx.pivot_try.key)
       )
+      |> assign(
+        :accent,
+        EditingPresence.node_accent(ctx.collab, Map.get(node, :doc_id), ring: not error?)
+      )
 
     ~H"""
     <div
@@ -4586,28 +5214,35 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       data-pipeline-step
       data-node-item
       data-node-key={@node.key}
+      data-editing-node={Map.get(@node, :doc_id)}
       data-node-kind={@node.kind}
       data-plugin={Map.get(@node, :plugin)}
       data-path={@path}
       data-disabled={not @enabled? && "true"}
       data-collapsed={@collapsed? && "true"}
       data-error={@error? && "true"}
-      class={[
-        "p-3 border rounded-md",
-        cond do
-          @error? ->
-            "border-red-400 ring-1 ring-red-400 bg-red-50/40 dark:border-red-500 dark:ring-red-500 dark:bg-red-900/10"
+      class={
+        [
+          "p-3 border rounded-md",
+          cond do
+            @error? ->
+              "border-red-400 ring-1 ring-red-400 bg-red-50/40 dark:border-red-500 dark:ring-red-500 dark:bg-red-900/10"
 
-          not @enabled? ->
-            "border-dashed border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-900 opacity-70"
+            not @enabled? ->
+              "border-dashed border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-900 opacity-70"
 
-          @node.kind == :step ->
-            "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800"
+            @node.kind == :step ->
+              "border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800"
 
-          true ->
-            "border-indigo-200 dark:border-indigo-800 bg-indigo-50/30 dark:bg-indigo-900/10"
-        end
-      ]}
+            true ->
+              "border-indigo-200 dark:border-indigo-800 bg-indigo-50/30 dark:bg-indigo-900/10"
+          end,
+          # Someone else is in this step: a left border and a ring in their
+          # colour (an error keeps its red ring, the border still shows who).
+          @accent
+        ]
+      }
+      data-editing-others={@accent && "true"}
     >
       <div class={["flex items-center justify-between gap-2", not @collapsed? && "mb-2"]}>
         <span class="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium text-gray-800 dark:text-gray-200">
@@ -4638,13 +5273,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           </button>
           <%!-- The title takes the header's free width and toggles the
                card like the chevron (a sibling of it, so a chevron click
-               fires once), as the section headers do. --%>
+               fires once), as the section headers do. It keeps its own
+               width (`flex-[1_1_auto]`): the presence chips after it give
+               way first (`EditingPresence.chips/1`), so a narrow header
+               still shows the step's number, id and plugin. --%>
           <span
             id={"#{@dom}-title"}
             phx-click="toggle_step_collapsed"
             phx-value-key={@node.key}
             phx-target={@ctx.myself}
-            class="min-w-0 flex-1 truncate rounded px-1 -mx-1 py-0.5 cursor-pointer select-none hover:bg-gray-100 dark:hover:bg-gray-700"
+            class="min-w-0 flex-[1_1_auto] truncate rounded px-1 -mx-1 py-0.5 cursor-pointer select-none hover:bg-gray-100 dark:hover:bg-gray-700"
           >
             {@index + 1}. {@effective_id} · {node_name(@node)}
             <.outside_cue
@@ -4657,6 +5295,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               streams={Map.fetch!(@ctx.streaming, @node.key)}
             />
           </span>
+          <EditingPresence.node_chips
+            id={"#{@dom}-editing-clients"}
+            node={Map.get(@node, :doc_id)}
+            collab={@ctx.collab}
+          />
+          <.folded_signals
+            :if={@collapsed? and @node.kind != :step}
+            dom={@dom}
+            region={{:card, @node.key}}
+            ctx={@ctx}
+          />
+          <.folded_note
+            :if={@collapsed? and @node.kind == :step}
+            dom={@dom}
+            region={{:card, @node.key}}
+            ctx={@ctx}
+          />
           <span
             :if={not @enabled?}
             id={"#{@dom}-disabled"}
@@ -4729,7 +5384,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       <.step_errors
         id={"#{@dom}-errors"}
         errors={
-          Enum.reject(settings_errors(@ctx.step_errors, @node.key), &LocationPicker.role_of_error/1)
+          @ctx.step_errors
+          |> node_errors(@ctx.live_errors)
+          |> settings_errors(@node.key)
+          |> Enum.reject(&LocationPicker.role_of_error/1)
         }
       />
 
@@ -4751,18 +5409,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       <%!-- Collapsed, the body is hidden, not dropped: a step editor (a live
            component, with the Lua editor's hook) keeps its state. --%>
       <div id={"#{@dom}-card-body"} class={@collapsed? && "hidden"}>
-        <.step_meta dom={@dom} error?={Map.has_key?(@ctx.field_errors, @node.key)}>
+        <.step_meta
+          dom={@dom}
+          node={Map.get(@node, :doc_id)}
+          collab={@ctx.collab}
+          error?={Map.has_key?(@ctx.field_errors, @node.key)}
+        >
           <.step_id_field
             dom={@dom}
             node={@node}
             placeholder={@effective_id}
             error={field_error(@ctx.field_errors, @node.key, :id)}
+            collab={@ctx.collab}
             myself={@ctx.myself}
           />
           <.step_description_field
             dom={@dom}
             node={@node}
             error={field_error(@ctx.field_errors, @node.key, :description)}
+            collab={@ctx.collab}
             myself={@ctx.myself}
           />
         </.step_meta>
@@ -5168,6 +5833,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp node_name(%{kind: :try}), do: "Try"
   defp node_name(%{plugin: plugin}), do: plugin_name(plugin)
 
+  # The fields each subsection of a card holds, as `data-editing-field`
+  # marks them inside it: who is in one of them shows on the subsection's
+  # heading line (`disclosure/1`, `section_toggle/1`). A plugin's
+  # Configuration holds its settings, one field; its Help holds none.
+  @meta_fields ["step_id", "description"]
+  @advanced_fields ["on_error", "timeout_ms"]
+  @settings_fields ["settings"]
+
   # A plugin step's body: its error policy and timeout, then its plugin's
   # editor, or why it has none.
   attr :node, :map, required: true
@@ -5184,6 +5857,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign(:settings, editor_settings(node.plugin, node.settings, section))
       |> assign(:stoppable?, stoppable?(node.plugin, node.settings, section))
       |> assign(:played_header_names, played_header_names(assigns.ctx.run, assigns.effective_id))
+      |> assign(:node_id, Map.get(node, :doc_id))
+
+    # Who is in the step's settings, for its editor's Configuration line
+    # (`section_toggle/1`); the Advanced line's fields are the card's own.
+    assigns =
+      assigns
+      |> assign(:editing_in, %{
+        node: assigns.node_id,
+        clients: EditingPresence.in_fields(assigns.ctx.collab, assigns.node_id, @settings_fields)
+      })
+      |> assign(:advanced_fields, @advanced_fields)
 
     ~H"""
     <%= case step_state(@node.plugin) do %>
@@ -5198,29 +5882,49 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           kind={if @node.plugin == "upstream", do: :upstream, else: :continue}
         />
       <% {:ok, plugin} -> %>
-        <.live_component
-          module={plugin.editor()}
-          id={"pipeline-step-editor-#{@node.key}"}
-          prefix={@dom}
-          node_key={@node.key}
-          plugin={@node.plugin}
-          section={@section}
-          settings={@settings}
-          errors={settings_errors(@ctx.step_errors, @node.key)}
-          tenant_id={@ctx.tenant_id}
-          read_only={@ctx.read_only}
-          json_paths={@ctx.json_paths}
-          name_hints={@ctx.name_hints}
-          played_header_names={@played_header_names}
-          step_input?={@ctx.step_input?}
-          input_as_recorded?={MapSet.member?(@ctx.as_recorded, @node.key)}
-          starter={Map.get(@node, :generated)}
-          pipelines={@ctx.call_targets}
-          pipeline_id={@ctx.pipeline_id}
-          calls_back={@ctx.calls_back}
-          granted_proxy_users={@ctx.granted_proxy_users}
-          notify={@ctx.myself}
-        />
+        <%!-- A step's settings are one field (they travel as one
+             `set_settings`): the fieldset marks the plugin's whole editor
+             as that field, and the others in it show on its Configuration
+             line (`editing_in`, `section_toggle/1`), or above it for an
+             editor without one (`data-settings-heading` hides these). --%>
+        <fieldset
+          id={"#{@dom}-step-settings"}
+          data-editing-node={Map.get(@node, :doc_id)}
+          data-editing-field="settings"
+          class="group/settings relative min-w-0 border-0 p-0 m-0"
+        >
+          <EditingPresence.in_field
+            collab={@ctx.collab}
+            node={Map.get(@node, :doc_id)}
+            field="settings"
+            class="right-0 top-0 group-has-[[data-settings-heading]]/settings:hidden"
+            overlay
+          />
+          <.live_component
+            module={plugin.editor()}
+            id={"pipeline-step-editor-#{@node.key}"}
+            prefix={@dom}
+            node_key={@node.key}
+            plugin={@node.plugin}
+            section={@section}
+            settings={@settings}
+            errors={settings_errors(@ctx.step_errors, @node.key)}
+            tenant_id={@ctx.tenant_id}
+            read_only={@ctx.read_only}
+            json_paths={@ctx.json_paths}
+            name_hints={@ctx.name_hints}
+            played_header_names={@played_header_names}
+            step_input?={@ctx.step_input?}
+            input_as_recorded?={MapSet.member?(@ctx.as_recorded, @node.key)}
+            starter={Map.get(@node, :generated)}
+            pipelines={@ctx.call_targets}
+            pipeline_id={@ctx.pipeline_id}
+            calls_back={@ctx.calls_back}
+            granted_proxy_users={@ctx.granted_proxy_users}
+            editing_in={@editing_in}
+            notify={@ctx.myself}
+          />
+        </fieldset>
         <.body_transformations_off_note
           :if={@node.key == @ctx.body_note_key and not @ctx.body_transformations?}
           dom={@dom}
@@ -5249,6 +5953,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       label="Advanced"
       error?={not is_nil(field_error(@ctx.field_errors, @node.key, :timeout_ms))}
       class="mt-2"
+      node={@node_id}
+      fields={@advanced_fields}
+      clients={EditingPresence.in_fields(@ctx.collab, @node_id, @advanced_fields)}
     >
       <div class="flex flex-wrap items-end gap-3">
         <div>
@@ -5261,6 +5968,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           <select
             id={"#{@dom}-on-error"}
             name={"step_on_error[#{@node.key}]"}
+            data-editing-node={@node_id}
+            data-editing-field="on_error"
             phx-change="set_step_on_error"
             phx-target={@ctx.myself}
             title="Fail: the error goes to the nearest try, else On error, else the exchange fails. Go on: the failure is recorded and the exchange goes on."
@@ -5276,7 +5985,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             </option>
           </select>
         </div>
-        <div :if={@stoppable?}>
+        <div :if={@stoppable?} class="relative">
           <label
             for={"#{@dom}-timeout"}
             class="block text-xs font-medium text-gray-600 dark:text-gray-300"
@@ -5288,6 +5997,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             id={"#{@dom}-timeout"}
             name={"step_timeout[#{@node.key}]"}
             value={Map.get(@node, :timeout_ms)}
+            data-editing-node={Map.get(@node, :doc_id)}
+            data-editing-field="timeout_ms"
             min="1"
             max="600000"
             placeholder="10000"
@@ -5295,6 +6006,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             phx-target={@ctx.myself}
             phx-debounce="300"
             class="mt-1 w-28 px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          />
+          <EditingPresence.in_field
+            collab={@ctx.collab}
+            node={Map.get(@node, :doc_id)}
+            field="timeout_ms"
           />
         </div>
       </div>
@@ -5315,6 +6031,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       assigns
       |> assign(:types, ConditionEditor.node_types(assigns.section))
       |> assign(:last_branch, length(assigns.node.branches) - 1)
+      |> assign(:meta_fields, @meta_fields)
 
     ~H"""
     <div class="space-y-3">
@@ -5356,11 +6073,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           id={"#{@dom}-branch-#{i}-body"}
           class={["space-y-2", Map.get(branch, :collapsed, false) && "hidden"]}
         >
-          <.disclosure id={"#{@dom}-branch-#{i}-meta"} label="Id & description" class="mb-1">
-            <.branch_id_field dom={"#{@dom}-branch-#{i}"} branch={branch} myself={@ctx.myself} />
+          <.disclosure
+            id={"#{@dom}-branch-#{i}-meta"}
+            label="Id & description"
+            class="mb-1"
+            node={Map.get(branch, :eid)}
+            fields={@meta_fields}
+            clients={EditingPresence.in_fields(@ctx.collab, Map.get(branch, :eid), @meta_fields)}
+          >
+            <.branch_id_field
+              dom={"#{@dom}-branch-#{i}"}
+              branch={branch}
+              collab={@ctx.collab}
+              myself={@ctx.myself}
+            />
             <.branch_description_field
               dom={"#{@dom}-branch-#{i}"}
               branch={branch}
+              collab={@ctx.collab}
               myself={@ctx.myself}
             />
           </.disclosure>
@@ -5501,7 +6231,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           id={"#{@dom}-catch-#{i}-body"}
           class={["space-y-2", Map.get(handler, :collapsed, false) && "hidden"]}
         >
-          <div>
+          <div class="relative">
             <label
               for={"#{@dom}-catch-#{i}-errors"}
               class="block text-xs font-medium text-gray-600 dark:text-gray-300"
@@ -5513,6 +6243,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               id={"#{@dom}-catch-#{i}-errors"}
               name={"catch_errors[#{handler.key}]"}
               value={handler.errors}
+              data-editing-node={Map.get(handler, :eid)}
+              data-editing-field="errors"
               placeholder="Any error (or e.g. timeout, not_found)"
               autocomplete="off"
               spellcheck="false"
@@ -5520,6 +6252,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               phx-target={@ctx.myself}
               phx-debounce="300"
               class="mt-1 w-full px-2 py-1 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            />
+            <EditingPresence.in_field
+              collab={@ctx.collab}
+              node={Map.get(handler, :eid)}
+              field="errors"
             />
           </div>
           <.when_conditions
@@ -5546,6 +6283,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             <select
               id={"#{@dom}-catch-#{i}-then"}
               name={"catch_then[#{handler.key}]"}
+              data-editing-node={Map.get(handler, :eid)}
+              data-editing-field="then"
               phx-change="set_catch_then"
               phx-target={@ctx.myself}
               class="px-2 py-1 text-xs border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
@@ -5684,12 +6423,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # A node's Id and Description fields, collapsed under a toggle
   # (`disclosure/1`); a section whose fields have an error is shown.
   attr :dom, :string, required: true
+  attr :node, :string, default: nil
+  attr :collab, :map, default: nil
   attr :error?, :boolean, required: true
   slot :inner_block, required: true
 
   defp step_meta(assigns) do
+    assigns = assign(assigns, :fields, @meta_fields)
+
     ~H"""
-    <.disclosure id={"#{@dom}-meta"} label="Id & description" error?={@error?} class="mb-2">
+    <.disclosure
+      id={"#{@dom}-meta"}
+      label="Id & description"
+      error?={@error?}
+      class="mb-2"
+      node={@node}
+      fields={@fields}
+      clients={EditingPresence.in_fields(@collab, @node, @fields)}
+    >
       {render_slot(@inner_block)}
     </.disclosure>
     """
@@ -5707,12 +6458,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   after a click, and would hold it open). With `remember`, the
   `RememberCollapse` hook keeps the open or closed state per browser under
   that `localStorage` key and puts it back when the toggle is drawn.
+
+  `clients`, the others in one of its `fields` of `node`
+  (`EditingPresence.in_fields/3`), show on its heading line
+  (`<id>-editing`), open or closed, in a row that never changes the
+  line's height.
   """
   attr :id, :string, required: true
   attr :label, :string, required: true
   attr :error?, :boolean, default: false
   attr :remember, :string, default: nil
   attr :class, :string, default: nil
+  attr :clients, :list, default: []
+  attr :node, :string, default: nil
+  attr :fields, :list, default: nil
   slot :inner_block, required: true
 
   def disclosure(assigns) do
@@ -5732,13 +6491,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             JS.toggle_attribute({"data-open", "true"}, to: "##{@id}")
             |> JS.toggle_attribute({"aria-expanded", "true", "false"})
           }
-          class="flex w-full items-center gap-1 -mx-1 px-1 py-0.5 rounded text-left text-xs font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white"
+          class="flex flex-1 items-center gap-1 -mx-1 px-1 py-0.5 rounded text-left text-xs font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white"
         >
           <.icon
             name="hero-chevron-right"
             class="w-3.5 h-3.5 transition-transform group-data-[open]/meta:rotate-90 group-data-[error]/meta:rotate-90"
           /> {@label}
         </button>
+        <EditingPresence.chips
+          id={"#{@id}-editing"}
+          clients={@clients}
+          node={@node}
+          fields={@fields}
+          where={"in " <> @label}
+          size={:sm}
+        />
       </div>
       <div
         id={"#{@id}-fields"}
@@ -5759,35 +6526,53 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   (`<id>-toggle`) with `JS`, on the client, so LiveView keeps both through
   the re-render every edit brings. The section's content (`<id>-content`)
   hides with `group-data-[collapsed]/code:hidden`.
+
+  `editing` (`%{node, clients}`, what the pipeline editor hands a plugin's
+  editor as `editing_in`) puts the others in the step's settings on the
+  toggle's line (`<id>-editing`), open or closed; the line carries
+  `data-settings-heading`, which hides the settings fieldset's own field
+  chips while it is there.
   """
   attr :id, :string, required: true
   attr :aria_label, :string, default: nil
   attr :class, :string, default: nil
+  attr :editing, :map, default: nil
   slot :inner_block
 
   def section_toggle(assigns) do
     ~H"""
-    <button
-      type="button"
-      id={"#{@id}-toggle"}
-      aria-controls={"#{@id}-content"}
-      aria-expanded="true"
-      aria-label={@aria_label}
-      phx-click={
-        JS.toggle_attribute({"data-collapsed", "true"}, to: "##{@id}")
-        |> JS.toggle_attribute({"aria-expanded", "false", "true"})
-      }
-      class={[
-        "flex w-full items-center gap-1 -mx-1 px-1 py-0.5 rounded text-left text-xs font-medium text-gray-700 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white",
-        @class
-      ]}
-    >
-      <.icon
-        name="hero-chevron-right"
-        class="w-3.5 h-3.5 transition-transform rotate-90 group-data-[collapsed]/code:rotate-0"
+    <div class="flex items-center gap-2" data-settings-heading>
+      <button
+        type="button"
+        id={"#{@id}-toggle"}
+        aria-controls={"#{@id}-content"}
+        aria-expanded="true"
+        aria-label={@aria_label}
+        phx-click={
+          JS.toggle_attribute({"data-collapsed", "true"}, to: "##{@id}")
+          |> JS.toggle_attribute({"aria-expanded", "false", "true"})
+        }
+        class={[
+          "flex flex-1 items-center gap-1 -mx-1 px-1 py-0.5 rounded text-left text-xs font-medium text-gray-700 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white",
+          @class
+        ]}
+      >
+        <.icon
+          name="hero-chevron-right"
+          class="w-3.5 h-3.5 transition-transform rotate-90 group-data-[collapsed]/code:rotate-0"
+        />
+        {render_slot(@inner_block)}
+      </button>
+      <EditingPresence.chips
+        :if={@editing}
+        id={"#{@id}-editing"}
+        clients={@editing.clients}
+        node={@editing.node}
+        fields={["settings"]}
+        where="in this step's configuration"
+        size={:sm}
       />
-      {render_slot(@inner_block)}
-    </button>
+    </div>
     """
   end
 
@@ -5817,7 +6602,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   # The header of a branch or catch: a chevron and a title that fold the
-  # block (`toggle_part_collapsed`), with a summary of what is folded.
+  # block (`toggle_part_collapsed`), with a summary of what is folded. Who
+  # else is in it (on the part, a condition of it or a node inside,
+  # `EditingInside.clients_inside/3`) shows after the title, open or
+  # folded (`<dom>-editing-inside`); folded, so does what one of them just
+  # did there (`<dom>-editing-note`). The title keeps its width; those give
+  # way first.
   attr :dom, :string, required: true
   attr :part, :map, required: true
   attr :label, :string, required: true
@@ -5826,7 +6616,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   attr :ctx, :map, required: true
 
   defp part_header(assigns) do
-    assigns = assign(assigns, :collapsed?, Map.get(assigns.part, :collapsed, false))
+    assigns =
+      assigns
+      |> assign(:collapsed?, Map.get(assigns.part, :collapsed, false))
+      |> assign(
+        :inside,
+        EditingInside.clients_inside(
+          assigns.ctx.collab,
+          assigns.ctx.places,
+          {:part, assigns.part.key}
+        )
+      )
 
     ~H"""
     <span class="flex min-w-0 flex-1 items-center gap-1">
@@ -5852,7 +6652,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         phx-click="toggle_part_collapsed"
         phx-value-key={@part.key}
         phx-target={@ctx.myself}
-        class="min-w-0 flex-1 truncate rounded px-1 -mx-1 py-0.5 cursor-pointer select-none text-xs font-semibold text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
+        class="min-w-0 flex-[1_1_auto] truncate rounded px-1 -mx-1 py-0.5 cursor-pointer select-none text-xs font-semibold text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-700"
       >
         {@label}<span :if={@id_text}> · {@id_text}</span>
         <span
@@ -5862,6 +6662,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         >
           {@summary}
         </span>
+      </span>
+      <span class="flex h-5 min-w-0 flex-[0_1000_auto] items-center gap-1 overflow-hidden">
+        <EditingPresence.chips
+          id={"#{@dom}-editing-inside"}
+          clients={@inside}
+          where={"in " <> String.downcase(@label)}
+          size={:sm}
+        />
+        <.folded_note :if={@collapsed?} dom={@dom} region={{:part, @part.key}} ctx={@ctx} />
       </span>
     </span>
     """
@@ -5889,13 +6698,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   attr :dom, :string, required: true
   attr :branch, :map, required: true
+  attr :collab, :map, default: nil
   attr :myself, :any, required: true
 
   defp branch_id_field(assigns) do
     assigns = assign(assigns, :max_length, Pipelines.Step.max_id_length())
 
     ~H"""
-    <div class="mb-2">
+    <div class="relative mb-2">
       <label for={"#{@dom}-id"} class="block text-xs font-medium text-gray-600 dark:text-gray-300">
         Id <span class="font-normal text-gray-500 dark:text-gray-400">(optional)</span>
       </label>
@@ -5904,6 +6714,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         id={"#{@dom}-id"}
         name={"branch_id[#{@branch.key}]"}
         value={@branch.step_id}
+        data-editing-node={Map.get(@branch, :eid)}
+        data-editing-field="step_id"
         maxlength={@max_length}
         autocomplete="off"
         spellcheck="false"
@@ -5912,19 +6724,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         phx-debounce="300"
         class="mt-1 w-full px-2 py-1 text-sm font-mono border rounded focus:outline-none focus:ring-2 focus:ring-blue-500 border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
       />
+      <EditingPresence.in_field collab={@collab} node={Map.get(@branch, :eid)} field="step_id" />
     </div>
     """
   end
 
   attr :dom, :string, required: true
   attr :branch, :map, required: true
+  attr :collab, :map, default: nil
   attr :myself, :any, required: true
 
   defp branch_description_field(assigns) do
     assigns = assign(assigns, :max_length, Pipelines.Step.max_description_length())
 
     ~H"""
-    <div class="mb-2">
+    <div class="relative mb-2">
       <label
         for={"#{@dom}-description"}
         class="block text-xs font-medium text-gray-600 dark:text-gray-300"
@@ -5935,12 +6749,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         id={"#{@dom}-description"}
         name={"branch_description[#{@branch.key}]"}
         rows="2"
+        data-editing-node={Map.get(@branch, :eid)}
+        data-editing-field="description"
         maxlength={@max_length}
         phx-change="set_branch_description"
         phx-target={@myself}
         phx-debounce="300"
         class="mt-1 w-full px-2 py-1 text-sm border rounded focus:outline-none focus:ring-2 focus:ring-blue-500 border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
       >{Phoenix.HTML.Form.normalize_value("textarea", @branch.description)}</textarea>
+      <EditingPresence.in_field collab={@collab} node={Map.get(@branch, :eid)} field="description" />
     </div>
     """
   end
@@ -5952,13 +6769,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   attr :node, :map, required: true
   attr :placeholder, :string, default: nil
   attr :error, :string, default: nil
+  attr :collab, :map, default: nil
   attr :myself, :any, required: true
 
   defp step_id_field(assigns) do
     assigns = assign(assigns, :max_length, Pipelines.Step.max_id_length())
 
     ~H"""
-    <div class="mb-2">
+    <div class="relative mb-2">
       <label for={"#{@dom}-id"} class="block text-xs font-medium text-gray-600 dark:text-gray-300">
         Id
       </label>
@@ -5967,6 +6785,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         id={"#{@dom}-id"}
         name={"step_id[#{@node.key}]"}
         value={@node.step_id}
+        data-editing-node={Map.get(@node, :doc_id)}
+        data-editing-field="step_id"
         placeholder={@placeholder}
         maxlength={@max_length}
         autocomplete="off"
@@ -5992,6 +6812,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       >
         {@error}
       </p>
+      <EditingPresence.in_field collab={@collab} node={Map.get(@node, :doc_id)} field="step_id" />
     </div>
     """
   end
@@ -6001,13 +6822,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   attr :dom, :string, required: true
   attr :node, :map, required: true
   attr :error, :string, default: nil
+  attr :collab, :map, default: nil
   attr :myself, :any, required: true
 
   defp step_description_field(assigns) do
     assigns = assign(assigns, :max_length, Pipelines.Step.max_description_length())
 
     ~H"""
-    <div class="mb-2">
+    <div class="relative mb-2">
       <label
         for={"#{@dom}-description"}
         class="block text-xs font-medium text-gray-600 dark:text-gray-300"
@@ -6018,6 +6840,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         id={"#{@dom}-description"}
         name={"step_description[#{@node.key}]"}
         rows="2"
+        data-editing-node={Map.get(@node, :doc_id)}
+        data-editing-field="description"
         maxlength={@max_length}
         phx-change="set_step_description"
         phx-target={@myself}
@@ -6040,6 +6864,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       >
         {@error}
       </p>
+      <EditingPresence.in_field collab={@collab} node={Map.get(@node, :doc_id)} field="description" />
     </div>
     """
   end
@@ -6550,9 +7375,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     """
   end
 
+  # What the editor shows of the editing session's other clients: built
+  # once per render, handed to every card and field that shows who is in
+  # it.
+  defp collab(assigns) do
+    editing = assigns[:editing]
+
+    %{
+      me: editing && editing.client_id,
+      clients: assigns[:editing_clients] || []
+    }
+  end
+
   @impl true
   def render(assigns) do
-    assigns = assign(assigns, :previous, previous_sections(assigns))
+    assigns =
+      assigns
+      |> assign(:previous, previous_sections(assigns))
+      |> assign(:collab, collab(assigns))
 
     ~H"""
     <div
@@ -6587,8 +7427,33 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         <% end %>
       </div>
 
+      <div
+        :if={@editing}
+        id="editing-presence-row"
+        class="mb-3 flex h-6 min-w-0 items-center gap-2 overflow-hidden"
+      >
+        <EditingPresence.header clients={@editing_clients} me={@editing.client_id} />
+      </div>
+
+      <.callout :if={@editing_watching} id="editing-watching" kind={:info} class="mb-4">
+        <p :if={not @editing_can_start}>
+          {Enum.join(@editing_watching, ", ")} is editing this pipeline. You are watching.
+        </p>
+        <p :if={@editing_can_start}>Nobody is editing this pipeline now. You are watching.</p>
+        <button
+          :if={@editing_can_start}
+          type="button"
+          id="editing-start-editing"
+          phx-click="editing_start_editing"
+          phx-target={@myself}
+          class="mt-2 px-3 py-1 text-sm font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white"
+        >
+          Start editing
+        </button>
+      </.callout>
+
       <p
-        :if={@read_only}
+        :if={@read_only_access}
         id="pipeline-editor-read-only-note"
         class="text-sm text-gray-600 dark:text-gray-300 mb-4"
       >
@@ -6637,12 +7502,26 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         </div>
       </.callout>
 
+      <%!-- The note's line is kept while the editor edits in a session,
+           empty until the draft has changes: another client's first
+           change must not push the editor down. --%>
       <p
         :if={@editing_dirty and is_nil(@editing_diverged) and not @read_only}
         id="editing-draft-note"
         class="text-xs text-gray-500 dark:text-gray-400 mb-2"
       >
         Unsaved changes are kept as a draft until you save or discard them.
+      </p>
+      <p
+        :if={
+          not is_nil(@editing) and not (@editing_dirty and is_nil(@editing_diverged)) and
+            not @read_only
+        }
+        id="editing-draft-note-space"
+        aria-hidden="true"
+        class="invisible text-xs mb-2"
+      >
+        &nbsp;
       </p>
 
       <.variable_warnings warnings={@variable_warnings} />
@@ -6668,10 +7547,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           </form>
           <form
             id="pipeline-editor-form"
+            phx-hook="EditingFocus"
             phx-target={@myself}
             phx-change="validate"
             phx-submit="save"
-            class="space-y-4"
+            class="relative space-y-4"
           >
             <%!-- Two-column layout on large screens, single column on mobile.
              A fieldset so that one attribute disables every field and button
@@ -6723,7 +7603,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     last_match_exchange_id={last_match_exchange_id(@last_match)}
                     myself={@myself}
                   />
-                  <div>
+                  <div class="relative">
                     <label
                       for="pipeline_name"
                       class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
@@ -6735,14 +7615,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       id="pipeline_name"
                       name="pipeline[name]"
                       value={@form[:name].value}
+                      data-editing-node="meta"
+                      data-editing-field="name"
                       phx-debounce="300"
                       required
                       class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                       placeholder="Enter pipeline name"
                     />
+                    <EditingPresence.in_field collab={@collab} node="meta" field="name" />
                   </div>
 
-                  <div>
+                  <div class="relative">
                     <label
                       for="pipeline_description"
                       class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
@@ -6753,13 +7636,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       id="pipeline_description"
                       name="pipeline[description]"
                       rows="2"
+                      data-editing-node="meta"
+                      data-editing-field="description"
                       phx-debounce="300"
                       class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                       placeholder="Enter pipeline description"
                     >{@form[:description].value}</textarea>
+                    <EditingPresence.in_field collab={@collab} node="meta" field="description" />
                   </div>
 
-                  <div>
+                  <div class="relative">
                     <label
                       for="pipeline_priority"
                       class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
@@ -6773,14 +7659,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       value={@form[:priority].value}
                       min="1"
                       max="1000"
+                      data-editing-node="meta"
+                      data-editing-field="priority"
                       phx-debounce="300"
                       required
                       class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                       placeholder="100"
                     />
+                    <EditingPresence.in_field collab={@collab} node="meta" field="priority" />
                   </div>
 
-                  <div>
+                  <div class="relative">
                     <label
                       for="pipeline_deadline_ms"
                       class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
@@ -6794,10 +7683,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       value={@form[:deadline_ms].value}
                       min="1"
                       max="600000"
+                      data-editing-node="meta"
+                      data-editing-field="deadline_ms"
                       phx-debounce="300"
                       class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                       placeholder="10000"
                     />
+                    <EditingPresence.in_field collab={@collab} node="meta" field="deadline_ms" />
                     <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
                       The steps' time budget per exchange, across the request and the response; the wait for the upstream does not count.
                     </p>
@@ -6810,7 +7702,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     </p>
                   </div>
 
-                  <div>
+                  <div class="relative">
                     <label
                       for="pipeline_body_max_bytes"
                       class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
@@ -6823,10 +7715,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       name="pipeline[body_max_bytes]"
                       value={@form[:body_max_bytes].value}
                       min="0"
+                      data-editing-node="meta"
+                      data-editing-field="body_max_bytes"
                       phx-debounce="300"
                       class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                       placeholder="Tenant's body inspection cap"
                     />
+                    <EditingPresence.in_field collab={@collab} node="meta" field="body_max_bytes" />
                     <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
                       The largest body this pipeline's body steps take; 0 for no limit, empty for the tenant's body inspection cap. A body past the tenant's spool threshold is written to disk while the steps run. A limit above 16 MiB must refuse.
                     </p>
@@ -6887,7 +7782,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     <div class="space-y-2">
                       <div
                         :for={{key, value} <- Enum.sort(Map.get(@pipeline, :labels, %{}))}
-                        class="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-800 rounded"
+                        class="relative flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-800 rounded"
                       >
                         <span class="text-sm font-medium text-gray-700 dark:text-gray-300 min-w-0 flex-shrink-0">
                           {key}:
@@ -6896,6 +7791,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                           type="text"
                           name={"label_value_#{key}"}
                           value={value}
+                          data-editing-node="labels"
+                          data-editing-field={key}
                           phx-blur="update_label_value"
                           phx-value-key={key}
                           phx-target={@myself}
@@ -6911,6 +7808,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                         >
                           <.icon name="hero-trash" class="h-3 w-3" />
                         </button>
+                        <EditingPresence.in_field
+                          collab={@collab}
+                          node="labels"
+                          field={key}
+                          class="right-8 -top-2"
+                        />
                       </div>
 
                       <%!-- Not a <form>: nesting forms is invalid HTML and would break
@@ -6966,7 +7869,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       />
                     </div>
 
-                    <.host_pattern_field form={@form} myself={@myself} class="mb-4" />
+                    <%!-- The host pattern is one field: its two choices and
+                         the pattern travel as one `set_meta`. --%>
+                    <fieldset
+                      id="pipeline-host-editing-field"
+                      data-editing-node="meta"
+                      data-editing-field="host_pattern"
+                      class="relative min-w-0 border-0 p-0 m-0"
+                    >
+                      <.host_pattern_field form={@form} myself={@myself} class="mb-4" />
+                      <%!-- Between the label and the host choices. --%>
+                      <EditingPresence.in_field
+                        collab={@collab}
+                        node="meta"
+                        field="host_pattern"
+                        class="left-28 top-0.5"
+                      />
+                    </fieldset>
 
                     <ConditionEditor.rows
                       conditions={Map.get(@pipeline, :conditions) || %{}}
@@ -6991,10 +7910,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                   data-editor-content="pipeline"
                   class="min-w-0 space-y-4"
                 >
+                  <.callout
+                    :if={@session_form_errors != []}
+                    id="editing-session-errors"
+                    kind={:error}
+                    size={:sm}
+                  >
+                    <p :for={message <- @session_form_errors}>{message}</p>
+                  </.callout>
                   <.pipeline_sections
                     sections={@sections}
                     previous={@previous}
                     step_errors={@step_errors}
+                    live_errors={@session_errors}
+                    collab={@collab}
+                    notes={@editing_notes}
                     tenant_id={@tenant_id}
                     read_only={@read_only}
                     json_paths={@json_paths}
@@ -7032,6 +7962,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                 </div>
               </div>
             </fieldset>
+            <%!-- The others' mouse pointers and text carets, drawn by the
+                 EditingFocus hook over the form (relative to this layer). It
+                 takes no clicks and patches leave it alone. Last child, so
+                 the form's space-y leaves it no margin. --%>
+            <div
+              id="editing-cursors"
+              phx-update="ignore"
+              aria-hidden="true"
+              class="pointer-events-none absolute inset-0 z-30 overflow-hidden"
+              style="margin: 0"
+            >
+            </div>
           </form>
         </div>
 
@@ -7090,6 +8032,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           </div>
         </aside>
       </div>
+
+      <EditingPanels.changes
+        :if={@editing}
+        items={@editing_changes}
+        clients={@editing_clients}
+        open={@editing_change_open}
+        target={@myself}
+      />
+
+      <EditingPanels.activity
+        :if={@editing}
+        activity={@editing_activity}
+        clients={@editing_clients}
+        all?={@editing_activity_all}
+        target={@myself}
+      />
 
       <%!-- Version History Panel --%>
       <%= if @show_history && Map.get(@pipeline, :id) && ReactiveProxy.Licensing.feature_enabled?(:version_history) do %>

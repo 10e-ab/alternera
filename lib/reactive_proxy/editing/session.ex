@@ -17,9 +17,43 @@ defmodule ReactiveProxy.Editing.Session do
     * `{:diverged, info}` — the stored document changed outside the
       session (`info`: `by`, `at`, `version_id`);
     * `{:committed, info}` — the document was saved;
-    * `{:presence, clients}`;
+    * `{:presence, clients}` — local clients and, from their
+      `Editing.Client` rows, clients of other instances (`remote: true`),
+      each with where it is and what it is typing in;
+    * `{:activity, [entry]}` — an operation or an outside change was
+      logged (a resync's snapshot carries the activity instead);
+    * `{:changes, items}` — what the draft changes against the stored
+      pipeline, and who changed each item (`Editing.DraftDiff`); sent when
+      it changed;
     * `:discarded` — the draft is gone (discarded, or its document
       deleted); the session stops.
+
+  ## Where everyone is
+
+  Nothing is locked: two clients may change the same field, and the later
+  change wins. What the session shares instead is where each client is
+  (`focus/4`: a node, and a field in it, or nil) and what it is typing in:
+  an operation that sets a field (`Editing.Fields.keys_of/1`) marks its
+  client as typing in that field for `typing_ms` (default 3 s,
+  `:editing_typing_ms`), renewed by each further change. Neither is
+  persisted or logged. Mouse pointers and text carets (`cursor/4`) are
+  passed straight on to the other clients and not kept at all.
+
+  ## Editors, watchers and the licence
+
+  Without the `:collaborative_editing` gate a session takes one editing
+  user, counting editors of other instances by their rows; a second is
+  refused with `{:editor_cap, names}` and may watch. The gate is read at
+  every join, so a lapse never throws anyone out.
+
+  ## Other instances
+
+  Every `heartbeat_ms` (default 15 s, `:editing_heartbeat_ms`) the
+  session writes its clients' `Editing.Client` rows, deletes the
+  tenant's rows not seen for 90 seconds and reads the other instances'
+  rows of its document. While any exist it reads the draft row every
+  `poll_ms` (default 5 s, `:editing_poll_ms`) and resyncs its clients
+  when another instance's session moved it.
 
   ## The draft row
 
@@ -54,19 +88,41 @@ defmodule ReactiveProxy.Editing.Session do
 
   alias ReactiveProxy.Accounts.ApiKey
   alias ReactiveProxy.Editing.Access, as: EditingAccess
+  alias ReactiveProxy.Editing.Client, as: ClientRow
   alias ReactiveProxy.Editing.Document
   alias ReactiveProxy.Editing.Draft
+  alias ReactiveProxy.Editing.DraftDiff
+  alias ReactiveProxy.Editing.Fields
+  alias ReactiveProxy.InstanceIdentity
+  alias ReactiveProxy.Licensing
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.Validation
   alias ReactiveProxy.SystemActor
 
   @call_timeout 15_000
   @default_idle_ms :timer.minutes(10)
+  @default_heartbeat_ms 15_000
+  @default_poll_ms 5_000
+  @default_typing_ms 3_000
+  @activity_cap 50
   @persist_attempts 3
 
   defmodule Client do
     @moduledoc false
-    defstruct [:id, :pid, :ref, :actor, :name, :client_kind, :mode, :focus, :joined_at]
+    defstruct [
+      :id,
+      :pid,
+      :ref,
+      :actor,
+      :name,
+      :client_kind,
+      :mode,
+      :focus,
+      :field,
+      :typing,
+      :typing_ref,
+      :joined_at
+    ]
   end
 
   defstruct [
@@ -83,9 +139,18 @@ defmodule ReactiveProxy.Editing.Session do
     :diverged,
     :idle_ms,
     :idle_timer,
+    :heartbeat_ms,
+    :poll_ms,
+    :typing_ms,
+    :poll_timer,
     seed: %{},
     errors: %{},
-    clients: %{}
+    clients: %{},
+    remote: %{},
+    activity: [],
+    log: [],
+    changes: [],
+    base_cache: nil
   ]
 
   # ── API ─────────────────────────────────────────────────────────────────
@@ -110,9 +175,22 @@ defmodule ReactiveProxy.Editing.Session do
   def apply(session, client_id, op),
     do: GenServer.call(session, {:apply, client_id, op}, @call_timeout)
 
-  @doc "Where the client is: a node id, `node:field`, or nil."
-  @spec focus(pid(), String.t(), String.t() | nil) :: :ok
-  def focus(session, client_id, target), do: GenServer.cast(session, {:focus, client_id, target})
+  @doc """
+  Where the client is: a node id (`"meta"` for the pipeline's own fields,
+  `"labels"` for a label) and the field in it, or nil for both.
+  """
+  @spec focus(pid(), String.t(), String.t() | nil, String.t() | nil) :: :ok
+  def focus(session, client_id, node, field \\ nil),
+    do: GenServer.cast(session, {:focus, client_id, node, field})
+
+  @doc """
+  Where the client's mouse pointer (`:pointer`) or text caret (`:caret`)
+  is, passed on to the other clients as `{:cursor, info}`; nil when it has
+  none. Not kept, not persisted: a client sends it as it moves.
+  """
+  @spec cursor(pid(), String.t(), :pointer | :caret, map() | nil) :: :ok
+  def cursor(session, client_id, kind, position) when kind in [:pointer, :caret],
+    do: GenServer.cast(session, {:cursor, client_id, kind, position})
 
   @doc """
   Saves the working copy. `close: true` also leaves. Returns
@@ -150,21 +228,26 @@ defmodule ReactiveProxy.Editing.Session do
     Process.put(:"$callers", Keyword.get(opts, :callers, []))
     Enum.each(Keyword.get(opts, :pdict, []), fn {k, v} -> Process.put(k, v) end)
 
+    setting = fn name, env, default ->
+      Keyword.get_lazy(opts, name, fn -> Application.get_env(:reactive_proxy, env, default) end)
+    end
+
     state = %__MODULE__{
       key: key,
       seed: Keyword.get(opts, :seed, %{}),
       tenant_id: tenant_id,
       kind: kind,
       document_id: document_id,
-      idle_ms:
-        Keyword.get_lazy(opts, :idle_ms, fn ->
-          Application.get_env(:reactive_proxy, :editing_idle_ms, @default_idle_ms)
-        end)
+      idle_ms: setting.(:idle_ms, :editing_idle_ms, @default_idle_ms),
+      heartbeat_ms: setting.(:heartbeat_ms, :editing_heartbeat_ms, @default_heartbeat_ms),
+      poll_ms: setting.(:poll_ms, :editing_poll_ms, @default_poll_ms),
+      typing_ms: setting.(:typing_ms, :editing_typing_ms, @default_typing_ms)
     }
 
     case load(state) do
       {:ok, state} ->
         Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "pipelines:#{tenant_id}")
+        Process.send_after(self(), :heartbeat, state.heartbeat_ms)
         {:ok, schedule_idle(state)}
 
       {:error, reason} ->
@@ -183,6 +266,9 @@ defmodule ReactiveProxy.Editing.Session do
         :watch -> EditingAccess.watch(actor, state.tenant_id)
       end
 
+    access =
+      if access == :granted and mode == :edit, do: editor_cap(state, actor), else: access
+
     if access == :granted do
       pid = Keyword.fetch!(opts, :pid)
 
@@ -198,11 +284,12 @@ defmodule ReactiveProxy.Editing.Session do
       }
 
       state = cancel_idle(%{state | clients: Map.put(state.clients, client.id, client)})
+      upsert_row(state, client)
       broadcast(state, {:presence, client_list(state)})
       {:reply, {:ok, client.id, snapshot_of(state)}, state}
     else
       Logger.warning(
-        "Editing session #{inspect(state.key)}: #{mode} refused for #{inspect(actor_id(actor))} (#{access})"
+        "Editing session #{inspect(state.key)}: #{mode} refused for #{inspect(actor_id(actor))} (#{inspect(access)})"
       )
 
       {:reply, {:error, access}, state}
@@ -214,8 +301,14 @@ defmodule ReactiveProxy.Editing.Session do
 
     with {:ok, client} <- editor(state, client_id),
          {:ok, document, applied} <- Document.apply(state.document, op),
-         {:ok, state, how} <- persist(state, client, op, document, applied, @persist_attempts) do
-      state = state |> announce(how) |> revalidate()
+         {:ok, state, how, entry} <-
+           persist(state, client, op, document, applied, @persist_attempts) do
+      state =
+        state
+        |> typing(client_id, op)
+        |> log_activity(entry, how)
+        |> announce(how)
+        |> revalidate()
 
       :telemetry.execute(
         [:reactive_proxy, :editing, :op],
@@ -248,8 +341,8 @@ defmodule ReactiveProxy.Editing.Session do
     do: handle_call({:commit, client_id, [force: true]}, from, state)
 
   def handle_call({:resolve, client_id, :take_theirs}, _from, state) do
-    with {:ok, _client} <- editor(state, client_id),
-         {:ok, state} <- take_stored(state, "take theirs") do
+    with {:ok, client} <- editor(state, client_id),
+         {:ok, state} <- take_stored(state, "take theirs", client.name) do
       {:reply, {:ok, snapshot_of(state)}, state}
     else
       {:error, reason} -> {:reply, {:error, reason}, state}
@@ -258,7 +351,7 @@ defmodule ReactiveProxy.Editing.Session do
 
   def handle_call({:discard, client_id}, _from, state) do
     case editor(state, client_id) do
-      {:ok, _client} -> discard_draft(state)
+      {:ok, client} -> discard_draft(state, client)
       {:error, reason} -> {:reply, {:error, reason}, state}
     end
   end
@@ -271,11 +364,33 @@ defmodule ReactiveProxy.Editing.Session do
   def handle_call(:snapshot, _from, state), do: {:reply, snapshot_of(state), state}
 
   @impl true
-  def handle_cast({:focus, client_id, target}, state) do
+  def handle_cast({:focus, client_id, node, field}, state) do
+    case state.clients do
+      %{^client_id => %Client{focus: ^node, field: ^field}} ->
+        {:noreply, state}
+
+      %{^client_id => client} ->
+        client = %{client | focus: node, field: field}
+        state = %{state | clients: Map.put(state.clients, client_id, client)}
+        broadcast(state, {:presence, client_list(state)})
+        {:noreply, state}
+
+      _ ->
+        {:noreply, state}
+    end
+  end
+
+  def handle_cast({:cursor, client_id, kind, position}, state) do
     case state.clients do
       %{^client_id => client} ->
-        state = %{state | clients: Map.put(state.clients, client_id, %{client | focus: target})}
-        broadcast(state, {:presence, client_list(state)})
+        message =
+          {:cursor, %{client_id: client_id, name: client.name, kind: kind, position: position}}
+
+        Enum.each(state.clients, fn
+          {^client_id, _client} -> :ok
+          {_id, other} -> send(other.pid, {:editing, state.key, message})
+        end)
+
         {:noreply, state}
 
       _ ->
@@ -288,6 +403,26 @@ defmodule ReactiveProxy.Editing.Session do
     case Enum.find(state.clients, fn {_id, client} -> client.ref == ref end) do
       {client_id, _client} -> {:noreply, state |> drop_client(client_id) |> schedule_idle()}
       nil -> {:noreply, state}
+    end
+  end
+
+  def handle_info(:heartbeat, state) do
+    Process.send_after(self(), :heartbeat, state.heartbeat_ms)
+    {:noreply, beat(state)}
+  end
+
+  def handle_info(:poll, state), do: {:noreply, poll(%{state | poll_timer: nil})}
+
+  def handle_info({:typing_done, client_id, ref}, state) do
+    case state.clients do
+      %{^client_id => %Client{typing_ref: ^ref} = client} ->
+        client = %{client | typing: nil, typing_ref: nil}
+        state = %{state | clients: Map.put(state.clients, client_id, client)}
+        broadcast(state, {:presence, client_list(state)})
+        {:noreply, state}
+
+      _ ->
+        {:noreply, state}
     end
   end
 
@@ -349,13 +484,13 @@ defmodule ReactiveProxy.Editing.Session do
     end
   end
 
-  defp discard_draft(state) do
+  defp discard_draft(state, client) do
     if new_document?(state) do
       destroy_draft(state)
       broadcast(state, :discarded)
       {:stop, :normal, :ok, state}
     else
-      case take_stored(state, "discard") do
+      case take_stored(state, "discard", client.name) do
         {:ok, state} -> {:reply, :ok, state}
         {:error, reason} -> {:reply, {:error, reason}, state}
       end
@@ -386,6 +521,8 @@ defmodule ReactiveProxy.Editing.Session do
         dirty: draft.dirty,
         base_updated_at: draft.base_updated_at,
         base_version_id: draft.base_version_id,
+        activity: Enum.take(draft.log || [], -@activity_cap),
+        log: draft.log || [],
         diverged:
           draft.diverged_at &&
             %{by: draft.diverged_by, at: draft.diverged_at, version_id: nil}
@@ -490,16 +627,17 @@ defmodule ReactiveProxy.Editing.Session do
   # reloaded and the operation applied again on it.
   defp persist(state, client, op, document, applied, attempts) do
     rev = state.rev + 1
+    entry = entry(client, applied, rev)
 
     case update_draft(state, :apply_op, %{
            base_rev: state.rev,
            document: document,
-           entry: entry(client, applied, rev),
+           entry: entry,
            last_editor: client.name
          }) do
       {:ok, _draft} ->
         {:ok, %{state | document: document, rev: rev, dirty: true},
-         {:ops, [%{op: applied, by: client.name, at: now_iso(), rev: rev}]}}
+         {:ops, [%{op: applied, by: client.name, at: now_iso(), rev: rev}]}, entry}
 
       {:error, :stale} when attempts > 1 ->
         :telemetry.execute([:reactive_proxy, :editing, :resync], %{count: 1}, %{
@@ -533,7 +671,7 @@ defmodule ReactiveProxy.Editing.Session do
     case Document.apply(state.document, op) do
       {:ok, document, applied} ->
         case persist(state, client, op, document, applied, attempts) do
-          {:ok, state, _how} -> {:ok, state, :resync}
+          {:ok, state, _how, entry} -> {:ok, state, :resync, entry}
           other -> other
         end
 
@@ -555,7 +693,9 @@ defmodule ReactiveProxy.Editing.Session do
   end
 
   defp entry(client, op, rev) do
-    # What and where, never a value: settings can hold secrets.
+    # What and where, never a value: settings can hold secrets. A new
+    # node's id and a renamed node's new id are names, not values, and are
+    # what lets `Editing.DraftDiff` tell who added or renamed it.
     %{
       "at" => now_iso(),
       "by" => client.name,
@@ -565,7 +705,17 @@ defmodule ReactiveProxy.Editing.Session do
       "field" => op["field"],
       "rev" => rev
     }
+    |> put_name(op)
   end
+
+  defp put_name(entry, %{"type" => "insert_node", "node" => %{"id" => id}}) when is_binary(id),
+    do: Map.put(entry, "node", id)
+
+  defp put_name(entry, %{"type" => "set_node", "field" => "step_id", "value" => id})
+       when is_binary(id),
+       do: Map.put(entry, "to", id)
+
+  defp put_name(entry, _op), do: entry
 
   # The save check, as the editor shows it: messages by node id, else by
   # field.
@@ -588,7 +738,31 @@ defmodule ReactiveProxy.Editing.Session do
       end
 
     if errors != state.errors, do: broadcast(state, {:errors, errors})
-    %{state | errors: errors}
+    rechange(%{state | errors: errors})
+  end
+
+  # What the draft changes against the stored pipeline, and who changed
+  # what (`Editing.DraftDiff`); sent when it changed.
+  defp rechange(state) do
+    {base, cache} = base_document(state)
+    changes = DraftDiff.diff(base, state.document, state.log)
+    if changes != state.changes, do: broadcast(state, {:changes, changes})
+    %{state | changes: changes, base_cache: cache}
+  end
+
+  # The stored pipeline as a document, rebuilt only when it changed.
+  defp base_document(%{stored: nil} = state) do
+    case state.base_cache do
+      {:new, doc} -> {doc, state.base_cache}
+      _ -> state.seed |> Document.new() |> then(&{&1, {:new, &1}})
+    end
+  end
+
+  defp base_document(%{stored: stored} = state) do
+    case state.base_cache do
+      {%DateTime{} = at, doc} when at == stored.updated_at -> {doc, state.base_cache}
+      _ -> stored |> Document.from_stored() |> then(&{&1, {stored.updated_at, &1}})
+    end
   end
 
   # ── saving ──────────────────────────────────────────────────────────────
@@ -698,13 +872,13 @@ defmodule ReactiveProxy.Editing.Session do
          {:base_moved, latest_version(state) || %{by: "someone", at: nil, version_id: nil}}}
   end
 
-  defp take_stored(state, why) do
+  defp take_stored(state, why, by) do
     case read_stored(state) do
       {:ok, %Pipeline{} = stored} ->
         state = %{state | stored: stored}
 
         with {:ok, state} <-
-               rebase(state, stored, latest_version(state)[:version_id], nil, why) do
+               rebase(state, stored, latest_version(state)[:version_id], by, why) do
           broadcast(state, {:resync, snapshot_of(state)})
           {:ok, state}
         end
@@ -720,13 +894,14 @@ defmodule ReactiveProxy.Editing.Session do
   # The draft back on the stored document: rev advanced, nothing unsaved.
   defp rebase(state, stored, version_id, by, why) do
     document = Document.from_stored(stored)
+    entry = %{"at" => now_iso(), "by" => by, "type" => why, "rev" => state.rev + 1}
 
     case update_draft(state, :rebase, %{
            base_rev: state.rev,
            document: document,
            base_updated_at: stored.updated_at,
            base_version_id: version_id,
-           entry: %{"at" => now_iso(), "by" => by, "type" => why, "rev" => state.rev + 1},
+           entry: entry,
            last_editor: by
          }) do
       {:ok, _draft} ->
@@ -740,7 +915,8 @@ defmodule ReactiveProxy.Editing.Session do
             diverged: nil
         }
 
-        {:ok, revalidate(state)}
+        # Every rebase is followed by a resync, whose snapshot carries it.
+        {:ok, state |> log_activity(entry, :resync) |> revalidate()}
 
       {:error, :stale} ->
         case read_draft(state) do
@@ -769,7 +945,7 @@ defmodule ReactiveProxy.Editing.Session do
           cond do
             same_time?(stored.updated_at, state.base_updated_at) -> state
             state.dirty and state.diverged == nil -> mark_diverged(%{state | stored: stored})
-            state.dirty -> %{state | stored: stored}
+            state.dirty -> rechange(%{state | stored: stored})
             true -> rebase_quietly(state, stored)
           end
 
@@ -829,7 +1005,12 @@ defmodule ReactiveProxy.Editing.Session do
     end
 
     broadcast(state, {:diverged, info})
-    %{state | diverged: info}
+
+    log_activity(
+      rechange(%{state | diverged: info}),
+      %{"at" => now_iso(), "by" => info.by, "type" => "diverged", "rev" => state.rev},
+      :broadcast
+    )
   end
 
   # ── the draft row ───────────────────────────────────────────────────────
@@ -911,6 +1092,7 @@ defmodule ReactiveProxy.Editing.Session do
 
       {client, clients} ->
         Process.demonitor(client.ref, [:flush])
+        delete_row(state, client_id)
         state = %{state | clients: clients}
         broadcast(state, {:presence, client_list(state)})
         state
@@ -918,10 +1100,17 @@ defmodule ReactiveProxy.Editing.Session do
   end
 
   defp client_list(state) do
-    state.clients
-    |> Map.values()
-    |> Enum.sort_by(& &1.joined_at, DateTime)
-    |> Enum.map(&Map.take(&1, [:id, :name, :client_kind, :mode, :focus]))
+    local =
+      state.clients
+      |> Map.values()
+      |> Enum.sort_by(& &1.joined_at, DateTime)
+      |> Enum.map(fn client ->
+        client
+        |> Map.take([:id, :name, :client_kind, :mode, :focus, :field])
+        |> Map.merge(%{typing: typing_wire(client.typing), remote: false})
+      end)
+
+    local ++ (state.remote |> Map.values() |> Enum.sort_by(& &1.id))
   end
 
   defp broadcast(state, message) do
@@ -939,10 +1128,262 @@ defmodule ReactiveProxy.Editing.Session do
       rev: state.rev,
       dirty: state.dirty,
       errors: state.errors,
+      activity: state.activity,
+      changes: state.changes,
       diverged: state.diverged,
       base: %{updated_at: state.base_updated_at, version_id: state.base_version_id},
       clients: client_list(state)
     }
+  end
+
+  # ── where everyone is ───────────────────────────────────────────────────
+
+  # A change to a field marks its client as typing in it for `typing_ms`;
+  # each further change renews it (an older timer finds its ref replaced).
+  defp typing(state, client_id, op) do
+    case {Fields.keys_of(op), state.clients} do
+      {[key | _], %{^client_id => client}} ->
+        ref = make_ref()
+        Process.send_after(self(), {:typing_done, client_id, ref}, state.typing_ms)
+        state = put_in(state.clients[client_id], %{client | typing: key, typing_ref: ref})
+        if client.typing != key, do: broadcast(state, {:presence, client_list(state)})
+        state
+
+      _ ->
+        state
+    end
+  end
+
+  defp typing_wire({node, field}), do: %{node: node, field: field}
+  defp typing_wire(nil), do: nil
+
+  # ── the licence ─────────────────────────────────────────────────────────
+
+  # Without the gate, one editing user: the same user may edit from a
+  # second tab, anyone else watches. Editors of other instances count by
+  # their rows, read now rather than at the last beat.
+  defp editor_cap(state, actor) do
+    if Licensing.feature_enabled?(:collaborative_editing) do
+      :granted
+    else
+      me = actor_id(actor)
+
+      local =
+        for {_id, %Client{mode: :edit} = client} <- state.clients,
+            actor_id(client.actor) != me,
+            do: client.name
+
+      remote =
+        for row <- read_rows(state),
+            row.mode == :edit,
+            row.instance_id != InstanceIdentity.id(),
+            do: row.name
+
+      case Enum.uniq(local ++ remote) do
+        [] -> :granted
+        names -> {:editor_cap, names}
+      end
+    end
+  end
+
+  # ── activity ────────────────────────────────────────────────────────────
+
+  # `:resync` leaves the telling to the snapshot that follows.
+  defp log_activity(state, entry, how) do
+    state = %{
+      state
+      | activity: Enum.take(state.activity ++ [entry], -@activity_cap),
+        log: Enum.take(state.log ++ [entry], -Draft.log_cap())
+    }
+
+    if how != :resync, do: broadcast(state, {:activity, [entry]})
+    state
+  end
+
+  # ── other instances ─────────────────────────────────────────────────────
+
+  defp beat(%{clients: clients} = state) when clients == %{}, do: state
+
+  defp beat(state) do
+    Enum.each(state.clients, fn {_id, client} -> upsert_row(state, client) end)
+    sweep_rows(state)
+    me = InstanceIdentity.id()
+
+    remote =
+      for row <- read_rows(state),
+          row.instance_id != me,
+          not Map.has_key?(state.clients, row.client_id),
+          into: %{} do
+        {row.client_id,
+         %{
+           id: row.client_id,
+           name: row.name,
+           client_kind: row.client_kind,
+           mode: row.mode,
+           focus: row.focus,
+           field: nil,
+           typing: nil,
+           remote: true
+         }}
+      end
+
+    state =
+      if remote != state.remote do
+        state = %{state | remote: remote}
+        broadcast(state, {:presence, client_list(state)})
+        state
+      else
+        state
+      end
+
+    schedule_poll(state)
+  end
+
+  defp schedule_poll(%{remote: remote, poll_timer: nil} = state) when remote != %{},
+    do: %{state | poll_timer: Process.send_after(self(), :poll, state.poll_ms)}
+
+  defp schedule_poll(state), do: state
+
+  # Another instance's session wrote the draft: take its copy.
+  defp poll(%{remote: remote} = state) when remote == %{}, do: state
+
+  defp poll(state) do
+    state =
+      case read_draft(state) do
+        {:ok, %Draft{rev: rev} = draft} when rev > state.rev ->
+          :telemetry.execute([:reactive_proxy, :editing, :resync], %{count: 1}, %{
+            tenant_id: state.tenant_id
+          })
+
+          state =
+            state
+            |> from_draft(draft)
+            |> log_activity(
+              %{"at" => now_iso(), "by" => nil, "type" => "resynced", "rev" => draft.rev},
+              :resync
+            )
+            |> revalidate()
+
+          broadcast(state, {:resync, snapshot_of(state)})
+          state
+
+        _ ->
+          state
+      end
+
+    schedule_poll(state)
+  end
+
+  defp upsert_row(state, client) do
+    ClientRow
+    |> Ash.Changeset.for_create(
+      :upsert,
+      %{
+        tenant_id: state.tenant_id,
+        kind: state.kind,
+        document_id: state.document_id,
+        client_id: client.id,
+        instance_id: InstanceIdentity.id(),
+        name: client.name,
+        client_kind: client.client_kind,
+        mode: client.mode,
+        focus: client.focus,
+        last_seen: DateTime.utc_now()
+      },
+      system(state)
+    )
+    |> Ash.create()
+    |> case do
+      {:ok, _row} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "Editing session #{inspect(state.key)}: client row of #{client.id} not written: #{inspect(error)}"
+        )
+    end
+  end
+
+  defp read_rows(state) do
+    ClientRow
+    |> Ash.Query.for_read(
+      :for_draft,
+      %{kind: state.kind, document_id: state.document_id},
+      system(state)
+    )
+    |> Ash.read()
+    |> case do
+      {:ok, rows} ->
+        rows
+
+      {:error, error} ->
+        Logger.error(
+          "Editing session #{inspect(state.key)}: client rows not read: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  defp sweep_rows(state) do
+    ClientRow
+    |> Ash.Query.for_read(:stale, %{}, system(state))
+    |> Ash.read()
+    |> case do
+      {:ok, rows} ->
+        Enum.each(rows, &destroy_row(state, &1))
+
+      {:error, error} ->
+        Logger.error(
+          "Editing session #{inspect(state.key)}: stale client rows not read: #{inspect(error)}"
+        )
+    end
+  end
+
+  # A client's row goes when it leaves. A session that dies leaves its rows
+  # behind; the 90-second rule ignores them and a later sweep deletes them.
+  # A leave can come after the database is gone (a test's sandbox, a
+  # shutdown), so a failure here is only a warning.
+  defp delete_row(state, client_id) do
+    ClientRow
+    |> Ash.Query.filter(
+      kind == ^state.kind and document_id == ^state.document_id and client_id == ^client_id
+    )
+    |> Ash.read(system(state))
+    |> case do
+      {:ok, rows} ->
+        Enum.each(rows, &destroy_row(state, &1))
+
+      {:error, error} ->
+        Logger.warning(
+          "Editing session #{inspect(state.key)}: client row of #{client_id} not read: #{inspect(error)}"
+        )
+    end
+  rescue
+    error ->
+      Logger.warning(
+        "Editing session #{inspect(state.key)}: client row of #{client_id} not deleted: " <>
+          Exception.message(error)
+      )
+  catch
+    # The connection's owner went away mid-query: the pool exits the caller.
+    :exit, reason ->
+      Logger.warning(
+        "Editing session #{inspect(state.key)}: client row of #{client_id} not deleted: " <>
+          inspect(reason)
+      )
+  end
+
+  defp destroy_row(state, row) do
+    case Ash.destroy(row, system(state)) do
+      :ok ->
+        :ok
+
+      {:error, error} ->
+        Logger.warning(
+          "Editing session #{inspect(state.key)}: client row #{row.client_id} not deleted: #{inspect(error)}"
+        )
+    end
   end
 
   defp schedule_idle(%{clients: clients} = state) when clients == %{} do

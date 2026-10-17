@@ -155,8 +155,27 @@ grows; a save and *Take theirs* advance it with `rebase`. Nothing deletes
 a draft by age: a save, *Discard* on the list, or the pipeline's destroy
 (`Pipelines.Changes.DiscardEditingDraft`) does, and so does a session
 that idles out on a `new:` key, whose draft nobody can reopen.
-`Editing.Client` (`editing_clients`) is in place for presence across
-instances; phase 1 of the feature does not write it yet.
+The draft log is also what the editor's Activity panel shows: the
+snapshot carries its last 50 entries (`activity`), and the session sends
+`{:activity, [entry]}` after each operation and when the stored pipeline
+moves underneath (a `"diverged"` entry, kept in the session, not the
+row). A resync's snapshot carries the activity instead of a message.
+The editor merges back-to-back entries of one person on one thing
+(`ActivityText.condense/1`) and shows the newest eight.
+
+The log also says who changed what for *Changes in this draft*.
+`Editing.DraftDiff.diff/3` compares the draft with the stored pipeline
+(as a document, rebuilt only when its `updated_at` moves) item by item:
+pipeline fields, labels, the match conditions, and nodes added, removed,
+moved, renamed or changed, a step's settings one setting at a time.
+Nodes are matched by id through the renames the log records, and each
+item is attributed to the entries since the last save that touched it.
+For that, two entries carry a name: an added node's id (`"node"`) and a
+renamed node's new id (`"to"`); neither is a value. The session keeps the
+whole log for this (`log`, capped at 500 like the row), recomputes the
+diff after every change of the draft or of the stored pipeline, and sends
+`{:changes, items}` when it changed; the snapshot carries `changes`.
+Unlike the log, the items carry values, as the version history does.
 
 *Saving.* `Session.commit/3` re-reads the pipeline and refuses with
 `{:base_moved, info}` when its `updated_at` is not the draft's base. It
@@ -189,6 +208,85 @@ was left; the session's messages reach the page's process and
 Update keeps the editor open; *Save and close* commits with `close: true`.
 A page that could not reach a session edits without one and saves through
 the action directly, as before.
+
+*Who is in it.* The session knows its own clients (each joined pid,
+monitored) and sends `{:presence, clients}` when one joins or leaves,
+when one moves (`Session.focus/4`: the node it is in, `"meta"` for the
+pipeline's own fields or `"labels"` for a label, and the field in it,
+or nil), and when one starts or stops typing. A change to a field
+(`Editing.Fields.keys_of/1`) marks its client as typing in that field
+for `:editing_typing_ms` (3 seconds), renewed by each further change. A
+client entry is `%{id, name, client_kind, mode, focus, field, typing,
+remote}`; an agent is named by its API key (`ApiKey.from_actor/1`),
+never by the user behind it. None of this is persisted or logged.
+`Session.cursor/4` is lighter still: a client's mouse pointer
+(`%{"node", "field", "rx", "ry"}`, fractions of the box of the field or
+node under it, so it lands on the same spot on a screen of another size)
+or text caret (`%{"node", "field", "input", "offset"}`, `input` the
+index of the text control within the field, since a step's settings are
+one field with several), at most every 100 ms, is
+sent straight on to the other clients as `{:cursor, info}` and not kept
+at all.
+
+*Nothing is locked.* Two clients may change the same field; the later
+change wins, as between any two operations. A field is never held for
+the one typing in it: the signal of who is in a field and who is typing
+in it is what keeps two people from typing over each other, and a step's
+plugin settings count as one field, `{id, "settings"}`, since they
+travel as one `set_settings` operation.
+
+*One editor without the licence.* Without the `:collaborative_editing`
+gate (`Licensing`), a join to edit is refused with
+`{:editor_cap, names}` while another user edits, counting editors of
+other instances by their live `editing_clients` rows, read at the join.
+The same user may edit from a second tab. The refused client may join to
+watch. The gate is read at every join and never cached, so a licence
+that lapses throws nobody out; it only stops the next editor.
+
+*Other instances.* Every `:editing_heartbeat_ms` (15 seconds, the
+instance heartbeat's cadence) a session with clients upserts their
+`Editing.Client` rows (`editing_clients`: client id, `InstanceIdentity`
+id, name, kind, mode, focus, `last_seen`), deletes the tenant's rows not
+seen for 90 seconds, and reads the other instances' live rows of its
+document. Those clients appear in `{:presence, _}` with `remote: true`,
+up to about 30 seconds late, with the node they are in but not the field
+or whether they type. A join writes its row at once and a leave
+deletes it; a session that dies leaves rows the 90-second rule ignores.
+While another instance has clients, the session reads its draft row
+every `:editing_poll_ms` (5 seconds); a higher `rev` means another
+instance's session wrote it, and the session takes the row, adds a
+`"resynced"` entry to its activity and sends `{:resync, snapshot}`.
+Without other instances nothing polls.
+
+*The editor's side.* The `EditingFocus` hook
+(`assets/js/hooks/editing_focus.js`), on `#pipeline-editor-form`,
+reports where the user is: a click or a focus inside a
+`data-editing-node` sends `editing_focus` with that node and the closest
+`data-editing-field`, a field left for nothing else falls back to the
+node, and only a click outside every node sends `editing_blur`. The
+editor passes it on as `Session.focus/4`. The same hook sends the mouse
+position and the caret (`editing_cursor`, throttled to 100 ms; the Lua
+editor reports its caret to it with an `editing:caret` DOM event), and
+draws the others': the editor forwards each `{:cursor, info}` as the
+push event `editing:cursor`, with no render, and the hook places a named
+arrow or caret in an overlay inside the form, measuring a caret's place
+in a text field with a mirror element and handing carets in the Lua
+editor to CodeMirror (`editing:remote-carets`), which draws them as
+widgets. `PipelinesLive.EditingPresence`
+draws the heading's chips, the chips on a step card for everyone in that
+step, on each subsection heading of a card (*Id & description*,
+*Advanced*, the plugin's settings) and on each branch or catch, everyone
+in a field under it, and, on a field, who is in it and who is typing.
+`PipelinesLive.EditingInside` works out what a node, branch or catch sits
+in, for the signals on collapsed sections, cards and parts. A chip row
+shows the first client by name and the rest as `+N`, gives way to the
+title on a narrow header, and never changes its line's height, so
+presence never moves the page. A sync goes on
+past an operation refused as `:gone`, shows it on its node, and puts the
+session's value back. A join refused with `{:editor_cap, names}` joins
+again to watch; the editor is then read-only and tells the page
+(`{:pipeline_editor_watching, _}`), which hides its Update buttons, until
+*Start editing* rejoins it as an editor once no other editor is left.
 
 In tests a session inherits its opener's `$callers` and settings-cache
 instance (`SettingsCache.instance_pdict_entries/0`), as a Task would, so

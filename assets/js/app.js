@@ -38,6 +38,7 @@ import ActionsDropdown from "./hooks/actions_dropdown";
 import MermaidDiagram from "./hooks/mermaid_diagram";
 import LuaEditor from "./hooks/lua_editor";
 import EditorColumns from "./hooks/editor_columns";
+import EditingFocus from "./hooks/editing_focus";
 import RememberCollapse from "./hooks/remember_collapse";
 import DocsHash from "./hooks/docs_hash";
 import { initKeyboardShortcuts, addTabShortcutHints } from "./hooks/keyboard_shortcuts";
@@ -2329,6 +2330,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     MermaidDiagram: MermaidDiagram,
     LuaEditor: LuaEditor,
     EditorColumns: EditorColumns,
+    EditingFocus: EditingFocus,
     RememberCollapse: RememberCollapse,
     DocsHash: DocsHash,
     OverflowTabs: OverflowTabs,

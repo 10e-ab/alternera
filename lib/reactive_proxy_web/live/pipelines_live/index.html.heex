@@ -341,7 +341,7 @@
                 <span
                   :if={draft = @pipeline_drafts[to_string(pipeline.id)]}
                   id={"pipeline-draft-#{pipeline.id}"}
-                  title={"Unsaved changes by #{draft.last_editor || "someone"}"}
+                  title={draft_title(draft)}
                   class="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
                 >
                   Draft
@@ -606,7 +606,7 @@
                is handled where the form says (the component). --%>
           <:actions :if={@show_editor}>
             <button
-              :if={@can_write_pipelines}
+              :if={@can_write_pipelines and not @editor_watching}
               id="pipeline-editor-save"
               type="submit"
               form="pipeline-editor-form"
@@ -617,7 +617,7 @@
             <%!-- Update keeps the editor open (the draft goes, the editor
                  stays); this one also returns to the list, as Update did. --%>
             <button
-              :if={@can_write_pipelines and @selected_pipeline.id}
+              :if={@can_write_pipelines and not @editor_watching and @selected_pipeline.id}
               id="pipeline-editor-save-close"
               type="submit"
               form="pipeline-editor-form"

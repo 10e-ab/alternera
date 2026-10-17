@@ -105,6 +105,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
       |> assign(assigns)
       |> assign_new(:errors, fn -> [] end)
       |> assign_new(:read_only, fn -> false end)
+      |> assign_new(:editing_in, fn -> nil end)
       |> assign_new(:local_error, fn -> nil end)
       |> assign_new(:entries, fn -> %{} end)
       |> assign_new(:json_paths, fn -> %{} end)
@@ -660,7 +661,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
       </p>
 
       <div id={"#{@prefix}-list"} class="group/code">
-        <Editor.section_toggle id={"#{@prefix}-list"}>Configuration</Editor.section_toggle>
+        <Editor.section_toggle id={"#{@prefix}-list"} editing={@editing_in}>
+          Configuration
+        </Editor.section_toggle>
         <div id={"#{@prefix}-list-content"} class="mt-2 group-data-[collapsed]/code:hidden">
           <div class="flex items-center justify-end mb-2">
             <select

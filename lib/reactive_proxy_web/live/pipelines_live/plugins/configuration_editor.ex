@@ -64,6 +64,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
       |> assign(assigns)
       |> assign_new(:errors, fn -> [] end)
       |> assign_new(:read_only, fn -> false end)
+      |> assign_new(:editing_in, fn -> nil end)
       |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])
 
     {:ok, socket}
@@ -144,7 +145,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
     ~H"""
     <div id={@id} data-step-editor="configuration" class="space-y-4">
       <div id={"#{@prefix}-settings"} class="group/code">
-        <Editor.section_toggle id={"#{@prefix}-settings"}>Configuration</Editor.section_toggle>
+        <Editor.section_toggle id={"#{@prefix}-settings"} editing={@editing_in}>
+          Configuration
+        </Editor.section_toggle>
         <div
           id={"#{@prefix}-settings-content"}
           class="mt-2 space-y-3 group-data-[collapsed]/code:hidden"

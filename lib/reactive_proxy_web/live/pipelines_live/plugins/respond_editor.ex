@@ -48,6 +48,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RespondEditor do
      |> assign(assigns)
      |> assign_new(:errors, fn -> [] end)
      |> assign_new(:read_only, fn -> false end)
+     |> assign_new(:editing_in, fn -> nil end)
      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
   end
 
@@ -235,7 +236,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RespondEditor do
 
     ~H"""
     <div id={@id} data-step-editor="respond" class="group/code">
-      <Editor.section_toggle id={@id}>Configuration</Editor.section_toggle>
+      <Editor.section_toggle id={@id} editing={@editing_in}>Configuration</Editor.section_toggle>
       <div id={"#{@id}-content"} class="mt-2 space-y-3 group-data-[collapsed]/code:hidden">
         <p class="text-xs text-gray-500 dark:text-gray-300">
           Answers the exchange. In Before it answers early and the upstream is not contacted; in Implementation it is the response the pipeline makes; in After it replaces the response that came back; in a catch or On error it answers the error. Values are templates: <code class="font-mono">{template_example(:var)}</code>, <code class="font-mono">{template_example(:error)}</code>.

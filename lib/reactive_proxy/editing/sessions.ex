@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Editing.Sessions do
   registry decides a race between two openers and both get the winner.
   """
 
+  require Ash.Query
   require Logger
 
   alias ReactiveProxy.Editing.Session
@@ -27,8 +28,10 @@ defmodule ReactiveProxy.Editing.Sessions do
 
   @doc """
   The drafts with unsaved edits among a tenant's documents of `kind`, as
-  `%{document_id => %{last_editor:, updated_at:}}`, for the list's draft
-  badge. A failed read is logged and shows no badge.
+  `%{document_id => %{last_editor:, updated_at:, editing:}}`, for the
+  list's draft badge. `editing` names who is editing the document now, on
+  any instance (its live `Editing.Client` rows, one read for the tenant).
+  A failed read is logged and shows no badge.
   """
   @spec drafts(String.t(), :pipeline | :test) :: %{String.t() => map()}
   def drafts(tenant_id, kind) do
@@ -37,13 +40,38 @@ defmodule ReactiveProxy.Editing.Sessions do
     |> Ash.read(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
     |> case do
       {:ok, drafts} ->
-        Map.new(
-          drafts,
-          &{&1.document_id, %{last_editor: &1.last_editor, updated_at: &1.updated_at}}
-        )
+        editing = if drafts == [], do: %{}, else: editing_names(tenant_id, kind)
+
+        Map.new(drafts, fn draft ->
+          {draft.document_id,
+           %{
+             last_editor: draft.last_editor,
+             updated_at: draft.updated_at,
+             editing: Map.get(editing, draft.document_id, [])
+           }}
+        end)
 
       {:error, error} ->
         Logger.error("Drafts of tenant #{tenant_id} not read: #{inspect(error)}")
+        %{}
+    end
+  end
+
+  # Who edits each document of `kind` now, by document id: the names of
+  # the live `:edit` rows, by name.
+  defp editing_names(tenant_id, kind) do
+    ReactiveProxy.Editing.Client
+    |> Ash.Query.filter(kind == ^kind and mode == :edit and last_seen > ago(90, :second))
+    |> Ash.Query.sort(name: :asc)
+    |> Ash.read(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+    |> case do
+      {:ok, rows} ->
+        rows
+        |> Enum.group_by(& &1.document_id, & &1.name)
+        |> Map.new(fn {id, names} -> {id, names |> Enum.reject(&is_nil/1) |> Enum.uniq()} end)
+
+      {:error, error} ->
+        Logger.error("Editing clients of tenant #{tenant_id} not read: #{inspect(error)}")
         %{}
     end
   end

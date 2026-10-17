@@ -130,6 +130,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       |> assign(:current_uri, current_uri)
       |> assign(:selected_pipeline, nil)
       |> assign(:show_editor, false)
+      |> assign(:editor_watching, false)
       |> assign(:editor_preview, nil)
       |> assign(:show_test, false)
       |> assign(:compilation_status, nil)
@@ -477,6 +478,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       if(socket.assigns.can_write_pipelines, do: "Edit Pipeline", else: "View Pipeline")
     )
     |> assign(:selected_pipeline, pipeline)
+    |> assign(:editor_watching, false)
     |> assign(:show_editor, true)
     |> assign(:return_to, Map.get(params, "return_to"))
   rescue
@@ -513,6 +515,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     |> assign(:editor_preview, nil)
     |> assign(:page_title, "New Pipeline")
     |> assign(:selected_pipeline, pipeline)
+    |> assign(:editor_watching, false)
     |> assign(:show_editor, true)
     |> assign(:return_to, new_return_to(params))
   end
@@ -1508,6 +1511,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
      |> mark_pipelines_changed()}
   end
 
+  # The open editor only watches someone else edit: no Update buttons.
+  def handle_info({:pipeline_editor_watching, watching?}, socket),
+    do: {:noreply, assign(socket, :editor_watching, watching?)}
+
   # The editing session sends to this process; the open editor is the one
   # it is about.
   def handle_info({:editing, _key, message}, socket) do
@@ -2392,7 +2399,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
             <span
               :if={draft = @ctx[:drafts][to_string(@item.id)]}
               id={"pipeline-tree-draft-#{@item.id}"}
-              title={"Unsaved changes by #{draft.last_editor || "someone"}"}
+              title={draft_title(draft)}
               class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
             >
               Draft
@@ -3671,6 +3678,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   # answers false here (logged by TenantRole): these call sites hide or refuse.
   defp compile_role?(user, tenant_id) do
     PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id))
+  end
+
+  # The draft badge's title: who left the unsaved changes, and who is in
+  # the editor now.
+  defp draft_title(draft) do
+    by = "Unsaved changes by #{draft.last_editor || "someone"}"
+
+    case Map.get(draft, :editing, []) do
+      [] -> by
+      names -> by <> "; " <> Enum.join(names, ", ") <> " editing"
+    end
   end
 
   # The pipelines with unsaved edits (feature 055): the table's rows read

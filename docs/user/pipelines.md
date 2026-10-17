@@ -185,6 +185,63 @@ A step id the save would refuse, one that is not a slug or that another
 step already has, is shown under the field as you type and keeps Update
 from saving until you correct it.
 
+## Editing together
+
+Several people, and assistants using the MCP tools, can have one pipeline
+open at the same time. They all edit the same draft, and each change
+shows in everyone's editor as it is made, without a reload.
+
+- **Who is here.** The editor's heading shows a chip for each person in
+  the pipeline, an assistant with a robot icon and the name of its API
+  key. Someone who only watches is shown dimmed. With several instances
+  of the proxy behind a load balancer, someone on another instance shows
+  too, marked "on another instance" when you point at the chip, and may
+  appear up to half a minute late.
+- **Where they are.** A step shows, in its heading and in each person's
+  colour, everyone who is working on it, from the moment they click
+  anywhere in the step.
+- **Pointers and cursors.** Each person's mouse pointer moves over your
+  editor as a coloured arrow with their name, on the same spot of the
+  same step whatever the size of your window. In the field they type in,
+  a cursor in their colour, with their name, shows where they are in the
+  text, including in a Script step's code.
+- **Who is typing.** A field shows who is in it, and "is typing…" while
+  someone is changing it. Nothing is locked: everyone can type in any
+  field, and when two people change the same field the later change
+  wins. A step's settings count as one field.
+- **Collapsed parts.** A collapsed section, step, Choice or Try still
+  shows, on its heading, who is working inside it, and for a few
+  seconds what someone just did there ("Bob added a step"). Inside a
+  step, the headings **Id & description**, **Advanced** and the
+  settings' own heading show who is in a field under them, open or
+  closed, and so does each branch of a Choice and each catch of a Try.
+  Where several people are in one place, the first shows by name and the
+  rest as "+2"; point at it for all the names.
+- **Changes in this draft.** Above the Activity panel, a list of what the
+  draft changes compared with the saved pipeline: each pipeline field,
+  label and condition, and each step added, removed, moved, renamed or
+  changed (a step's settings one by one), with the old and new value and
+  who made the change. It empties when the pipeline is saved.
+- **Activity.** The **Activity** panel lists the changes to the draft,
+  who made them and when, and the saves, also when the pipeline was
+  saved somewhere else. Repeated changes to the same thing by the same
+  person are one line with a count, and the newest eight show until you
+  ask for all. It shows what changed and where, never a value.
+
+When two people change the same field at the same moment, the later
+change wins, and the Activity panel shows both. Watch for "is typing…"
+on a field before you change it. A change to a step that
+someone else has just removed is refused and shown on the step.
+
+Without the licence for collaborative editing, one person edits a
+pipeline at a time. Anyone else who opens it is told who is editing and
+watches: they see the draft and every change live, but cannot change
+anything, and the editor shows no **Update Pipeline** for them. When the
+editor leaves, **Start editing** lets the watcher take over. The draft, the Activity panel and the notice of a save made
+elsewhere work the same with or without the licence.
+
+Members who may not change pipelines always watch.
+
 ## The sections
 
 A pipeline's steps are in three sections, top to bottom, plus **On

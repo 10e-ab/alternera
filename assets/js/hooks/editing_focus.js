@@ -1,0 +1,627 @@
+// EditingFocus: tells the pipeline editor's editing session where this
+// client is (PipelinesLive.Editor, on #pipeline-editor-form), and draws
+// where the others are: their mouse pointers and text carets.
+//
+// A field carries data-editing-node (the node's id in the document, "meta"
+// for the pipeline's own fields, "labels" for a label value) and
+// data-editing-field; a step's plugin settings are one field, on the
+// fieldset around the plugin's editor. A node card carries
+// data-editing-node alone.
+//
+// Where this client is lasts until it goes elsewhere: a pointerdown or a
+// focusin inside a [data-editing-node] pushes "editing_focus" {node, field}
+// (field null outside a field), so a click anywhere in a step puts this
+// client in that step. A field that loses the focus to nothing within
+// BLUR_MS leaves this client in its node ({node, field: null}), not
+// nowhere. "editing_blur" goes only when a click or focus lands inside the
+// form outside any [data-editing-node]. The same place is never pushed
+// twice in a row. Nothing is held: the others' fields stay enabled.
+//
+// Pointers and carets ("editing_cursor" {kind, position}, at most one per
+// CURSOR_MS per kind, the last one always sent):
+//   pointer  {node, field, rx, ry}: the mouse as fractions of the box of
+//            the field under it, or else of its node, so it lands on the
+//            same spot of the same step on a screen of another size; null
+//            when it leaves the form or is over no node.
+//   caret    {node, field, input, offset}: the character offset in a text
+//            input or textarea of a field; `input` is its index among the
+//            field's text inputs (a step's settings field holds several);
+//            null when it loses the focus. The Lua code editor (the
+//            LuaEditor hook) reports its caret as the DOM event
+//            "editing:caret" {offset} on its textarea.
+// The others' arrive as the push event "editing:cursor" {client_id, name,
+// kind, position, color} (color: a background class of the client's) and
+// are drawn into #editing-cursors (phx-update="ignore", over the form,
+// pointer-events none), positioned from the target element's box, again
+// on every scroll, resize, layout change and patch. A caret is placed at
+// its offset with a mirror element copying the field's text layout; a
+// caret in the Lua editor goes to that editor as the DOM event
+// "editing:remote-carets" [{client_id, name, color, offset}] on its
+// textarea, which CodeMirror draws itself. "editing:clients" {ids} drops
+// the cursors of clients that left; a pointer without news for
+// POINTER_STALE_MS goes too. A target not found or not visible (a
+// collapsed step) hides the cursor until it shows again.
+
+const BLUR_MS = 150;
+const CURSOR_MS = 100;
+const POINTER_STALE_MS = 10000;
+
+const TEXT_TYPES = new Set(["", "text", "search", "url", "tel", "password"]);
+
+function target(el) {
+  if (!(el instanceof Element)) return null;
+  const field = el.closest("[data-editing-field]");
+  const node = (field && field.dataset.editingNode) || el.closest("[data-editing-node]")?.dataset.editingNode;
+  if (!node) return null;
+  return { node, field: field ? field.dataset.editingField : null };
+}
+
+function same(a, b) {
+  if (!a || !b) return a === b;
+  return a.node === b.node && a.field === b.field;
+}
+
+function textControl(el) {
+  if (el instanceof HTMLTextAreaElement) return true;
+  return el instanceof HTMLInputElement && TEXT_TYPES.has((el.getAttribute("type") || "").toLowerCase());
+}
+
+// The field's text inputs, in document order: the field itself when it is
+// one, else the ones inside it.
+function textControls(fieldEl) {
+  if (textControl(fieldEl)) return [fieldEl];
+  return Array.from(fieldEl.querySelectorAll("input, textarea")).filter(textControl);
+}
+
+function luaTextarea(el) {
+  return el instanceof HTMLTextAreaElement && el.getAttribute("phx-hook") === "LuaEditor";
+}
+
+// The element a remote position names: the field, or the node card.
+function findTarget(root, { node, field }) {
+  const n = CSS.escape(node);
+  const selector = field
+    ? `[data-editing-node="${n}"][data-editing-field="${CSS.escape(field)}"]`
+    : `[data-editing-node="${n}"]:not([data-editing-field])`;
+  return root.querySelector(selector);
+}
+
+function visible(el) {
+  if (!el || !el.isConnected || el.getClientRects().length === 0) return false;
+  const rect = el.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0;
+}
+
+// A callback run at most once per `ms`, the last call always run.
+function throttle(ms, fn) {
+  let last = 0;
+  let timer = null;
+  let pending = null;
+
+  const run = () => {
+    timer = null;
+    last = Date.now();
+    const args = pending;
+    pending = null;
+    fn(...args);
+  };
+
+  const call = (...args) => {
+    pending = args;
+    if (timer) return;
+    const wait = ms - (Date.now() - last);
+    if (wait <= 0) run();
+    else timer = setTimeout(run, wait);
+  };
+
+  call.now = (...args) => {
+    clearTimeout(timer);
+    pending = args;
+    run();
+  };
+
+  call.cancel = () => {
+    clearTimeout(timer);
+    timer = null;
+    pending = null;
+  };
+
+  return call;
+}
+
+const MIRROR_PROPS = [
+  "boxSizing",
+  "width",
+  "borderTopWidth",
+  "borderRightWidth",
+  "borderBottomWidth",
+  "borderLeftWidth",
+  "borderStyle",
+  "paddingTop",
+  "paddingRight",
+  "paddingBottom",
+  "paddingLeft",
+  "fontStyle",
+  "fontVariant",
+  "fontWeight",
+  "fontStretch",
+  "fontSize",
+  "fontSizeAdjust",
+  "lineHeight",
+  "fontFamily",
+  "textAlign",
+  "textTransform",
+  "textIndent",
+  "letterSpacing",
+  "wordSpacing",
+  "tabSize",
+];
+
+function lineHeight(style) {
+  const value = parseFloat(style.lineHeight);
+  return Number.isNaN(value) ? parseFloat(style.fontSize) * 1.2 : value;
+}
+
+// Where character `offset` of `control` (an input or textarea) is drawn,
+// relative to the control's border box and after its scroll: {left, top,
+// height}, or null when it is scrolled out of the control's view.
+function caretInControl(control, offset) {
+  const style = getComputedStyle(control);
+  const textarea = control instanceof HTMLTextAreaElement;
+  const mirror = document.createElement("div");
+
+  for (const prop of MIRROR_PROPS) mirror.style[prop] = style[prop];
+  Object.assign(mirror.style, {
+    position: "absolute",
+    visibility: "hidden",
+    top: "0",
+    left: "-9999px",
+    overflow: "hidden",
+    whiteSpace: textarea ? "pre-wrap" : "pre",
+    overflowWrap: textarea ? "break-word" : "normal",
+  });
+  if (textarea && control.scrollHeight > control.clientHeight) mirror.style.overflowY = "scroll";
+
+  const value = control.value || "";
+  const at = Math.min(offset, value.length);
+  mirror.textContent = value.slice(0, at);
+  const marker = document.createElement("span");
+  marker.textContent = value.slice(at) || ".";
+  mirror.appendChild(marker);
+  document.body.appendChild(mirror);
+
+  // The marker's offsets are from the mirror's padding box; the control's
+  // border box starts a border earlier.
+  const borderTop = parseFloat(style.borderTopWidth) || 0;
+  const borderLeft = parseFloat(style.borderLeftWidth) || 0;
+  const height = lineHeight(style);
+  const left = borderLeft + marker.offsetLeft - control.scrollLeft;
+  let top = borderTop + marker.offsetTop - control.scrollTop;
+  mirror.remove();
+
+  // An input centres its one line in its content box.
+  if (!textarea) {
+    const padTop = parseFloat(style.paddingTop) || 0;
+    const padBottom = parseFloat(style.paddingBottom) || 0;
+    top = borderTop + padTop + (control.clientHeight - padTop - padBottom - height) / 2;
+  }
+
+  // Clipped to the control's view.
+  if (left < borderLeft - 1 || left > borderLeft + control.clientWidth + 1) return null;
+  if (top < borderTop - 1 || top + height / 2 > borderTop + control.clientHeight) return null;
+
+  return { left, top, height };
+}
+
+function makeLabel(name, color) {
+  const label = document.createElement("span");
+  label.className = `${color} text-white shadow-sm`;
+  label.textContent = name;
+  Object.assign(label.style, {
+    position: "absolute",
+    whiteSpace: "nowrap",
+    fontSize: "10px",
+    lineHeight: "14px",
+    fontWeight: "600",
+    padding: "0 4px",
+    borderRadius: "3px",
+  });
+  return label;
+}
+
+function makePointer(id, name, color) {
+  const el = document.createElement("div");
+  el.id = `editing-pointer-${id}`;
+  el.dataset.editingCursor = "pointer";
+  Object.assign(el.style, { position: "absolute", top: "0", left: "0", display: "none" });
+
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNS, "svg");
+  svg.setAttribute("width", "16");
+  svg.setAttribute("height", "18");
+  svg.setAttribute("viewBox", "0 0 16 18");
+  svg.style.display = "block";
+  const path = document.createElementNS(svgNS, "path");
+  path.setAttribute("d", "M1 1 L1 15 L5 11.2 L7.8 17 L10.3 15.9 L7.6 10.3 L13 10.3 Z");
+  path.setAttribute("fill", "currentColor");
+  path.setAttribute("stroke", "white");
+  path.setAttribute("stroke-width", "1.2");
+  path.setAttribute("stroke-linejoin", "round");
+  svg.appendChild(path);
+
+  const label = makeLabel(name, color);
+  Object.assign(label.style, { left: "12px", top: "16px" });
+
+  el.append(svg, label);
+  return el;
+}
+
+function makeCaret(id, name, color) {
+  const el = document.createElement("div");
+  el.id = `editing-caret-${id}`;
+  el.dataset.editingCursor = "caret";
+  Object.assign(el.style, { position: "absolute", top: "0", left: "0", width: "2px", display: "none" });
+
+  const bar = document.createElement("div");
+  bar.className = color;
+  Object.assign(bar.style, { width: "2px", height: "100%" });
+
+  const label = makeLabel(name, color);
+  Object.assign(label.style, { left: "0", bottom: "100%", borderBottomLeftRadius: "0" });
+
+  el.append(bar, label);
+  return el;
+}
+
+function safeId(id) {
+  return String(id).replace(/[^A-Za-z0-9_-]/g, "_");
+}
+
+const EditingFocus = {
+  mounted() {
+    // What was pushed last: {node, field}, or null for nowhere.
+    this.current = null;
+    this.blurTimer = null;
+
+    this.moveTo = (where) => {
+      if (same(where, this.current)) return;
+      this.current = where;
+      if (where) this.pushEventTo(this.el, "editing_focus", where);
+      else this.pushEventTo(this.el, "editing_blur", {});
+    };
+
+    this.onEnter = (event) => {
+      clearTimeout(this.blurTimer);
+      this.blurTimer = null;
+      this.moveTo(target(event.target));
+    };
+
+    // A field lost the focus: unless something else takes it soon, stay
+    // in the field's node.
+    this.onFocusOut = (event) => {
+      clearTimeout(this.blurTimer);
+      this.blurTimer = setTimeout(() => {
+        this.blurTimer = null;
+        if (this.current && this.current.field) this.moveTo({ node: this.current.node, field: null });
+      }, BLUR_MS);
+      this.caretOut(event);
+    };
+
+    this.el.addEventListener("pointerdown", this.onEnter);
+    this.el.addEventListener("focusin", this.onEnter);
+    this.el.addEventListener("focusout", this.onFocusOut);
+
+    this.mountSending();
+    this.mountDrawing();
+  },
+
+  updated() {
+    this.scheduleLayout();
+  },
+
+  destroyed() {
+    clearTimeout(this.blurTimer);
+    this.el.removeEventListener("pointerdown", this.onEnter);
+    this.el.removeEventListener("focusin", this.onEnter);
+    this.el.removeEventListener("focusout", this.onFocusOut);
+    this.unmountSending();
+    this.unmountDrawing();
+  },
+
+  // ── this client's pointer and caret ─────────────────────────────────────
+
+  mountSending() {
+    // The last position pushed per kind, as JSON, so a repeat is not sent.
+    this.sent = { pointer: "null", caret: "null" };
+
+    const push = (kind, position) => {
+      const json = JSON.stringify(position);
+      if (this.sent[kind] === json) return;
+      this.sent[kind] = json;
+      this.pushEventTo(this.el, "editing_cursor", { kind, position });
+    };
+
+    this.pushPointer = throttle(CURSOR_MS, (position) => push("pointer", position));
+    this.pushCaret = throttle(CURSOR_MS, (position) => push("caret", position));
+
+    this.onPointerMove = (event) => {
+      if (event.pointerType === "touch") return;
+      this.pushPointer(this.pointerPosition(event));
+    };
+
+    this.onPointerLeave = () => this.pushPointer.now(null);
+
+    this.onCaret = (event) => {
+      const el = event.target;
+      if (!textControl(el) || el !== document.activeElement) return;
+      const where = this.caretPlace(el);
+      if (!where) return;
+      const offset = el.selectionStart;
+      if (typeof offset !== "number") return;
+      this.pushCaret({ ...where, offset });
+    };
+
+    // The Lua editor's caret, from its hook: {offset} or {offset: null}.
+    this.onLuaCaret = (event) => {
+      const offset = event.detail && event.detail.offset;
+      const where = this.caretPlace(event.target);
+      if (Number.isInteger(offset) && offset >= 0 && where) this.pushCaret({ ...where, offset });
+      else this.pushCaret.now(null);
+    };
+
+    this.caretEvents = ["focusin", "input", "keyup", "click", "select"];
+    this.el.addEventListener("pointermove", this.onPointerMove);
+    this.el.addEventListener("pointerleave", this.onPointerLeave);
+    for (const name of this.caretEvents) this.el.addEventListener(name, this.onCaret);
+    this.el.addEventListener("editing:caret", this.onLuaCaret);
+  },
+
+  unmountSending() {
+    this.pushPointer.cancel();
+    this.pushCaret.cancel();
+    this.el.removeEventListener("pointermove", this.onPointerMove);
+    this.el.removeEventListener("pointerleave", this.onPointerLeave);
+    for (const name of this.caretEvents) this.el.removeEventListener(name, this.onCaret);
+    this.el.removeEventListener("editing:caret", this.onLuaCaret);
+  },
+
+  // A text input lost the focus: no caret, unless another text input of
+  // the form has it right after.
+  caretOut(event) {
+    if (!textControl(event.target)) return;
+    setTimeout(() => {
+      const active = document.activeElement;
+      if (!(active && this.el.contains(active) && textControl(active))) this.pushCaret.now(null);
+    }, 0);
+  },
+
+  pointerPosition(event) {
+    if (!(event.target instanceof Element)) return null;
+    const el =
+      event.target.closest("[data-editing-field]") || event.target.closest("[data-editing-node]:not([data-editing-field])");
+    if (!el || !this.el.contains(el)) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const unit = (v) => Math.round(Math.min(1, Math.max(0, v)) * 10000) / 10000;
+    return {
+      node: el.dataset.editingNode,
+      field: el.dataset.editingField || null,
+      rx: unit((event.clientX - rect.left) / rect.width),
+      ry: unit((event.clientY - rect.top) / rect.height),
+    };
+  },
+
+  // {node, field, input} of a text input in a field, or null.
+  caretPlace(control) {
+    const fieldEl = control.closest("[data-editing-field]");
+    if (!fieldEl || !fieldEl.dataset.editingNode || !this.el.contains(fieldEl)) return null;
+    const input = textControls(fieldEl).indexOf(control);
+    if (input < 0) return null;
+    return { node: fieldEl.dataset.editingNode, field: fieldEl.dataset.editingField || null, input };
+  },
+
+  // ── the others' pointers and carets ─────────────────────────────────────
+
+  mountDrawing() {
+    // client_id → {name, color, pointer, caret, pointerAt, pointerEl, caretEl}
+    this.remote = new Map();
+    // Lua textareas sent carets last, → the JSON sent.
+    this.luaSent = new Map();
+    this.layoutFrame = null;
+
+    this.handleEvent("editing:cursor", (info) => this.onRemoteCursor(info));
+    this.handleEvent("editing:clients", ({ ids }) => {
+      const keep = new Set(ids || []);
+      for (const id of Array.from(this.remote.keys())) if (!keep.has(id)) this.dropClient(id);
+      this.scheduleLayout();
+    });
+
+    this.onLayoutChange = () => this.scheduleLayout();
+    // Capture: the modal body, the form's column and every textarea scroll
+    // on their own.
+    document.addEventListener("scroll", this.onLayoutChange, true);
+    window.addEventListener("resize", this.onLayoutChange);
+    this.el.addEventListener("input", this.onLayoutChange);
+
+    this.resizeObserver = new ResizeObserver(this.onLayoutChange);
+    this.resizeObserver.observe(this.el);
+
+    // A step folded or unfolded where another grows as much changes no
+    // size of the form: watch the markup too, but not the overlay's own nor
+    // CodeMirror's (its size changes reach the ResizeObserver).
+    this.mutationObserver = new MutationObserver((records) => {
+      const overlay = this.overlay();
+      const outside = (r) => {
+        const el = r.target instanceof Element ? r.target : r.target.parentElement;
+        return el && !(overlay && overlay.contains(el)) && !el.closest(".cm-editor");
+      };
+      if (records.some(outside)) this.scheduleLayout();
+    });
+    this.mutationObserver.observe(this.el, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["class", "hidden", "open", "style"],
+    });
+
+    this.staleTimer = setInterval(() => {
+      const now = Date.now();
+      let changed = false;
+      for (const client of this.remote.values()) {
+        if (client.pointer && now - client.pointerAt > POINTER_STALE_MS) {
+          client.pointer = null;
+          changed = true;
+        }
+      }
+      if (changed) this.scheduleLayout();
+    }, 1000);
+  },
+
+  unmountDrawing() {
+    if (this.layoutFrame) cancelAnimationFrame(this.layoutFrame);
+    clearInterval(this.staleTimer);
+    document.removeEventListener("scroll", this.onLayoutChange, true);
+    window.removeEventListener("resize", this.onLayoutChange);
+    this.el.removeEventListener("input", this.onLayoutChange);
+    this.resizeObserver.disconnect();
+    this.mutationObserver.disconnect();
+  },
+
+  overlay() {
+    return this.el.querySelector("#editing-cursors");
+  },
+
+  onRemoteCursor({ client_id, name, kind, position, color }) {
+    if (!client_id || (kind !== "pointer" && kind !== "caret")) return;
+    let client = this.remote.get(client_id);
+    if (!client) {
+      client = { name, color, pointer: null, caret: null, pointerAt: 0, pointerEl: null, caretEl: null };
+      this.remote.set(client_id, client);
+    }
+    client.name = name;
+    client.color = color;
+    client[kind] = position || null;
+    if (kind === "pointer") client.pointerAt = Date.now();
+    this.scheduleLayout();
+  },
+
+  dropClient(id) {
+    const client = this.remote.get(id);
+    if (!client) return;
+    if (client.pointerEl) client.pointerEl.remove();
+    if (client.caretEl) client.caretEl.remove();
+    this.remote.delete(id);
+  },
+
+  scheduleLayout() {
+    if (this.layoutFrame) return;
+    this.layoutFrame = requestAnimationFrame(() => {
+      this.layoutFrame = null;
+      this.layout();
+    });
+  },
+
+  // Places every remote pointer and caret; hands the Lua editors theirs.
+  layout() {
+    const overlay = this.overlay();
+    if (!overlay) return;
+    const box = overlay.getBoundingClientRect();
+    const lua = new Map();
+
+    for (const [id, client] of this.remote) {
+      this.placePointer(overlay, box, id, client);
+      this.placeCaret(overlay, box, id, client, lua);
+    }
+
+    this.sendLuaCarets(lua);
+  },
+
+  ensure(overlay, client, id, kind) {
+    const key = kind === "pointer" ? "pointerEl" : "caretEl";
+    let el = client[key];
+    if (el && (el.dataset.name !== client.name || el.dataset.color !== client.color)) {
+      el.remove();
+      el = null;
+    }
+    if (!el || !el.isConnected) {
+      el = (kind === "pointer" ? makePointer : makeCaret)(safeId(id), client.name, client.color);
+      el.dataset.name = client.name;
+      el.dataset.color = client.color;
+      overlay.appendChild(el);
+      client[key] = el;
+      if (kind === "pointer") {
+        // The arrow takes the label's background colour (a class).
+        const label = el.querySelector("span");
+        el.querySelector("svg").style.color = getComputedStyle(label).backgroundColor;
+      }
+    }
+    return el;
+  },
+
+  hide(el) {
+    if (el) el.style.display = "none";
+  },
+
+  placePointer(overlay, box, id, client) {
+    const position = client.pointer;
+    if (!position) return this.hide(client.pointerEl);
+    const el = findTarget(this.el, position);
+    if (!visible(el)) return this.hide(client.pointerEl);
+
+    const rect = el.getBoundingClientRect();
+    const x = rect.left + position.rx * rect.width - box.left;
+    const y = rect.top + position.ry * rect.height - box.top;
+    const pointer = this.ensure(overlay, client, id, "pointer");
+    pointer.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+    pointer.style.display = "block";
+  },
+
+  placeCaret(overlay, box, id, client, lua) {
+    const position = client.caret;
+    if (!position) return this.hide(client.caretEl);
+    const fieldEl = findTarget(this.el, position);
+    const control = fieldEl && textControls(fieldEl)[position.input || 0];
+    if (!control) return this.hide(client.caretEl);
+
+    // The Lua editor draws its own (its textarea is hidden while it runs).
+    if (luaTextarea(control) && control.hidden) {
+      if (!lua.has(control)) lua.set(control, []);
+      lua.get(control).push({ client_id: id, name: client.name, color: client.color, offset: position.offset });
+      return this.hide(client.caretEl);
+    }
+
+    if (!visible(control)) return this.hide(client.caretEl);
+    const at = caretInControl(control, position.offset);
+    if (!at) return this.hide(client.caretEl);
+
+    const rect = control.getBoundingClientRect();
+    const caret = this.ensure(overlay, client, id, "caret");
+    const x = rect.left + at.left - box.left - 1;
+    const y = rect.top + at.top - box.top;
+    caret.style.height = `${Math.round(at.height)}px`;
+    caret.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+    caret.style.display = "block";
+  },
+
+  sendLuaCarets(lua) {
+    const send = (textarea, carets) => {
+      const json = JSON.stringify(carets);
+      if (this.luaSent.get(textarea) === json) return;
+      if (carets.length === 0) this.luaSent.delete(textarea);
+      else this.luaSent.set(textarea, json);
+      // Kept on the element too, for an editor that opens later.
+      textarea.editingRemoteCarets = carets;
+      textarea.dispatchEvent(new CustomEvent("editing:remote-carets", { detail: carets }));
+    };
+
+    for (const textarea of Array.from(this.luaSent.keys())) {
+      if (!lua.has(textarea)) {
+        if (textarea.isConnected) send(textarea, []);
+        else this.luaSent.delete(textarea);
+      }
+    }
+    for (const [textarea, carets] of lua) send(textarea, carets);
+  },
+};
+
+export default EditingFocus;
