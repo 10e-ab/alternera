@@ -189,7 +189,12 @@ refused the same way (`Pipelines.Errors.StalePipeline`). The session also
 subscribes to `"pipelines:<tenant_id>"`: on `{:pipeline_changed, _}` it
 re-reads its pipeline, and a moved `updated_at` either marks the draft
 diverged and sends `{:diverged, info}` (unsaved edits) or rebases the
-draft quietly (none). `resolve_divergence/3` is *Take theirs* (rebase on
+draft quietly (none). `info.by` names the latest version's saver: the
+API key's name when the version row has one, else its user. The
+pipeline and test resources record that name with a paper-trail
+`metadata :api_key_name` column, which `PaperTrail.ApiKeyMetadata` fills
+in a before-action hook from the actor's key (`ApiKey.from_actor/1`).
+`resolve_divergence/3` is *Take theirs* (rebase on
 the stored pipeline) or *Overwrite* (commit with the base check skipped).
 
 *The editor as a client.* `PipelinesLive.Editor` keeps its own state for

@@ -49,8 +49,8 @@
     <:title>Saved outside this editor</:title>
     <p>
       {@editing_diverged[:by] || "Someone"} saved this test
-      <span :if={format_diverged_at(@editing_diverged[:at])}>
-        at {format_diverged_at(@editing_diverged[:at])}
+      <span :if={EditingFeedback.saved_at(@editing_diverged[:at], @current_user)}>
+        at {EditingFeedback.saved_at(@editing_diverged[:at], @current_user)}
       </span>
       after you started editing. Your changes are not saved yet.
     </p>
@@ -96,9 +96,13 @@
         :if={@editing_confirm == :overwrite}
         class="min-w-0 truncate text-sm text-gray-800 dark:text-gray-200"
       >
-        Your version replaces the one saved {if format_diverged_at(@editing_diverged[:at]),
-          do: "at #{format_diverged_at(@editing_diverged[:at])}",
-          else: "in the meantime"}; theirs stays in History.
+        Your version replaces the one saved {if EditingFeedback.saved_at(
+                                                  @editing_diverged[:at],
+                                                  @current_user
+                                                ),
+                                                do:
+                                                  "at #{EditingFeedback.saved_at(@editing_diverged[:at], @current_user)}",
+                                                else: "in the meantime"}; theirs stays in History.
       </span>
       <button
         :if={@editing_confirm == :take_theirs}

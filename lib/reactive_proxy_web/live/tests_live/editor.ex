@@ -2445,17 +2445,6 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
-  defp format_diverged_at(%DateTime{} = at), do: Calendar.strftime(at, "%H:%M")
-
-  defp format_diverged_at(at) when is_binary(at) do
-    case DateTime.from_iso8601(at) do
-      {:ok, at, _offset} -> format_diverged_at(at)
-      _ -> at
-    end
-  end
-
-  defp format_diverged_at(_at), do: nil
-
   # The tenant's body matching switch and cap, for the note under the match
   # conditions. Read when the editor opens on a test (and after a tenant
   # switch, which reloads the test), never per render: both come from the

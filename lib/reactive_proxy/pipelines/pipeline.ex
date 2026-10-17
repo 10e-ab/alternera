@@ -88,6 +88,8 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
        [[type: "pipeline-version", base: "/tenants/:tenant_id/pipeline-versions"]]}
     )
 
+    metadata :api_key_name, :string, allow_nil?: true
+
     belongs_to_actor(:user, ReactiveProxy.Accounts.User,
       domain: ReactiveProxy.Accounts,
       allow_nil?: true
@@ -583,6 +585,10 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
                      )
                    )
     end
+  end
+
+  changes do
+    change ReactiveProxy.PaperTrail.ApiKeyMetadata, on: [:create, :update, :destroy]
   end
 
   validations do

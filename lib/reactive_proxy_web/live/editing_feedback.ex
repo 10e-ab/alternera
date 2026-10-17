@@ -377,4 +377,39 @@ defmodule ReactiveProxyWeb.EditingFeedback do
       socket.assigns[:editing_feedback] || %{}
     )
   end
+
+  @doc """
+  When a document was saved outside the editor (`HH:MM`), in the viewer's
+  own timezone (`User.timezone`, UTC when unset); `nil` when unknown. The
+  draft row keeps the time as an ISO string, the session as a `DateTime`.
+  """
+  @spec saved_at(DateTime.t() | String.t() | nil, map() | nil) :: String.t() | nil
+  def saved_at(at, user) when is_binary(at) do
+    case DateTime.from_iso8601(at) do
+      {:ok, at, _offset} ->
+        saved_at(at, user)
+
+      {:error, reason} ->
+        Logger.warning("EditingFeedback: save time #{inspect(at)} not read: #{inspect(reason)}")
+        nil
+    end
+  end
+
+  def saved_at(%DateTime{} = at, user) do
+    timezone = (user && Map.get(user, :timezone)) || "Etc/UTC"
+
+    case DateTime.shift_zone(at, timezone) do
+      {:ok, local} ->
+        Calendar.strftime(local, "%H:%M")
+
+      {:error, reason} ->
+        Logger.warning(
+          "EditingFeedback: timezone #{inspect(timezone)} not usable: #{inspect(reason)}"
+        )
+
+        Calendar.strftime(at, "%H:%M UTC")
+    end
+  end
+
+  def saved_at(_at, _user), do: nil
 end

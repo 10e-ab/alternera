@@ -298,6 +298,26 @@ defmodule ReactiveProxy.Editing.SessionTest do
     assert DateTime.compare(draft.base_updated_at, stored.updated_at) == :eq
   end
 
+  test "an outside write with an API key names the key, not its user", ctx do
+    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+
+    Session.apply(ctx.session, client, %{
+      "type" => "set_meta",
+      "field" => "description",
+      "value" => "mine"
+    })
+
+    agent = Ash.Resource.put_metadata(ctx.admin, :api_key, %{name: "deploy-agent"})
+
+    ctx.pipeline
+    |> Ash.Changeset.for_update(:update, %{description: "theirs"})
+    |> Ash.update!(actor: agent)
+
+    key = ctx.key
+    assert_receive {:editing, ^key, {:diverged, %{by: "deploy-agent"}}}, 2_000
+    assert draft(ctx).diverged_by == "deploy-agent"
+  end
+
   test "an outside write marks the session diverged; save is refused; take theirs reloads", ctx do
     {:ok, client, _} = Session.join(ctx.session, ctx.admin)
 

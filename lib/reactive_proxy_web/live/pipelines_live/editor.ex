@@ -4464,9 +4464,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp checkbox(nil), do: nil
   defp checkbox(_value), do: "false"
 
-  defp format_diverged_at(%DateTime{} = at), do: Calendar.strftime(at, "%H:%M")
-  defp format_diverged_at(other), do: to_string(other)
-
   defp build_changeset(pipeline, params \\ %{}) do
     # Simple changeset for form validation
     types = %{
@@ -7733,7 +7730,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         <:title>Saved outside this editor</:title>
         <p>
           {@editing_diverged[:by] || "Someone"} saved this pipeline
-          <span :if={@editing_diverged[:at]}>at {format_diverged_at(@editing_diverged[:at])}</span>
+          <span :if={EditingFeedback.saved_at(@editing_diverged[:at], @current_user)}>
+            at {EditingFeedback.saved_at(@editing_diverged[:at], @current_user)}
+          </span>
           after you started editing. Your changes are not saved yet.
         </p>
         <%!-- One line either way: the question replaces the buttons in
@@ -7779,9 +7778,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             :if={@editing_confirm == :overwrite}
             class="min-w-0 truncate text-sm text-gray-800 dark:text-gray-200"
           >
-            Your version replaces the one saved {if @editing_diverged[:at],
-              do: "at #{format_diverged_at(@editing_diverged[:at])}",
-              else: "in the meantime"}; theirs stays in History.
+            Your version replaces the one saved {case EditingFeedback.saved_at(
+                                                        @editing_diverged[:at],
+                                                        @current_user
+                                                      ) do
+              nil -> "in the meantime"
+              time -> "at #{time}"
+            end}; theirs stays in History.
           </span>
           <button
             :if={@editing_confirm == :take_theirs}

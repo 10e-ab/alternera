@@ -186,7 +186,7 @@ back to once its editor is closed.
 If the pipeline is saved somewhere else while you edit it (an import, an
 assistant using the MCP tools, the JSON:API, a version restore), the
 editor says so at once, under **Saved outside this editor**, with who
-saved it and when. Update is refused until you choose (each asks once
+saved it and when (an assistant's save names its API key). Update is refused until you choose (each asks once
 more before it acts):
 
 - **Take theirs** drops your unsaved changes and loads the pipeline as it

@@ -124,6 +124,7 @@ defmodule ReactiveProxy.Testing.Test do
     reference_source?(false)
     attributes_as_attributes([:tenant_id])
     public_timestamps?(true)
+    metadata :api_key_name, :string, allow_nil?: true
 
     version_extensions(
       extensions: [AshJsonApi.Resource],
@@ -526,6 +527,10 @@ defmodule ReactiveProxy.Testing.Test do
     policy action_type(:read) do
       authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
+  end
+
+  changes do
+    change ReactiveProxy.PaperTrail.ApiKeyMetadata, on: [:create, :update, :destroy]
   end
 
   @doc false

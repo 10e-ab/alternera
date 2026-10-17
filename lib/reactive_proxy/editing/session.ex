@@ -1739,7 +1739,7 @@ defmodule ReactiveProxy.Editing.Session do
         %{
           version_id: version.id,
           at: version.version_inserted_at,
-          by: (version.user && display_name(version.user)) || "someone"
+          by: saved_by(version)
         }
 
       {:ok, []} ->
@@ -1753,6 +1753,12 @@ defmodule ReactiveProxy.Editing.Session do
         nil
     end
   end
+
+  # A save made with an API key (an agent's `update_pipeline`) names the
+  # key, as a session client of that key is named; others name the user.
+  defp saved_by(%{api_key_name: name}) when is_binary(name) and name != "", do: name
+  defp saved_by(%{user: %{} = user}), do: display_name(user)
+  defp saved_by(_version), do: "someone"
 
   defp display_name(actor) do
     case ApiKey.from_actor(actor) do

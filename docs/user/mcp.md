@@ -234,4 +234,6 @@ A refused or failed call comes back as a tool error carrying the reason
 (`Pipeline not found`, a policy refusal, a validation message) rather than a
 generic failure, and every change is attributed to the key's user, so
 [version history](tests.md#history) reads the same whether a change came
-from the UI or from an assistant.
+from the UI or from an assistant. A pipeline or test version also keeps the
+key's name, and an editor open on that document names the key under
+**Saved outside this editor**.
