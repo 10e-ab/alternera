@@ -9,23 +9,30 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Validations.UpstreamAllOrNone do
   the host has to clear the scheme and the port with it. The
   `reverse_sites_upstream_all_or_none` check constraint holds the same
   rule in the database.
+
+  The error is reported on each field that is missing, so a form that
+  fills in only the port marks the scheme and the host.
   """
   use Ash.Resource.Validation
 
+  alias Ash.Error.Changes.InvalidAttribute
+
+  @fields [:upstream_scheme, :upstream_host, :upstream_port]
   @message "give the upstream's scheme, host and port together, or none of them for a site whose pipelines answer every request"
 
   @impl true
   def validate(changeset, _opts, _context) do
-    given =
-      Enum.map(
-        [:upstream_scheme, :upstream_host, :upstream_port],
-        &(not is_nil(Ash.Changeset.get_attribute(changeset, &1)))
-      )
+    missing = Enum.filter(@fields, &is_nil(Ash.Changeset.get_attribute(changeset, &1)))
 
-    if Enum.all?(given) or not Enum.any?(given) do
-      :ok
-    else
-      {:error, field: :upstream_host, message: @message}
+    case missing do
+      [] ->
+        :ok
+
+      @fields ->
+        :ok
+
+      missing ->
+        {:error, Enum.map(missing, &InvalidAttribute.exception(field: &1, message: @message))}
     end
   end
 end

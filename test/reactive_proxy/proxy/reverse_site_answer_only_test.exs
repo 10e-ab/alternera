@@ -44,8 +44,8 @@ defmodule ReactiveProxy.Proxy.ReverseSiteAnswerOnlyTest do
     |> Ash.update()
   end
 
-  defp upstream_host_messages(%Ash.Error.Invalid{errors: errors}) do
-    for %{field: :upstream_host, message: message} <- errors, do: message
+  defp messages(%Ash.Error.Invalid{errors: errors}, field) do
+    for %{field: ^field, message: message} <- errors, do: message
   end
 
   @upstream %{upstream_scheme: :http, upstream_host: "origin.example", upstream_port: 8080}
@@ -56,14 +56,18 @@ defmodule ReactiveProxy.Proxy.ReverseSiteAnswerOnlyTest do
       assert {site.upstream_scheme, site.upstream_host, site.upstream_port} == {nil, nil, nil}
     end
 
-    test "refuses a partial upstream", %{tenant: tenant} do
+    test "refuses a partial upstream, on each field that is missing", %{tenant: tenant} do
       for partial <- [
             %{upstream_host: "origin.example"},
             %{upstream_scheme: :https, upstream_port: 443},
             Map.delete(@upstream, :upstream_port)
           ] do
         assert {:error, error} = create_site(tenant, partial)
-        assert @partial in upstream_host_messages(error), inspect(partial)
+
+        for field <- Map.keys(@upstream) do
+          expected = if Map.has_key?(partial, field), do: [], else: [@partial]
+          assert messages(error, field) == expected, inspect({partial, field})
+        end
       end
     end
   end
@@ -82,7 +86,8 @@ defmodule ReactiveProxy.Proxy.ReverseSiteAnswerOnlyTest do
       {:ok, site} = create_site(tenant, @upstream)
 
       assert {:error, error} = update_site(site, %{upstream_host: nil})
-      assert upstream_host_messages(error) == [@partial]
+      assert messages(error, :upstream_host) == [@partial]
+      assert messages(error, :upstream_port) == []
     end
 
     test "gives an answer-only site an upstream", %{tenant: tenant} do
