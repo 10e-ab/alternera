@@ -332,12 +332,33 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
     value
     |> substitute_exchange_variables(data[:pipeline_vars])
     |> substitute_error_fields(data[:pipeline_error])
-    |> String.replace("${client_ip}", fn _ -> data[:client_ip] || "unknown" end)
-    |> String.replace("${request_id}", fn _ -> data[:request_id] || generate_request_id() end)
-    |> String.replace("${timestamp}", fn _ -> to_string(System.system_time(:second)) end)
-    |> String.replace("${method}", fn _ -> data[:method] || "GET" end)
-    |> String.replace("${path}", fn _ -> data[:path] || "/" end)
+    |> String.replace("${client_ip}", fn _ -> request_fact(:client_ip, data) end)
+    |> String.replace("${request_id}", fn _ -> request_fact(:request_id, data) end)
+    |> String.replace("${timestamp}", fn _ -> to_string(request_fact(:timestamp, data)) end)
+    |> String.replace("${method}", fn _ -> request_fact(:method, data) end)
+    |> String.replace("${path}", fn _ -> request_fact(:path, data) end)
   end
+
+  @doc """
+  The request facts `${client_ip}`, `${request_id}`, `${timestamp}`,
+  `${method}` and `${path}` resolve to, read from `request` (a request
+  map, or the data `resolve_variables/2` gets): a Script's `req` reads the
+  same (`Plugins.Script`). `:path` is the request's `path`, without the
+  query, as the exchange holds it at that point (after an earlier
+  Rewrite of it); `:timestamp` the current Unix time in seconds, an
+  integer. A request without one reads `"unknown"`, a new
+  `generate_request_id/0`, `"GET"` or `"/"`.
+  """
+  @spec request_fact(:client_ip | :request_id | :timestamp | :method | :path, map() | nil) ::
+          String.t() | integer()
+  def request_fact(:timestamp, _request), do: System.system_time(:second)
+  def request_fact(:client_ip, request), do: fact(request, :client_ip) || "unknown"
+  def request_fact(:request_id, request), do: fact(request, :request_id) || generate_request_id()
+  def request_fact(:method, request), do: fact(request, :method) || "GET"
+  def request_fact(:path, request), do: fact(request, :path) || "/"
+
+  defp fact(request, key) when is_map(request), do: Map.get(request, key)
+  defp fact(nil, _key), do: nil
 
   # A variable's name, then an optional path after a dot (a name holds no
   # dot, so the first dot starts the path).

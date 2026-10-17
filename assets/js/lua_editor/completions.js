@@ -27,6 +27,11 @@ const MEMBERS = {
   req: [
     ...MESSAGE,
     val("query", "table", "Query parameter values by name; a repeated one joined with \", \"."),
+    val("path", "string", "The path, without the query, as ${path} gives it at this step."),
+    val("method", "string", "The request method, as ${method}."),
+    val("request_id", "string", "The exchange's request id, as ${request_id}."),
+    val("timestamp", "number", "Unix seconds when the script started, as ${timestamp}."),
+    val("client_ip", "string", "The client's address, as ${client_ip}."),
   ],
   res: MESSAGE,
   json: [
@@ -98,7 +103,7 @@ const MEMBERS = {
 };
 
 const GLOBALS = [
-  ns("req", "The request: headers, query, body, content_type"),
+  ns("req", "The request: headers, query, body, content_type, path, method, request_id, timestamp, client_ip"),
   ns("res", "The response (response steps): headers, body, content_type"),
   val("vars", "table", "The exchange's variables, by name."),
   fn("obj", "(k1, v1, ...)", "A JSON object, keys in argument order; a nil value is null."),

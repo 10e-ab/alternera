@@ -150,6 +150,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   @own :own_message
   @incoming :incoming_content_type
   @tenant_vars :tenant_vars
+  @request_facts [:path, :method, :request_id, :timestamp, :client_ip]
 
   # The strings `json.encode` and `xml.encode` returned last in a call, so
   # a body returned without a content type can be told apart from one the
@@ -163,13 +164,20 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
 
   @typedoc """
   A message a script reads: headers and query parameters by name (strings),
-  the body and its content type, each nil when there is none.
+  the body and its content type, each nil when there is none. The request
+  also carries the facts a template resolves (`path`, `method`,
+  `request_id`, `timestamp`, `client_ip`; `Proxy.HttpUtils.request_fact/2`).
   """
   @type message :: %{
           optional(:headers) => %{String.t() => String.t()},
           optional(:query) => %{String.t() => String.t()},
           optional(:body) => binary() | nil,
-          optional(:content_type) => String.t() | nil
+          optional(:content_type) => String.t() | nil,
+          optional(:path) => String.t(),
+          optional(:method) => String.t(),
+          optional(:request_id) => String.t(),
+          optional(:timestamp) => integer(),
+          optional(:client_ip) => String.t()
         }
 
   @typedoc """
@@ -897,11 +905,13 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   end
 
   # A message as a Lua table: an object of `headers`, `query`, `body` and
-  # `content_type`, a key left out when its value is nil (so a script's
-  # `if req.body then` reads as it should; `json.null` would be true).
+  # `content_type`, and on the request its facts (`path`, `method`,
+  # `request_id`, `timestamp`, `client_ip`), a key left out when its value
+  # is nil (so a script's `if req.body then` reads as it should;
+  # `json.null` would be true).
   defp message_table(message, st, markers) do
     values =
-      for key <- [:headers, :query, :body, :content_type],
+      for key <- [:headers, :query, :body, :content_type | @request_facts],
           value = Map.get(message, key),
           value != nil,
           do: {Atom.to_string(key), if(is_map(value), do: json_object(value), else: value)}

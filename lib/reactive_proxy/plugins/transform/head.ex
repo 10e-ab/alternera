@@ -67,14 +67,23 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
   `ReactiveProxy.Proxy.Response` struct, whose header values are lists, or
   a plain map. `vars` are the exchange's variables, for `${var.<name>}` in
   a value, `error` the error a catch or On error handles, for
-  `${error.<name>}` (`HttpUtils.resolve_variables/2`), and `tenant_vars`
+  `${error.<name>}` (`HttpUtils.resolve_variables/2`), `tenant_vars`
   the tenant's variables, for `{{NAME}}` and `{{secret.NAME}}`
-  (`Pipelines.TenantVars`).
+  (`Pipelines.TenantVars`), and `request` the request as forwarded, for
+  `${path}`, `${method}`, `${request_id}` and `${client_ip}`: without it
+  they read `HttpUtils.request_fact/2`'s fallbacks.
   """
-  @spec apply_response(map(), [prepared()], map(), term(), map() | nil) :: map()
-  def apply_response(response, prepared, vars \\ %{}, error \\ nil, tenant_vars \\ nil)
+  @spec apply_response(map(), [prepared()], map(), term(), map() | nil, map() | nil) :: map()
+  def apply_response(
+        response,
+        prepared,
+        vars \\ %{},
+        error \\ nil,
+        tenant_vars \\ nil,
+        request \\ nil
+      )
 
-  def apply_response(%Response{} = response, prepared, vars, error, tenant_vars) do
+  def apply_response(%Response{} = response, prepared, vars, error, tenant_vars, request) do
     transformed =
       apply_transformations(
         %{
@@ -86,7 +95,8 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
           tenant_vars: tenant_vars,
           # A response header goes to the client: never a secret.
           allow_secret?: false
-        },
+        }
+        |> Map.merge(request_facts(request)),
         prepared,
         :response_struct
       )
@@ -94,18 +104,30 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
     %{response | headers: transformed.headers}
   end
 
-  def apply_response(response, prepared, vars, nil, nil) when map_size(vars) == 0,
+  def apply_response(response, prepared, vars, nil, nil, nil) when map_size(vars) == 0,
     do: apply_transformations(response, prepared, :response)
 
-  def apply_response(response, prepared, vars, error, tenant_vars) do
+  def apply_response(response, prepared, vars, error, tenant_vars, request) do
+    facts = request_facts(request)
+
     response
+    |> Map.merge(facts)
     |> Map.put(:pipeline_vars, vars)
     |> Map.put(:pipeline_error, error)
     |> Map.put(:tenant_vars, tenant_vars)
     |> Map.put(:allow_secret?, false)
     |> apply_transformations(prepared, :response)
     |> Map.drop([:pipeline_vars, :pipeline_error, :tenant_vars, :allow_secret?])
+    |> Map.drop(Map.keys(facts))
+    |> Map.merge(Map.take(response, Map.keys(facts)))
   end
+
+  # The request facts a response value may name, from the request as
+  # forwarded; `${timestamp}` needs none.
+  @response_facts [:path, :method, :request_id, :client_ip]
+
+  defp request_facts(request) when is_map(request), do: Map.take(request, @response_facts)
+  defp request_facts(nil), do: %{}
 
   # Private Functions
 

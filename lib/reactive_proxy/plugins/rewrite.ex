@@ -97,22 +97,24 @@ defmodule ReactiveProxy.Plugins.Rewrite do
     {:cont, transformed, %{summary: %{rewrites: rewrites}}}
   end
 
-  # A value may name an exchange variable (`${var.<name>}`). On the request
-  # the variables ride on the request itself; on the response they come
-  # from the exchange view, which the step asks for only then. In a catch
-  # or On error, `${error.<name>}` names the error it handles (the
-  # context's `:error`).
+  # A value may name an exchange variable (`${var.<name>}`) or a request
+  # fact (`${path}`, `${method}`, `${request_id}`, `${client_ip}`). On the
+  # request both ride on the request itself; on the response they come
+  # from the exchange view, the request as forwarded, which the step asks
+  # for only then. In a catch or On error, `${error.<name>}` names the
+  # error it handles (the context's `:error`).
   @impl true
   def response(response, %{rewrites: rewrites} = opts, context) do
-    vars = context |> Map.get(:view, %{}) |> Map.get(:vars, %{})
+    view = Map.get(context, :view) || %{}
 
     transformed =
       Head.apply_response(
         response,
         prepared(opts),
-        vars,
+        Map.get(view, :vars, %{}),
         Map.get(context, :error),
-        Map.get(context, :tenant_vars)
+        Map.get(context, :tenant_vars),
+        Map.get(view, :request)
       )
 
     {:cont, transformed, %{summary: %{rewrites: rewrites}}}
@@ -122,7 +124,9 @@ defmodule ReactiveProxy.Plugins.Rewrite do
   def exchange?(%{direction: :response, rewrites: rewrites}), do: names_variable?(rewrites)
   def exchange?(_opts), do: false
 
-  defp names_variable?(text) when is_binary(text), do: String.contains?(text, "${var.")
+  @exchange_names ["${var.", "${path}", "${method}", "${request_id}", "${client_ip}"]
+
+  defp names_variable?(text) when is_binary(text), do: String.contains?(text, @exchange_names)
   defp names_variable?(list) when is_list(list), do: Enum.any?(list, &names_variable?/1)
   defp names_variable?(map) when is_map(map), do: map |> Map.values() |> names_variable?()
   defp names_variable?(_other), do: false
