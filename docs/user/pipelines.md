@@ -1384,7 +1384,11 @@ a table becoming an object or an array; a function or another value JSON
 cannot hold fails the step. A name the script did not set writes
 nothing. A list with Output rows and no Result row throws the returned
 value away, so such a step holds no body for it and runs on the head.
-A script that fails writes none of its outputs. A
+On the response side such a step can set the status: an Output row to
+**Response status** (`{"in": "response_status"}`) writes the value as
+the status code, `outputs.status = 503`. A step that holds the body runs
+after the status line is set and cannot. A script that fails writes
+none of its outputs. A
 [record script](#a-script-per-record) (`each`) takes no Output rows.
 
 `return res.body` on a response step sends the body on unchanged. The
