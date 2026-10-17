@@ -667,7 +667,16 @@ documents one.
   takes the name and an optional tail after the first dot, which a name
   cannot hold, and `JsonPath.dig/2` reads it, text decoded as JSON first,
   a plain map walked by key, a path that leads nowhere as nothing), which
-  returns a value without `${` as it is. The path costs a template
+  returns a value without `${` as it is. On the response the request
+  facts `${path}`, `${method}`, `${request_id}` and `${client_ip}` come
+  from the view's request, the request as forwarded, which
+  `Head.apply_response/6` puts beside the response for the resolve and
+  takes off again; a response step asks for the view only when a value
+  names one of them or a `${var.` (`Rewrite.exchange?/1`), so the step
+  without one stays on the plain path, and a value read without a view
+  gets `HttpUtils.request_fact/2`'s fallbacks (`/`, `GET`, a fresh request
+  id, `unknown`). Respond, Fail and a Script on the response read the
+  same request. The path costs a template
   without one nothing measurable: the `${var.` short cut and the single
   pass stay. On the request the variables ride on the request
   (<<the-exchange>>); on the response `Rewrite.response/3` passes the
@@ -3514,14 +3523,27 @@ The call process sets three globals (`Script.Lua.run/3`, from the
 request step), each an object table of `headers` (`Location.headers/1`:
 lower-case names, repeats joined), `body` (a Luerl string is an Erlang
 binary, so any bytes pass; nil when the body is not held), `content_type`
-and, for `req`, `query` (`Location.query/1`), a key left out when its
-value is nil so `if req.body then` reads true only with a body; and
-`vars`, the exchange's variables through `to_lua/3`. The step's own
+and, for `req`, `query` (`Location.query/1`) and the request facts
+`path`, `method`, `request_id`, `timestamp` and `client_ip`, a key left
+out when its value is nil so `if req.body then` reads true only with a
+body; and `vars`, the exchange's variables through `to_lua/3`. The step's own
 side's body is the one its phase hands over, with the context's
 `:content_type`; the other side comes from the view, a response step
 seeing the request as forwarded and the request body when it was kept.
 Without a view (a step that reads only its own body) only its own side is
-set. The plugin never decodes a body: a script that wants JSON calls
+set. The request facts come from `HttpUtils.request_fact/2`, the function
+`${path}`, `${method}`, `${request_id}`, `${timestamp}` and
+`${client_ip}` resolve through, on the view's request, the map
+`Plugins.Template.resolve/3` reads: `req.path` is the path without the
+query as the exchange holds it at the step, after any earlier Rewrite
+(`Transform.Head` puts the new path on the request), the same string
+`${path}` gives a Respond or Fail there. `timestamp` is
+`System.system_time(:second)` when the env is built, an integer;
+`request_id` falls back to a fresh `generate_request_id/0` as the
+template does. They are plain values in the table, read as a header is:
+an assignment changes the script's copy, never the request, and a name
+`Script.Reads` records (`req.path`) holds no body, so a Stream script reads
+them too. The facts are not recorded: what a step records is unchanged. The plugin never decodes a body: a script that wants JSON calls
 `json.decode(req.body)` and returns `json.encode(…)`. The env's `mode` is
 `:string` for a body, a header or a query target and `:value` for a
 variable (a body target is always the whole body:

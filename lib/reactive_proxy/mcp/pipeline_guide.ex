@@ -72,7 +72,11 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     out). The script reads
     req (the request) and, on a response step, res (the response), each
     with headers (lower-case names), body (a string, nil when not held)
-    and content_type, req.query (parameters by name), and vars. It
+    and content_type, req.query (parameters by name), the request
+    facts templates resolve (req.path as ${path}, no query and after any
+    earlier Rewrite; req.method, req.request_id, req.timestamp in Unix
+    seconds as a number, req.client_ip; read-only copies like the rest),
+    and vars. It
     returns a string for a body, a header or a query parameter, any
     JSON value for a variable; a body target is the whole body, never a
     path in it; nil leaves the target unchanged; anything else fails the

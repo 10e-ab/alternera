@@ -4,7 +4,9 @@ defmodule ReactiveProxy.Plugins.RewriteVariablesTest do
   earlier step, on the request (where the variables ride on the request)
   and on the response (from the exchange view, asked for only by a step
   whose values name one). A JSON value is written as JSON text, a variable
-  no step set as nothing.
+  no step set as nothing. On the response `${path}`, `${method}`,
+  `${request_id}` and `${client_ip}` read the request as forwarded, as a
+  Respond there does.
   """
   use ExUnit.Case, async: true
 
@@ -61,5 +63,52 @@ defmodule ReactiveProxy.Plugins.RewriteVariablesTest do
     refute Rewrite.exchange?(plain)
     assert Rewrite.exchange?(named)
     refute Rewrite.exchange?(request)
+  end
+
+  test "on the response, the request facts of the request as forwarded" do
+    p =
+      pipeline(%{
+        on_receive: [
+          %{
+            "plugin" => "rewrite",
+            "settings" => %{"rewrites" => [%{"type" => "rewrite", "new_path" => "/v2/orders"}]}
+          }
+        ],
+        on_send: [rewrite(%{"X-Facts" => "${path}|${method}|${request_id}|${client_ip}"})]
+      })
+
+    request = %{
+      method: "POST",
+      path: "/orders",
+      url: "http://h/orders",
+      headers: %{},
+      request_id: "req-7",
+      client_ip: "10.0.0.9"
+    }
+
+    %Runner.Result{message: forwarded} = Runner.run_request(p, request)
+
+    for response <- [
+          %{status: 200, headers: %{}},
+          %ReactiveProxy.Proxy.Response{status: 200, headers: %{}}
+        ] do
+      %Runner.Result{status: :cont, message: response} =
+        Runner.run_response([p], response, Runner.exchange(forwarded))
+
+      # A `Response` struct's header values are lists.
+      assert List.wrap(response.headers["X-Facts"]) == ["/v2/orders|POST|req-7|10.0.0.9"]
+      refute Map.has_key?(response, :path)
+      refute Map.has_key?(response, :method)
+    end
+  end
+
+  test "a response step naming a request fact asks for the exchange; ${timestamp} does not" do
+    for name <- ~w(path method request_id client_ip) do
+      {:ok, opts} = Rewrite.init(settings("response", %{"X-A" => "${#{name}}"}))
+      assert Rewrite.exchange?(opts)
+    end
+
+    {:ok, timestamp} = Rewrite.init(settings("response", %{"X-A" => "${timestamp}"}))
+    refute Rewrite.exchange?(timestamp)
   end
 end

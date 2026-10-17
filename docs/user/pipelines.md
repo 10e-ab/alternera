@@ -1183,7 +1183,7 @@ globals:
 
 | Global | What it holds |
 |--------|---------------|
-| `req` | The request: `req.headers` (values by name, names in lower case; a header sent twice as its values joined with `, `), `req.query` (parameters by name, joined the same way), `req.body` and `req.content_type`. On a response step, the request as it was forwarded |
+| `req` | The request: `req.headers` (values by name, names in lower case; a header sent twice as its values joined with `, `), `req.query` (parameters by name, joined the same way), `req.body` and `req.content_type`; and what a template reads of it: `req.path` (`${path}`, without the query), `req.method` (`${method}`), `req.request_id` (`${request_id}`), `req.timestamp` (`${timestamp}`, Unix seconds, a number) and `req.client_ip` (`${client_ip}`). On a response step, the request as it was forwarded |
 | `res` | On a response step, the response: `res.headers`, `res.body` and `res.content_type`. `nil` on a request step |
 | `vars` | The exchange's [variables](#sources-targets-and-variables), by name |
 | `tenant.var("NAME")`, `tenant.secret("NAME")` | The tenant's [variables](#tenant-variables-and-secrets): a plain one's value, and a secret one's reference text `{{secret.NAME}}`, which the proxy resolves where it sends a request; a name it does not define, or one of the other kind, stops the script and fails the step with `unresolved_variable` |
@@ -1197,6 +1197,14 @@ script that works on JSON decodes it itself. `content_type` is the
 without one; after an earlier body step that set one, that one.
 Changing any of these tables changes nothing: what the script returns is
 what is written.
+
+`req.path` and the other request facts are the values the same
+templates give at the same step, read from the same request: `req.path`
+is the path after an earlier Rewrite of it in the exchange, not the path
+the client sent, as `${path}` in a later step is. `req.timestamp` is the
+time the script starts. Reading them holds no body, in a Stream script
+too, and a script that only needs the path no longer has to stamp it
+into a header with a Rewrite first.
 
 Which bodies a step holds is worked out from its text when it is saved,
 not by running it. A step holds its section's body when its text
