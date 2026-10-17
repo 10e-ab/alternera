@@ -542,9 +542,11 @@ request reaches its upstream as the client sent it. An invalid
 
 The **Transport** group of an expanded exchange shows its trace, after
 the pipeline-call links: **Trace** and the id, with a copy button, and how
-many exchanges the trace has. When it has more than one, **Show trace**
-opens the trace over the table, which stays as it was behind it: its
-filters, its rows and the expanded exchange. The window lists the trace's
+many exchanges the trace has. An exchange alone in a trace of its own id
+shows none, since that id is its own exchange id; one that joined a
+client's trace shows it even alone. When the trace has more than one,
+**Show trace** opens the trace over the table, which stays as it was
+behind it: its filters, its rows and the expanded exchange. The window lists the trace's
 exchanges as a tree, each call under the exchange that made it, with its
 method, URL, status and response time, and a bar showing when it ran
 within the trace and for how long. **(this exchange)** marks the one it was

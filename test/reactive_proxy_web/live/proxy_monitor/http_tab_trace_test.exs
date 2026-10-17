@@ -236,15 +236,13 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
       assert has_element?(view, "#exchange-calls-#{ctx.child.id}", "1 call")
     end
 
-    test "an exchange with no trace stored and no calls is a trace of one", ctx do
+    test "an exchange alone in a trace of its own id gets no trace panel", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
 
       toggle_row(view, ctx.plain.id)
 
-      assert has_element?(view, "#exchange-trace-#{ctx.plain.id}")
-      assert has_element?(view, "#exchange-trace-id-#{ctx.plain.id}", hex(ctx.plain.id))
-      assert has_element?(view, "#exchange-trace-count-#{ctx.plain.id}", "1 exchange")
-      refute has_element?(view, "#exchange-trace-show-#{ctx.plain.id}")
+      # Its trace id would only repeat its own exchange id.
+      refute has_element?(view, "#exchange-trace-#{ctx.plain.id}")
       refute has_element?(view, "#exchange-call-links-#{ctx.plain.id}")
     end
 
@@ -254,8 +252,29 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
 
       toggle_row(view, ctx.plain.id)
 
-      assert has_element?(view, "#exchange-trace-count-#{ctx.plain.id}", "1 exchange")
+      refute has_element?(view, "#exchange-trace-#{ctx.plain.id}")
       assert trace_reads_by(view.pid) == []
+    end
+
+    test "an exchange alone in a client's trace keeps the panel: the id is the client's", ctx do
+      adopted =
+        create_http_exchange(ctx.tenant, %{
+          url: "https://trace.example.test/adopted",
+          trace_id: "4bf92f35-77b3-4da6-a3ce-929d0e0e4736"
+        })
+
+      {:ok, view, _html} = live(ctx.conn, "/monitor")
+
+      toggle_row(view, adopted.id)
+
+      assert has_element?(
+               view,
+               "#exchange-trace-id-#{adopted.id}",
+               "4bf92f3577b34da6a3ce929d0e0e4736"
+             )
+
+      assert has_element?(view, "#exchange-trace-count-#{adopted.id}", "1 exchange")
+      refute has_element?(view, "#exchange-trace-show-#{adopted.id}")
     end
 
     test "the expand reads only the count; opening the modal reads the members once", ctx do

@@ -974,7 +974,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             />
 
             <.exchange_trace_panel
-              :if={@call_links && Map.has_key?(@full_exchange, :trace_count)}
+              :if={@call_links && trace_panel?(@full_exchange)}
               exchange={@full_exchange}
               count={@full_exchange.trace_count}
               target={@target}
@@ -3646,12 +3646,25 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     """
   end
 
+  # Whether the expanded exchange's trace panel is worth showing: the trace
+  # was read (`put_trace/2`) and is either stored on the row or has more
+  # members than the row itself. A lone exchange's trace id is its own id.
+  defp trace_panel?(%{trace_count: count} = exchange),
+    do: is_binary(Map.get(exchange, :trace_id)) or count > 1
+
+  defp trace_panel?(_exchange), do: false
+
   @doc """
   The trace an expanded exchange belongs to (feature 054): the trace id as
   32 hex with a copy button, how many exchanges it has and, when that is
   more than the exchange itself, a "Show trace" button (`open_trace_modal`)
   that opens the trace over the table (`trace_modal_body/1`), leaving the
   table and its filters as they were.
+
+  Shown only when the trace says something the exchange's own id does not
+  (`trace_panel?/1`): it stores a trace (a client's `traceparent`, its
+  caller's), or the trace has other members. An exchange alone in a trace
+  of its own id gets no panel.
 
   Cost: `count` is read when the row is expanded (the HTTP tab's
   `put_trace/2`), never per table row: nothing for a trace of one, one
