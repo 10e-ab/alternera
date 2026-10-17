@@ -15,6 +15,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSync do
 
   alias ReactiveProxy.Editing.Document
   alias ReactiveProxy.Pipelines.Step
+  alias ReactiveProxyWeb.EditingPostedFields
   alias ReactiveProxyWeb.PipelinesLive.EditorTree
 
   @doc """
@@ -124,4 +125,40 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSync do
     |> Map.put("labels", state.labels || %{})
     |> Map.put("source_exchange_id", state.linked_exchange_id)
   end
+
+  @node_text_fields ["step_id", "description", "timeout_ms"]
+
+  @doc """
+  The values another client's operations changed in fields this page
+  shows as text, as `EditingFocus` takes them (`editing:field-value`,
+  `ReactiveProxyWeb.EditingPostedFields`): a pipeline field
+  (`{"meta", field}`) and a step's id, description and timeout
+  (`{id, field}`; a renamed step goes by its new id). `before` and `after`
+  are the session's document before and after the operations.
+  """
+  @spec field_values(map(), map(), [map()]) :: [map()]
+  def field_values(before, after_ops, ops) do
+    ops
+    |> Enum.flat_map(fn
+      %{"type" => "set_meta", "field" => field} ->
+        EditingPostedFields.change("meta", field, 0, before[field], after_ops[field])
+
+      %{"type" => "set_node", "id" => id, "field" => "step_id", "value" => new}
+      when is_binary(new) ->
+        EditingPostedFields.change(new, "step_id", 0, id, new)
+
+      %{"type" => "set_node", "id" => id, "field" => field} when field in @node_text_fields ->
+        from = (Document.find(before, id) || %{})[field]
+        to = (Document.find(after_ops, id) || %{})[field]
+        EditingPostedFields.change(id, field, 0, from, to)
+
+      _op ->
+        []
+    end)
+    |> Enum.uniq_by(&{&1.node, &1.field, &1.input})
+  end
+
+  @doc "The pipeline's own fields another client's operations set (`set_meta`)."
+  @spec fields_set([map()]) :: [String.t()]
+  def fields_set(ops), do: for(%{"type" => "set_meta", "field" => field} <- ops, do: field)
 end

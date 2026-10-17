@@ -97,7 +97,8 @@ defmodule ReactiveProxy.Editing.Sessions do
   The tenant's drafts with people in them, on any instance: a local session
   with clients, or live `Editing.Client` rows. Each is `%{kind,
   document_id, name, rev, diverged, clients}`; `name` is the draft
-  document's, "New pipeline" for a document not saved yet that has none.
+  document's, "New pipeline" (or "New test") for a document not saved yet
+  that has none.
   """
   @spec list(String.t()) :: [map()]
   def list(tenant_id) do
@@ -124,7 +125,7 @@ defmodule ReactiveProxy.Editing.Sessions do
       %{
         kind: kind,
         document_id: document_id,
-        name: draft_name(draft, document_id),
+        name: draft_name(draft, kind, document_id),
         rev: draft && draft.rev,
         diverged: draft != nil and draft.diverged_at != nil,
         clients: clients
@@ -200,11 +201,13 @@ defmodule ReactiveProxy.Editing.Sessions do
     end
   end
 
-  defp draft_name(%{document: %{"name" => name}}, _id) when is_binary(name) and name != "",
-    do: name
+  defp draft_name(%{document: %{"name" => name}}, _kind, _id)
+       when is_binary(name) and name != "",
+       do: name
 
-  defp draft_name(_draft, "new:" <> _), do: "New pipeline"
-  defp draft_name(_draft, _id), do: "Untitled"
+  defp draft_name(_draft, :test, "new:" <> _), do: "New test"
+  defp draft_name(_draft, _kind, "new:" <> _), do: "New pipeline"
+  defp draft_name(_draft, _kind, _id), do: "Untitled"
 
   @doc """
   Drops a document's unsaved edits: through its session when one runs (its

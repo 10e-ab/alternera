@@ -120,16 +120,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.NewFromExchangeTest do
       assert pipelines(ctx.tenant) == []
     end
 
-    test "creates the seeded pipeline on save and goes back to return_to", ctx do
+    test "creates the seeded pipeline on save, stays open on it, and Close goes back to return_to",
+         ctx do
       {:ok, view, _html} = live(ctx.conn, new_path(ctx.exchange.id, "/monitor?http_page=2"))
 
       view |> form("#pipeline-editor-form") |> render_submit()
 
       assert_push_event(view, "notification", %{type: "success", message: msg}, @notify_timeout)
       assert msg == "Pipeline created successfully"
-      assert_redirect(view, "/monitor?http_page=2")
 
       assert [pipeline] = pipelines(ctx.tenant)
+      assert_patch(view, "/pipelines/#{pipeline.id}/edit?return_to=%2Fmonitor%3Fhttp_page%3D2")
+      assert has_element?(view, "#pipeline-editor-save")
+
+      view |> element("#pipeline-editor-cancel") |> render_click()
+      assert_redirect(view, "/monitor?http_page=2")
       assert pipeline.name == "POST seed.example.test/orders/7"
       assert pipeline.host_pattern == "seed.example.test"
       assert pipeline.enabled

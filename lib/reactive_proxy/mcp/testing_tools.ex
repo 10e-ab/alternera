@@ -30,6 +30,7 @@ defmodule ReactiveProxy.Mcp.TestingTools do
                          "api-*.example.com, or a regular expression starting with ^), " <>
                          "each optionally followed by :port"
 
+  alias ReactiveProxy.Mcp.DraftGuard
   alias ReactiveProxy.Mcp.ErrorLog
 
   actions do
@@ -327,6 +328,14 @@ defmodule ReactiveProxy.Mcp.TestingTools do
         description "Content-Encoding re-applied at serve time (#{@serve_time_codings}, or negotiate for the client's preference); pass \"\" to clear"
       end
 
+      argument :expected_updated_at, :string do
+        description "ISO 8601 timestamp: the test's `updated_at` as you last read it. The update is refused (the error starts with `stale`) if the test changed since; the error gives the current updated_at and who changed it. Omit to update regardless"
+      end
+
+      argument :force, :boolean do
+        description "true to save although people or agents have the test's draft open (their drafts then show the test changed). Omit to be refused with `editing_session_open`, naming them, and join their draft with join_editing_session (kind \"test\") instead"
+      end
+
       run fn input, context ->
         try do
           actor = Map.get(context, :actor)
@@ -339,33 +348,51 @@ defmodule ReactiveProxy.Mcp.TestingTools do
               [actor: ReactiveProxy.SystemActor.new()]
             end
 
-          case Ash.get(Test, input.arguments[:test_id], read_opts) do
-            {:ok, nil} ->
-              {:error, "Test not found"}
+          with {:ok, expected} <-
+                 DraftGuard.parse_expected_updated_at(
+                   input.arguments[:expected_updated_at],
+                   "update_test"
+                 ) do
+            case Ash.get(Test, input.arguments[:test_id], read_opts) do
+              {:ok, nil} ->
+                {:error, "Test not found"}
 
-            {:ok, test} ->
-              # Build update attributes from provided arguments
-              attrs =
-                input.arguments
-                |> Map.drop([:test_id])
-                |> Map.reject(fn {_k, v} -> is_nil(v) end)
-                |> maybe_convert_type()
+              {:ok, test} ->
+                # Build update attributes from provided arguments
+                attrs =
+                  input.arguments
+                  |> Map.drop([:test_id, :expected_updated_at, :force])
+                  |> Map.reject(fn {_k, v} -> is_nil(v) end)
+                  |> maybe_convert_type()
+                  |> then(&if expected, do: Map.put(&1, :expected_updated_at, expected), else: &1)
 
-              update_opts = [actor: actor, tenant: tenant_id]
+                update_opts = [actor: actor, tenant: tenant_id]
 
-              case Ash.update(test, attrs, update_opts) do
-                {:ok, updated_test} ->
-                  scope = MaskingAccess.scope(actor, tenant_id)
-                  {:ok, updated_test |> TestMasking.mask(scope) |> format_test()}
+                with :ok <-
+                       DraftGuard.check(
+                         tenant_id,
+                         :test,
+                         test.id,
+                         input.arguments[:force] == true
+                       ) do
+                  case Ash.update(test, attrs, update_opts) do
+                    {:ok, updated_test} ->
+                      scope = MaskingAccess.scope(actor, tenant_id)
+                      {:ok, updated_test |> TestMasking.mask(scope) |> format_test()}
 
-                {:error, error} ->
-                  ErrorLog.log("update test", error)
-                  {:error, "Failed to update test: #{inspect(error)}"}
-              end
+                    {:error, error} ->
+                      ErrorLog.log("update test", error)
 
-            {:error, error} ->
-              ErrorLog.log("get test for update", error)
-              {:error, "Failed to get test: #{inspect(error)}"}
+                      {:error,
+                       DraftGuard.stale_message(error, "test") ||
+                         "Failed to update test: #{inspect(error)}"}
+                  end
+                end
+
+              {:error, error} ->
+                ErrorLog.log("get test for update", error)
+                {:error, "Failed to get test: #{inspect(error)}"}
+            end
           end
         rescue
           error ->

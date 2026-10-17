@@ -1,7 +1,7 @@
 defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
   @moduledoc """
-  The two panels under the pipeline editor while it is in an editing
-  session (`ReactiveProxy.Editing.Session`):
+  The two panels under the pipeline editor, and the tests editor, while
+  it is in an editing session (`ReactiveProxy.Editing.Session`):
 
     * *Changes in this draft* (`changes/1`, `#editing-draft-changes`):
       what the draft changes against the stored pipeline, item by item
@@ -51,7 +51,29 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
     "deadline_ms" => "Deadline (ms)",
     "body_max_bytes" => "Body limit (bytes)",
     "over_limit" => "Over the limit",
-    "source_exchange_id" => "Linked exchange"
+    "source_exchange_id" => "Linked exchange",
+    # A test's (`Editing.TestDocument`).
+    "type" => "Type",
+    "use_host_auth" => "Use host auth",
+    "response_delay_ms" => "Response delay (ms)",
+    "status_code" => "Status code",
+    "response_content_type" => "Response content type",
+    "response_content_encoding" => "Serve compressed as",
+    "target_url" => "Target URL",
+    "target_method" => "HTTP method",
+    "timeout_ms" => "Timeout (ms)",
+    "cron_schedule" => "Schedule",
+    "schedule_enabled" => "Schedule enabled",
+    "environment_id" => "Environment",
+    "request_text_body" => "Request body",
+    "response_text_body" => "Response body",
+    "response_binary_body" => "Response body (binary)",
+    "request_binary_body" => "Request body (binary)",
+    "response_body_file_path" => "Response body file",
+    "request_body_file_path" => "Request body file",
+    "created_from_request_id" => "Linked exchange",
+    "ignored_diff_patterns" => "Diff ignore rules",
+    "assertions" => "Assertions"
   }
 
   @node_fields %{
@@ -183,7 +205,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
         </span>
       </div>
       <div :if={@values? and not @inline? and @open?} id={"#{@dom}-diff"} class="mt-2">
-        <VersionDiff.version_changes changes={%{label(@item) => diff_values(@item)}} />
+        <%!-- The row above already names what changed: no header. --%>
+        <VersionDiff.version_changes changes={%{label(@item) => diff_values(@item)}} header={false} />
       </div>
     </li>
     """
@@ -198,6 +221,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
   def what(%{node: "meta", field: field}), do: [text: meta_label(field)]
   def what(%{node: "labels", field: key}), do: [text: "Label ", code: key]
   def what(%{node: "match"}), do: [text: "Match conditions"]
+
+  # A test's response header row (by its name), request header and query
+  # parameter (`Editing.TestDraftDiff`).
+  def what(%{node: "response_headers", kind: kind, field: name}),
+    do: [text: "Response header ", code: blank_name(name)] ++ header_change(kind)
+
+  def what(%{node: "request_headers", field: name}), do: [text: "Request header ", code: name]
+  def what(%{node: "query_params", field: name}), do: [text: "Query parameter ", code: name]
   def what(%{kind: :added, node: id, to: to}), do: [code: id, text: " added to " <> where(to)]
 
   def what(%{kind: :removed, node: id, from: from}),
@@ -212,6 +243,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
   def what(%{node: id, field: "settings." <> key}), do: [code: id, text: " setting ", code: key]
   def what(%{node: id, field: nil}), do: [code: id, text: " changed"]
   def what(%{node: id, field: field}), do: [code: id, text: " " <> node_field(field)]
+
+  defp blank_name(name) when is_binary(name) and name != "", do: name
+  defp blank_name(_name), do: "(no name)"
+
+  defp header_change(:added), do: [text: " added"]
+  defp header_change(:removed), do: [text: " removed"]
+  defp header_change(_kind), do: []
 
   # The label of the diff box behind *Show diff*.
   defp label(item), do: item |> what() |> Enum.map_join(&elem(&1, 1))
@@ -289,12 +327,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
   @doc """
   The session's log, newest first, back-to-back repeats as one line with
   `×n`. `all?` shows every line, else the newest `activity_shown/0`;
-  `target` the editor (`toggle_activity_all`).
+  `target` the editor (`toggle_activity_all`); `noun` names the document.
   """
   attr :activity, :list, required: true
   attr :clients, :list, required: true
   attr :all?, :boolean, default: false
   attr :target, :any, required: true
+  attr :noun, :string, default: "pipeline"
 
   def activity(assigns) do
     groups = assigns.activity |> groups() |> Enum.reverse()
@@ -308,7 +347,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
     <section id="editing-activity" class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-4">
       <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Activity</h4>
       <p :if={@groups == []} class="text-xs text-gray-500 dark:text-gray-400">
-        No changes since the editor opened this pipeline's draft.
+        No changes since the editor opened this {@noun}'s draft.
       </p>
       <ol class="space-y-1">
         <li

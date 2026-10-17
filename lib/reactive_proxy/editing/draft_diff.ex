@@ -10,6 +10,10 @@ defmodule ReactiveProxy.Editing.DraftDiff do
   step). Nodes are matched by id, through the renames the log records, so
   a renamed step is one item, not a removal and an addition.
 
+  `agent` names the agent whose entry touched the item last (the log's
+  `"client_kind"`), nil when that was a person: what the editors mark
+  until their user has seen it (`ReactiveProxyWeb.EditingFeedback`).
+
   Who: the entries of the draft's log since its last save (the
   `Editing.Session` log, `"type"`, `"target"`, `"field"`, `"by"`, `"at"`),
   matched to each item by what they touched. `by` lists every name, the
@@ -33,15 +37,23 @@ defmodule ReactiveProxy.Editing.DraftDiff do
           from: term(),
           to: term(),
           by: [String.t()],
-          at: String.t() | nil
+          at: String.t() | nil,
+          agent: String.t() | nil
         }
 
   # A save, *Take theirs* or a discard puts the draft back on the saved
   # pipeline: entries before the last of them are not part of the draft.
-  @rebases ["save", "take theirs", "discard", "followed the stored pipeline"]
+  @rebases [
+    "save",
+    "take theirs",
+    "discard",
+    "followed the stored pipeline",
+    "followed the stored test"
+  ]
 
   @container_ops ~w(add_branch remove_branch set_branch add_otherwise remove_otherwise
-                    add_catch remove_catch set_catch add_condition remove_condition set_condition)
+                    add_catch remove_catch set_catch add_condition remove_condition set_condition
+                    replace_condition)
 
   @editing_keys ["_eid", "_seq"]
 
@@ -255,7 +267,14 @@ defmodule ReactiveProxy.Editing.DraftDiff do
       |> Enum.uniq()
       |> Enum.reverse()
 
-    %{item | by: by, at: entries |> List.last() |> then(&(&1 && &1["at"]))}
+    last = List.last(entries)
+
+    %{
+      item
+      | by: by,
+        at: last && last["at"],
+        agent: if(last && last["client_kind"] == "agent", do: last["by"])
+    }
   end
 
   defp touches?(entry, %{node: "meta", field: "source_exchange_id"}, _ids),
@@ -268,7 +287,8 @@ defmodule ReactiveProxy.Editing.DraftDiff do
     do: entry["type"] in ["set_label", "remove_label"] and entry["target"] == key
 
   defp touches?(entry, %{node: "match"}, _ids),
-    do: entry["type"] in ["add_condition", "remove_condition", "set_condition"]
+    do:
+      entry["type"] in ["add_condition", "remove_condition", "set_condition", "replace_condition"]
 
   defp touches?(entry, %{kind: :added}, ids),
     do: entry["type"] == "insert_node" and entry["node"] in ids
@@ -303,7 +323,8 @@ defmodule ReactiveProxy.Editing.DraftDiff do
       from: from,
       to: to,
       by: [],
-      at: nil
+      at: nil,
+      agent: nil
     }
   end
 

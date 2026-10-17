@@ -221,7 +221,7 @@
       <%= if @show_editor do %>
         <.live_component
           module={ReactiveProxyWeb.TestsLive.Editor}
-          id={Map.get(@selected_test, :id, :new)}
+          id={Map.get(@selected_test, :id) || :new}
           test={@selected_test}
           tenant_id={@tenant_id}
           current_user={@current_user}
@@ -230,9 +230,12 @@
     </:body>
     <%!-- The editor's buttons live in the modal footer so they stay on screen
          however long the test is. Save submits the editor component's form
-         through the `form` attribute; the component handles the submit. --%>
-    <:actions :if={@show_editor}>
+         through the `form` attribute; the component handles the submit and
+         stays open. While the draft has unsaved changes Close asks first:
+         the row turns into the question, in the page. --%>
+    <:actions :if={@show_editor and not @editor_close_warning}>
       <button
+        :if={not @editor_watching}
         type="submit"
         id="test-editor-save"
         form="test-editor-form"
@@ -240,7 +243,7 @@
       >
         <.icon name="hero-check" class="w-4 h-4 sm:mr-1" />
         <span class="hidden sm:inline">
-          {if Map.get(@selected_test, :id), do: "Update Test", else: "Create Test"}
+          Save
         </span>
       </button>
       <button
@@ -249,8 +252,62 @@
         phx-click="close_editor"
         class="inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 dark:bg-gray-700 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-600"
       >
-        Cancel
+        Close
       </button>
+    </:actions>
+    <:actions :if={@show_editor and @editor_close_warning}>
+      <%!-- The warning is the confirmation: Discard and close asks nothing
+           more. It goes to the editor component, which holds the session. --%>
+      <div id="test-editor-close-warning" class="flex min-w-0 max-w-full flex-col gap-2">
+        <p class="flex items-start gap-2 text-sm text-gray-800 dark:text-gray-200">
+          <.icon name="hero-exclamation-triangle" class="size-5 shrink-0 text-amber-500" />
+          <%!-- A test never saved: nothing to keep a draft of. --%>
+          <span :if={is_nil(Map.get(@selected_test, :id))}>
+            This test is not saved yet. Save it, or discard it.
+          </span>
+          <span :if={not is_nil(Map.get(@selected_test, :id))}>
+            This draft has unsaved changes. Close and keep the draft to come back to them, or discard them for everyone in this draft.
+          </span>
+        </p>
+        <div class="flex flex-wrap items-center justify-end gap-2">
+          <button
+            type="button"
+            id="test-editor-close-stay"
+            phx-click="close_editor_stay"
+            class="shrink-0 inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-gray-200 hover:bg-gray-300 rounded-md dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
+          >
+            Keep editing
+          </button>
+          <button
+            type="button"
+            id="test-editor-close-discard"
+            phx-click="editing_discard_close"
+            phx-target="#test-editor"
+            class="shrink-0 px-4 py-2 text-sm font-medium rounded-md border border-red-300 text-red-700 bg-white hover:bg-red-50 dark:border-red-800 dark:text-red-300 dark:bg-gray-800 dark:hover:bg-gray-700"
+          >
+            Discard and close
+          </button>
+          <button
+            :if={not is_nil(Map.get(@selected_test, :id))}
+            type="button"
+            id="test-editor-close-keep"
+            phx-click="close_editor_keep"
+            class="shrink-0 px-4 py-2 text-sm font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md dark:bg-gray-800 dark:text-blue-300 dark:hover:bg-gray-700"
+          >
+            Close and keep the draft
+          </button>
+          <button
+            id="test-editor-close-save"
+            type="submit"
+            form="test-editor-form"
+            name="close"
+            value="true"
+            class="shrink-0 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-md"
+          >
+            Save and close
+          </button>
+        </div>
+      </div>
     </:actions>
   </.reactive_modal>
 

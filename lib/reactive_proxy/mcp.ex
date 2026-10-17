@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Mcp do
     validate_config_inclusion?: false
 
   alias ReactiveProxy.Mcp.PipelineGuide
+  alias ReactiveProxy.Mcp.TestGuide
 
   tools do
     tool :search_http_proxy_logs, ReactiveProxy.Mcp.ProxyTools, :search_http_proxy_logs do
@@ -86,7 +87,13 @@ defmodule ReactiveProxy.Mcp do
       description """
       Update an existing test.
 
-      Only provided fields will be updated.
+      Only provided fields will be updated. expected_updated_at (the test's
+      updated_at as you read it) refuses the update as stale if the test
+      changed since. While people or agents have the test's draft open the
+      update is refused (the error starts with editing_session_open and
+      names them): join with join_editing_session (kind "test") to work in
+      the draft, or pass force: true to save anyway, which marks the open
+      drafts as diverged.
       """
     end
 
@@ -275,9 +282,10 @@ defmodule ReactiveProxy.Mcp do
     # Editing a pipeline together with others (lease clients in a session)
     tool :list_editing_sessions, ReactiveProxy.Mcp.EditingTools, :list_editing_sessions do
       description """
-      List the pipeline drafts that people or agents are editing now: kind,
-      document_id ("new:..." for a pipeline not saved yet), name, rev,
-      diverged (the saved pipeline changed under the draft) and the clients
+      List the pipeline and test drafts that people or agents are editing
+      now (kind "pipeline" or "test" to see one kind): kind, document_id
+      ("new:..." for one not saved yet), name, rev, diverged (the saved
+      document changed under the draft) and the clients
       in it (name, client_kind user or agent, mode edit or watch, focus).
       Join one with join_editing_session.
       """
@@ -286,10 +294,11 @@ defmodule ReactiveProxy.Mcp do
     tool :join_editing_session, ReactiveProxy.Mcp.EditingTools, :join_editing_session do
       description """
                   Join a pipeline's shared draft, the one open in the browser editor,
-                  to read and change it together with the people in it. Pass the
-                  pipeline's document_id (its id), or omit it to start a draft of a new
-                  pipeline. watch: true only reads (any role); editing needs
-                  tenant_admin. Returns a token for the other editing tools and the
+                  to read and change it together with the people in it; kind "test"
+                  does the same for a test (editing a test needs tenant_admin or
+                  test_admin). Pass the pipeline's document_id (its id), or omit it to
+                  start a draft of a new pipeline. watch: true only reads (any role);
+                  editing a pipeline needs tenant_admin. Returns a token for the other editing tools and the
                   draft: document, rev, errors, changes (what the draft changes against
                   the saved pipeline, with who), activity, clients, diverged.
                   Nothing is locked: if you and someone else change the same field the
@@ -297,7 +306,7 @@ defmodule ReactiveProxy.Mcp do
                   any editing call renews it. The operations apply_editing_ops takes,
                   and the whole loop, follow.
 
-                  """ <> PipelineGuide.editing()
+                  """ <> PipelineGuide.editing() <> "\n" <> TestGuide.editing()
     end
 
     tool :get_editing_changes, ReactiveProxy.Mcp.EditingTools, :get_editing_changes do
@@ -325,11 +334,23 @@ defmodule ReactiveProxy.Mcp do
 
     tool :commit_editing_session, ReactiveProxy.Mcp.EditingTools, :commit_editing_session do
       description """
-      Save the draft as the pipeline, as any editor does (the version is
-      yours, subject to your key's role). If the pipeline was changed
+      Save the draft as the pipeline (or test), as any editor does (the
+      version is yours, subject to your key's role). If it was changed
       outside the draft meanwhile, committed is false and base_moved says
       by whom, when, and what they changed (diff). close: true also leaves.
       A pipeline that fails validation is refused with the reasons.
+      """
+    end
+
+    tool :focus_editing_session, ReactiveProxy.Mcp.EditingTools, :focus_editing_session do
+      description """
+      Tell the people in a joined draft what you are about to work on,
+      before a change that takes you a while (rewriting a script,
+      translating a body): node and field say where (as in the operations),
+      note says what, in a few words. Their editor puts your chip there and
+      shows "<your key's name> is working on ...: <note>" until your next
+      apply_editing_ops lands, which moves your chip to what you changed.
+      Call it whenever you start on a different place.
       """
     end
 

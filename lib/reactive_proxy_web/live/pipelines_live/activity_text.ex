@@ -26,6 +26,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ActivityText do
     "add_condition" => "{by} added a condition{to}",
     "remove_condition" => "{by} removed a condition",
     "set_condition" => "{by} changed a condition",
+    "replace_condition" => "{by} changed a condition",
     "set_meta" => "{by} set {raw_field}",
     "set_label" => "{by} set the label {target}",
     "remove_label" => "{by} removed the label {target}",
@@ -35,7 +36,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.ActivityText do
     "discard" => "Unsaved changes discarded by {by}",
     "diverged" => "Saved outside this session by {by}",
     "resynced" => "Re-synced with another instance",
-    "followed the stored pipeline" => "Followed the stored pipeline"
+    "followed the stored pipeline" => "Followed the stored pipeline",
+    "followed the stored test" => "Followed the stored test",
+    # A test's (`Editing.TestDocument`).
+    "set_field" => "{by} set {raw_field}",
+    "add_header" => "{by} added a response header",
+    "remove_header" => "{by} removed a response header",
+    "set_header" => "{by} changed a response header",
+    "set_entry" => "{by} set the {list} {name}",
+    "remove_entry" => "{by} removed the {list} {name}",
+    "rename_entry" => "{by} renamed the {list} {name} to {new_name}"
   }
 
   @doc "The line for a log entry."
@@ -46,7 +56,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.ActivityText do
       "target" => to_string(entry["target"]),
       "to" => to(entry["target"]),
       "field" => field_name(entry["field"]),
-      "raw_field" => to_string(entry["field"])
+      "raw_field" => to_string(entry["field"]),
+      "name" => to_string(entry["name"]),
+      "new_name" => to_string(entry["to"]),
+      "list" => list_name(entry["target"])
     }
 
     line = Map.get(@lines, entry["type"], "{by} changed the pipeline")
@@ -89,6 +102,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.ActivityText do
 
   defp to(nil), do: ""
   defp to(target), do: " to #{target}"
+
+  defp list_name("request_headers"), do: "request header"
+  defp list_name("query_params"), do: "query parameter"
+  defp list_name(list), do: to_string(list)
 
   defp field_name("step_id"), do: "id"
   defp field_name("timeout_ms"), do: "timeout"

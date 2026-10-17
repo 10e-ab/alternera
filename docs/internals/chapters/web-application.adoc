@@ -92,10 +92,12 @@ enough that hibernation happened.
 
 === Editing sessions
 
-While the pipeline editor is open, the pipeline's working copy lives in an
-editing session, `Editing.Session`: one process per open document, keyed
-`{tenant_id, kind, document_id}`, where `document_id` is the pipeline id
-or `new:<uuid>` for a pipeline not saved yet. `Editing.Sessions.open/2`
+While the pipeline editor or the tests editor is open, the document's
+working copy lives in an editing session, `Editing.Session`: one process
+per open document, keyed `{tenant_id, kind, document_id}`, where
+`document_id` is the pipeline's (or test's) id or `new:<uuid>` for one not
+saved yet. What follows describes pipelines; tests differ only where
+*Tests* below says. `Editing.Sessions.open/2`
 finds the session in `Editing.SessionRegistry` or starts it under
 `Editing.SessionSupervisor` (at most 200 children per instance); both are
 children of the application supervisor next to `LiveViewRegistry`, outside
@@ -205,9 +207,67 @@ on the page with its error and blocks Update. The editor joins on its
 connected render, from the session's snapshot, so a draft reopens as it
 was left; the session's messages reach the page's process and
 `PipelinesLive.Index` forwards them to the component with `send_update`.
-*Save* keeps the editor open. *Close* asks first while the draft is dirty (the editor tells the page `{:pipeline_editor_dirty, _}`); the warning's *Save and close* commits with `close: true`, and *Close and keep the draft* leaves the draft for the list's badge. *Discard draft* (on the draft note) and *Take theirs* / *Overwrite* confirm in the page, never with `data-confirm`, which some embedded browsers answer with an immediate cancel.
+*Save* keeps the editor open. On a `new:` key the create ends the session, so the editor tells the page `{:pipeline_saved, {:created_open, pipeline}}` and the page patches to the pipeline's edit route, where a new editor joins the pipeline's own session. *Close* asks first while the draft is dirty (the editor tells the page `{:pipeline_editor_dirty, _}`); the warning's *Save and close* commits with `close: true`, and *Close and keep the draft* leaves the draft for the list's badge. *Discard draft* (on the draft note) and *Take theirs* / *Overwrite* confirm in the page, never with `data-confirm`, which some embedded browsers answer with an immediate cancel.
 A page that could not reach a session edits without one and saves through
 the action directly, as before.
+
+*Seeing another client's change.* `ReactiveProxyWeb.EditingFeedback`, in
+both editors: after another client's operations (`{:ops, rev, entries}`
+carries each entry's `client_id` and `client_kind`) the page pushes
+`editing:flash` `{targets, name, color}`, and `EditingFocus` rings each
+target (the `editing-flash` animation in `app.css`, an outline, so
+nothing moves) and labels it "<name> changed this" in the cursors
+overlay for 3 seconds. An agent's operations also raise a toast through
+the `Notification` hook ("notification" with an `id`, replaced in place,
+so changes within 6 seconds join one toast; an `action` `{label,
+selector}` gives it **Show**). A person's raise none: one per keystroke
+would bury the page. An agent says what it is about to do with
+`Session.working_on/5` (MCP `focus_editing_session`): its presence entry
+gets `focus`, `field` and a `note`, and the page shows a toast with
+`persist: true` until the note goes; the agent's next applied operation
+moves its focus to where it landed (`Editing.Fields.place/1`) and clears
+the note, and the page then sends `notification-dismiss` `{id}`.
+What an agent changed stays marked until the page's user has seen it:
+each change item (`DraftDiff`, `TestDraftDiff`) carries `agent`, the
+agent whose log entry touched it last (the entry's `"client_kind"`), and
+`EditingFeedback.collab/6` (what both editors hand their chips) turns the
+agent items this page has not seen into `marks`, one per place (`{node,
+field}`), `recent` for one under 15 seconds old. `EditingPresence` draws
+a mark as the agent's own pill, in place of its presence chip: in a
+step's heading (`node_chips/1`, its before and after opened under the
+heading by `node_mark_panel/1`) or on a field (`in_field/1`); a recent
+one pulses (`editing-mark-pulse`, thirteen times). **Seen** sends
+`editing_mark_seen` with the keys (`<item key>@<at>`, so a newer change
+marks the place again), which `EditingFocus` also keeps in local storage
+and sends again when an editor opens. The marks come from the draft's
+changes, so a save clears them. The heading's presence row sits in the
+pipeline editor's sticky heading, and a subsection line shows a dot per
+client (`chips/1`, `size: :sm`). `EditingFocus` animates the heading's
+chips without a server round trip: a client's dot pings (`animate-ping`
+on its `data-editing-ping` layer) for 8 seconds after its pointer, caret,
+typing (the `typing` ids of `editing:clients`) or a change of its (the
+`client_id` of `editing:flash`), and a client new in `editing:clients`
+makes its chip pulse (`editing-join-pulse`); the classes go on through
+the hook's `js()`, so patches keep them.
+
+*A field another client changed while it had the focus here.* LiveView
+never patches the value of a focused input, and the form posts every
+field on every change and on Save, so such a field would keep the old
+text and write it back over the other's change at the next keystroke
+anywhere in the form. Both editors therefore take from a change event
+only the field its `_target` names, and from a Save every posted field
+but those another client set after this page last changed them
+(`editing_stale`), unless this page's user is in that field now
+(`ReactiveProxyWeb.EditingPostedFields`). And they push the values
+another client changed in text and number fields as
+`editing:field-value` (`{node, field, input, from, to}`, `from` and `to`
+as this viewer sees them; `EditorSync.field_values/3` in either editor,
+also after a resync, from a diff against what the page showed);
+`EditingFocus` puts `to` into the control while it still holds `from`,
+that is while its user has not typed there. A condition's inputs, which
+send on blur or keyup rather than with the form, are pushed by their DOM
+id (`EditingPostedFields.condition_values/5`). A step's plugin settings
+are not pushed.
 
 *Who is in it.* The session knows its own clients (each joined pid,
 monitored) and sends `{:presence, clients}` when one joins or leaves,
@@ -231,9 +291,12 @@ at all.
 *Nothing is locked.* Two clients may change the same field; the later
 change wins, as between any two operations. A field is never held for
 the one typing in it: the signal of who is in a field and who is typing
-in it is what keeps two people from typing over each other, and a step's
+in it is what keeps two people from typing over each other. A step's
 plugin settings count as one field, `{id, "settings"}`, since they
-travel as one `set_settings` operation.
+travel as one `set_settings` operation, and a condition as one field,
+`{eid, "condition"}`: the editor sends a changed row as one
+`replace_condition` (`Editing.Diff`), and an agent's `set_condition`
+lands in the same row.
 
 *One editor without the licence.* Without the `:collaborative_editing`
 gate (`Licensing`), a join to edit is refused with
@@ -305,8 +368,69 @@ and is left out of the one-editor licence limit, which counts people.
 key and client id, URL-safe Base64, checked against the caller's tenant
 on every call; `Sessions.list/1` finds the drafts people are in from the
 live `editing_clients` rows (any instance) and the local sessions, and
-`Sessions.participants/3` is what makes `update_pipeline` refuse with
-`editing_session_open` unless `force: true`.
+`Sessions.participants/3` is what makes `update_pipeline` (and
+`update_test`) refuse with `editing_session_open` unless `force: true`.
+
+*Tests.* A test (`Testing.Test`) is edited in the same kind of session,
+keyed `{tenant_id, :test, document_id}`. What differs is the kind's
+module, `Editing.Kind.module/1`: `Editing.Kinds.Pipeline` and
+`Editing.Kinds.Test` say how to read, check and save the stored document,
+which document and diff modules to use, which version resource names the
+last saver, and which topic says the document changed. The test's
+document is an `Editing.TestDocument`: the test's own fields (binary
+bodies as base64, `assertions` as one value; the fields the system writes,
+such as `last_executed_at` and `update_available`, are left out, so a
+save never writes them), the conditions as a list with `"_eid"`, the
+response headers as rows with an `"id"`, `name`, `value` and `enabled`
+(stored, as the editor's Save always stored them, as a flat `name =>
+value` map of the enabled rows with a name; a mock's reserved headers are
+dropped on reading), and the request headers and query parameters as
+`name => value` maps, the name being the identity. Its operations are
+`set_field`, the condition operations, `add_header` / `remove_header` /
+`set_header`, `set_entry` / `remove_entry` / `rename_entry` and the label
+operations; `Editing.TestDiff` sends a condition or a header row field
+by field, never whole, so an editor never sends a value it did not
+change. A save writes only the fields that differ from the stored test
+(`TestDocument.changed_fields/2`), with `expected_updated_at`
+(`Testing.Validations.ExpectedUpdatedAt`, refusing with
+`Testing.Errors.StaleTest`). `Testing.Changes.BroadcastTestChange` sends
+`{:test_changed, tenant_id, id}` after a create or update and
+`{:tests_deleted, tenant_id, [id]}` after a destroy on
+`"tests:<tenant_id>"`, which the session hears as a pipeline's hears
+`"pipelines:<tenant_id>"`; a destroy also drops the draft
+(`Pipelines.Changes.DiscardEditingDraft` with `kind: :test`). The live
+save check of a test runs only checks without side effects (building a
+`Test` changeset writes a large body to a file): the host pattern, and
+each response header row's name, which also refuses the save
+(`Kinds.Test.refuse_save/1`). An `editing_session_open` refusal of
+`update_test` and `update_pipeline` comes from `Mcp.DraftGuard`, and the
+MCP editing tools take `kind: "test"`, cutting a body over 64 KiB from
+their results.
+
+`TestsLive.Editor` is a client the way the pipeline editor is: it joins
+on its connected render, keeps its own working copy, and after every
+event sends the difference (`TestDiff`) to the session. What it compares
+is the test as its viewer may see it. The draft holds real values, and a
+viewer who may not see the tenant's masked values is shown them masked
+(`TestsLive.EditorSync.display_doc/2`), so the editor keeps `shown`, the
+masked document it last showed, as the base of each diff: a value the
+viewer did not touch is never sent, and a mask token reaches the draft
+only where the viewer edited that field (`RestoreMaskedWrites` restores
+or refuses it at Save; a rename of a masked header, entry or condition
+key sends the token with it, `EditorSync.guard_masked_renames/3`). Another
+client's operations refresh only the places they touched (`follow/3`),
+and *Changes in this draft* is masked the same way (`mask_items/2`). A
+condition keeps its editor key by `"_eid"` and a response header row by
+its `"id"`, so an input nobody else touched keeps its DOM id; the
+document remembers the key each condition was stored under (`"_key"`),
+so a save never renames stored condition keys. A body upload is consumed
+at Save and the commit runs inside the consume callback. A member who
+may not write tests, or a second editor without the licence, watches:
+the form is disabled and `TestsLive` hides Save (`{:test_editor_watching,
+_}`). Save keeps the editor open (`{:test_saved, {:kept_open, _}}`; a new
+test `{:created_open, _}`, patched to its edit route), and Close warns
+while the draft is dirty, as for pipelines. The tests list shows the
+**Draft** badge and *Discard* from `Sessions.drafts(tenant_id, :test)`.
 
 In tests a session inherits its opener's `$callers` and settings-cache
 instance (`SettingsCache.instance_pdict_entries/0`), as a Task would, so

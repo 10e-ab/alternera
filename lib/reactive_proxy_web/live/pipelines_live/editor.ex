@@ -320,6 +320,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxyWeb.Components.PipelineExecutionComponents
   alias ReactiveProxyWeb.Components.ProxyUserCondition
   alias ReactiveProxyWeb.Components.ReactiveDetailsView
+  alias ReactiveProxyWeb.EditingFeedback
+  alias ReactiveProxyWeb.EditingPostedFields
   alias ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxyWeb.PipelinesLive.EditingInside
   alias ReactiveProxyWeb.PipelinesLive.EditingPanels
@@ -340,7 +342,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # caret too.
   @read_only_events ~w(toggle_history run_preview set_preview_source preview_sampling
     preview_full_body preview_inputs_change preview_inputs_reset editing_focus editing_blur
-    editing_cursor editing_start_editing toggle_change_diff toggle_activity_all)
+    editing_cursor editing_start_editing toggle_change_diff toggle_activity_all
+    editing_mark_seen editing_mark_open)
 
   # Events that change nothing the editing session holds: reads, the
   # page's own folding, buffers that are not the pipeline yet, the step
@@ -900,6 +903,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
     socket =
       socket
+      |> forget_stale(ops)
       |> assign(:sections, sections)
       |> assign(:pipeline, %{socket.assigns.pipeline | conditions: conditions})
 
@@ -1080,6 +1084,49 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp resync(socket), do: socket
 
+  # The pipeline fields another client set: a Save does not take them from
+  # the submitted form until this page changes them again
+  # (`EditingPostedFields`).
+  defp mark_stale(socket, ops) do
+    set = MapSet.new(EditorSync.fields_set(ops))
+
+    assign(
+      socket,
+      :editing_stale,
+      MapSet.union(socket.assigns[:editing_stale] || MapSet.new(), set)
+    )
+  end
+
+  defp forget_stale(socket, ops) do
+    set = MapSet.new(EditorSync.fields_set(ops))
+
+    assign(
+      socket,
+      :editing_stale,
+      MapSet.difference(socket.assigns[:editing_stale] || MapSet.new(), set)
+    )
+  end
+
+  # Another client's values into the fields this page shows: LiveView leaves
+  # a focused input's value alone, so `EditingFocus` sets it while the user
+  # has not typed there (`EditorSync.field_values/3`).
+  # A condition's inputs by their DOM ids (`pipeline-condition-<key>-<field>`,
+  # match, branch and catch conditions alike), by the keys they had here.
+  defp condition_values(socket, before, after_ops, ops) do
+    key_of =
+      EditingPostedFields.keys_by_eid([
+        socket.assigns.pipeline.conditions,
+        socket.assigns.sections
+      ])
+
+    EditingPostedFields.condition_values(before, after_ops, ops, key_of, "pipeline-condition-")
+  end
+
+  defp push_field_values(socket, []), do: socket
+
+  defp push_field_values(socket, values),
+    do: push_event(socket, "editing:field-value", %{values: values})
+
   defp on_session_message(%{assigns: %{editing: nil}} = socket, _message), do: socket
 
   defp on_session_message(socket, {:ops, rev, entries}) do
@@ -1107,9 +1154,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           end)
 
         before = EditingInside.places(socket.assigns.sections)
+        ops = Enum.map(entries, & &1.op)
 
         socket
         |> assign(:editing, %{editing | doc: doc, rev: rev})
+        |> mark_stale(ops)
         |> put_dirty(true)
         # A step another client renamed keeps its key (its card, its step
         # editor and its folding) under the new id: without this the tree
@@ -1117,6 +1166,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         # in the other's Id field.
         |> apply_renames(Enum.map(entries, & &1.op))
         |> show_document(doc)
+        |> push_field_values(
+          EditorSync.field_values(editing.doc, doc, ops) ++
+            condition_values(socket, editing.doc, doc, ops)
+        )
+        |> EditingFeedback.after_ops(entries, doc, editing.doc)
         |> note_inside(entries, before)
         |> refresh_preview()
 
@@ -1126,10 +1180,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   defp on_session_message(socket, {:resync, snapshot}) do
+    before = socket.assigns.editing.doc
+    # What changed against this copy, as the operations that would have
+    # done it: the same marks and pushes as another client's operations.
+    %{ops: changed} = Diff.diff(before, snapshot.document)
+
     socket
     |> assign(:editing, %{socket.assigns.editing | doc: snapshot.document, rev: snapshot.rev})
+    |> mark_stale(changed)
     |> assign_snapshot_state(snapshot)
     |> show_document(snapshot.document)
+    |> push_field_values(
+      EditorSync.field_values(before, snapshot.document, changed) ++
+        condition_values(socket, before, snapshot.document, changed)
+    )
     |> refresh_preview()
   end
 
@@ -1140,7 +1204,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     socket
     |> assign(:editing_clients, clients)
     |> assign_can_start()
-    |> push_event("editing:clients", %{ids: Enum.map(clients, & &1.id)})
+    |> push_event("editing:clients", %{
+      ids: Enum.map(clients, & &1.id),
+      typing: for(client <- clients, client[:typing], do: client.id)
+    })
+    |> EditingFeedback.after_presence(clients, socket.assigns.editing.doc)
   end
 
   # Another client's pointer or caret: straight on to the EditingFocus
@@ -1392,12 +1460,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
     case Session.commit(editing.pid, editing.client_id, close: close?) do
       {:ok, %{created: true, pipeline_id: id}} ->
-        with {:ok, pipeline} <-
-               Ash.get(ReactiveProxy.Pipelines.Pipeline, id, actor: socket.assigns.current_user) do
-          keep_unsaved_outputs(socket, pipeline)
-        end
-
-        send(self(), {:pipeline_saved, :created})
+        created(socket, id, close?)
         {:noreply, assign(socket, :editing, nil)}
 
       {:ok, %{pipeline_id: id}} ->
@@ -1427,6 +1490,28 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       )
 
       {:noreply, assign(socket, :form_error, "The pipeline was not saved: try again.")}
+  end
+
+  # Created: a new pipeline's session ends with its create. Kept open, the
+  # page opens the editor again on the stored pipeline (its own session);
+  # unread back, it closes as on Save and close.
+  defp created(socket, id, close?) do
+    case Ash.get(ReactiveProxy.Pipelines.Pipeline, id, actor: socket.assigns.current_user) do
+      {:ok, pipeline} ->
+        keep_unsaved_outputs(socket, pipeline)
+
+        send(
+          self(),
+          {:pipeline_saved, if(close?, do: :created, else: {:created_open, pipeline})}
+        )
+
+      {:error, error} ->
+        Logger.error(
+          "PipelinesLive.Editor: created pipeline #{id} could not be read back: #{inspect(error)}"
+        )
+
+        send(self(), {:pipeline_saved, :created})
+    end
   end
 
   # Saved and staying open (D1): the page shows the stored pipeline as the
@@ -2139,6 +2224,27 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   # Where this client is: the field (or node) with the focus.
+  # The page's user has seen what an agent changed there
+  # (`EditingFeedback.collab/6`): the mark goes until a newer change. The
+  # keys come joined by "|" from the mark's Seen, as a list from the
+  # EditingFocus hook (the ones this browser saw on an earlier visit).
+  defp editor_event("editing_mark_seen", %{"keys" => keys}, socket) when is_binary(keys),
+    do: {:noreply, EditingFeedback.seen(socket, String.split(keys, "|", trim: true))}
+
+  defp editor_event("editing_mark_seen", %{"keys" => keys}, socket) when is_list(keys),
+    do: {:noreply, EditingFeedback.seen(socket, keys)}
+
+  defp editor_event("editing_mark_seen", params, socket) do
+    Logger.warning("Editor ignored a malformed editing_mark_seen: #{inspect(params)}")
+    {:noreply, socket}
+  end
+
+  # A mark's before and after, open or closed (one at a time).
+  defp editor_event("editing_mark_open", %{"key" => key}, socket) when is_binary(key) do
+    open = if socket.assigns[:editing_mark_open] == key, do: nil, else: key
+    {:noreply, assign(socket, :editing_mark_open, open)}
+  end
+
   defp editor_event("editing_focus", %{"node" => node} = params, socket) when is_binary(node),
     do: {:noreply, move_focus(socket, node, field_param(params["field"]))}
 
@@ -2377,11 +2483,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     {:noreply, assign(socket, :pipeline, updated_pipeline)}
   end
 
-  defp editor_event("validate", %{"pipeline" => pipeline_params}, socket) do
+  defp editor_event("validate", %{"pipeline" => pipeline_params} = params, socket) do
     # Merge the current conditions with params
     pipeline = socket.assigns.pipeline
 
-    updated_params = Map.put(pipeline_params, "conditions", pipeline.conditions)
+    # Only the field the user changed, on top of the ones typed before: the
+    # form posts every field, and one another client changed while it had
+    # the focus here still holds the old text (`EditingPostedFields`).
+    typed =
+      socket.assigns.form_params
+      |> Map.merge(EditingPostedFields.take(pipeline_params, :change, target: params["_target"]))
+      |> Map.delete("conditions")
+
+    updated_params = Map.put(typed, "conditions", pipeline.conditions)
 
     changeset =
       pipeline
@@ -2403,7 +2517,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     socket =
       socket
       |> assign(:form, to_form(changeset))
-      |> assign(:form_params, Map.delete(pipeline_params, "conditions"))
+      |> assign(:form_params, typed)
       |> follow_host_default(previous, changeset)
 
     socket =
@@ -2485,10 +2599,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
         if socket.assigns.editing do
           # The submitted form is the last word on its fields: one typed
-          # without a change event of its own is in it.
+          # without a change event of its own is in it. Not on a field
+          # another client set after this page last changed it, unless it
+          # has the focus here (`EditingPostedFields`).
+          posted =
+            pipeline_params
+            |> Map.delete("conditions")
+            |> EditingPostedFields.take(:save,
+              stale: socket.assigns[:editing_stale],
+              focus: socket.assigns[:editing_focus]
+            )
+
           form_params =
             socket.assigns.form_params
-            |> Map.merge(Map.delete(pipeline_params, "conditions"))
+            |> Map.merge(posted)
             |> Map.update("enabled", nil, &checkbox/1)
             |> Map.update("continue", nil, &checkbox/1)
             |> Map.reject(fn {_key, value} -> is_nil(value) end)
@@ -5497,6 +5621,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         myself={@ctx.myself}
       />
 
+      <%!-- What an agent changed in this step, opened from its heading's
+           pill (EditingPresence.node_chips/1). --%>
+      <EditingPresence.node_mark_panel
+        id={"#{@dom}-mark-panel"}
+        node={Map.get(@node, :doc_id)}
+        collab={@ctx.collab}
+      />
+
       <p
         :if={@collapsed? and node_description(@node)}
         id={"#{@dom}-summary"}
@@ -6442,8 +6574,30 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         conditions={@conditions}
         target={@ctx.myself}
         proxy_user_options={@ctx.proxy_user_options}
-      />
+        editing_field="condition"
+      >
+        <:presence :let={{_key, condition}}>
+          <.condition_presence collab={@ctx.collab} condition={condition} />
+        </:presence>
+      </ConditionEditor.rows>
     </div>
+    """
+  end
+
+  # Who else is in a condition row, and who is typing in it: a row is one
+  # field, `condition` (`Editing.Fields`), drawn left of its remove button.
+  attr :collab, :map, default: nil
+  attr :condition, :map, required: true
+
+  defp condition_presence(assigns) do
+    ~H"""
+    <EditingPresence.in_field
+      collab={@collab}
+      node={@condition["_eid"]}
+      field="condition"
+      class="right-7 top-1.5"
+      overlay
+    />
     """
   end
 
@@ -7478,12 +7632,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # once per render, handed to every card and field that shows who is in
   # it.
   defp collab(assigns) do
-    editing = assigns[:editing]
-
-    %{
-      me: editing && editing.client_id,
-      clients: assigns[:editing_clients] || []
-    }
+    EditingFeedback.collab(
+      assigns[:editing],
+      assigns[:editing_clients],
+      assigns[:editing_changes],
+      assigns[:editing_feedback],
+      assigns[:myself],
+      assigns[:editing_mark_open]
+    )
   end
 
   @impl true
@@ -7524,14 +7680,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             <.icon name="hero-clock" class="w-3.5 h-3.5 mr-1" /> History
           </button>
         <% end %>
-      </div>
-
-      <div
-        :if={@editing}
-        id="editing-presence-row"
-        class="mb-3 flex h-6 min-w-0 items-center gap-2 overflow-hidden"
-      >
-        <EditingPresence.header clients={@editing_clients} me={@editing.client_id} />
+        <%!-- Who else is here, in the sticky heading so it stays in view
+             while the editor scrolls: one row of a fixed height, cut off
+             rather than wrapped, so a join or a leave never moves anything.
+             Stops short of the modal's close button. --%>
+        <div
+          :if={@editing}
+          id="editing-presence-row"
+          class="flex h-6 min-w-0 flex-1 items-center gap-2 overflow-hidden pr-10"
+        >
+          <EditingPresence.header clients={@editing_clients} me={@editing.client_id} />
+        </div>
       </div>
 
       <.callout :if={@editing_watching} id="editing-watching" kind={:info} class="mb-4">
@@ -8091,7 +8250,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       conditions={Map.get(@pipeline, :conditions) || %{}}
                       target={@myself}
                       proxy_user_options={@proxy_user_options}
-                    />
+                      editing_field="condition"
+                    >
+                      <:presence :let={{_key, condition}}>
+                        <.condition_presence collab={@collab} condition={condition} />
+                      </:presence>
+                    </ConditionEditor.rows>
                     <.pipeline_body_matching_note
                       conditions={Map.get(@pipeline, :conditions, %{})}
                       enabled={@body_matching_enabled}

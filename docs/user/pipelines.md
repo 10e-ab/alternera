@@ -162,8 +162,9 @@ changes are kept as a draft until you save or discard them". Nothing in
 a draft reaches traffic: the proxy runs the saved pipeline until you save.
 
 - **Save** saves the draft as the pipeline's new version and keeps the
-  editor open, so you can go on editing. (A new pipeline is created and
-  the editor closes.)
+  editor open, so you can go on editing. A new pipeline is created and
+  the editor stays open on it, as on any saved pipeline; **Close** then
+  goes back to where you came from.
 - **Close** returns to the list. When the draft has unsaved changes it
   asks first, and so do the ✕ and Esc: **Keep editing**, **Discard and
   close** (the changes are dropped for everyone in the draft), **Close and
@@ -220,7 +221,34 @@ shows in everyone's editor as it is made, without a reload.
 - **Who is typing.** A field shows who is in it, and "is typing…" while
   someone is changing it. Nothing is locked: everyone can type in any
   field, and when two people change the same field the later change
-  wins. A step's settings count as one field.
+  wins. A step's settings count as one field, and so does each
+  condition. A field you are in shows someone else's change to it as it
+  comes, as long as you have not typed there yourself, and typing in
+  another field never sends the old text back.
+- **What someone just changed.** A field, condition or step someone
+  else changes rings for a moment, labelled "<name> changed this". An
+  assistant's changes also show as a notification, "<name> changed the
+  description, the settings of tag", with **Show**, which takes you to
+  the first of them; changes that follow within a few seconds join the
+  same notification. When an assistant says what it is about to do
+  before a longer change (rewriting a script, translating a body), a
+  notification "<name> is working on …" stays until its change lands,
+  and its chip sits on that place meanwhile.
+- **What an assistant changed, until you have seen it.** Where an
+  assistant changed something, its own chip (in the step's heading, or on
+  the field) becomes "<name> changed" with a robot, and pulses for a few
+  seconds after the change. It stays until you have looked: click it for
+  what the place was and is now, and **Seen** to put the chip back to
+  normal (your browser remembers it). A newer change by the assistant to
+  the same place marks it again, and saving the draft clears every mark.
+- **Where people are, at a glance.** Everyone in the draft is listed in
+  the editor's heading, which stays in view while you scroll. A chip
+  pulses briefly when its person or assistant joins, and a chip's dot
+  pings while they are active (moving the pointer, typing, changing
+  something) and goes still a few seconds after. A step's
+  heading names who is in it; the lines inside a step (Id & description,
+  Configuration, Advanced) show a coloured dot per person, the name when
+  you point at it.
 - **Collapsed parts.** A collapsed section, step, Choice or Try still
   shows, on its heading, who is working inside it, and for a few
   seconds what someone just did there ("Bob added a step"). Inside a

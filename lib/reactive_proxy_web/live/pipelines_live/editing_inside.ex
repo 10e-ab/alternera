@@ -143,13 +143,26 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingInside do
     id = subject(op)
 
     case op["type"] do
-      "insert_node" -> {"#{by} added a step", nil}
-      "remove_node" -> {"#{by} removed", id}
-      "move_node" -> {"#{by} moved", id}
-      "add_condition" -> {"#{by} added a condition", nil}
-      "remove_condition" -> {"#{by} removed a condition", nil}
-      "set_condition" -> {"#{by} changed a condition", nil}
-      _other -> {"#{by} changed", id}
+      "insert_node" ->
+        {"#{by} added a step", nil}
+
+      "remove_node" ->
+        {"#{by} removed", id}
+
+      "move_node" ->
+        {"#{by} moved", id}
+
+      "add_condition" ->
+        {"#{by} added a condition", nil}
+
+      "remove_condition" ->
+        {"#{by} removed a condition", nil}
+
+      type when type in ["set_condition", "replace_condition"] ->
+        {"#{by} changed a condition", nil}
+
+      _other ->
+        {"#{by} changed", id}
     end
   end
 end

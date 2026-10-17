@@ -24,8 +24,12 @@ defmodule ReactiveProxy.Editing.FieldsTest do
              "field" => "errors"
            }) == [{"c-1", "errors"}]
 
+    # A condition row is one field, whichever of its fields changed.
     assert Fields.keys_of(%{"type" => "set_condition", "id" => "cond-1", "field" => "value"}) ==
-             [{"cond-1", "value"}]
+             [{"cond-1", "condition"}]
+
+    assert Fields.keys_of(%{"type" => "replace_condition", "id" => "cond-1", "condition" => %{}}) ==
+             [{"cond-1", "condition"}]
 
     assert Fields.keys_of(%{"type" => "set_meta", "field" => "host_pattern"}) ==
              [{"meta", "host_pattern"}]

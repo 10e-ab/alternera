@@ -73,6 +73,34 @@ defmodule ReactiveProxy.Editing.SessionLeaseTest do
                Enum.find(clients, &(&1.id == id))
     end
 
+    test "an agent says what it is working on; its change moves it there and ends the note",
+         ctx do
+      {id, snap} = join_agent(ctx)
+      flush()
+
+      :ok = Session.working_on(ctx.session, id, "tag", "settings", "  translating the output  ")
+      assert_receive {:a, {:editing, _, {:presence, clients}}}
+
+      assert %{focus: "tag", field: "settings", note: "translating the output"} =
+               Enum.find(clients, &(&1.id == id))
+
+      {:ok, %{results: [:applied]}} =
+        Session.apply_many(
+          ctx.session,
+          id,
+          [%{"type" => "set_meta", "field" => "description", "value" => "by the agent"}],
+          snap.rev
+        )
+
+      assert_receive {:a, {:editing, _, {:ops, _rev, [entry]}}}
+      assert %{client_id: ^id, client_kind: :agent, by: "dev-agent"} = entry
+
+      clients = Session.snapshot(ctx.session).clients
+
+      assert %{focus: "meta", field: "description", note: nil} =
+               Enum.find(clients, &(&1.id == id))
+    end
+
     test "process clients receive the agent's operations; the agent is sent nothing", ctx do
       {id, _snap} = join_agent(ctx)
       flush()

@@ -1524,6 +1524,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
      |> mark_pipelines_changed()}
   end
 
+  # A new pipeline saved without closing: the editor opens again on the
+  # stored pipeline, at its edit route, with the same way back.
+  def handle_info({:pipeline_saved, {:created_open, pipeline}}, socket) do
+    query = if return_to = socket.assigns[:return_to], do: %{return_to: return_to}, else: %{}
+
+    {:noreply,
+     socket
+     |> notify_success("Pipeline created successfully")
+     |> assign(:editor_dirty, false)
+     |> assign(:editor_close_warning, false)
+     |> maybe_load_view()
+     |> mark_pipelines_changed()
+     |> push_patch(to: ~p"/pipelines/#{pipeline.id}/edit?#{query}")}
+  end
+
   # The open editor only watches someone else edit: no Update buttons.
   def handle_info({:pipeline_editor_watching, watching?}, socket),
     do: {:noreply, assign(socket, :editor_watching, watching?)}

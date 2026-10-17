@@ -114,10 +114,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
 
   @doc """
   Everyone in the session, one chip each. One row that never wraps: a
-  join or a leave must not push the editor under it down.
+  join or a leave must not push the editor under it down. `noun` names
+  the document (the tests editor's is `"test"`).
   """
   attr :clients, :list, required: true
   attr :me, :string, default: nil
+  attr :noun, :string, default: "pipeline"
 
   def header(assigns) do
     assigns = assign(assigns, :chip_class, @chip)
@@ -126,7 +128,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
     <div
       id="editing-presence"
       class="flex h-6 min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden"
-      aria-label="In this pipeline now"
+      aria-label={"In this #{@noun} now"}
     >
       <span
         :for={client <- @clients}
@@ -141,7 +143,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
           to_string(client.mode) == "watch" && "opacity-60"
         ]}
       >
-        <span class={["inline-block w-2 h-2 rounded-full", color(client.id)]} aria-hidden="true"></span>
+        <%!-- The dot pings while this client is active, and the chip
+             pulses when it joins: EditingFocus switches both on and off
+             (`data-editing-ping`, `editing-join-pulse`). --%>
+        <span class="relative inline-flex w-2 h-2 shrink-0" aria-hidden="true">
+          <span
+            data-editing-ping
+            class={[
+              "absolute inline-flex h-full w-full rounded-full opacity-75 hidden",
+              color(client.id)
+            ]}
+          ></span>
+          <span class={["relative inline-flex w-2 h-2 rounded-full", color(client.id)]}></span>
+        </span>
         <.icon
           :if={to_string(client.client_kind) == "agent"}
           name="hero-cpu-chip"
@@ -163,12 +177,178 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
   attr :collab, :map, default: nil
 
   def node_chips(assigns) do
-    assigns = assign(assigns, :clients, in_node(assigns.collab, assigns.node))
+    marks = node_marks(assigns.collab, assigns.node)
+    marked = MapSet.new(marks, & &1.agent)
+
+    assigns =
+      assigns
+      |> assign(:marks, marks)
+      |> assign(
+        :clients,
+        Enum.reject(in_node(assigns.collab, assigns.node), &MapSet.member?(marked, &1.name))
+      )
 
     ~H"""
+    <.mark_pill
+      :if={@marks != []}
+      id={@id <> "-mark"}
+      open_key={"node:" <> @node}
+      marks={@marks}
+      collab={@collab}
+    />
     <.chips id={@id} clients={@clients} node={@node} where="in this step" />
     """
   end
+
+  @doc """
+  What an agent changed in a node (a step) and this page's user has not
+  seen, opened from its heading's pill (`node_chips/1`): each change's
+  before and after, and **Seen**. Rendered under the heading, where the
+  heading's row cannot clip it.
+  """
+  attr :node, :string, default: nil
+  attr :collab, :map, default: nil
+  attr :id, :string, required: true
+
+  def node_mark_panel(assigns) do
+    assigns = assign(assigns, :marks, node_marks(assigns.collab, assigns.node))
+
+    ~H"""
+    <.mark_panel
+      :if={@marks != [] and @collab.open == "node:" <> @node}
+      id={@id}
+      marks={@marks}
+      collab={@collab}
+      class="mt-2"
+    />
+    """
+  end
+
+  # ── what an agent changed, until seen (`EditingFeedback.collab/6`) ──────
+
+  defp node_marks(%{marks: marks}, node) when is_binary(node),
+    do: Enum.filter(marks, &(&1.node == node))
+
+  defp node_marks(_collab, _node), do: []
+
+  defp field_marks(%{marks: marks}, node, field) when is_binary(node),
+    do: Enum.filter(marks, &(&1.node == node and &1.field == field))
+
+  defp field_marks(_collab, _node, _field), do: []
+
+  # The agent's pill where it changed something: a robot, "<agent>
+  # changed", in its colour, pulsing while the change is recent; a click
+  # opens what changed (`open_key`).
+  attr :id, :string, required: true
+  attr :open_key, :string, required: true
+  attr :marks, :list, required: true
+  attr :collab, :map, required: true
+
+  attr :compact, :boolean,
+    default: false,
+    doc:
+      "a field's: the robot alone (its title and a screen reader have the rest), small enough for any label line"
+
+  defp mark_pill(assigns) do
+    last = List.last(assigns.marks)
+
+    assigns =
+      assign(assigns,
+        agent: last.agent,
+        color: last.color,
+        recent: Enum.any?(assigns.marks, & &1.recent),
+        open?: assigns.collab.open == assigns.open_key
+      )
+
+    ~H"""
+    <button
+      type="button"
+      id={@id}
+      data-editing-mark={@agent}
+      phx-click="editing_mark_open"
+      phx-value-key={@open_key}
+      phx-target={@collab.target}
+      aria-expanded={to_string(@open?)}
+      title={"#{@agent} changed this — show what changed"}
+      class={[
+        "pointer-events-auto inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded-full text-xs font-semibold leading-none text-white shadow-sm hover:brightness-110",
+        if(@compact, do: "w-5 justify-center", else: "px-2"),
+        @color,
+        @recent && "editing-mark-pulse"
+      ]}
+    >
+      <svg
+        width="12"
+        height="12"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        aria-hidden="true"
+      >
+        <rect x="4" y="8" width="16" height="12" rx="3" /><path d="M12 4v4" /><circle
+          cx="12"
+          cy="3"
+          r="1"
+        />
+        <circle cx="9" cy="14" r="1.2" fill="currentColor" /><circle
+          cx="15"
+          cy="14"
+          r="1.2"
+          fill="currentColor"
+        />
+      </svg>
+      <span :if={not @compact} class="max-w-[8rem] truncate">{@agent}</span>
+      <span :if={not @compact} class="font-normal">changed</span>
+      <span :if={@compact} class="sr-only">changed by {@agent}</span>
+    </button>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :marks, :list, required: true
+  attr :collab, :map, required: true
+  attr :class, :string, default: nil
+
+  defp mark_panel(assigns) do
+    assigns = assign(assigns, :keys, assigns.marks |> Enum.flat_map(& &1.keys) |> Enum.join("|"))
+
+    ~H"""
+    <div
+      id={@id}
+      class={[
+        "pointer-events-auto max-h-80 overflow-auto rounded-md border border-gray-200 bg-white p-2 text-xs text-gray-900 shadow-xl dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100",
+        @class
+      ]}
+    >
+      <div class="mb-1 flex items-center justify-between gap-2">
+        <span class="font-semibold">{List.last(@marks).agent} changed this</span>
+        <button
+          type="button"
+          id={@id <> "-seen"}
+          phx-click="editing_mark_seen"
+          phx-value-keys={@keys}
+          phx-target={@collab.target}
+          data-mark-seen={@keys}
+          class="rounded bg-gray-100 px-2 py-0.5 font-medium hover:bg-gray-200 dark:bg-gray-700 dark:hover:bg-gray-600"
+        >
+          Seen
+        </button>
+      </div>
+      <div :for={change <- Enum.flat_map(@marks, & &1.changes)} class="mt-2">
+        <div class="font-medium">{change.what}</div>
+        <div class="mt-1 text-gray-500 dark:text-gray-400">Before</div>
+        <pre class="whitespace-pre-wrap break-words rounded bg-gray-50 p-1 font-mono dark:bg-gray-900">{mark_text(change.from)}</pre>
+        <div class="mt-1 text-gray-500 dark:text-gray-400">After</div>
+        <pre class="whitespace-pre-wrap break-words rounded bg-gray-50 p-1 font-mono dark:bg-gray-900">{mark_text(change.to)}</pre>
+      </div>
+    </div>
+    """
+  end
+
+  defp mark_text(nil), do: "(none)"
+  defp mark_text(text) when is_binary(text), do: String.slice(text, 0, 2000)
+  defp mark_text(value), do: value |> Jason.encode!(pretty: true) |> String.slice(0, 2000)
 
   @doc """
   Solid chips for `clients`, in one row of a fixed height that never
@@ -181,7 +361,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
 
   `node`, when given, adds "is typing…" for a client typing in it (with
   `fields`, in one of them) and puts a typing client first. `size: :sm`
-  is a 1rem row, for a subsection's heading line.
+  is for a subsection's heading line, under a step heading that already
+  names everyone: a dot per client in its colour (up to three, then
+  "+N"), the name in its title and for a screen reader, a typing client's
+  dot pulsing.
   """
   attr :id, :string, required: true
   attr :clients, :list, required: true
@@ -208,14 +391,44 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
 
     ~H"""
     <span
-      :if={@first}
+      :if={@first && @size == :sm}
       id={@id}
       title={@title}
       data-editing-count={@more + 1}
-      class={[
-        "flex min-w-0 flex-[0_1000_auto] flex-nowrap items-center gap-1 overflow-hidden",
-        if(@size == :sm, do: "h-4", else: "h-5")
-      ]}
+      class="flex h-4 shrink-0 flex-nowrap items-center gap-1"
+    >
+      <span
+        :for={client <- Enum.take(@clients, 3)}
+        data-editing-client={client.id}
+        data-editing-mode={client.mode}
+        data-editing-typing={typing_in_node?(client, @node, @fields) && @node && "true"}
+        title={chip_title(client, nil)}
+        class={[
+          "inline-block h-2.5 w-2.5 rounded-full ring-2 ring-white dark:ring-gray-800",
+          solid(client.id),
+          to_string(client.mode) == "watch" && "opacity-70",
+          @node && typing_in_node?(client, @node, @fields) && "animate-pulse"
+        ]}
+      >
+        <span class="sr-only">
+          {client.name}{if @node && typing_in_node?(client, @node, @fields), do: " is typing…"}
+        </span>
+      </span>
+      <span
+        :if={length(@clients) > 3}
+        id={@id <> "-more"}
+        data-editing-more={length(@clients) - 3}
+        class="text-[11px] font-semibold text-gray-500 dark:text-gray-400"
+      >
+        +{length(@clients) - 3}
+      </span>
+    </span>
+    <span
+      :if={@first && @size != :sm}
+      id={@id}
+      title={@title}
+      data-editing-count={@more + 1}
+      class="flex h-5 min-w-0 flex-[0_1000_auto] flex-nowrap items-center gap-1 overflow-hidden"
     >
       <span
         data-editing-client={@first.id}
@@ -223,7 +436,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
         data-editing-typing={@first_typing? && "true"}
         class={[
           "inline-flex min-w-0 max-w-[8rem] items-center gap-1 whitespace-nowrap rounded-full leading-none font-semibold text-white shadow-sm",
-          if(@size == :sm, do: "h-4 px-1.5 text-[11px]", else: "h-5 px-2 text-xs"),
+          "h-5 px-2 text-xs",
           solid(@first.id),
           to_string(@first.mode) == "watch" && "opacity-70"
         ]}
@@ -239,7 +452,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
         data-editing-more={@more}
         class={[
           "inline-flex shrink-0 items-center whitespace-nowrap rounded-full leading-none font-semibold bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-200",
-          if(@size == :sm, do: "h-4 px-1 text-[11px]", else: "h-5 px-1.5 text-xs")
+          "h-5 px-1.5 text-xs"
         ]}
       >
         +{@more}
@@ -302,15 +515,43 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
   attr :overlay, :boolean, default: false
 
   def in_field(assigns) do
+    marks = field_marks(assigns.collab, assigns.node, assigns.field)
+    marked = MapSet.new(marks, & &1.agent)
+
     assigns =
       assign(assigns,
-        clients: in_field_clients(assigns.collab, assigns.node, assigns.field),
-        chip_class: @field_chip
+        marks: marks,
+        clients:
+          assigns.collab
+          |> in_field_clients(assigns.node, assigns.field)
+          |> Enum.reject(fn {client, _typing?} -> MapSet.member?(marked, client.name) end),
+        chip_class: @field_chip,
+        open_key: "field:#{assigns.node}:#{assigns.field}"
       )
 
     ~H"""
     <div
-      :if={@clients != []}
+      :if={@marks != []}
+      id={"editing-mark-in-" <> dom_key(@node, @field)}
+      class={["absolute z-20 flex flex-col items-end gap-1", @class]}
+    >
+      <.mark_pill
+        id={"editing-mark-" <> dom_key(@node, @field)}
+        open_key={@open_key}
+        marks={@marks}
+        collab={@collab}
+        compact
+      />
+      <.mark_panel
+        :if={@collab.open == @open_key}
+        id={"editing-mark-panel-" <> dom_key(@node, @field)}
+        marks={@marks}
+        collab={@collab}
+        class="w-[28rem] max-w-[80vw]"
+      />
+    </div>
+    <div
+      :if={@clients != [] and @marks == []}
       id={"editing-in-" <> dom_key(@node, @field)}
       class={[
         "absolute z-10 flex max-w-[70%] flex-nowrap items-center justify-end gap-1 overflow-hidden",
@@ -331,6 +572,63 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
     </div>
     """
   end
+
+  # ── pointers and carets ────────────────────────────────────────────────
+
+  @cursor_name_max 200
+
+  @doc """
+  An `editing_cursor` event's kind and position, with only the keys the
+  session protocol names (`Editing.Session.cursor/4`): a pointer's
+  `rx`/`ry` clamped to 0..1, a caret's `offset` (and `input`, the text
+  input's index in its field) a non-negative integer. A nil position is
+  no pointer or caret. `{:ok, kind, position}` or `{:error, reason}`.
+  """
+  @spec cursor_params(map()) :: {:ok, :pointer | :caret, map() | nil} | {:error, String.t()}
+  def cursor_params(%{"kind" => kind} = params) when kind in ["pointer", "caret"] do
+    kind = String.to_existing_atom(kind)
+
+    case cursor_position(kind, Map.get(params, "position")) do
+      {:ok, position} -> {:ok, kind, position}
+      :error -> {:error, "bad #{kind} position"}
+    end
+  end
+
+  def cursor_params(_params), do: {:error, "bad kind"}
+
+  defp cursor_position(_kind, nil), do: {:ok, nil}
+
+  defp cursor_position(:pointer, %{"node" => node, "rx" => rx, "ry" => ry} = position)
+       when is_number(rx) and is_number(ry) do
+    with {:ok, node, field} <- cursor_place(node, Map.get(position, "field")) do
+      {:ok, %{"node" => node, "field" => field, "rx" => unit(rx), "ry" => unit(ry)}}
+    end
+  end
+
+  defp cursor_position(:caret, %{"node" => node, "offset" => offset} = position)
+       when is_integer(offset) and offset >= 0 do
+    input = Map.get(position, "input", 0)
+
+    with true <- is_integer(input) and input >= 0,
+         {:ok, node, field} <- cursor_place(node, Map.get(position, "field")) do
+      {:ok, %{"node" => node, "field" => field, "offset" => offset, "input" => input}}
+    else
+      _bad -> :error
+    end
+  end
+
+  defp cursor_position(_kind, _position), do: :error
+
+  defp cursor_place(node, field)
+       when is_binary(node) and node != "" and byte_size(node) <= @cursor_name_max and
+              (is_nil(field) or (is_binary(field) and byte_size(field) <= @cursor_name_max)) do
+    field = if is_binary(field) and field != "", do: field
+    {:ok, node, field}
+  end
+
+  defp cursor_place(_node, _field), do: :error
+
+  defp unit(value), do: value |> max(0) |> min(1) |> Kernel.*(1.0)
 
   # The others whose focus is on `node`.
   defp in_node(%{} = collab, node) when is_binary(node),

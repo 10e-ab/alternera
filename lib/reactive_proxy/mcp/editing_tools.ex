@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Mcp.EditingTools do
   @moduledoc """
-  MCP tools that put an agent in a pipeline's shared editing draft
+  MCP tools that put an agent in a pipeline's or a test's shared editing draft
   (`ReactiveProxy.Editing.Session`) as a lease client: join, read what the
   others did, apply operations, save, leave.
 
@@ -19,26 +19,29 @@ defmodule ReactiveProxy.Mcp.EditingTools do
 
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
+  alias ReactiveProxy.Editing.Kind
   alias ReactiveProxy.Editing.Session
   alias ReactiveProxy.Editing.Sessions
   alias ReactiveProxy.Mcp.ErrorLog
-  alias ReactiveProxy.Pipelines.Pipeline
+
+  @body_fields ~w(request_text_body request_binary_body response_text_body response_binary_body)
+  @body_cut 64 * 1024
 
   actions do
     action :list_editing_sessions, :map do
-      description "Pipeline drafts people or agents are editing now."
+      description "Pipeline and test drafts people or agents are editing now."
 
       argument :kind, :string do
-        description ~s|Document kind; only "pipeline" for now|
+        description ~s|Document kind, "pipeline" or "test"; omit for both|
       end
 
       run fn input, context ->
         with {:ok, tenant_id} <- tenant(context),
-             :ok <- check_kind(input.arguments[:kind]) do
+             {:ok, kinds} <- list_kinds(input.arguments[:kind]) do
           sessions =
             tenant_id
             |> Sessions.list()
-            |> Enum.filter(&(&1.kind == :pipeline))
+            |> Enum.filter(&(&1.kind in kinds))
 
           {:ok, jsonify(%{sessions: sessions, count: length(sessions)})}
         else
@@ -48,12 +51,12 @@ defmodule ReactiveProxy.Mcp.EditingTools do
     end
 
     action :join_editing_session, :map do
-      description "Join a pipeline's shared draft."
+      description "Join a pipeline's or a test's shared draft."
 
-      argument :kind, :string, description: ~s|Document kind; "pipeline" (default)|
+      argument :kind, :string, description: ~s|Document kind; "pipeline" (default) or "test"|
 
       argument :document_id, :string do
-        description "The pipeline's id; omit to start a draft of a new pipeline"
+        description "The pipeline's or test's id; omit to start a draft of a new one"
       end
 
       argument :watch, :boolean do
@@ -63,8 +66,8 @@ defmodule ReactiveProxy.Mcp.EditingTools do
 
       run fn input, context ->
         with {:ok, tenant_id} <- tenant(context),
-             :ok <- check_kind(input.arguments[:kind]) do
-          join(tenant_id, context.actor, input.arguments)
+             {:ok, kind} <- check_kind(input.arguments[:kind]) do
+          join(tenant_id, kind, context.actor, input.arguments)
         else
           {:error, message} -> {:error, message}
         end
@@ -84,7 +87,7 @@ defmodule ReactiveProxy.Mcp.EditingTools do
               {:ok, jsonify(Map.put(changes, :resync, false))}
 
             {:resync, snapshot} ->
-              {:ok, jsonify(%{resync: true, snapshot: snapshot})}
+              {:ok, jsonify(%{resync: true, snapshot: cut_bodies(snapshot, snapshot.kind)})}
 
             {:error, reason} ->
               session_error("get editing changes", reason)
@@ -117,7 +120,7 @@ defmodule ReactiveProxy.Mcp.EditingTools do
     end
 
     action :commit_editing_session, :map do
-      description "Save a joined draft as the pipeline."
+      description "Save a joined draft as the pipeline or test."
 
       argument :token, :string, allow_nil?: false, description: "From join_editing_session"
 
@@ -136,10 +139,40 @@ defmodule ReactiveProxy.Mcp.EditingTools do
               {:ok, jsonify(Map.put(info, :committed, true))}
 
             {:error, {:base_moved, info}} ->
-              {:ok, jsonify(%{committed: false, base_moved: base_moved(context.tenant, info)})}
+              {:ok,
+               jsonify(%{committed: false, base_moved: base_moved(context.tenant, pid, info)})}
 
             {:error, reason} ->
               session_error("commit editing session", reason)
+          end
+        end)
+      end
+    end
+
+    action :focus_editing_session, :map do
+      description "Say what you are about to work on in a joined draft."
+
+      argument :token, :string, allow_nil?: false, description: "From join_editing_session"
+
+      argument :node, :string do
+        description ~s|Where: a step's or condition's id, "meta" for the document's own fields, a response header row's id, "request_headers" or "query_params"|
+      end
+
+      argument :field, :string do
+        description ~s|The field in it (a field name, "settings", "condition", "header" or an entry's name); omit for the whole node|
+      end
+
+      argument :note, :string do
+        description "What you are doing there, a few words (at most 200 characters), e.g. \"translating the script output\""
+      end
+
+      run fn input, context ->
+        with_session(context, input.arguments.token, "focus editing session", fn pid, client_id ->
+          args = input.arguments
+
+          case Session.working_on(pid, client_id, args[:node], args[:field], args[:note]) do
+            :ok -> {:ok, %{"ok" => true}}
+            {:error, reason} -> session_error("focus editing session", reason)
           end
         end)
       end
@@ -172,7 +205,8 @@ defmodule ReactiveProxy.Mcp.EditingTools do
              :get_editing_changes,
              :apply_editing_ops,
              :commit_editing_session,
-             :leave_editing_session
+             :leave_editing_session,
+             :focus_editing_session
            ]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole,
                     roles: [:tenant_admin, :test_admin, :log_viewer]}
@@ -181,51 +215,62 @@ defmodule ReactiveProxy.Mcp.EditingTools do
 
   # ── join ────────────────────────────────────────────────────────────────
 
-  defp join(tenant_id, actor, args) do
+  defp join(tenant_id, kind, actor, args) do
     mode = if args[:watch] == true, do: :watch, else: :edit
 
     key =
       case args[:document_id] do
-        id when is_binary(id) and id != "" -> Sessions.key(tenant_id, :pipeline, id)
-        _ -> Sessions.new_key(tenant_id, :pipeline)
+        id when is_binary(id) and id != "" -> Sessions.key(tenant_id, kind, id)
+        _ -> Sessions.new_key(tenant_id, kind)
       end
 
-    with :ok <- known_pipeline(key, actor),
+    with :ok <- known_document(key, actor),
          {:ok, pid} <- open(key),
-         {:ok, client_id, snapshot} <- do_join(pid, actor, mode) do
+         {:ok, client_id, snapshot} <- do_join(pid, actor, mode, kind) do
       {_tenant, kind, document_id} = key
 
       result =
         snapshot
         |> Map.drop([:key, :kind])
-        |> Map.merge(%{token: encode_token(tenant_id, kind, document_id, client_id), mode: mode})
+        |> cut_bodies(kind)
+        |> Map.merge(%{
+          token: encode_token(tenant_id, kind, document_id, client_id),
+          mode: mode,
+          kind: kind
+        })
 
       {:ok, jsonify(result)}
     end
   end
 
-  # An existing pipeline's id must be one of the tenant's: a session for a
+  # An existing document's id must be one of the tenant's: a session for a
   # foreign or invented id would otherwise be started and fail to load.
-  defp known_pipeline({tenant_id, :pipeline, "new:" <> _}, _actor) when is_binary(tenant_id),
+  defp known_document({tenant_id, _kind, "new:" <> _}, _actor) when is_binary(tenant_id),
     do: :ok
 
-  defp known_pipeline({tenant_id, :pipeline, id}, actor) do
+  defp known_document({tenant_id, kind, id}, actor) do
+    noun = Kind.module(kind).noun()
+
     case Ecto.UUID.cast(id) do
       {:ok, uuid} ->
-        case Ash.get(Pipeline, uuid, actor: actor, tenant: tenant_id, not_found_error?: false) do
-          {:ok, %Pipeline{}} ->
+        case Ash.get(Kind.module(kind).resource(), uuid,
+               actor: actor,
+               tenant: tenant_id,
+               not_found_error?: false
+             ) do
+          {:ok, %{}} ->
             :ok
 
           {:ok, nil} ->
-            {:error, "not_found: no pipeline #{id} in this tenant"}
+            {:error, "not_found: no #{noun} #{id} in this tenant"}
 
           {:error, error} ->
-            ErrorLog.log("find pipeline to join", error)
-            {:error, "Failed to find the pipeline: #{inspect(error)}"}
+            ErrorLog.log("find #{noun} to join", error)
+            {:error, "Failed to find the #{noun}: #{inspect(error)}"}
         end
 
       :error ->
-        {:error, "not_found: #{inspect(id)} is not a pipeline id"}
+        {:error, "not_found: #{inspect(id)} is not a #{noun} id"}
     end
   end
 
@@ -240,7 +285,7 @@ defmodule ReactiveProxy.Mcp.EditingTools do
     end
   end
 
-  defp do_join(pid, actor, mode) do
+  defp do_join(pid, actor, mode, kind) do
     case Session.join(pid, actor, lease: true, mode: mode) do
       {:ok, client_id, snapshot} ->
         {:ok, client_id, snapshot}
@@ -256,7 +301,7 @@ defmodule ReactiveProxy.Mcp.EditingTools do
         ErrorLog.log("join editing session", :denied)
 
         {:error,
-         "denied: this API key may not edit pipelines (it needs the tenant_admin role); " <>
+         "denied: this API key may not edit #{Kind.module(kind).noun()}s (#{editor_roles(kind)}); " <>
            "join with watch: true to read"}
 
       {:error, reason} ->
@@ -273,9 +318,10 @@ defmodule ReactiveProxy.Mcp.EditingTools do
 
   defp decode_token(token) do
     with {:ok, raw} <- Base.url_decode64(token, padding: false),
-         [tenant_id, "pipeline", document_id, "mcp:" <> _ = client_id] <-
-           String.split(raw, "|", parts: 4) do
-      {:ok, {tenant_id, :pipeline, document_id}, client_id}
+         [tenant_id, kind, document_id, "mcp:" <> _ = client_id] <-
+           String.split(raw, "|", parts: 4),
+         {:ok, kind} <- check_kind(kind) do
+      {:ok, {tenant_id, kind, document_id}, client_id}
     else
       _ -> :error
     end
@@ -336,7 +382,7 @@ defmodule ReactiveProxy.Mcp.EditingTools do
         {:error, "watching: you joined with watch: true; join again to edit"}
 
       :denied ->
-        {:error, "denied: this API key may not edit pipelines"}
+        {:error, "denied: this API key may not edit this document"}
 
       %{__exception__: true} = error ->
         {:error, "validation: #{Exception.message(error)}"}
@@ -347,11 +393,16 @@ defmodule ReactiveProxy.Mcp.EditingTools do
   end
 
   # What the outside save did: the version row's changes.
-  defp base_moved(tenant_id, info) do
+  defp base_moved(tenant_id, pid, info) do
+    kind = pid |> Session.snapshot() |> Map.fetch!(:kind)
+
     diff =
       with id when not is_nil(id) <- Map.get(info, :version_id),
            {:ok, version} <-
-             Ash.get(Pipeline.Version, id, authorize?: false, tenant: tenant_id) do
+             Ash.get(Kind.module(kind).version_resource(), id,
+               authorize?: false,
+               tenant: tenant_id
+             ) do
         version.changes
       else
         nil ->
@@ -368,10 +419,40 @@ defmodule ReactiveProxy.Mcp.EditingTools do
   defp tenant(%{tenant: tenant_id}) when is_binary(tenant_id), do: {:ok, tenant_id}
   defp tenant(_context), do: {:error, "No tenant selected; use switch_tenant first"}
 
-  defp check_kind(kind) when kind in [nil, "pipeline"], do: :ok
+  defp check_kind(kind) when kind in [nil, "pipeline"], do: {:ok, :pipeline}
+  defp check_kind("test"), do: {:ok, :test}
 
   defp check_kind(kind),
-    do: {:error, "Unsupported kind #{inspect(kind)}; only \"pipeline\" can be edited together"}
+    do:
+      {:error,
+       "Unsupported kind #{inspect(kind)}; \"pipeline\" or \"test\" can be edited together"}
+
+  defp list_kinds(nil), do: {:ok, [:pipeline, :test]}
+
+  defp list_kinds(kind) do
+    with {:ok, kind} <- check_kind(kind), do: {:ok, [kind]}
+  end
+
+  defp editor_roles(:pipeline), do: "it needs the tenant_admin role"
+  defp editor_roles(:test), do: "it needs the tenant_admin or test_admin role"
+
+  # A test's body over 64 KiB is left out of results (the draft keeps it).
+  defp cut_bodies(%{document: %{} = document} = result, :test),
+    do: %{result | document: cut_document(document)}
+
+  defp cut_bodies(result, _kind), do: result
+
+  defp cut_document(document) do
+    Enum.reduce(@body_fields, document, fn field, doc ->
+      case doc[field] do
+        body when is_binary(body) and byte_size(body) > @body_cut ->
+          Map.put(doc, field, %{"truncated" => true, "size" => byte_size(body)})
+
+        _ ->
+          doc
+      end
+    end)
+  end
 
   # ── JSON-safe results ───────────────────────────────────────────────────
 

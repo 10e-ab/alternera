@@ -82,7 +82,7 @@ defmodule ReactiveProxy.Mcp.EditingToolsTest do
       ctx = setup_session()
 
       assert {:error, message} =
-               call(:list_editing_sessions, %{kind: "test"}, agent(ctx.bob), ctx.tenant)
+               call(:list_editing_sessions, %{kind: "scenario"}, agent(ctx.bob), ctx.tenant)
 
       assert message =~ "Unsupported kind"
     end

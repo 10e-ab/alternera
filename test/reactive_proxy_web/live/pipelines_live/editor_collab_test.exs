@@ -75,6 +75,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
 
     {:ok,
      ada: log_in_user(conn, ada),
+     ada_user: ada,
      bob: log_in_user(build_conn(), bob),
      vic: log_in_user(build_conn(), vic),
      tenant: tenant,
@@ -283,6 +284,169 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
            end)
   end
 
+  test "a condition row is one field: who is in it and who is typing in it shows on it", ctx do
+    ctx.pipeline
+    |> Ash.Changeset.for_update(:update, %{conditions: [%{"type" => "path", "value" => "/a"}]})
+    |> Ash.update!(actor: SystemActor.new(), tenant: ctx.tenant.id)
+
+    {:ok, _pid} = Sessions.open(ctx.key, typing_ms: 60_000, idle_ms: 60_000)
+    a = open(ctx.ada, ctx)
+    b = open(ctx.bob, ctx)
+
+    [_, key, eid] =
+      Regex.run(
+        ~r/id="pipeline-condition-([^"]+)"[^>]*data-editing-node="([^"]+)"[^>]*data-editing-field="condition"/,
+        render(b)
+      )
+
+    focus(a, eid, "condition")
+    settle(ctx)
+    assert has_element?(b, "#pipeline-condition-#{key} #editing-in-#{eid}-condition", "Ada")
+    refute has_element?(a, "#editing-in-#{eid}-condition")
+
+    a |> element("#pipeline-condition-#{key}-pattern") |> render_blur(%{"value" => "/b"})
+    settle(ctx)
+
+    # Into Bob's pattern input too, should it have the focus there.
+    assert_push_event(b, "editing:field-value", %{
+      values: [%{id: "pipeline-condition-" <> ^key <> "-pattern", to: "/b"}]
+    })
+
+    assert has_element?(b, "#editing-in-#{eid}-condition [data-editing-typing]", "Ada is typing")
+    assert b |> element("#pipeline-condition-#{key}-pattern") |> render() =~ "/b"
+    assert has_element?(b, "#editing-activity", "Ada changed a condition")
+  end
+
+  describe "what another client does, seen in the editor" do
+    test "a person's change flashes with their name and raises no toast", ctx do
+      a = open(ctx.ada, ctx)
+      b = open(ctx.bob, ctx)
+      set_host(b, "flash.example.com")
+      settle(ctx)
+      _ = render(a)
+
+      assert_push_event(a, "editing:flash", %{
+        targets: [%{node: "meta", field: "host_pattern"}],
+        name: "Bob"
+      })
+
+      refute_push_event(a, "notification", %{id: "editing-changed-" <> _})
+    end
+
+    test "an agent's note stays as a toast until its change, which flashes and raises one",
+         ctx do
+      a = open(ctx.ada, ctx)
+      settle(ctx)
+      session = Sessions.lookup(ctx.key)
+
+      agent =
+        Ash.get!(ReactiveProxy.Accounts.User, ctx.ada_user.id, authorize?: false)
+        |> then(
+          &%{
+            &1
+            | __metadata__:
+                Map.put(&1.__metadata__ || %{}, :api_key, %{
+                  role: :tenant_admin,
+                  name: "dev-agent"
+                })
+          }
+        )
+
+      {:ok, agent_id, snap} = Session.join(session, agent, lease: true)
+      :ok = Session.working_on(session, agent_id, "tag", "settings", "adding a header")
+      settle(ctx)
+
+      assert_push_event(a, "notification", %{
+        id: "editing-note-" <> ^agent_id,
+        persist: true,
+        message: "dev-agent is working on the settings of tag: adding a header"
+      })
+
+      {:ok, %{results: [:applied]}} =
+        Session.apply_many(
+          session,
+          agent_id,
+          [%{"type" => "set_meta", "field" => "description", "value" => "from the agent"}],
+          snap.rev
+        )
+
+      settle(ctx)
+      _ = render(a)
+
+      assert_push_event(a, "notification", %{
+        id: "editing-changed-" <> ^agent_id,
+        message: "dev-agent changed the description"
+      })
+
+      assert_push_event(a, "notification-dismiss", %{id: "editing-note-" <> ^agent_id})
+    end
+  end
+
+  describe "a field the other changed while it had the focus here" do
+    # In a browser the focused input keeps the old text (LiveView never
+    # patches a focused input), and the form posts it with every change and
+    # on Save. Bob's page is driven as that browser would.
+    defp ada_sets_description(a) do
+      a
+      |> form("#pipeline-editor-form", %{"pipeline" => %{"description" => "from ada"}})
+      |> render_change(%{"_target" => ["pipeline", "description"]})
+    end
+
+    test "the new value is pushed into it; a change elsewhere does not write the old one back",
+         ctx do
+      a = open(ctx.ada, ctx)
+      b = open(ctx.bob, ctx)
+      focus(b, "meta", "description")
+
+      ada_sets_description(a)
+      settle(ctx)
+
+      assert_push_event(b, "editing:field-value", %{
+        values: [%{node: "meta", field: "description", input: 0, from: "", to: "from ada"}]
+      })
+
+      b
+      |> form("#pipeline-editor-form", %{
+        "pipeline" => %{"name" => "Bob's name", "description" => ""}
+      })
+      |> render_change(%{"_target" => ["pipeline", "name"]})
+
+      settle(ctx)
+      assert draft(ctx).document["description"] == "from ada"
+      assert draft(ctx).document["name"] == "Bob's name"
+    end
+
+    test "a Save does not take it either, unless it has the focus", ctx do
+      a = open(ctx.ada, ctx)
+      b = open(ctx.bob, ctx)
+      focus(b, "meta", "description")
+      ada_sets_description(a)
+      settle(ctx)
+
+      focus(b, "meta", "name")
+
+      b
+      |> form("#pipeline-editor-form", %{"pipeline" => %{"description" => ""}})
+      |> render_submit()
+
+      settle(ctx)
+
+      assert Ash.get!(Pipeline, ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id).description ==
+               "from ada"
+
+      focus(b, "meta", "description")
+
+      b
+      |> form("#pipeline-editor-form", %{"pipeline" => %{"description" => "bob's own"}})
+      |> render_submit()
+
+      settle(ctx)
+
+      assert Ash.get!(Pipeline, ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id).description ==
+               "bob's own"
+    end
+  end
+
   # True once `check` is, polling every 20 ms for up to two seconds.
   defp eventually(check, tries \\ 100) do
     cond do
@@ -454,6 +618,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
     refute has_element?(a, "#editing-watching")
     refute has_element?(b, "#pipeline-editor-save")
     assert has_element?(a, "#pipeline-editor-save")
+    # The Lua editor reads this; a disabled fieldset does not stop CodeMirror.
+    assert has_element?(b, "##{@script_card}-source[data-read-only='true']")
+    assert has_element?(a, "##{@script_card}-source[data-read-only='false']")
 
     log = capture_log(fn -> push_description(b, @tag_card, "from bob") end)
     assert log =~ "refused set_step_description: watching"
@@ -468,6 +635,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
     refute has_element?(b, "#editing-watching")
     assert has_element?(b, "#pipeline-editor-save")
     refute has_element?(b, "#pipeline-editor-fields[disabled]")
+    assert has_element?(b, "##{@script_card}-source[data-read-only='false']")
 
     type_description(b, @tag_card, "from bob")
     assert step(ctx, "tag")["description"] == "from bob"

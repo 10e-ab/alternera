@@ -29,6 +29,20 @@
 //            null when it loses the focus. The Lua code editor (the
 //            LuaEditor hook) reports its caret as the DOM event
 //            "editing:caret" {offset} on its textarea.
+// Another client's value: LiveView never patches the value of a focused
+// input, so a field this client had focused would keep the old text, and
+// the form, which posts every field, would carry it. The editor pushes
+// "editing:field-value" {values: [{node, field, input, from, to}]} (or
+// {id, from, to}, a condition's input by its DOM id) for what another
+// client changed; the control (`input` among the field's
+// value controls: every input but checkboxes, radios, hidden ones and
+// buttons, and textareas and selects) takes `to` when it still holds
+// `from`, that is when its user has not typed there since.
+//
+// What another client changed arrives as "editing:flash" {targets: [{node,
+// field}], name, color}: each target rings for a moment and is labelled
+// "<name> changed this" (ReactiveProxyWeb.EditingFeedback).
+//
 // The others' arrive as the push event "editing:cursor" {client_id, name,
 // kind, position, color} (color: a background class of the client's) and
 // are drawn into #editing-cursors (phx-update="ignore", over the form,
@@ -43,6 +57,48 @@
 // collapsed step) hides the cursor until it shows again.
 
 const BLUR_MS = 150;
+const ACTIVE_MS = 8000;
+const JOIN_PULSE_MS = 3600;
+const AGENT_PULSE_MS = 15000;
+
+// What a change's glow goes on: the field's own visible controls (an
+// input, a textarea, a header row's name and value), so a field in a
+// stretched grid cell does not glow down to the cell's bottom; a place
+// with more (a step's settings) glows whole.
+function glowParts(el) {
+  const controls = valueControls(el).filter((c) => !luaTextarea(c) && visible(c));
+  return controls.length >= 1 && controls.length <= 2 ? controls : [el];
+}
+
+// The controls of `keys` in a step's settings: a plugin editor names its
+// controls "<card>-<setting>" (a script's code editor "<card>-source-cm"),
+// the setting's underscores as dashes. The whole settings when none shows.
+function settingParts(el, keys) {
+  const found = [];
+  for (const key of keys) {
+    for (const name of new Set([key, key.replace(/_/g, "-")])) {
+      const esc = CSS.escape(name);
+      const control = el.querySelector(`[id$="-${esc}-cm"]`) || el.querySelector(`[id$="-${esc}"]`);
+      if (control && visible(control)) {
+        found.push(control);
+        break;
+      }
+    }
+  }
+  return found.length > 0 ? found : [el];
+}
+
+// The colour a background class paints (a client's colour class), as CSS.
+function colourOf(colorClass) {
+  if (!colorClass) return "rgb(99 102 241)";
+  const probe = document.createElement("span");
+  probe.className = colorClass;
+  probe.style.display = "none";
+  document.body.appendChild(probe);
+  const colour = getComputedStyle(probe).backgroundColor;
+  probe.remove();
+  return colour && colour !== "rgba(0, 0, 0, 0)" ? colour : "rgb(99 102 241)";
+}
 const CURSOR_MS = 100;
 const POINTER_STALE_MS = 10000;
 
@@ -72,6 +128,49 @@ function textControls(fieldEl) {
   if (textControl(fieldEl)) return [fieldEl];
   return Array.from(fieldEl.querySelectorAll("input, textarea")).filter(textControl);
 }
+
+const NOT_VALUE_TYPES = new Set(["checkbox", "radio", "hidden", "button", "submit", "reset", "file", "image"]);
+
+// The field's controls that hold a typed value, in document order.
+function valueControls(fieldEl) {
+  const own = (el) =>
+    el instanceof HTMLTextAreaElement ||
+    el instanceof HTMLSelectElement ||
+    (el instanceof HTMLInputElement && !NOT_VALUE_TYPES.has((el.getAttribute("type") || "").toLowerCase()));
+  if (own(fieldEl)) return [fieldEl];
+  return Array.from(fieldEl.querySelectorAll("input, textarea, select")).filter(own);
+}
+
+// Line endings as a textarea gives them back.
+function sameText(a, b) {
+  return String(a ?? "").replace(/\r\n/g, "\n") === String(b ?? "").replace(/\r\n/g, "\n");
+}
+
+
+
+// The agent-change marks this browser's user has seen ("editing_mark_seen"),
+// kept across visits; a per-viewer convenience, so lost storage only shows
+// a mark again.
+const SEEN_MARKS_KEY = "rp-editing-seen-marks";
+
+function loadSeenMarks() {
+  try {
+    return new Set(JSON.parse(window.localStorage.getItem(SEEN_MARKS_KEY) || "[]"));
+  } catch (_e) {
+    return new Set();
+  }
+}
+
+function saveSeenMarks(keys) {
+  try {
+    const seen = Array.from(loadSeenMarks());
+    const all = Array.from(new Set(seen.concat(keys))).slice(-500);
+    window.localStorage.setItem(SEEN_MARKS_KEY, JSON.stringify(all));
+  } catch (_e) {
+    // Storage refused (a private window): the mark is seen for this page only.
+  }
+}
+
 
 function luaTextarea(el) {
   return el instanceof HTMLTextAreaElement && el.getAttribute("phx-hook") === "LuaEditor";
@@ -430,9 +529,36 @@ const EditingFocus = {
     this.layoutFrame = null;
 
     this.handleEvent("editing:cursor", (info) => this.onRemoteCursor(info));
-    this.handleEvent("editing:clients", ({ ids }) => {
+    this.handleEvent("editing:field-value", ({ values }) => this.onRemoteValues(values || []));
+    this.handleEvent("editing:flash", (info) => this.onFlash(info));
+    // What an agent changed is marked by the page itself
+    // (EditingPresence's pills); this browser remembers which marks its
+    // user has seen, across visits: their Seen buttons carry the keys, and
+    // the ones seen before are told to the editor once it is here.
+    this.onMarkSeen = (event) => {
+      const button = event.target.closest && event.target.closest("[data-mark-seen]");
+      if (button) saveSeenMarks(button.dataset.markSeen.split("|"));
+    };
+    this.el.addEventListener("click", this.onMarkSeen);
+    const seenBefore = Array.from(loadSeenMarks());
+    if (seenBefore.length > 0) this.pushEventTo(this.el, "editing_mark_seen", { keys: seenBefore });
+    // Who is active and who just came, on the heading's chips: a client's
+    // dot pings for ACTIVE_MS after its pointer, caret, typing or a change
+    // of its; a client that joins makes its chip pulse a few times. The
+    // classes go on through this.js(), so the page's patches keep them.
+    this.activeTimers = new Map();
+    this.knownClients = new Set(
+      Array.from(this.el.ownerDocument.querySelectorAll("#editing-presence [data-editing-client]")).map(
+        (el) => el.dataset.editingClient
+      )
+    );
+
+    this.handleEvent("editing:clients", ({ ids, typing }) => {
       const keep = new Set(ids || []);
       for (const id of Array.from(this.remote.keys())) if (!keep.has(id)) this.dropClient(id);
+      for (const id of keep) if (!this.knownClients.has(id)) this.pulseJoin(id);
+      this.knownClients = keep;
+      for (const id of typing || []) this.markActive(id);
       this.scheduleLayout();
     });
 
@@ -478,6 +604,8 @@ const EditingFocus = {
   },
 
   unmountDrawing() {
+    this.el.removeEventListener("click", this.onMarkSeen);
+    for (const timer of this.activeTimers.values()) clearTimeout(timer);
     if (this.layoutFrame) cancelAnimationFrame(this.layoutFrame);
     clearInterval(this.staleTimer);
     document.removeEventListener("scroll", this.onLayoutChange, true);
@@ -491,8 +619,130 @@ const EditingFocus = {
     return this.el.querySelector("#editing-cursors");
   },
 
+  // Another client's values, into the controls whose user has not typed
+  // there since (see the header).
+  // What another client just changed: each target (a field, else its
+  // node) rings for a moment (the "editing-flash" animation) and carries a
+  // label with who changed it, in their colour, over the page.
+  onFlash({ targets, client_id, name, color, label: withLabel = true }) {
+    this.markActive(client_id);
+    const overlay = this.el.querySelector("#editing-cursors");
+    for (const { node, field, keys } of targets || []) {
+      const el = (field && findTarget(this.el, { node, field })) || findTarget(this.el, { node, field: null }) ||
+        this.el.querySelector(`[data-editing-node="${CSS.escape(node || "")}"]`);
+      if (!el || !visible(el)) continue;
+      // A step's settings: the controls of the settings that changed (a
+      // script's code editor), else the whole settings.
+      const parts = keys ? settingParts(el, keys) : glowParts(el);
+
+      // An agent's change (no label: its pill says who) pulses gently in
+      // the agent's colour for as long as its pill does; a person's rings
+      // once.
+      if (!withLabel) {
+        for (const part of parts) this.pulseAgentChange(part, color);
+        continue;
+      }
+
+      for (const part of parts) {
+        part.classList.remove("editing-flash");
+        void part.offsetWidth;
+        part.classList.add("editing-flash");
+        setTimeout(() => part.classList.remove("editing-flash"), 2600);
+      }
+
+      if (overlay && name && withLabel) {
+        const label = makeLabel(`${name} changed this`, color || "bg-amber-500");
+        label.dataset.editingFlash = "true";
+        const box = overlay.getBoundingClientRect();
+        const rect = el.getBoundingClientRect();
+        // As the marks' badges: inside a tall place, below its heading line;
+        // over a small field's top-right corner.
+        const tall = rect.height > 80;
+        label.style.position = "absolute";
+        label.style.left = `${Math.max(0, rect.right - box.left - (tall ? 6 : 4))}px`;
+        label.style.top = `${Math.max(0, (tall ? rect.top + 30 : rect.top - 2) - box.top)}px`;
+        label.style.transform = tall ? "translate(-100%, 0)" : "translate(-100%, -100%)";
+        overlay.appendChild(label);
+        setTimeout(() => label.remove(), 3000);
+      }
+    }
+  },
+
+  onRemoteValues(values) {
+    for (const { id, node, field, input, from, to } of values) {
+      let control = null;
+      if (id) {
+        control = document.getElementById(id);
+        if (control && !this.el.contains(control)) control = null;
+      } else {
+        const fieldEl = findTarget(this.el, { node, field });
+        control = fieldEl && valueControls(fieldEl)[input || 0];
+      }
+      if (!control || luaTextarea(control)) continue;
+      if (sameText(control.value, from) && !sameText(control.value, to)) control.value = to;
+    }
+  },
+
+  presenceChip(id) {
+    return this.el.ownerDocument.querySelector(`#editing-presence [data-editing-client="${CSS.escape(id)}"]`);
+  },
+
+  // The client's dot in the heading pings until it has been still for
+  // ACTIVE_MS.
+  markActive(id) {
+    const chip = id && this.presenceChip(id);
+    const ping = chip && chip.querySelector("[data-editing-ping]");
+    if (!ping) return;
+    if (!this.activeTimers.has(id)) {
+      this.js().removeClass(ping, "hidden");
+      this.js().addClass(ping, "animate-ping");
+    }
+    clearTimeout(this.activeTimers.get(id));
+    this.activeTimers.set(
+      id,
+      setTimeout(() => {
+        this.activeTimers.delete(id);
+        const current = this.presenceChip(id)?.querySelector("[data-editing-ping]");
+        if (!current) return;
+        this.js().removeClass(current, "animate-ping");
+        this.js().addClass(current, "hidden");
+      }, ACTIVE_MS)
+    );
+  },
+
+  // The place an agent changed: a soft glow in the agent's colour, pulsing
+  // for AGENT_PULSE_MS. The colour is the one its colour class paints,
+  // read off a probe; the class goes on through this.js() so patches keep
+  // it.
+  pulseAgentChange(el, colorClass) {
+    // The colour as an attribute set through this.js(): a patch would drop
+    // an inline style set directly. The places marked this way carry no
+    // style of their own.
+    this.js().setAttribute(el, "style", `--editing-pulse-color: ${colourOf(colorClass)}`);
+    // Already pulsing (a second change soon after): it goes on longer.
+    if (!el._agentPulseTimer) this.js().addClass(el, "editing-agent-pulse");
+    clearTimeout(el._agentPulseTimer);
+    el._agentPulseTimer = setTimeout(() => {
+      el._agentPulseTimer = null;
+      this.js().removeClass(el, "editing-agent-pulse");
+      this.js().removeAttribute(el, "style");
+    }, AGENT_PULSE_MS);
+  },
+
+  // A client that just joined: its chip pulses a few times.
+  pulseJoin(id) {
+    const chip = this.presenceChip(id);
+    if (!chip) return;
+    this.js().addClass(chip, "editing-join-pulse");
+    setTimeout(() => {
+      const current = this.presenceChip(id);
+      if (current) this.js().removeClass(current, "editing-join-pulse");
+    }, JOIN_PULSE_MS);
+  },
+
   onRemoteCursor({ client_id, name, kind, position, color }) {
     if (!client_id || (kind !== "pointer" && kind !== "caret")) return;
+    if (position) this.markActive(client_id);
     let client = this.remote.get(client_id);
     if (!client) {
       client = { name, color, pointer: null, caret: null, pointerAt: 0, pointerEl: null, caretEl: null };

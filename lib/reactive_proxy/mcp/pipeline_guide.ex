@@ -258,15 +258,19 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
        watch: true to only read) returns a token and the draft: document,
        rev, errors, changes (what the draft changes against the saved
        pipeline, and who changed it), activity, clients.
-    3. apply_editing_ops (token, ops, base_rev: the rev you last saw)
+    3. Before a change that takes you a while, focus_editing_session
+       (token, node, field, note: "translating the output") tells the
+       people where you are and what you are doing; they see it until your
+       change lands.
+    4. apply_editing_ops (token, ops, base_rev: the rev you last saw)
        applies each operation on its own: applied, gone (removed in the
        meantime) or invalid with a reason. It also returns "others": what
        other clients did after base_rev. Apply them to your copy, or join
        again when the result carries a snapshot instead.
-    4. get_editing_changes (token, since_rev) returns what changed after
+    5. get_editing_changes (token, since_rev) returns what changed after
        since_rev: call it before each decision; every call keeps you in
        the draft for five minutes.
-    5. commit_editing_session saves the draft (refused as base_moved when
+    6. commit_editing_session saves the draft (refused as base_moved when
        the saved pipeline changed outside the draft: get the changes,
        decide, and commit again or tell the people). Then
        leave_editing_session.

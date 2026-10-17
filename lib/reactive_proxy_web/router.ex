@@ -287,6 +287,7 @@ defmodule ReactiveProxyWeb.Router do
         :apply_editing_ops,
         :commit_editing_session,
         :leave_editing_session,
+        :focus_editing_session,
         # Pipeline compilation tools
         :compile_pipelines,
         :get_pipelines_compilation_status,

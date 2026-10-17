@@ -15,7 +15,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
   require Ash.Query
   require Logger
 
-  alias ReactiveProxy.Editing.Sessions
+  alias ReactiveProxy.Mcp.DraftGuard
   alias ReactiveProxy.Mcp.ErrorLog
   alias ReactiveProxy.Mcp.PipelineGuide
   alias ReactiveProxy.Partition.UUIDv7
@@ -394,7 +394,11 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
               [actor: ReactiveProxy.SystemActor.new()]
             end
 
-          with {:ok, expected} <- parse_expected_updated_at(input.arguments[:expected_updated_at]) do
+          with {:ok, expected} <-
+                 DraftGuard.parse_expected_updated_at(
+                   input.arguments[:expected_updated_at],
+                   "update_pipeline"
+                 ) do
             case Ash.get(Pipeline, input.arguments[:pipeline_id], read_opts) do
               {:ok, nil} ->
                 {:error, "Pipeline not found"}
@@ -409,7 +413,13 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
 
                 update_opts = [actor: actor, tenant: tenant_id]
 
-                with :ok <- ensure_draft_free(tenant_id, rule, input.arguments[:force] == true) do
+                with :ok <-
+                       DraftGuard.check(
+                         tenant_id,
+                         :pipeline,
+                         rule.id,
+                         input.arguments[:force] == true
+                       ) do
                   case Ash.update(rule, attrs, update_opts) do
                     {:ok, updated_pipeline} ->
                       {:ok, format_pipeline_full(updated_pipeline)}
@@ -1103,31 +1113,6 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
 
   # Private helper functions
 
-  # An update while people or agents have the pipeline's draft open would
-  # leave their drafts on a stale base: refused unless forced.
-  defp ensure_draft_free(_tenant_id, _pipeline, true), do: :ok
-  defp ensure_draft_free(nil, _pipeline, _force), do: :ok
-
-  defp ensure_draft_free(tenant_id, pipeline, false) do
-    case Sessions.participants(tenant_id, :pipeline, pipeline.id) do
-      [] ->
-        :ok
-
-      people ->
-        names =
-          Enum.map_join(people, ", ", fn person ->
-            "#{person.name || "someone"} (#{person.client_kind}, #{person.mode})"
-          end)
-
-        Logger.warning("update_pipeline #{pipeline.id} refused: its draft is open (#{names})")
-
-        {:error,
-         "editing_session_open: #{names} have this pipeline's draft open. Work in the draft " <>
-           "with join_editing_session (or list_editing_sessions), or pass force: true to save " <>
-           "anyway; their drafts then show the pipeline changed"}
-    end
-  end
-
   # Compiled-pipelines is a licensed feature. MCP actions that activate a compiled
   # version do so via a SystemActor (bypassing authorization), so gate them
   # explicitly here. Only *activation* is gated — deactivate_compiled_pipelines and
@@ -1280,32 +1265,12 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
     }
   end
 
-  # `expected_updated_at` of update_pipeline: nil when omitted.
-  defp parse_expected_updated_at(nil), do: {:ok, nil}
-
-  defp parse_expected_updated_at(value) when is_binary(value) do
-    case DateTime.from_iso8601(value) do
-      {:ok, datetime, _offset} ->
-        {:ok, datetime}
-
-      {:error, reason} ->
-        Logger.warning("update_pipeline: bad expected_updated_at #{inspect(value)}: #{reason}")
-        {:error, "expected_updated_at #{inspect(value)} is not an ISO 8601 timestamp"}
-    end
-  end
-
   # A refused stale write says `stale` and gives the current updated_at and
   # who changed the pipeline; any other failure keeps the generic text.
-  defp update_error_message(%{errors: errors} = error) do
-    case Enum.find(errors, &match?(%{field: :expected_updated_at}, &1)) do
-      %{updated_at: updated_at, by: by} ->
-        "stale: the pipeline was changed by #{by} at #{updated_at} after you read it " <>
-          "(updated_at: #{updated_at}, by: #{by}). Read it again and redo your change."
-
-      nil ->
+  defp update_error_message(error),
+    do:
+      DraftGuard.stale_message(error, "pipeline") ||
         "Failed to update pipeline: #{inspect(error)}"
-    end
-  end
 
   # Format pipeline with full details
   defp format_pipeline_full(rule) do

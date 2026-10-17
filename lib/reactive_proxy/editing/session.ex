@@ -9,8 +9,9 @@ defmodule ReactiveProxy.Editing.Session do
   pid and gets a snapshot; the session monitors the pid and sends it every
   change as `{:editing, key, message}`:
 
-    * `{:ops, rev, [%{op:, by:, at:, rev:}]}` — operations applied, in
-      order; a client applies `op` to its copy with `Editing.Document.apply/2`;
+    * `{:ops, rev, [%{op:, by:, at:, rev:, client_id:, client_kind:}]}` —
+      operations applied, in order, and by whom; a client applies `op` to
+      its copy with `Editing.Document.apply/2`;
     * `{:resync, snapshot}` — replace the copy (after a save, *Take
       theirs*, or a write that lost the race to another instance);
     * `{:errors, errors}` — the save check's errors, by node id or field;
@@ -81,6 +82,11 @@ defmodule ReactiveProxy.Editing.Session do
 
   ## Saving
 
+  What differs between pipelines and tests (reading, checking, saving,
+  the document and diff modules, versions, the topic outside writes are
+  heard on) is the kind's module, `Editing.Kind.module/1`. The rest of
+  this documentation says "pipeline" for either.
+
   `commit/3` runs the pipeline's own `:update` (or `:create`) action as
   the saving user, so every check, cache clear and version of a save
   happens as before. It is refused while the stored pipeline has moved
@@ -103,14 +109,11 @@ defmodule ReactiveProxy.Editing.Session do
   alias ReactiveProxy.Accounts.ApiKey
   alias ReactiveProxy.Editing.Access, as: EditingAccess
   alias ReactiveProxy.Editing.Client, as: ClientRow
-  alias ReactiveProxy.Editing.Document
   alias ReactiveProxy.Editing.Draft
-  alias ReactiveProxy.Editing.DraftDiff
   alias ReactiveProxy.Editing.Fields
+  alias ReactiveProxy.Editing.Kind
   alias ReactiveProxy.InstanceIdentity
   alias ReactiveProxy.Licensing
-  alias ReactiveProxy.Pipelines.Pipeline
-  alias ReactiveProxy.Pipelines.Validation
   alias ReactiveProxy.SystemActor
 
   @call_timeout 15_000
@@ -141,6 +144,7 @@ defmodule ReactiveProxy.Editing.Session do
       :typing_ref,
       :lease_until,
       :joined_at,
+      :note,
       calls: []
     ]
   end
@@ -207,6 +211,20 @@ defmodule ReactiveProxy.Editing.Session do
   @spec focus(pid(), String.t(), String.t() | nil, String.t() | nil) :: :ok
   def focus(session, client_id, node, field \\ nil),
     do: GenServer.cast(session, {:focus, client_id, node, field})
+
+  @doc """
+  What a lease client (an agent) is working on, before its operations
+  land: its place (`node`, `field`, as `focus/4`) and a short `note`
+  ("translating the output"), shown to the others in its presence entry
+  (`:note`). Its next applied operation moves it there and clears the
+  note. Renews the lease.
+  """
+  @spec working_on(pid(), String.t(), String.t() | nil, String.t() | nil, String.t() | nil) ::
+          :ok | {:error, term()}
+  def working_on(session, client_id, node, field, note) do
+    note = if is_binary(note), do: note |> String.trim() |> String.slice(0, 200)
+    GenServer.call(session, {:working_on, client_id, node, field, note}, @call_timeout)
+  end
 
   @doc """
   Where the client's mouse pointer (`:pointer`) or text caret (`:caret`)
@@ -296,7 +314,7 @@ defmodule ReactiveProxy.Editing.Session do
 
     case load(state) do
       {:ok, state} ->
-        Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "pipelines:#{tenant_id}")
+        Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, kind_of(state).topic(tenant_id))
         Process.send_after(self(), :heartbeat, state.heartbeat_ms)
         {:ok, schedule_idle(state)}
 
@@ -387,12 +405,28 @@ defmodule ReactiveProxy.Editing.Session do
             {Enum.map(ops, fn _op -> reason end), state}
         end
 
+      state = follow_agent(state, client_id, ops, results)
+
       reply =
         Map.merge(%{results: results, rev: state.rev}, others_since(state, client_id, base_rev))
 
       {:reply, {:ok, reply}, state}
     else
       {:error, reason} -> {:reply, {:error, reason}, state}
+    end
+  end
+
+  def handle_call({:working_on, client_id, node, field, note}, _from, state) do
+    case leased(state, client_id) do
+      {:ok, state} ->
+        client = Map.fetch!(state.clients, client_id)
+        client = %{client | focus: node, field: field, note: note}
+        state = %{state | clients: Map.put(state.clients, client_id, client)}
+        broadcast(state, {:presence, client_list(state)})
+        {:reply, :ok, state}
+
+      {:error, reason} ->
+        {:reply, {:error, reason}, state}
     end
   end
 
@@ -537,35 +571,27 @@ defmodule ReactiveProxy.Editing.Session do
     end
   end
 
-  def handle_info(
-        {:pipeline_changed, tenant_id},
-        %{tenant_id: tenant_id, kind: :pipeline} = state
-      ) do
-    {:noreply, follow_stored(state)}
-  end
-
-  def handle_info(
-        {:pipelines_deleted, tenant_id},
-        %{tenant_id: tenant_id, kind: :pipeline} = state
-      ) do
-    if new_document?(state) do
-      {:noreply, state}
-    else
-      case read_stored(state) do
-        {:ok, nil} ->
-          broadcast(state, :discarded)
-          {:stop, :normal, state}
-
-        _ ->
-          {:noreply, state}
-      end
+  # A write or a destroy of a stored document of this kind, outside the
+  # session (`Editing.Kind.outside/2`).
+  def handle_info(message, state)
+      when is_tuple(message) and
+             elem(message, 0) in [
+               :pipeline_changed,
+               :pipelines_deleted,
+               :test_changed,
+               :tests_deleted
+             ] do
+    case kind_of(state).outside(message, state.tenant_id) do
+      :changed -> {:noreply, follow_stored(state)}
+      :deleted -> follow_deleted(state)
+      :other -> {:noreply, state}
     end
   end
 
   def handle_info(_message, state), do: {:noreply, state}
 
   defp commit_as(state, client, client_id, opts) do
-    case save(state, client, Keyword.get(opts, :force, false)) do
+    case save(state, client, opts) do
       {:ok, info, state} ->
         state =
           if Keyword.get(opts, :close, false), do: drop_client(state, client_id), else: state
@@ -648,10 +674,11 @@ defmodule ReactiveProxy.Editing.Session do
     {document, base_updated_at, base_version_id} =
       case stored do
         nil ->
-          {Document.new(state.seed), nil, nil}
+          {document_of(state).new(state.seed), nil, nil}
 
         stored ->
-          {Document.from_stored(stored), stored.updated_at, latest_version(state)[:version_id]}
+          {document_of(state).from_stored(stored), stored.updated_at,
+           latest_version(state)[:version_id]}
       end
 
     Draft
@@ -700,18 +727,18 @@ defmodule ReactiveProxy.Editing.Session do
 
   defp read_stored(%{document_id: "new:" <> _}), do: {:ok, nil}
 
-  defp read_stored(%{kind: :pipeline} = state) do
+  defp read_stored(state) do
     case Ash.get(
-           Pipeline,
+           kind_of(state).resource(),
            state.document_id,
            Keyword.put(system(state), :not_found_error?, false)
          ) do
-      {:ok, pipeline} ->
-        {:ok, pipeline}
+      {:ok, stored} ->
+        {:ok, stored}
 
       {:error, error} ->
         Logger.error(
-          "Editing session #{inspect(state.key)}: pipeline not read: #{inspect(error)}"
+          "Editing session #{inspect(state.key)}: #{kind_of(state).noun()} not read: #{inspect(error)}"
         )
 
         {:error, error}
@@ -734,7 +761,17 @@ defmodule ReactiveProxy.Editing.Session do
          }) do
       {:ok, _draft} ->
         {:ok, %{state | document: document, rev: rev, dirty: true},
-         {:ops, [%{op: applied, by: client.name, at: now_iso(), rev: rev}]}, entry}
+         {:ops,
+          [
+            %{
+              op: applied,
+              by: client.name,
+              at: now_iso(),
+              rev: rev,
+              client_id: client.id,
+              client_kind: client.client_kind
+            }
+          ]}, entry}
 
       {:error, :stale} when attempts > 1 ->
         :telemetry.execute([:reactive_proxy, :editing, :resync], %{count: 1}, %{
@@ -765,7 +802,7 @@ defmodule ReactiveProxy.Editing.Session do
 
   # The operation again, on the row as another instance left it.
   defp reapply(state, client, op, attempts) do
-    case Document.apply(state.document, op) do
+    case document_of(state).apply(state.document, op) do
       {:ok, document, applied} ->
         case persist(state, client, op, document, applied, attempts) do
           {:ok, state, _how, entry} -> {:ok, state, :resync, entry}
@@ -812,18 +849,23 @@ defmodule ReactiveProxy.Editing.Session do
        when is_binary(id),
        do: Map.put(entry, "to", id)
 
+  # A test's request header or query parameter is addressed by its name.
+  defp put_name(entry, %{"type" => type, "name" => name})
+       when type in ["set_entry", "remove_entry"] and is_binary(name),
+       do: Map.put(entry, "name", name)
+
+  defp put_name(entry, %{"type" => "rename_entry", "from" => from, "to" => to})
+       when is_binary(from) and is_binary(to),
+       do: entry |> Map.put("name", from) |> Map.put("to", to)
+
   defp put_name(entry, _op), do: entry
 
   # The save check, as the editor shows it: messages by node id, else by
   # field.
-  defp revalidate(%{kind: :pipeline} = state) do
+  defp revalidate(state) do
     errors =
       try do
-        state.document
-        |> Document.to_stored()
-        |> Validation.validate(tenant_id: state.tenant_id, pipeline: state.stored)
-        |> Map.fetch!(:errors)
-        |> Enum.group_by(&(&1.node || &1.field || "pipeline"), & &1.message)
+        kind_of(state).validate(state.document, state.stored, state.tenant_id)
       rescue
         error ->
           Logger.error(
@@ -842,7 +884,7 @@ defmodule ReactiveProxy.Editing.Session do
   # what (`Editing.DraftDiff`); sent when it changed.
   defp rechange(state) do
     {base, cache} = base_document(state)
-    changes = DraftDiff.diff(base, state.document, state.log)
+    changes = kind_of(state).draft_diff(base, state.document, state.log)
     if changes != state.changes, do: broadcast(state, {:changes, changes})
     %{state | changes: changes, base_cache: cache}
   end
@@ -851,40 +893,55 @@ defmodule ReactiveProxy.Editing.Session do
   defp base_document(%{stored: nil} = state) do
     case state.base_cache do
       {:new, doc} -> {doc, state.base_cache}
-      _ -> state.seed |> Document.new() |> then(&{&1, {:new, &1}})
+      _ -> state.seed |> document_of(state).new() |> then(&{&1, {:new, &1}})
     end
   end
 
   defp base_document(%{stored: stored} = state) do
     case state.base_cache do
       {%DateTime{} = at, doc} when at == stored.updated_at -> {doc, state.base_cache}
-      _ -> stored |> Document.from_stored() |> then(&{&1, {stored.updated_at, &1}})
+      _ -> stored |> document_of(state).from_stored() |> then(&{&1, {stored.updated_at, &1}})
     end
   end
 
   # ── saving ──────────────────────────────────────────────────────────────
 
-  defp save(state, client, force?) do
-    if new_document?(state), do: create(state, client), else: update(state, client, force?)
+  # `opts`: `force` (save over a stored document that moved) and
+  # `context`, the action's changeset context (the tests editor names the
+  # source a masked value is restored from, `RestoreMaskedWrites`).
+  defp save(state, client, opts) do
+    case kind_of(state).refuse_save(state.document) do
+      :ok ->
+        if new_document?(state),
+          do: create(state, client, opts),
+          else: update(state, client, opts)
+
+      {:error, error} ->
+        Logger.warning("Editing session #{inspect(state.key)}: save refused: #{inspect(error)}")
+        {:error, error, state}
+    end
   end
 
-  defp create(state, client) do
-    attrs = state.document |> Document.to_stored() |> Map.put(:tenant_id, state.tenant_id)
+  defp create(state, client, opts) do
+    # A field the draft leaves empty takes the action's default.
+    attrs =
+      state.document
+      |> document_of(state).to_stored()
+      |> Map.reject(fn {_field, value} -> is_nil(value) end)
+      |> Map.put(:tenant_id, state.tenant_id)
 
-    Pipeline
-    |> Ash.Changeset.for_create(:create, attrs, actor: client.actor)
+    kind_of(state).resource()
+    |> Ash.Changeset.for_create(:create, attrs,
+      actor: client.actor,
+      tenant: state.tenant_id,
+      context: Keyword.get(opts, :context, %{})
+    )
     |> Ash.create()
     |> case do
-      {:ok, pipeline} ->
+      {:ok, created} ->
         destroy_draft(state)
 
-        info = %{
-          pipeline_id: pipeline.id,
-          version_id: nil,
-          created: true,
-          by: client.name,
-          at: now_iso()
-        }
+        info = saved_info(state, created.id, nil, true, client)
 
         broadcast(state, {:committed, info})
         {:ok, info, state}
@@ -895,16 +952,19 @@ defmodule ReactiveProxy.Editing.Session do
     end
   end
 
-  defp update(state, client, force?) do
-    with {:ok, %Pipeline{} = current} <- read_stored(state),
-         :ok <- base_unchanged(state, current, force?) do
+  defp update(state, client, opts) do
+    with {:ok, %{} = current} <- read_stored(state),
+         :ok <- base_unchanged(state, current, Keyword.get(opts, :force, false)) do
       attrs =
         state.document
-        |> Document.to_stored()
+        |> kind_of(state).update_attrs(document_of(state).from_stored(current))
         |> Map.put(:expected_updated_at, current.updated_at)
 
       current
-      |> Ash.Changeset.for_update(:update, attrs, actor: client.actor)
+      |> Ash.Changeset.for_update(:update, attrs,
+        actor: client.actor,
+        context: Keyword.get(opts, :context, %{})
+      )
       |> Ash.update()
       |> case do
         {:ok, updated} ->
@@ -913,13 +973,7 @@ defmodule ReactiveProxy.Editing.Session do
 
           case rebase(state, updated, version_id, client.name, "save") do
             {:ok, state} ->
-              info = %{
-                pipeline_id: updated.id,
-                version_id: version_id,
-                created: false,
-                by: client.name,
-                at: now_iso()
-              }
+              info = saved_info(state, updated.id, version_id, false, client)
 
               broadcast(state, {:committed, info})
               broadcast(state, {:resync, snapshot_of(state)})
@@ -930,10 +984,10 @@ defmodule ReactiveProxy.Editing.Session do
           end
 
         {:error, error} ->
-          if stale_pipeline?(error) do
+          if kind_of(state).stale?(error) do
             # Written in between the check above and the update.
             Logger.warning(
-              "Editing session #{inspect(state.key)}: save refused, the pipeline moved"
+              "Editing session #{inspect(state.key)}: save refused, the #{kind_of(state).noun()} moved"
             )
 
             state = mark_diverged(state)
@@ -951,7 +1005,10 @@ defmodule ReactiveProxy.Editing.Session do
         {:error, :not_found, state}
 
       {:error, {:base_moved, info}} ->
-        Logger.warning("Editing session #{inspect(state.key)}: save refused, the pipeline moved")
+        Logger.warning(
+          "Editing session #{inspect(state.key)}: save refused, the #{kind_of(state).noun()} moved"
+        )
+
         {:error, {:base_moved, info}, mark_diverged(state)}
 
       {:error, error} ->
@@ -971,7 +1028,7 @@ defmodule ReactiveProxy.Editing.Session do
 
   defp take_stored(state, why, by) do
     case read_stored(state) do
-      {:ok, %Pipeline{} = stored} ->
+      {:ok, %{} = stored} ->
         state = %{state | stored: stored}
 
         with {:ok, state} <-
@@ -990,7 +1047,7 @@ defmodule ReactiveProxy.Editing.Session do
 
   # The draft back on the stored document: rev advanced, nothing unsaved.
   defp rebase(state, stored, version_id, by, why) do
-    document = Document.from_stored(stored)
+    document = document_of(state).from_stored(stored)
     entry = %{"at" => now_iso(), "by" => by, "type" => why, "rev" => state.rev + 1}
 
     case update_draft(state, :rebase, %{
@@ -1040,7 +1097,7 @@ defmodule ReactiveProxy.Editing.Session do
       state
     else
       case read_stored(state) do
-        {:ok, %Pipeline{} = stored} ->
+        {:ok, %{} = stored} ->
           cond do
             same_time?(stored.updated_at, state.base_updated_at) -> state
             state.dirty and state.diverged == nil -> mark_diverged(%{state | stored: stored})
@@ -1054,6 +1111,23 @@ defmodule ReactiveProxy.Editing.Session do
     end
   end
 
+  # A stored document of this kind was destroyed; if it was this one, the
+  # session's clients are told and it ends.
+  defp follow_deleted(state) do
+    if new_document?(state) do
+      {:noreply, state}
+    else
+      case read_stored(state) do
+        {:ok, nil} ->
+          broadcast(state, :discarded)
+          {:stop, :normal, state}
+
+        _ ->
+          {:noreply, state}
+      end
+    end
+  end
+
   defp rebase_quietly(state, stored) do
     state = %{state | stored: stored}
 
@@ -1062,7 +1136,7 @@ defmodule ReactiveProxy.Editing.Session do
            stored,
            latest_version(state)[:version_id],
            nil,
-           "followed the stored pipeline"
+           "followed the stored #{kind_of(state).noun()}"
          ) do
       {:ok, state} ->
         broadcast(state, {:resync, snapshot_of(state)})
@@ -1155,13 +1229,6 @@ defmodule ReactiveProxy.Editing.Session do
     end
   end
 
-  defp stale_pipeline?(%ReactiveProxy.Pipelines.Errors.StalePipeline{}), do: true
-
-  defp stale_pipeline?(%{errors: errors}) when is_list(errors),
-    do: Enum.any?(errors, &stale_pipeline?/1)
-
-  defp stale_pipeline?(_error), do: false
-
   defp stale?(%Ash.Error.Changes.StaleRecord{}), do: true
   defp stale?(%{errors: errors}) when is_list(errors), do: Enum.any?(errors, &stale?/1)
   defp stale?(_error), do: false
@@ -1205,7 +1272,7 @@ defmodule ReactiveProxy.Editing.Session do
       |> Enum.sort_by(& &1.joined_at, DateTime)
       |> Enum.map(fn client ->
         client
-        |> Map.take([:id, :name, :client_kind, :mode, :focus, :field])
+        |> Map.take([:id, :name, :client_kind, :mode, :focus, :field, :note])
         |> Map.merge(%{typing: typing_wire(client.typing), remote: false})
       end)
 
@@ -1241,7 +1308,7 @@ defmodule ReactiveProxy.Editing.Session do
   defp do_apply(state, client, op) do
     started = System.monotonic_time()
 
-    with {:ok, document, applied} <- Document.apply(state.document, op),
+    with {:ok, document, applied} <- document_of(state).apply(state.document, op),
          {:ok, state, how, entry} <-
            persist(state, client, op, document, applied, @persist_attempts) do
       state =
@@ -1269,6 +1336,28 @@ defmodule ReactiveProxy.Editing.Session do
 
       {:error, reason, state} ->
         {:error, reason, state}
+    end
+  end
+
+  # An agent has no page to say where it is: it is where its last applied
+  # operation landed, and what it said it was working on is done.
+  defp follow_agent(state, client_id, ops, results) do
+    last =
+      ops
+      |> Enum.zip(results)
+      |> Enum.filter(fn {_op, result} -> result == :applied end)
+      |> List.last()
+
+    case {last, state.clients} do
+      {{op, :applied}, %{^client_id => %Client{pid: nil} = client}} ->
+        {node, field} = Fields.place(op)
+        client = %{client | focus: node, field: field, note: nil}
+        state = %{state | clients: Map.put(state.clients, client_id, client)}
+        broadcast(state, {:presence, client_list(state)})
+        state
+
+      _ ->
+        state
     end
   end
 
@@ -1617,13 +1706,29 @@ defmodule ReactiveProxy.Editing.Session do
 
   # ── helpers ─────────────────────────────────────────────────────────────
 
+  defp kind_of(state), do: Kind.module(state.kind)
+  defp document_of(state), do: kind_of(state).document()
+
+  # What a save returns and broadcasts. `pipeline_id` / `test_id` name the
+  # saved document for the clients that read it by its kind's name.
+  defp saved_info(state, id, version_id, created?, client) do
+    %{
+      document_id: id,
+      version_id: version_id,
+      created: created?,
+      by: client.name,
+      at: now_iso()
+    }
+    |> Map.put(String.to_existing_atom("#{kind_of(state).noun()}_id"), id)
+  end
+
   defp new_document?(%{document_id: "new:" <> _}), do: true
   defp new_document?(_state), do: false
 
   defp latest_version(%{document_id: "new:" <> _}), do: nil
 
   defp latest_version(state) do
-    Pipeline.Version
+    kind_of(state).version_resource()
     |> Ash.Query.filter(version_source_id == ^state.document_id)
     |> Ash.Query.sort(version_inserted_at: :desc, id: :desc)
     |> Ash.Query.limit(1)
