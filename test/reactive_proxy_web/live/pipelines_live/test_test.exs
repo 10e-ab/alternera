@@ -1,5 +1,6 @@
 defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
   use ReactiveProxyWeb.ConnCase, async: true
+  alias ReactiveProxy.PipelineFactory
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
@@ -32,7 +33,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
               %{"type" => "path", "pattern" => "/api/*", "operator" => "matches"},
               %{"type" => "method", "value" => "GET"},
               %{"type" => "protocol", "value" => "https"}
-            ]
+            ],
+            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
           },
           authorize?: false,
           tenant: tenant.id
@@ -140,7 +142,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
             name: "Second Test Pipeline",
             host_pattern: "api.example.com",
             priority: 60,
-            conditions: []
+            conditions: [],
+            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
           },
           authorize?: false,
           tenant: tenant.id
@@ -236,7 +239,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
             name: "Minimal Pipeline",
             host_pattern: "minimal.example.com",
             priority: 1,
-            conditions: []
+            conditions: [],
+            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
           },
           authorize?: false,
           tenant: tenant.id
@@ -280,7 +284,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
-          %{
+          PipelineFactory.to_flow(%{
             tenant_id: tenant.id,
             name: "Override Only Pipeline",
             host_pattern: "override.example.com",
@@ -289,7 +293,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
             on_receive: [
               configuration_step(%{"retry_policy" => "disabled", "timeout_ms" => 1000})
             ]
-          },
+          }),
           authorize?: false,
           tenant: tenant.id
         )
@@ -307,7 +311,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
       Pipeline
       |> Ash.Changeset.for_create(
         :create,
-        %{
+        PipelineFactory.to_flow(%{
           tenant_id: tenant.id,
           name: "Earlier Pipeline",
           host_pattern: "override.example.com",
@@ -315,7 +319,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
           continue: true,
           conditions: [],
           on_receive: [configuration_step(settings)]
-        },
+        }),
         authorize?: false,
         tenant: tenant.id
       )
@@ -418,7 +422,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
-          %{
+          PipelineFactory.to_flow(%{
             tenant_id: tenant.id,
             name: "Transform Pipeline",
             host_pattern: "transform.example.com",
@@ -437,7 +441,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
                 }
               }
             ]
-          },
+          }),
           authorize?: false,
           tenant: tenant.id
         )
@@ -478,7 +482,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
               %{"type" => "method", "value" => "POST"},
               %{"type" => "protocol", "value" => "https"},
               %{"type" => "port", "value" => "443"}
-            ]
+            ],
+            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
           },
           authorize?: false,
           tenant: tenant.id
@@ -521,7 +526,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.TestTest do
             name: "Brand New Pipeline",
             host_pattern: "new.example.com",
             priority: 100,
-            conditions: []
+            conditions: [],
+            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
           },
           authorize?: false,
           tenant: tenant.id

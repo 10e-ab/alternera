@@ -79,8 +79,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2PipelineStepFailureExchangeTest do
     {:ok, tenant: tenant, authority: "127.0.0.1:#{start_bandit({AnswerPlug, []})}"}
   end
 
-  # A stored pipeline whose cached On receive and On send sections
-  # start with `Raiser`, under the `continue` policy (the failure is
+  # A stored pipeline whose cached flow ends its request and response
+  # sides with `Raiser`, under the `continue` policy (the failure is
   # recorded and the exchange goes on; under `fail` it would fail closed).
   # The plugin registry is a compile-time list, so a stored step cannot name
   # a test plugin; the engine's cache entry is rewritten instead, the same
@@ -125,21 +125,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H2PipelineStepFailureExchangeTest do
     identity = %{tenant_id: tenant.id, pipeline_id: pipeline.id, pipeline_name: "raises"}
 
     cached =
-      Enum.map(cached, fn entry ->
-        %{
-          entry
-          | on_receive: append_raiser(entry.on_receive, "on_receive", identity),
-            on_send: append_raiser(entry.on_send, "on_send", identity)
+      Enum.map(cached, fn %{flow: flow} = entry ->
+        # Paths as the stored flow would number them: the request raiser
+        # after the request steps, the pivot after it, the response raiser
+        # after the response steps.
+        request_index = length(flow.request)
+        response_index = request_index + 2 + length(flow.response)
+
+        flow = %{
+          flow
+          | request: append_raiser(flow.request, request_index, identity),
+            response: append_raiser(flow.response, response_index, identity)
         }
+
+        %{entry | flow: flow}
       end)
 
     :ets.insert(:pipelines_cache, {key, cached})
     pipeline
   end
 
-  # `Raiser` after a section's nodes, at the next path of the section.
-  defp append_raiser(nodes, section, identity) do
-    path = "#{section}/#{length(nodes)}"
+  # `Raiser` after a side's nodes, at flow path `index`.
+  defp append_raiser(nodes, index, identity) do
+    path = "flow/#{index}"
     nodes ++ [Runner.prepare_with(Raiser, %{}, path, identity, nil, policy: :continue)]
   end
 

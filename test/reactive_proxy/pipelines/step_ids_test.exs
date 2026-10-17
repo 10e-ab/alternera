@@ -2,8 +2,8 @@ defmodule ReactiveProxy.Pipelines.StepIdsTest do
   @moduledoc """
   Every pipeline step has a step id (`Pipelines.Step`): optional on a
   write, where a step without one gets `<plugin>-<n>` counted per plugin
-  across all sections; a given step id must be a slug, unique in the
-  pipeline (every section, every depth). A step id is kept
+  across the sections and On error; a given step id must be a slug, unique
+  in the pipeline (the sections and On error, every depth). A step id is kept
   once given, through a reorder and through a client that sends the steps
   back without ids. Executions record it, interpreted and compiled; a step
   stored or compiled before step ids existed records none and shows a
@@ -33,8 +33,13 @@ defmodule ReactiveProxy.Pipelines.StepIdsTest do
     "settings" => %{"actions" => [%{"action" => "prepend", "value" => ">"}]}
   }
   @timeout %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 30_000}}
+  @continue %{"id" => "continue", "plugin" => "continue"}
 
   defp ids(steps), do: Enum.map(steps, & &1["id"])
+
+  # The steps before and after the pivot of a stored pipeline.
+  defp request_side(pipeline), do: pipeline.before
+  defp response_side(pipeline), do: pipeline.after
 
   describe "Step.default_id/2 and Step.assign_ids/2" do
     test "count per plugin" do
@@ -130,18 +135,18 @@ defmodule ReactiveProxy.Pipelines.StepIdsTest do
       assert Step.definition(%{plugin: "p", id: "x", description: "y"}) == %{plugin: "p"}
     end
 
-    test "assign_section_ids/2 counts and keeps ids across the sections" do
-      previous = %{"on_receive" => [Map.put(@header, "id", "headers")]}
+    test "assign_flow_ids/2 counts and keeps ids across the sections and On error" do
+      previous = %{"before" => [Map.put(@header, "id", "headers")]}
 
-      assert %{"on_receive" => on_receive, "on_send" => on_send} =
-               Step.assign_section_ids(
-                 %{"on_receive" => [@append], "on_send" => [@header, @prepend]},
+      assert %{"after" => after_steps, "on_error" => on_error} =
+               Step.assign_flow_ids(
+                 %{"after" => [@append], "on_error" => [@header, @prepend]},
                  previous
                )
 
-      # The header step moved to On send keeps its id.
-      assert ids(on_receive) == ["transform-1"]
-      assert ids(on_send) == ["headers", "transform-2"]
+      # The header step moved to On error keeps its id.
+      assert ids(after_steps) == ["transform-1"]
+      assert ids(on_error) == ["headers", "transform-2"]
     end
 
     test "assign_ids/2 reaches the steps inside containers" do
@@ -173,21 +178,23 @@ defmodule ReactiveProxy.Pipelines.StepIdsTest do
       {:ok, tenant_id: tenant.id}
     end
 
-    defp create_pipeline(tenant_id, on_receive, on_send \\ []) do
+    defp create_pipeline(tenant_id, request, response \\ []) do
       Pipeline
       |> Ash.Changeset.for_create(:create, %{
         tenant_id: tenant_id,
         name: "with ids #{System.unique_integer([:positive])}",
         host_pattern: "ids.example.com",
-        on_receive: on_receive,
-        on_send: on_send
+        before: request,
+        implementation: [@continue],
+        after: response
       })
       |> Ash.create(authorize?: false, tenant: tenant_id)
     end
 
-    defp update_steps(pipeline, attrs) do
+    # `request:` holds the steps of Before.
+    defp update_steps(pipeline, %{request: request}) do
       pipeline
-      |> Ash.Changeset.for_update(:update, attrs)
+      |> Ash.Changeset.for_update(:update, %{before: request})
       |> Ash.update(authorize?: false, tenant: pipeline.tenant_id)
     end
 
@@ -197,7 +204,7 @@ defmodule ReactiveProxy.Pipelines.StepIdsTest do
     test "a step without an id gets its default", %{tenant_id: tenant_id} do
       {:ok, pipeline} = create_pipeline(tenant_id, [@header, @append, @prepend, @timeout])
 
-      assert ids(pipeline.on_receive) == [
+      assert ids(request_side(pipeline)) == [
                "rewrite-1",
                "transform-1",
                "transform-2",
@@ -205,11 +212,11 @@ defmodule ReactiveProxy.Pipelines.StepIdsTest do
              ]
     end
 
-    test "defaults count across the sections", %{tenant_id: tenant_id} do
+    test "defaults count across the sides", %{tenant_id: tenant_id} do
       {:ok, pipeline} = create_pipeline(tenant_id, [@header, @append, @timeout], [@prepend])
 
-      assert ids(pipeline.on_receive) == ["rewrite-1", "transform-1", "configuration-1"]
-      assert ids(pipeline.on_send) == ["transform-2"]
+      assert ids(request_side(pipeline)) == ["rewrite-1", "transform-1", "configuration-1"]
+      assert ids(response_side(pipeline)) == ["transform-2"]
     end
 
     test "a given id is kept, trimmed, and a blank one gets the default", %{
@@ -217,16 +224,16 @@ defmodule ReactiveProxy.Pipelines.StepIdsTest do
     } do
       steps = [Map.put(@header, "id", " add-header "), Map.put(@append, "id", "  ")]
       {:ok, pipeline} = create_pipeline(tenant_id, steps)
-      assert ids(pipeline.on_receive) == ["add-header", "transform-1"]
+      assert ids(request_side(pipeline)) == ["add-header", "transform-1"]
     end
 
     test "reordering keeps the ids", %{tenant_id: tenant_id} do
       {:ok, pipeline} = create_pipeline(tenant_id, [@header, @append, @prepend])
 
       {:ok, reordered} =
-        update_steps(pipeline, %{on_receive: Enum.reverse(pipeline.on_receive)})
+        update_steps(pipeline, %{request: Enum.reverse(request_side(pipeline))})
 
-      assert ids(reordered.on_receive) == ["transform-2", "transform-1", "rewrite-1"]
+      assert ids(request_side(reordered)) == ["transform-2", "transform-1", "rewrite-1"]
     end
 
     test "steps sent back without ids keep theirs; a new step gets the next free number",
@@ -234,12 +241,12 @@ defmodule ReactiveProxy.Pipelines.StepIdsTest do
       {:ok, pipeline} = create_pipeline(tenant_id, [@append, @header])
 
       {:ok, pipeline} =
-        update_steps(pipeline, %{on_receive: [Map.put(@header, "id", "head")] ++ [@append]})
+        update_steps(pipeline, %{request: [Map.put(@header, "id", "head")] ++ [@append]})
 
-      assert ids(pipeline.on_receive) == ["head", "transform-1"]
+      assert ids(request_side(pipeline)) == ["head", "transform-1"]
 
-      {:ok, pipeline} = update_steps(pipeline, %{on_receive: [@append, @header, @prepend]})
-      assert ids(pipeline.on_receive) == ["transform-1", "head", "transform-2"]
+      {:ok, pipeline} = update_steps(pipeline, %{request: [@append, @header, @prepend]})
+      assert ids(request_side(pipeline)) == ["transform-1", "head", "transform-2"]
     end
 
     test "an id that is not a slug is refused at its step", %{tenant_id: tenant_id} do
@@ -247,16 +254,16 @@ defmodule ReactiveProxy.Pipelines.StepIdsTest do
       assert {:error, _} = result
       assert [message] = messages(result)
       # A step is named by its id, even one that is refused.
-      assert message =~ ~s(on_receive step Bad Name: id "Bad Name" must be lowercase letters)
+      assert message =~ ~s(before step Bad Name: id "Bad Name" must be lowercase letters)
 
       too_long = Map.put(@header, "id", String.duplicate("a", 65))
       assert [message] = messages(create_pipeline(tenant_id, [too_long]))
-      assert message =~ "on_receive step #{too_long["id"]}: id"
+      assert message =~ "before step #{too_long["id"]}: id"
       assert message =~ "longer than 64 characters"
 
       # One that is not a string, by its path.
       assert [message] = messages(create_pipeline(tenant_id, [Map.put(@header, "id", 7)]))
-      assert message =~ "on_receive step on_receive/0: id 7 must be a string"
+      assert message =~ "before step before/0: id 7 must be a string"
     end
 
     test "an id another step has is refused", %{tenant_id: tenant_id} do
@@ -269,9 +276,9 @@ defmodule ReactiveProxy.Pipelines.StepIdsTest do
       assert [message] = messages(result)
 
       assert message =~
-               ~s(on_receive step on_receive/1: id "same" is already used by on_receive step on_receive/0)
+               ~s(before step before/1: id "same" is already used by before step before/0)
 
-      # Across sections too.
+      # Across the pivot too.
       result =
         create_pipeline(tenant_id, [Map.put(@header, "id", "same")], [
           Map.put(@append, "id", "same")
@@ -280,15 +287,15 @@ defmodule ReactiveProxy.Pipelines.StepIdsTest do
       assert [message] = messages(result)
 
       assert message =~
-               ~s(on_send step on_send/0: id "same" is already used by on_receive step on_receive/0)
+               ~s(after step after/0: id "same" is already used by before step before/0)
     end
 
     test "an id error and a settings error are both reported", %{tenant_id: tenant_id} do
       bad = %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 50}}
       result = create_pipeline(tenant_id, [bad, Map.put(@append, "id", "X")])
       messages = messages(result)
-      assert Enum.any?(messages, &(&1 =~ "on_receive step on_receive/0:" and &1 =~ "timeout_ms"))
-      assert Enum.any?(messages, &(&1 =~ ~s(on_receive step X: id "X")))
+      assert Enum.any?(messages, &(&1 =~ "before step before/0:" and &1 =~ "timeout_ms"))
+      assert Enum.any?(messages, &(&1 =~ ~s(before step X: id "X")))
     end
 
     test "giving a stored gated step another id or a description is not changing it",
@@ -296,27 +303,27 @@ defmodule ReactiveProxy.Pipelines.StepIdsTest do
       {:ok, pipeline} = create_pipeline(tenant_id, [@timeout])
       Licensing.put_test_override(:features, %{configuration_plugin: false})
 
-      [stored] = pipeline.on_receive
+      [stored] = request_side(pipeline)
 
       assert {:ok, renamed} =
-               update_steps(pipeline, %{on_receive: [Map.put(stored, "id", "timeouts")]})
+               update_steps(pipeline, %{request: [Map.put(stored, "id", "timeouts")]})
 
-      assert ids(renamed.on_receive) == ["timeouts"]
+      assert ids(request_side(renamed)) == ["timeouts"]
 
-      [stored] = renamed.on_receive
+      [stored] = request_side(renamed)
 
       assert {:ok, described} =
                update_steps(renamed, %{
-                 on_receive: [Map.put(stored, "description", "Slow upstream")]
+                 request: [Map.put(stored, "description", "Slow upstream")]
                })
 
-      assert [%{"id" => "timeouts", "description" => "Slow upstream"}] = described.on_receive
+      assert [%{"id" => "timeouts", "description" => "Slow upstream"}] = request_side(described)
 
       # Changing the settings still is.
       changed = put_in(stored, ["settings", "timeout_ms"], 40_000)
 
       assert {:error, _} =
-               capture_log_result(fn -> update_steps(described, %{on_receive: [changed]}) end)
+               capture_log_result(fn -> update_steps(described, %{request: [changed]}) end)
     end
 
     test "a description is stored trimmed; a blank one is left out; several steps may share one",
@@ -329,10 +336,10 @@ defmodule ReactiveProxy.Pipelines.StepIdsTest do
 
       {:ok, pipeline} = create_pipeline(tenant_id, steps)
 
-      assert Enum.map(pipeline.on_receive, & &1["description"]) ==
+      assert Enum.map(request_side(pipeline), & &1["description"]) ==
                ["Same text \n second line", "Same text \n second line", nil]
 
-      refute Map.has_key?(Enum.at(pipeline.on_receive, 2), "description")
+      refute Map.has_key?(Enum.at(request_side(pipeline), 2), "description")
     end
 
     test "an invalid description is refused at its step, after the step's id error",
@@ -342,7 +349,7 @@ defmodule ReactiveProxy.Pipelines.StepIdsTest do
       assert [message] =
                messages(capture_log_result(fn -> create_pipeline(tenant_id, [too_long]) end))
 
-      assert message =~ "on_receive step on_receive/0: description is longer than 500 characters"
+      assert message =~ "before step before/0: description is longer than 500 characters"
 
       control = Map.put(@header, "description", "tab\there")
 
@@ -350,15 +357,15 @@ defmodule ReactiveProxy.Pipelines.StepIdsTest do
                messages(capture_log_result(fn -> create_pipeline(tenant_id, [control]) end))
 
       assert message =~
-               "on_receive step on_receive/0: description must not contain control characters"
+               "before step before/0: description must not contain control characters"
 
       both = @header |> Map.put("id", "Bad") |> Map.put("description", 7)
 
       assert [id_message, description_message] =
                messages(capture_log_result(fn -> create_pipeline(tenant_id, [@append, both]) end))
 
-      assert id_message =~ ~s(on_receive step Bad: id "Bad")
-      assert description_message =~ "on_receive step Bad: description must be a string"
+      assert id_message =~ ~s(before step Bad: id "Bad")
+      assert description_message =~ "before step Bad: description must be a string"
     end
 
     test "executions record each step's id, not its description (interpreted)",
@@ -379,11 +386,11 @@ defmodule ReactiveProxy.Pipelines.StepIdsTest do
       {:ok, _transformed, [applied]} = Pipelines.Engine.apply_pipelines(request, tenant_id)
 
       assert [
-               %{id: "add-header", path: "on_receive/0", plugin: "rewrite", outcome: :applied} =
+               %{id: "add-header", path: "before/0", plugin: "rewrite", outcome: :applied} =
                  first,
                %{
                  id: "configuration-1",
-                 path: "on_receive/1",
+                 path: "before/1",
                  plugin: "configuration",
                  outcome: :applied
                }
@@ -418,17 +425,16 @@ defmodule ReactiveProxy.Pipelines.StepIdsTest do
       }
     end
 
-    defp stored_pipeline(on_receive) do
+    defp stored_pipeline(sections) do
       %{
         "id" => Ecto.UUID.generate(),
         "name" => "compiled names",
         "enabled" => true,
         "priority" => 10,
-        "continue" => false,
         "host_pattern" => "compiled-names.example.com",
-        "conditions" => [],
-        "on_receive" => on_receive
+        "conditions" => []
       }
+      |> Map.merge(sections)
     end
 
     test "executions record each step's id" do
@@ -440,11 +446,20 @@ defmodule ReactiveProxy.Pipelines.StepIdsTest do
           tenant_id: tenant_id,
           name: "compiled names",
           host_pattern: "compiled-names.example.com",
-          on_receive: [Map.put(@header, "id", "add-header"), @timeout]
+          before: [Map.put(@header, "id", "add-header"), @timeout],
+          implementation: [@continue]
         })
         |> Ash.create(authorize?: false, tenant: tenant_id)
 
-      stored = %{stored_pipeline(pipeline.on_receive) | "id" => pipeline.id}
+      stored = %{
+        stored_pipeline(%{
+          "before" => pipeline.before,
+          "implementation" => pipeline.implementation,
+          "after" => pipeline.after
+        })
+        | "id" => pipeline.id
+      }
+
       {:ok, _result} = Pipelines.Compiler.compile_pipelines(tenant_id, [stored], version: 1)
 
       {:ok, tracked, [applied]} =
@@ -459,25 +474,25 @@ defmodule ReactiveProxy.Pipelines.StepIdsTest do
     end
 
     test "steps prepared before step ids existed record none, but their path" do
-      sections =
-        %{on_receive: [@header]}
+      prepared =
+        %{before: [@header], implementation: [@continue]}
         |> Runner.prepare(%{})
-        |> Map.update!(:on_receive, fn steps -> Enum.map(steps, &Map.delete(&1, :id)) end)
+        |> update_in([:flow, :request], fn steps -> Enum.map(steps, &Map.delete(&1, :id)) end)
 
       %Runner.Result{outcomes: [outcome]} =
-        Runner.run_request(sections, %{headers: %{}, method: "GET"})
+        Runner.run_request(prepared, %{headers: %{}, method: "GET"})
 
       refute Map.has_key?(outcome, :id)
-      assert outcome.path == "on_receive/0"
+      assert outcome.path == "before/0"
       assert outcome.outcome == :applied
     end
 
     test "a stored step without an id prepares with none" do
-      %{on_receive: [prepared]} = Runner.prepare(%{on_receive: [@header]}, %{})
+      %{flow: %{request: [prepared]}} = Runner.prepare(%{before: [@header]}, %{})
       assert prepared.id == nil
 
-      %{on_receive: [prepared]} =
-        Runner.prepare(%{on_receive: [Map.put(@header, "id", "x")]}, %{})
+      %{flow: %{request: [prepared]}} =
+        Runner.prepare(%{before: [Map.put(@header, "id", "x")]}, %{})
 
       assert prepared.id == "x"
     end

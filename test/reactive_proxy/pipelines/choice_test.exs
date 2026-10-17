@@ -206,7 +206,7 @@ defmodule ReactiveProxy.Pipelines.ChoiceTest do
 
     test "the head phase passes it; the body phase decides it on what the body step wrote" do
       p = pipeline(%{on_receive: [validate_continue(), choice([{[invalid()], [respond(422)]}])]})
-      assert [%{waits?: true}] = Enum.filter(p.on_receive, &match?(%{type: :choice}, &1))
+      assert [%{waits?: true}] = Enum.filter(p.flow.request, &match?(%{type: :choice}, &1))
 
       {head, bad} = request_then_body(p, ~s({"qty":1}))
       assert head.status == :cont
@@ -225,7 +225,7 @@ defmodule ReactiveProxy.Pipelines.ChoiceTest do
 
     test "a choice with no body step before it is decided on the head, as before" do
       p = pipeline(%{on_receive: [choice([{[header_is("X-Type", "a")], [set("X-B", "a")]}])]})
-      assert [%{waits?: false}] = p.on_receive
+      assert [%{waits?: false}] = p.flow.request
       assert Runner.run_request(p, with_header("X-Type", "a")).message.headers["X-B"] == "a"
     end
 

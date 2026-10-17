@@ -512,15 +512,15 @@ and the stale reason; the card's outputs come from the last preview run
 (`card_outputs/2`), so its badge agrees with the row's.
 
 The upstream call is a node of its own, not a step of the tree: the
-editor renders it between the On receive and On send sections
-(`pipeline-upstream-node`) and the preview between the request steps
+editor renders it in the Implementation section while that holds a
+Continue or Upstream (`pipeline-upstream-node`) and the preview between the request steps
 and the response (`pipeline-preview-upstream`), both with
 `PreviewPanel.upstream_node/1` from the preview result's `upstream`
-(`Pipelines.PreviewUpstream`): a block with On receive's sky rail,
+(`Pipelines.PreviewUpstream`): a block with a sky rail,
 dashed and the same in every state, a title row (the forwarded call,
 and in the editor the actions), and the state as one sentence
 (`upstream_state/1`: `answered`, `stale`, `recorded` or `called`) with
-its facts under it ("On send runs on the recorded response" with the
+its facts under it ("The response side runs on the recorded response" with the
 status, the time and View exchange; "… on the response from your call";
 an amber box when stale, `upstream_stale_reason/1`; "No upstream call: a
 step answered locally"). **Call upstream now** (**Call again** once

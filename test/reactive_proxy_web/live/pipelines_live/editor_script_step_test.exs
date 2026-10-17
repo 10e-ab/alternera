@@ -21,6 +21,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
   import ExUnit.CaptureLog
 
   alias ReactiveProxy.MaskingFixtures
+  alias ReactiveProxy.PipelineFactory
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Plugins.Script.Starter
   alias ReactiveProxy.Proxy.HttpExchange
@@ -44,7 +46,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
           tenant_id: tenant.id,
           name: "Script Pipeline #{System.unique_integer([:positive])}",
           host_pattern: "script.example.com",
-          priority: 50
+          priority: 50,
+          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
         },
         authorize?: false,
         tenant: tenant.id
@@ -54,17 +57,28 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
     {:ok, conn: log_in_user(conn, user), tenant: tenant, pipeline: pipeline}
   end
 
-  defp stored_steps(pipeline, tenant, section \\ :on_receive),
-    do:
-      Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id) |> Map.fetch!(section)
+  # The stored steps of one side: `:request` Before, `:response` After.
+  defp stored_steps(pipeline, tenant, side \\ :request) do
+    Pipeline
+    |> Ash.get!(pipeline.id, authorize?: false, tenant: tenant.id)
+    |> Flow.split()
+    |> Map.fetch!(side)
+  end
 
-  defp open(conn, pipeline, list \\ "on_receive") do
+  defp open(conn, pipeline, side \\ :request) do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
-    add_script(view, list)
+    add_script(view, side)
     view
   end
 
-  defp add_script(view, list) do
+  # `:request` appends the step to Before, `:response` to After.
+  defp add_script(view, side) do
+    list =
+      case side do
+        :request -> "before"
+        :response -> "after"
+      end
+
     view
     |> element("#pipeline-add-step-#{list}")
     |> render_change(%{"_target" => ["add_step", list], "add_step" => %{list => "script"}})
@@ -76,8 +90,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
     |> render_change(%{"_target" => [name], name => value})
   end
 
-  @card "pipeline-step-on_receive-0"
-  @response_card "pipeline-step-on_send-0"
+  @card "pipeline-step-before-0"
+  # The first step of After.
+  @response_card "pipeline-step-after-0"
 
   defp source(view, card \\ @card) do
     view
@@ -116,27 +131,27 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
   test "adding a Script step mounts its editor, Lua fixed", %{conn: conn, pipeline: pipeline} do
     view = open(conn, pipeline)
 
-    assert has_element?(view, "#pipeline-step-on_receive-0 [data-step-editor='script']")
+    assert has_element?(view, "#pipeline-step-before-0 [data-step-editor='script']")
     # The section is the step's side: no direction field.
-    refute has_element?(view, "#pipeline-step-on_receive-0-direction")
-    assert has_element?(view, "#pipeline-step-on_receive-0-language", "Lua")
-    assert view |> element("#pipeline-step-on_receive-0-source") |> render() =~ "return req.body"
+    refute has_element?(view, "#pipeline-step-before-0-direction")
+    assert has_element?(view, "#pipeline-step-before-0-language", "Lua")
+    assert view |> element("#pipeline-step-before-0-source") |> render() =~ "return req.body"
 
     # The copy button reads the field's current value (CopyContent).
     assert has_element?(
              view,
-             "#pipeline-step-on_receive-0-source-copy[phx-hook='CopyContent'][data-copy-selector='#pipeline-step-on_receive-0-source']"
+             "#pipeline-step-before-0-source-copy[phx-hook='CopyContent'][data-copy-selector='#pipeline-step-before-0-source']"
            )
 
     # The code editor: the hook on the textarea, drawing into an ignored
     # sibling; no fields without an exchange, no error marker, editable.
-    assert has_element?(view, "#pipeline-step-on_receive-0-source-cm[phx-update='ignore']")
+    assert has_element?(view, "#pipeline-step-before-0-source-cm[phx-update='ignore']")
     node = textarea(view)
     assert attr(node, "phx-hook") == "LuaEditor"
-    assert attr(node, "data-editor-parent") == "pipeline-step-on_receive-0-source-cm"
+    assert attr(node, "data-editor-parent") == "pipeline-step-before-0-source-cm"
     assert attr(node, "data-editor-src") =~ ~r{^/assets/js/lua_editor(-[0-9a-f]+)?\.js}
-    assert attr(node, "data-labelled-by") == "pipeline-step-on_receive-0-source-label"
-    assert has_element?(view, "label#pipeline-step-on_receive-0-source-label")
+    assert attr(node, "data-labelled-by") == "pipeline-step-before-0-source-label"
+    assert has_element?(view, "label#pipeline-step-before-0-source-label")
     assert attr(node, "data-read-only") == "false"
     assert attr(node, "data-fields") == nil
     assert attr(node, "data-error-line") == nil
@@ -152,15 +167,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
     # The step card's disclosure, closed: the help is in the DOM, hidden.
     assert has_element?(
              view,
-             "#pipeline-step-on_receive-0-help-section-toggle[aria-expanded='false']" <>
-               "[aria-controls='pipeline-step-on_receive-0-help-section-fields']" <>
+             "#pipeline-step-before-0-help-section-toggle[aria-expanded='false']" <>
+               "[aria-controls='pipeline-step-before-0-help-section-fields']" <>
                "[phx-hook='RememberCollapse'][data-remember='pipelineEditor.help.script']",
              "Help"
            )
 
     assert has_element?(
              view,
-             "#pipeline-step-on_receive-0-help-section-fields.hidden #pipeline-step-on_receive-0-help",
+             "#pipeline-step-before-0-help-section-fields.hidden #pipeline-step-before-0-help",
              "json.decode(req.body)"
            )
   end
@@ -173,10 +188,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
     view = open(conn, pipeline)
 
     capture_log(fn ->
-      type_into(view, "pipeline-step-on_receive-0-source", "local x = 1\nreturn x +\nend\n")
+      type_into(view, "pipeline-step-before-0-source", "local x = 1\nreturn x +\nend\n")
     end)
 
-    assert view |> element("#pipeline-step-on_receive-0-check") |> render() =~
+    assert view |> element("#pipeline-step-before-0-check") |> render() =~
              ~r/Script does not compile: line \d+/
 
     # The editor marks the line the check names, as Luerl counts it.
@@ -186,12 +201,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
 
     capture_log(fn -> save(view, pipeline) end)
 
-    assert view |> element("#pipeline-step-on_receive-0-errors") |> render() =~
+    assert view |> element("#pipeline-step-before-0-errors") |> render() =~
              ~r/Script does not compile: line \d+/
 
     assert attr(textarea(view), "data-error-line") == "3"
 
-    capture_log(fn -> type_into(view, "pipeline-step-on_receive-0-source", "return body\n") end)
+    capture_log(fn -> type_into(view, "pipeline-step-before-0-source", "return body\n") end)
     assert attr(textarea(view), "data-error-line") == nil
 
     assert stored_steps(pipeline, tenant) == []
@@ -202,7 +217,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
     tenant: tenant,
     pipeline: pipeline
   } do
-    view = open(conn, pipeline, "on_send")
+    view = open(conn, pipeline, :response)
     source = "return json.encode(obj(\"id\", json.decode(res.body).Id))\n"
 
     type_into(view, "#{@response_card}-source", source)
@@ -210,7 +225,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
 
     save(view, pipeline)
 
-    assert stored_steps(pipeline, tenant, :on_send) == [
+    assert stored_steps(pipeline, tenant, :response) == [
              %{
                "id" => "script-1",
                "plugin" => "script",
@@ -223,7 +238,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
     conn: conn,
     pipeline: pipeline
   } do
-    view = open(conn, pipeline, "on_send")
+    view = open(conn, pipeline, :response)
 
     # A new step without an exchange: Full body, holding the body.
     assert view
@@ -266,7 +281,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
     tenant: tenant,
     pipeline: pipeline
   } do
-    view = open(conn, pipeline, "on_send")
+    view = open(conn, pipeline, :response)
     view |> element("##{@response_card}-mode-stream") |> render_click()
 
     type_into(
@@ -312,7 +327,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
     save(view, pipeline)
 
     assert [%{"settings" => %{"mode" => "stream", "source" => saved}}] =
-             stored_steps(pipeline, tenant, :on_send)
+             stored_steps(pipeline, tenant, :response)
 
     assert saved =~ ~s(stream { from = "rows", as = "$" })
   end
@@ -350,7 +365,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
     view = open(conn, pipeline)
 
     assert source(view) == "return req.body\n"
-    refute has_element?(view, "#pipeline-step-on_receive-0-generate")
+    refute has_element?(view, "#pipeline-step-before-0-generate")
   end
 
   describe "with a linked exchange" do
@@ -389,9 +404,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
       pipeline
       |> Ash.Changeset.for_update(
         :update,
-        Map.merge(
-          %{source_exchange_id: exchange.id},
-          ReactiveProxy.PipelineFactory.sections_from(steps)
+        PipelineFactory.to_flow(
+          Map.merge(
+            %{source_exchange_id: exchange.id},
+            PipelineFactory.sections_from(steps)
+          )
         ),
         authorize?: false,
         tenant: tenant.id
@@ -415,16 +432,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
 
     test "a stream line whose from the exchange does not have is warned about", ctx do
       view = open(ctx.conn, ctx.pipeline)
-      view |> element("#pipeline-step-on_receive-0-mode-stream") |> render_click()
-      refute has_element?(view, "#pipeline-step-on_receive-0-missing-array")
+      view |> element("#pipeline-step-before-0-mode-stream") |> render_click()
+      refute has_element?(view, "#pipeline-step-before-0-missing-array")
 
       type_into(
         view,
-        "pipeline-step-on_receive-0-source",
+        "pipeline-step-before-0-source",
         ~s|stream { from = "$.line" }\nfunction each(r) return r end\n|
       )
 
-      assert view |> element("#pipeline-step-on_receive-0-missing-array") |> render() =~ "$.line"
+      assert view |> element("#pipeline-step-before-0-missing-array") |> render() =~ "$.line"
     end
 
     test "after an earlier body step, the recorded paths are not the step's input: no warning",
@@ -439,16 +456,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
 
       pipeline = with_steps(ctx.pipeline, ctx.tenant, ctx.exchange, [rename])
       {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
-      add_script(view, "on_receive")
-      view |> element("#pipeline-step-on_receive-1-mode-stream") |> render_click()
+      add_script(view, :request)
+      view |> element("#pipeline-step-before-1-mode-stream") |> render_click()
 
       type_into(
         view,
-        "pipeline-step-on_receive-1-source",
+        "pipeline-step-before-1-source",
         ~s|stream { from = "$.rows" }\nfunction each(r) return r end\n|
       )
 
-      refute has_element?(view, "#pipeline-step-on_receive-1-missing-array")
+      refute has_element?(view, "#pipeline-step-before-1-missing-array")
     end
 
     test "a new step starts with the starter script of its input", ctx do
@@ -459,17 +476,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
       assert source(view) =~ ~s("customer", obj()
       assert source(view) =~ "map(input.lines or {}, function(item)"
       assert source(view) =~ ~r/\Alocal input = json.decode\(req.body\)\n/
-      assert has_element?(view, "#pipeline-step-on_receive-0-mode-full_body[aria-checked=true]")
+      assert has_element?(view, "#pipeline-step-before-0-mode-full_body[aria-checked=true]")
       # Key names only: no value of the body is in the script.
       refute source(view) =~ "\"x\""
 
       assert has_element?(
                view,
-               "#pipeline-step-on_receive-0-generate",
+               "#pipeline-step-before-0-generate",
                "Generate from step input"
              )
 
-      refute has_element?(view, "#pipeline-step-on_receive-0-generate[data-confirm]")
+      refute has_element?(view, "#pipeline-step-before-0-generate[data-confirm]")
     end
 
     test "the editor gets the input's JSON key paths, never its values", ctx do
@@ -491,8 +508,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
       refute fields =~ ~s("x")
       refute fields =~ ~s("a")
 
-      # The response body is text: no fields for a step in On send.
-      add_script(view, "on_send")
+      # The response body is text: no fields for a step in After.
+      add_script(view, :response)
       assert view |> textarea(@response_card) |> attr("data-fields") == nil
     end
 
@@ -500,23 +517,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
       pipeline = with_steps(ctx.pipeline, ctx.tenant, ctx.exchange, [rename_step("request")])
 
       view = open(ctx.conn, pipeline)
-      assert source(view, "pipeline-step-on_receive-1") == "return req.body\n"
+      assert source(view, "pipeline-step-before-1") == "return req.body\n"
 
-      view |> element("#pipeline-step-on_receive-1-generate") |> render_click()
+      view |> element("#pipeline-step-before-1-generate") |> render_click()
 
-      assert view |> element("#pipeline-step-on_receive-1-generate-note") |> render() =~
+      assert view |> element("#pipeline-step-before-1-generate-note") |> render() =~
                "body transformations are off"
     end
 
-    test "a new step in On send starts from the response body: text passes through",
+    test "a new step in After starts from the response body: text passes through",
          ctx do
-      view = open(ctx.conn, ctx.pipeline, "on_send")
+      view = open(ctx.conn, ctx.pipeline, :response)
       assert source(view, @response_card) == "return res.body\n"
       refute has_element?(view, "##{@response_card}-generate-note")
     end
 
     test "Generate on a text input gives return body, no note", ctx do
-      view = open(ctx.conn, ctx.pipeline, "on_send")
+      view = open(ctx.conn, ctx.pipeline, :response)
       type_into(view, "#{@response_card}-source", "return string.upper(res.body)\n")
 
       assert has_element?(view, "##{@response_card}-generate[data-confirm]")
@@ -528,17 +545,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
 
     test "Generate replaces an edited source, asking first", ctx do
       view = open(ctx.conn, ctx.pipeline)
-      type_into(view, "pipeline-step-on_receive-0-source", "return string.upper(body)\n")
+      type_into(view, "pipeline-step-before-0-source", "return string.upper(body)\n")
 
-      assert has_element?(view, "#pipeline-step-on_receive-0-generate[data-confirm]")
+      assert has_element?(view, "#pipeline-step-before-0-generate[data-confirm]")
 
-      view |> element("#pipeline-step-on_receive-0-generate") |> render_click()
+      view |> element("#pipeline-step-before-0-generate") |> render_click()
       assert source(view) == ctx.starter
-      refute has_element?(view, "#pipeline-step-on_receive-0-generate[data-confirm]")
+      refute has_element?(view, "#pipeline-step-before-0-generate[data-confirm]")
 
       # The replaced source reaches the code editor, whatever it holds.
       assert_push_event(view, "lua_editor:set", %{
-        id: "pipeline-step-on_receive-0-source",
+        id: "pipeline-step-before-0-source",
         source: starter
       })
 
@@ -561,13 +578,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptStepTest do
     |> Ash.Changeset.for_update(
       :update,
       %{
-        on_receive: [
+        before: [
           %{
             "id" => "script-1",
             "plugin" => "script",
             "settings" => %{"language" => "lua", "source" => "return body\n"}
           }
-        ]
+        ],
+        implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
       },
       authorize?: false,
       tenant: tenant.id

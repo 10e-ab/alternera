@@ -233,9 +233,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
     {head, _body} = exchange(tenant, upstream_response(~s({"a":1})))
     assert head =~ ~r/\r\nx-rewritten: yes/i
 
-    {[step], success} = await_execution_steps(tenant.id)
+    # The pivot the flow holds records an outcome of its own first in the
+    # response head phase; the step below it is in the flow section.
+    {[pivot, step], success} = await_execution_steps(tenant.id)
+    assert %{"plugin" => "continue", "phase" => "response"} = pivot
     assert step["plugin"] == "rewrite"
-    assert %{"outcome" => "applied", "phase" => "response", "section" => "on_send"} = step
+    assert %{"outcome" => "applied", "phase" => "response", "section" => "flow"} = step
     assert success
   end
 

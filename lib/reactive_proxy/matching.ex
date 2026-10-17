@@ -35,10 +35,16 @@ defmodule ReactiveProxy.Matching do
   @doc """
   The version of the matching rules. A compiled module records the version
   it was built under; one built under another version is not used. Bump it
-  on any change to what a condition means.
+  on any change to what a condition means, or to the shape of the prepared
+  pipelines a module embeds.
+
+  Versions: 1, the first; 2, the sections (spec 056): a module embeds
+  Before, the Implementation's pivot or own steps and After instead of On
+  receive and On send, and decides whether the cascade goes on from the
+  pivot instead of the `continue` flag.
   """
   @spec semantics_version() :: pos_integer()
-  def semantics_version, do: 1
+  def semantics_version, do: 2
 
   @doc """
   The facts a compiled clause head may prove for `conditions` and a

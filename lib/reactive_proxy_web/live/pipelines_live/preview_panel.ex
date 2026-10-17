@@ -251,6 +251,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     default: false,
     doc: "the result shown ran on the full body although sampling is on"
 
+  attr :inputs, :map,
+    default: nil,
+    doc:
+      "the variables other pipelines gave this one on the exchange, as `inputs/1` lists them (`%{rows, ran?}`); nil or no rows hides the block"
+
   def panel(assigns) do
     assigns =
       assign(assigns, :viewer, %{
@@ -365,6 +370,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         The preview could not be updated; the one shown is from before your last change.
       </p>
 
+      <.inputs :if={@inputs && @inputs.rows != []} inputs={@inputs} target={@target} />
+
       <div class={[@updating && "opacity-60 transition-opacity"]}>
         <.result
           :if={match?({:ok, _}, @preview)}
@@ -378,6 +385,147 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     </section>
     """
   end
+
+  @doc """
+  The variables other pipelines gave this one on the previewed exchange
+  (`Pipelines.PreviewInputs`), which the preview runs with since it runs
+  this pipeline alone: those it began with (At the start) and those the
+  pipelines inside its Continue added or changed (From the inner
+  pipelines, put in before After). A value recorded whole and shown
+  unmasked can be typed over, for this editor session only: a string as
+  text, anything else as JSON; text that is not JSON is marked and the
+  recorded value runs. A masked value runs as recorded and cannot be typed
+  over; one the recording redacted or cut short is listed and not used.
+  `preview_inputs_change` and `preview_inputs_reset` go to `target`.
+  """
+  attr :inputs, :map, required: true, doc: "`%{rows, ran?}`"
+  attr :target, :any, required: true
+
+  def inputs(assigns) do
+    assigns =
+      assigns
+      |> assign(:groups, Enum.group_by(assigns.inputs.rows, & &1.group))
+      |> assign(:edited?, Enum.any?(assigns.inputs.rows, & &1.edited?))
+
+    ~H"""
+    <details
+      id="pipeline-preview-inputs"
+      open
+      phx-mounted={JS.ignore_attributes(["open"])}
+      class="mt-3 rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900/60 p-3"
+    >
+      <summary class="cursor-pointer select-none text-sm font-medium text-gray-700 dark:text-gray-300">
+        Inputs from other pipelines
+        <span class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">
+          ({length(@inputs.rows)})
+        </span>
+      </summary>
+      <p class="mt-2 text-xs text-gray-600 dark:text-gray-300">
+        The preview runs this pipeline alone. These are the variables the other pipelines gave it on this exchange{if(
+          @inputs.ran?,
+          do: "",
+          else: " (it did not run on it: placed by its priority)"
+        )}, and it runs with them. Changes are for this preview only.
+      </p>
+      <.form
+        for={%{}}
+        as={:inputs}
+        id="pipeline-preview-inputs-form"
+        phx-change="preview_inputs_change"
+        phx-target={@target}
+        class="mt-2 space-y-3"
+      >
+        <div
+          :for={{group, title, note} <- input_groups()}
+          :if={Map.has_key?(@groups, group)}
+          id={"pipeline-preview-inputs-#{group}"}
+        >
+          <h5 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
+            {title}
+          </h5>
+          <p class="text-xs text-gray-500 dark:text-gray-400">{note}</p>
+          <div class="mt-1 space-y-1">
+            <div
+              :for={row <- Map.fetch!(@groups, group)}
+              id={"pipeline-preview-input-#{group}-#{row.name}"}
+              data-input-state={row.state}
+              data-edited={to_string(row.edited?)}
+              class="grid grid-cols-[minmax(0,10rem)_1fr] gap-2 items-start"
+            >
+              <label
+                for={"pipeline-preview-input-#{group}-#{row.name}-value"}
+                class="pt-1 font-mono text-xs text-gray-700 dark:text-gray-300 break-all"
+              >
+                {row.name}
+              </label>
+              <div class="min-w-0">
+                <input
+                  :if={row.editable?}
+                  type="text"
+                  id={"pipeline-preview-input-#{group}-#{row.name}-value"}
+                  name={"inputs[#{group}][#{row.name}]"}
+                  value={row.text}
+                  phx-debounce="500"
+                  aria-invalid={to_string(row.invalid?)}
+                  class={[
+                    "w-full rounded-md border px-2 py-1 font-mono text-xs bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100",
+                    if(row.invalid?,
+                      do: "border-red-500",
+                      else: "border-gray-300 dark:border-gray-600"
+                    ),
+                    row.edited? && "ring-1 ring-blue-400"
+                  ]}
+                />
+                <p
+                  :if={not row.editable?}
+                  id={"pipeline-preview-input-#{group}-#{row.name}-value"}
+                  class="px-2 py-1 font-mono text-xs text-gray-600 dark:text-gray-300 break-all"
+                >
+                  {row.text}
+                </p>
+                <p
+                  :if={note = input_note(row)}
+                  class={[
+                    "text-xs",
+                    if(row.invalid?,
+                      do: "text-red-600 dark:text-red-400",
+                      else: "text-gray-500 dark:text-gray-400"
+                    )
+                  ]}
+                >
+                  {note}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </.form>
+      <button
+        :if={@edited?}
+        type="button"
+        id="pipeline-preview-inputs-reset"
+        phx-click="preview_inputs_reset"
+        phx-target={@target}
+        class="mt-2 inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
+      >
+        Reset to the recorded values
+      </button>
+    </details>
+    """
+  end
+
+  defp input_groups,
+    do: [
+      {:start, "At the start", "Set by the pipelines outside this one before it began."},
+      {:inner, "From the inner pipelines",
+       "Added or changed by the pipelines inside its Continue; put in before After runs."}
+    ]
+
+  defp input_note(%{invalid?: true}), do: "Not JSON: the recorded value runs."
+  defp input_note(%{state: :redacted}), do: "Redacted in the recording: not used."
+  defp input_note(%{state: :cut}), do: "Cut short in the recording: not used."
+  defp input_note(%{masked?: true}), do: "Masked: runs with the recorded value."
+  defp input_note(_row), do: nil
 
   attr :result, :map, required: true
   attr :descriptions, :map, default: %{}
@@ -513,6 +661,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       <.upstream
         :if={Map.get(@result, :upstream)}
         upstream={@result.upstream}
+        kind={upstream_kind(Map.get(@result, :pivot))}
         current_user={@viewer.current_user}
         recorded={
           %{
@@ -842,7 +991,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     ~H"""
     <p id={@id}>
       <%= if @configurable? do %>
-        To record it whole next time, add a Configuration step to On receive with
+        To record it whole next time, add a Configuration step in Before with
         <span class="font-medium">Large bodies</span>
         set to <span class="font-medium">Record in full to a file</span>, or add
         <code class="font-mono">{@host}</code>
@@ -1175,6 +1324,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :upstream, :map, required: true
   attr :current_user, :any, default: nil
   attr :recorded, :map, required: true
+  attr :kind, :atom, default: :upstream
 
   defp upstream(assigns) do
     assigns = assign(assigns, :saved, Map.get(assigns.upstream, :saved_output))
@@ -1183,6 +1333,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     <.upstream_node
       id="pipeline-preview-upstream"
       prefix="pipeline-preview-upstream"
+      kind={@kind}
+      title={if @kind == :continue, do: "Inner pipelines, then the upstream", else: "Upstream"}
       upstream={@upstream}
       recorded={@recorded}
       current_user={@current_user}
@@ -1200,6 +1352,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     </.upstream_node>
     """
   end
+
+  # A Continue's node shows what comes back from the chain, an Upstream's
+  # the call (`upstream_node/1`'s `kind`).
+  defp upstream_kind(%{state: "continue"}), do: :continue
+  defp upstream_kind(_pivot), do: :upstream
 
   @doc """
   What the response side runs on, from the preview's `upstream` node
@@ -1233,10 +1390,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   time (`recorded.cut`'s `host` and `tenant_id`); `inner_block`
   goes last (the error line, the call's copy).
   Ids derive from `prefix`: `-outside`, `-forwarded`, `-summary` (with `data-state`),
-  `-output`, `-output-exchange`, `-stale-reason`, `-cut`.
+  `-output`, `-output-exchange`, `-stale-reason`, `-cut`. `title` is the
+  title row's name, "Upstream"; nil leaves it out, where a card around the
+  node already says it (the editor's Upstream step).
+
+  `kind` `:continue` is the node of a Continue: what answers there is the
+  inner pipelines, then the upstream, which the editor cannot call on its
+  own. It shows that in one line instead of the call, and the response it
+  came back with, never as stale: the request the chain finally sent is
+  not this pipeline's.
   """
   attr :id, :string, required: true
   attr :prefix, :string, required: true
+  attr :title, :string, default: "Upstream"
+  attr :kind, :atom, default: :upstream, values: [:upstream, :continue]
   attr :upstream, :map, default: nil
   attr :recorded, :map, default: %{}
   attr :current_user, :any, default: nil
@@ -1247,7 +1414,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   slot :inner_block
 
   def upstream_node(assigns) do
-    assigns = assign(assigns, :state, upstream_state(assigns.upstream))
+    state =
+      case {assigns.kind, upstream_state(assigns.upstream)} do
+        {:continue, "stale"} -> "recorded"
+        {_kind, state} -> state
+      end
+
+    assigns = assign(assigns, :state, state)
 
     ~H"""
     <div
@@ -1257,8 +1430,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     >
       <div class="flex flex-wrap items-center gap-2 text-sm">
         <.icon name="hero-server" class="w-4 h-4 text-gray-500 dark:text-gray-400" />
-        <span class="font-medium text-gray-800 dark:text-gray-200">Upstream</span>
+        <span :if={@title} class="font-medium text-gray-800 dark:text-gray-200">{@title}</span>
         <span
+          :if={@kind == :continue}
+          id={"#{@prefix}-chain"}
+          class="min-w-0 text-xs text-gray-600 dark:text-gray-300"
+        >
+          After runs on what comes back.
+        </span>
+        <span
+          :if={@kind == :upstream}
           id={"#{@prefix}-outside"}
           title="Reaches outside the proxy"
           aria-label="Reaches outside the proxy"
@@ -1267,6 +1448,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           <.icon name="hero-globe-alt" class="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
         </span>
         <span
+          :if={@kind == :upstream}
           id={"#{@prefix}-forwarded"}
           class="min-w-0 font-mono text-xs text-gray-700 dark:text-gray-300 break-all"
         >
@@ -1297,14 +1479,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           name={
             case @state do
               "called" -> "hero-play"
-              "answered" -> "hero-arrow-uturn-left"
+              answered when answered in ["answered", "not_called"] -> "hero-arrow-uturn-left"
               "no_upstream" -> "hero-no-symbol"
               _recorded -> "hero-clock"
             end
           }
           class={[
             "w-4 h-4 mt-px flex-shrink-0",
-            if(@state in ["answered", "no_upstream"],
+            if(@state in ["answered", "not_called", "no_upstream"],
               do: "text-gray-500 dark:text-gray-400",
               else: "text-blue-600 dark:text-blue-400"
             )
@@ -1327,7 +1509,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             <%= if @upstream.state == "called" do %>
               {called_line(@upstream.saved_output, @current_user)}
             <% else %>
-              {recorded_line(@recorded, @current_user)}
+              {recorded_line(@recorded, @current_user, @kind)}
               <.link
                 :if={@recorded[:exchange_id]}
                 id={"#{@prefix}-output-exchange"}
@@ -1382,17 +1564,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   defp upstream_summary(%{state: "no_upstream"}),
     do:
-      "This site has no upstream: live traffic gets the proxy's 404 Not Found, and On send does not run."
+      "This site has no upstream: live traffic gets the proxy's 404 Not Found, and After does not run."
+
+  defp upstream_summary(%{state: "not_called"}),
+    do: "No upstream call: the Implementation's own steps make the response"
 
   defp upstream_summary(%{state: "called", stale?: true}),
-    do: "On send runs on the response from your call, but the request has changed"
+    do: "The steps below run on the response from your call, but the request has changed"
 
-  defp upstream_summary(%{state: "called"}), do: "On send runs on the response from your call"
+  defp upstream_summary(%{state: "called"}),
+    do: "The steps below run on the response from your call"
 
   defp upstream_summary(%{stale?: true}),
-    do: "On send runs on the recorded response, but the request has changed"
+    do: "The steps below run on the recorded response, but the request has changed"
 
-  defp upstream_summary(_recorded), do: "On send runs on the recorded response"
+  defp upstream_summary(_recorded), do: "The steps below run on the recorded response"
 
   @doc """
   What differs between the request the steps forward now and the one that
@@ -1424,7 +1610,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   @doc "The forwarded call as one line, `GET https://…`."
   @spec upstream_call(map() | nil) :: String.t()
   def upstream_call(call),
-    do: call_line(call) || "The request as On receive leaves it, sent to its URL"
+    do: call_line(call) || "The request as the steps above leave it, sent to its URL"
 
   @doc "The host the forwarded call goes to, for the editor's hint."
   @spec upstream_host(map() | nil) :: String.t()
@@ -1455,7 +1641,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   defp called_line(_saved, _current_user), do: "Called"
 
-  defp recorded_line(recorded, user) do
+  defp recorded_line(recorded, user, kind) do
     status = recorded[:status]
 
     time =
@@ -1464,7 +1650,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         _unknown -> ""
       end
 
-    if status, do: "#{status} from the upstream#{time}", else: "From the upstream#{time}"
+    source = if kind == :continue, do: "came back", else: "from the upstream"
+
+    cond do
+      status -> "#{status} #{source}#{time}"
+      kind == :continue -> "Came back#{time}"
+      true -> "From the upstream#{time}"
+    end
   end
 
   # Which list shows a step's Run controls: the first that lists the step

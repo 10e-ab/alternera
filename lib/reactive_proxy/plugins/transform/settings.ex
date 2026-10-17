@@ -52,11 +52,14 @@ defmodule ReactiveProxy.Plugins.Transform.Settings do
       |> Enum.map(&to_string/1)
       |> Kernel.--(["direction", Atom.to_string(key)])
 
+    raw = value(settings, "direction", :direction)
+
     with :ok <- known_keys(unknown, name),
-         {:ok, direction} <- direction(value(settings, "direction", :direction), name),
+         {:ok, direction} <- direction(raw, name),
          list = list(settings, key),
          :ok <- validate(list, direction, shape, check) do
-      {:ok, %{:direction => direction_atom(direction), key => list || []}}
+      {:ok,
+       %{:direction => direction_atom(direction), :answer? => raw == "answer", key => list || []}}
     else
       {:error, message} -> {:error, [message]}
     end
@@ -88,9 +91,12 @@ defmodule ReactiveProxy.Plugins.Transform.Settings do
         {:error, message} -> [message]
       end
 
-    with {:ok, direction} <- direction(value(settings, "direction", :direction), name),
+    raw = value(settings, "direction", :direction)
+
+    with {:ok, direction} <- direction(raw, name),
          {:ok, kept, skipped} <- load_list(list(settings, key), direction, shape, check) do
-      {:ok, %{:direction => direction_atom(direction), key => kept}, unknown_skipped ++ skipped}
+      {:ok, %{:direction => direction_atom(direction), :answer? => raw == "answer", key => kept},
+       unknown_skipped ++ skipped}
     else
       {:error, messages} when is_list(messages) -> {:error, messages}
       {:error, message} -> {:error, [message]}
@@ -168,6 +174,10 @@ defmodule ReactiveProxy.Plugins.Transform.Settings do
     do: {:error, "Unknown #{name} setting(s): #{Enum.join(unknown, ", ")}"}
 
   defp direction(direction, _name) when direction in @directions, do: {:ok, direction}
+
+  # An Implementation of own steps (`Pipelines.Runner`): a
+  # request step whose writes may reach the response its flow makes.
+  defp direction("answer", _name), do: {:ok, "request"}
 
   defp direction(nil, name),
     do: {:error, "#{name} needs a direction: request or response"}

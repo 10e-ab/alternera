@@ -7,9 +7,9 @@ verified: "0.1.0"
 ---
 
 Tests, pipelines and tenant settings can leave a tenant as YAML and be
-loaded into another. The format is versioned (`format_version: 4`); a
+loaded into another. The format is versioned (`format_version: 5`); a
 file without the field is read as version 1, a newer one is refused with
-"Unsupported format version N. This system supports up to version 4."
+"Unsupported format version N. This system supports up to version 5."
 An older file is brought up to date as it is read, one version at a
 time. From version 1, a [Script](pipelines.md#the-script-plugin)
 step written when scripts read the body as `body` and `content_type` gets
@@ -22,7 +22,14 @@ ignored hosts, recorded hosts and large-payload domains gets its
 `*.` twin beside it (`example.com` gains `*.example.com`), because a
 bare entry now matches only that host. Single names such as `localhost`
 are twinned too; IP addresses and entries with a port
-(`localhost:9999`, which never matched a request before) get none. The TLS skip list is imported as written.
+(`localhost:9999`, which never matched a request before) get none. The
+TLS skip list is imported as written. From version 4, a pipeline's On
+receive and On send lists and its Continue Processing flag become its
+`before`, `implementation` and `after` sections, by the rule the
+upgrade applied to stored pipelines
+([pipelines saved before the sections](pipelines.md#pipelines-saved-before-the-sections)),
+with the host matched against the importing tenant's reverse sites; the
+import's check names each pipeline it converted and the row it took.
 A test exported before tests had a [**Host**](tests.md#the-test-editor)
 carries no `host_pattern` and imports as any host; its host and URL
 conditions still apply as written.
@@ -32,7 +39,7 @@ What travels:
 | Resource         | Included                                                                                              | Not included                                  |
 |------------------|-------------------------------------------------------------------------------------------------------|-----------------------------------------------|
 | Tests            | Id, name, type, description, priority, host pattern, enabled, labels, conditions, assertions, ignored diff patterns, similarity and URL-pattern configuration, request and response incl. bodies | Executions, staleness candidates, version history |
-| Pipelines        | Id, name, description, host pattern, priority, enabled, continue flag, labels, conditions, steps (each step's plugin and settings) | Compiled versions, executions                 |
+| Pipelines        | Id, name, description, host pattern, priority, enabled, labels, conditions, steps in `before`, `implementation`, `after` and `on_error` (each step's plugin and settings) | Compiled versions, executions                 |
 | Tenant settings  | Every settings group: recording, protocol, ssl, rate limits, pool, masking, redaction, retention, storage, monitor, connection quota, testing, reverse proxy | The tenant's name and disabled flag           |
 
 Nothing else is exported: no certificates or keys, no variables or auth

@@ -83,7 +83,7 @@ only the stored part can be replayed.
 
 **Through proxy** loops the request back through the local proxy,
 attributed to the exchange's tenant by a single-use internal token. It
-is authenticated, processed by [pipelines](pipelines.md#order-and-continue),
+is authenticated, processed by [pipelines](pipelines.md#how-pipelines-nest),
 [mocks and spies](mocks.md#mock-responses), and recorded if the box is
 ticked. The replay uses the original inbound protocol — HTTP/1.1 for an
 HTTP/1.1 exchange, HTTP/2 for HTTP/2 — keeps header names in their

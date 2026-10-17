@@ -26,6 +26,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderOnErrorRecordingTest do
       name: "answers upstream failures",
       host_pattern: "^127\\.0\\.0\\.1.*$",
       enabled: true,
+      # The Implementation calls the upstream; its failures reach On error.
+      implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
       on_error: [
         %{
           "plugin" => "respond",

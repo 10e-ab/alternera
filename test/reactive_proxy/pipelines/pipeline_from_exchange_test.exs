@@ -1,7 +1,9 @@
 defmodule ReactiveProxy.Pipelines.PipelineFromExchangeTest do
   @moduledoc """
   The pipeline a recorded exchange suggests matches requests like it (host,
-  method, path, never the query) and starts with no steps;
+  method, path, never the query) and starts with the default Implementation
+  for the door its host comes in by (Upstream on the forward proxy,
+  Continue on a reverse site with an upstream);
   the seed is a pipeline the resource accepts as it is.
   """
   use ReactiveProxy.DataCase, async: true
@@ -34,10 +36,14 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchangeTest do
              %{"type" => "path", "pattern" => "/orders/42", "operator" => "equals"}
            ]
 
-    assert pipeline.on_receive == []
+    # No reverse site matches the host, so the exchange came in by the
+    # forward proxy: the default Implementation is Upstream there, not the
+    # single Continue a pipeline started with before the sections.
+    assert pipeline.before == []
+    assert [%{"plugin" => "upstream"}] = pipeline.implementation
+    assert pipeline.after == []
     assert pipeline.source_exchange_id == "019a0000-0000-7000-8000-000000000042"
     assert pipeline.enabled
-    refute pipeline.continue
 
     request = %{
       method: "POST",
@@ -147,9 +153,10 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchangeTest do
         :host_pattern,
         :priority,
         :enabled,
-        :continue,
         :conditions,
-        :on_receive
+        :before,
+        :implementation,
+        :after
       ])
 
     assert {:ok, saved} =
@@ -157,8 +164,9 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchangeTest do
              |> Ash.Changeset.for_create(:create, attrs)
              |> Ash.create(authorize?: false, tenant: tenant.id)
 
-    assert saved.on_receive == seed.on_receive
-    assert saved.on_send == []
+    assert saved.before == seed.before
+    assert saved.implementation == seed.implementation
+    assert saved.after == seed.after
     assert saved.on_error == []
   end
 end

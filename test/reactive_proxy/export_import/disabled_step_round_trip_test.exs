@@ -7,6 +7,7 @@ defmodule ReactiveProxy.ExportImport.DisabledStepRoundTripTest do
   use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.ExportImport.{Exporter, Importer}
+  alias ReactiveProxy.PipelineFactory
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.TestHelpers
 
@@ -21,12 +22,15 @@ defmodule ReactiveProxy.ExportImport.DisabledStepRoundTripTest do
 
     pipeline =
       Pipeline
-      |> Ash.Changeset.for_create(:create, %{
-        tenant_id: source.id,
-        name: "Half off",
-        host_pattern: "^api\\.example\\.com$",
-        on_receive: [Map.put(@header, "enabled", false), Map.put(@header, "id", "on")]
-      })
+      |> Ash.Changeset.for_create(
+        :create,
+        PipelineFactory.to_flow(%{
+          tenant_id: source.id,
+          name: "Half off",
+          host_pattern: "^api\\.example\\.com$",
+          on_receive: [Map.put(@header, "enabled", false), Map.put(@header, "id", "on")]
+        })
+      )
       |> Ash.create!(authorize?: false, tenant: source.id)
 
     document = pipeline |> Exporter.export_pipeline() |> Exporter.to_yaml()
@@ -36,15 +40,18 @@ defmodule ReactiveProxy.ExportImport.DisabledStepRoundTripTest do
              Importer.apply_import(document, target.id, :create_only)
 
     assert [imported] = Ash.read!(Pipeline, authorize?: false, tenant: target.id)
-    assert imported.on_receive == pipeline.on_receive
-    assert [%{"enabled" => false, "id" => "rewrite-1"}, second] = imported.on_receive
+    assert imported.before == pipeline.before
+    assert imported.implementation == pipeline.implementation
+    # The two steps land in Before; the pivot the old shape converts to is
+    # the Implementation.
+    assert [%{"enabled" => false, "id" => "rewrite-1"}, second] = imported.before
     refute Map.has_key?(second, "enabled")
 
     # An update by import keeps it disabled too.
     assert {:ok, %{pipelines: %{updated: 1}}} =
              Importer.apply_import(document, target.id, :overwrite_all)
 
-    assert [%{on_receive: [%{"enabled" => false} | _]}] =
+    assert [%{before: [%{"enabled" => false} | _]}] =
              Ash.read!(Pipeline, authorize?: false, tenant: target.id)
   end
 end

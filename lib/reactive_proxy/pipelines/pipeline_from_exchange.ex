@@ -7,8 +7,11 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchange do
 
   The seed matches requests like the one recorded: its host as the host
   pattern (a plain host is an exact, case-insensitive match), and a method
-  and a path condition. It has no steps: the operator adds the ones it
-  should run.
+  and a path condition. Its Implementation is the default (`Flow.default_implementation/1`)
+  for the door the exchange came in by: `[Upstream]` from the forward
+  proxy, `[Continue]` from a reverse site with an upstream, empty from an
+  answer-only one (`Pipelines.SiteUpstream`); the operator adds the steps
+  it should run.
 
   A pipeline acts on the request, so an exchange without a response (an
   aborted one, one still in flight) is as good a source as a completed one.
@@ -26,7 +29,9 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchange do
   require Logger
 
   alias ReactiveProxy.HostPattern
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Pipelines.SiteUpstream
   alias ReactiveProxy.Proxy.OriginalRequest
 
   @name_max 120
@@ -42,22 +47,44 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchange do
     case parse_url(url) do
       {:ok, host, path} ->
         method = method |> to_string() |> String.upcase()
+        host_pattern = HostPattern.exact_for_url(url)
 
         {:ok,
          %Pipeline{
            tenant_id: tenant_id,
            source_exchange_id: Map.get(exchange, :id),
            name: name(method, host, path),
-           host_pattern: HostPattern.exact_for_url(url),
+           host_pattern: host_pattern,
            priority: 100,
            enabled: true,
-           continue: false,
            conditions: conditions(method, path),
-           on_receive: []
+           before: [],
+           implementation: Flow.default_implementation(site(exchange, tenant_id, host_pattern)),
+           after: [],
+           on_error: []
          }}
 
       :error ->
         {:error, "That request has no URL with a host, so there is nothing to match on."}
+    end
+  end
+
+  # Where the exchange came in decides the default Implementation: the forward
+  # proxy's `[Upstream]`, or the reverse site's own (`[Continue]` with an
+  # upstream, empty on an answer-only site). An exchange without a
+  # direction is placed by its host.
+  defp site(exchange, tenant_id, host_pattern) do
+    case Map.get(exchange, :direction) do
+      :forward ->
+        :forward
+
+      :reverse ->
+        if SiteUpstream.site(tenant_id, host_pattern) == :answer_only,
+          do: :answer_only,
+          else: :reverse
+
+      _unknown ->
+        SiteUpstream.site(tenant_id, host_pattern)
     end
   end
 

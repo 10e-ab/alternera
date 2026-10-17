@@ -1,17 +1,19 @@
-defmodule ReactiveProxy.Pipelines.SectionsCheck do
+defmodule ReactiveProxy.Pipelines.FlowCheck do
   @moduledoc """
-  Checks and normalizes a pipeline's sections on a write
-  (`Pipelines.Changes.ValidateSections` runs it). Pure: no database.
+  Checks and normalizes a pipeline's sections and On error on a write
+  (`Pipelines.Changes.ValidateSections` runs it). Pure: no database; what
+  it needs from elsewhere comes in the options.
 
-  Every node of every section, at every depth (`Pipelines.Node`):
+  Every node of the sections and of On error, at every depth (`Pipelines.Node`):
 
     * a step must name an installed plugin whose `init/1` accepts its
-      settings (with the direction its section gives it); its settings
-      carry no `direction` (the section is its phase); its `on_error` is
+      settings (with the direction its side gives it); its settings carry
+      no `direction` (the side is its phase); its `on_error` is
       `"continue"` or `"fail"`; its `timeout_ms` is 1..600 000; its id,
       description and `enabled` as `Pipelines.Step` says;
-    * Configuration only in On receive (its overrides are read before the
-      upstream is dialled);
+    * a plugin stands only where its `sides/0` allow (Configuration on the
+      request side only: its overrides are read before the upstream is
+      dialled);
     * a `choice` holds at least one branch, each with at least one
       condition and a list of steps, and may hold `otherwise`; a `try`
       holds steps and at least one catch, each with a list of steps, a
@@ -23,41 +25,57 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
       `response_header` and `error` (`Pipelines.Matcher.node_matches?/2`);
       a body condition is refused (branch on a variable a body step
       wrote: a choice after a body step waits for the body), as is an
-      unknown type;
-      `response_status` and `response_header` only in On send and On
+      unknown type; `response_status` and `response_header` only on the
+      response side (After, the catches around the pivot) and in On
       error;
-    * ids are unique across all sections and depths;
+    * ids are unique across the sections and On error, at every depth;
     * a step that only runs on the head (a Rewrite, a Configuration) is
       refused inside a choice that waits for the body, one after a body
       step (`Pipelines.Runner`), where it would never run.
 
-  A message names the section and the node: `"on_receive step
-  rewrite-1: …"`, or its path for a node without an id yet
-  (`"on_receive step on_receive/2: …"`).
+  The sections (`Pipelines.Flow`):
 
-  The exemptions of the flat list stay, judged on the step's definition
-  (`Step.definition/1`) against every step stored anywhere in the
-  pipeline: a stored step whose plugin is not installed, not licensed, or
-  now refuses its settings, may stay as it is, or move. An import keeps a
-  step of a plugin that is not installed (`import?`).
+    * a Continue or Upstream step stands only in Implementation, as its
+      only node, or as the only step of a Try that is its only node;
+      anywhere else (Before, After, a Choice branch, a catch, beside
+      another node, On error) is refused;
+    * Upstream is refused when the pipeline's site has no upstream
+      (`upstream?: false`);
+    * a Call runs a pipeline's Before, own Implementation steps and After,
+      and skips a pivot, so a called pipeline may hold one;
+    * plugins are checked with their section's direction: `request` in
+      Before, `answer` in an Implementation of own steps (they may write
+      the response they make), `response` in After; response targets in
+      Before are refused by the plugin.
+
+  A message names the section and the node: `"before step rewrite-1:
+  …"`, or its path for a node without an id yet (`"after step
+  after/2: …"`).
+
+  The exemptions stay, judged on the step's definition (`Step.definition/1`)
+  against every step stored anywhere in the pipeline: a stored step whose
+  plugin is not installed, not licensed, or now refuses its settings, may
+  stay as it is, or move. An import keeps a step of a plugin that is not
+  installed (`import?`).
   """
 
   require Logger
 
   alias ReactiveProxy.Pipelines.Condition
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Matcher
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.Runner.Error
-  alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Plugins
 
   @match_types ~w(path method header headers query protocol port client_ip proxy_user url boolean)
   @var_operators ~w(equals not_equals exists contains regex)
   @status_operators ~w(equals in_list class range)
-  @error_fields ~w(type message step_id status attempt outputs step request response)
+  @error_fields ~w(type message step_id status attempt outputs step request response cause)
   @var_name ~r/\A[A-Za-z_][A-Za-z0-9_]{0,63}\z/
+  @legacy_keys ~w(on_receive on_send continue)
 
   @doc "The pipeline match types a branch or catch condition may use (no body types)."
   @spec match_types() :: [String.t()]
@@ -83,34 +101,61 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
   @type errors :: [{atom(), String.t()}]
 
   @doc """
-  Checks `sections` (section name → nodes, the sections the write
-  changes; string or atom keys). `stored` holds the pipeline's stored
-  sections, for the exemptions and the ids. Returns the normalized
-  sections (only those given, string-keyed nodes, ids assigned) or the
-  errors, each `{section, message}`.
+  Checks `lists` (any of the sections and `on_error`, the lists the write changes;
+  string or atom keys). `stored` holds the pipeline's stored lists, for
+  the exemptions and the ids. Returns the normalized lists (only those
+  given, string-keyed nodes, ids assigned) or the errors, each `{list,
+  message}`.
 
   Options: `import?` (keep steps of plugins that are not installed),
-  `unchanged` (the stored sections this write does not change, for the
-  uniqueness of ids).
+  `unchanged` (the stored lists this write does not change, for the
+  uniqueness of ids), `upstream?` (whether the pipeline's site has an
+  upstream; nil when not known, which accepts Upstream).
   """
   @spec check(map(), map(), keyword()) :: {:ok, map()} | {:error, errors()}
-  def check(sections, stored, opts \\ []) do
+  def check(lists, stored, opts \\ []) do
+    case check_with_warnings(lists, stored, opts) do
+      {:ok, normalized, _warnings} -> {:ok, normalized}
+      {:error, errors} -> {:error, errors}
+    end
+  end
+
+  @doc """
+  `check/3`, with the warnings a write is accepted with: an
+  Implementation of own steps that cannot produce a response
+  (data-model rule 10).
+  """
+  @spec check_with_warnings(map(), map(), keyword()) ::
+          {:ok, map(), [String.t()]} | {:error, errors()}
+  def check_with_warnings(lists, stored, opts \\ []) do
     import? = Keyword.get(opts, :import?, false)
     stored_definitions = stored |> all_nodes() |> Node.steps_in() |> Enum.map(&definition/1)
 
+    base = %{
+      stored: stored_definitions,
+      import?: import?,
+      upstream?: Keyword.get(opts, :upstream?)
+    }
+
+    legacy_errors =
+      for key <- @legacy_keys,
+          Map.has_key?(lists, key) or Map.has_key?(lists, String.to_atom(key)),
+          do:
+            {:implementation,
+             "#{key} is gone: a pipeline's steps are in before, implementation and after (Continue and Upstream are steps in implementation)"}
+
     {normalized, errors} =
-      Enum.reduce(Sections.keys(), {%{}, []}, fn section, {acc, errors} ->
-        case fetch(sections, section) do
+      Enum.reduce(Flow.keys(), {%{}, legacy_errors}, fn key, {acc, errors} ->
+        case fetch(lists, key) do
           :error ->
             {acc, errors}
 
           {:ok, nodes} when is_list(nodes) ->
-            ctx = %{section: section, stored: stored_definitions, import?: import?}
-            {nodes, node_errors} = check_list(nodes, Atom.to_string(section), nil, ctx)
-            {Map.put(acc, Atom.to_string(section), nodes), errors ++ node_errors}
+            {nodes, node_errors} = check_top(key, nodes, base)
+            {Map.put(acc, Atom.to_string(key), nodes), errors ++ node_errors}
 
           {:ok, _other} ->
-            {acc, errors ++ [{section, "#{section} must be a list of steps"}]}
+            {acc, errors ++ [{key, "#{key} must be a list of steps"}]}
         end
       end)
 
@@ -120,46 +165,126 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
 
     case errors do
       [] ->
-        {:ok, Step.assign_section_ids(normalized, stored)}
+        assigned = Step.assign_flow_ids(normalized, stored)
+        {:ok, assigned, warnings(assigned)}
 
       errors ->
         {:error, errors}
     end
   end
 
+  # Each section's top level with its side. Implementation holds either a
+  # pivot (alone, or alone in a Try) or its own steps, not both.
+  defp check_top(:on_error, nodes, base) do
+    check_list(
+      nodes,
+      "on_error",
+      nil,
+      Map.merge(base, %{section: :on_error, side: :on_error, slot: :none})
+    )
+  end
+
+  defp check_top(:implementation, nodes, base) do
+    pivot? =
+      match?([node | _] when is_map(node), nodes) and
+        (Flow.pivot?(hd(nodes)) or Flow.pivot_try?(hd(nodes)))
+
+    nodes
+    |> Enum.with_index()
+    |> Enum.map_reduce([], fn {node, index}, errors ->
+      path = Node.child_path("implementation", nil, index)
+      slot = if index == 0, do: :top, else: :none
+      # A node beside the pivot is checked as an own step; the one error
+      # it gets is that it stands beside the pivot.
+      side = if pivot? and index == 0, do: :pivot, else: :implementation
+      ctx = Map.merge(base, %{section: :implementation, side: side, slot: slot})
+      {node, node_errors} = check_node(node, path, ctx)
+
+      beside =
+        if pivot? and index > 0,
+          do: [
+            err(
+              ctx,
+              node,
+              path,
+              "Implementation holds either #{pivot_name(hd(nodes))} or its own steps, not both: " <>
+                "move this node to Before or After"
+            )
+          ],
+          else: []
+
+      {node, errors ++ node_errors ++ beside}
+    end)
+  end
+
+  defp check_top(key, nodes, base) when key in [:before, :after] do
+    side = Flow.section_side(key)
+
+    check_list(
+      nodes,
+      Atom.to_string(key),
+      nil,
+      Map.merge(base, %{section: key, side: side, slot: :none})
+    )
+  end
+
+  defp pivot_name(node) do
+    step =
+      if Flow.pivot_try?(node), do: hd(Map.get(node, "steps", Map.get(node, :steps))), else: node
+
+    "#{plugin_name(step)} #{Node.id(step) || ""}" |> String.trim()
+  end
+
+  defp plugin_name(step) do
+    case Plugins.fetch(to_string(Map.get(step, "plugin", Map.get(step, :plugin)))) do
+      {:ok, plugin} -> plugin.__plugin__().name
+      :error -> "the pivot"
+    end
+  end
+
+  # An Implementation of own steps answers with what they produce;
+  # nothing that can produce one, and it fails `no_response` (data-model
+  # rule 10).
+  defp warnings(%{"implementation" => implementation}) do
+    if Flow.pivot_kind(implementation) == nil and not Runner.produces_response?(implementation),
+      do: [
+        "the implementation has no Continue or Upstream and no step that makes a response: " <>
+          "every request it matches will fail with no_response"
+      ],
+      else: []
+  end
+
+  defp warnings(_normalized), do: []
+
   # A choice after a body step waits for the body (`Runner`): a step in it
   # that only runs on the head would never run. The runner's own
   # preparation says which (`stranded`), so the save and the walk agree.
-  defp stranded_errors(normalized) do
-    prepared =
-      Runner.prepare(%{
-        on_receive: Map.get(normalized, "on_receive", []),
-        on_send: Map.get(normalized, "on_send", [])
-      })
+  defp stranded_errors(normalized) when is_map(normalized) do
+    sections = Map.take(normalized, ~w(before implementation after))
+    prepared = Runner.prepare(sections)
 
-    for section <- [:on_receive, :on_send],
-        Map.has_key?(normalized, Atom.to_string(section)),
-        step <- prepared |> Map.get(section, []) |> Node.steps_in(),
-        Map.has_key?(step, :stranded) do
-      {section,
+    for step <- Node.steps_in(prepared.flow.request ++ prepared.flow.response),
+        Map.has_key?(step, :stranded),
+        section = step.path |> String.split("/") |> hd() do
+      {String.to_existing_atom(section),
        "#{section} step #{Map.get(step, :id) || step.path}: this step runs on the head, but " <>
          "the choice it is in waits for the body, because a step before it runs in the body " <>
          "phase: move the step before that one, or write the header with a Transform"}
     end
   end
 
-  defp fetch(map, section) do
-    case Map.fetch(map, section) do
+  defp fetch(map, key) do
+    case Map.fetch(map, key) do
       {:ok, value} ->
         {:ok, value || []}
 
       :error ->
-        with {:ok, value} <- Map.fetch(map, Atom.to_string(section)), do: {:ok, value || []}
+        with {:ok, value} <- Map.fetch(map, Atom.to_string(key)), do: {:ok, value || []}
     end
   end
 
-  defp all_nodes(sections) when is_map(sections),
-    do: Enum.flat_map(Sections.keys(), &Sections.get(sections, &1))
+  defp all_nodes(lists) when is_map(lists),
+    do: Enum.flat_map(Flow.keys(), &Flow.get(lists, &1))
 
   defp all_nodes(_other), do: []
 
@@ -219,6 +344,7 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
 
   defp check_choice(node, path, ctx) do
     errors = keys_errors(node, @choice_keys, path, ctx) ++ identity_errors(node, path, ctx)
+    ctx = %{ctx | slot: :nested}
 
     {branches, branch_errors} =
       case Map.get(node, "branches") do
@@ -317,11 +443,22 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
   defp check_try(node, path, ctx) do
     errors = keys_errors(node, @try_keys, path, ctx) ++ identity_errors(node, path, ctx)
 
+    body_slot =
+      case Map.get(node, "steps") do
+        [_one] when ctx.slot == :top -> :try_alone
+        _ -> :nested
+      end
+
     {steps, step_errors} =
       case Map.get(node, "steps", []) do
-        list when is_list(list) -> check_list(list, path, "try", ctx)
+        list when is_list(list) -> check_list(list, path, "try", %{ctx | slot: body_slot})
         _ -> {[], [err(ctx, node, path, "a try's steps must be a list")]}
       end
+
+    # A catch never holds a pivot. The catches of the Try around the pivot
+    # run on the response side, where a failure below surfaces.
+    catch_side = if ctx.side == :pivot, do: :response, else: ctx.side
+    ctx = %{ctx | slot: :nested, side: catch_side}
 
     {catches, catch_errors} =
       case Map.get(node, "catches") do
@@ -474,19 +611,23 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
     conditions
     |> Enum.with_index(1)
     |> Enum.flat_map(fn {condition, index} ->
-      case condition_error(condition, ctx.section) do
+      case condition_error(condition, condition_side(ctx.side)) do
         nil -> []
         message -> [err(ctx, node, path, "#{where}, condition #{index}: #{message}")]
       end
     end)
   end
 
+  # Own Implementation steps decide before any response exists.
+  defp condition_side(:implementation), do: :request
+  defp condition_side(side), do: side
+
   @doc """
-  Why a branch or catch condition is refused in `section`, or nil when it
-  is accepted.
+  Why a branch or catch condition is refused on `side` (`:request`,
+  `:response`, `:on_error`), or nil when it is accepted.
   """
   @spec condition_error(term(), atom()) :: String.t() | nil
-  def condition_error(%{"type" => type} = condition, section) when is_binary(type) do
+  def condition_error(%{"type" => type} = condition, side) when is_binary(type) do
     cond do
       Matcher.body_condition?(condition) ->
         "a branch or catch cannot be decided on a body; read the value into a variable " <>
@@ -496,10 +637,10 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
         var_condition_error(condition)
 
       type == "response_status" ->
-        status_condition_error(condition, section)
+        status_condition_error(condition, side)
 
       type == "response_header" ->
-        response_header_condition_error(condition, section)
+        response_header_condition_error(condition, side)
 
       type == "error" ->
         error_condition_error(condition)
@@ -536,10 +677,11 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
     end
   end
 
-  defp response_header_condition_error(_condition, :on_receive),
-    do: "a response header condition cannot be used in On receive: there is no response yet"
+  defp response_header_condition_error(_condition, :request),
+    do:
+      "a response header condition cannot be used on the request side (Before, or Implementation's own steps): there is no response yet"
 
-  defp response_header_condition_error(condition, _section) do
+  defp response_header_condition_error(condition, _side) do
     operator = Map.get(condition, "operator", "equals")
 
     cond do
@@ -557,10 +699,11 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
     end
   end
 
-  defp status_condition_error(_condition, :on_receive),
-    do: "a response status condition cannot be used in On receive: there is no response yet"
+  defp status_condition_error(_condition, :request),
+    do:
+      "a response status condition cannot be used on the request side (Before, or Implementation's own steps): there is no response yet"
 
-  defp status_condition_error(condition, _section) do
+  defp status_condition_error(condition, _side) do
     operator = Map.get(condition, "operator", "equals")
 
     cond do
@@ -629,7 +772,9 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
         errors =
           identity_errors(step, path, ctx) ++
             policy_errors(step, path, ctx) ++
-            direction_errors(step, path, ctx) ++ section_errors(step, path, ctx)
+            direction_errors(step, path, ctx) ++
+            pivot_errors(step, path, ctx) ++
+            side_errors(step, path, ctx)
 
         case plugin_errors(step, path, ctx) do
           [] -> {step, errors}
@@ -665,29 +810,68 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
   end
 
   defp direction_errors(%{"settings" => %{"direction" => _}} = step, path, ctx),
-    do: [err(ctx, step, path, "settings take no direction: the section is the step's phase")]
+    do: [err(ctx, step, path, "settings take no direction: the side is the step's phase")]
 
   defp direction_errors(_step, _path, _ctx), do: []
 
-  # A plugin sits only in the sections its `sections/0` names. An unknown
-  # plugin is `plugin_errors/3`'s to report.
-  defp section_errors(%{"plugin" => id} = step, path, %{section: section} = ctx) do
+  # Where a pivot may stand (`Pipelines.Flow`): Implementation's first and
+  # only node, or alone in a Try that is; never in Before, After, On
+  # error, a catch or a branch; Upstream not on a site with no upstream.
+  defp pivot_errors(%{"plugin" => id} = step, path, ctx) when id in ["continue", "upstream"] do
+    name = if id == "continue", do: "Continue", else: "Upstream"
+
+    place =
+      if ctx.section == :implementation and ctx.slot in [:top, :try_alone],
+        do: [],
+        else: [
+          err(ctx, step, path, "#{name} stands only in Implementation, alone (or alone in a Try)")
+        ]
+
+    upstream =
+      if id == "upstream" and ctx.upstream? == false,
+        do: [
+          err(
+            ctx,
+            step,
+            path,
+            "Upstream calls the site's upstream, and the site this pipeline's host reaches has no upstream; use Continue (it reaches the 404) or make the response with the implementation's own steps"
+          )
+        ],
+        else: []
+
+    place ++ upstream
+  end
+
+  defp pivot_errors(_step, _path, _ctx), do: []
+
+  # A plugin stands only where its `sides/0` allows. A pivot's place is
+  # `pivot_errors/3`'s, an unknown plugin `plugin_errors/3`'s.
+  defp side_errors(%{"plugin" => id}, _path, _ctx) when id in ["continue", "upstream"], do: []
+
+  defp side_errors(%{"plugin" => id} = step, path, %{side: side} = ctx) do
+    # Own Implementation steps run in the request phase.
+    side = if side == :implementation, do: :request, else: side
+
     with {:ok, plugin} <- Plugins.fetch(id),
-         sections = plugin.sections(),
-         false <- section in sections do
+         sides = plugin.sides(),
+         false <- side in sides do
       name = plugin.__plugin__().name
-      [err(ctx, step, path, "a #{name} step runs in #{section_names(sections)} only")]
+      [err(ctx, step, path, "a #{name} step stands on #{side_names(sides)} only")]
     else
       _ -> []
     end
   end
 
-  defp section_errors(_step, _path, _ctx), do: []
+  defp side_errors(_step, _path, _ctx), do: []
 
-  @section_labels %{on_receive: "On receive", on_send: "On send", on_error: "On error"}
+  @side_labels %{
+    request: "Before (or Implementation's own steps)",
+    response: "After",
+    on_error: "On error",
+    pivot: "the pivot"
+  }
 
-  defp section_names(sections),
-    do: Enum.map_join(sections, " and ", &Map.fetch!(@section_labels, &1))
+  defp side_names(sides), do: Enum.map_join(sides, " and ", &Map.fetch!(@side_labels, &1))
 
   defp plugin_errors(%{"plugin" => id} = step, path, ctx) do
     case Plugins.fetch(id) do
@@ -720,12 +904,17 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
   defp stored?(step, ctx), do: Step.definition(step) in ctx.stored
 
   # Checked with the direction the section gives the step, as the runner
-  # prepares it. On error has none of its own: it is checked for the
-  # request, where most plugins take the most.
+  # prepares it (`Flow.direction/1`). On error has none of its own:
+  # it is checked for the request, where most plugins take the most.
   defp init(plugin, %{"settings" => settings} = step, ctx) do
     settings =
       if Map.get(plugin.__plugin__(), :directional, false) == true,
-        do: Map.put(settings, "direction", Sections.direction(ctx.section) || "request"),
+        do:
+          Map.put(
+            settings,
+            "direction",
+            Flow.direction(ctx.side) || "request"
+          ),
         else: settings
 
     case plugin.init(settings) do
@@ -760,18 +949,18 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
 
   # ── ids ────────────────────────────────────────────────────────────────
 
-  # Ids unique across every section the write gives and the stored ones it
+  # Ids unique across every list the write gives and the stored ones it
   # does not change; a clash is the written node's (the stored ones were
   # checked when they were written).
   defp id_errors(normalized, unchanged) do
     stored_seen =
-      Sections.keys()
+      Flow.keys()
       |> Enum.reject(&Map.has_key?(normalized, Atom.to_string(&1)))
-      |> Enum.flat_map(fn section ->
+      |> Enum.flat_map(fn key ->
         unchanged
-        |> Sections.get(section)
-        |> Node.flatten(Atom.to_string(section))
-        |> Enum.flat_map(fn {node, path} -> stored_id(node, "#{section} step #{path}") end)
+        |> Flow.get(key)
+        |> Node.flatten(Atom.to_string(key))
+        |> Enum.flat_map(fn {node, path} -> stored_id(node, "#{key} step #{path}") end)
       end)
       |> Map.new()
 
@@ -800,12 +989,12 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
   defp node_id(_node), do: nil
 
   defp written_nodes(normalized) do
-    Enum.flat_map(Sections.keys(), fn section ->
-      case Map.fetch(normalized, Atom.to_string(section)) do
+    Enum.flat_map(Flow.keys(), fn key ->
+      case Map.fetch(normalized, Atom.to_string(key)) do
         {:ok, nodes} ->
           nodes
-          |> Node.flatten(Atom.to_string(section))
-          |> Enum.map(fn {node, path} -> {section, node, path} end)
+          |> Node.flatten(Atom.to_string(key))
+          |> Enum.map(fn {node, path} -> {key, node, path} end)
 
         :error ->
           []
@@ -814,8 +1003,8 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
   end
 
   # A written node's id against the ones seen so far.
-  defp check_id({section, node, path}, {errors, seen}) do
-    where = "#{section} step #{path}"
+  defp check_id({key, node, path}, {errors, seen}) do
+    where = "#{key} step #{path}"
 
     case node_id(node) do
       nil ->
@@ -824,8 +1013,7 @@ defmodule ReactiveProxy.Pipelines.SectionsCheck do
       id ->
         case Map.fetch(seen, id) do
           {:ok, earlier} ->
-            {errors ++ [{section, "#{where}: id #{inspect(id)} is already used by #{earlier}"}],
-             seen}
+            {errors ++ [{key, "#{where}: id #{inspect(id)} is already used by #{earlier}"}], seen}
 
           :error ->
             {errors, Map.put(seen, id, where)}

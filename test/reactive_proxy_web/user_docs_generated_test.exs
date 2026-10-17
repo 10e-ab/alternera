@@ -182,7 +182,14 @@ defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
 
       for plugin <- plugins do
         meta = plugin.__plugin__()
-        row = Enum.find(rows(page.html), &(&1 =~ code(meta.id)))
+        # The row whose first cell is the id: a settings table may name the
+        # id as a value (`continue` is a plugin and an `on_invalid` value).
+        row =
+          Enum.find(
+            rows(page.html),
+            &(&1 =~ ~r/^<tr><td[^>]*>#{Regex.escape(code(meta.id))}<\/td>/)
+          )
+
         assert row, "no row for #{meta.id}"
 
         assert page.html =~
@@ -190,7 +197,7 @@ defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
 
         assert Generated.Plugins.phases(plugin) != [], "#{meta.id} implements no phase"
         assert row =~ Enum.join(Generated.Plugins.phases(plugin), ", ")
-        assert row =~ Generated.Plugins.sections_label(plugin)
+        assert row =~ Generated.Plugins.sides_label(plugin)
 
         if meta.feature,
           do: assert(row =~ code(meta.feature)),

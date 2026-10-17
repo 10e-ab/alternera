@@ -166,8 +166,17 @@ defmodule ReactiveProxy.Plugins.ScriptExchangeTest do
     defp cache(tenant, pipelines),
       do: :ets.insert(:pipelines_cache, {{tenant, :pipelines}, pipelines})
 
-    defp tax(tenant, on_receive) do
-      %{id: "tax-id", name: "tax", tenant_id: tenant, on_receive: on_receive, on_send: []}
+    # The callee's steps as its own Implementation (a call runs those).
+    defp tax(tenant, steps) do
+      %{
+        id: "tax-id",
+        name: "tax",
+        tenant_id: tenant,
+        before: [],
+        implementation: steps,
+        after: [],
+        on_error: []
+      }
     end
 
     defp set_header(name, value),

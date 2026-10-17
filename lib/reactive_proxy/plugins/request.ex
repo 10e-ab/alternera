@@ -103,7 +103,7 @@ defmodule ReactiveProxy.Plugins.Request do
   (`run_in_task?/1`) that the runner kills at the step's time left
   (`stoppable?/1`). In a request phase that runs provisionally, to decide
   from the head whether the body must be read, it sends nothing and asks
-  for the deciding pass (FR-057): a Request step in On receive costs the
+  for the deciding pass (FR-057): a Request step in Before costs the
   body read when the tenant matches on bodies.
   """
 
@@ -125,6 +125,7 @@ defmodule ReactiveProxy.Plugins.Request do
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Plugins.Location
+  alias ReactiveProxy.Plugins.Request.ContentCoding
   alias ReactiveProxy.Plugins.Template
   alias ReactiveProxy.Proxy.ForwardCall
   alias ReactiveProxy.Proxy.RecordedBody
@@ -147,13 +148,13 @@ defmodule ReactiveProxy.Plugins.Request do
 
   @impl true
   def init(settings) when is_map(settings) do
-    direction = direction(settings)
+    {direction, access} = direction(settings)
 
     with {:ok, method} <- method(settings),
          {:ok, origin, rest} <- url(settings),
          {:ok, headers} <- headers(settings),
-         {:ok, source} <- location(settings, "source", direction, :read),
-         {:ok, targets} <- targets(settings, direction),
+         {:ok, source} <- location(settings, "source", access, :read),
+         {:ok, targets} <- targets(settings, direction, access),
          {:ok, user} <- proxy_user(settings),
          {:ok, statuses} <- success_statuses(settings),
          {:ok, follow?} <- follow_redirects(settings),
@@ -182,10 +183,14 @@ defmodule ReactiveProxy.Plugins.Request do
 
   def init(_settings), do: {:error, ["Request: settings are an object"]}
 
+  # `answer` (an Implementation of own steps) runs as a request
+  # step whose rows may write the response its flow makes, and which writes
+  # it by default (`answer_rows/0`).
   defp direction(settings) do
     case Map.get(settings, "direction") do
-      "response" -> :response
-      _ -> :request
+      "response" -> {:response, :response}
+      "answer" -> {:request, :answer}
+      _ -> {:request, :request}
     end
   end
 
@@ -304,37 +309,70 @@ defmodule ReactiveProxy.Plugins.Request do
   end
 
   # The To list (`Pipelines.Targets`), or the single target every step had
-  # before it, which keeps its own messages. At least one row; the
-  # response body to one place at most, since a spooled body is consumed
-  # by the write.
-  defp targets(settings, direction) do
-    if Map.has_key?(settings, "targets") do
-      case Targets.parse(settings, outputs(), direction) do
-        {:ok, []} ->
-          {:error, "targets: add at least one row: where the response body, status or headers go"}
+  # before it, which keeps its own messages. The response body to one place
+  # at most, since a spooled body is consumed by the write. No row at all:
+  # the call's response is only kept (the step's outputs), except on the
+  # request side of an Implementation of own steps, where it is the response the
+  # flow makes (`answer_rows/0`).
+  defp targets(settings, direction, access) do
+    cond do
+      Map.has_key?(settings, "targets") ->
+        parse_rows(settings, direction, access)
 
-        {:ok, rows} ->
-          cond do
-            Enum.count(rows, &(&1.output == "body")) > 1 ->
-              {:error, "targets: the response body goes to one place"}
+      Map.has_key?(settings, "target") ->
+        with {:ok, target} <- location(settings, "target", access, :write) do
+          {:ok, [%{output: "body", key: nil, kind: :body, to: target}]}
+        end
 
-            body_phase?(rows, direction) and
-                Enum.any?(rows, &match?(%{to: %{in: :response_status}}, &1)) ->
-              {:error,
-               "targets: a step that writes the response body runs in the body phase, " <>
-                 "where the response status is no longer written; write the status to a variable"}
+      access == :answer ->
+        {:ok, answer_rows()}
 
-            true ->
-              {:ok, rows}
-          end
+      true ->
+        {:ok, []}
+    end
+  end
 
-        {:error, message} ->
-          {:error, message}
-      end
-    else
-      with {:ok, target} <- location(settings, "target", direction, :write) do
-        {:ok, [%{output: "body", key: nil, kind: :body, to: target}]}
-      end
+  # As the response an Implementation of own steps makes: the status, the body and
+  # its `Content-Type`; no other header of the backend's (`Server`,
+  # `Alt-Svc` and the rest are the backend's, not the API's).
+  defp answer_rows do
+    [
+      %{output: "body", key: nil, kind: :body, to: %{in: :response_body, path: nil}},
+      %{output: "status", key: nil, kind: :status, to: %{in: :response_status}},
+      %{
+        output: "headers",
+        key: "content-type",
+        kind: :headers,
+        to: elem(Location.parse(%{"in" => "response_headers", "name" => "content-type"}), 1)
+      }
+    ]
+  end
+
+  defp parse_rows(settings, direction, access) do
+    case Targets.parse(settings, outputs(), access) do
+      {:ok, []} when access == :answer ->
+        {:ok, answer_rows()}
+
+      {:ok, []} ->
+        {:ok, []}
+
+      {:ok, rows} ->
+        cond do
+          Enum.count(rows, &(&1.output == "body")) > 1 ->
+            {:error, "targets: the response body goes to one place"}
+
+          body_phase?(rows, direction) and
+              Enum.any?(rows, &match?(%{to: %{in: :response_status}}, &1)) ->
+            {:error,
+             "targets: a step that writes the response body runs in the body phase, " <>
+               "where the response status is no longer written; write the status to a variable"}
+
+          true ->
+            {:ok, rows}
+        end
+
+      {:error, message} ->
+        {:error, message}
     end
   end
 
@@ -1138,7 +1176,7 @@ defmodule ReactiveProxy.Plugins.Request do
   defp settle(%{status: status} = response, request, opts, deadline, attempt, hops, calls) do
     cond do
       success?(status, opts.success_statuses) ->
-        {{:ok, response}, calls}
+        {decoded(response, opts), calls}
 
       status in @redirect_statuses and opts.follow_redirects ->
         release_body(response)
@@ -1148,6 +1186,20 @@ defmodule ReactiveProxy.Plugins.Request do
         response = keep_error_body(response, opts)
         release_body(response)
         {{:error, "http_status", "the call answered #{status}", status, response}, calls}
+    end
+  end
+
+  # The step's result decoded (`Request.ContentCoding`): a coding it cannot
+  # decode fails the step `unsupported_encoding`, logged, and the body goes.
+  defp decoded(response, opts) do
+    case ContentCoding.decode(response, Map.get(opts, :response_cap, :infinity)) do
+      {:ok, response} ->
+        {:ok, response}
+
+      {:error, type, message} ->
+        Logger.warning("Request step to #{inspect(Map.get(opts, :origin))}: #{message} (#{type})")
+        release_body(response)
+        {:error, type, message, response.status}
     end
   end
 

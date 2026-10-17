@@ -48,7 +48,7 @@ defmodule ReactiveProxy.Mcp.PipelinesApiToolsTest do
 
       caller =
         create.("checkout", %{
-          on_receive: [%{"plugin" => "call", "settings" => %{"pipeline_id" => tax.id}}]
+          before: [%{"plugin" => "call", "settings" => %{"pipeline_id" => tax.id}}]
         })
 
       assert {:ok, %{callers: [%{id: id, name: "checkout"}]}} =
@@ -78,7 +78,8 @@ defmodule ReactiveProxy.Mcp.PipelinesApiToolsTest do
       args = %{
         exchange_id: exchange.id,
         host_pattern: "preview.example.test",
-        on_receive: [@header]
+        before: [@header],
+        implementation: [%{"plugin" => "upstream"}]
       }
 
       assert {:ok, result} = run(:preview_pipeline, args, tenant, :log_viewer)
@@ -117,10 +118,17 @@ defmodule ReactiveProxy.Mcp.PipelinesApiToolsTest do
 
     test "answers as the JSON:API route does", %{tenant: tenant} do
       bad = %{"id" => "broken", "plugin" => "rewrite", "settings" => %{"rewrites" => "nope"}}
-      args = %{name: "v", host_pattern: "a.example.com", on_receive: [@header], on_send: [bad]}
+
+      args = %{
+        name: "v",
+        host_pattern: "a.example.com",
+        before: [@header],
+        implementation: [%{"plugin" => "upstream"}],
+        after: [bad]
+      }
 
       assert {:ok, result} = run(:validate_pipeline, args, tenant)
-      assert %{valid: false, errors: [%{section: "on_send", node: "broken"}]} = result
+      assert %{valid: false, errors: [%{section: "after", node: "broken"}]} = result
 
       actor = TestHelpers.member_with_key(tenant, :tenant_admin)
 

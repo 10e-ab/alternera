@@ -139,9 +139,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseTrailerStepsTest do
     refute "grpc-status" in names(original)
     refute "x-foo" in names(original)
 
-    # One step, one response outcome (an entry of its own: the request
-    # phase visited no node), and the execution succeeded.
-    {%{"steps" => [step]}, true} = await_execution(ctx.tenant.id)
-    assert %{"outcome" => "applied", "phase" => "response", "section" => "on_send"} = step
+    # The pivot's outcome (the status that came back), then one step with
+    # one response outcome (an entry of its own: the request phase visited
+    # no node), and the execution succeeded.
+    {%{"steps" => [pivot, step]}, true} = await_execution(ctx.tenant.id)
+
+    assert %{"outcome" => "applied", "phase" => "response", "summary" => %{"status" => 200}} =
+             pivot
+
+    assert %{
+             "outcome" => "applied",
+             "phase" => "response",
+             "section" => "flow",
+             "side" => "response"
+           } = step
   end
 end

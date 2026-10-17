@@ -59,10 +59,10 @@ defmodule ReactiveProxy.Plugins.Validate do
   @impl true
   def init(settings) when is_map(settings) do
     with :ok <- known_keys(settings),
-         {:ok, direction} <- direction(Map.get(settings, "direction")),
+         {:ok, direction, access} <- direction(Map.get(settings, "direction")),
          {:ok, schema} <- schema(Map.get(settings, "schema")),
          {:ok, on_invalid} <- on_invalid(Map.get(settings, "on_invalid")),
-         {:ok, rows} <- rows(settings, direction) do
+         {:ok, rows} <- rows(settings, access) do
       {:ok, %{direction: direction, schema: schema, on_invalid: on_invalid, targets: rows}}
     else
       {:error, message} -> {:error, [message]}
@@ -79,7 +79,11 @@ defmodule ReactiveProxy.Plugins.Validate do
   end
 
   defp direction(direction) when direction in @directions,
-    do: {:ok, String.to_existing_atom(direction)}
+    do: {:ok, String.to_existing_atom(direction), String.to_existing_atom(direction)}
+
+  # An Implementation of own steps: it checks the request body,
+  # and its rows may write the response its flow makes.
+  defp direction("answer"), do: {:ok, :request, :answer}
 
   defp direction(nil), do: {:error, "a Validate step needs a direction (its section gives it)"}
   defp direction(other), do: {:error, "direction #{inspect(other)} is not request or response"}

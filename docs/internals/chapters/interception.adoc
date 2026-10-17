@@ -15,9 +15,10 @@ pattern-matched dispatch instead of a loop over the tenant's definitions.
 |===
 | Module | Role
 
-| `Pipelines.Pipeline`, `Pipelines.Step`, `Pipelines.Node`, `Pipelines.Sections`, `Pipelines.SectionsCheck`, `Pipelines.Changes.ValidateSections`
+| `Pipelines.Pipeline`, `Pipelines.Step`, `Pipelines.Node`, `Pipelines.Flow`, `Pipelines.FlowCheck`, `Pipelines.SiteUpstream`, `Pipelines.Changes.ValidateSections`
 | The pipeline resource, the stored form of a step and of a node tree,
-  the three sections, and their validation on write.
+  the sections and the pivot, their validation on write, and whether a
+  pipeline's host reaches a site with an upstream.
 
 | `Plugin`, `Plugins`, `Plugins.Rewrite`, `Plugins.Transform`, `Plugins.Transform.Settings`, `Plugins.Configuration`, `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`, `Plugins.Validate`, `JsonSchema`
 | The plugin behaviour, the registry of installed plugins, the built-in
@@ -303,6 +304,16 @@ Body conditions are always residual in a compiled pipeline module and
 delegated to `Pipelines.Matcher.compiled_conditions_match?/2`, which
 answers them through `Matching`, the evaluator tests use too.
 
+Each condition goes through `Pipelines.Condition.changeset/2` on a write
+that changes the conditions (a pipeline's match conditions, and the
+match-type branch and catch conditions `FlowCheck` checks). Its operator
+must be one its type tells apart, as `Matching.Conditions.operators/1`
+lists them; any other was read as the type's default (equality) and
+never matched what its author meant (a path `ends_with`). `=` is taken
+as `equals`; no operator takes the default; the body types and the
+legacy aliases are not checked (`:any`). Stored conditions are not
+checked again until a write changes them.
+
 ==== Tests
 
 For a request whose body the pipelines did not read,
@@ -395,35 +406,72 @@ its `:unavailable` marker while the assertion reads the body.
 === Pipelines
 
 A pipeline belongs to a tenant and has a `host_pattern`, a `priority`, an
-`enabled` flag, a `continue` flag, a list of `conditions`, `labels`, a
-`description`, a `deadline_ms` (1..600,000, default 10,000) and three
-sections, `on_receive`, `on_send` and `on_error` (jsonb array
-columns of `pipelines`, default `[]`). `continue` decides whether a
-matched pipeline ends the scan or lets lower priority pipelines also
-apply. A section is a tree of nodes (`Pipelines.Node`): a plugin step
+`enabled` flag, a list of `conditions`, `labels`, a `description`, a
+`deadline_ms` (1..600,000, default 10,000), three sections, `before`,
+`implementation` and `after`, and `on_error` (jsonb array columns of
+`pipelines`, default `[]`; `Pipelines.Flow`). Before runs on the
+request. Implementation says where the response comes from: either one
+pivot step, `Plugins.Continue` or `Plugins.Upstream` (no settings),
+optionally as the only step of a `try` that is the Implementation's only
+node, or the pipeline's own steps, which make the response
+(<<implementation-of-its-own>>); never both. After runs on the
+response, whichever made it: the upstream, an inner pipeline, or this
+pipeline's own Implementation. The Implementation decides whether lower
+priority pipelines also apply: a Continue lets the next matched
+pipeline run inside this one, an Upstream or own steps end the matched
+set (<<pipeline-nesting>>). A pipeline created without an
+`implementation` (`Changes.DefaultFlow` on `create`, the MCP
+`create_pipeline`, the editor's new pipeline) gets
+`Flow.default_implementation/1` for where its host comes in,
+`Pipelines.SiteUpstream.site/3`: `:forward` (no reverse-site hostname
+matches; also no tenant, no host yet, or a database error) gives
+`[Upstream]`, keeping the forward proxy's first match the only one;
+`:reverse` (a matching site has an upstream) gives `[Continue]`;
+`:answer_only` gives `[]`. Ash lists a defaulted attribute in
+`changeset.defaults`, which is how the change tells an omitted
+`implementation` from an explicit `[]`. A pipeline seeded from an
+exchange (`PipelineFromExchange.seed/2`) takes the exchange's
+`direction` instead of its host for the forward/reverse half, and the
+editor starts a new pipeline with `Flow.default_sections/1` and
+re-derives its Implementation from each host pattern typed while the
+sections are still a default left as it was (`Flow.default?/1`: Before,
+After and On error empty, the Implementation empty or one pivot with
+its default id). `Flow.split/1` gives the runner's view, `%{request:,
+pivot: %{kind:, id:, in_try:}, own:, response:}`: Before, the pivot (or
+nil), the Implementation's own steps when it holds no pivot, and After.
+The sections and On error are trees of nodes
+(`Pipelines.Node`): a plugin step
 `%{"id" => step_id, "description" => text, "plugin" => plugin_id,
 "settings" => map, "on_error" => "continue", "timeout_ms" => ms}` (the
 last two optional; no `on_error` is the default `fail`), a `choice`
 (`"branches" => [%{"when" => conditions, "steps" => nodes}]`, each branch with an optional `"id"` (a slug, unique within the choice) and `"description"`; optional
 `"otherwise"`) or a `try` (`"steps"`, `"catches" => [%{"errors",
 "when", "steps", "then" => "continue" | "propagate"}]`). A node's path
-names it within the pipeline: `on_receive/2/branch:0/1`,
-`on_send/0/otherwise/0`, `on_error/1/catch:0/0` (`Node.path/2`,
-`Node.child_path/3`). Settings carry no `direction`: the section is the
+names it within the pipeline: `before/2/branch:0/1`,
+`implementation/0/try/0`, `after/4/otherwise/0`, `on_error/1/catch:0/0` (`Node.path/2`,
+`Node.child_path/3`). Settings carry no `direction`: the side is the
 phase, and the runner gives a directional plugin (`use
 ReactiveProxy.Plugin, directional: true`: Rewrite, Transform, Script,
-Map) the direction of its section when it prepares it.
-`Pipelines.SectionsCheck` holds a write to this shape at every depth,
-naming errors `"<section> step <id or path>: …"`, run by
-`Pipelines.Changes.ValidateSections`. A node id is a slug
+Map, Validate, Request) the direction of its side when it prepares it:
+`request` in Before, `response` in After, and `answer` for the
+Implementation's own steps (`Flow.direction/1`,
+`Runner.side_direction/2`), which run as request steps but may write the
+response they make (`Plugins.Location.allowed/3`; a Script's and a
+Request's own output go there by default). `Pipelines.FlowCheck` holds a
+write to this shape at every depth, naming errors
+`"<before|implementation|after|on_error> step <id or path>: …"`, run
+by `Pipelines.Changes.ValidateSections`. A node id is a slug
 (`^[a-z0-9][a-z0-9-]*$`) of at most 64 characters
-(`Pipelines.Step.id_error/1`), unique across all three sections and all
+(`Pipelines.Step.id_error/1`), unique across the sections, On error and all
 depths; a node written without one gets `<plugin>-<n>`, `choice-<n>` or
 `try-<n>`, `n` the smallest number no node of the pipeline uses yet
-(`Step.assign_section_ids/2`), and a stored identical step keeps its id
+(`Step.assign_flow_ids/2`), and a stored identical step keeps its id
 wherever it moved. Migration `20261006120000` gave every stored step an
 id in step order; migration `20261007200000` then split each pipeline's
-flat `steps` into the sections (<<pipeline-sections-migration>>);
+flat `steps` into `on_receive` and `on_send`
+(<<pipeline-sections-migration>>), and migration `20261017072526`
+turned those into Before, Implementation and After
+(<<pipeline-implementation-migration>>);
 pipeline versions keep the nodes as recorded, and readers stand
 `<plugin>-<position>` in for a missing step id (`Step.display_id/2`). A description is free text, trimmed (a blank
 one is left out), at most 500 characters, without control characters but
@@ -454,6 +502,46 @@ steps get their section's direction, and every On send step gets
 keep what a flat list has no place for: containers, On error, the
 `on_error` and `timeout_ms` keys and `deadline_ms` are dropped, and `up`
 again marks every step `continue`.
+
+[[pipeline-implementation-migration]]
+Migration `20261017072526_pipeline_before_implementation_after` adds `before`,
+`implementation` and `after` as plain `jsonb` arrays (a migration's
+`{:array, :map}` would make `jsonb[]`), fills them from the three old
+columns and drops `on_receive`, `on_send` and `continue`. The data step
+(`convert_pipelines/1`, which `FlowMigrationTest` runs) takes every
+pipeline whose three sections are still empty and writes the pivot that
+used to be implicit:
+
+* `continue: true` gives Before `on_receive`, Implementation
+  `[Continue]`, After `on_send`;
+* `continue: false` gives the same with `[Upstream]` when the
+  pipeline's host reaches a site with an upstream;
+* `continue: false` on a host that reaches only sites with none gives
+  Implementation `on_receive` (its steps make the response) and After
+  `on_send`.
+
+A pipeline another pipeline calls has no row of its own: a Call runs a
+callee's Before, own Implementation steps and After and skips its pivot
+(<<pipeline-calls>>), which is what a call did with the old lists.
+Whether a host reaches a site with an upstream is
+`Pipelines.SiteUpstream`'s rule, written out in the migration: at least
+one of the tenant's reverse-site hostnames matches the host pattern
+(`HostPattern.match?/3`; a `*.suffix` hostname by a name below the
+suffix) and every matching one belongs to a site whose `upstream_host` is
+null; no matching hostname at all (the forward proxy) counts as an
+upstream. The pivot's id is `continue` or `upstream`, or the next free
+`<plugin>-<n>`. Each converted pipeline is logged with its row.
+`Flow.from_legacy/3` applies the same table to an export of format 4 or
+older (the importer, with the importing tenant's sites,
+`SiteUpstream.for_host/3`; the import's preview warns once per converted
+pipeline, naming the row) and `Flow.version_changes/2` to a stored
+version, which keeps its old shape. Compiled versions are deleted with
+their status rows and proxy-user pins cleared, as for the sections
+migration, and `Matching.semantics_version/0` went to 2. `down` joins the
+sections back: with a pivot, Before to `on_receive` and After to
+`on_send`, `continue` true for a Continue (a Try around the pivot is
+dropped with its catches, logged); without one, Before and the
+Implementation to `on_receive`, After to `on_send`.
 
 What a pipeline step writes ends up in the head of a request on a pooled
 upstream connection, so three things are held to the grammar of that head.
@@ -586,22 +674,27 @@ the licence feature that gates the plugin, or `nil`, and defines
   listed type, action and value to `init/1` and checks that a value
   outside the schema and a missing required field are refused. `use
   ReactiveProxy.Plugin` defines it as `[]` for a plugin that does not.
-* `sections/0` names the sections a step of the plugin may sit in; the
-  default, injected like the others, is all three, and Configuration
-  answers `[:on_receive]`. `SectionsCheck` refuses a step elsewhere
-  ("a Configuration step runs in On receive only"), and the editor's
-  Add step picker offers a plugin only where it may sit
-  (`Plugins.allowed_in?/2`).
+* `sides/0` names where a step of the plugin may stand: `:request`
+  (Before, or among the Implementation's own steps), `:response`
+  (After) and `:on_error`; the default, injected like the others, is
+  all three. Configuration answers `[:request]`, and the two pivots
+  `[:pivot]`, whose place is `FlowCheck`'s own rule. `FlowCheck` refuses
+  a step elsewhere ("a Configuration step stands on Before (or
+  Implementation's own steps) only"), and the editor's Add step picker
+  offers a plugin only where it
+  may stand (`Plugins.allowed_in?/2`; the pivots only in an empty
+  Implementation, or in the empty steps of a Try that is its only
+  node).
 
 `Pipelines.Catalogue` reads these callbacks, with `Location.allowed/3`,
-the `SectionsCheck` condition lists, `Matcher.match_vocabulary/0`,
+the `FlowCheck` condition lists, `Matcher.match_vocabulary/0`,
 `Runner.Error.types/0` and the limits, into one JSON-ready description of
 the plugins and the vocabulary: what the `describe` action and the MCP
 `describe_pipelines` tool return, what the generated plugin reference
 and the MCP pipeline format (`Mcp.PipelineGuide`) are built from. A
-location's `read` and `write` lists are the sections in which a save
-accepts the access, so On error is listed as a request step, as
-`SectionsCheck` checks it.
+location's `read` and `write` lists are the sides on which a save
+accepts the access (`request`, `answer`, `response`, `on_error`), so On
+error is listed as a request step, as `FlowCheck` checks it.
 
 A `{:halt, response, extras}` result, a WebSocket-message phase and
 plugins outside the release are reserved; the runner treats a halt as an
@@ -762,24 +855,40 @@ documents one.
   directives and as `summary.overrides`.
 
 `Pipelines.Changes.ValidateSections` runs on create and update when a
-section changes, through `Pipelines.SectionsCheck.check/3` over every
-node at every depth of the changed sections. Each step must normalise
-(`Pipelines.Step.normalize/1`: string keys, `settings` defaulting to
-`%{}`, `on_error` kept only as `"continue"`, `timeout_ms` kept), carry no
-`direction`, name an installed plugin, and pass that plugin's `init/1`
-for its section's side; it must sit in a section its plugin's
-`sections/0` names (a Configuration step in `on_receive`).
-A choice needs a branch and each branch a condition, a try a catch and
-each catch a `then` of `continue` or `propagate` with error types that
-are slugs; containers carry no policy, timeout or unknown key; branch and
-catch conditions must be node condition types without body conditions,
-and `response_status` and `response_header` are refused in `on_receive`.
-An error names the
-section and the node, by id or path (`"on_send step rewrite-2: …"`),
-carries the plugin's message, and lands on the section's field; accepted
-sections are stored in normalised form. A step whose plugin is
+section or On error changes, through `Pipelines.FlowCheck.check_with_warnings/3`
+over every node at every depth of the changed lists. Each step must
+normalise (`Pipelines.Step.normalize/1`: string keys, `settings`
+defaulting to `%{}`, `on_error` kept only as `"continue"`, `timeout_ms`
+kept), carry no `direction`, name an installed plugin, and pass that
+plugin's `init/1` with its side's direction (`Runner.side_direction/2`);
+it must stand on a side its plugin's `sides/0` names (a Configuration
+step in Before or among the Implementation's own steps). A pivot is the
+Implementation's only node or the only step of a try that is, never in
+Before, After, On error, a branch or a catch ("before step next:
+Continue stands only in Implementation, alone (or alone in a Try)"), and
+the Implementation holds either a pivot or its own steps ("implementation
+step rewrite-1: Implementation holds either Continue continue or its own
+steps, not both: move this node to Before or After"); an Upstream is
+refused when the pipeline's host reaches only sites without an upstream
+(`upstream?`, read through `Pipelines.SiteUpstream` only when the
+Implementation is an Upstream). A callee may hold a pivot: a Call skips
+it (<<pipeline-calls>>). A choice needs a
+branch and each branch a condition, a try a catch and each catch a `then`
+of `continue` or `propagate` with error types that are slugs; containers
+carry no policy, timeout or unknown key; branch and catch conditions must
+be node condition types without body conditions, and `response_status`
+and `response_header` are refused in Before and among the
+Implementation's own steps (they stand in After, the catches of a Try
+around the pivot, and On error). The old keys (`on_receive`, `on_send`,
+`continue`) are refused. An error names the section and the node, by id
+or path (`"after step rewrite-2: …"`), carries the plugin's message, and
+lands on the section's field; accepted lists are stored in normalised
+form. An accepted Implementation of own steps in which no step can make
+a response (`Runner.produces_response?/1`) is accepted
+with a warning, logged and put in the changeset context
+(`ValidateSections.warnings_key/0`) for `Pipelines.Validation`. A step whose plugin is
 licence-gated is refused while the feature is off unless an identical
-step is already stored on the pipeline, in any section, so after a lapse
+step is already stored on the pipeline, anywhere in it, so after a lapse
 a stored gated step can stay, move or be removed but not be added or
 changed. A step naming a plugin that is not installed has the same
 exemption. An import writes with `ValidateSections.import_context/0` in
@@ -788,7 +897,7 @@ warning) so the pipeline lands whole, and skips the check that a call
 names an existing pipeline; the import preview warns about each one, as
 it does about a dropped unlicensed step. A stored step whose settings its
 plugin's `init/1` now refuses has the same exemption, logged at warning.
-A write that changes no section is not checked, so a pipeline holding a
+A write that changes neither list is not checked, so a pipeline holding a
 step its plugin no longer accepts can still be disabled.
 
 The exemptions compare a step's plugin and settings only
@@ -796,23 +905,23 @@ The exemptions compare a step's plugin and settings only
 `enabled`, `on_error` and `timeout_ms`), so a stored step with another
 step id, description or policy is still the stored step. A given node id
 that is not valid, or that another node of the pipeline has (the
-sections the write does not change included), is refused at that node,
+list the write does not change included), is refused at that node,
 and so is a description that is not valid and an `enabled` that is not a
 boolean (`Step.enabled_error/1`), next to the plugin's errors. A disabled
 step is checked like any other, so it can be enabled again without
-surprises. Once the sections are accepted, `Step.assign_section_ids/2`
+surprises. Once the lists are accepted, `Step.assign_flow_ids/2`
 gives every node written without an id one: a step the id of an
-identical stored step (same plugin and settings, from any section) that
+identical stored step (same plugin and settings, from either list) that
 no node has, else its default. A step id is therefore given when its
 step is created and kept after, through a reorder, a move into a
-container or another section, and through a client (an MCP tool, an old
-export) that sends the nodes back without ids.
+container, into another section or into On error, and through a client (an
+MCP tool, an old export) that sends the nodes back without ids.
 
 ==== The runner
 
 `Pipelines.Runner` is the only caller of plugin phases. `prepare/2` turns
-a pipeline's stored sections (or a flat list, split as
-<<pipeline-sections-migration>> describes) into prepared ones once, given the pipeline's identity
+a pipeline's stored sections and On error into prepared ones once, given the
+pipeline's identity
 (tenant, pipeline id and name), through each plugin's `load/1` (a module
 without one through `init/1`). A prepared step holds `plugin` (the
 plugin id), `id` (the stored step id, nil for a step without one), `module`,
@@ -829,6 +938,26 @@ The interpreted cache and the compiler both prepare, so the request path
 neither reads stored settings nor builds a context; a step with no
 licence feature costs no licence lookup.
 
+`prepare/2` gives the runner's view of the sections (`Flow.split/1`) as
+`flow: %{request:, pivot:, response:, call:}`: `request` is Before,
+prepared with the `request` direction, followed by the Implementation's
+own steps when it holds no pivot, prepared with `answer`; `response` is
+After, prepared with `response`; every node keeps the path of its stored
+position (`before/<index>`, `implementation/<index>`, `after/<index>`).
+The pivot is `%{kind, id, path, try_id, catches}`; `catches` are the
+catches of the Try around it, prepared for the response side, or nil.
+`call: %{request:, response:}` holds Before, the own Implementation steps
+and After in that order, the pivot left out, prepared once per
+direction, for a Call step that runs the pipeline. On error is prepared
+twice, once per direction. A map with one `flow` list is cut into the
+sections first (`Flow.from_list/1`). A map in the shape before the
+sections (an in-memory caller, a hand-built test pipeline, `Flow.legacy?/1`):
+its `on_receive` and `on_send` become the two sides,
+keeping their paths, around a pivot no stored step stands for (`id` nil:
+Continue when the map says `continue: true`, else Upstream); a prepared
+pipeline with `on_receive`/`on_send` lists reads the same way
+(`prepared_flow/1`).
+
 A disabled step (`"enabled" => false`) is prepared as `disabled: true`
 before its plugin is looked up: no `module`, no `needs`, no contexts, no
 settings loaded and nothing logged, so a disabled step whose plugin is
@@ -839,10 +968,10 @@ compiler embeds the same prepared form, so interpreted and compiled
 evaluation treat it alike.
 
 Every outcome carries the step's `id` when it has one, its `path`, its
-`section` and its `phase`; a step prepared before step ids existed
+`section` (`:flow` for the three sections, `:on_error`), its `side` and its `phase`; a step prepared before step ids existed
 (embedded by an older compile) has no `id` key and its outcomes none.
 Every log line about a step names it as `<path> "<step id>" (<plugin>)`,
-such as `on_receive/0 "transform-1" (transform)`, and the telemetry
+such as `before/0 "transform-1" (transform)`, and the telemetry
 event carries `step_id`, `path` and, for a failure, `error_type`.
 
 Every outcome of a step with `skipped` entries carries them as
@@ -851,9 +980,9 @@ of the execution summary, so the record says what of a step was not
 applied; the pipeline editor shows them under a stored step that is
 unchanged.
 
-In each phase the runner walks the phase's section depth first:
-`on_receive` in the request phases, `on_send` in the response
-phases. In a head phase every node of the section gets an outcome (a step
+In each phase the runner walks the phase's side depth first: the
+request side in the request phases, the response side in the response
+phases (`section_nodes/2`). In a head phase every node of the side gets an outcome (a step
 that runs in the body phase is `:skipped` there), in a body phase only the
 steps that run in it. A disabled node is recorded as `:disabled` in the
 head phase and not visited by the body phase; it logs nothing per
@@ -896,18 +1025,23 @@ step per request.
   dropped, except the four redaction lists, which are unioned, earlier
   entries first, without duplicates (`@union_directive_keys`). `applied/2` puts the outcomes, the directives and the result's
   summary on the pipeline; `cascade_step/2` runs one pipeline and returns
-  `{next_request, applied, continue?}`, false when the pipeline's
-  `continue` is off or its steps answered or failed; `finish_cascade/2`
-  hands a failure to On error and puts the cascade's stop on the request
-  as `:pipeline_result`.
+  `{next_request, applied, continue?}`, true only when the pipeline's
+  pivot is a Continue and its steps neither answered nor failed;
+  `finish_cascade/2` hands a failure to On error, makes an own
+  Implementation's answer (<<implementation-of-its-own>>), fails an Upstream on a request
+  marked `no_upstream?` with `no_upstream`, and puts the cascade's stop on
+  the request as `:pipeline_result`.
 * `merge_directives/1` merges the directives of several pipelines the same
-  way, so across a `continue` cascade the first matched pipeline's first
+  way, so across a cascade the first matched pipeline's first
   step to set a key wins, key by key, and every matched step's redaction
   entries apply: one pipeline cannot cancel another's redaction.
 * `run_response/3` runs the response head phase of the applied
-  pipelines, in order, and returns a `Result` whose `outcomes` are one list
-  per pipeline and whose `exchange` holds the response and, when a step
-  answered or failed, the `stop` (`stop/1`).
+  pipelines, inner to outer (<<pipeline-nesting>>), and returns a
+  `Result` whose `outcomes` are one list per pipeline in cascade order
+  and whose `exchange` holds the response and, when a step answered or
+  failed, the `stop` (`stop/1`). Each pipeline whose pivot is a stored
+  step gets an outcome for it first, `:applied` with the status that came
+  back.
 * `needs_phase?/2` answers whether any step of the applied pipelines asks
   for `:response`, `:request_body` or `:response_body`; it is how a codec
   decides to rebuild the response head or hold a body at all.
@@ -988,7 +1122,7 @@ is prepared to run in the body phase (`neutral_needs/4`), after the body
 steps before the choice; a step that cannot run in the body phase (no
 body callback: Rewrite, Configuration) is marked `stranded` and, in the
 body walk, recorded `:skipped` with `Runner.stranded_reason/0` instead
-of passing silently; `SectionsCheck` refuses one at save by preparing
+of passing silently; `FlowCheck` refuses one at save by preparing
 the sections and looking for that mark, so the save and the walk agree.
 `runs_unheld?/3` counts a waiting choice, so the walk without a body
 runs to decide it when the codec holds none, and `plan_body/4` holds a
@@ -1048,37 +1182,123 @@ any other value as JSON), an Error condition as `name: "outputs"` with a
 `key` (`Matcher`, a key required at save), Lua as `err.outputs`, and the
 recording redacts them as variables, a marked one as its header
 (`StepVars.redact_summary/3`, on every entry's error and the summary's).
-Under a step's `fail` policy an error no try caught ends the
-pipeline's walk with `:error`; the cascade stops there
-(`cascade_step/2` returns `continue?` false) and `finish_cascade/2`
-looks for an On error: the failing pipeline's, else the nearest earlier
-applied pipeline's that has one (`handle_error/5`, candidates in reverse
-cascade order). The body phases and the response phase do the same for
-their failures over the pipelines that ran them; a body phase runs over
-every applied pipeline up to the last one asking for that body
+`cause` is the error an On error was handling when it failed itself, or
+a catch of the Try around a pivot when its own steps failed; `Error.summary/1`
+records it nested one level, `Error.to_map/1` gives it to the `error`
+location and Lua (`err.cause`), and templates read `${error.cause.<path>}`.
+
+Under a step's `fail` policy an error no try caught ends the pipeline's
+walk with `:error`; the cascade stops there (`cascade_step/2` returns
+`continue?` false). On the request side `finish_cascade/2` and the
+request body phase hand it to On error from the failing pipeline outward.
+On the response side the error first surfaces at the next outer pivot
+(<<pipeline-nesting>>), and only what no Try around a pivot catches goes
+to On error, from the failing pipeline outward; an upstream failure
+(`upstream_failure/5`) surfaces at the innermost pivot the same way.
+
+`handle_error/5` runs the On error of each candidate that has one for the
+error's direction, in order, until one answers: a `:respond` ends it; a
+walk that ends `:cont` passes the same error on and is logged at warning
+("On error of … did not answer"); one that fails passes its own error on
+with `cause` set, logged at error. When none answers the last error fails
+the exchange closed. It returns `%{summary, outcomes_by_handler: [{pipeline_id,
+outcomes}], handlers: [pipeline_id], handled_by}`: `handlers` every
+pipeline whose On error ran, in order, `handled_by` the one that
+answered, nil when none did. Each handler's outcomes are appended to its
+own pipeline's (`record_handler/2`, the codecs through
+`StepOutcomes.by_handler/2`). A body phase runs over every applied
+pipeline up to the last one asking for that body
 (`BodyRewrite.pipelines_for/2`), so an earlier one with nothing to do on
-the body is still there for its On error. On error runs in the
-phase the error happened in: `on_error` is prepared twice, once per
-direction, and the copy for the error's side is walked; a Respond, a
-Fail and a phase-neutral step run in that phase whichever it is
-(`phase_free?/1` in `phase_context/2`), and any other step that cannot
-run in it is `:skipped` (`not_in_phase`). A platform pipeline that
-matches first with `continue` can so hold one On error for every
-pipeline after it, one script serving head and body failures alike. It runs with the
-error readable and a budget of its own (`{pipeline_id, :on_error}`, the
-handler's `deadline_ms`). A Respond in it answers the exchange
-(`status: :respond`, `handled_by` the handler's id); no answer, or a
-failure inside it, leaves the error (`status: :error`) and the exchange
-fails closed. Its outcomes are appended to the handler pipeline's.
+the body is still there for its On error. On error runs in the phase the
+error happened in: `on_error` is prepared twice, once per direction, and
+the copy for the error's side is walked; a Respond, a Fail and a
+phase-neutral step run in that phase whichever it is (`phase_free?/1` in
+`phase_context/2`), and any other step that cannot run in it is
+`:skipped` (`not_in_phase`). It runs with the error readable and a budget
+of its own (`{pipeline_id, :on_error}`, the handler's `deadline_ms`). An
+On error's answer gets the response sides of the pipelines outside the
+handler only, never the handler's own.
 
 The stop goes to the codec as the request's `:pipeline_result` (request
 phase) or the exchange's `stop` (later phases), a map of `status`,
-`answer`, `error`, `pipeline_id`, `step_id` and `handled_by`, and the
-codec acts on it (<<local-answers>>). `StepOutcomes.record_stop/2` puts it
-on each applied pipeline's execution: `answered_by` (the pipeline and
-step that answered), `error` and `handled_by` in the summary, and a
-failure makes the row `success: false` with `error_message` `step <step
-id> (<type>): <message>`.
+`answer`, `error`, `pipeline_id`, `step_id`, `handled_by` and `handlers`,
+and the codec acts on it (<<local-answers>>). `StepOutcomes.record_stop/2`
+puts it on each applied pipeline's execution: `answered_by` (the pipeline
+and step that answered; for an Implementation of own steps the step that
+made the response), `error` (with its `cause`), `handled_by` and `handlers` in the
+summary, and a failure makes the row `success: false` with
+`error_message` `step <step id> (<type>): <message>`.
+
+[[pipeline-nesting]]
+==== How matched pipelines nest
+
+The applied pipelines are layers. Their request sides (Before, and the
+Implementation's own steps where it holds no pivot) run outer to inner
+in the cascade (`cascade_step/2`); a Continue lets the next matched
+pipeline run, an Upstream or own steps end the set. Behind the innermost
+Continue is the upstream (or the codec's 404 on a site with no
+upstream); an Upstream dials it itself, and own steps make the answer
+(<<implementation-of-its-own>>). The response phases unwind
+the layers in `run_response_phase/4`, which `run_response/3`,
+`run_body/6` and `plan_body/4` share:
+
+* it walks the applied pipelines' response sides (After) inner to outer
+  (`unwind/2`), and gives `Result.outcomes` back in cascade order, so no
+  caller zipping them onto the pipelines changes; the streaming plan's
+  filters follow the walk, so the inner pipeline's filter applies first;
+* after an inner `:respond` the answer is carried outward (`carry/4`):
+  it becomes the message the outer response sides run on (in the head
+  phase its status and headers; in the body phase its body and content
+  type), and the phase's stop is the answer as the outermost left it
+  (`finalize/1`). An answer made in the head phase also gets the outer
+  pipelines' body steps on its body (`body_on_answer/2`), since the codec
+  sends a head-phase stop as it is;
+* after an inner `:error` the error surfaces at the next outer pivot
+  (`surface/4`): the first pipeline outward whose pivot stands alone in a
+  Try with a catch that takes it runs that catch (recorded as the Try's
+  `:caught` outcome) as the start of its response side, with the error
+  readable; the catch's answer, or the response as it stands when the
+  catch goes on, feeds that pipeline's After and the pipelines further
+  out; a catch that fails passes its own error on with
+  `cause`. What no catch takes goes to `handle_error/5` from the failing
+  pipeline outward (`on_error_outward/4`), whose answer is carried
+  outward from the handler; with none the phase fails closed;
+* only the pipelines outside `answered_at` run: the exchange carries the
+  pipeline whose answer a request-side stop gave (`exchange/1` reads it
+  off `:pipeline_result`; the request body phase sets it on its stop), so
+  a request-side answer gets only the outer pipelines' response sides,
+  plus the answering pipeline's own After when `answered_own` is set
+  (`answered_cut/2`): the answer is the one its Implementation made
+  (`answered_own?/1`, true for a stop marked `own: true`, which
+  `building_answer/2` gives). A Respond in Before, and an On error's
+  answer, leave it false.
+
+The request body phase runs forward over the applied pipelines as
+before.
+
+[[implementation-of-its-own]]
+==== An implementation of its own
+
+An Implementation of own steps makes the response. `prepare/2` puts its
+steps after Before on the request side, prepared with the `answer`
+direction, and they are walked with a `building` response in the
+exchange (`t:building/0`, carried in `:pipeline_state` from the request
+head to the request body phase): its steps see it as the response
+(`with_building/2`), write it through response targets
+(`Location.allowed/3` admits them for `:answer`; a Script's default target
+and a Request with no rows write there), and the last step that changed
+it is recorded (`note_building/3`). When the request side ends,
+`building_answer/2` turns it into a `:respond` stop through
+`check_answer/1` (status 200 when none was written, the content type from
+its `Content-Type` header), with `pipeline_id` the pipeline and `step_id`
+that step; nothing written is an `Error` `no_response`, which goes to
+On error. That happens in `finish_cascade/2`, or in the request body
+phase's tail (`request_body_tail/2`) when a step of the pipeline's
+request side reads the request body: `plan_body/4` then holds the body, and `runs_unheld?/3`
+makes the codec run the phase on a request without one. The stop is served
+as a pipeline answer (<<local-answers>>), never dialled, and the
+pipeline's own After runs on it before the outer pipelines' response
+sides (<<pipeline-nesting>>).
 
 [[pipeline-time]]
 ==== Time
@@ -1106,6 +1326,7 @@ took longer than its time fails afterwards with `timeout` (or
 shows (Script, Call, Request). The budgets ride from the request phase to the
 later ones in the request's `:pipeline_state` and the codec's exchange.
 
+[[pipeline-calls]]
 ==== Pipeline calls
 
 A `call` step (`Plugins.Call`, prepared with `call?: true`) is run by the
@@ -1113,9 +1334,12 @@ runner itself (`call_pipeline/3`): `Pipelines.CallTargets.fetch/2` finds
 the callee by id or by name among the tenant's enabled pipelines in the
 interpreted cache, filling it on a miss through
 `Engine.tenant_pipelines/1` (a compiled tenant never fills it otherwise,
-so a compiled caller runs an interpreted callee). The callee's section
-for the current side is walked on the current message, body and
-exchange, in a frame one level deeper (`call_depth`, capped at
+so a compiled caller runs an interpreted callee). The callee's Before,
+own Implementation steps and After, in that order, prepared in the
+direction of the caller's side (`prepare/2`'s `call`, which leaves a
+Continue or Upstream out, so a callee may hold one and `FlowCheck` does
+not refuse it), are walked on the current message,
+body and exchange, in a frame one level deeper (`call_depth`, capped at
 `Runner.max_call_depth/0`, 8: `depth_exceeded`), with the caller's budget
 key and a decision scope of its own. Its writes stay; its outcomes nest
 under the call's outcome (`:called`, `calls`); its failure is the calling
@@ -1123,10 +1347,10 @@ step's, re-attributed to the calling step and pipeline with its type,
 message and `step` kept. A callee's phase-neutral step runs in the first
 phase the Call step runs in on its side of the exchange
 (`call_entry/3`: the phase is kept in the exchange's `decisions` under
-`"call-entry:<section>:<scope>"`, and the callee frame gets
+`"call-entry:<side>:<scope>"`, and the callee frame gets
 `call_entry?` true only then), so it runs once, and a Call first reached
 in the body phase (inside a choice that waits) runs it there. The
-callee's match, `continue`, On error and deadline do not apply. A missing or disabled callee fails with `not_found`.
+callee's match, pivot, On error and deadline do not apply. A missing or disabled callee fails with `not_found`.
 
 Lua's `pipeline.call(name)` goes through the same function. The runner
 gives every step's context a `call_pipeline` handler (`call_handler/2`):
@@ -1917,7 +2141,8 @@ never resolved, and every write a step makes toward the client is
 unstamped where the step's result leaves the runner or the head
 applier, so the client gets `{{secret.NAME}}` as the setting writes it.
 An answer (Respond, a Script's, On error's, in any phase and on every
-door, a mock's On send included) in `Runner`'s `responded/4`; a held
+door, a mock's response steps included) in `Runner`'s `responded/4`
+(an own Implementation's in `building_answer/2`); a held
 response body in `Runner.run_body/6`, whose result
 `BodyRewrite.rewrite/7` both encodes for the client and reports as the
 decoded body to record; what a streamed response step writes before and
@@ -1980,10 +2205,11 @@ request is pinned to, or through the interpreter, and
 transformed, each with the list of pipelines that fired. The interpreter
 sorts by priority, tests each pipeline with `Pipelines.Matcher.matches?/2`
 (its host pattern, then its conditions through `Matching.all?/3`) and runs a matched one's request phase through `Runner.cascade_step/2`
-before testing the next against the changed request; a pipeline that
-answered or failed ends the cascade whatever its `continue`, and
-`Runner.finish_cascade/2` runs On error for a failure and puts the stop on
-the request as `:pipeline_result`. The compiled module's generated
+before testing the next against the changed request; a pipeline whose
+Implementation is not a Continue, or whose steps answered or failed,
+ends the cascade, and `Runner.finish_cascade/2` runs On error for a
+failure, makes an own Implementation's answer and puts the stop on the request as
+`:pipeline_result`. The compiled module's generated
 cascade calls the same two functions. The engine's
 interpreted cache is a row per tenant, `{tenant_id, :pipelines}`, in the
 `:pipelines_cache` ETS table owned by `Pipelines.Cache`
@@ -2203,11 +2429,12 @@ recorded the same way, by the same code, and a synthesized failure row
   (`LocalAnswer.request_stop/1`). The H1 forwarder checks it before any
   mock lookup or dial (`serve_pipeline_answer/4`): the request body still
   on the socket is drained as for a mock (refused framing is a 400), or
-  taken as read when matching read it. An answer goes through every
-  applied pipeline's On send (`MockResponseSteps.apply/4`, which
-  skips the body steps when a head step stopped), and an On send
-  that answers or fails in turn replaces it; a failure closed goes
-  through none. The answer is served like a mock and recorded with no
+  taken as read when matching read it. An answer goes through the
+  response sides of the applied pipelines outside the one that answered
+  (`MockResponseSteps.apply/4`, which skips the body steps when a head
+  step stopped; the runner skips the answering pipeline and the inner
+  ones by the exchange's `answered_at`), and a response step that answers
+  or fails in turn replaces it; a failure closed goes through none. The answer is served like a mock and recorded with no
   upstream and no auto-mock capture. The holder codec does the same on
   every dispatch path (`dispatch_after_pipelines/4`, a body the rules
   could not hold, a held stream at END_STREAM), through
@@ -2275,7 +2502,9 @@ dial (the body `UpstreamFailure.dial_failure_body/3` writes, as the H1
 door does) or any other upstream failure before the head. A reason that
 is not the upstream's, such as a malformed request the translator
 refuses (`PROTOCOL_ERROR`, F16), is still reset. `on_error_stop/5` marks the stop
-`upstream_failure`, so no On send runs on the answer, and carries the
+`upstream_failure`, so no further response step runs on the answer (the
+catches and the response sides outside it already ran inside
+`Runner.upstream_failure/5`), and carries the
 failure as `upstream_termination`, which `release_stream/3` records
 however the stream ends. The H1→H2 bridge translator does the same in
 `finalize/2` before its best-effort 502 (`answer_upstream_failure/2`,
@@ -2362,7 +2591,7 @@ refusal. The body of an answer the request side
 gave (a Respond, the fail-closed 502) that no response body step runs on
 is shown as it is, marked `answer?`; the panel renders it whole and open
 in one pane, not as an "Unchanged" before/after behind a toggle. A
-response-side stop (a Respond in On send or On error, an error nothing
+response-side stop (a Respond in After or in On error, an error nothing
 answered, in the head or the body phase) ends the preview as
 `H1PoolForwarder.answer_response/7` ends traffic
 (`Preview.answered_response/2`): the response's after view becomes the
@@ -3788,6 +4017,30 @@ without sending or recording anything:
   still content-encoded, or over the cap is reported with the reason
   instead.
 
+The preview runs one pipeline, so what the others of its cascade set on
+the exchange is missing unless it is given. `:inputs`, `%{start: vars,
+inner: vars}`, stands in for them: `start` goes on the starting request
+as `pipeline_vars`, where the runner starts from (`Runner.exchange/1`),
+and `inner` is merged into the shared exchange's `vars` after the request
+side, before the response head, when the Implementation is a Continue and
+the response came back (the recorded one or a played call): where the
+pipelines inside the Continue would have run. `Pipelines.PreviewInputs`
+reads both from the exchange's `pipeline_executions`. A step entry's
+`vars` (and those of its later phases' entries) is the exchange's
+variables after it (`Pipelines.StepVars`), so the state at a point is the
+latest snapshot before it, ordered by phase, then by `pipeline_order`
+(reversed on the response side, which runs inner first), then by step.
+`start` is the latest request-side snapshot of the pipelines before this
+one; `inner` is what the latest snapshot of the pipelines after it holds
+that differs from the latest request-side snapshot up to and including
+this one's own, so an edit to its own Before steps still shows. A
+pipeline that did not run on the exchange is placed by its priority. A
+value the record redacted (`DataRedactor`) or cut (`StepVars.cut/1`) is
+listed and never put in. The editor reads them once with the exchange,
+lists them in the panel's Inputs block, and lets the viewer type over an
+unmasked one for the session; `PreviewInputs.parse/2` reads a typed value
+back as text when the recorded one was a string, as JSON otherwise.
+
 The editor (`PipelinesLive.Editor`, `PipelinesLive.PreviewPanel`) runs
 the preview against the linked exchange or the last match, whichever the
 selector names (the `preview=source|last` URL parameter, which
@@ -3853,15 +4106,15 @@ condition and `Matching` reads as "the field is present at all", not "the
 field equals the empty string" — stays in the clause body and is delegated
 to `Pipelines.Matcher.compiled_conditions_match?/2`, which answers through
 `Matching` as the interpreter does. Fallthrough and the
-`continue` cascade, which a single Elixir clause head cannot express, are
+cascade through Continue pivots, which a single Elixir clause head cannot express, are
 generated as code rather than folded away. A clause whose delegated body
 check fails drops into a `resume/N` linear walk over the remaining
 pipelines, entered at an index computed at compile time.
 
 Each clause carries its pipeline's matched payload as a literal: id,
-name, tenant, priority, `continue`, `body_conditions`, empty
-`directives` and `step_outcomes`, and the steps already prepared by
-`Runner.prepare/2` at compile time, plugin module, prepared options and
+name, tenant, priority, `body_conditions`, empty
+`directives` and `step_outcomes`, and the sections and On error already
+prepared by `Runner.prepare/2` at compile time (split at the pivot), plugin module, prepared options and
 step contexts included, so the request path reads no stored settings and
 builds no context. That is the shape interpreted evaluation produces, and
 `Pipelines.Evaluator` passes it through; a module compiled before the
@@ -3870,7 +4123,8 @@ evaluator rebuilds that payload per request until the tenant recompiles.
 `evaluate_cascade/1` runs a matched pipeline's request phase through
 `Pipelines.Runner.run_request/2`, the same call the interpreter makes, and
 attaches its `directives` and `step_outcomes`; the evaluator must not run
-the steps again. For a matched `continue` pipeline the match slots are
+the steps again. For a matched pipeline whose pivot is a Continue
+(`continue?`, from `Flow.pivot_kind/1` at compile time) the match slots are
 then *re-derived* from the changed request (a `rewrite_host` changes what
 later pipelines match on), and the scan resumes after it, which is exactly
 what the interpreted cascade does. `rederive_slots/3` recomputes only a
@@ -4090,7 +4344,9 @@ before a matching rule changed would keep serving the old answers. Every
 generated module therefore exports `semantics_version/0`, the
 `ReactiveProxy.Matching.semantics_version/0` it was compiled under, and both
 status rows record that number in `semantics_version` on each successful
-compile. After a module is loaded (or found loaded), `Pipelines.Evaluator`
+compile. The number is 2 since the pivot steps: a module of version 1 embeds
+prepared `on_receive`/`on_send` lists and decides the cascade from the
+`continue` flag, and is refused. After a module is loaded (or found loaded), `Pipelines.Evaluator`
 `resolve_compiled_mode/2` and `TestsRuntime` `do_load_module/6` compare the
 module's stamp with the running one; a missing function or a different
 number refuses it. For pipelines the refusal is the unusable-module reason

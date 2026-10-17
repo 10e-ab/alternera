@@ -105,7 +105,7 @@
           displayed_count={@displayed_count}
           total_count={@total_count}
           item_type="pipelines"
-          filter_description="Filter pipelines by name, pattern, status, and continue behavior"
+          filter_description="Filter pipelines by name, pattern, status, and pivot"
           toggle_event="toggle_filters"
           clear_event="clear_filters"
           filter_event="update_filters"
@@ -130,11 +130,16 @@
             options={[{"All", "all"}, {"Enabled", "enabled"}, {"Disabled", "disabled"}]}
           />
           <.reactive_filter_select
-            label="Continue"
-            name="filters[continue]"
-            value={@filters["continue"]}
+            label="Pivot"
+            name="filters[pivot]"
+            value={@filters["pivot"]}
             default="all"
-            options={[{"All", "all"}, {"Yes", "yes"}, {"No", "no"}]}
+            options={[
+              {"All", "all"},
+              {"Continue", "continue"},
+              {"Upstream", "upstream"},
+              {"Own steps", "none"}
+            ]}
           />
           <:action>
             <%!-- A plain <a> with the attributes `.link patch` renders: its
@@ -411,21 +416,24 @@
             </:col>
             <:col
               :let={pipeline}
-              label="Continue"
-              field={:continue}
-              sortable={true}
+              label="Pivot"
               class="hidden md:block w-30"
             >
               <%!-- Literal spans rather than <.icon>: this renders inside a
                    stream row, where a static class is shared across the diff. --%>
-              <%= if Map.get(pipeline, :continue, false) do %>
-                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
-                  <span class="hero-arrow-right h-3 w-3 mr-1" /> Continue
-                </span>
-              <% else %>
-                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">
-                  <span class="hero-stop h-3 w-3 mr-1" /> Terminal
-                </span>
+              <%= case ReactiveProxy.Pipelines.Flow.pivot_kind(Map.get(pipeline, :implementation)) do %>
+                <% :continue -> %>
+                  <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
+                    <span class="hero-arrow-right h-3 w-3 mr-1" /> Continue
+                  </span>
+                <% :upstream -> %>
+                  <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">
+                    <span class="hero-arrow-up-right h-3 w-3 mr-1" /> Upstream
+                  </span>
+                <% nil -> %>
+                  <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">
+                    <span class="hero-stop h-3 w-3 mr-1" /> Own steps
+                  </span>
               <% end %>
             </:col>
             <:expanded :let={pipeline}>

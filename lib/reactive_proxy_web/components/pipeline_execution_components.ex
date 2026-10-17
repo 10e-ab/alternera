@@ -24,8 +24,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Pipelines.Catalogue
   alias ReactiveProxy.Pipelines.DeletedNames
-  alias ReactiveProxy.Pipelines.Node
-  alias ReactiveProxy.Pipelines.Sections
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.StepVars
   alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -836,28 +835,39 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   @doc """
   How the exchange's steps ended, from an execution's summary (format 2,
   `Pipelines.Engine`): the step that answered it (`answered_by`), the error
-  no try caught (`error`: its type, message and step), and the pipeline
-  whose On error ran (`handled_by`). Nothing for an exchange whose steps
-  went on. Pipelines are named by id, or as "this pipeline" when it is the
-  execution's own. No icon: it renders in stream rows.
+  no try caught (`error`: its type, message, step and `cause`), every
+  pipeline whose On error was tried (`handlers`, in order) and the one
+  that answered (`handled_by`), or that none did. Nothing for an exchange
+  whose steps went on. Pipelines are named by `names` (id => name), else by
+  id, or as "this pipeline" when it is the execution's own and `own` is
+  set. No icon: it renders in stream rows.
   """
   attr :id, :string, required: true
   attr :execution, :map, required: true
+  attr :names, :map, default: %{}, doc: "pipeline id => name"
+
+  attr :own, :boolean,
+    default: true,
+    doc:
+      "the lines read from the execution's own pipeline (\"this pipeline\"); off where they speak for the whole cascade (the modal's header)"
 
   def execution_stop(assigns) do
-    own_id = to_string(Map.get(assigns.execution, :pipeline_id) || "")
+    own_id =
+      if assigns.own, do: to_string(Map.get(assigns.execution, :pipeline_id) || ""), else: ""
+
+    names = assigns.names
 
     answered = execution_context(assigns.execution, :answered_by)
     error = execution_context(assigns.execution, :error)
     handled = execution_context(assigns.execution, :handled_by)
+    handlers = List.wrap(execution_context(assigns.execution, :handlers))
 
     lines =
       [
-        answered_line(answered, own_id),
+        answered_line(answered, own_id, names),
         error_line(error),
-        if(handled,
-          do: {:handled, "Handled by the On error of #{stop_pipeline_name(handled, own_id)}"}
-        )
+        handlers_line(handlers, own_id, names),
+        handled_line(handled, handlers, own_id, names)
       ]
       |> Enum.reject(&is_nil/1)
 
@@ -880,19 +890,19 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     """
   end
 
-  defp answered_line(%{} = by, own_id) do
+  defp answered_line(%{} = by, own_id, names) do
     step = detail(by, :step_id)
     pipeline = detail(by, :pipeline_id)
 
     {:answered,
      "Answered by #{if step, do: "step #{step}", else: "a step"}" <>
        if(pipeline && to_string(pipeline) != own_id,
-         do: " of #{stop_pipeline_name(pipeline, own_id)}",
+         do: " of #{stop_pipeline_name(pipeline, own_id, names)}",
          else: ""
        )}
   end
 
-  defp answered_line(_answered, _own_id), do: nil
+  defp answered_line(_answered, _own_id, _names), do: nil
 
   defp error_line(%{} = error) do
     step = detail(error, :step_id)
@@ -901,13 +911,45 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     {:error,
      "Error #{detail(error, :type) || "failed"}: #{detail(error, :message)}" <>
        if(step, do: " (step #{step})", else: "") <>
-       if(status, do: ", status #{status}", else: "")}
+       if(status, do: ", status #{status}", else: "") <>
+       cause_text(detail(error, :cause))}
   end
 
   defp error_line(_error), do: nil
 
-  defp stop_pipeline_name(id, own_id),
-    do: if(to_string(id) == own_id, do: "this pipeline", else: "pipeline #{id}")
+  # The error an On error step raised while handling another: the first
+  # one, which the handler was given.
+  defp cause_text(%{} = cause) do
+    step = detail(cause, :step_id)
+
+    "; while handling #{detail(cause, :type) || "an error"}: #{detail(cause, :message)}" <>
+      if(step, do: " (step #{step})", else: "")
+  end
+
+  defp cause_text(_cause), do: ""
+
+  # Every pipeline whose On error ran, in order.
+  defp handlers_line([], _own_id, _names), do: nil
+
+  defp handlers_line(handlers, own_id, names),
+    do:
+      {:handlers,
+       "On error tried: " <> Enum.map_join(handlers, ", ", &stop_pipeline_name(&1, own_id, names))}
+
+  # The On error that answered, or that none did once some were tried.
+  defp handled_line(nil, [], _own_id, _names), do: nil
+  defp handled_line(nil, _handlers, _own_id, _names), do: {:handled, "No On error answered"}
+
+  defp handled_line(handled, _handlers, own_id, names),
+    do: {:handled, "Answered by the On error of #{stop_pipeline_name(handled, own_id, names)}"}
+
+  defp stop_pipeline_name(id, own_id, names) do
+    cond do
+      to_string(id) == own_id -> "this pipeline"
+      name = Map.get(names, to_string(id)) -> name
+      true -> "pipeline #{id}"
+    end
+  end
 
   @doc """
   An expanded row of the Executions tab, laid out like the Pipeline
@@ -988,9 +1030,19 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
   @doc """
   The body of the Pipeline Executions modal, opened from an exchange (the
-  monitor and the Search page): what the pipelines changed on the exchange
-  (`ExchangeChanges.changes/1`) beside each pipeline's steps and execution
-  details. Two columns from `xl`, stacked below.
+  monitor and the Search page).
+
+  The executions are the pipelines of one cascade in chain order
+  (`ExchangeChanges.in_chain_order/1`), and each one after the first ran
+  inside the one before it, through its Continue. So they nest: a card per
+  pipeline holds its Before and Implementation steps, then the next
+  pipeline's card, then its After steps, which ran on the response on its
+  way back out. What the exchange shares (method, times, ids, how its steps
+  ended) is said once above the cards. A card's step sections are folded
+  except on the innermost card, where the response came from, on the card
+  that answered and wherever a step failed. What the pipelines changed
+  (`ExchangeChanges.changes/1`) sits beside the cards from `xl`, below
+  them under it.
   """
   attr :executions, :list, required: true
   attr :changes, :map, default: nil, doc: "`ExchangeChanges.load/4`'s answer"
@@ -998,41 +1050,402 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   attr :return_to, :string, default: nil
 
   def pipeline_executions_modal_body(assigns) do
+    first = List.first(assigns.executions)
+
+    assigns =
+      assigns
+      |> assign(:first, first)
+      |> assign(:names, cascade_names(assigns.executions))
+      |> assign(:answered_id, first && answering_pipeline_id(first))
+
     ~H"""
     <p :if={@executions == []} class="text-sm text-gray-500 dark:text-gray-300">
       No pipeline executions found for this exchange.
     </p>
-    <div
-      :if={@executions != []}
-      id="pipeline-executions-modal-content"
-      class="grid grid-cols-1 xl:grid-cols-2 gap-6"
-    >
-      <%!-- Each pipeline's execution details on the left; its steps and
-           what changed on the right, as in the pipeline editor's preview;
-           stacked below xl. --%>
-      <div class="min-w-0 space-y-6 divide-y divide-gray-200 dark:divide-gray-700">
-        <div :for={execution <- @executions} class="pt-6 first:pt-0">
-          <.pipeline_execution_details
-            execution={execution}
-            timezone={@timezone}
+    <div :if={@executions != []} id="pipeline-executions-modal-content" class="space-y-4">
+      <.cascade_header execution={@first} names={@names} timezone={@timezone} />
+      <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        <div id="pipeline-executions-cascade" class="min-w-0">
+          <.cascade_card
+            executions={@executions}
+            answered_id={@answered_id}
             return_to={@return_to}
-            show_action_buttons={false}
-            url_transformation={false}
-            show_steps={false}
-            stacked
           />
         </div>
-      </div>
-      <div class="min-w-0 space-y-6">
-        <div class="space-y-6 divide-y divide-gray-200 dark:divide-gray-700">
-          <div :for={execution <- @executions} class="pt-6 first:pt-0">
-            <.steps_section execution={execution} />
-          </div>
+        <div class="min-w-0">
+          <ExchangeChanges.changes :if={@changes} id="pipeline-changes" changes={@changes} />
         </div>
-        <ExchangeChanges.changes :if={@changes} id="pipeline-changes" changes={@changes} />
       </div>
     </div>
     """
+  end
+
+  @doc """
+  The execution whose pipeline the modal's Edit Pipeline opens: the
+  innermost pipeline of the cascade that still exists, the one that most
+  often made the response. nil when none does.
+  """
+  def edit_target_execution(executions) when is_list(executions) do
+    executions
+    |> Enum.filter(&loaded?(Map.get(&1, :pipeline)))
+    |> List.last()
+  end
+
+  # What every execution of a cascade shares, said once.
+  attr :execution, :map, required: true
+  attr :names, :map, required: true
+  attr :timezone, :string, required: true
+
+  defp cascade_header(assigns) do
+    ~H"""
+    <div
+      id="pipeline-executions-header"
+      class="pb-4 border-b border-gray-200 dark:border-gray-700 space-y-2"
+    >
+      <div class="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-gray-700 dark:text-gray-300">
+        <.method_badge :if={@execution.method} method={@execution.method} />
+        <span title={"Executed at (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}>
+          <span class="text-gray-500 dark:text-gray-400">Executed</span>
+          <span class="font-mono">
+            {FormatHelpers.format_timestamp(@execution.inserted_at, @timezone)}
+          </span>
+        </span>
+        <span>
+          <span class="text-gray-500 dark:text-gray-400">Engine</span>
+          <span class="font-mono">
+            {FormatHelpers.format_duration_us(@execution.execution_time_us)}
+          </span>
+          <span
+            :if={execution_evaluation_time_us(@execution)}
+            class="text-gray-500 dark:text-gray-400"
+          >
+            (evaluation {FormatHelpers.format_duration_us(execution_evaluation_time_us(@execution))})
+          </span>
+        </span>
+        <.execution_mode_badge
+          :if={execution_evaluation_mode(@execution)}
+          mode={execution_evaluation_mode(@execution)}
+          version={execution_compiled_version(@execution)}
+          subject="pipeline"
+        />
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-x-6">
+        <.details_field
+          :if={@execution.exchange_id}
+          label="Exchange ID"
+          value={@execution.exchange_id}
+          id="pipeline-executions-exchange-id"
+          monospace
+          copy
+        />
+        <.details_field
+          :if={@execution.request_id}
+          label="Request ID"
+          value={@execution.request_id}
+          id="pipeline-executions-request-id"
+          monospace
+          copy
+        />
+      </div>
+      <.execution_stop
+        id="pipeline-executions-stop"
+        execution={@execution}
+        names={@names}
+        own={false}
+      />
+    </div>
+    """
+  end
+
+  # One pipeline of the cascade, holding the rest of it between its
+  # request-side and response-side steps. The chevron beside its name
+  # collapses the card to its header: its own steps and details hide, the
+  # inner pipelines stay, so an outer pipeline can be put out of the way
+  # of the one being read. The state is the browser's (`JS`), kept across
+  # re-renders.
+  attr :executions, :list, required: true, doc: "this pipeline's execution, then the inner ones"
+  attr :answered_id, :string, default: nil
+  attr :return_to, :string, default: nil
+
+  defp cascade_card(assigns) do
+    [execution | inner] = assigns.executions
+    steps = steps_with_body_outcomes(execution)
+
+    answered? =
+      assigns.answered_id != nil and assigns.answered_id == to_string(execution.pipeline_id)
+
+    innermost? = inner == []
+    {outer_groups, back_groups} = card_groups(steps)
+
+    assigns =
+      assign(assigns,
+        execution: execution,
+        inner: inner,
+        answered?: answered?,
+        innermost?: innermost?,
+        unfold?: innermost? or answered?,
+        dom: "pipeline-execution-card-#{execution.id}",
+        outer_groups: outer_groups,
+        back_groups: back_groups,
+        step_count: length(steps)
+      )
+
+    ~H"""
+    <section
+      id={"pipeline-execution-card-#{@execution.id}"}
+      data-pipeline-card
+      data-pipeline-id={@execution.pipeline_id}
+      data-answered={to_string(@answered?)}
+      data-innermost={to_string(@innermost?)}
+      class={[
+        "rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900/60 p-3 space-y-2",
+        @answered? && "border-l-4 border-l-green-500"
+      ]}
+    >
+      <header class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          id={"#{@dom}-toggle"}
+          aria-expanded="true"
+          aria-controls={"#{@dom}-request #{@dom}-response"}
+          title="Collapse or expand this pipeline's own steps"
+          phx-click={
+            JS.toggle(to: "##{@dom}-request")
+            |> JS.toggle(to: "##{@dom}-response")
+            |> JS.toggle_class("-rotate-90", to: "##{@dom}-chevron")
+            |> JS.toggle_attribute({"aria-expanded", "true", "false"})
+          }
+          class="inline-flex items-center gap-1 text-left rounded hover:bg-gray-100 dark:hover:bg-gray-800 -ml-1 px-1"
+        >
+          <.icon
+            id={"#{@dom}-chevron"}
+            name="hero-chevron-down"
+            class="w-4 h-4 text-gray-500 dark:text-gray-400 transition-transform duration-150"
+          />
+          <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
+            {get_pipeline_name(@execution)}
+          </h3>
+        </button>
+        <span
+          :if={loaded?(@execution.pipeline)}
+          title="Priority"
+          class="px-1.5 py-0.5 rounded text-xs font-mono bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300"
+        >
+          prio {@execution.pipeline.priority}
+        </span>
+        <span
+          :if={@answered?}
+          data-answered-badge
+          class="px-1.5 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300"
+        >
+          answered
+        </span>
+        <span
+          :if={@execution.success == false}
+          class="px-1.5 py-0.5 rounded text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300"
+        >
+          failed
+        </span>
+        <span class="text-xs text-gray-500 dark:text-gray-400">
+          {@step_count} {if @step_count == 1, do: "step", else: "steps"}
+        </span>
+        <.link
+          :if={loaded?(@execution.pipeline)}
+          id={"pipeline-execution-card-#{@execution.id}-edit"}
+          navigate={
+            pipeline_edit_path(@execution.pipeline.id, @execution.pipeline.tenant_id, @return_to)
+          }
+          data-return-to-current
+          title="Edit pipeline"
+          aria-label={"Edit #{@execution.pipeline.name}"}
+          class="ml-auto inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
+        >
+          <.icon name="hero-pencil" class="w-3.5 h-3.5" /> Edit
+        </.link>
+      </header>
+
+      <div id={"#{@dom}-request"} class="space-y-2">
+        <.callout :if={@execution.error_message} kind={:error} icon="hero-exclamation-triangle">
+          <:title>Execution Error</:title>
+          {@execution.error_message}
+        </.callout>
+
+        <p :if={@step_count == 0} class="text-xs text-gray-500 dark:text-gray-300">
+          No steps recorded.
+        </p>
+
+        <.card_step_group
+          :for={group <- @outer_groups}
+          execution={@execution}
+          group={group}
+          open={@unfold? or group_failed?(group)}
+        />
+      </div>
+
+      <div
+        :if={@inner != []}
+        data-inner-pipelines
+        class="pl-3 border-l-2 border-gray-200 dark:border-gray-700"
+      >
+        <.cascade_card executions={@inner} answered_id={@answered_id} return_to={@return_to} />
+      </div>
+
+      <div id={"#{@dom}-response"} class="space-y-2">
+        <.card_step_group
+          :for={group <- @back_groups}
+          execution={@execution}
+          group={group}
+          open={@unfold? or group_failed?(group) or group.key == "on_error"}
+        />
+
+        <div :if={execution_body(@execution)} class="pt-1">
+          <.body_transformation execution={@execution} details={execution_body(@execution)} />
+        </div>
+
+        <details
+          id={"#{@dom}-details"}
+          phx-mounted={JS.ignore_attributes(["open"])}
+          class="text-xs"
+        >
+          <summary class="cursor-pointer select-none text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200">
+            Details
+          </summary>
+          <div class="mt-2 space-y-2">
+            <.details_field
+              :if={loaded?(@execution.pipeline) && @execution.pipeline.description}
+              label="Pipeline Description"
+              value={@execution.pipeline.description}
+            />
+            <.details_field
+              label="Execution ID"
+              value={@execution.id}
+              id={"copy-execution-id-#{@execution.id}"}
+              monospace
+              copy
+            />
+            <.details_field
+              :if={@execution.pipeline_id}
+              label="Pipeline ID"
+              value={to_string(@execution.pipeline_id)}
+              id={"copy-pipeline-id-#{@execution.id}"}
+              monospace
+              copy
+            />
+          </div>
+        </details>
+      </div>
+    </section>
+    """
+  end
+
+  # One section of a card's steps, folded under its name and step ids.
+  attr :execution, :map, required: true
+  attr :group, :map, required: true
+  attr :open, :boolean, default: false
+
+  defp card_step_group(assigns) do
+    dom =
+      case assigns.group.key do
+        nil -> "steps-#{assigns.execution.id}"
+        key -> "steps-#{assigns.execution.id}-#{key}"
+      end
+
+    assigns = assign(assigns, :dom, dom)
+
+    ~H"""
+    <details
+      id={@dom}
+      data-section={@group.key}
+      open={@open}
+      phx-mounted={JS.ignore_attributes(["open"])}
+    >
+      <summary class="cursor-pointer select-none text-xs text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
+        <span class="font-medium uppercase tracking-wide">{@group.label}</span>
+        <span class="ml-1 text-gray-500 dark:text-gray-400">
+          ({length(@group.steps)}) {group_names(@group.steps)}
+        </span>
+      </summary>
+      <div class="mt-2 pl-2">
+        <.step_outcomes
+          id={"#{@dom}-list"}
+          steps={@group.steps}
+          vars_scope={Map.get(@execution, :tenant_id)}
+        />
+      </div>
+    </details>
+    """
+  end
+
+  @card_sections [
+    {"before", "Before"},
+    {"implementation", "Implementation"},
+    {"after", "After"},
+    {"on_error", "On error"}
+  ]
+
+  # A card's steps by section: the request side (Before, Implementation),
+  # drawn above the inner pipelines, and the response side (After, On
+  # error), below them. A record from before the sections names
+  # `on_receive` and `on_send`, which ran in the same places; one whose
+  # steps name no section at all is one list above the inner pipelines.
+  defp card_groups(steps) do
+    if Enum.any?(steps, &card_section/1) do
+      by_section = Enum.group_by(steps, &(card_section(&1) || "before"))
+
+      groups =
+        for {key, label} <- @card_sections,
+            list = Map.get(by_section, key, []),
+            list != [],
+            do: %{key: key, label: label, steps: list}
+
+      Enum.split_with(groups, &(&1.key in ["before", "implementation"]))
+    else
+      {if(steps == [], do: [], else: [%{key: nil, label: "Steps", steps: steps}]), []}
+    end
+  end
+
+  defp card_section(step) when is_map(step) do
+    case section_of(detail(step, :path)) do
+      section when section in ["before", "on_receive"] -> "before"
+      "implementation" -> "implementation"
+      section when section in ["after", "on_send"] -> "after"
+      "on_error" -> "on_error"
+      _other -> nil
+    end
+  end
+
+  defp card_section(_step), do: nil
+
+  defp group_failed?(group),
+    do: Enum.any?(group.steps, &(is_map(&1) and to_string(detail(&1, :outcome)) == "failed"))
+
+  # The steps' ids (or plugin names), so a folded section still says what
+  # is in it.
+  defp group_names(steps) do
+    steps
+    |> Enum.filter(&is_map/1)
+    |> Enum.map(&(step_id(detail(&1, :id)) || detail(&1, :plugin)))
+    |> Enum.reject(&is_nil/1)
+    |> Enum.map_join(", ", &to_string/1)
+  end
+
+  # The pipeline that answered the exchange: the On error that answered,
+  # else the step's pipeline (`answered_by`). Every execution of a cascade
+  # records the same.
+  defp answering_pipeline_id(execution) do
+    case execution_context(execution, :handled_by) ||
+           (execution_context(execution, :answered_by) &&
+              detail(execution_context(execution, :answered_by), :pipeline_id)) do
+      nil -> nil
+      id -> to_string(id)
+    end
+  end
+
+  # Pipeline id => name, for the lines that name a pipeline of the cascade.
+  defp cascade_names(executions) do
+    executions
+    |> Enum.filter(&Map.get(&1, :pipeline_id))
+    |> Map.new(&{to_string(&1.pipeline_id), get_pipeline_name(&1)})
   end
 
   # Helper functions
@@ -1234,14 +1647,19 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   only hand one out when some body step of the section streams: holding is
   the norm, so it is only worth saying beside one that streams. `title`
   replaces the streaming pill's title (the preview, which always holds the
-  body). It uses `<.icon>`: no stream row renders it, `step_outcomes/1`
-  gets a `streaming` map only from the editor's preview.
+  body). A Script step that reads and writes no body gets `:head`
+  instead: it runs on the head, before the body, and holds nothing,
+  whichever mode it is in. It uses `<.icon>`: no stream row renders it,
+  `step_outcomes/1` gets a `streaming` map only from the editor's preview.
   """
   attr :dom, :string,
     required: true,
-    doc: "the id prefix; the pill is `<dom>-streams` or `<dom>-holds`"
+    doc: "the id prefix; the pill is `<dom>-streams`, `<dom>-holds` or `<dom>-head`"
 
-  attr :streams, :any, required: true, doc: "`true` or `{:holds, reason}`"
+  attr :streams, :any,
+    required: true,
+    doc: "`true`, `{:holds, reason}`, or `:head` for a Script step that reads and writes no body"
+
   attr :title, :string, default: nil
 
   def streaming_cue(%{streams: true} = assigns) do
@@ -1254,6 +1672,22 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       class="inline-flex items-center gap-0.5 align-middle ml-1 px-1.5 py-0.5 rounded text-xs font-normal bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
     >
       <.icon name="hero-arrows-right-left" class="w-3 h-3" /> streams
+    </span>
+    """
+  end
+
+  # A Script step that reads and writes no body runs on the head, before
+  # the body arrives, and holds nothing, whatever its mode says.
+  def streaming_cue(%{streams: :head} = assigns) do
+    ~H"""
+    <span
+      id={"#{@dom}-head"}
+      data-head
+      title="Reads and writes no body: runs on the head, before the body arrives, and holds nothing"
+      aria-label="Runs on the head"
+      class="inline-flex items-center gap-0.5 align-middle ml-1 px-1.5 py-0.5 rounded text-xs font-normal bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+    >
+      <.icon name="hero-bolt" class="w-3 h-3" /> runs on the head
     </span>
     """
   end
@@ -1347,7 +1781,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   attr :streaming, :map,
     default: %{},
     doc:
-      "step id => `true` or `{:holds, reason}` (`ReactiveProxy.Plugin.streams/2`): the step's row carries `streaming_cue/1` (the editor's preview)"
+      "step id => `true`, `{:holds, reason}` (`ReactiveProxy.Plugin.streams/2`) or `:head`: the step's row carries `streaming_cue/1` (the editor's preview)"
 
   attr :streams_title, :string,
     default: nil,
@@ -1384,6 +1818,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         data-step-outcome={row.outcome}
         data-depth={row.depth}
         data-section={row.section}
+        data-side={row.side}
         class={[
           "py-2 first:pt-0",
           depth_class(row.depth),
@@ -1443,6 +1878,16 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             class="px-1.5 py-0.5 rounded text-xs font-medium bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200"
           >
             On error
+          </span>
+          <%!-- The side a step ran on: Before (request), After (response),
+               or the own Implementation steps'. --%>
+          <span
+            :if={row.section != "on_error" and row.side}
+            id={"#{@id}-#{row.position}-side"}
+            data-step-side={row.side}
+            class="px-1.5 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+          >
+            {row.side}
           </span>
           <span
             :if={@step_state != [] and stated?(row, @controls_for)}
@@ -1640,6 +2085,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       name: step_row_name(type, plugin),
       depth: depth(detail(step, :path)),
       section: to_string(detail(step, :section) || section_of(detail(step, :path)) || ""),
+      side: step_side(step),
       note: container_note(outcome, step),
       error_type: detail(step, :error_type),
       calls: calls,
@@ -2147,6 +2593,15 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   defp section_of(path) when is_binary(path), do: path |> String.split("/") |> List.first()
   defp section_of(_path), do: nil
 
+  # The side a step's outcome names (`side`, the runner's `:request` or
+  # `:response`), as text; nil for an older entry without one.
+  defp step_side(step) do
+    case detail(step, :side) do
+      side when side in [:request, :response, "request", "response"] -> to_string(side)
+      _none -> nil
+    end
+  end
+
   # Literal classes, so Tailwind sees them.
   defp depth_class(0), do: nil
   defp depth_class(1), do: "ml-4"
@@ -2302,18 +2757,18 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     end)
   end
 
-  # The pipeline's current nodes by path, `%{path => {section, node}}`, or
-  # nil when the pipeline is not loaded.
+  # The pipeline's current nodes by path, `%{path => {side, node}}`
+  # (`Flow.flatten_sided/1`; `:either` for the own Implementation steps,
+  # which make the response on the request), or nil when the pipeline is
+  # not loaded.
   defp step_definitions(execution) do
     if loaded?(Map.get(execution, :pipeline)) do
-      Sections.keys()
-      |> Enum.flat_map(fn section ->
-        execution.pipeline
-        |> Sections.get(section)
-        |> Node.flatten(section)
-        |> Enum.map(fn {node, path} -> {path, {section, node}} end)
+      execution.pipeline
+      |> Flow.flatten_sided()
+      |> Map.new(fn
+        {node, path, :implementation} -> {path, {:either, node}}
+        {node, path, side} -> {path, {side, node}}
       end)
-      |> Map.new()
     end
   end
 
@@ -2326,17 +2781,18 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
   defp body_step?(_step, _side, _definition), do: false
 
-  # A step of that side's section (On error's take either side): a
-  # Transform step with an action, or a Map or Script step (they have no
-  # list; the step itself is the body work).
-  defp body_definition?({section, definition}, side) when is_map(definition) do
+  # A step on that side (On error's and the own Implementation steps take
+  # either side): a Transform step with an action, or a Map or Script
+  # step (they have no list; the step itself is the body work).
+  defp body_definition?({node_side, definition}, side) when is_map(definition) do
     settings = detail(definition, :settings)
     plugin = to_string(detail(definition, :plugin))
 
     on_side? =
-      case Sections.direction(section) do
-        nil -> true
-        direction -> direction == to_string(side)
+      case node_side do
+        :request -> side == :request
+        response when response in [:response, :pivot] -> side == :response
+        _either_or_on_error -> true
       end
 
     case is_map(settings) && detail(settings, :actions) do

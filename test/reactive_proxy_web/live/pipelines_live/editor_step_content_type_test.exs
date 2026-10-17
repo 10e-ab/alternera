@@ -15,6 +15,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepContentTypeTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.MaskingFixtures
+  alias ReactiveProxy.PipelineFactory
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Proxy.HttpExchange
 
@@ -48,15 +50,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepContentTypeTest do
       Pipeline
       |> Ash.Changeset.for_create(
         :create,
-        Map.merge(
-          %{
-            tenant_id: tenant.id,
-            name: "Content Type #{System.unique_integer([:positive])}",
-            host_pattern: "types.example.com",
-            priority: 50,
-            source_exchange_id: exchange && exchange.id
-          },
-          sections
+        PipelineFactory.to_flow(
+          Map.merge(
+            %{
+              tenant_id: tenant.id,
+              name: "Content Type #{System.unique_integer([:positive])}",
+              host_pattern: "types.example.com",
+              priority: 50,
+              source_exchange_id: exchange && exchange.id,
+              on_receive: []
+            },
+            sections
+          )
         ),
         authorize?: false,
         tenant: tenant.id
@@ -73,7 +78,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepContentTypeTest do
     view
   end
 
-  defp add_step(view, list, plugin) do
+  # `:request` appends the step to Before, `:response` to After.
+  defp add_step(view, side, plugin) do
+    list = section(side)
+
     view
     |> element("#pipeline-add-step-#{list}")
     |> render_change(%{"_target" => ["add_step", list], "add_step" => %{list => plugin}})
@@ -81,9 +89,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepContentTypeTest do
     view
   end
 
-  defp content_type(view, section, index) do
+  defp section(:request), do: "before"
+  defp section(:response), do: "after"
+
+  defp content_type(view, side, index) do
     view
-    |> element("#pipeline-step-#{section}-#{index}-content-type")
+    |> element("#pipeline-step-#{section(side)}-#{index}-content-type")
     |> render()
     |> LazyHTML.from_fragment()
     |> LazyHTML.attribute("value")
@@ -101,47 +112,48 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepContentTypeTest do
   test "a new Transform starts with its side's content type", ctx do
     view = open(ctx.conn, pipeline(ctx.tenant, ctx.exchange))
 
-    add_step(view, "on_receive", "transform")
-    assert content_type(view, "on_receive", 0) == "application/json"
+    add_step(view, :request, "transform")
+    assert content_type(view, :request, 0) == "application/json"
 
-    add_step(view, "on_send", "transform")
-    assert content_type(view, "on_send", 0) == "application/xml"
+    add_step(view, :response, "transform")
+    assert content_type(view, :response, 0) == "application/xml"
   end
 
   test "a new Respond starts with the response's content type, on either side", ctx do
     view = open(ctx.conn, pipeline(ctx.tenant, ctx.exchange))
 
-    add_step(view, "on_receive", "respond")
-    assert content_type(view, "on_receive", 0) == "application/xml"
+    add_step(view, :request, "respond")
+    assert content_type(view, :request, 0) == "application/xml"
 
-    add_step(view, "on_send", "respond")
-    assert content_type(view, "on_send", 0) == "application/xml"
+    add_step(view, :response, "respond")
+    assert content_type(view, :response, 0) == "application/xml"
   end
 
   test "an earlier step's content type is the one a new step sees", ctx do
     view = open(ctx.conn, pipeline(ctx.tenant, ctx.exchange, %{on_send: [@csv]}))
 
-    add_step(view, "on_send", "transform")
-    assert content_type(view, "on_send", 1) == "text/csv"
+    # After holds the CSV step: the new step comes after it.
+    add_step(view, :response, "transform")
+    assert content_type(view, :response, 1) == "text/csv"
 
     # The other side is untouched by it.
-    add_step(view, "on_receive", "transform")
-    assert content_type(view, "on_receive", 0) == "application/json"
+    add_step(view, :request, "transform")
+    assert content_type(view, :request, 0) == "application/json"
   end
 
   test "without an exchange the field starts empty", ctx do
     view = open(ctx.conn, pipeline(ctx.tenant, nil))
 
-    add_step(view, "on_receive", "transform")
-    assert content_type(view, "on_receive", 0) == ""
+    add_step(view, :request, "transform")
+    assert content_type(view, :request, 0) == ""
   end
 
   test "typing a content type stores it, trimmed; clearing it drops the setting", ctx do
     pipeline = pipeline(ctx.tenant, ctx.exchange)
     view = open(ctx.conn, pipeline)
-    add_step(view, "on_receive", "transform")
+    add_step(view, :request, "transform")
 
-    name = "pipeline-step-on_receive-0-content-type"
+    name = "pipeline-step-before-0-content-type"
     view |> element("##{name}") |> render_change(%{"_target" => [name], name => " text/plain "})
     save(view, pipeline)
 
@@ -149,7 +161,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepContentTypeTest do
 
     # A save leaves the editor; the stored step opens with its content type.
     view = open(ctx.conn, pipeline)
-    assert content_type(view, "on_receive", 0) == "text/plain"
+    assert content_type(view, :request, 0) == "text/plain"
 
     view |> element("##{name}") |> render_change(%{"_target" => [name], name => ""})
     save(view, pipeline)
@@ -170,6 +182,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepContentTypeTest do
     |> render_submit()
   end
 
-  defp stored(pipeline, tenant),
-    do: Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id).on_receive
+  # The stored steps of Before.
+  defp stored(pipeline, tenant) do
+    Pipeline
+    |> Ash.get!(pipeline.id, authorize?: false, tenant: tenant.id)
+    |> Flow.split()
+    |> Map.fetch!(:request)
+  end
 end

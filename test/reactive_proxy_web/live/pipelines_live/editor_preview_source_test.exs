@@ -14,6 +14,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewSourceTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Partition.UUIDv7
+  alias ReactiveProxy.PipelineFactory
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Repo
@@ -75,7 +76,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewSourceTest do
           ]
         },
         attrs
-      ),
+      )
+      |> PipelineFactory.to_flow(),
       authorize?: false,
       tenant: tenant.id
     )

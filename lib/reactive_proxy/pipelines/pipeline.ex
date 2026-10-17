@@ -3,17 +3,20 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
   A pipeline matches traffic and runs its steps on it.
 
   The match is a host pattern and conditions; pipelines are evaluated in
-  priority order (then name), and the first match ends evaluation unless
-  `continue` is set, in which case later pipelines are matched against the
-  request as the earlier ones left it.
+  priority order (then name). Matched pipelines nest: a pipeline whose
+  Implementation is a Continue step lets the next matched one run inside
+  it, and the first one whose Implementation is an Upstream step, or its
+  own steps, ends the set.
 
-  Its steps sit in three sections (`Pipelines.Sections`): On receive,
-  On send and On error, each a tree of nodes (`Pipelines.Node`): plugin
-  steps and the containers `choice` and `try`. Each step has a step id,
-  names a plugin by its plugin id (`ReactiveProxy.Plugins`), carries that
-  plugin's settings and may carry a description, an error policy and a
-  timeout (`Pipelines.Step`); `Changes.ValidateSections` checks them on
-  every write and `Pipelines.Runner` runs them. `deadline_ms` is the
+  Its steps are in three sections, Before, Implementation and After, plus
+  On error (`Pipelines.Flow`), each a tree of nodes (`Pipelines.Node`):
+  plugin steps and the containers `choice` and `try`. Before runs on the
+  request; Implementation is a pivot step (Continue or Upstream) or the
+  steps that make the response; After runs on the response. Each step has a
+  step id, names a plugin by its plugin id (`ReactiveProxy.Plugins`),
+  carries that plugin's settings and may carry a description, an error
+  policy and a timeout (`Pipelines.Step`); `Changes.ValidateSections`
+  checks them on every write and `Pipelines.Runner` runs them. `deadline_ms` is the
   pipeline's budget of step time per exchange. `body_max_bytes` is the
   largest body its body steps take and `over_limit` what happens to a
   body over it (refuse or bypass; bypass only up to 16 MiB, since it
@@ -119,10 +122,10 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         :host_pattern,
         :priority,
         :enabled,
-        :continue,
         :conditions,
-        :on_receive,
-        :on_send,
+        :before,
+        :implementation,
+        :after,
         :on_error,
         :deadline_ms,
         :body_max_bytes,
@@ -151,6 +154,9 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
           changeset
         end
       end
+
+      # No implementation given: the default for where its requests come in.
+      change ReactiveProxy.Pipelines.Changes.DefaultFlow
 
       # A copy of the linked exchange, when one is given.
       change ReactiveProxy.Pipelines.Changes.SnapshotLinkedExchange
@@ -243,10 +249,10 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         :host_pattern,
         :priority,
         :enabled,
-        :continue,
         :conditions,
-        :on_receive,
-        :on_send,
+        :before,
+        :implementation,
+        :after,
         :on_error,
         :deadline_ms,
         :body_max_bytes,
@@ -346,8 +352,9 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       Check a pipeline as a save would, without saving: the same checks the
       create action runs (or, with pipeline_id, the update action against
       that stored pipeline: only the given fields change). Returns valid,
-      errors (each with field, section, node and message) and sections (as
-      save would store them, every node with its id).
+      errors (each with field, section, node and message), warnings, and
+      the sections and On error as save would store them, every node with its
+      id.
       """
 
       argument :pipeline_id, :uuid do
@@ -359,10 +366,10 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       argument :host_pattern, :string
       argument :priority, :integer
       argument :enabled, :boolean
-      argument :continue, :boolean
       argument :conditions, {:array, :map}
-      argument :on_receive, {:array, :map}
-      argument :on_send, {:array, :map}
+      argument :before, {:array, :map}
+      argument :implementation, {:array, :map}
+      argument :after, {:array, :map}
       argument :on_error, {:array, :map}
       argument :deadline_ms, :integer
       argument :body_max_bytes, :integer
@@ -396,8 +403,9 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       argument :name, :string
       argument :host_pattern, :string
       argument :conditions, {:array, :map}
-      argument :on_receive, {:array, :map}
-      argument :on_send, {:array, :map}
+      argument :before, {:array, :map}
+      argument :implementation, {:array, :map}
+      argument :after, {:array, :map}
       argument :on_error, {:array, :map}
       argument :deadline_ms, :integer
       argument :body_max_bytes, :integer
@@ -477,10 +485,11 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       description """
       What a program needs to build a pipeline, read from the code that
       enforces it (Pipelines.Catalogue): plugins (id, name, description,
-      licence feature, whether this installation may use it, the sections it
-      may sit in, whether a timeout stops it, its phases and settings) and
-      vocabulary (location kinds with the sections they may be read and
-      written in, condition types and operators, error types, limits).
+      licence feature, whether this installation may use it, the sides of
+      the sections it may stand in, whether a timeout stops it, its phases and
+      settings) and vocabulary (location kinds with the sides they may be
+      read and written on, condition types and operators, error types,
+      limits).
       """
 
       run fn _input, _context -> {:ok, Catalogue.describe()} end
@@ -616,34 +625,35 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       public? true
     end
 
-    attribute :continue, :boolean do
-      allow_nil? false
-      default false
-      public? true
-    end
-
     attribute :conditions, {:array, :map} do
       default []
       public? true
     end
 
-    # The three sections (`Pipelines.Sections`), each a tree of nodes: plugin
-    # steps (`Pipelines.Step`) and `choice` / `try` containers
-    # (`Pipelines.Node`). The section is the steps' phase.
-    attribute :on_receive, {:array, :map} do
+    # The sections (`Pipelines.Flow`): trees of nodes, plugin steps
+    # (`Pipelines.Step`) and `choice` / `try` containers (`Pipelines.Node`).
+    attribute :before, {:array, :map} do
       allow_nil? false
       default []
       public? true
 
-      description ~s|Nodes run on the request (head, then body), before the upstream. A node is a step {"plugin": plugin id, "settings": that plugin's settings (no "direction": the section is the phase), "id": step id, "description": text, "enabled": false to keep it without running it, "on_error": "continue" to record a failure and go on (default: fail, which goes to the nearest try, else On error, else answers 502), "timeout_ms": 1..600000 (default 10000)}, a choice {"type": "choice", "id", "branches": [{"when": [conditions], "steps": [nodes]}], "otherwise": [nodes]} or a try {"type": "try", "id", "steps": [nodes], "catches": [{"errors": [error types], "when": [conditions], "steps": [nodes], "then": "continue" or "propagate"}]}. Branch and catch conditions use the match vocabulary (whose header conditions read the request) plus "var", "response_status", "response_header" ({"name", "operator", "value"}, read from the response) and "error"; no body conditions. Ids are slugs, unique across the pipeline; <plugin>-<n>, choice-<n> or try-<n> when left out.|
+      description ~s|Nodes run on the request (head, then body), before the implementation. No Continue or Upstream here. A node is a step {"plugin": plugin id, "settings": that plugin's settings (no "direction": the section gives it), "id": step id, "description": text, "enabled": false to keep it without running it, "on_error": "continue" to record a failure and go on (default: fail, which goes to the nearest try, else On error, else answers 502), "timeout_ms": 1..600000 (default 10000)}, a choice {"type": "choice", "id", "branches": [{"when": [conditions], "steps": [nodes]}], "otherwise": [nodes]} or a try {"type": "try", "id", "steps": [nodes], "catches": [{"errors": [error types], "when": [conditions], "steps": [nodes], "then": "continue" or "propagate"}]}. Branch and catch conditions use the match vocabulary (whose header conditions read the request) plus "var", "response_status", "response_header" ({"name", "operator", "value"}, read from the response, not in before) and "error"; no body conditions. Ids are slugs, unique across the pipeline; <plugin>-<n>, choice-<n> or try-<n> when left out.|
     end
 
-    attribute :on_send, {:array, :map} do
+    attribute :implementation, {:array, :map} do
       allow_nil? false
       default []
       public? true
 
-      description "Nodes run on the response (head, then body), as on_receive describes them; also on an answer a pipeline gave (Respond)."
+      description ~s|Where the response comes from: either one pivot step, {"plugin": "continue"} (run the next matched pipeline, then the upstream; the proxy's 404 on a site with no upstream) or {"plugin": "upstream"} (call the site's upstream now; the matched set ends), with no settings, optionally as the only step of a try whose catches handle what fails behind it (inner pipelines, the upstream); or the pipeline's own nodes, which make the response: what they write to response_status, response_headers and response_body, else the last producing step's output (a Request: status, body and Content-Type; a Script: what it returned); nothing produced fails with no_response. Own nodes end the matched set. Omitted on create: [{"plugin": "upstream"}] when no reverse site's hostname matches the host pattern (the forward proxy), [{"plugin": "continue"}] on a reverse site with an upstream, [] on a site with no upstream. A Call to this pipeline runs its before, own implementation nodes and after and skips a pivot. Nodes as in before.|
+    end
+
+    attribute :after, {:array, :map} do
+      allow_nil? false
+      default []
+      public? true
+
+      description ~s|Nodes run on the response (head, then body), whichever made it: the upstream, an inner pipeline or this pipeline's own implementation. Response sides run innermost first. No Continue or Upstream here. Nodes as in before.|
     end
 
     attribute :on_error, {:array, :map} do
@@ -651,7 +661,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       default []
       public? true
 
-      description "Nodes run when an error no try caught reaches the pipeline (also from a later pipeline of the cascade that has none, and for upstream failures), in the phase the error happened in; error.type, error.message, error.status are readable. Usually ends in a Respond step; without an answer the exchange gets 502."
+      description "Nodes run when an error no try caught reaches the pipeline, in the phase the error happened in; error.type, error.message, error.status and error.cause (the error an inner On error was handling when it failed itself) are readable. On error runs innermost first: one that finishes without answering passes the error to the next outer pipeline's, one that fails passes its own error. Usually ends in a Respond step; when none answers the exchange gets 502. An On error's answer gets the response sides of the pipelines outside it, never its own."
     end
 
     attribute :deadline_ms, :integer do
@@ -750,7 +760,9 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
 
     calculate :steps_count,
               :integer,
-              expr(length(on_receive) + length(on_send) + length(on_error))
+              expr(
+                length(before) + length(implementation) + length(^ref(:after)) + length(on_error)
+              )
 
     calculate :callers, {:array, :map}, Calculations.Callers do
       public? true

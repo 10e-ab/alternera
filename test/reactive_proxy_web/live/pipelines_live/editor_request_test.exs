@@ -15,6 +15,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRequestTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.PipelineFactory
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Proxy.HttpExchange
 
@@ -58,14 +60,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRequestTest do
     Pipeline
     |> Ash.Changeset.for_create(
       :create,
-      Map.merge(
-        %{
-          tenant_id: tenant.id,
-          name: "Main #{System.unique_integer([:positive])}",
-          host_pattern: "main.example.com",
-          priority: 50
-        },
-        attrs
+      PipelineFactory.to_flow(
+        Map.merge(
+          %{
+            tenant_id: tenant.id,
+            name: "Main #{System.unique_integer([:positive])}",
+            host_pattern: "main.example.com",
+            priority: 50,
+            on_receive: []
+          },
+          attrs
+        )
       ),
       authorize?: false,
       tenant: tenant.id
@@ -85,9 +90,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRequestTest do
   defp stored(pipeline, tenant),
     do: Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
 
-  defp add_step(view, plugin, list \\ "on_receive") do
+  # The stored steps of Before.
+  defp request_steps(pipeline, tenant),
+    do: stored(pipeline, tenant) |> Flow.split() |> Map.fetch!(:request)
+
+  # Appends the step to Before, on the request side.
+  defp add_step(view, plugin) do
+    list = "before"
+
     view
-    |> element("#pipeline-add-step-#{list}")
+    |> element("#pipeline-add-step-before")
     |> render_change(%{"_target" => ["add_step", list], "add_step" => %{list => plugin}})
   end
 
@@ -109,7 +121,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRequestTest do
     |> render_submit()
   end
 
-  @card "pipeline-step-on_receive-0"
+  @card "pipeline-step-before-0"
 
   test "renders its fields with the new step's defaults, and the step's Timeout", %{
     conn: conn,
@@ -239,7 +251,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRequestTest do
     save(view, pipeline)
 
     assert [%{"plugin" => "request", "settings" => settings}] =
-             stored(pipeline, tenant).on_receive
+             request_steps(pipeline, tenant)
 
     assert settings == %{
              "method" => "POST",
@@ -278,7 +290,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRequestTest do
       save(view, pipeline)
 
       assert [%{"plugin" => "request", "settings" => settings}] =
-               stored(pipeline, tenant).on_receive
+               request_steps(pipeline, tenant)
 
       settings
     end
@@ -407,7 +419,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRequestTest do
       save(view, pipeline)
 
       assert [%{"plugin" => "request", "settings" => settings}] =
-               stored(pipeline, tenant).on_receive
+               request_steps(pipeline, tenant)
 
       assert settings["targets"] == [
                %{"output" => "body", "to" => %{"in" => "vars", "name" => "response"}},
@@ -469,7 +481,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRequestTest do
       type_into(view, "#{@card}-url", "https://api.example.test/lookup/v2")
       save(view, pipeline)
 
-      assert [%{"settings" => settings}] = stored(pipeline, tenant).on_receive
+      assert [%{"settings" => settings}] = request_steps(pipeline, tenant)
 
       assert settings["targets"] == [
                %{"output" => "body", "to" => %{"in" => "vars", "name" => "lookup"}}
@@ -497,7 +509,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRequestTest do
       refute has_element?(view, "##{@card}-to-0-error")
       # Shown at its row, not in the step's error box.
       refute has_element?(view, "##{@card}-errors", "To row")
-      assert stored(pipeline, tenant).on_receive == []
+      assert request_steps(pipeline, tenant) == []
 
       # Removing the row clears the clash.
       view |> element("##{@card}-to-1-remove") |> render_click()

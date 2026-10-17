@@ -13,7 +13,7 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
   their outcomes are folded in here: an entry with the same path gains a
   key named after the phase (`response`, `request_body`, `response_body`)
   with the outcome, the plugin's summary and the error; a node the
-  request phase never visited (an On send step, an On error step) is
+  request phase never visited (a response-side step, an On error step) is
   appended as an entry of its own. A failed step marks the execution
   `success: false` with its error unless an earlier failure already did.
 
@@ -24,7 +24,18 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
   alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Pipelines.StepVars
 
-  @entry_keys [:id, :path, :section, :phase, :type, :error_type, :branch, :caught, :time_us]
+  @entry_keys [
+    :id,
+    :path,
+    :section,
+    :side,
+    :phase,
+    :type,
+    :error_type,
+    :branch,
+    :caught,
+    :time_us
+  ]
   @phases [:request, :request_body, :response, :response_body]
 
   @doc """
@@ -54,9 +65,11 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
 
   @doc """
   Records the stop a later phase left (`Pipelines.Runner.stop/1`): an
-  answer as `answered_by`, an uncaught error as `error` (and the
-  execution unsuccessful), the pipeline whose On error ran as
-  `handled_by`. A nil stop changes nothing.
+  answer as `answered_by`, an uncaught error as `error` (with its `cause`,
+  `Runner.Error.summary/1`; and the execution unsuccessful), the pipeline
+  whose On error answered as `handled_by` (nil when none did) and every
+  pipeline whose On error ran as `handlers`, in order. A nil stop changes
+  nothing.
   """
   @spec record_stop([map()], map() | nil) :: [map()]
   def record_stop(pipelines, nil), do: pipelines
@@ -68,6 +81,7 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
           summary =
             summary
             |> Map.put(:handled_by, Map.get(stop, :handled_by))
+            |> put_handlers(stop)
             |> put_stop(stop)
 
           data = %{data | summary: summary} |> mark_stop_failure(pipeline, stop)
@@ -78,6 +92,11 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
       end
     end)
   end
+
+  defp put_handlers(summary, %{handlers: handlers}) when is_list(handlers),
+    do: Map.put(summary, :handlers, handlers)
+
+  defp put_handlers(summary, _stop), do: summary
 
   defp put_stop(summary, %{status: :respond} = stop) do
     Map.put(summary, :answered_by, %{
@@ -109,6 +128,23 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
   defp mark_stop_failure(data, _pipeline, _stop), do: data
 
   @doc """
+  The outcomes On error's handlers left (`Pipelines.Runner.handle_error/5`,
+  `upstream_failure/5`: `outcomes_by_handler`), keyed as `record/3` takes
+  them: each handler's outcomes on its own pipeline. A handler that is not
+  among `applied` is left out.
+  """
+  @spec by_handler([map()], map()) :: %{optional(term()) => [map()]}
+  def by_handler(applied, %{outcomes_by_handler: by_handler}) when is_list(by_handler) do
+    for {handler_id, outcomes} <- by_handler,
+        pipeline = Enum.find(applied, &(key(&1) == handler_id)),
+        pipeline != nil,
+        into: %{},
+        do: {key(pipeline), outcomes}
+  end
+
+  def by_handler(_applied, _handled), do: %{}
+
+  @doc """
   Keys a pipeline the way `record/3` looks it up: the interpreted cache
   names its id `id`, the compiled payload `pipeline_id`.
   """
@@ -118,7 +154,7 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
   @doc """
   One outcome as an execution summary records it (`Pipelines.Runner`'s
   outcome, the keys a recording keeps): the step id (absent for a step
-  without one), `path`, `section`, `phase`, the plugin (or `type` for a
+  without one), `path`, `section`, `side`, `phase`, the plugin (or `type` for a
   container), the outcome, `time_us` (the step's own time, its calls'
   excluded; absent for a container and a step that did not run), the
   plugin's summary, the error and its type,
@@ -215,7 +251,8 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
     end
   end
 
-  defp entry(outcome), do: Map.drop(summary(outcome), [:id, :path, :section, :plugin, :type])
+  defp entry(outcome),
+    do: Map.drop(summary(outcome), [:id, :path, :section, :side, :plugin, :type])
 
   # `transform-1 (transform, response)` (step id, plugin id, phase), or
   # `transform (response)` for a step without a step id.

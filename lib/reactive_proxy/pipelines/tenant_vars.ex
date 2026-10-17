@@ -40,8 +40,8 @@ defmodule ReactiveProxy.Pipelines.TenantVars do
   require Logger
 
   alias ReactiveProxy.Licensing
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Node
-  alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.UnresolvedVariableError
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Plugins
@@ -373,24 +373,40 @@ defmodule ReactiveProxy.Pipelines.TenantVars do
   @doc """
   The texts of a pipeline that take references, each with the kind it
   allows (`check/2`): the settings every step's plugin names
-  (`templates/1`, with the direction its section gives it) and the values
-  of the match conditions and of every branch and catch condition (plain
-  only: a condition must not be a way to test a secret's value).
-  `sections` maps a section to its nodes; `conditions` are the match
-  conditions (nil when not part of the write).
+  (`templates/1`, with the direction its side of the flow gives it) and
+  the values of the match conditions and of every branch and catch
+  condition (plain only: a condition must not be a way to test a secret's
+  value). `lists` maps `flow` and `on_error` to their nodes; `conditions`
+  are the match conditions (nil when not part of the write).
   """
   @spec templates_of(map(), list() | nil) :: [{String.t(), :plain | :secret}]
-  def templates_of(sections, conditions \\ nil) do
-    in_sections =
-      Enum.flat_map(sections, fn {section, nodes} ->
-        nodes
-        |> List.wrap()
-        |> Node.walk(section, fn node, _path -> node_templates(node, section) end)
-        |> Enum.concat()
+  def templates_of(lists, conditions \\ nil) do
+    in_lists =
+      Enum.flat_map(lists, fn {key, nodes} ->
+        key
+        |> sided(List.wrap(nodes))
+        |> Enum.flat_map(fn {node, direction} ->
+          [node]
+          |> Node.walk(key, fn node, _path -> node_templates(node, direction) end)
+          |> Enum.concat()
+        end)
       end)
 
-    in_sections ++ condition_templates(conditions)
+    in_lists ++ condition_templates(conditions)
   end
+
+  # Each top-level node with the direction its section gives it, as the
+  # runner prepares it (`Flow.direction/1`): Before `request`, own
+  # Implementation steps `answer`, After `response` (and the catches of a
+  # Try around the pivot, which run on the response). On error is checked
+  # for the request.
+  defp sided(key, nodes) when key in [:implementation, "implementation"] do
+    direction = if Flow.pivot_kind(nodes) == nil, do: "answer", else: "response"
+    Enum.map(nodes, &{&1, direction})
+  end
+
+  defp sided(key, nodes) when key in [:after, "after"], do: Enum.map(nodes, &{&1, "response"})
+  defp sided(_key, nodes), do: Enum.map(nodes, &{&1, "request"})
 
   @doc "The values of `conditions` that take references, each plain only."
   @spec condition_templates(list() | nil) :: [{String.t(), :plain}]
@@ -404,15 +420,15 @@ defmodule ReactiveProxy.Pipelines.TenantVars do
 
   def condition_templates(_conditions), do: []
 
-  defp node_templates(%{} = node, section) do
+  defp node_templates(%{} = node, direction) do
     case Node.type(node) do
-      :step -> step_templates(node, section)
+      :step -> step_templates(node, direction)
       :choice -> node |> get(:branches) |> List.wrap() |> when_templates()
       :try -> node |> get(:catches) |> List.wrap() |> when_templates()
     end
   end
 
-  defp node_templates(_node, _section), do: []
+  defp node_templates(_node, _direction), do: []
 
   defp when_templates(entries) do
     Enum.flat_map(entries, fn
@@ -423,19 +439,19 @@ defmodule ReactiveProxy.Pipelines.TenantVars do
 
   @doc """
   The texts of one step that take references (its plugin's
-  `templates/1`), with the direction `section` gives a directional
-  plugin, as the runner prepares it.
+  `templates/1`), with `direction` (`"request"`, `"response"` or
+  `"answer"`) given to a directional plugin, as the runner prepares it.
   """
-  @spec step_templates(map(), atom() | String.t()) ::
+  @spec step_templates(map(), String.t()) ::
           [{String.t(), :plain | :secret} | {:unreadable, String.t()}]
-  def step_templates(step, section) do
+  def step_templates(step, direction) do
     with id when is_binary(id) <- get(step, :plugin),
          {:ok, plugin} <- Plugins.fetch(id),
          true <- function_exported?(plugin, :templates, 1),
          %{} = settings <- get(step, :settings) do
       settings =
         if Map.get(plugin.__plugin__(), :directional, false) == true,
-          do: Map.put(settings, "direction", Sections.direction(section) || "request"),
+          do: Map.put(settings, "direction", direction || "request"),
           else: settings
 
       plugin.templates(settings)

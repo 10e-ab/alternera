@@ -37,7 +37,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuideTest do
       assert text =~ "- #{id}:", "the guide does not describe the #{id} plugin"
     end
 
-    assert text =~ ~r/- configuration:.*Sections: On receive\./
+    # Where a plugin's steps stand is named by the sections now.
+    assert text =~ ~r/- configuration:.*Stands on: Before \(and Implementation's own steps\)\./
   end
 
   test "every shipped plugin has notes of its own" do

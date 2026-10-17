@@ -381,7 +381,13 @@ defmodule ReactiveProxy.Plugins.RequestRunTest do
     end
 
     test "writes that were not kept write nothing" do
-      entry = saved(%{"writes" => nil, "writes_kept" => false, "writes_bytes" => 70_000})
+      # A saved output now replays from its record when the record's body is
+      # whole (FR-073); the saved writes are the fallback for a cut body only,
+      # so the record here is cut too.
+      entry =
+        saved(%{"writes" => nil, "writes_kept" => false, "writes_bytes" => 70_000})
+        |> put_in(["record", "response", "body", "truncated"], true)
+
       result = run([step("a", settings())], %{dry_run?: true, step_outputs: %{"a" => entry}})
 
       refute Map.has_key?(result.exchange.vars, "result")
@@ -554,12 +560,14 @@ defmodule ReactiveProxy.Plugins.RequestRunTest do
              ]
     end
 
-    test "the list is checked: one row at least, the body to one place, no status in the body phase" do
+    test "the list is checked: the body to one place, no status in the body phase" do
       init = fn rows, direction ->
         Request.init(rows |> rows_settings() |> Map.put("direction", direction))
       end
 
-      assert {:error, ["Request: targets: add at least one row" <> _]} = init.([], "request")
+      # An empty list is allowed now (spec 056): a step may call for its
+      # side effect alone.
+      assert {:ok, %{targets: []}} = init.([], "request")
 
       assert {:error, ["Request: targets: the response body goes to one place"]} =
                init.([to_var("body", "a"), to_var("body", "b")], "request")

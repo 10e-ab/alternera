@@ -1,12 +1,16 @@
 defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
   @moduledoc """
-  The pipeline editor's three sections (On receive, On send, On
-  error): each lists its nodes with a picker (steps and containers) in its header;
-  a node moves up and down within its list and, through the
-  `SortableNodes` hook's `drop_node`, into another list; DOM ids follow
-  the node's path; Transform and Script editors have no "Runs on" field;
-  a save refusal is shown at the node it names, by step id; and save
-  writes the three sections and the deadline.
+  The pipeline editor's sections, Before, Implementation and After, and On
+  error: each lists its nodes with a picker (steps and containers) in its
+  header, except Implementation while it holds its pivot (Continue or
+  Upstream), a step card of its own; an empty Implementation's picker
+  offers the pivots first, and a Try that is its only node offers them in
+  its empty steps. A node
+  moves up and down within its list and, through the `SortableNodes` hook's
+  `drop_node`, into another list (never into an Implementation holding the
+  pivot); DOM ids follow the node's path; Transform and Script editors have
+  no "Runs on" field; a save refusal is shown at the node it names, by step
+  id; and save writes the sections, On error and the deadline.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
@@ -14,6 +18,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
   import ReactiveProxy.TestHelpers
   import ExUnit.CaptureLog
 
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Settings.Defaults
 
@@ -31,6 +36,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
     {:ok, conn: log_in_user(conn, user), tenant: tenant}
   end
 
+  @upstream %{"id" => "upstream", "plugin" => "upstream"}
+
+  # A pipeline given no sections gets Implementation `[Upstream]`.
   defp create_pipeline(tenant, attrs \\ %{}) do
     Pipeline
     |> Ash.Changeset.for_create(
@@ -40,7 +48,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
           tenant_id: tenant.id,
           name: "Sections #{System.unique_integer([:positive])}",
           host_pattern: "sections.example.com",
-          priority: 50
+          priority: 50,
+          implementation: [@upstream]
         },
         attrs
       ),
@@ -53,9 +62,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
   defp stored(pipeline, tenant),
     do: Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
 
+  defp step_ids(nodes), do: Enum.map(nodes, & &1["id"])
+
+  # `list` is the picker's list key: `before`, `implementation` (while it
+  # holds no pivot), `after` or `on_error`.
   defp add_step(view, plugin, list) do
     view
-    |> element("#pipeline-add-step-#{list}")
+    |> element("#pipeline-add-step-#{String.replace(list, "/", "-")}")
+    |> render_change(%{"_target" => ["add_step", list], "add_step" => %{list => plugin}})
+  end
+
+  # The pick of `plugin` for `list`, sent through the picker `picker`.
+  defp add_step_to(view, picker, list, plugin) do
+    view
+    |> element(picker)
     |> render_change(%{"_target" => ["add_step", list], "add_step" => %{list => plugin}})
   end
 
@@ -72,7 +92,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
     key = node_key(view, card)
 
     view
-    |> element("#pipeline-list-on_receive")
+    |> element("#pipeline-list-before")
     |> render_hook("drop_node", %{"key" => key, "list" => list, "index" => index})
   end
 
@@ -105,89 +125,303 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
     "settings" => %{"rewrites" => [%{"type" => "headers", "add" => %{"X-A" => "1"}}]}
   }
 
-  test "renders the three sections with their stored nodes, ids from the path", %{
+  defp header(id), do: Map.put(@header, "id", id)
+
+  test "renders the sections and On error with their stored nodes, ids from the path", %{
     conn: conn,
     tenant: tenant
   } do
     pipeline =
       create_pipeline(tenant, %{
-        on_receive: [Map.put(@header, "id", "req-a"), Map.put(@header, "id", "req-b")],
-        on_send: [Map.put(@header, "id", "res-a")],
+        before: [header("req-a"), header("req-b")],
+        implementation: [@upstream],
+        after: [header("res-a")],
         on_error: [%{"id" => "answer", "plugin" => "respond", "settings" => %{"status" => 503}}]
       })
 
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-    assert has_element?(view, "#pipeline-step-on_receive-0[data-path='on_receive/0']", "req-a")
-    assert has_element?(view, "#pipeline-step-on_receive-1", "req-b")
-    assert has_element?(view, "#pipeline-step-on_send-0", "res-a")
+    assert has_element?(view, "#pipeline-step-before-0[data-path='before/0']", "req-a")
+    assert has_element?(view, "#pipeline-step-before-1", "req-b")
+    assert has_element?(view, "#pipeline-step-implementation-0[data-plugin='upstream']")
+    assert has_element?(view, "#pipeline-step-after-0[data-path='after/0']", "res-a")
     assert has_element?(view, "#pipeline-step-on_error-0[data-plugin='respond']", "answer")
 
-    assert has_element?(view, "#pipeline-section-on_receive #pipeline-step-on_receive-0")
-    assert has_element?(view, "#pipeline-section-on_error #pipeline-step-on_error-0")
-    refute has_element?(view, "#pipeline-list-on_receive-empty")
-    refute has_element?(view, "#pipeline-list-on_error-empty")
+    assert has_element?(view, "#pipeline-section-before h4", "Before")
+    assert has_element?(view, "#pipeline-section-implementation h4", "Implementation")
+    assert has_element?(view, "#pipeline-section-after h4", "After")
+    assert has_element?(view, "#pipeline-section-on_error h4", "On error")
+    refute has_element?(view, "#pipeline-section-flow")
+    refute has_element?(view, "#pipeline-section-on_receive")
+    refute has_element?(view, "#pipeline-section-on_send")
 
-    # Each list is a SortableNodes drop target named by its key.
+    assert has_element?(view, "#pipeline-section-before #pipeline-step-before-0")
+    assert has_element?(view, "#pipeline-section-after #pipeline-step-after-0")
+    assert has_element?(view, "#pipeline-section-on_error #pipeline-step-on_error-0")
+
+    for list <- ~w(before implementation after on_error) do
+      refute has_element?(view, "#pipeline-list-#{list}-empty")
+    end
+
+    # Implementation's state is its pivot's kind; the pivot is a step card
+    # holding the upstream call, and Implementation has no picker.
+    assert has_element?(view, "#pipeline-section-implementation[data-state='upstream']")
+    assert has_element?(view, "#pipeline-step-implementation-0 #pipeline-upstream-node")
+    refute has_element?(view, "#pipeline-add-step-implementation")
+    refute has_element?(view, "#pipeline-implementation-mode")
+    refute has_element?(view, "#pipeline-implementation-pivot")
+    refute has_element?(view, "#pipeline-implementation-wrap")
+    # No drag handle, no move up or down; the delete button stays.
+    refute has_element?(view, "#pipeline-step-implementation-0 .node-drag-handle")
+    refute has_element?(view, "#pipeline-step-implementation-0-move-up")
+    assert has_element?(view, "#pipeline-step-implementation-0-remove")
+
+    # Each list is a SortableNodes drop target named by its key; the one
+    # holding the pivot alone takes no drop.
+    for list <- ~w(before after on_error) do
+      assert has_element?(
+               view,
+               "#pipeline-list-#{list}[phx-hook='SortableNodes'][data-node-list='#{list}'][data-read-only='false']"
+             )
+    end
+
     assert has_element?(
              view,
-             "#pipeline-list-on_send[phx-hook='SortableNodes'][data-node-list='on_send']"
+             "#pipeline-list-implementation[data-node-list='implementation'][data-read-only='true']"
            )
   end
 
-  test "a step added to a section lands at its end", %{conn: conn, tenant: tenant} do
-    pipeline = create_pipeline(tenant, %{on_receive: [Map.put(@header, "id", "first")]})
+  test "a Continue pivot shows its own state", %{conn: conn, tenant: tenant} do
+    pipeline =
+      create_pipeline(tenant, %{
+        before: [header("a")],
+        implementation: [%{"id" => "continue", "plugin" => "continue"}]
+      })
+
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-    add_step(view, "rewrite", "on_receive")
+    assert has_element?(view, "#pipeline-step-implementation-0[data-plugin='continue']")
+    assert has_element?(view, "#pipeline-section-implementation[data-state='continue']")
+    assert has_element?(view, "#pipeline-step-implementation-0-title", "Continue")
+    assert has_element?(view, "#pipeline-step-implementation-0 #pipeline-upstream-node")
+  end
+
+  test "own steps in Implementation have its picker, without the pivots", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    answering =
+      create_pipeline(tenant, %{
+        implementation: [
+          %{"id" => "answer", "plugin" => "respond", "settings" => %{"status" => 200}}
+        ]
+      })
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{answering.id}/edit")
+
+    assert has_element?(view, "#pipeline-section-implementation[data-state='none']")
+    assert has_element?(view, "#pipeline-add-step-implementation")
+    refute has_element?(view, "#pipeline-upstream-node")
+    refute has_element?(view, "#pipeline-implementation-empty")
+    # A pivot cannot stand beside own steps: the picker offers neither.
+    refute has_element?(view, "#pipeline-add-step-implementation option[value='continue']")
+    refute has_element?(view, "#pipeline-add-step-implementation option[value='upstream']")
+
+    empty = create_pipeline(tenant, %{implementation: [header("only")]})
+    {:ok, view, _html} = live(conn, "/pipelines/#{empty.id}/edit")
+
+    # Own steps that cannot make the response: the warning says so.
+    assert has_element?(view, "#pipeline-section-implementation[data-state='empty']")
+    assert has_element?(view, "#pipeline-implementation-empty", "no_response")
+    refute has_element?(view, "#pipeline-add-step-implementation option[value='upstream']")
+  end
+
+  test "deleting the pivot empties Implementation; its picker offers Continue and Upstream", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    pipeline = create_pipeline(tenant, %{before: [header("a")], implementation: [@upstream]})
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    view |> element("#pipeline-step-implementation-0-remove") |> render_click()
+
+    assert ids(view, "implementation") == []
+    assert has_element?(view, "#pipeline-section-implementation[data-state='empty']")
+    assert has_element?(view, "#pipeline-implementation-empty", "Nothing makes the response yet")
+
+    # The pivots first, in their own group, then the other plugins.
+    group = "#pipeline-add-step-implementation optgroup[label='Where the response comes from']"
+    assert has_element?(view, "#{group} option[value='continue']")
+    assert has_element?(view, "#{group} option[value='upstream']")
+    assert has_element?(view, "#pipeline-add-step-implementation option[value='respond']")
+    assert has_element?(view, "#pipeline-add-step-implementation option[value='container:try']")
+
+    # Other pickers never offer a pivot.
+    for picker <- ~w(before after on_error) do
+      refute has_element?(view, "#pipeline-add-step-#{picker} option[value='continue']")
+      refute has_element?(view, "#pipeline-add-step-#{picker} option[value='upstream']")
+    end
+
+    # Switching kind is delete and add: Continue now.
+    add_step(view, "continue", "implementation")
+
+    assert ids(view, "implementation") == ["1. continue · Continue"]
+    assert has_element?(view, "#pipeline-section-implementation[data-state='continue']")
+    refute has_element?(view, "#pipeline-add-step-implementation")
+    refute has_element?(view, "#pipeline-implementation-empty")
+
+    save(view, pipeline)
+    assert Flow.pivot_kind(stored(pipeline, tenant)) == :continue
+  end
+
+  test "own steps added to an empty Implementation hide the pivots", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    pipeline = create_pipeline(tenant, %{implementation: [@upstream]})
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    view |> element("#pipeline-step-implementation-0-remove") |> render_click()
+    add_step(view, "respond", "implementation")
+
+    assert ids(view, "implementation") == ["1. respond-1 · Respond"]
+    assert has_element?(view, "#pipeline-section-implementation[data-state='none']")
+    refute has_element?(view, "#pipeline-add-step-implementation option[value='continue']")
+    refute has_element?(view, "#pipeline-add-step-implementation option[value='upstream']")
+    refute has_element?(view, "#pipeline-add-step-implementation optgroup[label='Own steps']")
+
+    # A pivot sent anyway (the picker holds no such option, so the event
+    # goes straight to the editor) is refused beside the step, and logged.
+    # The test build mutes Logger; the level is raised for the editor alone.
+    Logger.put_module_level(ReactiveProxyWeb.PipelinesLive.Editor, :warning)
+    on_exit(fn -> Logger.delete_module_level(ReactiveProxyWeb.PipelinesLive.Editor) end)
+
+    log =
+      capture_log(fn ->
+        view
+        |> element("#pipeline-add-step-implementation")
+        |> render_hook("add_step", %{
+          "_target" => ["add_step", "implementation"],
+          "add_step" => %{"implementation" => "upstream"}
+        })
+      end)
+
+    assert log =~ "refused to add a upstream step"
+    assert ids(view, "implementation") == ["1. respond-1 · Respond"]
+  end
+
+  test "a Try in an empty Implementation offers the pivots in its steps; a pivot there stands alone",
+       %{conn: conn, tenant: tenant} do
+    pipeline = create_pipeline(tenant, %{implementation: [@upstream]})
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    view |> element("#pipeline-step-implementation-0-remove") |> render_click()
+    add_step(view, "container:try", "implementation")
+
+    try_key = node_key(view, "pipeline-step-implementation-0")
+    try_list = try_key <> "/try"
+    picker = "#pipeline-add-step-implementation-0-try"
+
+    # Implementation holds a node: its own picker drops the pivots, the
+    # Try's empty steps offer them.
+    refute has_element?(view, "#pipeline-add-step-implementation option[value='upstream']")
+    assert has_element?(view, "#{picker} option[value='continue']")
+    assert has_element?(view, "#{picker} option[value='upstream']")
+
+    add_step_to(view, picker, try_list, "upstream")
+
+    assert has_element?(view, "#pipeline-section-implementation[data-state='upstream']")
+    assert has_element?(view, "#pipeline-step-implementation-0-try-0[data-plugin='upstream']")
+    assert has_element?(view, "#pipeline-step-implementation-0-try-0 #pipeline-upstream-node")
+    # Nothing else beside the pivot: no picker in the Try's steps, none in
+    # Implementation.
+    refute has_element?(view, picker)
+    refute has_element?(view, "#pipeline-add-step-implementation")
+    # The Try's catches still take steps.
+    assert has_element?(view, "#pipeline-add-step-implementation-0-catch-0")
+  end
+
+  test "each section's picker appends at its end", %{conn: conn, tenant: tenant} do
+    pipeline = create_pipeline(tenant, %{before: [header("first")], implementation: [@upstream]})
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    add_step(view, "rewrite", "before")
+    add_step(view, "rewrite", "after")
     add_step(view, "fail", "on_error")
 
-    assert ids(view, "on_receive") == ["1. first · Rewrite", "2. rewrite-1 · Rewrite"]
+    assert ids(view, "before") == ["1. first · Rewrite", "2. rewrite-1 · Rewrite"]
+    assert ids(view, "implementation") == ["1. upstream · Upstream"]
+    assert ids(view, "after") == ["1. rewrite-2 · Rewrite"]
     assert ids(view, "on_error") == ["1. fail-1 · Fail"]
-    assert ids(view, "on_send") == []
+
+    # No picker offers a pivot.
+    for picker <- ~w(before after on_error) do
+      refute has_element?(view, "#pipeline-add-step-#{picker} option[value='continue']")
+      refute has_element?(view, "#pipeline-add-step-#{picker} option[value='upstream']")
+    end
   end
 
-  test "move up and move down stay within the list", %{conn: conn, tenant: tenant} do
+  test "move up and move down stay within the section", %{conn: conn, tenant: tenant} do
     pipeline =
       create_pipeline(tenant, %{
-        on_receive: [Map.put(@header, "id", "a"), Map.put(@header, "id", "b")],
-        on_send: [Map.put(@header, "id", "c")]
+        before: [header("a"), header("b")],
+        implementation: [@upstream],
+        after: [header("c")]
       })
 
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-    assert has_element?(view, "#pipeline-step-on_receive-1-move-down[disabled]")
-    assert has_element?(view, "#pipeline-step-on_send-0-move-up[disabled]")
+    assert has_element?(view, "#pipeline-step-before-0-move-up[disabled]")
+    refute has_element?(view, "#pipeline-step-before-0-move-down[disabled]")
+    # Before's last node no longer moves down past the pivot: a node changes
+    # section by a drop.
+    assert has_element?(view, "#pipeline-step-before-1-move-down[disabled]")
+    assert has_element?(view, "#pipeline-step-after-0-move-up[disabled]")
+    assert has_element?(view, "#pipeline-step-after-0-move-down[disabled]")
 
-    view |> element("#pipeline-step-on_receive-1-move-up") |> render_click()
-    assert ids(view, "on_receive") == ["1. b · Rewrite", "2. a · Rewrite"]
-    assert ids(view, "on_send") == ["1. c · Rewrite"]
+    view |> element("#pipeline-step-before-1-move-up") |> render_click()
+
+    assert ids(view, "before") == ["1. b · Rewrite", "2. a · Rewrite"]
+    assert ids(view, "implementation") == ["1. upstream · Upstream"]
+    assert ids(view, "after") == ["1. c · Rewrite"]
+    assert ids(view, "on_error") == []
   end
 
-  test "a drop moves a node between lists and the save follows", %{conn: conn, tenant: tenant} do
+  test "a drop moves a node between sections; the save follows", %{
+    conn: conn,
+    tenant: tenant
+  } do
     pipeline =
-      create_pipeline(tenant, %{
-        on_receive: [Map.put(@header, "id", "a"), Map.put(@header, "id", "b")]
-      })
+      create_pipeline(tenant, %{before: [header("a"), header("b")], implementation: [@upstream]})
 
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-    drop(view, "pipeline-step-on_receive-0", "on_send", 0)
+    drop(view, "pipeline-step-before-0", "on_error", 0)
 
-    assert ids(view, "on_receive") == ["1. b · Rewrite"]
-    assert ids(view, "on_send") == ["1. a · Rewrite"]
-    assert has_element?(view, "#pipeline-step-on_send-0[data-path='on_send/0']")
+    assert ids(view, "before") == ["1. b · Rewrite"]
+    assert ids(view, "on_error") == ["1. a · Rewrite"]
+    assert has_element?(view, "#pipeline-step-on_error-0[data-path='on_error/0']")
 
     # Within a list: the index is the place after the move.
-    drop(view, "pipeline-step-on_send-0", "on_receive", 1)
-    assert ids(view, "on_receive") == ["1. b · Rewrite", "2. a · Rewrite"]
+    drop(view, "pipeline-step-on_error-0", "before", 1)
+    assert ids(view, "before") == ["1. b · Rewrite", "2. a · Rewrite"]
 
-    drop(view, "pipeline-step-on_receive-1", "on_send", 0)
+    # To After: the response side.
+    drop(view, "pipeline-step-before-1", "after", 0)
+    assert ids(view, "before") == ["1. b · Rewrite"]
+    assert ids(view, "after") == ["1. a · Rewrite"]
+
+    # Implementation holding the pivot takes no other node.
+    drop(view, "pipeline-step-after-0", "implementation", 0)
+    assert ids(view, "implementation") == ["1. upstream · Upstream"]
+    assert ids(view, "after") == ["1. a · Rewrite"]
+
     save(view, pipeline)
 
     stored = stored(pipeline, tenant)
-    assert Enum.map(stored.on_receive, & &1["id"]) == ["b"]
-    assert Enum.map(stored.on_send, & &1["id"]) == ["a"]
+    assert step_ids(stored.before) == ["b"]
+    assert Flow.pivot_kind(stored) == :upstream
+    assert step_ids(stored.after) == ["a"]
     assert stored.on_error == []
   end
 
@@ -199,74 +433,88 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
     pipeline = create_pipeline(tenant)
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-    # A section with no steps opens folded, with its count.
-    assert has_element?(view, "#pipeline-section-on_receive-body.hidden")
-    assert has_element?(view, "#pipeline-section-on_receive-collapse[aria-expanded='false']")
-    assert has_element?(view, "#pipeline-section-on_receive-count", "no steps")
-
-    view |> element("#pipeline-section-on_receive-collapse") |> render_click()
-
-    refute has_element?(view, "#pipeline-section-on_receive-body.hidden")
-    refute has_element?(view, "#pipeline-section-on_receive-count")
-    assert has_element?(view, "#pipeline-section-on_receive-collapse[aria-expanded='true']")
-    # The other sections keep their own state.
+    # On error has no steps: it opens folded, with its count. Implementation
+    # holds its Upstream step and opens unfolded.
     assert has_element?(view, "#pipeline-section-on_error-body.hidden")
+    assert has_element?(view, "#pipeline-section-on_error-collapse[aria-expanded='false']")
+    assert has_element?(view, "#pipeline-section-on_error-count", "no steps")
+    refute has_element?(view, "#pipeline-section-implementation-body.hidden")
+
+    view |> element("#pipeline-section-on_error-collapse") |> render_click()
+
+    refute has_element?(view, "#pipeline-section-on_error-body.hidden")
+    refute has_element?(view, "#pipeline-section-on_error-count")
+    assert has_element?(view, "#pipeline-section-on_error-collapse[aria-expanded='true']")
+    # The other sections keep their own state.
+    refute has_element?(view, "#pipeline-section-implementation-body.hidden")
+    assert has_element?(view, "#pipeline-section-before-body.hidden")
 
     # The whole header line toggles too.
-    view |> element("#pipeline-section-on_receive-header") |> render_click()
-    assert has_element?(view, "#pipeline-section-on_receive-body.hidden")
+    view |> element("#pipeline-section-on_error-header") |> render_click()
+    assert has_element?(view, "#pipeline-section-on_error-body.hidden")
 
-    add_step(view, "rewrite", "on_receive")
+    add_step(view, "respond", "on_error")
 
-    refute has_element?(view, "#pipeline-section-on_receive-body.hidden")
-    assert has_element?(view, "#pipeline-step-on_receive-0")
+    refute has_element?(view, "#pipeline-section-on_error-body.hidden")
+    assert has_element?(view, "#pipeline-step-on_error-0")
     # The browser is told to bring the new card into view.
-    key = node_key(view, "pipeline-step-on_receive-0")
+    key = node_key(view, "pipeline-step-on_error-0")
     assert_push_event(view, "pipeline_scroll_to_node", %{key: ^key})
 
-    view |> element("#pipeline-section-on_receive-collapse") |> render_click()
-    assert has_element?(view, "#pipeline-section-on_receive-count", "1 step")
+    view |> element("#pipeline-section-on_error-collapse") |> render_click()
+    assert has_element?(view, "#pipeline-section-on_error-count", "1 step")
+
+    view |> element("#pipeline-section-implementation-collapse") |> render_click()
+    assert has_element?(view, "#pipeline-section-implementation-body.hidden")
+    assert has_element?(view, "#pipeline-section-implementation-count", "1 step")
   end
 
   test "a drop to a list that does not exist changes nothing", %{conn: conn, tenant: tenant} do
-    pipeline = create_pipeline(tenant, %{on_receive: [Map.put(@header, "id", "a")]})
+    pipeline = create_pipeline(tenant, %{before: [header("a")], implementation: [@upstream]})
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
     # The test build mutes Logger; the level is raised for the editor alone.
     Logger.put_module_level(ReactiveProxyWeb.PipelinesLive.Editor, :warning)
     on_exit(fn -> Logger.delete_module_level(ReactiveProxyWeb.PipelinesLive.Editor) end)
 
-    log = capture_log(fn -> drop(view, "pipeline-step-on_receive-0", "nowhere", 0) end)
+    log = capture_log(fn -> drop(view, "pipeline-step-before-0", "nowhere", 0) end)
 
     assert log =~ "ignored drop_node"
-    assert ids(view, "on_receive") == ["1. a · Rewrite"]
+    assert ids(view, "before") == ["1. a · Rewrite"]
+    assert ids(view, "implementation") == ["1. upstream · Upstream"]
   end
 
   test "Transform and Script editors have no Runs on field", %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline(tenant)
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-    add_step(view, "transform", "on_receive")
-    add_step(view, "script", "on_send")
+    add_step(view, "transform", "before")
+    add_step(view, "script", "after")
 
-    refute has_element?(view, "#pipeline-step-on_receive-0-direction")
-    refute has_element?(view, "#pipeline-step-on_send-0-direction")
-    refute render(view) =~ "Runs on"
+    assert has_element?(view, "#pipeline-step-before-0[data-plugin='transform']")
+    assert has_element?(view, "#pipeline-step-after-0[data-plugin='script']")
+    refute has_element?(view, "#pipeline-step-before-0-direction")
+    refute has_element?(view, "#pipeline-step-after-0-direction")
+    # The field's label; the section headings ("Runs on the request, on
+    # its way in.") use the words too, so only the steps' cards are read.
+    for card <- ["#pipeline-step-before-0", "#pipeline-step-after-0"] do
+      refute view |> element(card) |> render() =~ "Runs on"
+    end
   end
 
   test "a save refusal is shown at the node its step id names", %{conn: conn, tenant: tenant} do
-    pipeline = create_pipeline(tenant, %{on_receive: [Map.put(@header, "id", "fine")]})
+    pipeline = create_pipeline(tenant, %{before: [header("fine")], implementation: [@upstream]})
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
     # A Call step without a pipeline is refused by its plugin.
-    add_step(view, "call", "on_send")
+    add_step(view, "call", "after")
     capture_log(fn -> save(view, pipeline) end)
 
-    assert has_element?(view, "#pipeline-step-on_send-0[data-error='true']")
-    assert has_element?(view, "#pipeline-step-on_send-0-errors", "names the pipeline")
-    refute has_element?(view, "#pipeline-step-on_receive-0-errors")
+    assert has_element?(view, "#pipeline-step-after-0[data-error='true']")
+    assert has_element?(view, "#pipeline-step-after-0-errors", "names the pipeline")
+    refute has_element?(view, "#pipeline-step-before-0-errors")
     assert render(view) =~ "The pipeline was not saved: a step needs attention."
-    assert stored(pipeline, tenant).on_send == []
+    assert stored(pipeline, tenant).after == []
   end
 
   test "the deadline is saved; one out of range is refused", %{conn: conn, tenant: tenant} do
@@ -290,27 +538,34 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
     pipeline = create_pipeline(tenant)
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-    add_step(view, "rewrite", "on_receive")
-    assert has_element?(view, "label[for='pipeline-step-on_receive-0-on-error']", "On failure")
+    add_step(view, "rewrite", "before")
+    assert has_element?(view, "label[for='pipeline-step-before-0-on-error']", "On failure")
 
     assert has_element?(
              view,
-             "#pipeline-step-on_receive-0-on-error option[value='fail'][selected]"
+             "#pipeline-step-before-0-on-error option[value='fail'][selected]",
+             "on failure: fail"
            )
 
-    key = node_key(view, "pipeline-step-on_receive-0")
+    assert has_element?(
+             view,
+             "#pipeline-step-before-0-on-error option[value='continue']",
+             "on failure: go on"
+           )
+
+    key = node_key(view, "pipeline-step-before-0")
 
     view
-    |> element("#pipeline-step-on_receive-0-on-error")
+    |> element("#pipeline-step-before-0-on-error")
     |> render_change(%{
       "_target" => ["step_on_error", key],
       "step_on_error" => %{key => "continue"}
     })
 
-    assert has_element?(view, "#pipeline-step-on_receive-0-continues")
+    assert has_element?(view, "#pipeline-step-before-0-continues", "Goes on after a failure")
 
     save(view, pipeline)
-    assert [%{"on_error" => "continue"}] = stored(pipeline, tenant).on_receive
+    assert [%{"on_error" => "continue"}] = stored(pipeline, tenant).before
   end
 
   describe "body limit" do

@@ -5,6 +5,7 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
 
   alias ReactiveProxy.ExportImport.Exporter
   alias ReactiveProxy.ExportImport.Format
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Testing.Test, as: TestResource
 
@@ -154,7 +155,16 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
 
       refute Map.has_key?(result, "steps")
 
-      assert result["on_receive"] == [
+      # Format version 5 writes the sections (spec 056): the request steps in
+      # Before, the pivot the old shape converts to, and an empty After.
+      for key <- ["on_receive", "on_send", "continue"], do: refute(Map.has_key?(result, key))
+
+      refute Map.has_key?(result, "flow")
+
+      assert %{request: request, pivot: %{kind: :upstream}, response: []} =
+               Flow.split(result)
+
+      assert request == [
                %{
                  "id" => "rewrite-1",
                  "plugin" => "rewrite",
@@ -162,7 +172,6 @@ defmodule ReactiveProxy.ExportImport.ExporterTest do
                }
              ]
 
-      assert result["on_send"] == []
       assert result["on_error"] == []
       assert result["deadline_ms"] == 10_000
       assert result["body_max_bytes"] == nil

@@ -123,7 +123,7 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
     settings = Map.new(settings, fn {k, v} -> {to_string(k), v} end)
 
     with :ok <- known_keys(settings),
-         {:ok, direction} <- direction(settings["direction"]),
+         {:ok, direction, access} <- direction(settings["direction"]),
          :ok <- language(settings["language"]),
          {:ok, source} <- source(settings["source"]),
          # Parsed once for every question asked of it below.
@@ -132,13 +132,14 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
          {:ok, mode} <- mode(settings["mode"], records, source),
          {:ok, records_at, records_as, omit} <- stream_line(parsed, records),
          {:ok, hooks} <- hooks(parsed, records, records_at, records_as),
-         {:ok, target, output_rows} <- targets(settings, direction),
+         {:ok, target, output_rows} <- targets(settings, direction, access),
          :ok <- record_outputs(records, output_rows),
          reads = if(parsed, do: Reads.analyse(parsed), else: %{fields: [], unknown: false}),
          :ok <- streamable(mode, source, reads, target, direction) do
       {:ok,
        %{
          direction: direction,
+         answer?: access == :answer,
          source: source,
          hash: source && hash(source),
          target: target,
@@ -196,20 +197,29 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
     end
   end
 
-  defp direction("request"), do: {:ok, :request}
-  defp direction("response"), do: {:ok, :response}
+  # `answer` (an Implementation of own steps) runs as a request
+  # step whose writes may reach the response its flow makes, and whose
+  # returned value goes there by default.
+  defp direction("request"), do: {:ok, :request, :request}
+  defp direction("response"), do: {:ok, :response, :response}
+  defp direction("answer"), do: {:ok, :request, :answer}
   defp direction(nil), do: {:error, "Script needs a direction: request or response"}
 
   defp direction(other),
     do: {:error, "Script direction must be request or response, got #{inspect(other)}"}
 
+  # Where the returned value goes when the step names no place: the whole
+  # body of its direction, the response it makes for an `answer` step.
+  defp default_target(_direction, :answer), do: %{in: :response_body, path: nil}
+  defp default_target(direction, _access), do: %{in: own_body(direction), path: nil}
+
   # The To list: its body row is the target, checked as one; the rest are
   # `outputs` rows. Without a list, the single target as it always was.
-  defp targets(%{"targets" => _rows} = settings, direction) do
-    with {:ok, rows} <- prefixed(Targets.parse(settings, outputs(), direction), "Script: ") do
+  defp targets(%{"targets" => _rows} = settings, direction, access) do
+    with {:ok, rows} <- prefixed(Targets.parse(settings, outputs(), access), "Script: ") do
       case Enum.split_with(rows, &(&1.output == "body")) do
         {[], []} ->
-          {:ok, %{in: own_body(direction), path: nil}, []}
+          {:ok, default_target(direction, access), []}
 
         # Only outputs: what the script returns goes nowhere, so the step
         # holds no body for it and runs on the head.
@@ -217,7 +227,7 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
           {:ok, nil, output_rows}
 
         {[row], output_rows} ->
-          with {:ok, target} <- target(Location.to_settings(row.to), direction),
+          with {:ok, target} <- target(Location.to_settings(row.to), direction, access),
                do: {:ok, target, output_rows}
 
         {_several, _output_rows} ->
@@ -226,8 +236,8 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
     end
   end
 
-  defp targets(settings, direction) do
-    with {:ok, target} <- target(settings["target"], direction), do: {:ok, target, []}
+  defp targets(settings, direction, access) do
+    with {:ok, target} <- target(settings["target"], direction, access), do: {:ok, target, []}
   end
 
   # A Stream script never has its whole body, and writes only the body it
@@ -262,12 +272,12 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
 
   defp record_outputs(_records, _rows), do: :ok
 
-  defp target(nil, direction), do: {:ok, %{in: own_body(direction), path: nil}}
+  defp target(nil, direction, access), do: {:ok, default_target(direction, access)}
 
-  defp target(settings, direction) do
+  defp target(settings, _direction, access) do
     with {:ok, target} <- prefixed(Location.parse(settings), "Script target: "),
          :ok <- whole_body(target),
-         :ok <- prefixed(Location.allowed(target, direction, :write), "Script: ") do
+         :ok <- prefixed(Location.allowed(target, access, :write), "Script: ") do
       {:ok, target}
     end
   end

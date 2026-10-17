@@ -10,24 +10,25 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
   pipeline tools' descriptions and the generated plugin reference are
   built from it. Nothing here is a second copy of a rule: each value comes
   from the module that applies it (`Plugins`, the plugin's own callbacks,
-  `Plugins.Location`, `Pipelines.SectionsCheck`, `Pipelines.Matcher`,
+  `Plugins.Location`, `Pipelines.FlowCheck`, `Pipelines.Matcher`,
   `Runner.Error`, `Runner`, `Step`), so the description cannot say what a
   save would refuse.
 
-  ## Sections and directions
+  ## Sides and directions
 
-  A location's `read` and `write` lists are the sections in which a step
-  may read or write it, as a save checks it: On receive with the request
-  direction, On send with the response direction, and On error as a
-  request step (`SectionsCheck` checks it so; at run time an On error step
-  sees the phase of the error it handles).
+  A location's `read` and `write` lists are the sides on which a step may
+  read or write it, as a save checks it: `request` (above the flow's pivot,
+  with the request direction), `answer` (anywhere in a flow without a
+  pivot, which makes the response), `response` (below the pivot, with the
+  response direction) and `on_error`, checked as a request step
+  (`FlowCheck` checks it so; at run time an On error step sees the phase
+  of the error it handles).
   """
 
+  alias ReactiveProxy.Pipelines.FlowCheck
   alias ReactiveProxy.Pipelines.Matcher
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.Runner.Error
-  alias ReactiveProxy.Pipelines.Sections
-  alias ReactiveProxy.Pipelines.SectionsCheck
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Location
@@ -76,8 +77,9 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
   @doc """
   Every installed plugin (`Plugins.all/0`), in registry order: its id,
   name, description, licence `feature` (nil when it has none), whether
-  this installation may use it (`licensed`), the `sections` it may sit
-  in, whether a timeout stops it (`stoppable`; otherwise a late result is
+  this installation may use it (`licensed`), the `sides` it may stand on
+  (`request`, `response`, `on_error`; `pivot` for Continue and Upstream),
+  whether a timeout stops it (`stoppable`; otherwise a late result is
   discarded), whether some of its steps can stream a body unheld
   (`streams`), whether its steps reach outside the proxy (`side_effect`: a
   call; the preview can play such a step) and whether it can take its
@@ -86,7 +88,7 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
   a step's To list may write, with each one's kind, whether it takes a
   key and which one a single `target` writes) and its `settings`
   (`settings_schema/0` without `direction`, which a step takes from its
-  section).
+  side).
   """
   @spec plugins() :: [map()]
   def plugins, do: Enum.map(Plugins.all(), &plugin/1)
@@ -100,7 +102,7 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
       description: meta.description,
       feature: if(meta.feature, do: Atom.to_string(meta.feature)),
       licensed: Plugins.licensed?(plugin),
-      sections: Enum.map(plugin.sections(), &Atom.to_string/1),
+      sides: Enum.map(plugin.sides(), &Atom.to_string/1),
       stoppable: stoppable?(plugin),
       side_effect: side_effect?(plugin),
       # Some steps of it can work on a body as it passes, unheld
@@ -198,7 +200,7 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
   The pipeline vocabulary:
 
     * `locations` — every location kind with its keys, a description and
-      the sections a step may `read` and `write` it in;
+      the sides a step may `read` and `write` it on;
     * `conditions` — the head condition types a pipeline match, a branch
       and a catch use (`match`), the types only a branch or a catch use
       (`node`), and `body_conditions_allowed: false` (a branch or catch reads
@@ -222,23 +224,17 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
       kind: kind,
       keys: keys,
       description: description,
-      read: sections_where(location, :read),
-      write: sections_where(location, :write)
+      read: sides_where(location, :read),
+      write: sides_where(location, :write)
     }
   end
 
-  defp sections_where(location, access) do
-    for section <- Sections.keys(),
-        direction = direction(section),
-        Location.allowed(location, direction, access) == :ok,
-        do: Atom.to_string(section)
-  end
+  @sides [request: :request, answer: :answer, response: :response, on_error: :request]
 
-  defp direction(section) do
-    case Sections.direction(section) do
-      "response" -> :response
-      _request_or_on_error -> :request
-    end
+  defp sides_where(location, access) do
+    for {side, direction} <- @sides,
+        Location.allowed(location, direction, access) == :ok,
+        do: Atom.to_string(side)
   end
 
   defp conditions do
@@ -246,7 +242,7 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
 
     %{
       match:
-        Enum.map(SectionsCheck.match_types(), fn type ->
+        Enum.map(FlowCheck.match_types(), fn type ->
           entry = Map.fetch!(vocabulary, type)
           %{type: type, operators: entry.operators, keys: entry.keys}
         end),
@@ -259,44 +255,44 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
   defp node_condition("var") do
     %{
       type: "var",
-      operators: SectionsCheck.var_operators(),
+      operators: FlowCheck.var_operators(),
       keys: %{
         "name" => "the variable",
         "path" =>
           "optional: a JSON path inside the variable, like items.0.sku (text is read as JSON first)",
         "value" => "compared as text; a JSON value as its JSON"
       },
-      sections: Sections.names()
+      sides: ["request", "response", "on_error"]
     }
   end
 
   defp node_condition("response_status") do
     %{
       type: "response_status",
-      operators: SectionsCheck.status_operators(),
+      operators: FlowCheck.status_operators(),
       keys: %{"value" => "a status, a list (in_list), a class like 5xx, a range like 500-599"},
-      sections: ["on_send", "on_error"]
+      sides: ["response", "on_error"]
     }
   end
 
   defp node_condition("response_header") do
     %{
       type: "response_header",
-      operators: SectionsCheck.var_operators(),
+      operators: FlowCheck.var_operators(),
       keys: %{
         "name" => "the response header, any case",
         "value" =>
           "compared as text; a header sent more than once as its values joined with \", \""
       },
-      sections: ["on_send", "on_error"]
+      sides: ["response", "on_error"]
     }
   end
 
   defp node_condition("error") do
     %{
       type: "error",
-      operators: SectionsCheck.var_operators(),
-      names: SectionsCheck.error_fields(),
+      operators: FlowCheck.var_operators(),
+      names: FlowCheck.error_fields(),
       keys: %{
         "name" => "the error field",
         "key" =>
@@ -305,7 +301,7 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
           "with name step, request or response: optional, a dot path inside it (status, body.error.code, url)",
         "value" => "compared as text"
       },
-      sections: Sections.names()
+      sides: ["request", "response", "on_error"]
     }
   end
 

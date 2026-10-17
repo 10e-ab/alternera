@@ -406,6 +406,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Test do
                   >
                     (this pipeline)
                   </span>
+                  <span
+                    id={"pipeline-test-matching-#{position}-implementation"}
+                    data-implementation={applied.implementation}
+                    class="ml-1 text-xs text-gray-500 dark:text-gray-300"
+                  >
+                    {implementation_label(applied.implementation)}
+                  </span>
                 </div>
                 <p :if={applied.steps == []} class="mt-1 text-xs text-gray-500 dark:text-gray-300">
                   No steps.
@@ -428,4 +435,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Test do
     </div>
     """
   end
+
+  # What a matched pipeline's Implementation does with the request (`MatchTest`).
+  defp implementation_label(:continues), do: "continues"
+  defp implementation_label(:calls_upstream), do: "calls the upstream"
+  defp implementation_label(:ends_here), do: "ends here"
 end

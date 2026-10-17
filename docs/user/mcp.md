@@ -156,9 +156,9 @@ passes a save:
    condition types and operators, the error types, the limits) as data.
 2. `validate_pipeline` checks a pipeline as `create_pipeline` would save
    it, or with `pipeline_id` as `update_pipeline` would change that one,
-   and saves nothing. Each error names its field, its section and its
-   node: the node's step id, or its place such as `on_receive/2` when it
-   has none.
+   and saves nothing. Each error names its field, its section
+   (`before`, `implementation`, `after` or `on_error`) and its node: the
+   node's step id, or its place such as `after/2` when it has none.
 3. `preview_pipeline` runs a pipeline, saved or not, against a recorded
    exchange, as the editor's preview does: whether it matches, the
    request and response before and after, the bodies and what each step

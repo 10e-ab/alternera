@@ -116,6 +116,7 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.CompilationSupervisor
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.Runtime
   alias ReactiveProxy.Pipelines.Storage
@@ -576,7 +577,6 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   # creating it would: nothing of an older definition survives.
   @fresh %{
     description: nil,
-    continue: false,
     conditions: [],
     on_receive: [],
     on_send: [],
@@ -606,7 +606,30 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
     end
   end
 
+  # The profiles are written as a request list and a response list around
+  # the upstream (`on_receive`, `on_send`): Before and After around an
+  # Upstream (`Flow.from_legacy/3`), since load tests run against a real
+  # upstream.
+  defp flow_attrs(attrs) do
+    if Flow.legacy?(attrs) do
+      sections = Flow.from_legacy(attrs, true)
+
+      attrs
+      |> Map.drop([:on_receive, :on_send, :continue])
+      |> Map.merge(%{
+        before: sections["before"],
+        implementation: sections["implementation"],
+        after: sections["after"],
+        on_error: sections["on_error"]
+      })
+    else
+      attrs
+    end
+  end
+
   defp update_pipeline(tenant_id, pipeline, attrs) do
+    attrs = flow_attrs(attrs)
+
     case Ash.update(pipeline, attrs, actor: SystemActor.new(), tenant: tenant_id) do
       {:ok, pipeline} ->
         {:ok, pipeline.id}
@@ -618,6 +641,8 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   end
 
   defp create_pipeline(tenant_id, attrs) do
+    attrs = flow_attrs(attrs)
+
     case Ash.create(Pipeline, attrs, actor: SystemActor.new(), tenant: tenant_id) do
       {:ok, pipeline} ->
         {:ok, pipeline.id}

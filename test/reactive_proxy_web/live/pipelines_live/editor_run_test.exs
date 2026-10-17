@@ -18,6 +18,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRunTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.MaskingFixtures
+  alias ReactiveProxy.PipelineFactory
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.PipelineExecution
   alias ReactiveProxy.Proxy.HttpExchange
@@ -41,7 +42,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRunTest do
     end
   end
 
-  @card "pipeline-step-on_receive-0"
+  @card "pipeline-step-before-0"
 
   setup %{conn: conn} do
     previous = Application.get_env(:reactive_proxy, :forward_call)
@@ -117,14 +118,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRunTest do
     Pipeline
     |> Ash.Changeset.for_create(
       :create,
-      Map.merge(
-        %{
-          tenant_id: tenant.id,
-          name: "Run #{System.unique_integer([:positive])}",
-          host_pattern: "shop.example.test",
-          priority: 50
-        },
-        attrs
+      PipelineFactory.to_flow(
+        Map.merge(
+          %{
+            tenant_id: tenant.id,
+            name: "Run #{System.unique_integer([:positive])}",
+            host_pattern: "shop.example.test",
+            priority: 50
+          },
+          attrs
+        )
       ),
       authorize?: false,
       tenant: tenant.id
@@ -169,24 +172,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRunTest do
 
     assert has_element?(
              view,
-             "#pipeline-add-step-on_receive option[value='request'][data-outside]"
+             "#pipeline-add-step-before option[value='request'][data-outside]"
            )
 
     refute has_element?(
              view,
-             "#pipeline-add-step-on_receive option[value='rewrite'][data-outside]"
+             "#pipeline-add-step-before option[value='rewrite'][data-outside]"
            )
 
     view
-    |> element("#pipeline-add-step-on_receive")
+    |> element("#pipeline-add-step-before")
     |> render_change(%{
-      "_target" => ["add_step", "on_receive"],
-      "add_step" => %{"on_receive" => "rewrite"}
+      "_target" => ["add_step", "before"],
+      "add_step" => %{"before" => "rewrite"}
     })
 
-    assert has_element?(view, "#pipeline-step-on_receive-1[data-plugin='rewrite']")
-    refute has_element?(view, "#pipeline-step-on_receive-1-outside")
-    refute has_element?(view, "#pipeline-step-on_receive-1 [id^='pipeline-step-run-']")
+    assert has_element?(view, "#pipeline-step-before-1[data-plugin='rewrite']")
+    refute has_element?(view, "#pipeline-step-before-1-outside")
+    refute has_element?(view, "#pipeline-step-before-1 [id^='pipeline-step-run-']")
   end
 
   test "Run on the card sends the call and keeps the output; Forget drops it", %{
@@ -337,10 +340,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRunTest do
       live(conn, "/pipelines/new?" <> URI.encode_query(from_exchange: exchange.id))
 
     view
-    |> element("#pipeline-add-step-on_receive")
+    |> element("#pipeline-add-step-before")
     |> render_change(%{
-      "_target" => ["add_step", "on_receive"],
-      "add_step" => %{"on_receive" => "request"}
+      "_target" => ["add_step", "before"],
+      "add_step" => %{"before" => "request"}
     })
 
     assert has_element?(

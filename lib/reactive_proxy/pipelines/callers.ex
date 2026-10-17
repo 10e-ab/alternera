@@ -1,8 +1,8 @@
 defmodule ReactiveProxy.Pipelines.Callers do
   @moduledoc """
   The pipelines of a tenant that call a given pipeline. A caller is another
-  pipeline with a `call` step naming it by id or name (in any section, at
-  any depth), or a Script step whose source calls `pipeline.call` with a
+  pipeline with a `call` step naming it by id or name (in its flow or On
+  error, at any depth), or a Script step whose source calls `pipeline.call` with a
   literal string that is its id or its name: the two `CallTargets.fetch/2`
   resolves. A name a script builds at run time cannot be seen.
 
@@ -15,9 +15,9 @@ defmodule ReactiveProxy.Pipelines.Callers do
   require Logger
   require Ash.Query
 
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.Pipeline
-  alias ReactiveProxy.Pipelines.Sections
 
   # A `pipeline.call` with a literal string argument, in either quote.
   @lua_call_double ~r/pipeline\.call\s*\(\s*"([^"\\\n]*)"/
@@ -36,7 +36,7 @@ defmodule ReactiveProxy.Pipelines.Callers do
 
     Pipeline
     |> Ash.Query.filter(tenant_id == ^tenant_id and id != ^id)
-    |> Ash.Query.select([:id, :name | Sections.keys()])
+    |> Ash.Query.select([:id, :name | Flow.keys()])
     |> Ash.read(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id, authorize?: false)
     |> case do
       {:ok, pipelines} ->
@@ -57,8 +57,8 @@ defmodule ReactiveProxy.Pipelines.Callers do
   end
 
   defp calls?(pipeline, targets) do
-    Sections.keys()
-    |> Enum.flat_map(&Sections.get(pipeline, &1))
+    Flow.keys()
+    |> Enum.flat_map(&Flow.get(pipeline, &1))
     |> Node.steps_in()
     |> Enum.any?(&calls_step?(&1, targets))
   end

@@ -376,7 +376,7 @@ spins until the response arrives.
   version. The time comes in three parts: **matching** (finding the
   tenant's pipelines and matching them), **request** (the steps on the
   request head and body) and **response** (the steps on the response
-  head and body, On send and On error included). The time the proxy
+  head and body, After and On error included). The time the proxy
   waits for a held body is in none of them. Each step also records its
   own time in the execution. Exchanges recorded before the split show
   the request-head time alone: matching and the request-head steps.
@@ -451,12 +451,38 @@ like this one ([starting from a recorded
 exchange](pipelines.md#starting-from-a-recorded-exchange)); it is
 offered to an Administrator only.
 
+### The pipeline executions
+
+The **Pipelines** badge opens **Pipeline Executions**: every pipeline
+that ran on the exchange, drawn the way they ran. What they share is said
+once at the top: the method, when it ran, the engine time against the
+evaluation time, the **Evaluation Mode** badge, the exchange and request
+IDs with copy buttons, and how the steps ended (the step and pipeline
+that answered, an error, the On error that handled it).
+
+Below, each pipeline is a card with its name, priority, step count and an
+**Edit** link to the editor. A pipeline that a Continue passed on to sits
+inside the card of the one before it, between that pipeline's **Before**
+and **Implementation** steps and its **After** steps, since the After
+steps ran on the response on its way back out. Each section is folded
+under its name and its steps' ids; the innermost card, the card of the
+pipeline that answered and any section with a failed step are unfolded.
+The chevron beside a card's name collapses the card to its header: its
+own steps and details hide, while the pipelines inside it stay, so the
+outer pipelines can be folded away around the one you are reading.
+The answering card is marked **answered**, and **Details** on a card
+holds the pipeline's description, the execution ID and the pipeline ID.
+**Edit Pipeline** at the bottom of the window opens the innermost
+pipeline, the one that most often made the response. Beside the cards,
+below them on narrower screens, is
+[what the pipelines changed](#what-the-pipelines-changed).
+
 ### What the pipelines changed
 
 **Changes on this exchange** shows what the pipelines did to an exchange,
 in the **Pipelines** group of its expanded row (labelled **Changes**,
-under **Applied Pipelines**), and beside each pipeline's steps and
-execution details in the pipeline executions the **Pipelines** badge
+under **Applied Pipelines**), and beside the pipelines' cards in the
+[pipeline executions](#the-pipeline-executions) the **Pipelines** badge
 opens:
 
 - the request method, URL and headers before and after, from

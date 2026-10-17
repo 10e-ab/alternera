@@ -2,18 +2,33 @@ defmodule ReactiveProxy.Pipelines.Runner do
   @moduledoc """
   Runs a matched pipeline's steps. The only caller of plugin phases.
 
-  ## Sections and the tree
+  ## The sections and the tree
 
-  A pipeline has three sections (`Pipelines.Sections`): `on_receive` runs
-  in the request phases (the request head, then the request body),
-  `on_send` in the response phases, and `on_error` when an error no
-  `try` caught reaches the pipeline. Each section is a tree of nodes
-  (`Pipelines.Node`): plugin steps and the containers `choice` and `try`.
-  The section a step sits in is its phase: a step's settings carry no
+  A pipeline has three sections, Before, Implementation and After, and On
+  error (`Pipelines.Flow`), each a tree of nodes (`Pipelines.Node`):
+  plugin steps and the containers `choice` and `try`. Before runs in the
+  request phases (the request head, then the request body); the
+  Implementation is a pivot step (Continue or Upstream) or the pipeline's
+  own steps, which run in the request phases after Before and make the
+  response (`building`); After runs in the response phases, on whatever
+  made the response; On error when an error no `try` caught reaches the
+  pipeline. A step's side is its section: its settings carry no
   `direction`, and `prepare/2` injects it for the plugins that take one
-  (`directional: true` in `use ReactiveProxy.Plugin`).
+  (`directional: true` in `use ReactiveProxy.Plugin`): `request` in
+  Before, `answer` among the Implementation's own steps (they may write
+  the response they make), `response` in After.
 
-  `prepare/2` turns the stored sections into prepared ones once — the
+  Matched pipelines nest. The request sides run outer to inner
+  (`cascade_step/2`): a pipeline whose Implementation is a Continue lets
+  the next one run, one with Upstream or its own steps ends the matched
+  set. The response sides unwind inner to outer (`run_response/3`,
+  `run_body/6`): a failure surfaces at the next outer pivot, where a Try
+  around it may catch it, and an answer becomes the message the outer
+  After sections run on. An Implementation of own steps answers with the
+  response its steps made, or fails `no_response` (`finish_cascade/2`),
+  and its own After runs on that answer.
+
+  `prepare/2` turns the stored lists into prepared ones once — the
   interpreted cache and the compiler both use it — and every later call
   works on the prepared form. A prepared step is
 
@@ -38,9 +53,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   ## The walk
 
-  In each phase the runner walks the section's tree depth first. A step
+  In each phase the runner walks the side's tree depth first. A step
   runs in a phase when its plugin asks for it (`needs`); in a head phase
-  every step of the section gets an outcome (`:skipped` when it runs in
+  every step of the side gets an outcome (`:skipped` when it runs in
   another phase), in a body phase only the steps that run there. For each
   step the runner checks, in order: disabled, unavailable, licensed, the
   pipeline's budget, then calls the phase, catching everything.
@@ -76,18 +91,21 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   ## Errors and On error
 
-  An error no try caught goes to an On error section: the failing
-  pipeline's, or else the nearest earlier applied pipeline's that has one
-  (`handle_error/5`); an upstream failure has no failing pipeline and
-  starts from the last applied pipeline (`upstream_failure/5`). On error
+  An error no try caught goes to On error, the failing pipeline's first,
+  then outward (`handle_error/5`): one that does not answer passes the
+  error on, one that fails passes its own with the original as `cause`.
+  On the response side a failure first surfaces at the next outer pivot,
+  whose Try may catch it; an upstream failure has no failing pipeline and
+  surfaces at the innermost pivot (`upstream_failure/5`). On error
   runs in the phase the error happened in, with the error readable
   (`error.*`: its type, message and status, the failed step as `step`, a
   Request step's call and response as `request` and `response`); a
   Respond, a Fail and a phase-neutral step (`Plugin.neutral?/1`: it reads
   no body and writes only variables) run in that phase whichever it is,
   and any other step that cannot run in it is `:skipped`
-  (`not_in_phase`). An answer from it answers the exchange; no answer, or
-  a failure inside it, leaves the error, and the codec fails closed.
+  (`not_in_phase`). An answer from it answers the exchange, and only the
+  response sides of the pipelines outside its own run on it; when none
+  answers, the codec fails closed.
 
   ## Time
 
@@ -104,8 +122,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
   ## Pipeline calls
 
   A `call` step runs another pipeline of the tenant on the current
-  exchange: the callee's section for the current phase (`on_receive` in
-  the request phases, `on_send` in the response phases), on the
+  exchange: the callee's Before, own Implementation steps and After, in
+  that order (a Continue or Upstream in its Implementation is skipped:
+  a called pipeline is a function, not a layer), prepared in the
+  direction of the caller's side, on the
   caller's budget, one level deeper (`call_depth`, capped at
   #{8}: `depth_exceeded`). A phase-neutral callee step runs in the first
   phase the Call step runs in on its side of the exchange, once
@@ -130,6 +150,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.CallTargets
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Matcher
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.Runner.Error
@@ -138,6 +159,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Pipelines.StepOutputs
+  alias ReactiveProxy.Pipelines.Targets
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Pipelines.UnresolvedVariableError
   alias ReactiveProxy.Pipelines.WireSecrets
@@ -173,6 +195,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
           required(:needs) => [phase()],
           optional(:path) => String.t(),
           optional(:section) => atom(),
+          optional(:side) => :request | :response,
           optional(:policy) => :fail | :continue,
           optional(:timeout_ms) => pos_integer(),
           optional(:description) => String.t() | nil,
@@ -184,9 +207,24 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   @type prepared_node :: prepared_step() | map()
 
+  @type prepared_pivot :: %{
+          required(:kind) => :continue | :upstream,
+          required(:id) => String.t() | nil,
+          required(:path) => String.t(),
+          required(:try_id) => String.t() | nil,
+          required(:catches) => [map()] | nil,
+          optional(:try_path) => String.t()
+        }
+
+  @type prepared_flow :: %{
+          required(:request) => [prepared_node()],
+          required(:pivot) => prepared_pivot() | nil,
+          required(:response) => [prepared_node()],
+          optional(:call) => %{request: [prepared_node()], response: [prepared_node()]}
+        }
+
   @type prepared_sections :: %{
-          on_receive: [prepared_node()],
-          on_send: [prepared_node()],
+          flow: prepared_flow(),
           on_error: %{request: [prepared_node()], response: [prepared_node()]}
         }
 
@@ -218,8 +256,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         }
 
   @type pipeline :: %{
-          optional(:on_receive) => [prepared_node()],
-          optional(:on_send) => [prepared_node()],
+          optional(:flow) => prepared_flow(),
           optional(:on_error) => %{request: [prepared_node()], response: [prepared_node()]},
           optional(:deadline_ms) => pos_integer(),
           optional(:body_max_bytes) => pos_integer() | nil,
@@ -238,6 +275,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
   the call depth, the error a catch or On error handles, and `stop`, the
   outcome of a phase that ended the exchange's steps (an answer or an
   uncaught error, `Result.summary/2`), for the codec to act on.
+
+  `answered_at` is the pipeline whose answer the exchange gives when a
+  step, an Implementation of own steps or an On error answered on the
+  request side: only the response sides of the pipelines outside it run
+  on the answer, and its own After too when its Implementation made the
+  answer (`answered_own`); a Respond in Before skips it. `building` is the response an Implementation of own steps is making
+  (`t:building/0`), carried from the request head to the request body
+  phase.
   """
   @type exchange :: %{
           required(:vars) => map(),
@@ -250,7 +295,26 @@ defmodule ReactiveProxy.Pipelines.Runner do
           optional(:error) => Error.t() | nil,
           optional(:stop) => map() | nil,
           optional(:secrets) => [ExchangeMetadata.secret_part()],
-          optional(:phase_us) => phase_us()
+          optional(:phase_us) => phase_us(),
+          optional(:answered_at) => String.t() | nil,
+          optional(:answered_own) => boolean(),
+          optional(:building) => building() | nil
+        }
+
+  @typedoc """
+  The response an Implementation of own steps makes: what its steps wrote to the
+  response (status, headers, body), the pipeline, and the last step that
+  wrote it. It becomes the answer when the request side ends
+  (`finish_cascade/2`, or the request body phase when a step of it reads
+  the body); nothing written, and the flow fails `no_response`.
+  """
+  @type building :: %{
+          pipeline_id: String.t() | nil,
+          status: 100..599 | nil,
+          headers: map(),
+          body: binary() | nil,
+          step_id: String.t() | nil,
+          written?: boolean()
         }
 
   @typedoc """
@@ -298,35 +362,72 @@ defmodule ReactiveProxy.Pipelines.Runner do
   @spec max_timeout_ms() :: pos_integer()
   def max_timeout_ms, do: @max_timeout_ms
 
-  # ── prepare ────────────────────────────────────────────────────────────
+  # ── prepare ──────────────────────────────────────────────────────────
 
   @doc """
-  Prepares stored sections for running: a map with `on_receive`,
-  `on_send` and `on_error` (atom or string keys; a missing one is
-  empty). `identity` names the pipeline, for the step contexts. Logs every
-  step that cannot run.
+  Prepares a pipeline's stored steps for running: a map with the sections
+  (`before`, `implementation`, `after`) and `on_error` (atom or string
+  keys; a missing one is empty). `identity` names the pipeline, for the
+  step contexts. Logs every step that cannot run.
+
+  The result's `flow` is the runner's view of the sections
+  (`Pipelines.Flow.split/1`): `request` is Before, prepared with the
+  request direction, followed by the Implementation's own steps when it
+  holds no pivot, prepared with the `answer` direction (they may write the
+  response they make); `pivot` is the Implementation's Continue or
+  Upstream as `%{kind, id, path, try_id, catches}` (`catches` are the
+  catches of the Try around it, prepared for the response side, or nil),
+  nil when it holds none; `response` is After, prepared with the response
+  direction. Each node keeps the path of its stored position
+  (`before/<index>/…`, `implementation/…`, `after/…`). `call` holds the
+  three sections in order, the pivot left out, prepared once for each
+  direction, for a Call step that runs the pipeline as a callee.
 
   On error is prepared twice, once for each direction: it runs in the
   phase of the error it handles.
 
-  A list is the flat step list pipelines had before sections: it is split
-  by each step's `direction` (`Sections.split_flat/2`) and every step is
-  given the `continue` policy, as the data migration stores it.
+  A map with one `flow` list (a pivot step in it) is cut into the
+  sections first (`Flow.from_list/1`). A map in the shape before the
+  sections (`on_receive`, `on_send`, `continue`: a pipeline built in
+  memory by an older caller, an export read before it is imported) is
+  prepared with its two lists as the two sides, keeping their paths
+  (`on_receive/<index>`, `on_send/<index>`), around a Continue when it is
+  marked `continue`, an Upstream otherwise, which no stored step stands
+  for (its `id` is nil). A list, the flat step list pipelines had before
+  sections, is split by each step's `direction` (`Sections.split_flat/2`)
+  with every step given the `continue` policy, as the data migration
+  stored it.
   """
   @spec prepare(map() | [map()] | nil, identity()) :: prepared_sections()
-  def prepare(sections, identity \\ %{})
+  def prepare(lists, identity \\ %{})
   def prepare(nil, identity), do: prepare(%{}, identity)
 
   def prepare(steps, identity) when is_list(steps),
     do: prepare(Sections.split_flat(steps, continue: true), identity)
 
-  def prepare(sections, identity) when is_map(sections) do
-    on_error = Sections.get(sections, :on_error)
+  def prepare(lists, identity) when is_map(lists) do
+    on_error = Flow.get(lists, :on_error)
+
+    flow =
+      cond do
+        Flow.sectioned?(lists) ->
+          prepare_sections(lists, identity)
+
+        is_list(Map.get(lists, :flow, Map.get(lists, "flow"))) ->
+          lists
+          |> Map.get(:flow, Map.get(lists, "flow"))
+          |> Flow.from_list()
+          |> prepare_sections(identity)
+
+        Flow.legacy?(lists) ->
+          prepare_legacy(lists, identity)
+
+        true ->
+          prepare_sections(%{}, identity)
+      end
 
     %{
-      on_receive:
-        prepare_section(Sections.get(sections, :on_receive), :on_receive, "request", identity),
-      on_send: prepare_section(Sections.get(sections, :on_send), :on_send, "response", identity),
+      flow: flow,
       on_error: %{
         request: prepare_section(on_error, :on_error, "request", identity),
         response: prepare_section(on_error, :on_error, "response", identity)
@@ -334,27 +435,161 @@ defmodule ReactiveProxy.Pipelines.Runner do
     }
   end
 
+  defp prepare_legacy(lists, identity) do
+    get = fn key ->
+      case Map.get(lists, key, Map.get(lists, Atom.to_string(key))) do
+        list when is_list(list) -> list
+        _none -> []
+      end
+    end
+
+    continue? = Map.get(lists, :continue, Map.get(lists, "continue")) == true
+
+    %{
+      request: prepare_section(get.(:on_receive), :on_receive, "request", identity),
+      pivot: %{
+        kind: if(continue?, do: :continue, else: :upstream),
+        id: nil,
+        path: "implementation/pivot",
+        try_id: nil,
+        catches: nil
+      },
+      response: prepare_section(get.(:on_send), :on_send, "response", identity)
+    }
+  end
+
+  defp prepare_sections(sections, identity) do
+    before = Flow.get(sections, :before)
+    implementation = Flow.get(sections, :implementation)
+    after_nodes = Flow.get(sections, :after)
+    %{pivot: pivot} = Flow.split(sections)
+
+    own = if pivot, do: [], else: implementation
+    quiet = quiet(identity)
+
+    before_request = prepare_indexed(before, :before, :request, "request", identity)
+    after_response = prepare_indexed(after_nodes, :after, :response, "response", identity)
+
+    %{
+      request:
+        before_request ++ prepare_indexed(own, :implementation, :request, "answer", identity),
+      pivot: pivot && prepare_pivot(hd(implementation), identity),
+      response: after_response,
+      call: %{
+        request:
+          before_request ++
+            prepare_indexed(own, :implementation, :request, "request", quiet) ++
+            prepare_indexed(after_nodes, :after, :request, "request", quiet),
+        response:
+          prepare_indexed(before, :before, :response, "response", quiet) ++
+            prepare_indexed(own, :implementation, :response, "response", quiet) ++ after_response
+      }
+    }
+  end
+
+  defp quiet(identity), do: Map.put(identity, :quiet_prepare, true)
+
+  # A section's nodes at their stored positions, all on one side. Their
+  # `section` is `:flow` (the pipeline's steps, as against On error); the
+  # path names the stored section.
+  defp prepare_indexed(nodes, section, side, direction, identity) do
+    ctx = %{section: :flow, side: side, direction: direction, identity: identity}
+    name = Atom.to_string(section)
+
+    {prepared, _body_seen?} =
+      nodes
+      |> Enum.with_index()
+      |> Enum.map_reduce(false, fn {node, index}, body_seen? ->
+        prepare_node(node, Node.child_path(name, nil, index), ctx, body_seen?)
+      end)
+
+    prepared
+  end
+
+  defp prepare_pivot(node, identity) do
+    path = Node.child_path("implementation", nil, 0)
+
+    if Flow.pivot?(node) do
+      %{kind: Flow.kind(node), id: Node.id(node), path: path, try_id: nil, catches: nil}
+    else
+      [step] = node_get(node, "steps")
+      ctx = %{section: :flow, side: :response, direction: "response", identity: identity}
+      {try_node, _} = prepare_try(node, path, ctx, false)
+
+      %{
+        kind: Flow.kind(step),
+        id: Node.id(step),
+        path: Node.child_path(path, "try", 0),
+        try_id: Node.id(node),
+        try_path: path,
+        catches: try_node.catches
+      }
+    end
+  end
+
   @doc """
-  A pipeline with its sections prepared: the pipeline's stored
-  `on_receive`, `on_send` and `on_error` replaced by `prepare/2`'s
-  result. A pipeline whose sections are already prepared passes through.
+  A pipeline with its steps prepared: the pipeline's stored `flow` and
+  `on_error` replaced by `prepare/2`'s result. A pipeline whose steps are
+  already prepared passes through.
   """
   @spec prepare_pipeline(map(), identity()) :: map()
   def prepare_pipeline(pipeline, identity) do
     if prepared?(pipeline) do
       pipeline
     else
-      Map.merge(pipeline, prepare(Map.take(pipeline, Sections.keys()), identity))
+      stored = Map.take(pipeline, Flow.keys() ++ [:on_receive, :on_send, :continue])
+
+      pipeline
+      |> Map.drop([:on_receive, :on_send, :continue])
+      |> Map.merge(prepare(stored, identity))
     end
   end
 
-  @doc "Whether a pipeline's sections are prepared (`prepare/2`)."
+  @doc "Whether a pipeline's steps are prepared (`prepare/2`)."
   @spec prepared?(map()) :: boolean()
-  def prepared?(%{on_error: %{request: _, response: _}}), do: true
+  def prepared?(%{flow: %{request: _, response: _}, on_error: %{request: _, response: _}}),
+    do: true
+
   def prepared?(_pipeline), do: false
 
+  @doc """
+  The direction a step on `side` is prepared with: `"request"` in Before,
+  `"answer"` for the Implementation's own steps (`side` `:request` with
+  `own?` true, or `:implementation`), which may write the response they
+  make, `"response"` in After; nil for On error and the pivot.
+  """
+  @spec side_direction(atom(), boolean()) :: String.t() | nil
+  def side_direction(:implementation, _own?), do: "answer"
+  def side_direction(:request, true), do: "answer"
+  def side_direction(:request, _pivotless?), do: "request"
+  def side_direction(:response, _pivotless?), do: "response"
+  def side_direction(_side, _pivotless?), do: nil
+
+  # The plugins whose step makes a response in an Implementation of own steps: one
+  # that answers (Respond, Fail), or one whose own output goes to the
+  # response there (a Request's status, body and Content-Type, a Script's
+  # result, a Call's result).
+  @producing ~w(respond fail request script call)
+
+  @doc """
+  Whether a flow's nodes hold, at any depth, an enabled step that can make
+  a response: one of the plugins that answer or produce (`@producing`).
+  An Implementation of own steps and without one fails `no_response`
+  (`Pipelines.FlowCheck` warns).
+  """
+  @spec produces_response?([map()]) :: boolean()
+  def produces_response?(nodes) do
+    nodes
+    |> Node.steps_in(skip_disabled: true)
+    |> Enum.any?(fn step ->
+      Step.enabled?(step) and
+        to_string(Map.get(step, "plugin", Map.get(step, :plugin))) in @producing
+    end)
+  end
+
   defp prepare_section(nodes, section, direction, identity) do
-    ctx = %{section: section, direction: direction, identity: identity}
+    side = if direction == "response", do: :response, else: :request
+    ctx = %{section: section, side: side, direction: direction, identity: identity}
 
     {prepared, _body_seen?} = prepare_list(nodes, Atom.to_string(section), nil, ctx, false)
     prepared
@@ -384,7 +619,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
     step =
       nil
       |> unavailable(nil, nil, nil, ["step is not an object"])
-      |> Map.merge(%{path: path, section: ctx.section})
+      |> Map.merge(%{path: path, section: ctx.section, side: ctx.side})
 
     {step, body_seen?}
   end
@@ -419,6 +654,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
        id: Node.id(node),
        path: path,
        section: ctx.section,
+       side: ctx.side,
        disabled: Node.disabled?(node),
        waits?: waits?,
        branches: branches,
@@ -455,6 +691,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
        id: Node.id(node),
        path: path,
        section: ctx.section,
+       side: ctx.side,
        disabled: Node.disabled?(node),
        steps: steps,
        catches: catches
@@ -492,6 +729,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       |> Map.merge(%{
         path: path,
         section: ctx.section,
+        side: ctx.side,
         policy: policy(node),
         timeout_ms: timeout_ms(node),
         description: node_get(node, "description")
@@ -510,7 +748,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # A step inside a choice that waits for the body which cannot run in the
   # body phase (a Rewrite, a Configuration) would never run: it is recorded
   # skipped with the reason (`visit_step/2`). A save refuses it
-  # (`SectionsCheck`); this covers one stored before.
+  # (`FlowCheck`); this covers one stored before.
   defp stranded(step, %{waiting: true, direction: direction}) do
     if Map.get(step, :needs, []) != [] and not body_phase?(step, direction),
       do: Map.put(step, :stranded, @stranded_reason),
@@ -519,7 +757,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp stranded(step, _ctx), do: step
 
-  defp body_phase?(step, "request"), do: :request_body in Map.get(step, :needs, [])
+  defp body_phase?(step, direction) when direction in ["request", "answer"],
+    do: :request_body in Map.get(step, :needs, [])
+
   defp body_phase?(step, "response"), do: :response_body in Map.get(step, :needs, [])
   defp body_phase?(_step, _direction), do: false
 
@@ -546,11 +786,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
         prepare_in(module, settings, path, ctx, step_id, body_seen?)
 
       :error ->
-        Logger.warning(
+        prepare_log(ctx.identity, :warning, fn ->
           "Pipeline #{inspect(ctx.identity[:pipeline_name])} (#{ctx.identity[:pipeline_id]}) " <>
             "step #{label(path, step_id, plugin_id)} uses plugin #{inspect(plugin_id)}, which is not installed; " <>
             "it will not run"
-        )
+        end)
 
         unavailable(plugin_id, step_id, nil, nil, [
           "plugin #{inspect(plugin_id)} is not installed"
@@ -578,7 +818,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   @doc """
   Prepares one step of `module` with `settings` (as given: no direction is
   injected), with the step id `step_id`, at `position` (a path, or an
-  index of On receive) of the pipeline `identity` names. Tests call it
+  index of the flow) of the pipeline `identity` names. Tests call it
   with a plugin the registry does not list. `opts`: `:policy` (`:fail`,
   the default, or `:continue`), `:timeout_ms`.
 
@@ -597,23 +837,25 @@ defmodule ReactiveProxy.Pipelines.Runner do
         ) ::
           prepared_step()
   def prepare_with(module, settings, position, identity, step_id \\ nil, opts \\ []) do
-    path = if is_integer(position), do: "on_receive/#{position}", else: position
+    path = if is_integer(position), do: "before/#{position}", else: position
     section = path_section(path)
-    ctx = %{section: section, direction: Map.get(settings, "direction"), identity: identity}
+    direction = Map.get(settings, "direction")
+    side = if direction == "response", do: :response, else: :request
+    ctx = %{section: section, side: side, direction: direction, identity: identity}
 
     module
     |> prepare_loaded(settings, path, ctx, step_id, false)
     |> Map.merge(%{
       path: path,
       section: section,
+      side: side,
       policy: Keyword.get(opts, :policy, :fail),
       timeout_ms: Keyword.get(opts, :timeout_ms, @default_timeout_ms)
     })
   end
 
-  defp path_section("on_send" <> _rest), do: :on_send
   defp path_section("on_error" <> _rest), do: :on_error
-  defp path_section(_path), do: :on_receive
+  defp path_section(_path), do: :flow
 
   defp prepare_in(module, settings, path, ctx, step_id, body_seen?) do
     settings =
@@ -666,7 +908,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
             error: nil,
             skipped: skipped,
             contexts:
-              Map.new(context_phases, &{&1, context(identity, path, step_id, &1, ctx.section)}),
+              Map.new(
+                context_phases,
+                &{&1, context(identity, path, step_id, &1, {ctx.section, ctx.side})}
+              ),
             needs: needs,
             exchange?: optional_flag(module, :exchange?, opts),
             keeps_request_body?: optional_flag(module, :keeps_request_body?, opts),
@@ -691,10 +936,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
           |> with_saved_output(module, step_id, identity)
 
         {:error, messages} ->
-          Logger.warning(
+          prepare_log(identity, :warning, fn ->
             "Pipeline #{inspect(identity[:pipeline_name])} (#{identity[:pipeline_id]}) " <>
               "step #{label(path, step_id, id)} has settings its plugin refuses: #{inspect(messages)}"
-          )
+          end)
 
           unavailable(id, step_id, module, feature, messages)
       end
@@ -702,10 +947,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
       kind, reason ->
         message = caught_message(kind, reason, __STACKTRACE__)
 
-        Logger.error(
+        prepare_log(identity, :error, fn ->
           "Pipeline #{inspect(identity[:pipeline_name])} (#{identity[:pipeline_id]}) " <>
             "step #{label(path, step_id, id)} could not be prepared, it will not run: #{message}"
-        )
+        end)
 
         unavailable(id, step_id, module, feature, [
           "the plugin could not prepare its settings: #{message}"
@@ -715,7 +960,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   # The phases a section's direction runs in. On error is prepared once per
   # direction, so every step is prepared for one.
-  defp within_direction(phases, "request"),
+  defp within_direction(phases, direction) when direction in ["request", "answer"],
     do: Enum.filter(phases, &(&1 in [:request, :request_body]))
 
   defp within_direction(phases, "response"),
@@ -824,16 +1069,26 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp log_skipped(skipped, label, identity) do
     Enum.each(skipped, fn entry ->
-      Logger.warning(
+      prepare_log(identity, :warning, fn ->
         "Pipeline #{inspect(identity[:pipeline_name])} (#{identity[:pipeline_id]}) " <>
           "step #{label} has a stored entry its plugin cannot use; " <>
           "it is skipped and the rest of the step runs: #{entry}"
-      )
+      end)
     end)
   end
 
+  # A pivotless flow's steps are prepared once more for each direction a
+  # Call may run them in (`prepare/2`'s `call`); what those preparations
+  # find was logged by the flow's own, or is only what a direction refuses
+  # (a response target on the request side), which the step does not do
+  # where it stands. They log nothing (`:quiet_prepare`).
+  defp prepare_log(identity, level, message) do
+    if Map.get(identity, :quiet_prepare) != true, do: Logger.log(level, message)
+    :ok
+  end
+
   # How a log line names a step: its path, its step id (or the plugin id
-  # when it has none) and its plugin id: `on_receive/0 "transform-1" (transform)`.
+  # when it has none) and its plugin id: `flow/0 "transform-1" (transform)`.
   defp label(path, step_id, plugin_id) do
     "#{path} #{inspect(step_id || plugin_id)} (#{plugin_id})"
   end
@@ -852,7 +1107,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
     }
   end
 
-  defp context(identity, path, step_id, phase, section) do
+  defp context(identity, path, step_id, phase, {section, side}) do
     context = %{
       tenant_id: Map.get(identity, :tenant_id),
       pipeline_id: Map.get(identity, :pipeline_id),
@@ -860,6 +1115,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       step: step_id || path,
       path: path,
       section: section,
+      side: side,
       phase: phase
     }
 
@@ -876,8 +1132,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # ── reading prepared pipelines ─────────────────────────────────────────
 
   @doc """
-  Every prepared plugin step of a pipeline's sections (On error's request
-  preparation included), depth first. Containers are left out.
+  Every prepared plugin step of a pipeline's flow (both sides and the
+  catches of the Try around its pivot) and On error (both preparations),
+  depth first. Containers are left out.
   """
   @spec steps(map()) :: [prepared_step()]
   def steps(pipeline) do
@@ -890,10 +1147,43 @@ defmodule ReactiveProxy.Pipelines.Runner do
         _none -> []
       end
 
-    Node.steps_in(
-      List.wrap(Map.get(pipeline, :on_receive)) ++
-        List.wrap(Map.get(pipeline, :on_send)) ++ on_error_steps
-    )
+    flow = prepared_flow(pipeline)
+    catches = pivot_catches(pipeline) |> Enum.flat_map(&List.wrap(&1.steps))
+
+    Node.steps_in(flow.request ++ flow.response ++ catches ++ on_error_steps)
+  end
+
+  # A prepared pipeline's flow. A pipeline prepared in the shape before the
+  # flow (prepared `on_receive` and `on_send` lists, built by hand or
+  # embedded by a module compiled under `Matching.semantics_version/0` 1)
+  # reads as one: its lists are the two sides, around a Continue when it is
+  # marked `continue`, an Upstream otherwise, as the migration converts a
+  # stored one.
+  defp prepared_flow(pipeline) do
+    case Map.get(pipeline, :flow) do
+      %{request: _, response: _} = flow ->
+        flow
+
+      _none ->
+        kind = if Map.get(pipeline, :continue) == true, do: :continue, else: :upstream
+
+        %{
+          request: List.wrap(Map.get(pipeline, :on_receive)),
+          pivot: %{kind: kind, id: nil, path: "implementation/pivot", try_id: nil, catches: nil},
+          response: List.wrap(Map.get(pipeline, :on_send))
+        }
+    end
+  end
+
+  @doc "A prepared pipeline's pivot (`prepare/2`), or nil when its flow has none."
+  @spec pivot(map()) :: prepared_pivot() | nil
+  def pivot(pipeline), do: Map.get(prepared_flow(pipeline), :pivot)
+
+  defp pivot_catches(pipeline) do
+    case pivot(pipeline) do
+      %{catches: [_ | _] = catches} -> catches
+      _none -> []
+    end
   end
 
   @doc """
@@ -938,8 +1228,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   @doc """
-  The prepared steps of the sections that run in the normal walk of
-  `phase`'s side (`on_receive` for the request phases, `on_send` for
+  The prepared steps of the flow's side that runs in the normal walk of
+  `phase` (the request side for the request phases, the response side for
   the response phases), depth first.
   """
   @spec section_steps(map(), phase()) :: [prepared_step()]
@@ -948,10 +1238,17 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   defp section_nodes(pipeline, phase) when phase in [:request, :request_body],
-    do: List.wrap(Map.get(pipeline, :on_receive))
+    do: prepared_flow(pipeline).request
 
   defp section_nodes(pipeline, phase) when phase in [:response, :response_body],
-    do: List.wrap(Map.get(pipeline, :on_send))
+    do: prepared_flow(pipeline).response
+
+  defp phase_side(phase) when phase in [:request, :request_body], do: :request
+  defp phase_side(_phase), do: :response
+
+  # An Implementation of own steps makes the response: its request side may write
+  # the response it builds (`building`).
+  defp pivotless?(pipeline), do: is_nil(pivot(pipeline))
 
   @doc """
   The exchange the later phases share, from the request as the request
@@ -974,7 +1271,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
       call_depth: 0,
       error: nil,
       stop: nil,
-      secrets: []
+      secrets: [],
+      answered_at: nil,
+      answered_own: false,
+      building: nil
     }
   end
 
@@ -998,9 +1298,26 @@ defmodule ReactiveProxy.Pipelines.Runner do
       # request phase's ride its state; a Request step's call arrives with
       # its caller's (`ExchangeMetadata`, the door puts them on the request).
       # Both, since `[]` is truthy: neither may hide the other.
-      secrets: Enum.uniq(Map.get(state, :secrets, []) ++ (Map.get(request, :secrets) || []))
+      secrets: Enum.uniq(Map.get(state, :secrets, []) ++ (Map.get(request, :secrets) || [])),
+      answered_at: answered_at(Map.get(request, :pipeline_result)),
+      answered_own: answered_own?(Map.get(request, :pipeline_result)),
+      building: Map.get(state, :building)
     }
   end
+
+  # The pipeline whose answer a request-side stop gives: the On error that
+  # answered, else the pipeline whose step or flow answered.
+  defp answered_at(%{status: :respond} = summary),
+    do: Map.get(summary, :handled_by) || Map.get(summary, :pipeline_id)
+
+  defp answered_at(_summary), do: nil
+
+  # Whether the answer is the one the pipeline's Implementation made (its
+  # own steps, or a Respond among them), so its After runs on it too.
+  defp answered_own?(%{status: :respond, handled_by: nil} = summary),
+    do: Map.get(summary, :own, false) == true
+
+  defp answered_own?(_summary), do: false
 
   @doc """
   The outcome that ended the exchange's steps, or nil: `%{status:
@@ -1099,8 +1416,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
     request = Map.delete(request, :pipeline_state)
 
     frame =
-      new_frame(pipeline, :request, :on_receive, exchange)
+      new_frame(pipeline, :request, :flow, exchange)
       |> Map.put(:msg, request)
+      |> put_building(pipeline)
 
     {status, value, frame} = walk_request(pipeline, frame)
     request = with_state(frame.msg, frame)
@@ -1132,7 +1450,35 @@ defmodule ReactiveProxy.Pipelines.Runner do
     {:error, error, frame}
   end
 
-  defp walk_request(pipeline, frame), do: walk(List.wrap(Map.get(pipeline, :on_receive)), frame)
+  defp walk_request(pipeline, frame), do: walk(section_nodes(pipeline, :request), frame)
+
+  # An Implementation of own steps starts the response it makes, or goes on with
+  # the one its request head phase started (`building`).
+  defp put_building(frame, pipeline) do
+    if pivotless?(pipeline) do
+      id = pipeline_id(pipeline)
+
+      building =
+        case frame.ex.building do
+          %{pipeline_id: ^id} = building -> building
+          _other -> new_building(id)
+        end
+
+      %{frame | ex: %{frame.ex | building: building}}
+    else
+      frame
+    end
+  end
+
+  defp new_building(pipeline_id),
+    do: %{
+      pipeline_id: pipeline_id,
+      status: nil,
+      headers: %{},
+      body: nil,
+      step_id: nil,
+      written?: false
+    }
 
   defp finish(result, :cont, _value), do: result
   defp finish(result, :respond, answer), do: %{result | answer: answer}
@@ -1144,7 +1490,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
     state = %{
       decisions: frame.ex.decisions,
       budgets: frame.ex.budgets,
-      secrets: Map.get(frame.ex, :secrets, [])
+      secrets: Map.get(frame.ex, :secrets, []),
+      building: Map.get(frame.ex, :building)
     }
 
     Map.put(request, :pipeline_state, state)
@@ -1166,24 +1513,37 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   @doc """
   One pass of the request-phase cascade, for the evaluator and the
-  compiled modules: runs `pipeline`'s request phase and returns the
-  request for the next pipeline, the applied pipeline and whether the
-  cascade goes on (the pipeline is marked `continue` and its steps did not
-  answer or fail).
+  compiled modules: runs `pipeline`'s request side and returns the request
+  for the next pipeline, the applied pipeline and whether the cascade goes
+  on: the pipeline's flow has a Continue pivot and its request side did
+  not answer or fail. A pivot of kind Upstream, or none, ends the matched
+  set.
   """
   @spec cascade_step(map(), map()) :: {map(), map(), boolean()}
   def cascade_step(pipeline, request) do
     result = run_request(pipeline, request)
     applied = applied(pipeline, result)
-    {result.message, applied, Map.get(pipeline, :continue) == true and result.status == :cont}
+    continue? = match?(%{kind: :continue}, pivot(pipeline)) and result.status == :cont
+    {result.message, applied, continue?}
   end
 
   @doc """
-  Finishes the request-phase cascade: when the last applied pipeline's
-  steps failed, runs On error (`handle_error/5`) in the request phase and
-  records its outcomes on the pipeline that handled it. Returns the
-  request (carrying `:pipeline_result` when the cascade answered or failed)
-  and the applied pipelines.
+  Finishes the request-phase cascade on the last applied pipeline (the
+  innermost):
+
+    * its steps failed: On error runs in the request phase
+      (`handle_error/5`), innermost first and outward, and each handler's
+      outcomes go to its pipeline;
+    * its flow has no pivot: the response its steps made becomes the
+      answer (`building_answer/2`), or the flow fails `no_response`, which
+      On error handles; unless a step of its request side reads the
+      request body, when the request body phase decides
+      (`run_body/6`);
+    * its pivot is Upstream and the request carries `no_upstream?` (the
+      site has no upstream any more): the step fails `no_upstream`, logged.
+
+  Returns the request (carrying `:pipeline_result` when the cascade
+  answered or failed) and the applied pipelines.
   """
   @spec finish_cascade(map(), [map()]) :: {map(), [map()]}
   def finish_cascade(request, []), do: {request, []}
@@ -1193,29 +1553,166 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
     case Map.get(last, :result) do
       %{status: :error, error: error} ->
-        candidates = Enum.reverse(applied)
-        exchange = exchange(request)
-        handled = handle_error(candidates, error, :request, request, exchange)
-        applied = record_handler(applied, handled)
-        summary = with_fail_closed_type(handled.summary, request, request, nil)
-        {Map.put(request, :pipeline_result, summary), applied}
+        fail_cascade(request, applied, error)
 
       %{status: :respond} = summary ->
         {Map.put(request, :pipeline_result, summary), applied}
 
       _cont ->
+        finish_unanswered(request, applied, last)
+    end
+  end
+
+  # The innermost pipeline's request side went on: its own Implementation
+  # answers now unless a step of it reads the body; an Upstream on a site
+  # that lost its upstream fails.
+  defp finish_unanswered(request, applied, last) do
+    cond do
+      pivotless?(last) and not request_body_side?(last) ->
+        case building_answer(exchange(request).building, last) do
+          {:ok, summary} -> {Map.put(request, :pipeline_result, summary), applied}
+          {:error, error} -> fail_cascade(request, applied, error)
+        end
+
+      match?(%{kind: :upstream}, pivot(last)) and Map.get(request, :no_upstream?) == true ->
+        fail_cascade(request, applied, no_upstream_error(last))
+
+      true ->
         {request, applied}
     end
   end
 
-  # On error's outcomes go to the pipeline that ran it.
-  defp record_handler(applied, %{handled_by: nil}), do: applied
+  defp fail_cascade(request, applied, error) do
+    candidates = Enum.reverse(applied)
+    exchange = exchange(request)
+    handled = handle_error(candidates, error, :request, request, exchange)
+    applied = record_handler(applied, handled)
+    summary = with_fail_closed_type(handled.summary, request, request, nil)
+    {Map.put(request, :pipeline_result, summary), applied}
+  end
 
-  defp record_handler(applied, %{handled_by: handler_id, outcomes: outcomes}) do
+  defp no_upstream_error(pipeline) do
+    pivot = pivot(pipeline)
+
+    error =
+      Error.new(
+        "no_upstream",
+        "the Upstream step calls the site's upstream, and the site has none",
+        step_id: pivot.id,
+        pipeline_id: pipeline_id(pipeline)
+      )
+
+    Logger.error(
+      "Pipeline #{inspect(Map.get(pipeline, :name))} (#{pipeline_id(pipeline)}) step " <>
+        "#{inspect(pivot.id)}: #{error.message} (no_upstream)"
+    )
+
+    error
+  end
+
+  @doc """
+  Whether a prepared pipeline's flow has no pivot and makes its response
+  on the request head: none of its steps runs in the request body phase.
+  """
+  @spec answers_on_head?(map()) :: boolean()
+  def answers_on_head?(pipeline), do: pivotless?(pipeline) and not request_body_side?(pipeline)
+
+  # Whether a step of the pipeline's request side runs in the request body
+  # phase: an Implementation of own steps whose steps read the body makes its
+  # response there.
+  defp request_body_side?(pipeline),
+    do: Enum.any?(section_steps(pipeline, :request_body), &asks_for?(&1, :request_body))
+
+  @doc """
+  The answer an Implementation of own steps made (`t:building/0`): `{:ok, stop}`
+  with the status its steps wrote (200 when none), their headers and
+  body; `{:error, error}` with `no_response` when they wrote nothing, or
+  `invalid_result` when what they wrote is no answer (`check_answer/1`).
+  """
+  @spec building_answer(building() | nil, map()) :: {:ok, map()} | {:error, Error.t()}
+  def building_answer(%{written?: true} = building, pipeline) do
+    answer = %{
+      status: building.status || 200,
+      headers: building.headers,
+      body: building_body(building.body),
+      content_type: header_value(building.headers, "content-type")
+    }
+
+    case check_answer(answer) do
+      {:ok, answer} ->
+        answer = %{
+          answer
+          | headers: WireSecrets.unstamp_term(answer.headers),
+            body: WireSecrets.unstamp(answer.body)
+        }
+
+        {:ok,
+         %{
+           status: :respond,
+           answer: answer,
+           error: nil,
+           pipeline_id: pipeline_id(pipeline),
+           step_id: building.step_id,
+           handled_by: nil,
+           own: true
+         }}
+
+      {:error, reason} ->
+        Logger.error(
+          "Pipeline #{inspect(Map.get(pipeline, :name))} (#{pipeline_id(pipeline)}) made a " <>
+            "response that is no answer: #{reason}"
+        )
+
+        {:error,
+         Error.new(
+           "invalid_result",
+           "the response the implementation made is no answer: #{reason}",
+           step_id: building.step_id,
+           pipeline_id: pipeline_id(pipeline)
+         )}
+    end
+  end
+
+  def building_answer(_none, pipeline) do
+    no_response(pipeline)
+  end
+
+  defp header_value(headers, name) do
+    Enum.find_value(headers || %{}, fn {key, value} ->
+      if String.downcase(to_string(key)) == name, do: header_text(value)
+    end)
+  end
+
+  defp header_text([value | _]), do: to_string(value)
+  defp header_text(value), do: to_string(value)
+
+  defp building_body(nil), do: <<>>
+  defp building_body(body) when is_binary(body), do: body
+  defp building_body(body), do: Body.read(body)
+
+  defp no_response(pipeline) do
+    Logger.warning(
+      "Pipeline #{inspect(Map.get(pipeline, :name))} (#{pipeline_id(pipeline)}): its implementation " <>
+        "steps made no response (no_response)"
+    )
+
+    {:error,
+     Error.new(
+       "no_response",
+       "the implementation has no Continue or Upstream and its steps made no response",
+       pipeline_id: pipeline_id(pipeline)
+     )}
+  end
+
+  # On error's outcomes go to the pipelines that ran it, each its own.
+  defp record_handler(applied, %{outcomes_by_handler: []}), do: applied
+
+  defp record_handler(applied, %{outcomes_by_handler: by_handler}) do
     Enum.map(applied, fn pipeline ->
-      if pipeline_id(pipeline) == handler_id,
-        do: Map.update(pipeline, :step_outcomes, outcomes, &(&1 ++ outcomes)),
-        else: pipeline
+      case List.keyfind(by_handler, pipeline_id(pipeline), 0) do
+        {_id, outcomes} -> Map.update(pipeline, :step_outcomes, outcomes, &(&1 ++ outcomes))
+        nil -> pipeline
+      end
     end)
   end
 
@@ -1411,6 +1908,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
     cond do
       phase == :request_body and keep_request_body?(pipelines) ->
         {:hold, "a response step reads the request body"}
+
+      phase == :request_body and pipelines != [] and pivotless?(List.last(pipelines)) ->
+        {:hold, "the innermost pipeline's implementation makes the response"}
 
       Enum.any?(pipelines, &waiting_choice?(&1, phase)) ->
         {:hold, "a choice waits for the body"}
@@ -1665,11 +2165,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
     %{key: filter.key, error: error}
   end
 
-  # The phases after the request head run over every applied pipeline in
-  # cascade order, sharing the exchange.
-  defp run_phase(pipelines, phase, exchange, init) do
-    section = if phase in [:response, :response_body], do: :on_send, else: :on_receive
+  # The request body phase runs over the applied pipelines in cascade
+  # order, sharing the exchange; the response phases unwind them
+  # (`run_response_phase/4`).
+  defp run_phase(pipelines, phase, exchange, init) when phase in [:response, :response_body],
+    do: run_response_phase(pipelines, phase, exchange, init)
 
+  defp run_phase(pipelines, :request_body = phase, exchange, init) do
     start = %{
       msg: nil,
       body: nil,
@@ -1693,7 +2195,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         {pipeline, index}, {acc, false} ->
           frame =
             pipeline
-            |> new_frame(phase, section, acc.ex)
+            |> new_frame(phase, :flow, acc.ex)
             |> Map.merge(%{msg: acc.msg, body: acc.body, content_type: acc.content_type})
             |> Map.merge(Map.take(acc, [:unheld, :bodiless?, :refused]))
 
@@ -1704,7 +2206,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
             | msg: frame.msg,
               body: frame.body,
               content_type: frame.content_type,
-              ex: put_frame_vars(frame.ex, frame),
+              ex: frame.ex,
               per: [Enum.reverse(frame.outcomes) | acc.per],
               status: status,
               value: value,
@@ -1716,16 +2218,15 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
     per = Enum.reverse(acc.per)
     per = per ++ List.duplicate([], length(pipelines) - length(per))
-
-    exchange = if phase == :response, do: %{acc.ex | response: acc.msg}, else: acc.ex
+    acc = %{acc | per: per} |> request_body_tail(pipelines)
 
     result = %Result{
       status: acc.status,
       message: acc.msg,
       body: acc.body,
       content_type: acc.content_type,
-      outcomes: per,
-      exchange: exchange
+      outcomes: acc.per,
+      exchange: acc.ex
     }
 
     case acc.status do
@@ -1733,27 +2234,456 @@ defmodule ReactiveProxy.Pipelines.Runner do
         result
 
       :respond ->
-        summary = phase_summary(:respond, acc.value, nil, Enum.at(pipelines, acc.failing), result)
-        stop(%{result | answer: acc.value}, summary)
+        summary =
+          Map.get(acc, :summary) ||
+            phase_summary(:respond, acc.value, nil, Enum.at(pipelines, acc.failing), result)
+
+        result = %{result | answer: acc.value}
+
+        exchange = %{
+          result.exchange
+          | answered_at: summary.pipeline_id,
+            answered_own: answered_own?(summary)
+        }
+
+        stop(%{result | exchange: exchange}, summary)
 
       :error ->
         candidates = pipelines |> Enum.take(acc.failing + 1) |> Enum.reverse()
-        current = if phase == :response, do: acc.msg, else: acc.body
-        handled = handle_error(candidates, acc.value, phase, current, exchange)
-        per = add_handler_outcomes(per, pipelines, handled)
-        result = %{result | outcomes: per}
+        handled = handle_error(candidates, acc.value, phase, acc.body, acc.ex)
+        result = %{result | outcomes: add_handler_outcomes(acc.per, pipelines, handled)}
 
         case handled.summary do
           %{status: :respond, answer: answer} = summary ->
-            stop(%{result | status: :respond, answer: answer, error: acc.value}, summary)
+            result = %{result | status: :respond, answer: answer, error: acc.value}
+            exchange = %{result.exchange | answered_at: summary.handled_by, answered_own: false}
+            stop(%{result | exchange: exchange}, summary)
 
           summary ->
-            {request, failing} = phase_heads(phase, acc.msg, exchange)
+            {request, failing} = phase_heads(phase, acc.msg, acc.ex)
             summary = with_fail_closed_type(summary, request, failing, acc.content_type)
             stop(%{result | error: acc.value}, summary)
         end
     end
   end
+
+  # The end of the request side when its innermost pipeline has no pivot
+  # and a step of it read the body: the response its steps made answers,
+  # or the flow fails `no_response` (`finish_cascade/2` decides it on the
+  # head otherwise).
+  defp request_body_tail(%{status: :cont} = acc, pipelines) do
+    last = List.last(pipelines)
+
+    if last && pivotless?(last) do
+      index = length(pipelines) - 1
+
+      case building_answer(acc.ex.building, last) do
+        {:ok, summary} ->
+          %{acc | status: :respond, value: summary.answer, failing: index}
+          |> Map.put(:summary, summary)
+
+        {:error, error} ->
+          %{acc | status: :error, value: error, failing: index}
+      end
+    else
+      acc
+    end
+  end
+
+  defp request_body_tail(acc, _pipelines), do: acc
+
+  # ── the response sides ─────────────────────────────────────────────────
+
+  # The response phases unwind the applied pipelines: each one's response
+  # side (the steps below its pivot) runs inner to outer, so a pipeline's
+  # response steps run after those of every pipeline inside it.
+  #
+  #   * After an inner answer the outer response sides run on the answer
+  #     (in the head phase on its status and headers, then their body steps
+  #     on its body, `body_on_answer/2`).
+  #   * After an inner failure the error surfaces at the next outer pivot:
+  #     the first pipeline outward whose pivot stands alone in a Try with a
+  #     catch that matches runs that catch as the start of its response
+  #     side, with the error readable; an answer from it, or the response as
+  #     it stands when the catch goes on, feeds the steps below the Try and
+  #     the pipelines further out. A catch's own failure goes on outward,
+  #     the error it handled as its `cause`.
+  #   * What no catch takes goes to On error from the failing pipeline
+  #     outward (`handle_error/5`); an answer gets the response sides of the
+  #     pipelines outside its handler; none, and the exchange fails closed.
+  #
+  # Only the pipelines outside `answered_at` run, when the request side
+  # answered. `Result.outcomes` stays one list per pipeline in cascade order.
+  defp run_response_phase(pipelines, phase, exchange, init) do
+    start = init.(%{msg: nil, body: nil, content_type: nil, ex: exchange})
+    indexed = Enum.with_index(pipelines)
+
+    st = %{
+      phase: phase,
+      msg: start.msg,
+      body: start.body,
+      content_type: start.content_type,
+      ex: start.ex,
+      opts: Map.take(start, [:unheld, :bodiless?, :refused]),
+      per: %{},
+      status: :cont,
+      answer: nil,
+      summary: nil,
+      error: nil,
+      boundary: nil
+    }
+
+    st =
+      indexed
+      |> Enum.take(answered_cut(indexed, exchange))
+      |> Enum.reverse()
+      |> unwind(st)
+      |> finalize()
+      |> body_on_answer(indexed)
+
+    per = Enum.map(indexed, fn {_pipeline, index} -> Enum.reverse(Map.get(st.per, index, [])) end)
+    exchange = if phase == :response, do: %{st.ex | response: st.msg}, else: st.ex
+
+    result = %Result{
+      status: st.status,
+      message: st.msg,
+      body: st.body,
+      content_type: st.content_type,
+      outcomes: per,
+      exchange: exchange
+    }
+
+    case st.status do
+      :cont ->
+        result
+
+      :respond ->
+        stop(%{result | answer: st.answer, error: st.error}, st.summary)
+
+      :error ->
+        {request, failing} = phase_heads(phase, st.msg, exchange)
+        summary = with_fail_closed_type(st.summary, request, failing, st.content_type)
+        stop(%{result | error: st.error}, summary)
+    end
+  end
+
+  # How many pipelines, from the outermost, run their response side: those
+  # outside the one whose answer the request side gave.
+  defp answered_cut(indexed, %{answered_at: id} = exchange) when is_binary(id) do
+    case Enum.find(indexed, fn {pipeline, _index} -> pipeline_id(pipeline) == id end) do
+      {_pipeline, index} ->
+        if Map.get(exchange, :answered_own) == true, do: index + 1, else: index
+
+      nil ->
+        length(indexed)
+    end
+  end
+
+  defp answered_cut(indexed, _exchange), do: length(indexed)
+
+  # `items` are `{pipeline, index}`, inner to outer.
+  defp unwind(_items, %{status: :error} = st), do: st
+  defp unwind([], st), do: st
+
+  defp unwind([{pipeline, index} | rest], st) do
+    st = record_pivot(st, pipeline, index)
+    {status, value, frame} = walk_side(pipeline, st)
+    st = absorb(st, index, frame)
+    go_on(rest, st, status, value, {pipeline, index}, frame, nil)
+  end
+
+  defp go_on(rest, st, :cont, _value, _item, _frame, _error), do: unwind(rest, st)
+
+  defp go_on(rest, st, :respond, answer, {pipeline, index}, frame, error),
+    do: unwind(rest, carry(st, answer, step_summary(pipeline, frame, answer, error), index))
+
+  defp go_on(rest, st, :error, error, item, _frame, _error), do: surface(rest, st, error, [item])
+
+  # A failure looks outward for a pivot in a Try whose catch takes it.
+  # `failed` are the `{pipeline, index}` it came from, innermost first: On
+  # error starts there when no catch takes it.
+  defp surface(rest, st, error, failed) do
+    subject = %{request: st.ex.request, response: st.msg, vars: st.ex.vars, error: error}
+
+    case Enum.split_while(rest, fn {pipeline, _index} ->
+           matching_catch(pipeline, error, subject) == nil
+         end) do
+      {_skipped, []} ->
+        on_error_outward(rest, st, error, failed)
+
+      {_skipped, [{pipeline, index} = item | after_catch]} ->
+        handler = matching_catch(pipeline, error, subject)
+        {status, value, frame} = walk_catch(pipeline, handler, error, st)
+        st = absorb(st, index, frame)
+
+        case status do
+          :error ->
+            surface(after_catch, st, with_cause(value, error), [item])
+
+          catch_status ->
+            # The catch's answer becomes the message; its pipeline's steps
+            # below the Try run on it, or on the response as it stands.
+            st =
+              if catch_status == :respond,
+                do: carry(st, value, step_summary(pipeline, frame, value, error), index + 1),
+                else: st
+
+            {status, value, frame} = walk_side(pipeline, st)
+            st = absorb(st, index, frame)
+            go_on(after_catch, st, status, value, item, frame, error)
+        end
+    end
+  end
+
+  # No catch took it: On error from the failing pipeline outward. An answer
+  # gets the response sides of the pipelines outside its handler.
+  defp on_error_outward(rest, st, error, failed) do
+    items = failed ++ rest
+    candidates = Enum.map(items, &elem(&1, 0))
+    current = if st.phase == :response, do: st.msg, else: st.body
+    handled = handle_error(candidates, error, st.phase, current, st.ex)
+
+    st =
+      Enum.reduce(handled.outcomes_by_handler, st, fn {handler_id, outcomes}, acc ->
+        case Enum.find(items, fn {pipeline, _index} -> pipeline_id(pipeline) == handler_id end) do
+          {_pipeline, index} -> add_outcomes(acc, index, outcomes)
+          nil -> acc
+        end
+      end)
+
+    case handled.summary do
+      %{status: :respond, answer: answer, handled_by: handler_id} = summary ->
+        {_pipeline, handler_index} =
+          Enum.find(items, fn {pipeline, _index} -> pipeline_id(pipeline) == handler_id end)
+
+        outside = Enum.filter(rest, fn {_pipeline, index} -> index < handler_index end)
+        unwind(outside, carry(st, answer, summary, handler_index))
+
+      summary ->
+        %{st | status: :error, summary: summary, error: error}
+    end
+  end
+
+  # An answer is carried outward: it becomes the message the response
+  # sides of the pipelines with an index below `boundary` run on.
+  defp carry(st, answer, summary, boundary) do
+    %{
+      st
+      | answer: answer,
+        summary: summary,
+        error: Map.get(summary, :error) || st.error,
+        boundary: boundary,
+        msg: answer_head(st.phase, answer, st.msg),
+        body: answer_body(st.phase, answer, st.body),
+        content_type: answer_type(st.phase, answer, st.content_type)
+    }
+  end
+
+  defp step_summary(pipeline, frame, answer, error),
+    do: %{
+      status: :respond,
+      answer: answer,
+      error: error,
+      pipeline_id: pipeline_id(pipeline),
+      step_id: answering_step(Enum.reverse(frame.outcomes)),
+      handled_by: nil
+    }
+
+  # The carried answer, with the head or body the outer steps left it, is
+  # the phase's stop.
+  defp finalize(%{status: :cont, answer: %{} = answer} = st) do
+    answer =
+      case st.phase do
+        :response ->
+          %{
+            answer
+            | status: Map.get(st.msg, :status) || answer.status,
+              headers: header_list(Map.get(st.msg, :headers))
+          }
+
+        :response_body ->
+          %{
+            answer
+            | body: st.body |> Body.wrap() |> Body.read(),
+              content_type: st.content_type || answer.content_type
+          }
+      end
+
+    %{st | status: :respond, answer: answer, summary: %{st.summary | answer: answer}}
+  end
+
+  defp finalize(st), do: st
+
+  # An answer made in the response head phase: the body steps of the
+  # pipelines outside it run on its body too, since the codec sends the
+  # answer as it is and runs no body phase after it.
+  defp body_on_answer(%{status: :respond, phase: :response, boundary: boundary} = st, indexed)
+       when is_integer(boundary) do
+    outside =
+      indexed
+      |> Enum.take(boundary)
+      |> Enum.filter(fn {pipeline, _index} -> section_steps(pipeline, :response_body) != [] end)
+
+    if outside == [] do
+      st
+    else
+      answer = st.answer
+
+      body_st =
+        %{
+          st
+          | phase: :response_body,
+            body: Body.wrap(answer.body || <<>>),
+            content_type: answer.content_type,
+            status: :cont,
+            boundary: nil,
+            ex: %{st.ex | response: %{status: answer.status, headers: Map.new(answer.headers)}}
+        }
+        |> Map.put(:answer, %{answer | headers: answer.headers})
+
+      body_st = outside |> Enum.reverse() |> unwind(body_st) |> finalize()
+
+      case body_st.status do
+        :respond ->
+          final = %{body_st.answer | status: answer.status, headers: answer.headers}
+
+          %{st | per: body_st.per, ex: %{body_st.ex | response: st.ex.response}, answer: final}
+          |> Map.put(:summary, %{st.summary | answer: final})
+
+        :error ->
+          %{st | per: body_st.per, status: :error, summary: body_st.summary, error: body_st.error}
+
+        :cont ->
+          st
+      end
+    end
+  end
+
+  defp body_on_answer(st, _indexed), do: st
+
+  defp answer_head(:response, answer, _msg),
+    do: %{status: answer.status, headers: Map.new(answer.headers), body: <<>>}
+
+  defp answer_head(_phase, _answer, msg), do: msg
+
+  defp answer_body(:response_body, answer, _body), do: Body.wrap(answer.body || <<>>)
+  defp answer_body(_phase, _answer, body), do: body
+
+  defp answer_type(:response_body, answer, _type), do: Map.get(answer, :content_type)
+  defp answer_type(_phase, _answer, type), do: type
+
+  defp header_list(headers) when is_map(headers),
+    do: Enum.map(headers, fn {name, value} -> {to_string(name), to_string(value)} end)
+
+  defp header_list(headers) when is_list(headers), do: headers
+  defp header_list(_none), do: []
+
+  # A pipeline's response side walked on the unwinding's message.
+  defp walk_side(pipeline, st) do
+    pipeline
+    |> new_frame(st.phase, :flow, st.ex)
+    |> Map.merge(%{msg: st.msg, body: st.body, content_type: st.content_type})
+    |> Map.merge(st.opts)
+    |> then(&walk(section_nodes(pipeline, st.phase), &1))
+  end
+
+  # A catch of the Try around the pivot, with the error readable; recorded
+  # as the Try's `caught` outcome, as a catch in a walk is.
+  defp walk_catch(pipeline, handler, error, st) do
+    pivot = pivot(pipeline)
+
+    frame =
+      pipeline
+      |> new_frame(st.phase, :flow, %{st.ex | error: error})
+      |> Map.merge(%{msg: st.msg, body: st.body, content_type: st.content_type, handler?: true})
+      |> Map.merge(st.opts)
+      |> record(%{
+        id: pivot.try_id,
+        path: Map.get(pivot, :try_path),
+        section: :flow,
+        side: :response,
+        phase: st.phase,
+        plugin: nil,
+        type: :try,
+        outcome: :caught,
+        summary: %{},
+        error: nil,
+        caught: %{catch: handler.index, type: error.type}
+      })
+
+    {status, value, frame} = walk(handler.steps, frame)
+    frame = %{frame | ex: %{frame.ex | error: st.ex.error}, handler?: false}
+
+    case {status, handler.then} do
+      {:cont, :propagate} -> {:error, error, frame}
+      _other -> {status, value, frame}
+    end
+  end
+
+  defp matching_catch(pipeline, error, subject) do
+    pipeline
+    |> pivot_catches()
+    |> Enum.with_index()
+    |> Enum.find_value(fn {handler, index} ->
+      if (is_nil(handler.errors) or error.type in handler.errors) and
+           Matcher.node_matches?(handler.when, subject),
+         do: Map.put(handler, :index, index)
+    end)
+  end
+
+  # The pivot's outcome, at the start of its pipeline's response head
+  # phase: the status of the response that came back up.
+  defp record_pivot(%{phase: :response} = st, pipeline, index) do
+    case pivot(pipeline) do
+      # A pivot no stored step stands for (`prepare/2` of the shape before
+      # the flow) has no outcome of its own.
+      %{id: nil} ->
+        st
+
+      %{} = pivot ->
+        add_outcomes(st, index, [
+          %{
+            id: pivot.id,
+            path: pivot.path,
+            section: :flow,
+            side: :response,
+            phase: :response,
+            plugin: Atom.to_string(pivot.kind),
+            outcome: :applied,
+            summary: %{status: Map.get(st.msg || %{}, :status)},
+            error: nil
+          }
+        ])
+
+      nil ->
+        st
+    end
+  end
+
+  defp record_pivot(st, _pipeline, _index), do: st
+
+  defp absorb(st, index, frame) do
+    %{
+      st
+      | msg: frame.msg,
+        body: frame.body,
+        content_type: frame.content_type,
+        ex: put_frame_vars(frame.ex, frame)
+    }
+    |> add_outcomes(index, Enum.reverse(frame.outcomes))
+  end
+
+  # `per` holds each pipeline's outcomes newest first.
+  defp add_outcomes(st, _index, []), do: st
+
+  defp add_outcomes(st, index, outcomes),
+    do: %{
+      st
+      | per: Map.update(st.per, index, Enum.reverse(outcomes), &(Enum.reverse(outcomes) ++ &1))
+    }
+
+  # A handler's own failure carries the error it was handling.
+  defp with_cause(%Error{} = own, %Error{} = cause), do: %{own | cause: cause}
 
   # The request and the head of the message that failed, in a phase
   # `run_phase/4` runs (the request head's failures get theirs in
@@ -1787,62 +2717,119 @@ defmodule ReactiveProxy.Pipelines.Runner do
     do: %{result | exchange: Map.put(result.exchange, :stop, summary)}
 
   defp phase_summary(status, answer, error, pipeline, result) do
+    answering = answering_outcome(List.flatten(result.outcomes))
+
     %{
       status: status,
       answer: answer,
       error: error,
       pipeline_id: pipeline && pipeline_id(pipeline),
-      step_id: answering_step(List.flatten(result.outcomes)),
-      handled_by: nil
+      step_id: answering && Map.get(answering, :id),
+      handled_by: nil,
+      own: own_answer?(answering)
     }
   end
 
   # The step that answered: the last Respond among `outcomes`, in order.
   defp answering_step(outcomes) do
-    outcomes
-    |> Enum.reverse()
-    |> Enum.find_value(fn
-      %{outcome: :responded, id: id} -> id
-      _ -> nil
-    end)
+    case answering_outcome(outcomes) do
+      %{} = outcome -> Map.get(outcome, :id)
+      nil -> nil
+    end
   end
 
-  defp add_handler_outcomes(per, _pipelines, %{handled_by: nil}), do: per
+  defp answering_outcome(outcomes) do
+    outcomes
+    |> Enum.reverse()
+    |> Enum.find(&match?(%{outcome: :responded}, &1))
+  end
 
-  defp add_handler_outcomes(per, pipelines, %{handled_by: handler_id, outcomes: outcomes}) do
+  # A Respond among the Implementation's own steps makes the pipeline's
+  # response, like the steps around it; one in Before answers early.
+  defp own_answer?(%{path: "implementation/" <> _rest}), do: true
+  defp own_answer?(_outcome), do: false
+
+  # Each handler's outcomes go to its own pipeline's list.
+  defp add_handler_outcomes(per, pipelines, %{outcomes_by_handler: by_handler}) do
     pipelines
     |> Enum.zip(per)
     |> Enum.map(fn {pipeline, outs} ->
-      if pipeline_id(pipeline) == handler_id, do: outs ++ outcomes, else: outs
+      case List.keyfind(by_handler, pipeline_id(pipeline), 0) do
+        {_id, outcomes} -> outs ++ outcomes
+        nil -> outs
+      end
     end)
   end
 
   # ── On error ───────────────────────────────────────────────────────────
 
   @doc """
-  Handles an error no try caught: runs the On error section of the first
-  of `candidates` (the failing pipeline, then the earlier applied ones in
-  reverse cascade order) that has one, in `phase`, on `current` (the
-  request or response head, or the body in a body phase), with the error
-  readable. Returns `%{summary, outcomes, handled_by}`: `summary` is the
-  stop the codec acts on (`status: :respond` with the answer, or `:error`
-  with the error: fail closed), `outcomes` On error's, `handled_by` the
-  pipeline that ran it (nil when none has one).
+  Handles an error no try caught: runs the On error of each of
+  `candidates` that has one for the phase's direction, in order (the
+  failing pipeline, then the earlier applied ones outward), in `phase`, on
+  `current` (the request or response head, or the body in a body phase),
+  with the error readable, until one answers:
 
-  An error inside On error, or an On error that does not answer, leaves
-  the original error.
+    * an On error that answers ends the search: its answer is the stop;
+    * one that finishes without answering passes the same error on to the
+      next, logged;
+    * one that fails passes its own error on, with the error it was
+      handling as `cause`.
+
+  When none answers the last error fails the exchange closed. Returns
+  `%{summary, outcomes_by_handler, handlers, handled_by}`: `summary` is the
+  stop the codec acts on (`status: :respond` with the answer, or `:error`
+  with the error), with `handlers` and `handled_by`; `outcomes_by_handler`
+  each handler's outcomes, `[{pipeline_id, outcomes}]` in the order they
+  ran; `handlers` every pipeline whose On error ran; `handled_by` the one
+  that answered, nil when none did.
   """
   @spec handle_error([map()], Error.t(), phase(), term(), exchange()) :: map()
   def handle_error(candidates, %Error{} = error, phase, current, exchange) do
     direction = if phase in [:request, :request_body], do: :request, else: :response
 
-    case Enum.find(candidates, &(on_error_nodes(&1, direction) != [])) do
-      nil ->
-        %{summary: error_summary(error, nil), outcomes: [], handled_by: nil}
+    candidates
+    |> Enum.filter(&(on_error_nodes(&1, direction) != []))
+    |> Enum.reduce_while(%{error: error, by_handler: [], handlers: []}, fn handler, acc ->
+      case run_on_error(handler, acc.error, phase, direction, current, exchange) do
+        {:respond, summary, outcomes} ->
+          {:halt,
+           %{
+             acc
+             | by_handler: [{pipeline_id(handler), outcomes} | acc.by_handler],
+               handlers: [pipeline_id(handler) | acc.handlers]
+           }
+           |> Map.put(:answered, summary)}
 
-      handler ->
-        run_on_error(handler, error, phase, direction, current, exchange)
-    end
+        {:error, next_error, outcomes} ->
+          {:cont,
+           %{
+             acc
+             | error: next_error,
+               by_handler: [{pipeline_id(handler), outcomes} | acc.by_handler],
+               handlers: [pipeline_id(handler) | acc.handlers]
+           }}
+      end
+    end)
+    |> handled()
+  end
+
+  defp handled(acc) do
+    handlers = Enum.reverse(acc.handlers)
+    by_handler = Enum.reverse(acc.by_handler)
+
+    summary =
+      case Map.get(acc, :answered) do
+        %{} = answered -> Map.put(answered, :handlers, handlers)
+        nil -> acc.error |> error_summary(nil) |> Map.put(:handlers, handlers)
+      end
+
+    %{
+      summary: summary,
+      outcomes_by_handler: by_handler,
+      handlers: handlers,
+      handled_by: summary.handled_by
+    }
   end
 
   defp on_error_nodes(pipeline, direction) do
@@ -1852,6 +2839,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
     end
   end
 
+  # `{:respond, summary, outcomes}` when the handler answered, else
+  # `{:error, error, outcomes}`: the error the next handler gets (its own,
+  # with `cause`, when it failed).
   defp run_on_error(handler, error, phase, direction, current, exchange) do
     exchange = normalize_exchange(exchange)
     budget_key = {pipeline_id(handler), :on_error}
@@ -1866,34 +2856,38 @@ defmodule ReactiveProxy.Pipelines.Runner do
     outcomes = Enum.reverse(frame.outcomes)
     handler_id = pipeline_id(handler)
 
-    summary =
-      case status do
-        # `step_id` is On error's step that answered, not the step that
-        # failed: that one is the error's own (`error.step_id`).
-        :respond ->
-          %{
-            status: :respond,
-            answer: value,
-            error: error,
-            pipeline_id: error.pipeline_id,
-            step_id: answering_step(outcomes),
-            handled_by: handler_id
-          }
+    case status do
+      # `step_id` is On error's step that answered, not the step that
+      # failed: that one is the error's own (`error.step_id`).
+      :respond ->
+        {:respond,
+         %{
+           status: :respond,
+           answer: value,
+           error: error,
+           pipeline_id: error.pipeline_id,
+           step_id: answering_step(outcomes),
+           handled_by: handler_id
+         }, outcomes}
 
-        :error ->
-          Logger.error(
-            "Pipeline #{inspect(Map.get(handler, :name))} (#{handler_id}) On error failed " <>
-              "while handling #{error.type} from step #{inspect(error.step_id)}: " <>
-              "#{value.type}: #{value.message}"
-          )
+      :error ->
+        Logger.error(
+          "Pipeline #{inspect(Map.get(handler, :name))} (#{handler_id}) On error failed " <>
+            "while handling #{error.type} from step #{inspect(error.step_id)}: " <>
+            "#{value.type}: #{value.message}; the error goes on outward"
+        )
 
-          error_summary(error, handler_id)
+        {:error, with_cause(value, error), outcomes}
 
-        :cont ->
-          error_summary(error, handler_id)
-      end
+      :cont ->
+        Logger.warning(
+          "Pipeline #{inspect(Map.get(handler, :name))} (#{handler_id}): On error of " <>
+            "#{inspect(Map.get(handler, :name))} did not answer #{error.type} from step " <>
+            "#{inspect(error.step_id)}; the error goes on outward"
+        )
 
-    %{summary: summary, outcomes: outcomes, handled_by: handler_id}
+        {:error, error, outcomes}
+    end
   end
 
   defp error_summary(error, handled_by) do
@@ -1916,12 +2910,16 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp put_current(frame, _body_phase, _other), do: frame
 
   @doc """
-  An upstream failure reaches On error (FR-097): `type` is `connection`,
-  `tls`, `timeout` or `unavailable`, `status` the status the proxy would
-  answer with. On error runs in the response phase, starting from the last
-  applied pipeline, with an empty response. Returns `{:respond, answer,
-  handled}` when it answered, else `{:none, handled}`; `handled` as
-  `handle_error/5` returns it (`outcomes`, `handled_by`).
+  An upstream failure (FR-097): `type` is `connection`, `tls`, `timeout`
+  or `unavailable`, `status` the status the proxy would answer with. It
+  surfaces at the innermost pivot (`run_response_phase/4`): the first
+  applied pipeline, inner to outer, whose pivot stands alone in a Try
+  with a catch for it runs that catch on an empty response, and its steps
+  below the Try and the outer response sides run on what the catch gave;
+  else On error runs in the response phase from the innermost pipeline
+  outward. Returns `{:respond, answer, handled}` when a catch or an On
+  error answered, else `{:none, handled}`; `handled` as `handle_error/5`
+  returns it, every pipeline that ran steps in `outcomes_by_handler`.
   """
   @spec upstream_failure(
           [map()],
@@ -1935,10 +2933,45 @@ defmodule ReactiveProxy.Pipelines.Runner do
     error = Error.new(type, message, status: status)
     response = %{status: status, headers: %{}, body: <<>>}
     exchange = Map.put(normalize_exchange(exchange), :response, response)
+    indexed = Enum.with_index(pipelines)
 
-    case handle_error(Enum.reverse(pipelines), error, :response, response, exchange) do
-      %{summary: %{status: :respond, answer: answer}} = handled -> {:respond, answer, handled}
-      handled -> {:none, handled}
+    st =
+      %{
+        phase: :response,
+        msg: response,
+        body: nil,
+        content_type: nil,
+        ex: exchange,
+        opts: %{},
+        per: %{},
+        status: :cont,
+        answer: nil,
+        summary: nil,
+        error: nil,
+        boundary: nil
+      }
+      |> then(&surface(Enum.reverse(indexed), &1, error, []))
+      |> finalize()
+      |> body_on_answer(indexed)
+
+    by_pipeline =
+      for {pipeline, index} <- indexed,
+          outcomes = Enum.reverse(Map.get(st.per, index, [])),
+          outcomes != [],
+          do: {pipeline_id(pipeline), outcomes}
+
+    summary = st.summary || error_summary(error, nil)
+
+    handled = %{
+      summary: Map.put_new(summary, :handlers, []),
+      outcomes_by_handler: by_pipeline,
+      handlers: Map.get(summary, :handlers, []),
+      handled_by: Map.get(summary, :handled_by)
+    }
+
+    case st.status do
+      :respond -> {:respond, st.answer, handled}
+      _none -> {:none, handled}
     end
   end
 
@@ -2109,6 +3142,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
           id: node.id,
           path: node.path,
           section: frame.section,
+          side: phase_side(frame.phase),
           phase: frame.phase,
           plugin: nil,
           type: node.type,
@@ -2220,7 +3254,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
             Map.get(step, :path),
             Map.get(step, :id),
             phase,
-            frame.section
+            {frame.section, phase_side(phase)}
           )
         end
     end
@@ -2595,8 +3629,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp outside(result, %{side_effect?: true} = step, %{play?: true}),
     do: played(result, step)
 
-  defp outside(result, %{side_effect?: true, saved: %{} = entry}, %{dry_run?: true} = context),
-    do: with_saved(result, entry, Map.get(context, :tenant_id))
+  defp outside(
+         result,
+         %{side_effect?: true, saved: %{} = entry} = step,
+         %{dry_run?: true} = context
+       ),
+       do: with_saved(result, entry, step, Map.get(context, :tenant_id))
 
   defp outside(result, _step, _context), do: result
 
@@ -2628,26 +3666,84 @@ defmodule ReactiveProxy.Pipelines.Runner do
     }
   end
 
-  defp with_saved({:cont, message, %{} = extras}, entry, tenant_id) do
+  defp with_saved({:cont, message, %{} = extras}, entry, step, tenant_id) do
     summary = Map.get(extras, :summary, %{})
-    {writes, summary} = saved_writes(entry, summary, tenant_id)
+    {writes, summary} = saved_writes(entry, step, summary, tenant_id)
     extras = Map.put(extras, :summary, summary)
     {:cont, message, if(writes == [], do: extras, else: Map.put(extras, :writes, writes))}
   end
 
-  defp with_saved({:ok, body, %{} = summary}, entry, tenant_id) do
-    {writes, summary} = saved_writes(entry, summary, tenant_id)
+  defp with_saved({:ok, body, %{} = summary}, entry, step, tenant_id) do
+    {writes, summary} = saved_writes(entry, step, summary, tenant_id)
     if writes == [], do: {:ok, body, summary}, else: {:ok, body, summary, %{writes: writes}}
   end
 
-  defp with_saved(result, _entry, _tenant_id), do: result
+  defp with_saved(result, _entry, _step, _tenant_id), do: result
 
-  defp saved_writes(entry, summary, tenant_id) do
+  # A saved output replays into the step's current To rows (FR-073): from
+  # the response its call got (`record`), as the rows now say, so a row
+  # changed since the call writes where it now points. A record whose body
+  # was cut or is not text gives the writes saved with it instead.
+  defp saved_writes(entry, step, summary, tenant_id) do
     shown = StepOutputs.shown(entry, summary, tenant_id)
 
-    case StepOutputs.writes(entry) do
-      {:ok, writes} -> {writes, Map.put(summary, :saved_output, shown)}
-      _not_kept -> {[], Map.put(summary, :saved_output, shown)}
+    writes =
+      case replayed_writes(entry, step) do
+        {:ok, writes} ->
+          writes
+
+        :none ->
+          case StepOutputs.writes(entry) do
+            {:ok, writes} -> writes
+            _not_kept -> []
+          end
+      end
+
+    {writes, Map.put(summary, :saved_output, shown)}
+  end
+
+  defp replayed_writes(
+         %{"record" => %{"response" => %{"status" => status} = response}},
+         %{plugin: "request", opts: %{targets: rows}}
+       )
+       when is_list(rows) do
+    case Map.get(response, "body") do
+      %{"text" => text, "truncated" => false} ->
+        headers =
+          response
+          |> Map.get("headers", [])
+          |> Map.new(fn [name, value] -> {String.downcase(name), value} end)
+
+        values = %{"status" => status, "headers" => headers}
+
+        writes =
+          Enum.flat_map(rows, fn row ->
+            value =
+              if row.output == "body",
+                do: replay_body(text, row.to),
+                else: Targets.pick(row, values)
+
+            if is_nil(value), do: [], else: [{row.to, value}]
+          end)
+
+        {:ok, writes}
+
+      _cut_or_binary ->
+        :none
+    end
+  end
+
+  defp replayed_writes(_entry, _step), do: :none
+
+  # A whole body takes the text as it came; a variable or a JSON path takes
+  # JSON when the text is JSON, as the step's own write does.
+  defp replay_body(text, %{in: kind, path: nil}) when kind in [:request_body, :response_body],
+    do: text
+
+  defp replay_body(text, _to) do
+    case Jason.decode(text) do
+      {:ok, value} -> value
+      {:error, _not_json} -> text
     end
   end
 
@@ -2708,9 +3804,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
          outcome(step, frame, :applied, summary, nil)}
 
       writes ->
-        case write_all(with_limits(head_view(frame, new_message), frame), writes, frame.phase) do
+        case write_all(with_limits(head_view(frame, new_message), frame), writes, frame) do
           {:ok, view} ->
-            frame = from_head_view(%{frame | directives: directives}, view)
+            frame =
+              %{frame | directives: directives}
+              |> from_head_view(view)
+              |> note_building(frame, step)
+
             applied = outcome(step, frame, :applied, summary, nil)
             {:applied, frame, with_vars(applied, view.vars)}
 
@@ -2738,6 +3838,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         vars: Map.get(request, :pipeline_vars) || %{}
     }
     |> Map.put(:error, frame.ex.error)
+    |> with_building(frame)
   end
 
   defp head_view(%{phase: :response} = frame, response) do
@@ -2752,7 +3853,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   defp from_head_view(%{phase: :request} = frame, view),
-    do: %{frame | msg: put_vars(view.request, view.vars)}
+    do: %{frame | msg: put_vars(view.request, view.vars)} |> building_from_view(view)
 
   defp from_head_view(%{phase: :response} = frame, view),
     do: %{frame | msg: view.response, ex: %{frame.ex | vars: view.vars}}
@@ -2838,6 +3939,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         vars: frame.ex.vars
     }
     |> Map.put(:error, frame.ex.error)
+    |> with_building(frame)
   end
 
   defp body_view(%{phase: :response_body} = frame, body) do
@@ -2850,6 +3952,67 @@ defmodule ReactiveProxy.Pipelines.Runner do
         vars: frame.ex.vars
     }
     |> Map.put(:error, frame.ex.error)
+  end
+
+  # An Implementation of own steps sees the response it is
+  # making as the response (`building`): its steps write it there.
+  defp with_building(view, %{ex: %{building: %{} = building}} = frame) do
+    if building_frame?(frame),
+      do: %{
+        view
+        | response: %{status: building.status, headers: building.headers},
+          response_body: building.body || <<>>
+      },
+      else: view
+  end
+
+  defp with_building(view, _frame), do: view
+
+  defp building_frame?(%{ex: %{building: %{pipeline_id: id}}, pipeline: pipeline} = frame),
+    do: frame.section == :flow and pipeline_id(pipeline) == id
+
+  defp building_frame?(_frame), do: false
+
+  defp building_from_view(frame, view) do
+    if building_frame?(frame) do
+      building = frame.ex.building
+      response = view.response || %{}
+
+      # An empty body the view started with is no body written.
+      body =
+        case view.response_body do
+          empty when empty in [<<>>, {:inline, <<>>}] and is_nil(building.body) -> nil
+          body -> body
+        end
+
+      building = %{
+        building
+        | status: Map.get(response, :status),
+          headers: Map.get(response, :headers) || %{},
+          body: body
+      }
+
+      %{frame | ex: %{frame.ex | building: building}}
+    else
+      frame
+    end
+  end
+
+  # A step that changed the response being made is the one that made it.
+  defp note_building(frame, before, step) do
+    if building_frame?(frame) and
+         Map.take(frame.ex.building, [:status, :headers, :body]) !=
+           Map.take(before.ex.building, [:status, :headers, :body]) do
+      %{
+        frame
+        | ex: %{
+            frame.ex
+            | building: %{frame.ex.building | written?: true, step_id: Map.get(step, :id)}
+          }
+      }
+    else
+      frame
+    end
   end
 
   # Planning a streamed body (`plan_body/4`): a step that streams adds its
@@ -2990,10 +4153,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   @doc """
   Whether the body phase `phase` of `pipelines` must run although the codec
-  holds no body (`run_body/6`'s `unheld:`): a step of the section runs in
+  holds no body (`run_body/6`'s `unheld:`): a step of the side runs in
   that phase and either requires the body (`requires_body?/2`) or answers or
   fails wherever the walk reaches it (Respond, Fail). With `bodiless: true`
-  (the message has no body by the protocol) only the latter count.
+  (the message has no body by the protocol) only the latter count. On the
+  request side it must also run when the innermost pipeline's flow has no
+  pivot and a step of it runs there: the phase makes its answer (or fails
+  it `no_response`), and nothing else would.
   """
   @spec runs_unheld?([pipeline()], :request_body | :response_body, keyword()) :: boolean()
   def runs_unheld?(pipelines, phase, opts \\ [])
@@ -3006,10 +4172,19 @@ defmodule ReactiveProxy.Pipelines.Runner do
         asks_for?(step, phase) and
           (Map.get(step, :any_phase?) == true or (not bodiless? and body_required?(step)))
       end) or waiting_choice?(pipeline, phase)
-    end)
+    end) or (phase == :request_body and answers_in_body?(pipelines))
   end
 
   def runs_unheld?(_pipelines, _phase, _opts), do: false
+
+  # The innermost applied pipeline has no pivot and a step of its request
+  # side runs in the request body phase: that phase makes the answer.
+  defp answers_in_body?([_ | _] = pipelines) do
+    last = List.last(pipelines)
+    pivotless?(last) and request_body_side?(last)
+  end
+
+  defp answers_in_body?(_pipelines), do: false
 
   # Whether a section holds a choice that waits for the body: it is decided
   # only in the body phase, which must run for it (held or not) and cannot
@@ -3120,13 +4295,19 @@ defmodule ReactiveProxy.Pipelines.Runner do
        outcome(step, frame, :applied, summary, nil)}
 
   defp body_writes(step, frame, new_body, new_type, writes, summary) do
-    case write_all(with_limits(body_view(frame, new_body), frame), writes, frame.phase) do
+    case write_all(with_limits(body_view(frame, new_body), frame), writes, frame) do
       {:ok, view} ->
-        ex = %{frame.ex | vars: view.vars, request: view.request, response: view.response}
+        response = if building_frame?(frame), do: frame.ex.response, else: view.response
+        ex = %{frame.ex | vars: view.vars, request: view.request, response: response}
         body = view |> Map.fetch!(body_key(frame.phase)) |> Body.wrap()
-        frame = %{frame | body: body, content_type: new_type, ex: ex}
-        applied = outcome(step, frame, :applied, summary, nil)
-        {:ok, frame, with_vars(applied, view.vars)}
+
+        written =
+          %{frame | body: body, content_type: new_type, ex: ex}
+          |> building_from_view(view)
+          |> note_building(frame, step)
+
+        applied = outcome(step, written, :applied, summary, nil)
+        {:ok, written, with_vars(applied, view.vars)}
 
       {:error, reason} ->
         {:error, "write_refused", reason}
@@ -3289,6 +4470,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
     end
   end
 
+  defp callee_nodes(callee, side) do
+    case prepared_flow(callee) do
+      %{call: %{^side => nodes}} -> nodes
+      flow -> if side == :request, do: flow.request, else: flow.response
+    end
+  end
+
   defp call_target(%{opts: %{pipeline_id: id}}), do: id
   defp call_target(%{opts: opts}) when is_map(opts), do: Map.get(opts, "pipeline_id")
   defp call_target(_step), do: nil
@@ -3307,15 +4495,21 @@ defmodule ReactiveProxy.Pipelines.Runner do
       get_in(frame, [:ex, :request, :tenant_id])
   end
 
-  defp run_callee(step, callee, frame, depth) do
-    section = if(frame.phase in [:request, :request_body], do: :on_receive, else: :on_send)
-    {entry?, frame} = call_entry(step, section, frame)
+  # A callee runs its Before, own Implementation steps and After; its
+  # pivot, when it holds one, is skipped (`prepare/2`'s `call`).
+  defp run_callee(step, callee, frame, depth), do: run_callee_flow(step, callee, frame, depth)
+
+  # The callee's sections run as a sub-flow of the caller's side, in the
+  # direction of that side (`prepare/2`'s `call`).
+  defp run_callee_flow(step, callee, frame, depth) do
+    side = phase_side(frame.phase)
+    {entry?, frame} = call_entry(step, side, frame)
 
     sub =
       %{
         frame
         | pipeline: callee,
-          section: section,
+          section: :flow,
           outcomes: [],
           scope: "#{frame.scope}>#{Map.get(step, :path)}",
           handler?: false,
@@ -3323,7 +4517,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       }
       |> Map.put(:call_entry?, entry?)
 
-    {status, value, sub} = walk(section_nodes(callee, frame.phase), sub)
+    {status, value, sub} = walk(callee_nodes(callee, side), sub)
 
     calls = Enum.reverse(sub.outcomes)
 
@@ -3471,8 +4665,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
   @doc """
   Runs pipeline `target` (an id, or a name of the tenant) of the
   exchange's tenant on `message` within `exchange`, as a call step does,
-  in `phase`: the callee's On receive in the request phases, On send
-  in the response phases. For Lua's `pipeline.call` (`Plugins.Script`).
+  in `phase`: the callee's flow, in the direction of the phase's side.
+  For Lua's `pipeline.call` (`Plugins.Script`).
   Returns a `Runner.Result` (`message` or `body` as the callee left it,
   `exchange` with what it wrote).
   """
@@ -3485,7 +4679,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
     frame =
       caller
-      |> new_frame(phase, :on_receive, exchange)
+      |> new_frame(phase, :flow, exchange)
       |> Map.merge(%{budget_key: Map.get(exchange, :budget_key, caller.id)})
       |> put_current(phase, current)
 
@@ -3558,10 +4752,16 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # ── writes ─────────────────────────────────────────────────────────────
 
   # Writes `writes` in order onto `view`, each checked against what the
-  # phase's direction may write; the first refusal or failure is the
-  # step's.
-  defp write_all(view, writes, phase) when is_list(writes) do
-    direction = if phase in [:request, :request_body], do: :request, else: :response
+  # phase's direction may write (an Implementation of own steps
+  # writes as `:answer`: the response it makes too); the first refusal or
+  # failure is the step's.
+  defp write_all(view, writes, %{phase: phase} = frame) when is_list(writes) do
+    direction =
+      cond do
+        building_frame?(frame) -> :answer
+        phase in [:request, :request_body] -> :request
+        true -> :response
+      end
 
     Enum.reduce_while(writes, {:ok, view}, fn
       {location, value}, {:ok, view} ->
@@ -3575,7 +4775,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
     end)
   end
 
-  defp write_all(_view, other, _phase), do: {:error, "invalid writes #{inspect(other, limit: 3)}"}
+  defp write_all(_view, other, _frame), do: {:error, "invalid writes #{inspect(other, limit: 3)}"}
 
   defp write_one(_location, nil, view, _direction, _phase), do: {:ok, view}
 
@@ -3790,6 +4990,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       error: error,
       path: Map.get(step, :path),
       section: frame.section,
+      side: phase_side(frame.phase),
       phase: frame.phase
     }
 

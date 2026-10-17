@@ -2,12 +2,13 @@ defmodule ReactiveProxy.Pipelines.CallersTest do
   @moduledoc """
   `Pipelines.Callers.callers_of/1` finds the tenant's other pipelines that
   call a pipeline: a Call step naming it by id or by name, or a Script whose
-  source calls `pipeline.call` with a literal of either, in any section at
+  source calls `pipeline.call` with a literal of either, in the flow or On error at
   any depth. The delete guard, `get_pipeline` and the `callers`
   calculation all read it.
   """
   use ReactiveProxy.DataCase, async: true
 
+  alias ReactiveProxy.PipelineFactory
   alias ReactiveProxy.Pipelines.Callers
   alias ReactiveProxy.Pipelines.Pipeline
 
@@ -19,7 +20,9 @@ defmodule ReactiveProxy.Pipelines.CallersTest do
     Pipeline
     |> Ash.Changeset.for_create(
       :create,
-      Map.merge(%{tenant_id: tenant_id, name: name, host_pattern: "api.example.com"}, sections)
+      %{tenant_id: tenant_id, name: name, host_pattern: "api.example.com"}
+      |> Map.merge(sections)
+      |> PipelineFactory.to_flow()
     )
     |> Ash.create!(authorize?: false, tenant: tenant_id)
   end
@@ -61,7 +64,10 @@ defmodule ReactiveProxy.Pipelines.CallersTest do
 
     {:ok, self_caller} =
       self_caller
-      |> Ash.Changeset.for_update(:update, %{on_receive: [call(self_caller.id)]})
+      |> Ash.Changeset.for_update(
+        :update,
+        PipelineFactory.to_flow(%{on_receive: [call(self_caller.id)]})
+      )
       |> Ash.update(authorize?: false)
 
     assert {:ok, []} = Callers.callers_of(self_caller)

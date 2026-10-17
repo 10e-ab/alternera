@@ -308,9 +308,11 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
       refute "x-rewritten" in names(original)
 
       # Format 2: the request phase visited no node, so the response
-      # phase's outcome is an entry of its own.
-      {%{"steps" => [step]}, success} = await_execution(ctx.tenant.id)
-      assert %{"outcome" => "applied", "phase" => "response", "section" => "on_send"} = step
+      # phase's outcomes are entries of their own: the flow's pivot first,
+      # then the step below it.
+      {%{"steps" => [pivot, step]}, success} = await_execution(ctx.tenant.id)
+      assert %{"plugin" => "continue", "phase" => "response"} = pivot
+      assert %{"outcome" => "applied", "phase" => "response", "section" => "flow"} = step
       assert success
     end
 
@@ -443,7 +445,9 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
       assert %{"headers" => original} = recorded.original
       assert "x-mock" in names(original)
 
-      {%{"steps" => [step]}, true} = await_execution(ctx.tenant.id)
+      # The flow's pivot records an outcome first in the response phase.
+      {%{"steps" => [pivot, step]}, true} = await_execution(ctx.tenant.id)
+      assert %{"plugin" => "continue", "phase" => "response"} = pivot
       assert %{"outcome" => "applied", "phase" => "response"} = step
     end
 

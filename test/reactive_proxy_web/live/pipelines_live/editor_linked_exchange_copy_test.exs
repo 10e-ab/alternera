@@ -63,7 +63,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorLinkedExchangeCopyTest do
           name: "Copy #{System.unique_integer([:positive])}",
           host_pattern: "copy.example.test",
           priority: 100,
-          enabled: true
+          enabled: true,
+          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
         },
         attrs
       ),
@@ -161,17 +162,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorLinkedExchangeCopyTest do
     refute has_element?(view, "#{activity}-source-link")
 
     # The copy also gives a new step's editor its completions; its side
-    # is its section's.
+    # is its place's: After's picker, on the response.
     view
-    |> element("#pipeline-add-step-on_send")
+    |> element("#pipeline-add-step-after")
     |> render_change(%{
-      "_target" => ["add_step", "on_send"],
-      "add_step" => %{"on_send" => "transform"}
+      "_target" => ["add_step", "after"],
+      "add_step" => %{"after" => "transform"}
     })
 
     assert has_element?(
              view,
-             "#pipeline-step-on_send-0 [data-step-editor='transform'][data-side='response']"
+             "#pipeline-step-after-0 [data-step-editor='transform'][data-side='response']"
            )
   end
 

@@ -9,6 +9,8 @@ defmodule ReactiveProxy.Pipelines.Condition do
   use Ecto.Schema
   import Ecto.Changeset
 
+  alias ReactiveProxy.Matching.Conditions
+
   @primary_key false
   embedded_schema do
     field :type, :string
@@ -48,7 +50,38 @@ defmodule ReactiveProxy.Pipelines.Condition do
         []
     end)
     |> validate_readable_negate(attrs)
+    |> validate_operator()
     |> validate_proxy_user()
+  end
+
+  # An operator its type does not tell apart is read as the type's default
+  # (`Matching.Conditions`): a path condition with `ends_with` silently
+  # compared for equality and never matched what its author meant. Refuse
+  # it on a write, naming the ones the type takes. Stored conditions are
+  # not re-checked (only a write that changes the conditions runs this).
+  defp validate_operator(changeset) do
+    type = get_field(changeset, :type)
+    operator = get_field(changeset, :operator)
+
+    case Conditions.operators(type) do
+      :any ->
+        changeset
+
+      allowed ->
+        # `=` is read as equality by every type (and named so by the
+        # legacy content_type condition): a spelling of `equals`.
+        if operator in [nil, ""] or operator in allowed or
+             (operator == "=" and "equals" in allowed) do
+          changeset
+        else
+          add_error(
+            changeset,
+            :operator,
+            "#{inspect(operator)} is not an operator of a #{type} condition " <>
+              "(it takes #{Enum.join(allowed, ", ")})"
+          )
+        end
+    end
   end
 
   # A proxy_user condition names one proxy user by id. A blank or malformed

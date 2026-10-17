@@ -31,7 +31,8 @@ defmodule ReactiveProxy.Plugins.Location do
       unset variable starts as an empty object and JSON text is decoded
       for, and stored back whole (`write/3`);
     * `response_status` — the response's status, an integer: read in the
-      response phases, written by an On send head step (100..599);
+      response phases, written by a head step in After or among the Implementation's own steps
+      (100..599);
     * `error` — the error a catch or On error handles, read only, by
       `name`: `type`, `message`, `step_id`, `status` or `attempt`.
       Outside a catch or On error there is none: it reads as missing.
@@ -41,7 +42,14 @@ defmodule ReactiveProxy.Plugins.Location do
   A request step reads and writes the request's locations and the
   variables. A response step reads every location (the request as it was
   forwarded) and writes the response's locations and the variables: the
-  request has already gone upstream (`allowed/3`).
+  request has already gone upstream (`allowed/3`). An `answer` step, one on
+  an Implementation of own steps (`Pipelines.Flow`), reads and
+  writes everything: the request, and the response its flow is making
+  (`Pipelines.Runner`'s `building`), which is the answer.
+
+  `direction/1` parses the direction a plugin is prepared with; `phase_side/1`
+  says which side's phases it runs in, and `own_body/1` the body that is
+  its own (an `answer` step's own body is the response it makes).
 
   ## Values
 
@@ -316,7 +324,8 @@ defmodule ReactiveProxy.Plugins.Location do
   Whether a step of `direction` may read (`:read`) or write (`:write`) the
   location; see "Directions" in the module doc.
   """
-  @spec allowed(t(), :request | :response, :read | :write) :: :ok | {:error, String.t()}
+  @spec allowed(t(), :request | :response | :answer, :read | :write) ::
+          :ok | {:error, String.t()}
   def allowed(%{in: :error} = location, _direction, :write),
     do: {:error, "the #{describe(location)} is read only"}
 
@@ -330,6 +339,9 @@ defmodule ReactiveProxy.Plugins.Location do
         :ok
 
       {:request, _access, :request} ->
+        :ok
+
+      {:answer, _access, _side} ->
         :ok
 
       {:response, :read, _side} ->
@@ -347,6 +359,37 @@ defmodule ReactiveProxy.Plugins.Location do
          "a response step cannot write the #{describe(location)}: the request has already been forwarded"}
     end
   end
+
+  @doc """
+  The direction a plugin is prepared with, from its settings'
+  `"direction"`: `:request`, `:response`, or `:answer` (the request side
+  of an Implementation of own steps); `{:error, message}` for anything else, nil
+  included (the runner always injects one).
+  """
+  @spec direction(term()) :: {:ok, :request | :response | :answer} | {:error, String.t()}
+  def direction("request"), do: {:ok, :request}
+  def direction("response"), do: {:ok, :response}
+  def direction("answer"), do: {:ok, :answer}
+
+  def direction(other),
+    do: {:error, "direction #{inspect(other)} is not request, response or answer"}
+
+  @doc """
+  The side whose phases a step of `direction` runs in: an `answer` step
+  runs on the request (its flow makes the response before any upstream).
+  """
+  @spec phase_side(:request | :response | :answer) :: :request | :response
+  def phase_side(:response), do: :response
+  def phase_side(_request_or_answer), do: :request
+
+  @doc """
+  The body that is a step's own (its default source and target): the
+  request body for a request step, the response body for a response step
+  and for an `answer` step, whose own output is the response it makes.
+  """
+  @spec own_body(:request | :response | :answer) :: :request_body | :response_body
+  def own_body(:request), do: :request_body
+  def own_body(_response_or_answer), do: :response_body
 
   @doc "A location in words, for summaries and messages."
   @spec describe(t()) :: String.t()

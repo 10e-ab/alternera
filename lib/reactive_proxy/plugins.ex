@@ -34,7 +34,9 @@ defmodule ReactiveProxy.Plugins do
     ReactiveProxy.Plugins.Fail,
     ReactiveProxy.Plugins.Call,
     ReactiveProxy.Plugins.Validate,
-    ReactiveProxy.Plugins.Request
+    ReactiveProxy.Plugins.Request,
+    ReactiveProxy.Plugins.Continue,
+    ReactiveProxy.Plugins.Upstream
   ]
 
   # Map (declarative JSON-to-JSON mapping) needs more work before it ships;
@@ -71,14 +73,14 @@ defmodule ReactiveProxy.Plugins do
   def available, do: Enum.filter(all(), &licensed?/1)
 
   @doc """
-  Whether a step of `plugin` may sit in `section` (an atom or the stored
-  string), as the plugin's `sections/0` says.
+  Whether a step of `plugin` may stand on `side` (`:request`, `:response`
+  or `:on_error`, an atom or the string), as the plugin's `sides/0` says.
   """
   @spec allowed_in?(module(), atom() | String.t()) :: boolean()
-  def allowed_in?(plugin, section) when is_atom(section), do: section in plugin.sections()
+  def allowed_in?(plugin, side) when is_atom(side), do: side in plugin.sides()
 
-  def allowed_in?(plugin, section) when is_binary(section),
-    do: Enum.any?(plugin.sections(), &(Atom.to_string(&1) == section))
+  def allowed_in?(plugin, side) when is_binary(side),
+    do: Enum.any?(plugin.sides(), &(Atom.to_string(&1) == side))
 
   @doc "Whether this installation may use `plugin` (a plugin without a feature always may)."
   @spec licensed?(module()) :: boolean()

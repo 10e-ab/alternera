@@ -1189,12 +1189,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
       meta.pipelines
       |> Enum.map(&get_in(&1, [Access.key(:execution_data, %{}), Access.key(:summary, %{})]))
 
+    # `handlers` lists every On error tried, `handled_by` the one that
+    # answered (nil when none did: the error then failed closed).
     cond do
-      not Enum.any?(summaries, &summary_value(&1, :handled_by)) -> nil
-      Enum.any?(summaries, &summary_value(&1, :answered_by)) -> "answered"
-      true -> "ran"
+      Enum.any?(summaries, &summary_value(&1, :handled_by)) -> "answered"
+      Enum.any?(summaries, &handlers_ran?/1) -> "ran"
+      true -> nil
     end
   end
+
+  defp handlers_ran?(%{} = summary), do: match?([_ | _], Map.get(summary, :handlers))
+  defp handlers_ran?(_summary), do: false
 
   defp summary_value(%{} = summary, key), do: Map.get(summary, key) != nil
   defp summary_value(_summary, _key), do: false

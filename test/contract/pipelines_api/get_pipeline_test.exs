@@ -54,9 +54,9 @@ defmodule ReactiveProxy.Contract.PipelinesApi.GetPipelineTest do
           host_pattern: "fetched.example.com",
           priority: 30,
           enabled: true,
-          continue: true,
           conditions: [%{"type" => "path", "operator" => "starts_with", "pattern" => "/api"}],
-          on_send: [@step],
+          implementation: [%{"id" => "continue", "plugin" => "continue"}],
+          after: [@step],
           labels: %{"team" => "payments"}
         })
         |> Ash.create!(authorize?: false, tenant: tenant.id)
@@ -81,10 +81,17 @@ defmodule ReactiveProxy.Contract.PipelinesApi.GetPipelineTest do
       assert attributes["host_pattern"] == "fetched.example.com"
       assert attributes["priority"] == 30
       assert attributes["enabled"] == true
-      assert attributes["continue"] == true
       assert [%{"type" => "path", "pattern" => "/api"}] = attributes["conditions"]
-      assert attributes["on_receive"] == []
-      assert attributes["on_send"] == [Map.put(@step, "id", "rewrite-1")]
+      # The sections (the Continue pivot, then the response step in After)
+      # replace on_receive, on_send and continue.
+      assert attributes["before"] == []
+      assert [%{"id" => "continue", "plugin" => "continue"}] = attributes["implementation"]
+      assert [step] = attributes["after"]
+      assert step == Map.put(@step, "id", "rewrite-1")
+      refute Map.has_key?(attributes, "on_receive")
+      refute Map.has_key?(attributes, "on_send")
+      refute Map.has_key?(attributes, "continue")
+      refute Map.has_key?(attributes, "flow")
       assert attributes["on_error"] == []
       assert attributes["deadline_ms"] == 10_000
       refute Map.has_key?(attributes, "steps")
@@ -94,15 +101,26 @@ defmodule ReactiveProxy.Contract.PipelinesApi.GetPipelineTest do
     test "callers is a field asked for by name, not sent by default", %{
       conn: conn,
       tenant_id: tenant_id,
-      pipeline: pipeline
+      pipeline: _pipeline
     } do
+      pipeline =
+        Pipeline
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant_id,
+          name: "Callee",
+          host_pattern: "callee.example.com",
+          implementation: [@step]
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant_id)
+
       caller =
         Pipeline
         |> Ash.Changeset.for_create(:create, %{
           tenant_id: tenant_id,
           name: "Caller",
           host_pattern: "caller.example.com",
-          on_receive: [%{"plugin" => "call", "settings" => %{"pipeline_id" => pipeline.id}}]
+          before: [%{"plugin" => "call", "settings" => %{"pipeline_id" => pipeline.id}}],
+          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
         })
         |> Ash.create!(authorize?: false, tenant: tenant_id)
 

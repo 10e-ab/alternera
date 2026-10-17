@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorValidateTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
 
   setup %{conn: conn} do
@@ -33,7 +34,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorValidateTest do
           tenant_id: tenant.id,
           name: "Main #{System.unique_integer([:positive])}",
           host_pattern: "main.example.com",
-          priority: 50
+          priority: 50,
+          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
         },
         authorize?: false,
         tenant: tenant.id
@@ -43,15 +45,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorValidateTest do
     {:ok, conn: log_in_user(conn, user), tenant: tenant, pipeline: pipeline}
   end
 
-  @card "pipeline-step-on_receive-0"
+  @card "pipeline-step-before-0"
 
   defp add_step(view) do
     view
-    |> element("#pipeline-add-step-on_receive")
+    |> element("#pipeline-add-step-before")
     |> render_change(%{
-      "_target" => ["add_step", "on_receive"],
-      "add_step" => %{"on_receive" => "validate"}
+      "_target" => ["add_step", "before"],
+      "add_step" => %{"before" => "validate"}
     })
+  end
+
+  # The stored steps of Before.
+  defp request_steps(ctx) do
+    Pipeline
+    |> Ash.get!(ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id)
+    |> Flow.split()
+    |> Map.fetch!(:request)
   end
 
   defp type_schema(view, text) do
@@ -82,8 +92,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorValidateTest do
     refute has_element?(view, "##{@card}-schema-error")
     save(view, ctx.pipeline)
 
-    assert [%{"plugin" => "validate", "settings" => settings}] =
-             Ash.get!(Pipeline, ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id).on_receive
+    assert [%{"plugin" => "validate", "settings" => settings}] = request_steps(ctx)
 
     assert settings == %{"schema" => %{"type" => "object", "required" => ["texts"]}}
   end
@@ -113,8 +122,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorValidateTest do
 
     save(view, ctx.pipeline)
 
-    assert [%{"plugin" => "validate", "settings" => settings}] =
-             Ash.get!(Pipeline, ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id).on_receive
+    assert [%{"plugin" => "validate", "settings" => settings}] = request_steps(ctx)
 
     assert settings == %{
              "schema" => %{"type" => "object"},
@@ -138,8 +146,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorValidateTest do
 
     save(view, ctx.pipeline)
 
-    assert [%{"settings" => settings}] =
-             Ash.get!(Pipeline, ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id).on_receive
+    assert [%{"settings" => settings}] = request_steps(ctx)
 
     refute Map.has_key?(settings, "on_invalid")
     assert length(settings["targets"]) == 2
@@ -154,7 +161,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorValidateTest do
 
     save(view, ctx.pipeline)
 
-    assert Ash.get!(Pipeline, ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id).on_receive ==
-             []
+    assert request_steps(ctx) == []
   end
 end

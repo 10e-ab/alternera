@@ -483,8 +483,16 @@ connection (`upstream` is `not_called`), and logged at info. It is not
 counted as a front-door refusal: for an API built from pipelines a miss
 is routine, and the tenant's refusal metric would read it as an error.
 A rewrite of the path alone is not a move: dialing it would reach the
-site's own hostname, which is this proxy. No pipeline answered, so On
-send does not run on the 404.
+site's own hostname, which is this proxy. No pipeline answered, so
+After does not run on the 404.
+
+The 404 is for a cascade that ended at a Continue or matched nothing. On
+an answer-only site the doors mark the pipeline request `no_upstream?`
+(`build_pipeline_request/2` in `H1PoolForwarder` and `H2HolderCodec`),
+so a cascade that ends at an Upstream step, saved while the site still
+had an upstream, fails `no_upstream` in `Runner.finish_cascade/2` and
+goes to On error like any other failure; the door then serves that
+answer, or fails closed, and never reaches the 404.
 
 * `H1PoolForwarder.forward/2` calls `serve_no_upstream/2` when
   `no_upstream?/2` holds. The request body is drained with the mock drain

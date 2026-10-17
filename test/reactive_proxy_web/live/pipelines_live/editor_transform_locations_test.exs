@@ -43,7 +43,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTransformLocationsTest do
         ReactiveProxy.PipelineFactory.sections_from([
           %{"plugin" => "transform", "settings" => settings}
         ])
-      ),
+      )
+      |> ReactiveProxy.PipelineFactory.to_flow(),
       authorize?: false,
       tenant: tenant.id
     )
@@ -51,8 +52,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTransformLocationsTest do
   end
 
   defp stored(pipeline, tenant) do
-    [%{"settings" => settings}] =
-      Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id).on_receive
+    %{"settings" => settings} =
+      Pipeline
+      |> Ash.get!(pipeline.id, authorize?: false, tenant: tenant.id)
+      |> then(&(&1.before ++ &1.after))
+      |> Enum.find(&(&1["plugin"] == "transform"))
 
     settings
   end
@@ -70,8 +74,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTransformLocationsTest do
   end
 
   defp pick(view, role, kind, address) do
-    kind_name = "pipeline-step-on_receive-0-loc-#{role}-in"
-    address_name = "pipeline-step-on_receive-0-loc-#{role}-address"
+    kind_name = "pipeline-step-before-0-loc-#{role}-in"
+    address_name = "pipeline-step-before-0-loc-#{role}-address"
 
     view
     |> element("##{kind_name}")
@@ -82,7 +86,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTransformLocationsTest do
     |> render_change(%{"_target" => [address_name], address_name => address})
   end
 
-  defp kind_options(view, role, card \\ "pipeline-step-on_receive-0") do
+  defp kind_options(view, role, card \\ "pipeline-step-before-0") do
     view
     |> element("##{card}-loc-#{role}-in")
     |> render()
@@ -101,12 +105,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTransformLocationsTest do
 
     assert has_element?(
              view,
-             "#pipeline-step-on_receive-0-loc-source-in option[selected][value='request_body']"
+             "#pipeline-step-before-0-loc-source-in option[selected][value='request_body']"
            )
 
     assert has_element?(
              view,
-             "#pipeline-step-on_receive-0-loc-target-in option[selected][value='request_body']"
+             "#pipeline-step-before-0-loc-target-in option[selected][value='request_body']"
            )
 
     assert kind_options(view, "source") == ~w(query request_headers request_body vars)
@@ -130,7 +134,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTransformLocationsTest do
            } = stored(pipeline, tenant)
 
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
-    assert has_element?(view, "#pipeline-step-on_receive-0-loc-source-address[value='X-User-Id']")
+    assert has_element?(view, "#pipeline-step-before-0-loc-source-address[value='X-User-Id']")
 
     pick(view, "target", "request_body", "")
     save(view, pipeline)
@@ -145,7 +149,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTransformLocationsTest do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
     pick(view, "source", "vars", "order")
-    path_name = "pipeline-step-on_receive-0-loc-source-path"
+    path_name = "pipeline-step-before-0-loc-source-path"
     assert has_element?(view, "##{path_name}")
 
     view
@@ -153,7 +157,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTransformLocationsTest do
     |> render_change(%{"_target" => [path_name], path_name => "items.0"})
 
     pick(view, "target", "vars", "ctx")
-    target_path = "pipeline-step-on_receive-0-loc-target-path"
+    target_path = "pipeline-step-before-0-loc-target-path"
 
     view
     |> element("##{target_path}")
@@ -175,7 +179,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTransformLocationsTest do
   end
 
   defp pick_address(view, role, address) do
-    address_name = "pipeline-step-on_receive-0-loc-#{role}-address"
+    address_name = "pipeline-step-before-0-loc-#{role}-address"
 
     view
     |> element("##{address_name}")
@@ -189,8 +193,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTransformLocationsTest do
     pipeline = create_pipeline(tenant, %{"direction" => "response", "actions" => []})
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-    # A step in On send.
-    card = "pipeline-step-on_send-0"
+    # A step in After, on the response side.
+    card = "pipeline-step-after-0"
     assert length(kind_options(view, "source", card)) == 6
     assert kind_options(view, "target", card) == ~w(response_headers response_body vars)
   end

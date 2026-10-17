@@ -11,12 +11,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptTargetTest do
   # async: false — the editor reads the body transformations setting from
   # the application-wide settings cache.
   use ReactiveProxyWeb.ConnCase, async: false
+  alias ReactiveProxy.PipelineFactory
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
 
-  @card "pipeline-step-on_send-0"
+  # The Script step in After, on the response side.
+  @card "pipeline-step-after-0"
 
   setup %{conn: conn} do
     tenant = create_tenant(%{name: "Script Target #{System.unique_integer([:positive])}"})
@@ -36,7 +39,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptTargetTest do
     Pipeline
     |> Ash.Changeset.for_create(
       :create,
-      %{
+      PipelineFactory.to_flow(%{
         tenant_id: ctx.tenant.id,
         name: "Script Target #{System.unique_integer([:positive])}",
         host_pattern: "api.example.com",
@@ -51,7 +54,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptTargetTest do
               )
           }
         ]
-      },
+      }),
       authorize?: false,
       tenant: ctx.tenant.id
     )
@@ -71,8 +74,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptTargetTest do
   end
 
   defp stored(ctx, pipeline) do
-    [%{"settings" => settings}] =
-      Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: ctx.tenant.id).on_send
+    %{response: [%{"settings" => settings}]} =
+      Pipeline
+      |> Ash.get!(pipeline.id, authorize?: false, tenant: ctx.tenant.id)
+      |> Flow.split()
 
     settings
   end
@@ -190,6 +195,38 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptTargetTest do
 
     assert has_element?(view, "##{@card}-to-0[data-output='outputs']")
     refute has_element?(view, "##{@card}-to-1")
+  end
+
+  # The proxy lets a script's named value set the response status (a
+  # script that reads no body runs before the status line goes out); the
+  # picker offered it to a Request step's status alone, so a stored one
+  # showed as "(does not fit here)" and a key change reset it to a variable.
+  test "an Output row may write the response status, and a key change keeps it", ctx do
+    pipeline =
+      pipeline(ctx, %{
+        "source" => "outputs.status = 503\nreturn nil",
+        "targets" => [
+          %{"output" => "outputs", "key" => "status", "to" => %{"in" => "response_status"}}
+        ]
+      })
+
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    kind = "#{@card}-to-0-loc-target-in"
+
+    assert has_element?(view, "##{@card}-to-0[data-output='outputs']")
+    assert has_element?(view, "##{kind} option[selected][value='response_status']")
+    refute view |> element("##{kind}") |> render() =~ "does not fit here"
+
+    key = "#{@card}-to-0-key"
+    view |> element("##{key}") |> render_change(%{"_target" => [key], key => "code"})
+
+    assert has_element?(view, "##{kind} option[selected][value='response_status']")
+
+    save(view, pipeline)
+
+    assert stored(ctx, pipeline)["targets"] == [
+             %{"output" => "outputs", "key" => "code", "to" => %{"in" => "response_status"}}
+           ]
   end
 
   test "a step a save refuses is marked as a whole", ctx do

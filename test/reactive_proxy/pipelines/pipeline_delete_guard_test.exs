@@ -1,12 +1,13 @@
 defmodule ReactiveProxy.Pipelines.PipelineDeleteGuardTest do
   @moduledoc """
-  A pipeline another pipeline of the tenant calls (a `call` step in any
-  section, at any depth) cannot be deleted while it is called: the refusal
+  A pipeline another pipeline of the tenant calls (a `call` step anywhere in
+  its sections or On error, at any depth) cannot be deleted while it is called: the refusal
   names the callers. Disabling it is allowed. Saving a call to a pipeline
   the tenant does not have is refused.
   """
   use ReactiveProxy.DataCase, async: true
 
+  alias ReactiveProxy.PipelineFactory
   alias ReactiveProxy.Pipelines.Pipeline
 
   setup do
@@ -17,7 +18,9 @@ defmodule ReactiveProxy.Pipelines.PipelineDeleteGuardTest do
     Pipeline
     |> Ash.Changeset.for_create(
       :create,
-      Map.merge(%{tenant_id: tenant_id, name: name, host_pattern: "api.example.com"}, sections)
+      %{tenant_id: tenant_id, name: name, host_pattern: "api.example.com"}
+      |> Map.merge(sections)
+      |> PipelineFactory.to_flow()
     )
     |> Ash.create(authorize?: false, tenant: tenant_id)
   end
@@ -31,7 +34,7 @@ defmodule ReactiveProxy.Pipelines.PipelineDeleteGuardTest do
     {:ok, tax} = create_named(t, "tax")
     {:ok, _} = create_named(t, "checkout", %{on_receive: [call(tax.id)]})
 
-    # At any depth, in any section.
+    # At any depth, on either side.
     {:ok, _} =
       create_named(t, "refunds", %{
         on_send: [
@@ -84,7 +87,7 @@ defmodule ReactiveProxy.Pipelines.PipelineDeleteGuardTest do
 
     # A save only takes an id; an import can store a name, which the call
     # resolves (`CallTargets.fetch/2`).
-    ReactiveProxy.Repo.query!("UPDATE pipelines SET on_receive = $1 WHERE id = $2", [
+    ReactiveProxy.Repo.query!(~s(UPDATE pipelines SET "before" = $1 WHERE id = $2), [
       [call("tax")],
       Ecto.UUID.dump!(by_name.id)
     ])
@@ -109,7 +112,7 @@ defmodule ReactiveProxy.Pipelines.PipelineDeleteGuardTest do
 
     {:ok, _} =
       checkout
-      |> Ash.Changeset.for_update(:update, %{on_receive: []})
+      |> Ash.Changeset.for_update(:update, %{before: []})
       |> Ash.update(authorize?: false)
 
     assert :ok = destroy(tax)
@@ -119,6 +122,6 @@ defmodule ReactiveProxy.Pipelines.PipelineDeleteGuardTest do
     assert {:error, error} =
              create_named(t, "checkout", %{on_receive: [call(Ecto.UUID.generate())]})
 
-    assert Exception.message(error) =~ "on_receive step"
+    assert Exception.message(error) =~ "before step"
   end
 end

@@ -7,6 +7,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTenantVariablesTest do
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
+  alias ReactiveProxy.PipelineFactory
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
   import ReactiveProxy.TenantVarFixtures
@@ -38,13 +39,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTenantVariablesTest do
     Pipeline
     |> Ash.Changeset.for_create(
       :create,
-      %{
+      PipelineFactory.to_flow(%{
         tenant_id: tenant.id,
         name: "Vars #{System.unique_integer([:positive])}",
         host_pattern: "vars.example.com",
         priority: 50,
         on_receive: on_receive
-      },
+      }),
       authorize?: false,
       tenant: tenant.id
     )
@@ -75,7 +76,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTenantVariablesTest do
     assert has_element?(view, "#pipeline-editor-variable-warnings")
 
     view
-    |> element("#pipeline-step-on_receive-0 button[phx-click='remove_node']")
+    |> element("#pipeline-step-before-0 button[phx-click='remove_node']")
     |> render_click()
 
     refute has_element?(view, "#pipeline-editor-variable-warnings")

@@ -6,17 +6,19 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
   send the same bytes.
 
     * `:respond` — a step (Respond) or On error answered: the answer, its
-      headers with its content type. A request-phase answer is served the
-      way a mock is, with no upstream contact, and every applied
-      pipeline's On send runs on it (`Streaming.MockResponseSteps`);
-      a response-phase answer replaces the upstream's response as it
-      stands.
+      headers with its content type. A request-phase answer (a step, a
+      Implementation of own steps, On error) is served the way a mock is, with no
+      upstream contact, and the response sides of the pipelines outside
+      the one that answered run on it (`Streaming.MockResponseSteps`); a
+      response-phase answer, which the outer response sides already
+      shaped (`Pipelines.Runner.run_response/3`), replaces the upstream's
+      response as it stands.
     * `:error` — a failure no try and no On error answered: the exchange
       fails closed with `fail_closed/1`, 502 and a short body that names
       nothing internal, `{"error":"pipeline_failed"}` or, for a client of
       XML, `<error>pipeline_failed</error>` (`fail_closed_type/2`, which
-      the runner puts on the stop as `fail_closed_type`); no On send runs
-      on it. A `body_too_large` refusal keeps its own status, 413 for a
+      the runner puts on the stop as `fail_closed_type`); no step runs on
+      it. A `body_too_large` refusal keeps its own status, 413 for a
       request body. The step id, the error type and the message go to the
       execution record only.
 

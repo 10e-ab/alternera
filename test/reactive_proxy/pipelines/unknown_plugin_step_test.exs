@@ -18,6 +18,7 @@ defmodule ReactiveProxy.Pipelines.UnknownPluginStepTest do
     "plugin" => "rewrite",
     "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"X-A" => "1"}}]}
   }
+  @continue %{"id" => "continue", "plugin" => "continue"}
 
   setup do
     {:ok, tenant_id: ReactiveProxy.TestHelpers.create_tenant().id}
@@ -32,13 +33,14 @@ defmodule ReactiveProxy.Pipelines.UnknownPluginStepTest do
         tenant_id: tenant_id,
         name: "Has an unknown step",
         host_pattern: "api.example.com",
-        on_receive: [@header]
+        before: [@header],
+        implementation: [@continue]
       })
       |> Ash.create!(authorize?: false, tenant: tenant_id)
 
     {1, _} =
       from(p in "pipelines", where: p.id == type(^pipeline.id, :binary_id))
-      |> Repo.update_all(set: [on_receive: [@unknown, @header]])
+      |> Repo.update_all(set: [before: [@unknown, @header]])
 
     Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant_id)
   end
@@ -57,17 +59,17 @@ defmodule ReactiveProxy.Pipelines.UnknownPluginStepTest do
 
       reordered = [@header, @unknown]
 
-      assert {:ok, %{on_receive: steps}} =
-               capture_log_result(fn -> edit(pipeline, %{on_receive: reordered}) end)
+      assert {:ok, %{before: before}} =
+               capture_log_result(fn -> edit(pipeline, %{before: reordered}) end)
 
-      assert Enum.map(steps, &Map.delete(&1, "id")) == reordered
+      assert Enum.map(before, &Map.delete(&1, "id")) == reordered
     end
 
     test "changing the unknown step's settings is refused", %{tenant_id: tenant_id} do
       pipeline = stored_with_unknown_step(tenant_id)
       changed = put_in(@unknown, ["settings", "level"], 4)
 
-      assert {:error, _} = capture_log_result(fn -> edit(pipeline, %{on_receive: [changed]}) end)
+      assert {:error, _} = capture_log_result(fn -> edit(pipeline, %{before: [changed]}) end)
     end
 
     test "adding a step of another unknown plugin is refused", %{tenant_id: tenant_id} do
@@ -76,7 +78,7 @@ defmodule ReactiveProxy.Pipelines.UnknownPluginStepTest do
 
       assert {:error, _} =
                capture_log_result(fn ->
-                 edit(pipeline, %{on_receive: [@unknown, @header, other]})
+                 edit(pipeline, %{before: [@unknown, @header, other]})
                end)
     end
   end
@@ -168,24 +170,27 @@ defmodule ReactiveProxy.Pipelines.UnknownPluginStepTest do
                      tenant_id: tenant_id,
                      name: "Retired #{id}",
                      host_pattern: "api.example.com",
-                     on_receive: [step]
+                     before: [step],
+                     implementation: [@continue]
                    })
                    |> Ash.create(authorize?: false, tenant: tenant_id)
                  end)
 
         assert Exception.message(error) =~
-                 ~s{on_receive step on_receive/0: plugin "#{id}" is not installed}
+                 ~s{before step before/0: plugin "#{id}" is not installed}
       end
     end
 
     test "a stored one is unavailable and never runs" do
       capture_log(fn ->
         assert %{
-                 on_receive: [
-                   %{error: [request_error], module: nil, path: "on_receive/0"},
-                   %{error: [response_error], path: "on_receive/1"}
-                 ]
-               } = Pipelines.Runner.prepare(%{on_receive: @retired})
+                 flow: %{
+                   request: [
+                     %{error: [request_error], module: nil, path: "before/0"},
+                     %{error: [response_error], path: "before/1"}
+                   ]
+                 }
+               } = Pipelines.Runner.prepare(%{before: @retired, implementation: [@continue]})
 
         assert request_error == ~s{plugin "request_transform" is not installed}
         assert response_error == ~s{plugin "response_transform" is not installed}

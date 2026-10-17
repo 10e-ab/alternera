@@ -52,8 +52,8 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
   `host` is not offered: the host is the owner's own field. A stored host
   condition still renders, so it can be read, edited and removed. Body
   conditions are offered for the match only: a branch or catch is decided
-  on the head (`Pipelines.SectionsCheck`). `response_status` and
-  `response_header` are offered outside On receive only. The match's
+  on the head (`Pipelines.FlowCheck`). `response_status` and
+  `response_header` are offered in After, around the pivot and in On error only. The match's
   header type is labelled **Request Headers**, which tells it apart from
   **Response Header** in a branch.
   """
@@ -91,7 +91,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
     {"Error", "error"}
   ]
 
-  # The node types that read the response, which On receive has not got.
+  # The node types that read the response, which the request side has not got.
   @response_types ~w(response_status response_header)
 
   # Types a stored condition can carry that no picker offers under this
@@ -185,17 +185,20 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
   end
 
   @doc """
-  The types a branch or catch offers in `section` (`"on_receive"`,
-  `"on_send"`, `"on_error"`): the match's head types and
-  `Matcher.node_condition_types/0`, the response types outside On receive.
+  The types a branch or catch offers on `side` (`"request"`, `"answer"`,
+  `"response"`, `"on_error"`, `PipelinesLive.EditorTree.side_of/2`): the
+  match's head types and `Matcher.node_condition_types/0`, the response
+  types in After, around the pivot and in On error only
+  (`Pipelines.FlowCheck` refuses them in Before and among the own
+  Implementation steps).
   """
   @spec node_types(String.t() | nil) :: [{String.t(), String.t()}]
-  def node_types(section) do
+  def node_types(side) do
     known = Matcher.node_condition_types()
 
     @match_types ++
       Enum.filter(@node_types, fn {_label, type} ->
-        type in known and not (type in @response_types and section == "on_receive")
+        type in known and not (type in @response_types and side in ["request", "answer"])
       end)
   end
 

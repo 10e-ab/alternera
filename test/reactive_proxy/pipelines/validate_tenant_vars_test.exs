@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Pipelines.ValidateTenantVarsTest do
   import ReactiveProxy.TenantVarFixtures
 
   alias ReactiveProxy.Licensing
+  alias ReactiveProxy.PipelineFactory
   alias ReactiveProxy.Pipelines.Pipeline
 
   setup do
@@ -39,6 +40,7 @@ defmodule ReactiveProxy.Pipelines.ValidateTenantVarsTest do
         },
         attrs
       )
+      |> PipelineFactory.to_flow()
     )
     |> Ash.create(authorize?: false, tenant: tenant.id)
   end
@@ -119,9 +121,10 @@ defmodule ReactiveProxy.Pipelines.ValidateTenantVarsTest do
     # The stored reference stays, and the rest of the pipeline can change.
     assert {:ok, _} =
              pipeline
-             |> Ash.Changeset.for_update(:update, %{
-               on_receive: [header("{{ENV}}"), header("plain")]
-             })
+             |> Ash.Changeset.for_update(
+               :update,
+               PipelineFactory.to_flow(%{on_receive: [header("{{ENV}}"), header("plain")]})
+             )
              |> Ash.update(authorize?: false, tenant: tenant.id)
 
     assert {:ok, _} =

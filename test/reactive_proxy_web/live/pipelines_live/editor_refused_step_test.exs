@@ -37,7 +37,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRefusedStepTest do
           tenant_id: tenant.id,
           name: "Refused Step Pipeline #{System.unique_integer([:positive])}",
           host_pattern: "refused.example.com",
-          priority: 50
+          priority: 50,
+          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
         },
         authorize?: false,
         tenant: tenant.id
@@ -49,10 +50,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRefusedStepTest do
 
   defp add_step(view, plugin) do
     view
-    |> element("#pipeline-add-step-on_receive")
+    |> element("#pipeline-add-step-before")
     |> render_change(%{
-      "_target" => ["add_step", "on_receive"],
-      "add_step" => %{"on_receive" => plugin}
+      "_target" => ["add_step", "before"],
+      "add_step" => %{"before" => plugin}
     })
   end
 
@@ -75,7 +76,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRefusedStepTest do
     add_step(view, "rewrite")
     add_step(view, "configuration")
 
-    name = "pipeline-step-on_receive-1-timeout-ms"
+    name = "pipeline-step-before-1-timeout-ms"
 
     view
     |> element("##{name}")
@@ -83,14 +84,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRefusedStepTest do
 
     capture_log(fn -> save(view, pipeline) end)
 
-    errors = view |> element("#pipeline-step-on_receive-1-errors") |> render()
+    errors = view |> element("#pipeline-step-before-1-errors") |> render()
     assert errors =~ "Unreadable configuration value(s): timeout_ms=5"
     # The position is where the message is shown, not a prefix on it.
     refute errors =~ "step 2:"
 
-    refute has_element?(view, "#pipeline-step-on_receive-0-errors")
+    refute has_element?(view, "#pipeline-step-before-0-errors")
     assert render(view) =~ "The pipeline was not saved: a step needs attention."
 
-    assert Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id).on_receive == []
+    stored = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
+    assert stored.before == pipeline.before
+    assert stored.implementation == pipeline.implementation
+    assert stored.after == pipeline.after
   end
 end

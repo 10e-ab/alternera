@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Pipelines.MatchTestTest do
   """
   use ReactiveProxy.DataCase, async: true
 
+  alias ReactiveProxy.PipelineFactory
   alias ReactiveProxy.Pipelines.MatchTest
   alias ReactiveProxy.Pipelines.Pipeline
 
@@ -35,6 +36,7 @@ defmodule ReactiveProxy.Pipelines.MatchTestTest do
           },
           attrs
         )
+        |> PipelineFactory.to_flow()
       )
       |> Ash.create!(authorize?: false, tenant: tenant.id)
     end

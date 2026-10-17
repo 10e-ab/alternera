@@ -2,9 +2,8 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
   @moduledoc """
   Pipelines replaced routing rules without a compatibility layer, so the MCP
   surface carries only the new tool names, `create_pipeline` and
-  `update_pipeline` take the sections (`on_receive`, `on_send`,
-  `on_error`) and `deadline_ms`, and the create description names every
-  installed plugin.
+  `update_pipeline` take the sections, `on_error` and `deadline_ms`, and the
+  create description names every installed plugin.
   """
   use ReactiveProxy.DataCase, async: true
 
@@ -41,6 +40,8 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
     "settings" => %{"rewrites" => [%{"type" => "headers", "add" => %{"X-A" => "1"}}]}
   }
 
+  @upstream %{"id" => "upstream", "plugin" => "upstream"}
+
   test "the tool list has every new name and no old one" do
     names = tool_names()
     assert @new -- names == []
@@ -56,20 +57,26 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
     end
   end
 
-  test "create_pipeline and update_pipeline take sections and the deadline" do
+  test "create_pipeline and update_pipeline take the sections and the deadline" do
     tenant = TestHelpers.create_tenant()
 
     assert {:ok, %{id: id}} =
              run(
                :create_pipeline,
-               %{name: "mcp", host_pattern: "api.example.com", on_receive: [@header_step]},
+               %{
+                 name: "mcp",
+                 host_pattern: "api.example.com",
+                 before: [@header_step],
+                 implementation: [@upstream]
+               },
                tenant
              )
 
     assert {:ok,
             %{
-              on_receive: [%{"plugin" => "rewrite"}],
-              on_send: [],
+              before: [%{"plugin" => "rewrite"}],
+              implementation: [%{"plugin" => "upstream"}],
+              after: [],
               on_error: [],
               deadline_ms: 10_000,
               body_max_bytes: nil,
@@ -84,8 +91,9 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
                :update_pipeline,
                %{
                  pipeline_id: id,
-                 on_receive: [timeout, @header_step],
-                 on_send: [continue],
+                 before: [timeout, @header_step],
+                 implementation: [@upstream],
+                 after: [continue],
                  deadline_ms: 3_000,
                  body_max_bytes: 4_194_304,
                  over_limit: "bypass"
@@ -95,13 +103,18 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
 
     assert {:ok,
             %{
-              on_receive: [%{"plugin" => "configuration"}, %{"plugin" => "rewrite"}],
-              on_send: [%{"plugin" => "rewrite", "on_error" => "continue"}],
+              before: [%{"plugin" => "configuration"}, %{"plugin" => "rewrite"}],
+              implementation: [%{"plugin" => "upstream"}],
+              after: [%{"plugin" => "rewrite", "on_error" => "continue"}],
               deadline_ms: 3_000,
               body_max_bytes: 4_194_304,
               over_limit: "bypass"
             }} = run(:get_pipeline, %{pipeline_id: id}, tenant)
   end
+
+  # The step ids of a pipeline's sections, top to bottom.
+  defp ids(pipeline),
+    do: Enum.map(pipeline.before ++ pipeline.implementation ++ pipeline.after, & &1["id"])
 
   test "a step whose settings carry a direction is the tool's error" do
     tenant = TestHelpers.create_tenant()
@@ -110,7 +123,7 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
     assert {:error, error} =
              run(
                :create_pipeline,
-               %{name: "old shape", host_pattern: "x.test", on_receive: [old]},
+               %{name: "old shape", host_pattern: "x.test", implementation: [old]},
                tenant
              )
 
@@ -128,32 +141,34 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
                %{
                  name: "named",
                  host_pattern: "named.test",
-                 on_receive: [@header_step, append],
-                 on_send: [append]
+                 before: [@header_step, append],
+                 implementation: [@upstream],
+                 after: [append]
                },
                tenant
              )
 
-    # Numbered across the pipeline, On receive before On send.
-    assert {:ok, %{on_receive: request, on_send: response}} =
-             run(:get_pipeline, %{pipeline_id: id}, tenant)
+    # Numbered across the pipeline, top to bottom.
+    assert {:ok, got} = run(:get_pipeline, %{pipeline_id: id}, tenant)
+    assert ids(got) == ["rewrite-1", "transform-1", "upstream", "transform-2"]
 
-    assert Enum.map(request, & &1["id"]) == ["rewrite-1", "transform-1"]
-    assert Enum.map(response, & &1["id"]) == ["transform-2"]
-
+    # Before is sent whole; its steps swap places.
     assert {:ok, _} =
-             run(:update_pipeline, %{pipeline_id: id, on_receive: [append, @header_step]}, tenant)
+             run(
+               :update_pipeline,
+               %{pipeline_id: id, before: [append, @header_step]},
+               tenant
+             )
 
-    assert {:ok, %{on_receive: request, on_send: response}} =
-             run(:get_pipeline, %{pipeline_id: id}, tenant)
-
-    assert Enum.map(request, & &1["id"]) == ["transform-1", "rewrite-1"]
-    assert Enum.map(response, & &1["id"]) == ["transform-2"]
+    assert {:ok, got} = run(:get_pipeline, %{pipeline_id: id}, tenant)
+    assert ids(got) == ["transform-1", "rewrite-1", "upstream", "transform-2"]
 
     assert {:ok, %{pipelines: [listed]}} = run(:list_pipelines, %{}, tenant)
-    assert [first | _] = listed.on_receive
+    assert listed.pivot == "upstream"
+    assert [first, _rewrite] = listed.before
+    assert [_pivot] = listed.implementation
+    assert [response_label] = listed.after
     assert first =~ "transform-1 (transform): "
-    assert [response_label] = listed.on_send
     assert response_label =~ "transform-2 (transform): "
   end
 
@@ -164,11 +179,11 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
     assert {:ok, %{id: id}} =
              run(
                :create_pipeline,
-               %{name: "described", host_pattern: "described.test", on_receive: [described]},
+               %{name: "described", host_pattern: "described.test", implementation: [described]},
                tenant
              )
 
-    assert {:ok, %{on_receive: [%{"id" => "rewrite-1", "description" => "Adds the header"}]}} =
+    assert {:ok, %{implementation: [%{"id" => "rewrite-1", "description" => "Adds the header"}]}} =
              run(:get_pipeline, %{pipeline_id: id}, tenant)
 
     too_long = Map.put(@header_step, "description", String.duplicate("a", 501))
@@ -176,12 +191,12 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
     assert {:error, error} =
              run(
                :create_pipeline,
-               %{name: "too long", host_pattern: "x.test", on_receive: [too_long]},
+               %{name: "too long", host_pattern: "x.test", implementation: [too_long]},
                tenant
              )
 
     assert inspect(error) =~
-             "on_receive step on_receive/0: description is longer than 500 characters"
+             "implementation step implementation/0: description is longer than 500 characters"
   end
 
   test "a step's enabled is stored, documented and marked in the list; a non-boolean is the tool's error" do
@@ -196,29 +211,29 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
                %{
                  name: "half off",
                  host_pattern: "off.test",
-                 on_receive: [Map.put(@header_step, "enabled", false), @header_step]
+                 implementation: [Map.put(@header_step, "enabled", false), @header_step]
                },
                tenant
              )
 
-    assert {:ok, %{on_receive: [%{"id" => "rewrite-1", "enabled" => false}, second]}} =
+    assert {:ok, %{implementation: [%{"id" => "rewrite-1", "enabled" => false}, second]}} =
              run(:get_pipeline, %{pipeline_id: id}, tenant)
 
     refute Map.has_key?(second, "enabled")
 
     assert {:ok, %{pipelines: [listed]}} = run(:list_pipelines, %{}, tenant)
-    assert [first, other] = listed.on_receive
+    assert [first, other] = listed.implementation
     assert first =~ ~r/^rewrite-1 \(rewrite\): .* \[disabled\]$/
     refute other =~ "[disabled]"
 
     assert {:error, error} =
              run(
                :update_pipeline,
-               %{pipeline_id: id, on_receive: [Map.put(@header_step, "enabled", "off")]},
+               %{pipeline_id: id, implementation: [Map.put(@header_step, "enabled", "off")]},
                tenant
              )
 
-    assert inspect(error) =~ "on_receive step on_receive/0: enabled must be true or false"
+    assert inspect(error) =~ "implementation step implementation/0: enabled must be true or false"
   end
 
   test "a step id that is not a slug is the tool's error" do
@@ -228,11 +243,11 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
     assert {:error, error} =
              run(
                :create_pipeline,
-               %{name: "bad name", host_pattern: "x.test", on_receive: [bad]},
+               %{name: "bad name", host_pattern: "x.test", implementation: [bad]},
                tenant
              )
 
-    assert inspect(error) =~ "on_receive step"
+    assert inspect(error) =~ "implementation step"
     assert inspect(error) =~ "Not OK"
   end
 
@@ -243,11 +258,11 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
     assert {:error, error} =
              run(
                :create_pipeline,
-               %{name: "bad", host_pattern: "x.test", on_send: [bad]},
+               %{name: "bad", host_pattern: "x.test", implementation: [bad]},
                tenant
              )
 
-    assert inspect(error) =~ "on_send step on_send/0"
+    assert inspect(error) =~ "implementation step implementation/0"
   end
 
   test "create_pipeline and update_pipeline take labels, and get_pipeline returns them" do
@@ -368,8 +383,11 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
       assert [%{"type" => "method"}, %{"type" => "path", "pattern" => "/orders"}] =
                created.conditions
 
-      assert created.on_receive == []
-      assert created.on_send == []
+      # The default sections: a forward-proxy exchange gets an Upstream
+      # Implementation (the forward proxy's default is Upstream now, not Continue).
+      assert created.before == []
+      assert [%{"id" => "upstream", "plugin" => "upstream"}] = created.implementation
+      assert created.after == []
       assert created.on_error == []
 
       {:ok, stored} =

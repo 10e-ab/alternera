@@ -4,6 +4,8 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.ExportImport.{Exporter, Format, Importer}
+  alias ReactiveProxy.PipelineFactory
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Testing.Test, as: TestResource
 
@@ -331,7 +333,8 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
       merged = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
       assert merged.host_pattern == "^new\\.example\\.com$"
       assert merged.description == "old"
-      assert merged.continue == true
+      # `continue: true` is an Implementation of Continue now; a merge keeps it.
+      assert Flow.pivot_kind(merged) == :continue
       assert merged.conditions == [%{"type" => "path", "value" => "/old"}]
       assert merged.labels == %{"env" => "staging"}
 
@@ -340,7 +343,9 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
 
       replaced = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
       assert replaced.description == nil
-      assert replaced.continue == false
+      # The document carries no steps: an overwrite leaves the sections of a
+      # pipeline that does not continue (the old `continue: false`).
+      assert Flow.pivot_kind(replaced) == :upstream
       assert replaced.conditions == []
       assert replaced.labels == %{}
     end
@@ -529,8 +534,9 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
         |> Enum.find(&(&1.name == "Stepped Pipeline"))
 
       # A version 1 document's flat steps land in sections, each under the
-      # `continue` policy (`Format.migrate/2`).
-      assert pipeline.on_receive == [
+      # `continue` policy (`Format.migrate/2`), and the old sections convert
+      # to Before with an Upstream Implementation (`Flow.from_legacy/2`).
+      assert pipeline.before == [
                %{
                  "id" => "configuration-1",
                  "plugin" => "configuration",
@@ -539,7 +545,12 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
                }
              ]
 
-      assert pipeline.on_send == []
+      assert pipeline.implementation == [
+               %{"id" => "upstream", "plugin" => "upstream", "settings" => %{}}
+             ]
+
+      assert pipeline.after == []
+
       assert pipeline.on_error == []
     end
 
@@ -572,8 +583,13 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
         |> Ash.read!(authorize?: false, tenant: tenant.id)
         |> Enum.find(&(&1.name == "Version 2 Pipeline"))
 
-      assert [%{"settings" => request, "on_error" => "continue"}] = pipeline.on_receive
-      assert [%{"settings" => response, "on_error" => "continue"}] = pipeline.on_send
+      # The old sections convert to Before and After around an Upstream pivot.
+      assert %{
+               request: [%{"settings" => request, "on_error" => "continue"}],
+               pivot: %{kind: :upstream},
+               response: [%{"settings" => response, "on_error" => "continue"}]
+             } = Flow.split(pipeline)
+
       assert request == %{"rewrites" => [%{"type" => "headers", "add" => %{"X-In" => "1"}}]}
       assert response == %{"rewrites" => [%{"type" => "headers", "add" => %{"X-Out" => "1"}}]}
       assert pipeline.on_error == []
@@ -661,14 +677,14 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
   end
 
   describe "apply_import/4 - calls across imports" do
-    defp pipeline_yaml(id, name, on_receive) do
+    defp pipeline_yaml(id, name, implementation) do
       Exporter.to_yaml(%{
         "format_version" => Format.current_version(),
         "resource_type" => "pipeline",
         "id" => id,
         "name" => name,
         "host_pattern" => "^calls\\.example\\.com$",
-        "on_receive" => on_receive
+        "implementation" => implementation
       })
     end
 
@@ -699,7 +715,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
       assert {:ok, %{pipelines: %{created: 1}}} =
                Importer.apply_import(caller, tenant.id, :create_only)
 
-      [%{"steps" => [dangling]}] = read_pipeline(tenant, "Caller").on_receive
+      [%{"steps" => [dangling]}] = read_pipeline(tenant, "Caller").implementation
       assert dangling["settings"]["pipeline_id"] == exported_callee
 
       callee = pipeline_yaml(exported_callee, "Callee", [])
@@ -710,7 +726,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
       landed = read_pipeline(tenant, "Callee")
       refute landed.id == exported_callee
 
-      [%{"steps" => [remapped]}] = read_pipeline(tenant, "Caller").on_receive
+      [%{"steps" => [remapped]}] = read_pipeline(tenant, "Caller").implementation
       assert remapped["settings"]["pipeline_id"] == landed.id
     end
 
@@ -731,7 +747,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
       assert {:ok, %{pipelines: %{created: 1}}} =
                Importer.apply_import(other, tenant.id, :create_only)
 
-      [step] = read_pipeline(tenant, "Local Caller").on_receive
+      [step] = read_pipeline(tenant, "Local Caller").implementation
       assert step["settings"]["pipeline_id"] == target_id
     end
   end
@@ -812,7 +828,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
     }
 
     Pipeline
-    |> Ash.Changeset.for_create(:create, Map.merge(defaults, attrs),
+    |> Ash.Changeset.for_create(:create, PipelineFactory.to_flow(Map.merge(defaults, attrs)),
       tenant: tenant.id,
       actor: user
     )

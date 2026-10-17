@@ -8,11 +8,10 @@ defmodule ReactiveProxy.Pipelines.CatalogueTest do
   use ExUnit.Case, async: true
 
   alias ReactiveProxy.Pipelines.Catalogue
+  alias ReactiveProxy.Pipelines.FlowCheck
   alias ReactiveProxy.Pipelines.Matcher
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.Runner.Error
-  alias ReactiveProxy.Pipelines.Sections
-  alias ReactiveProxy.Pipelines.SectionsCheck
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Location
@@ -30,7 +29,7 @@ defmodule ReactiveProxy.Pipelines.CatalogueTest do
                Enum.map(Plugins.all(), & &1.__plugin__().id)
     end
 
-    test "carries each plugin's metadata, sections, phases and settings" do
+    test "carries each plugin's metadata, sides, phases and settings" do
       by_id = Map.new(Catalogue.plugins(), &{&1.id, &1})
 
       for plugin <- Plugins.all() do
@@ -41,7 +40,7 @@ defmodule ReactiveProxy.Pipelines.CatalogueTest do
         assert entry.description == meta.description
         assert entry.feature == if(meta.feature, do: Atom.to_string(meta.feature))
         assert entry.licensed == Plugins.licensed?(plugin)
-        assert entry.sections == Enum.map(plugin.sections(), &Atom.to_string/1)
+        assert entry.sides == Enum.map(plugin.sides(), &Atom.to_string/1)
         assert is_boolean(entry.stoppable)
         assert entry.phases != []
 
@@ -95,48 +94,57 @@ defmodule ReactiveProxy.Pipelines.CatalogueTest do
       assert status.range == %{min: 100, max: 599}
     end
 
-    test "Configuration names its licence feature and On receive only" do
+    test "Configuration names its licence feature and the request side only" do
       config = Enum.find(Catalogue.plugins(), &(&1.id == "configuration"))
       assert config.feature == "configuration_plugin"
-      assert config.sections == ["on_receive"]
+      assert config.sides == ["request"]
+    end
+
+    test "Continue and Upstream stand on the pivot" do
+      by_id = Map.new(Catalogue.plugins(), &{&1.id, &1})
+      assert by_id["continue"].sides == ["pivot"]
+      assert by_id["upstream"].sides == ["pivot"]
     end
   end
 
   describe "vocabulary/0" do
-    test "every location kind, with the sections a step may read and write it in as save checks it" do
+    test "every location kind, with the sides a step may read and write it on as save checks it" do
       %{locations: locations} = Catalogue.vocabulary()
       assert Enum.map(locations, & &1.kind) == Location.kinds()
 
       by_kind = Map.new(locations, &{&1.kind, &1})
-      # On error is checked as a request step (SectionsCheck).
-      assert by_kind["request_headers"].read == ["on_receive", "on_send", "on_error"]
-      assert by_kind["request_headers"].write == ["on_receive", "on_error"]
-      assert by_kind["response_headers"].read == ["on_send"]
-      assert by_kind["response_headers"].write == ["on_send"]
-      assert by_kind["vars"].read == Sections.names()
-      assert by_kind["vars"].write == Sections.names()
+      # The sides: above the pivot (request), a pivotless flow (answer,
+      # which may write the response it makes), below the pivot (response)
+      # and On error, checked as a request step (FlowCheck).
+      sides = ["request", "answer", "response", "on_error"]
+      assert by_kind["request_headers"].read == sides
+      assert by_kind["request_headers"].write == ["request", "answer", "on_error"]
+      assert by_kind["response_headers"].read == ["answer", "response"]
+      assert by_kind["response_headers"].write == ["answer", "response"]
+      assert by_kind["vars"].read == sides
+      assert by_kind["vars"].write == sides
       assert by_kind["error"].write == []
       assert Enum.all?(locations, &(is_binary(&1.description) and &1.description != ""))
     end
 
-    test "the condition vocabulary is the one SectionsCheck enforces" do
+    test "the condition vocabulary is the one FlowCheck enforces" do
       %{conditions: conditions} = Catalogue.vocabulary()
-      assert Enum.map(conditions.match, & &1.type) == SectionsCheck.match_types()
+      assert Enum.map(conditions.match, & &1.type) == FlowCheck.match_types()
       assert Enum.map(conditions.node, & &1.type) == Matcher.node_condition_types()
 
       var = Enum.find(conditions.node, &(&1.type == "var"))
-      assert var.operators == SectionsCheck.var_operators()
+      assert var.operators == FlowCheck.var_operators()
 
       status = Enum.find(conditions.node, &(&1.type == "response_status"))
-      assert status.operators == SectionsCheck.status_operators()
-      assert status.sections == ["on_send", "on_error"]
+      assert status.operators == FlowCheck.status_operators()
+      assert status.sides == ["response", "on_error"]
 
       header = Enum.find(conditions.node, &(&1.type == "response_header"))
-      assert header.operators == SectionsCheck.var_operators()
-      assert header.sections == ["on_send", "on_error"]
+      assert header.operators == FlowCheck.var_operators()
+      assert header.sides == ["response", "on_error"]
 
       error = Enum.find(conditions.node, &(&1.type == "error"))
-      assert error.names == SectionsCheck.error_fields()
+      assert error.names == FlowCheck.error_fields()
 
       path = Enum.find(conditions.match, &(&1.type == "path"))
       assert path.operators == Map.fetch!(Matcher.match_operators(), "path")
@@ -147,7 +155,7 @@ defmodule ReactiveProxy.Pipelines.CatalogueTest do
 
     test "every match type has an operator list" do
       assert Enum.sort(Map.keys(Matcher.match_operators())) ==
-               Enum.sort(SectionsCheck.match_types())
+               Enum.sort(FlowCheck.match_types())
     end
 
     test "the error types are Error.types/0, each described" do

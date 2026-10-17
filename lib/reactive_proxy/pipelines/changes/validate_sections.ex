@@ -1,15 +1,22 @@
 defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
   @moduledoc """
-  Checks a pipeline's sections (`on_receive`, `on_send`, `on_error`)
-  on every write that changes one (UI, JSON:API, MCP, import), with
-  `Pipelines.SectionsCheck`: every node at every depth, the plugins and
-  their settings, the containers' shapes, branch and catch conditions,
-  ids unique across the pipeline. A refused write carries one error per
-  problem on the section's field, `"<section> step <id>: …"`.
+  Checks a pipeline's sections (Before, Implementation, After) and On
+  error on every write that changes one
+  (UI, JSON:API, MCP, import), with `Pipelines.FlowCheck`: every node at
+  every depth, the plugins and their settings, the containers' shapes,
+  branch and catch conditions, ids unique across the pipeline, and where
+  the pivot stands. A refused write carries one error per problem on the
+  section's field, `"<section> step <id>: …"`. What FlowCheck needs from
+  the database it is given here: whether the pipeline's host reaches a
+  site with an upstream (`Pipelines.SiteUpstream`, read only when the
+  Implementation is an Upstream step). The warnings an accepted write
+  carries (an Implementation that cannot produce a response) are logged
+  and put in the changeset's context
+  (`warnings_key/0`) for `validate` to report.
 
-  Accepted sections are stored normalized, every node with an id
-  (`Pipelines.Step.assign_section_ids/2`: a stored identical step keeps
-  its id, a new node gets `<plugin>-<n>`, `choice-<n>` or `try-<n>`).
+  Accepted lists are stored normalized, every node with an id
+  (`Pipelines.Step.assign_flow_ids/2`: a stored identical step keeps its
+  id, a new node gets `<plugin>-<n>`, `choice-<n>` or `try-<n>`).
 
   A call step must name a pipeline of the tenant that exists (enabled or
   not; a call to a disabled one fails with `not_found` when it runs). The
@@ -20,7 +27,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
   granted to pipelines (FR-045a); a grant removed later fails the step
   with `not_found` when it runs.
 
-  Only a write that changes a section is checked, so a pipeline holding a
+  Only a write that changes a section or On error is checked, so a pipeline holding a
   step its plugin no longer accepts stays editable and can be disabled.
   """
   use Ash.Resource.Change
@@ -29,11 +36,17 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
   require Ash.Query
 
   alias ReactiveProxy.Accounts.ProxyUser
+  alias ReactiveProxy.Pipelines.Flow
+  alias ReactiveProxy.Pipelines.FlowCheck
   alias ReactiveProxy.Pipelines.Node
-  alias ReactiveProxy.Pipelines.Sections
-  alias ReactiveProxy.Pipelines.SectionsCheck
+  alias ReactiveProxy.Pipelines.SiteUpstream
 
   @import_key :pipeline_import
+  @warnings_key :flow_warnings
+
+  @doc "The changeset context key the warnings of an accepted write go under."
+  @spec warnings_key() :: atom()
+  def warnings_key, do: @warnings_key
 
   @doc """
   The changeset context an import writes a pipeline with
@@ -50,7 +63,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
   @impl true
   def change(changeset, _opts, _context) do
     changed =
-      Enum.reduce(Sections.keys(), %{}, fn section, acc ->
+      Enum.reduce(Flow.keys(), %{}, fn section, acc ->
         case Ash.Changeset.fetch_change(changeset, section) do
           {:ok, nodes} -> Map.put(acc, section, nodes || [])
           :error -> acc
@@ -65,19 +78,28 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
     unchanged = Map.drop(stored, Map.keys(changed))
     import? = Map.get(changeset.context, @import_key) == true
 
-    case SectionsCheck.check(changed, stored, import?: import?, unchanged: unchanged) do
-      {:ok, normalized} ->
+    opts = [import?: import?, unchanged: unchanged] ++ upstream_opt(changeset, changed)
+
+    case FlowCheck.check_with_warnings(changed, stored, opts) do
+      {:ok, normalized, warnings} ->
+        Enum.each(
+          warnings,
+          &Logger.warning("Pipeline #{Ash.Changeset.get_attribute(changeset, :name)}: #{&1}")
+        )
+
         changeset =
-          Enum.reduce(normalized, changeset, fn {name, nodes}, acc ->
+          normalized
+          |> Enum.reduce(changeset, fn {name, nodes}, acc ->
             Ash.Changeset.force_change_attribute(acc, String.to_existing_atom(name), nodes)
           end)
+          |> Ash.Changeset.put_context(@warnings_key, warnings)
 
         changeset
         |> check_calls(normalized, import?)
         |> check_request_users(normalized, import?)
 
       {:error, errors} ->
-        Logger.warning("Pipeline sections refused: #{Enum.map_join(errors, "; ", &elem(&1, 1))}")
+        Logger.warning("Pipeline steps refused: #{Enum.map_join(errors, "; ", &elem(&1, 1))}")
 
         Enum.reduce(errors, changeset, fn {section, message}, acc ->
           Ash.Changeset.add_error(acc, field: section, message: message)
@@ -85,8 +107,23 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
     end
   end
 
+  # Whether the pipeline's host reaches a site with an upstream: read only
+  # when the Implementation written is an Upstream step.
+  defp upstream_opt(changeset, changed) do
+    if Flow.pivot_kind(Map.get(changed, :implementation, [])) == :upstream do
+      tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
+
+      [
+        upstream?:
+          SiteUpstream.for_host(tenant_id, Ash.Changeset.get_attribute(changeset, :host_pattern))
+      ]
+    else
+      []
+    end
+  end
+
   defp stored_sections(%{data: %{} = data}) do
-    Map.new(Sections.keys(), fn section ->
+    Map.new(Flow.keys(), fn section ->
       {section,
        case Map.get(data, section) do
          list when is_list(list) -> list

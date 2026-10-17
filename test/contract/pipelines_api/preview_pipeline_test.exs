@@ -67,7 +67,8 @@ defmodule ReactiveProxy.Contract.PipelinesApi.PreviewPipelineTest do
       post_preview(conn, key(tenant, :log_viewer), tenant.id, %{
         exchange_id: exchange.id,
         host_pattern: "preview.example.test",
-        on_receive: [@header]
+        before: [@header],
+        implementation: [%{"plugin" => "upstream"}]
       })
 
     assert %{"match" => %{"matched?" => true}, "request" => request, "exchange" => %{"id" => id}} =

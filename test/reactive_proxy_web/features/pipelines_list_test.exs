@@ -68,7 +68,7 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
       session = within(session, @form, &select(&1, "Status", option: "Enabled"))
       assert rows(session) == ids(r, [:orders, :continuing])
 
-      session = within(session, @form, &select(&1, "Continue", option: "Yes"))
+      session = within(session, @form, &select(&1, "Pivot", option: "Continue"))
       assert rows(session) == ids(r, [:continuing])
 
       assert_url(session, "/pipelines",
@@ -77,7 +77,7 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
             "pipelines_list_name" => "orders",
             "pipelines_list_pattern" => "orders",
             "pipelines_list_enabled" => "enabled",
-            "pipelines_list_continue" => "yes"
+            "pipelines_list_pivot" => "continue"
           })
       )
     end
@@ -88,7 +88,7 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
           conn,
           @page <>
             "&pipelines_list_name=orders&pipelines_list_pattern=example" <>
-            "&pipelines_list_enabled=enabled&pipelines_list_continue=no"
+            "&pipelines_list_enabled=enabled&pipelines_list_pivot=upstream"
         )
 
       assert rows(session) == ids(r, [:orders])
@@ -99,7 +99,7 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
       |> assert_has(~s(#{@form} select[name="filters[enabled]"] option[selected]),
         text: "Enabled"
       )
-      |> assert_has(~s(#{@form} select[name="filters[continue]"] option[selected]), text: "No")
+      |> assert_has(~s(#{@form} select[name="filters[pivot]"] option[selected]), text: "Upstream")
     end
 
     test "Clear brings every row back and drops the params", %{conn: conn, pipelines: r} do
@@ -332,7 +332,13 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
         host_pattern: host_pattern,
         priority: Keyword.fetch!(opts, :priority),
         enabled: Keyword.get(opts, :enabled, true),
-        continue: Keyword.get(opts, :continue, false),
+        # Implementation's pivot: the old Continue Processing switch's two values.
+        implementation: [
+          if(Keyword.get(opts, :continue, false),
+            do: %{"id" => "continue", "plugin" => "continue"},
+            else: %{"id" => "upstream", "plugin" => "upstream"}
+          )
+        ],
         labels: Keyword.get(opts, :labels, %{}),
         conditions: []
       },

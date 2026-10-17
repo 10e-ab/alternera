@@ -28,8 +28,12 @@ defmodule ReactiveProxy.Pipelines.StepEnabledTest do
     "settings" => %{"actions" => [%{"action" => "append", "value" => "!"}]}
   }
   @timeout %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 30_000}}
+  @continue %{"id" => "continue", "plugin" => "continue"}
 
   defp disabled(step), do: Map.put(step, "enabled", false)
+
+  # The steps of a stored pipeline's Before.
+  defp request_side(pipeline), do: pipeline.before
 
   describe "Step" do
     test "normalize/1 keeps enabled only when false, and a non-boolean for the check" do
@@ -77,14 +81,15 @@ defmodule ReactiveProxy.Pipelines.StepEnabledTest do
         tenant_id: tenant_id,
         name: "enabled #{System.unique_integer([:positive])}",
         host_pattern: host,
-        on_receive: steps
+        before: steps,
+        implementation: [@continue]
       })
       |> Ash.create(authorize?: false, tenant: tenant_id)
     end
 
     defp update_steps(pipeline, steps) do
       pipeline
-      |> Ash.Changeset.for_update(:update, %{on_receive: steps})
+      |> Ash.Changeset.for_update(:update, %{before: steps})
       |> Ash.update(authorize?: false, tenant: pipeline.tenant_id)
     end
 
@@ -101,13 +106,13 @@ defmodule ReactiveProxy.Pipelines.StepEnabledTest do
       {:ok, pipeline} =
         create_pipeline(tenant_id, [disabled(@header), Map.put(@append, "enabled", true)])
 
-      assert [%{"enabled" => false, "id" => "rewrite-1"}, second] = pipeline.on_receive
+      assert [%{"enabled" => false, "id" => "rewrite-1"}, second] = request_side(pipeline)
       refute Map.has_key?(second, "enabled")
 
       # Enabling it again drops the key.
-      [first, second] = pipeline.on_receive
+      [first, second] = request_side(pipeline)
       {:ok, pipeline} = update_steps(pipeline, [Map.put(first, "enabled", true), second])
-      refute Enum.any?(pipeline.on_receive, &Map.has_key?(&1, "enabled"))
+      refute Enum.any?(request_side(pipeline), &Map.has_key?(&1, "enabled"))
     end
 
     test "an enabled that is not a boolean is refused at its step", %{tenant_id: tenant_id} do
@@ -117,20 +122,20 @@ defmodule ReactiveProxy.Pipelines.StepEnabledTest do
         end)
 
       assert [message] = messages(result)
-      assert message =~ "on_receive step on_receive/1: enabled must be true or false"
+      assert message =~ "before step before/1: enabled must be true or false"
     end
 
     test "a disabled step's settings are still checked", %{tenant_id: tenant_id} do
       bad = disabled(%{"plugin" => "configuration", "settings" => %{"timeout_ms" => 50}})
       result = quietly(fn -> create_pipeline(tenant_id, [bad]) end)
       assert [message] = messages(result)
-      assert message =~ "on_receive step on_receive/0:"
+      assert message =~ "before step before/0:"
       assert message =~ "timeout_ms"
     end
 
     test "a pipeline whose steps are all disabled is valid", %{tenant_id: tenant_id} do
       assert {:ok, pipeline} = create_pipeline(tenant_id, [disabled(@header), disabled(@append)])
-      assert Enum.all?(pipeline.on_receive, &(&1["enabled"] == false))
+      assert Enum.all?(request_side(pipeline), &(&1["enabled"] == false))
     end
 
     test "disabling and enabling a stored gated step is not changing it",
@@ -138,13 +143,13 @@ defmodule ReactiveProxy.Pipelines.StepEnabledTest do
       {:ok, pipeline} = create_pipeline(tenant_id, [@timeout])
       Licensing.put_test_override(:features, %{configuration_plugin: false})
 
-      [stored] = pipeline.on_receive
+      [stored] = request_side(pipeline)
       assert {:ok, off} = update_steps(pipeline, [disabled(stored)])
-      assert [%{"enabled" => false, "id" => "configuration-1"}] = off.on_receive
+      assert [%{"enabled" => false, "id" => "configuration-1"}] = request_side(off)
 
-      [stored] = off.on_receive
+      [stored] = request_side(off)
       assert {:ok, on} = update_steps(off, [Map.delete(stored, "enabled")])
-      refute Map.has_key?(hd(on.on_receive), "enabled")
+      refute Map.has_key?(hd(request_side(on)), "enabled")
 
       # Changing its settings while disabled still is.
       changed = put_in(stored, ["settings", "timeout_ms"], 40_000)
@@ -152,7 +157,7 @@ defmodule ReactiveProxy.Pipelines.StepEnabledTest do
 
       # And a new disabled gated step is refused.
       new = disabled(put_in(@timeout, ["settings", "timeout_ms"], 45_000))
-      assert {:error, _} = quietly(fn -> update_steps(on, [hd(on.on_receive), new]) end)
+      assert {:error, _} = quietly(fn -> update_steps(on, [hd(request_side(on)), new]) end)
     end
 
     test "disabling a stored unknown-plugin step is not changing it", %{tenant_id: tenant_id} do
@@ -161,14 +166,14 @@ defmodule ReactiveProxy.Pipelines.StepEnabledTest do
 
       {1, _} =
         from(p in "pipelines", where: p.id == type(^pipeline.id, :binary_id))
-        |> Repo.update_all(set: [on_receive: [unknown, @header]])
+        |> Repo.update_all(set: [before: [unknown, @header]])
 
       pipeline = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant_id)
 
       assert {:ok, updated} =
                quietly(fn -> update_steps(pipeline, [disabled(unknown), @header]) end)
 
-      assert [%{"plugin" => "future_plugin", "enabled" => false}, _header] = updated.on_receive
+      assert [%{"plugin" => "future_plugin", "enabled" => false}, _header] = request_side(updated)
     end
 
     test "an execution records a disabled step as disabled and it does not run (interpreted)",
@@ -185,8 +190,8 @@ defmodule ReactiveProxy.Pipelines.StepEnabledTest do
       refute Map.has_key?(transformed.headers, "X-Enabled-Test")
 
       assert [
-               %{id: "off", path: "on_receive/0", plugin: "rewrite", outcome: :disabled} = off,
-               %{id: "on", path: "on_receive/1", plugin: "configuration", outcome: :applied}
+               %{id: "off", path: "before/0", plugin: "rewrite", outcome: :disabled} = off,
+               %{id: "on", path: "before/1", plugin: "configuration", outcome: :applied}
              ] = applied.execution_data.summary.steps
 
       refute Map.has_key?(off, :error)
@@ -217,10 +222,11 @@ defmodule ReactiveProxy.Pipelines.StepEnabledTest do
         "name" => pipeline.name,
         "enabled" => true,
         "priority" => 10,
-        "continue" => false,
         "host_pattern" => "compiled-enabled.example.com",
         "conditions" => [],
-        "on_receive" => pipeline.on_receive
+        "before" => pipeline.before,
+        "implementation" => pipeline.implementation,
+        "after" => pipeline.after
       }
 
       {:ok, _result} = Pipelines.Compiler.compile_pipelines(tenant_id, [stored], version: 1)
@@ -247,9 +253,11 @@ defmodule ReactiveProxy.Pipelines.StepEnabledTest do
       off = Runner.prepare(%{on_receive: [@append |> Map.put("id", "x") |> disabled()]}, %{})
 
       assert %{
-               on_receive: [
-                 %{disabled: true, id: "x", plugin: "transform", module: nil} = prepared
-               ]
+               flow: %{
+                 request: [
+                   %{disabled: true, id: "x", plugin: "transform", module: nil} = prepared
+                 ]
+               }
              } =
                off
 

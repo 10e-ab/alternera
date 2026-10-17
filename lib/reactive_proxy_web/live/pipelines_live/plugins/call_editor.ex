@@ -104,7 +104,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
       <Editor.section_toggle id={@id}>Configuration</Editor.section_toggle>
       <div id={"#{@id}-content"} class="mt-2 space-y-2 group-data-[collapsed]/code:hidden">
         <p class="text-xs text-gray-500 dark:text-gray-300">
-          Runs the chosen pipeline's section for the current side on this exchange: its On receive from the receive side, its On send from the send side. Its host pattern, conditions and priority do not apply to the call; its failures are this step's.
+          Runs the chosen pipeline's steps on this exchange, on the side this step stands on. A called pipeline holds no Continue or Upstream step. Its host pattern, conditions and priority do not apply to the call; its failures are this step's.
         </p>
         <div>
           <label

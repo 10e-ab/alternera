@@ -25,11 +25,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     :host_pattern,
     :priority,
     :enabled,
-    :continue,
     :labels,
     :conditions,
-    :on_receive,
-    :on_send,
+    :before,
+    :implementation,
+    :after,
     :on_error,
     :deadline_ms,
     :body_max_bytes,
@@ -46,8 +46,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.Calculations.NeedsRecompile
   alias ReactiveProxy.Pipelines.{CompilationSupervisor, Pipeline, Runtime, Storage}
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.PipelineFromExchange
-  alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Configuration.Overrides
@@ -110,7 +110,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     # Initialize filters
     initial_filters = %{
       "enabled" => "all",
-      "continue" => "all",
+      "pivot" => "all",
       "name" => "",
       "pattern" => ""
     }
@@ -324,13 +324,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     "name" => "pipelines_list_name",
     "pattern" => "pipelines_list_pattern",
     "enabled" => "pipelines_list_enabled",
-    "continue" => "pipelines_list_continue"
+    "pivot" => "pipelines_list_pivot"
   }
   @list_labels_param "pipelines_list_labels"
   @list_page_param "pipelines_list_page"
 
   defp default_list_filters do
-    %{"enabled" => "all", "continue" => "all", "name" => "", "pattern" => ""}
+    %{"enabled" => "all", "pivot" => "all", "name" => "", "pattern" => ""}
   end
 
   defp assign_list_params(socket, params) do
@@ -572,8 +572,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       priority: 100,
       enabled: true,
       conditions: %{},
-      on_receive: [],
-      on_send: [],
+      # No host yet: the forward proxy's default. The editor follows the
+      # host pattern typed while the sections are untouched.
+      before: [],
+      implementation: Flow.default_implementation(:forward),
+      after: [],
       on_error: [],
       deadline_ms: 10_000,
       body_max_bytes: nil,
@@ -2347,9 +2350,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
               {@item.host_pattern}
             </code>
             <span
-              :if={Map.get(@item, :continue, false)}
+              :if={Flow.pivot_kind(Map.get(@item, :implementation)) == :continue}
               class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
-              title="Continue processing"
+              title="Its Implementation continues to the next pipeline"
             >
               <.icon name="hero-arrow-right" class="w-2.5 h-2.5 mr-0.5" />Continue
             </span>
@@ -2481,9 +2484,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       <div>
         <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Settings:</span>
         <div class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-          Priority {@pipeline.priority} · {if Map.get(@pipeline, :continue, false),
-            do: "Continue",
-            else: "Terminal"} · {if @pipeline.enabled, do: "Enabled", else: "Disabled"}
+          Priority {@pipeline.priority} · {pivot_label(Map.get(@pipeline, :implementation))} · {if @pipeline.enabled,
+            do: "Enabled",
+            else: "Disabled"}
         </div>
       </div>
 
@@ -2508,11 +2511,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         No steps.
       </p>
       <.pipeline_detail_box
-        :for={{node, path} <- section_nodes(@pipeline)}
+        :for={{node, path, side} <- section_nodes(@pipeline)}
         id={"pipeline-#{@pipeline.id}-step-#{dom_path(path)}"}
-        label={"#{section_title(path)} · #{node_label(node)}#{if Step.enabled?(node), do: "", else: " (disabled)"}"}
+        label={"#{side_title(side)} · #{node_label(node)}#{if Step.enabled?(node), do: "", else: " (disabled)"}"}
         description={Step.description(node)}
-        lines={node_lines(node, path)}
+        lines={node_lines(node, side)}
         muted={not Step.enabled?(node)}
       />
 
@@ -3281,7 +3284,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     |> maybe_filter_by_name(filters["name"])
     |> maybe_filter_by_pattern(filters["pattern"])
     |> maybe_filter_by_enabled(filters["enabled"])
-    |> maybe_filter_by_continue(filters["continue"])
+    |> maybe_filter_by_pivot(filters["pivot"])
   end
 
   defp maybe_filter_by_name(query, nil), do: query
@@ -3311,15 +3314,71 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     Ash.Query.filter(query, enabled == false)
   end
 
-  defp maybe_filter_by_continue(query, "all"), do: query
-  defp maybe_filter_by_continue(query, nil), do: query
+  # The pivot is a step of Implementation, or the only step of a try
+  # there (`Pipelines.Flow`). `implementation` is a plain jsonb column but
+  # an `{:array, :map}` attribute, which Ash would cast to jsonb[]:
+  # `type(implementation, :map)` reads it as the one jsonb value it is.
+  # `!exists(@.enabled ? (@ == false))`, not `@.enabled != false`: a
+  # comparison with a missing key is unknown, which drops the step.
+  @enabled "!exists(@.enabled ? (@ == false))"
+  @pivot_path "$[*] ? (@.plugin == $kind && #{@enabled})"
+  @pivot_in_try_path "$[*] ? (@.type == \"try\" && #{@enabled}).steps[*] ? (@.plugin == $kind && #{@enabled})"
 
-  defp maybe_filter_by_continue(query, "yes") do
-    Ash.Query.filter(query, continue == true)
+  defp maybe_filter_by_pivot(query, kind) when kind in ["continue", "upstream"] do
+    vars = Jason.encode!(%{kind: kind})
+
+    Ash.Query.filter(
+      query,
+      fragment(
+        "jsonb_path_exists(?, (?::text)::jsonpath, (?::text)::jsonb)",
+        type(implementation, :map),
+        ^@pivot_path,
+        ^vars
+      ) or
+        fragment(
+          "jsonb_path_exists(?, (?::text)::jsonpath, (?::text)::jsonb)",
+          type(implementation, :map),
+          ^@pivot_in_try_path,
+          ^vars
+        )
+    )
   end
 
-  defp maybe_filter_by_continue(query, "no") do
-    Ash.Query.filter(query, continue == false)
+  defp maybe_filter_by_pivot(query, "none") do
+    query
+    |> maybe_exclude_pivot("continue")
+    |> maybe_exclude_pivot("upstream")
+  end
+
+  defp maybe_filter_by_pivot(query, _all), do: query
+
+  defp maybe_exclude_pivot(query, kind) do
+    vars = Jason.encode!(%{kind: kind})
+
+    Ash.Query.filter(
+      query,
+      not fragment(
+        "jsonb_path_exists(?, (?::text)::jsonpath, (?::text)::jsonb)",
+        type(implementation, :map),
+        ^@pivot_path,
+        ^vars
+      ) and
+        not fragment(
+          "jsonb_path_exists(?, (?::text)::jsonpath, (?::text)::jsonb)",
+          type(implementation, :map),
+          ^@pivot_in_try_path,
+          ^vars
+        )
+    )
+  end
+
+  # How the list names an Implementation's pivot.
+  defp pivot_label(implementation) do
+    case Flow.pivot_kind(implementation) do
+      :continue -> "Continue"
+      :upstream -> "Upstream"
+      nil -> "Own steps"
+    end
   end
 
   # Handle tenant change from URL parameter (per-tab tenant support)
@@ -3636,7 +3695,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   end
 
   # Allowed sort fields for pipelines
-  @sort_fields ~w(priority name host_pattern enabled continue inserted_at)a
+  @sort_fields ~w(priority name host_pattern enabled inserted_at)a
 
   defp parse_sort_field(nil), do: :priority
   defp parse_sort_field(""), do: :priority
@@ -4062,22 +4121,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     """
   end
 
-  # Every plugin step of the pipeline's sections, depth first, each with
-  # its section's side (`with_side/2`).
+  # Every plugin step of the pipeline's sections and On error, depth first,
+  # each with its side (`with_side/2`).
   defp all_steps(pipeline) do
-    Enum.flat_map(Sections.keys(), fn section ->
-      pipeline
-      |> Sections.get(section)
-      |> ReactiveProxy.Pipelines.Node.steps_in()
-      |> Enum.map(&with_side(&1, section))
+    pipeline
+    |> Flow.flatten_sided()
+    |> Enum.filter(fn {node, _path, _side} ->
+      ReactiveProxy.Pipelines.Node.type(node) == :step
     end)
+    |> Enum.map(fn {step, _path, side} -> with_side(step, side) end)
   end
 
   # A directional plugin's step (Rewrite, Transform, Map, Script) with its
-  # section's side in `settings.direction`, as its plugin describes it: the
-  # section is the step's phase, so the stored settings carry none.
-  defp with_side(step, section) when is_map(step) do
-    side = Sections.direction(section)
+  # side in `settings.direction`, as its plugin describes it: the side is
+  # the step's phase, so the stored settings carry none.
+  defp with_side(step, side) when is_map(step) do
+    direction = Flow.direction(side)
 
     directional? =
       case Plugins.fetch(step_plugin_id(step)) do
@@ -4085,40 +4144,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         :error -> false
       end
 
-    if side && directional? do
-      Map.put(step, "settings", Map.put_new(step_settings(step), "direction", side))
+    if direction && directional? do
+      Map.put(step, "settings", Map.put_new(step_settings(step), "direction", direction))
     else
       step
     end
   end
 
-  defp with_side(step, _section), do: step
+  defp with_side(step, _side), do: step
 
-  defp section_of_path(path) do
-    case String.split(path, "/", parts: 2) do
-      [section | _] when section in ["on_receive", "on_send", "on_error"] ->
-        String.to_existing_atom(section)
-
-      _ ->
-        :on_receive
-    end
-  end
-
-  # Every node of every section with its path, depth first.
-  defp section_nodes(pipeline) do
-    Enum.flat_map(Sections.keys(), fn section ->
-      pipeline
-      |> Sections.get(section)
-      |> ReactiveProxy.Pipelines.Node.flatten(section)
-      |> Enum.filter(fn {node, _path} -> is_map(node) end)
-    end)
-  end
+  # Every node of the sections and On error with its path and side, depth first.
+  defp section_nodes(pipeline), do: Flow.flatten_sided(pipeline)
 
   defp dom_path(path), do: String.replace(path, ~r/[^a-z0-9_-]+/i, "-")
 
-  defp section_title("on_receive" <> _rest), do: "On receive"
-  defp section_title("on_send" <> _rest), do: "On send"
-  defp section_title(_path), do: "On error"
+  defp side_title(:request), do: "Before"
+  defp side_title(:pivot), do: "Implementation"
+  defp side_title(:implementation), do: "Implementation"
+  defp side_title(:response), do: "After"
+  defp side_title(:on_error), do: "On error"
 
   defp node_label(node) do
     case ReactiveProxy.Pipelines.Node.type(node) do
@@ -4131,10 +4175,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   # A node's detail lines, `{label, text}`: a step's (with its section's
   # side) and its error policy and timeout; a choice's branches; a try's
   # catches.
-  defp node_lines(node, path) do
+  defp node_lines(node, side) do
     case ReactiveProxy.Pipelines.Node.type(node) do
       :step ->
-        step_lines(with_side(node, section_of_path(path))) ++ policy_lines(node)
+        step_lines(with_side(node, side)) ++ policy_lines(node)
 
       :choice ->
         branches = Map.get(node, "branches") || []
@@ -4163,7 +4207,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
   defp policy_lines(step) do
     [
-      if(Map.get(step, "on_error") == "continue", do: {"On failure", "Continue"}),
+      if(Map.get(step, "on_error") == "continue", do: {"On failure", "Go on"}),
       if(is_integer(Map.get(step, "timeout_ms")), do: {"Timeout", "#{step["timeout_ms"]} ms"})
     ]
     |> Enum.reject(&is_nil/1)

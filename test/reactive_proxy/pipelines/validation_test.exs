@@ -2,8 +2,9 @@ defmodule ReactiveProxy.Pipelines.ValidationTest do
   @moduledoc """
   `Pipelines.Validation.validate/2` checks a pipeline as a save would,
   with the same changes the create and update actions run, and writes
-  nothing. Errors are keyed by field, section and node, so a program (and
-  the editor) can put each one where it belongs.
+  nothing. Errors are keyed by field, section (`before`, `implementation`,
+  `after` or `on_error`) and node, so a program (and the editor) can put
+  each one where it belongs.
   """
   use ReactiveProxy.DataCase, async: true
 
@@ -17,6 +18,8 @@ defmodule ReactiveProxy.Pipelines.ValidationTest do
     "plugin" => "rewrite",
     "settings" => %{"rewrites" => [%{"type" => "headers", "add" => %{"X-A" => "1"}}]}
   }
+
+  @continue %{"id" => "continue", "plugin" => "continue"}
 
   setup do
     tenant = ReactiveProxy.TestHelpers.create_tenant()
@@ -33,14 +36,23 @@ defmodule ReactiveProxy.Pipelines.ValidationTest do
   end
 
   test "a valid pipeline: valid, no errors, the sections as save stores them", %{tenant_id: t} do
-    assert %{valid: true, errors: [], sections: sections} =
-             Validation.validate(attrs(%{on_receive: [@header], on_send: [@header]}),
+    assert %{
+             valid: true,
+             errors: [],
+             before: before,
+             implementation: implementation,
+             after: after_steps,
+             on_error: on_error
+           } =
+             Validation.validate(
+               attrs(%{before: [@header], implementation: [@continue], after: [@header]}),
                tenant_id: t
              )
 
-    assert [%{"id" => "rewrite-1"}] = sections["on_receive"]
-    assert [%{"id" => "rewrite-2"}] = sections["on_send"]
-    assert sections["on_error"] == []
+    assert [%{"id" => "rewrite-1"}] = before
+    assert [%{"id" => "continue"}] = implementation
+    assert [%{"id" => "rewrite-2"}] = after_steps
+    assert on_error == []
     assert count(t) == 0
   end
 
@@ -59,7 +71,8 @@ defmodule ReactiveProxy.Pipelines.ValidationTest do
 
     test "says per side whether its body steps stream, and why not", %{tenant_id: t} do
       assert %{valid: true, streaming: streaming} =
-               Validation.validate(attrs(%{on_receive: [@append], on_send: [@regex]}),
+               Validation.validate(
+                 attrs(%{before: [@append], implementation: [@continue], after: [@regex]}),
                  tenant_id: t
                )
 
@@ -70,7 +83,9 @@ defmodule ReactiveProxy.Pipelines.ValidationTest do
 
     test "a side without body steps says nothing", %{tenant_id: t} do
       assert %{streaming: %{request: nil, response: nil}} =
-               Validation.validate(attrs(%{on_receive: [@header]}), tenant_id: t)
+               Validation.validate(attrs(%{before: [@header], implementation: [@continue]}),
+                 tenant_id: t
+               )
     end
 
     test "an invalid pipeline has no streaming answer", %{tenant_id: t} do
@@ -82,7 +97,12 @@ defmodule ReactiveProxy.Pipelines.ValidationTest do
   test "string keys are taken as well", %{tenant_id: t} do
     assert %{valid: true} =
              Validation.validate(
-               %{"name" => "s", "host_pattern" => "a.example.com", "on_receive" => [@header]},
+               %{
+                 "name" => "s",
+                 "host_pattern" => "a.example.com",
+                 "before" => [@header],
+                 "implementation" => [@continue]
+               },
                tenant_id: t
              )
   end
@@ -91,41 +111,48 @@ defmodule ReactiveProxy.Pipelines.ValidationTest do
     bad = %{"plugin" => "rewrite", "settings" => %{"rewrites" => "nope"}}
 
     assert %{valid: false, errors: [error]} =
-             Validation.validate(attrs(%{on_receive: [@header, bad]}), tenant_id: t)
+             Validation.validate(attrs(%{before: [@header, bad], implementation: [@continue]}),
+               tenant_id: t
+             )
 
-    assert error.field == "on_receive"
-    assert error.section == "on_receive"
-    assert error.node == "on_receive/1"
+    assert error.field == "before"
+    assert error.section == "before"
+    assert error.node == "before/1"
     assert is_binary(error.message) and error.message != ""
-    refute error.message =~ "on_receive step"
+    refute error.message =~ "before step"
     assert count(t) == 0
   end
 
   test "a node with an id is named by its id", %{tenant_id: t} do
     bad = %{"id" => "broken", "plugin" => "nope", "settings" => %{}}
 
-    assert %{valid: false, errors: [%{node: "broken", section: "on_send", message: message}]} =
-             Validation.validate(attrs(%{on_send: [bad]}), tenant_id: t)
+    assert %{valid: false, errors: [%{node: "broken", section: "on_error", message: message}]} =
+             Validation.validate(attrs(%{on_error: [bad]}), tenant_id: t)
 
     assert message =~ "not installed"
   end
 
-  test "a step in a section its plugin does not allow", %{tenant_id: t} do
+  test "a step on a side its plugin does not allow", %{tenant_id: t} do
     Licensing.put_test_override(:features, %{configuration_plugin: true})
     on_exit(fn -> Licensing.delete_test_override(:features) end)
     config = %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 3000}}
 
-    assert %{valid: false, errors: [%{section: "on_send", message: message}]} =
-             Validation.validate(attrs(%{on_send: [config]}), tenant_id: t)
+    assert %{valid: false, errors: [%{section: "after", node: "after/0", message: message}]} =
+             Validation.validate(attrs(%{implementation: [@continue], after: [config]}),
+               tenant_id: t
+             )
 
-    assert message =~ "On receive only"
+    # The request side is named by its section now.
+    assert message =~ "stands on Before"
   end
 
   test "a Call to a pipeline that does not exist is refused, as save refuses it", %{tenant_id: t} do
     call = %{"plugin" => "call", "settings" => %{"pipeline_id" => Ecto.UUID.generate()}}
 
-    assert %{valid: false, errors: [%{section: "on_receive", node: "call-1", message: message}]} =
-             Validation.validate(attrs(%{on_receive: [call]}), tenant_id: t)
+    assert %{valid: false, errors: [%{section: "before", node: "call-1", message: message}]} =
+             Validation.validate(attrs(%{before: [call], implementation: [@continue]}),
+               tenant_id: t
+             )
 
     assert message =~ "does not exist"
   end
@@ -147,7 +174,7 @@ defmodule ReactiveProxy.Pipelines.ValidationTest do
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
-          Map.put(attrs(%{on_receive: [config]}), :tenant_id, t)
+          Map.put(attrs(%{before: [config], implementation: [@continue]}), :tenant_id, t)
         )
         |> Ash.create(authorize?: false, tenant: t)
 
@@ -159,7 +186,7 @@ defmodule ReactiveProxy.Pipelines.ValidationTest do
       Licensing.put_test_override(:features, %{configuration_plugin: false})
 
       assert %{valid: true} =
-               Validation.validate(%{on_receive: pipeline.on_receive ++ [@header]},
+               Validation.validate(%{before: pipeline.before, after: [@header]},
                  tenant_id: t,
                  pipeline: pipeline
                )
@@ -167,7 +194,10 @@ defmodule ReactiveProxy.Pipelines.ValidationTest do
       changed = put_in(config, ["settings", "timeout_ms"], 4000)
 
       assert %{valid: false, errors: [%{message: message}]} =
-               Validation.validate(%{on_receive: [changed]}, tenant_id: t, pipeline: pipeline)
+               Validation.validate(%{before: [changed]},
+                 tenant_id: t,
+                 pipeline: pipeline
+               )
 
       assert message =~ "licence"
       assert count(t) == 1
@@ -176,16 +206,18 @@ defmodule ReactiveProxy.Pipelines.ValidationTest do
 
   describe "locate/1" do
     test "splits a section message into section, node and text" do
-      assert Validation.locate("on_receive step rewrite-1: bad settings") ==
-               {"on_receive", "rewrite-1", "bad settings"}
+      assert Validation.locate("before step rewrite-1: bad settings") ==
+               {"before", "rewrite-1", "bad settings"}
 
-      assert Validation.locate("on_send step on_send/2/try/0: bad") ==
-               {"on_send", "on_send/2/try/0", "bad"}
+      assert Validation.locate("implementation step implementation/0/try/0: bad") ==
+               {"implementation", "implementation/0/try/0", "bad"}
 
-      assert Validation.locate("on_receive step choice-1 branch 0: needs a when") ==
-               {"on_receive", "choice-1", "branch 0: needs a when"}
+      assert Validation.locate("after step after/1: bad") == {"after", "after/1", "bad"}
 
-      assert Validation.locate("on_receive must be a list of steps") == nil
+      assert Validation.locate("on_error step choice-1 branch 0: needs a when") ==
+               {"on_error", "choice-1", "branch 0: needs a when"}
+
+      assert Validation.locate("before must be a list of steps") == nil
     end
   end
 end

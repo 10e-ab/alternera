@@ -12,18 +12,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorConfigurationTest do
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
+  alias ReactiveProxy.PipelineFactory
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
   import ExUnit.CaptureLog
 
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.MaskingFixtures
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Repo
 
   import Ecto.Query
 
-  @prefix "pipeline-step-on_receive-0"
+  @prefix "pipeline-step-before-0"
 
   setup %{conn: conn} do
     Licensing.put_test_override(:features, %{configuration_plugin: true})
@@ -48,13 +50,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorConfigurationTest do
     Pipeline
     |> Ash.Changeset.for_create(
       :create,
-      %{
+      PipelineFactory.to_flow(%{
         tenant_id: tenant.id,
         name: "Config Editor Pipeline #{System.unique_integer([:positive])}",
         host_pattern: "config-editor.example.com",
         priority: 50,
         on_receive: [%{"plugin" => "configuration", "settings" => settings}]
-      },
+      }),
       authorize?: false,
       tenant: tenant.id
     )
@@ -62,8 +64,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorConfigurationTest do
   end
 
   defp stored_settings(pipeline, tenant) do
-    [%{"plugin" => "configuration", "settings" => settings}] =
-      Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id).on_receive
+    %{request: [%{"plugin" => "configuration", "settings" => settings}]} =
+      Pipeline
+      |> Ash.get!(pipeline.id, authorize?: false, tenant: tenant.id)
+      |> Flow.split()
 
     settings
   end
@@ -167,13 +171,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorConfigurationTest do
       from(p in "pipelines", where: p.id == type(^pipeline.id, :binary_id))
       |> Repo.update_all(
         set: [
-          on_receive: [
+          before: [
             %{
               "id" => "configuration-1",
               "plugin" => "configuration",
               "settings" => %{"timeout_ms" => 2000, "record_exchange" => "maybe"}
             }
-          ]
+          ],
+          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
         ]
       )
 

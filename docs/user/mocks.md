@@ -83,7 +83,7 @@ request: see [Body conditions](tests.md#body-conditions).
 
 Enabled tests are tried in **Priority** order (lowest number first,
 then creation order) and the first match wins. Matching runs after
-[pipelines](pipelines.md#order-and-continue) but against the address the
+[pipelines](pipelines.md#how-pipelines-nest) but against the address the
 client asked for: a pipeline that rewrites the host, path, query or URL
 does not change what the mock sees, so a mock made from a recorded
 exchange still matches. Headers a pipeline adds or changes, other than

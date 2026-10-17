@@ -161,10 +161,12 @@ defmodule ReactiveProxy.Plugins.Transform do
   end
 
   defp put_locations(%{direction: direction} = opts, locations) do
+    access = if Map.get(opts, :answer?) == true, do: :answer, else: direction
+
     with {:ok, source} <- location(locations, "source", direction),
          {:ok, target} <- location(locations, "target", direction),
-         :ok <- allowed(source, direction, :read),
-         :ok <- allowed(target, direction, :write) do
+         :ok <- allowed(source, access, :read),
+         :ok <- allowed(target, access, :write) do
       {:ok, Map.merge(opts, %{source: source, target: target})}
     end
   end

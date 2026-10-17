@@ -4,6 +4,7 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.ExportImport.{Archive, Exporter, Importer}
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Testing.Test, as: TestResource
 
@@ -382,11 +383,12 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
       assert imported.host_pattern == "^api\\.example\\.com$"
       assert imported.priority == 25
       assert imported.conditions == conditions
-      assert imported.on_receive == original.on_receive
-      assert imported.on_send == original.on_send
+      assert imported.before == original.before
+      assert imported.implementation == original.implementation
+      assert imported.after == original.after
       assert imported.on_error == original.on_error
       assert imported.deadline_ms == original.deadline_ms
-      assert [%{"plugin" => "rewrite"}] = imported.on_receive
+      assert [%{"plugin" => "rewrite"}] = Flow.split(imported).request
       assert imported.labels == %{"env" => "staging", "team" => "edge"}
     end
   end

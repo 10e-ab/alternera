@@ -117,8 +117,11 @@ defmodule ReactiveProxy.Contract.PipelinesApi.CreatePipelineFromExchangeTest do
              %{"type" => "path", "pattern" => "/users/1", "operator" => "equals"}
            ]
 
-    assert attributes["on_receive"] == []
-    assert attributes["on_send"] == []
+    # The default sections: a forward-proxy exchange gets an Upstream
+    # Implementation (the forward proxy's default is Upstream now, not Continue).
+    assert attributes["before"] == []
+    assert [%{"id" => "upstream", "plugin" => "upstream"}] = attributes["implementation"]
+    assert attributes["after"] == []
     assert attributes["on_error"] == []
     assert attributes["source_exchange_id"] == exchange.id
   end

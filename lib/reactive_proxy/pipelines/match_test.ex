@@ -10,12 +10,19 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
 
   The request comes from `127.0.0.1` with no proxy user, so a condition on
   either reads that.
+
+  Each matched pipeline says what its Implementation is
+  (`Pipelines.Flow`), as `implementation`: `continues` (a Continue: the
+  next matched pipeline runs inside it), `calls_upstream` (an Upstream: the
+  upstream now, and the matched set ends) or `ends_here` (its own steps
+  make the response and the set ends).
   """
 
   require Logger
 
   alias Ash.Error.Action.InvalidArgument
   alias ReactiveProxy.Pipelines.Engine
+  alias ReactiveProxy.Pipelines.Runner
 
   @type view :: %{method: String.t(), url: String.t(), headers: map()}
 
@@ -24,7 +31,14 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
           transformed: view(),
           changes: [String.t()],
           matched: boolean() | nil,
-          pipelines: [%{id: String.t(), name: String.t(), steps: [map()]}]
+          pipelines: [
+            %{
+              id: String.t(),
+              name: String.t(),
+              implementation: :continues | :calls_upstream | :ends_here,
+              steps: [map()]
+            }
+          ]
         }
 
   @doc """
@@ -118,17 +132,26 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
     if lines == [], do: ["The request was not changed"], else: lines
   end
 
-  # One matching pipeline: its id and name, and one outcome per step
-  # (`Pipelines.Runner`). Applied pipelines carry `:id` on both evaluation
-  # paths; the name is absent only on a compiled module that did not record
-  # it.
+  # One matching pipeline: its id and name, what its Implementation does with the
+  # request, and one outcome per step (`Pipelines.Runner`). Applied
+  # pipelines carry `:id` on both evaluation paths; the name is absent only
+  # on a compiled module that did not record it.
   defp applied_pipeline(applied) do
     id = applied |> Map.get(:id) |> to_string()
 
     %{
       id: id,
       name: Map.get(applied, :name) || "Pipeline #{String.slice(id, 0, 8)}",
+      implementation: implementation_kind(applied),
       steps: applied |> Map.get(:step_outcomes) |> List.wrap()
     }
+  end
+
+  defp implementation_kind(applied) do
+    case Runner.pivot(applied) do
+      %{kind: :continue} -> :continues
+      %{kind: :upstream} -> :calls_upstream
+      nil -> :ends_here
+    end
   end
 end

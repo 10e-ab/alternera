@@ -12,6 +12,8 @@ defmodule ReactiveProxy.ExportImport.VariableReferencesImportTest do
 
   alias ReactiveProxy.ExportImport.{Exporter, Importer}
   alias ReactiveProxy.Licensing
+  alias ReactiveProxy.PipelineFactory
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.TestHelpers
 
@@ -35,12 +37,15 @@ defmodule ReactiveProxy.ExportImport.VariableReferencesImportTest do
 
     pipeline =
       Pipeline
-      |> Ash.Changeset.for_create(:create, %{
-        tenant_id: source.id,
-        name: "Uses variables",
-        host_pattern: "^api\\.example\\.com$",
-        on_receive: [header_step("Bearer {{secret.TOKEN}} {{ENV}}"), @plain_step]
-      })
+      |> Ash.Changeset.for_create(
+        :create,
+        PipelineFactory.to_flow(%{
+          tenant_id: source.id,
+          name: "Uses variables",
+          host_pattern: "^api\\.example\\.com$",
+          on_receive: [header_step("Bearer {{secret.TOKEN}} {{ENV}}"), @plain_step]
+        })
+      )
       |> Ash.create!(authorize?: false, tenant: source.id)
 
     yaml = pipeline |> Exporter.export_pipeline() |> Exporter.to_yaml()
@@ -68,7 +73,8 @@ defmodule ReactiveProxy.ExportImport.VariableReferencesImportTest do
     end
 
     assert {:ok, _} = Importer.apply_import(yaml, target.id, :create_only)
-    assert [%{on_receive: [first, _]}] = imported(target)
+    assert [pipeline] = imported(target)
+    assert [first, _] = Flow.split(pipeline).request
     assert inspect(first) =~ "{{secret.TOKEN}}"
   end
 
@@ -87,7 +93,8 @@ defmodule ReactiveProxy.ExportImport.VariableReferencesImportTest do
            inspect(preview.warnings)
 
     assert {:ok, _} = Importer.apply_import(yaml, target.id, :create_only)
-    assert [%{on_receive: [kept]}] = imported(target)
+    assert [pipeline] = imported(target)
+    assert [kept] = Flow.split(pipeline).request
     assert kept["settings"] == @plain_step["settings"]
   end
 end

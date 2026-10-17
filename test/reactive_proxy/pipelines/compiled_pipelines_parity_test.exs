@@ -23,6 +23,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.PipelineFactory
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Sections
 
   setup do
@@ -38,7 +39,10 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
   # A pipeline as the compiler takes it. Tests state a pipeline's transformations
   # and overrides the old way (`request_transformations`, `metadata`) or as one
   # flat `steps` list; the sections are derived from them as the migration
-  # derives them (split by direction, every step `continue`).
+  # derives them (split by direction, every step `continue`), and Before,
+  # Implementation and After from those as the migration makes them
+  # (`Flow.from_legacy/2`): `continue` true makes the Implementation a
+  # Continue, false an Upstream.
   defp pipeline(attrs) do
     base =
       Map.merge(
@@ -63,9 +67,14 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
 
     sections = Sections.split_flat(base["steps"] || steps, continue: true)
 
-    base
-    |> Map.drop(["request_transformations", "response_transformations", "metadata", "steps"])
-    |> Map.merge(Map.take(sections, ["on_receive", "on_send"]))
+    legacy =
+      base
+      |> Map.drop(["request_transformations", "response_transformations", "metadata", "steps"])
+      |> Map.merge(Map.take(sections, ["on_receive", "on_send"]))
+
+    legacy
+    |> Map.drop(["on_receive", "on_send", "continue"])
+    |> Map.merge(Flow.from_legacy(legacy, true))
   end
 
   # The struct-like shape interpreted evaluation consumes.
@@ -74,11 +83,11 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
       id: pipeline["id"],
       name: pipeline["name"],
       priority: pipeline["priority"] || 100,
-      continue: pipeline["continue"] == true,
       host_pattern: pipeline["host_pattern"],
       conditions: pipeline["conditions"] || [],
-      on_receive: pipeline["on_receive"] || [],
-      on_send: pipeline["on_send"] || [],
+      before: pipeline["before"] || [],
+      implementation: pipeline["implementation"] || [],
+      after: pipeline["after"] || [],
       on_error: pipeline["on_error"] || []
     }
   end
@@ -962,6 +971,11 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
         pipeline(%{"id" => "without", "priority" => 200, "continue" => true})
       ]
 
+      continuing = [
+        pipeline(%{"id" => "with-body", "conditions" => [@body_contains], "continue" => true}),
+        List.last(pipelines)
+      ]
+
       {:ok, result} =
         Pipelines.Compiler.compile_pipelines(Ecto.UUID.generate(), pipelines, version: 1)
 
@@ -970,10 +984,8 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
 
       assert [%{id: "with-body", body_conditions: true}] = matched
 
-      pipelines = [Map.put(hd(pipelines), "continue", true) | tl(pipelines)]
-
       {:ok, result} =
-        Pipelines.Compiler.compile_pipelines(Ecto.UUID.generate(), pipelines, version: 1)
+        Pipelines.Compiler.compile_pipelines(Ecto.UUID.generate(), continuing, version: 1)
 
       {_request, matched} =
         result.module_name.evaluate_cascade(base_request(%{body: <<>>, body_match: :assumed}))
@@ -1367,7 +1379,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
         Pipelines.Compiler.compile_pipelines(tenant, exchange_pipelines(), version: 1)
 
       {_request, [first | _]} = result.module_name.evaluate_cascade(base_request())
-      [transform, script] = first.on_receive
+      %{flow: %{request: [transform, script]}} = first
 
       assert transform.exchange? and script.exchange?
       assert script.needs == [:request]

@@ -130,7 +130,10 @@ defmodule ReactiveProxy.Pipelines.SecretPartsTest do
       "respond" => %{"status" => 200, "body" => "{{secret.TOKEN}}"},
       "fail" => %{"type" => "x", "message" => "{{secret.TOKEN}}"},
       "configuration" => %{},
-      "call" => %{}
+      "call" => %{},
+      # The pivots take no settings.
+      "continue" => %{},
+      "upstream" => %{}
     }
 
     test "that takes a secret in a template names a part it lands in" do

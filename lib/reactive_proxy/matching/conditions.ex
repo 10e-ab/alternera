@@ -97,6 +97,37 @@ defmodule ReactiveProxy.Matching.Conditions do
   @spec types() :: [String.t()]
   def types, do: @types
 
+  # Per type, the operators a clause below tells apart (`matches` read
+  # through `canonical_operator/2`). Any other operator falls through to
+  # the type's default reading (equality), so a condition carrying one
+  # never does what its author meant: `Pipelines.Condition` refuses it on
+  # a write. `method`, `protocol`, `port`, `proxy_user` and `boolean` ignore
+  # the operator; only `equals` says what they do. A type not listed here
+  # (the JSON and XML body types, the legacy aliases) is not checked.
+  @operators %{
+    "path" => ~w(equals starts_with contains regex matches wildcard),
+    "url" => ~w(equals equals_without_query starts_with contains regex matches wildcard),
+    "host" => ~w(equals wildcard matches starts_with contains regex),
+    "header" => ~w(equals exists contains_key starts_with contains regex matches wildcard),
+    "headers" => ~w(equals exists contains_key starts_with contains regex matches wildcard),
+    "query" => ~w(equals exists starts_with contains regex matches wildcard),
+    "client_ip" => ~w(equals starts_with contains regex in_list wildcard),
+    "method" => ~w(equals),
+    "protocol" => ~w(equals),
+    "port" => ~w(equals),
+    "proxy_user" => ~w(equals),
+    "boolean" => ~w(equals),
+    "request_body" => ~w(contains equals regex)
+  }
+
+  @doc """
+  The operators a condition of `type` tells apart, or `:any` for a type
+  whose operator is not checked. A condition without an operator takes the
+  type's default.
+  """
+  @spec operators(term()) :: [String.t()] | :any
+  def operators(type), do: Map.get(@operators, type, :any)
+
   @doc "The condition types that read the request body."
   @spec body_types() :: [String.t()]
   def body_types, do: @body_types

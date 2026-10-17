@@ -7,6 +7,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSkippedEntriesTest do
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
+  alias ReactiveProxy.PipelineFactory
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
   import ExUnit.CaptureLog
@@ -32,6 +33,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSkippedEntriesTest do
     }
   }
 
+  @upstream %{"id" => "upstream", "plugin" => "upstream"}
+
   setup %{conn: conn} do
     tenant =
       create_tenant(%{name: "Skipped Entries Tenant #{System.unique_integer([:positive])}"})
@@ -48,13 +51,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSkippedEntriesTest do
       Pipeline
       |> Ash.Changeset.for_create(
         :create,
-        %{
+        PipelineFactory.to_flow(%{
           tenant_id: tenant.id,
           name: "Skipped Entries Pipeline #{System.unique_integer([:positive])}",
           host_pattern: "skipped.example.com",
           priority: 50,
           on_receive: [@header]
-        },
+        }),
         authorize?: false,
         tenant: tenant.id
       )
@@ -63,7 +66,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSkippedEntriesTest do
     # Stored before the check existed: written past the resource.
     {1, _} =
       from(p in "pipelines", where: p.id == type(^pipeline.id, :binary_id))
-      |> Repo.update_all(set: [on_receive: [@legacy, @header]])
+      |> Repo.update_all(set: [before: [@legacy, @header], implementation: [@upstream]])
 
     {:ok, conn: log_in_user(conn, user), tenant: tenant, pipeline: pipeline}
   end
@@ -72,11 +75,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSkippedEntriesTest do
        %{conn: conn, tenant: tenant, pipeline: pipeline} do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-    note = view |> element("#pipeline-step-on_receive-0-skipped") |> render()
+    note = view |> element("#pipeline-step-before-0-skipped") |> render()
     assert note =~ "1 entry is not applied"
     assert note =~ "request rewrite 2"
     assert note =~ "prefix"
-    refute has_element?(view, "#pipeline-step-on_receive-1-skipped")
+    refute has_element?(view, "#pipeline-step-before-1-skipped")
 
     capture_log(fn ->
       view
@@ -93,9 +96,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSkippedEntriesTest do
     saved = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
     assert saved.name == pipeline.name <> " edited"
     # Stored before steps had ids: the save gives them ids.
-    assert saved.on_receive == [
-             Map.put(@legacy, "id", "rewrite-1"),
-             Map.put(@header, "id", "rewrite-2")
-           ]
+    assert [legacy, header] = saved.before
+    assert legacy == Map.put(@legacy, "id", "rewrite-1")
+    assert header == Map.put(@header, "id", "rewrite-2")
+    assert [%{"id" => "upstream", "plugin" => "upstream"}] = saved.implementation
   end
 end

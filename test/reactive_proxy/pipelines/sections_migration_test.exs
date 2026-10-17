@@ -9,9 +9,13 @@ defmodule ReactiveProxy.Pipelines.SectionsMigrationTest do
   them back with the direction of their section, dropping containers.
 
   It runs the migration's statements, the ones `up` and `down` execute
-  between their column changes. The `steps` column is given back to
-  `pipelines` for the test's own transaction (the sandbox rolls the DDL
-  back with the rows).
+  between their column changes. The `steps` column, and the `on_receive`
+  and `on_send` columns the later migration
+  (`20261017072526_pipeline_before_implementation_after.exs`) dropped,
+  are given back to `pipelines` for the test's own transaction (the
+  sandbox rolls the DDL back with the rows). The `before`,
+  `implementation` and `after` columns the later migration added stay;
+  these statements do not touch them.
   """
   # async: false — the statements update every row of `pipelines` and
   # `pipelines_versions`, not only this test's, and the DDL locks the table.
@@ -68,9 +72,17 @@ defmodule ReactiveProxy.Pipelines.SectionsMigrationTest do
   ]
 
   # The pipeline as it was stored before sections: the flat list in a
-  # `steps` column and in its versions' `changes`, no sections.
+  # `steps` column and in its versions' `changes`, no sections. The section
+  # columns come back empty, as the old migration's `up` added them.
   defp store_flat(pipeline_id, steps) do
     Repo.query!("ALTER TABLE pipelines ADD COLUMN steps jsonb NOT NULL DEFAULT '[]'::jsonb")
+
+    for section <- ~w(on_receive on_send) do
+      Repo.query!(
+        "ALTER TABLE pipelines ADD COLUMN #{section} jsonb NOT NULL DEFAULT '[]'::jsonb"
+      )
+    end
+
     id = Ecto.UUID.dump!(pipeline_id)
 
     # Created without steps, so its sections are empty.
@@ -79,7 +91,7 @@ defmodule ReactiveProxy.Pipelines.SectionsMigrationTest do
     Repo.query!(
       """
       UPDATE pipelines_versions
-         SET changes = (changes - 'on_receive' - 'on_send' - 'on_error' - 'deadline_ms')
+         SET changes = (changes - 'flow' - 'on_receive' - 'on_send' - 'on_error' - 'deadline_ms')
                || jsonb_build_object('steps', $1::jsonb)
        WHERE version_source_id = $2
       """,

@@ -220,8 +220,9 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
 
   defp continue(step), do: Map.put(step, :policy, :continue)
 
-  defp header_steps, do: Runner.prepare(%{on_receive: [@header]}).on_receive
-  defp append_steps, do: Runner.prepare(%{on_receive: [@append]}).on_receive
+  defp header_steps, do: Runner.prepare(%{on_receive: [@header]}).flow.request
+  defp append_steps, do: Runner.prepare(%{on_receive: [@append]}).flow.request
+  defp response_header_steps, do: Runner.prepare(%{on_send: [@header]}).flow.response
 
   defp attach_step_errors do
     test_pid = self()
@@ -448,19 +449,23 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
       assert [%{outcome: :responded, summary: %{status: 418}}] = result.outcomes
     end
 
-    test "in the response phase stops the phase and leaves the answer in the exchange" do
+    # Response sides unwind inner to outer (FR-016): the answer ends the
+    # inner pipeline's side (its later step does not run), and the outer
+    # pipeline's response side runs on the answer.
+    test "in the response phase stops the side and leaves the answer in the exchange" do
       result =
         Runner.run_response(
           [
-            pipeline(%{on_send: [raw(Answerer)]}),
-            pipeline(%{on_send: [raw(Thrower)]}, %{id: "later"})
+            pipeline(%{on_send: response_header_steps()}, %{id: "outer"}),
+            pipeline(%{on_send: [raw(Answerer), raw(Thrower)]})
           ],
           %{status: 200, headers: %{}}
         )
 
       assert result.status == :respond
       assert result.answer.status == 418
-      assert [[%{outcome: :responded}], []] = result.outcomes
+      assert {"X-After", "yes"} in result.answer.headers
+      assert [[%{outcome: :applied}], [%{outcome: :responded}]] = result.outcomes
 
       assert %{status: :respond, answer: %{status: 418}, step_id: "answerer-1"} =
                Runner.stop(result.exchange)
@@ -652,7 +657,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
       steps =
         Runner.prepare(%{
           on_receive: [%{"plugin" => "transform", "settings" => %{"actions" => [set]}}]
-        }).on_receive
+        }).flow.request
 
       result = Runner.run_body([pipeline(%{on_receive: steps})], :request_body, body)
 
@@ -676,7 +681,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
         "settings" => %{"direction" => "request", "language" => "lua", "source" => source}
       }
 
-      steps = Runner.prepare(%{on_receive: [script]}).on_receive
+      steps = Runner.prepare(%{on_receive: [script]}).flow.request
       result = Runner.run_body([pipeline(%{on_receive: steps})], :request_body, body)
 
       assert result.status == :cont, inspect(result.error)
@@ -734,8 +739,8 @@ defmodule ReactiveProxy.Pipelines.RunnerFailureTest do
           refute Map.has_key?(second, :id)
         end)
 
-      assert log =~ ~s(step on_receive/0 "explode" \(ids_raiser\) failed in request)
-      assert log =~ ~s(step on_receive/1 "ids_raiser" \(ids_raiser\) failed in request)
+      assert log =~ ~s(step before/0 "explode" \(ids_raiser\) failed in request)
+      assert log =~ ~s(step before/1 "ids_raiser" \(ids_raiser\) failed in request)
     end
   end
 end

@@ -828,7 +828,9 @@
     </:body>
     <:actions>
       <% edit_pipeline_execution =
-        Enum.find(@pipeline_executions_modal.executions, & &1.pipeline) %>
+        ReactiveProxyWeb.Components.PipelineExecutionComponents.edit_target_execution(
+          @pipeline_executions_modal.executions
+        ) %>
       <.link
         :if={edit_pipeline_execution}
         navigate={

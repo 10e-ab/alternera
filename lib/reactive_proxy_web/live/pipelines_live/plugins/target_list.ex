@@ -17,9 +17,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
     * a `LocationPicker` (role `target`) offering only the kinds that fit
       the output (`kinds/3`): a status goes to a variable or the response
       status, one header to a variable or one header of the side, the
-      whole headers to a variable, a body anywhere the side allows (whole,
-      never a JSON path in it, for the outputs the editor names in
-      `whole_body`);
+      whole headers to a variable, a body or a value anywhere the side
+      allows and, where the response is written, to the response status
+      too (a body whole, never a JSON path in it, for the outputs the
+      editor names in `whole_body`);
     * a remove button.
 
   **Add target** appends a row of the next output no row writes yet (all
@@ -120,7 +121,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
       # The picker leaves out a location that is the side's whole body;
       # a row keeps it.
       {:ok, settings} ->
-        {:ok, Map.put(row, "to", Map.get(settings, "target", %{"in" => "#{side}_body"}))}
+        {:ok,
+         Map.put(
+           row,
+           "to",
+           Map.get(settings, "target", %{"in" => LocationPicker.default_body("target", side)})
+         )}
 
       :error ->
         :error
@@ -240,30 +246,43 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
     do: text |> String.trim() |> String.downcase() |> String.replace(~r/[^A-Za-z0-9_]/, "_")
 
   @doc """
-  The kinds a row's location may take on `side`, as `{value, label}`.
+  The kinds a row's location may take on `side`, as `{value, label}`:
+  the response status and the response's headers in After and among the
+  own Implementation steps (`"answer"`), never in Before.
   """
   @spec kinds(map(), String.t(), [map()]) :: [{String.t(), String.t()}]
   def kinds(row, side, outputs) do
     target_kinds = LocationPicker.kinds("target", side)
     only = fn names -> Enum.filter(target_kinds, &(elem(&1, 0) in names)) end
 
+    # `Pipelines.Targets` lets every output but headers write the response
+    # status where the response is written: a script's named value
+    # (outputs.status) sets it as a Request step's status does.
+    status =
+      if side in ["response", "answer"],
+        do: [{"response_status", "Response status"}],
+        else: []
+
     case {output_of(row, outputs), row["key"]} do
       {%{kind: :status}, _key} ->
-        only.(["vars"]) ++
-          if(side == "response", do: [{"response_status", "Response status"}], else: [])
+        only.(["vars"]) ++ status
 
       {%{kind: :headers}, key} when is_binary(key) and key != "" ->
-        only.(["#{side}_headers", "vars"])
+        only.(headers_kinds(side) ++ ["vars"])
 
       {%{kind: :headers}, _no_key} ->
         only.(["vars"])
 
       _body_or_value ->
-        target_kinds
+        target_kinds ++ status
     end
   end
 
   defp output_of(row, outputs), do: Enum.find(outputs, &(&1.name == row["output"]))
+
+  # The headers a keyed header output may go to on `side`.
+  defp headers_kinds("answer"), do: ["request_headers", "response_headers"]
+  defp headers_kinds(side), do: ["#{side}_headers"]
 
   # The datalist a row's key field offers: the one list, or its output's.
   defp key_list(prefix, suggestions, _output) when is_list(suggestions),

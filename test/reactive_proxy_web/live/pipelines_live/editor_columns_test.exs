@@ -170,7 +170,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorColumnsTest do
 
     # Each section's header sticks under the Steps header while its steps
     # scroll, so the section a step sits in stays in view.
-    for name <- ~w(on_receive on_send on_error) do
+    for name <- ~w(before implementation after on_error) do
       assert has_element?(view, "#pipeline-section-#{name} > div.sticky")
     end
 
@@ -197,7 +197,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorColumnsTest do
           host_pattern: "columns.example.test",
           priority: 100,
           enabled: true,
-          conditions: []
+          conditions: [],
+          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
         },
         authorize?: false,
         tenant: ctx.tenant.id

@@ -24,7 +24,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
       them (`Proxy.OriginalResponse`) when a response step changed them.
       When the request side ended the steps it starts from what live
       traffic sends instead (`Streaming.LocalAnswer.for_stop/1`): an
-      answer, with its body in the body phase, which On send runs on; or
+      answer, with its body in the body phase, which After runs on; or
       the fail-closed 502, which no step runs on;
     * **bodies** — per side, the recorded body before and after the body
       phase (`Runner.run_body/4`) when a step asks for it, under the same
@@ -45,7 +45,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
       (a Respond, the fail-closed 502), or an On error's answer to an
       upstream failure as the exchange recorded it, that no response body
       step runs on is shown as it is, marked `answer?`. A response step
-      that answers or fails (a Respond in On send or in On error, an error
+      that answers or fails (a Respond in After or in On error, an error
       nothing answered) ends the exchange as live traffic serves it
       (`Streaming.LocalAnswer.for_stop/1`): the answer replaces the
       upstream's response as it stands, so the response's after view is
@@ -87,7 +87,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.DataMasker
-  alias ReactiveProxy.Pipelines.{BodySample, Matcher, PreviewUpstream, Runner, Sections}
+  alias ReactiveProxy.Pipelines.{BodySample, Flow, Matcher, PreviewUpstream, Runner}
   alias ReactiveProxy.Pipelines.{StepOutputs, StepVars, WireSecrets}
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.OriginalRequest
@@ -176,8 +176,11 @@ defmodule ReactiveProxy.Pipelines.Preview do
   @doc """
   Previews `pipeline` against `exchange`.
 
-  `pipeline` needs `:host_pattern`, `:conditions` and its sections
-  (`:on_receive`, `:on_send`, `:on_error`, stored form); `:id`,
+  `pipeline` needs `:host_pattern`, `:conditions`, its sections
+  (`:before`, `:implementation`, `:after`) and `:on_error` (stored form; a
+  map in the shape before the sections, `:on_receive` and `:on_send`, is
+  read as `Runner.prepare/2` reads it);
+  `:id`,
   `:name` and `:tenant_id` go into the step contexts. The request and the
   response results carry `stop` (`request_stop`): the answer a step gave,
   or the failure that ended the phase's steps.
@@ -199,6 +202,11 @@ defmodule ReactiveProxy.Pipelines.Preview do
   answered and no step moved to another host or port gets the proxy's own
   404 there, so the upstream node is `"no_upstream"` and the response side
   shows that 404 with no step run on it, as on traffic.
+  `:inputs`, `%{start: vars, inner: vars}`
+  (`Pipelines.PreviewInputs.values/2`), stand in for the pipelines the
+  preview does not run: `start` are the variables the steps begin with,
+  `inner` are merged in at a Continue whose response comes back, before
+  After, as the pipelines inside it would have left them.
   """
   @spec run(map(), map(), keyword()) :: result()
   def run(pipeline, exchange, opts \\ []) do
@@ -221,12 +229,15 @@ defmodule ReactiveProxy.Pipelines.Preview do
     # with it.
     token = WireSecrets.new_token()
 
+    inputs = Keyword.get(opts, :inputs) || %{}
+
     request =
       exchange
       |> request_from_exchange(tenant_id, request_body)
       |> Map.put(:secret_token, token)
+      |> with_start_vars(Map.get(inputs, :start))
 
-    request_result = Runner.run_request(prepared, request)
+    request_result = prepared |> Runner.run_request(request) |> flow_answer(prepared)
     after_request = Map.drop(request_result.message, [:pipeline_state])
     directives = request_result.directives
     request_outcomes = request_result.outcomes
@@ -236,7 +247,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
     # The phases in traffic order, sharing the exchange as the codecs do
     # (`Runner.exchange/1`): what a step writes besides its message (a
     # variable, a header from a body step) reaches the later ones.
-    shared = Runner.exchange(request_result.message)
+    shared = request_result.message |> Runner.exchange() |> answered_at(request_result, prepared)
     request_type = header(after_request.headers, "content-type")
 
     {request_body_result, shared} =
@@ -276,6 +287,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
         opts
       )
 
+    shared = with_inner_vars(shared, prepared, source, Map.get(inputs, :inner))
     {response, shared} = response(prepared, exchange, shared, source)
     response_type = response && header(response.after.headers, "content-type")
     response_input = response_input(exchange, source)
@@ -325,7 +337,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
     %{
       tenant_id: tenant_id,
       played: played,
-      upstream: upstream,
+      upstream: not_called(upstream, prepared),
+      pivot: pivot_state(pipeline),
       match: match(pipeline, request),
       request: %{
         before: before_view,
@@ -354,6 +367,30 @@ defmodule ReactiveProxy.Pipelines.Preview do
       cut_bodies: cut_bodies(exchange, request_body, response_input, source)
     }
   end
+
+  # The variables the pipelines outside this one had set when it began
+  # (`:inputs`' `start`, `Pipelines.PreviewInputs`): the runner starts from
+  # the request's `pipeline_vars`, as a door hands them over.
+  defp with_start_vars(request, vars) when is_map(vars) and map_size(vars) > 0,
+    do: Map.put(request, :pipeline_vars, vars)
+
+  defp with_start_vars(request, _vars), do: request
+
+  # What the pipelines inside this one changed (`:inputs`' `inner`), put in
+  # where they would have run: at a Continue whose response comes back
+  # (the recorded one or a played call), before After. An answer the
+  # request side gave never reached them, and an Upstream skips them.
+  defp with_inner_vars(shared, prepared, source, vars)
+       when is_map(vars) and map_size(vars) > 0 do
+    continue? = match?(%{kind: :continue}, Runner.pivot(prepared))
+    reached? = source == :recorded or match?({:played, _}, source)
+
+    if continue? and reached?,
+      do: %{shared | vars: Map.merge(shared.vars, vars)},
+      else: shared
+  end
+
+  defp with_inner_vars(shared, _prepared, _source, _vars), do: shared
 
   # The sides the preview has no body for because the recording kept only
   # part of it (`RecordedBody`'s `:truncated`), with the host the exchange
@@ -1032,11 +1069,14 @@ defmodule ReactiveProxy.Pipelines.Preview do
     %{matched?: host? and Enum.all?(results, & &1.holds?), host?: host?, conditions: results}
   end
 
-  # The pipeline's sections as the editor holds them (`on_receive`,
-  # `on_send`, `on_error`, stored form), prepared as the cache prepares
-  # them. Calls run against the tenant's saved pipelines.
+  # The pipeline's sections and On error as the editor holds them (stored
+  # form), prepared as the cache prepares them; a map without sections in
+  # the shape before them. Calls run against the tenant's saved pipelines.
   defp prepare(pipeline, tenant_id, run_step_id \\ nil) do
-    sections = Map.take(pipeline, Sections.keys())
+    sections =
+      if Flow.sectioned?(pipeline),
+        do: Map.take(pipeline, Flow.keys()),
+        else: Map.take(pipeline, [:flow, :on_receive, :on_send, :on_error, :continue])
 
     Map.merge(
       %{
@@ -1060,6 +1100,71 @@ defmodule ReactiveProxy.Pipelines.Preview do
         step_outputs: Map.get(pipeline, :step_outputs) || %{}
       })
     )
+  end
+
+  # An Implementation of own steps answers with the response they made once
+  # its request head phase is done (`Runner.building_answer/2`), as the
+  # cascade's end does on traffic; one whose steps read the request body
+  # answers in the request body phase (`Runner.run_body/6`).
+  defp flow_answer(%{status: :cont} = result, prepared) do
+    if Runner.answers_on_head?(prepared) do
+      case Runner.building_answer(result.exchange.building, prepared) do
+        {:ok, summary} -> %{result | status: :respond, answer: summary.answer}
+        {:error, error} -> %{result | status: :error, error: error}
+      end
+    else
+      result
+    end
+  end
+
+  defp flow_answer(result, _prepared), do: result
+
+  # An answer on the request side is the pipeline's own: its After runs on
+  # it when its Implementation made it (its own steps, a Respond among
+  # them), not when a Respond in Before answered early (`Runner`'s
+  # `answered_at` and `answered_own`).
+  defp answered_at(shared, %{status: :respond} = result, prepared) do
+    responded =
+      result.outcomes
+      |> List.flatten()
+      |> Enum.reverse()
+      |> Enum.find(&match?(%{outcome: :responded}, &1))
+
+    own? =
+      is_nil(Runner.pivot(prepared)) and
+        (is_nil(responded) or
+           String.starts_with?(to_string(Map.get(responded, :path)), "implementation/"))
+
+    shared
+    |> Map.put(:answered_at, Map.get(prepared, :id) || "preview")
+    |> Map.put(:answered_own, own?)
+  end
+
+  defp answered_at(shared, _result, _prepared), do: shared
+
+  # What the Implementation is, as the editor shows it: `continue` or
+  # `upstream` with the pivot's step id; own steps, `none` when a step can
+  # make the response, `empty` when none can.
+  defp pivot_state(pipeline) do
+    sections =
+      if Flow.sectioned?(pipeline),
+        do: pipeline,
+        else: Flow.from_list(List.wrap(Map.get(pipeline, :flow)))
+
+    case Flow.split(sections) do
+      %{pivot: %{kind: kind, id: id}} ->
+        %{state: Atom.to_string(kind), step_id: id}
+
+      %{own: own} ->
+        %{state: if(Runner.produces_response?(own), do: "none", else: "empty"), step_id: nil}
+    end
+  end
+
+  # An Implementation of own steps never reaches the upstream.
+  defp not_called(upstream, prepared) do
+    if is_map(upstream) and is_nil(Runner.pivot(prepared)),
+      do: %{upstream | state: "not_called", playable?: false},
+      else: upstream
   end
 
   # -- the response head -------------------------------------------------------

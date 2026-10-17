@@ -17,7 +17,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ValidateEditor do
 
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
-  `settings` (with the section's side in `direction`), `errors`,
+  `settings` (with the step's side in `direction`), `errors`,
   `read_only`, `json_paths`, `name_hints` and `notify` (it ignores the
   others). The schema and On mismatch report as they change (`change`,
   `_target` naming the field), the To list through `targets`,
@@ -163,6 +163,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ValidateEditor do
   defp put_rows(settings, rows), do: Map.put(settings, "targets", rows)
 
   defp side(%{"direction" => "response"}), do: "response"
+  # The own Implementation steps, which may write the response.
+  defp side(%{"direction" => "answer"}), do: "answer"
   defp side(_settings), do: "request"
 
   defp schema_text(%{"schema" => %{} = schema}), do: Jason.encode!(schema, pretty: true)
