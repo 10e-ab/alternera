@@ -827,7 +827,8 @@ the variable limit (the tenant's **Body inspection cap**, at least 64
 KiB): a step whose output is larger fails with `step_output_too_large`.
 The [executions](#step-outcomes) record a step's outputs under it as they
 record its variables, cut at 64 KiB, with a `headers` output redacted
-and masked by each header's name.
+and masked by each header's name and a `body` output redacted by the
+tenant's body patterns, as the exchange's own body is.
 
 A step that reads no body, writes only variables and reads a step
 output runs right after the step before it, even when that one runs on

@@ -23,7 +23,11 @@ defmodule ReactiveProxy.Pipelines.StepVarsOutputsTest do
       create_tenant()
       |> Ash.Changeset.for_update(
         :update,
-        %{redaction_enabled: true, redact_headers: ["authorization"]},
+        %{
+          redaction_enabled: true,
+          redact_headers: ["authorization"],
+          redact_body_patterns: ["secret=[a-z0-9]+"]
+        },
         authorize?: false
       )
       |> Ash.update!(authorize?: false)
@@ -88,6 +92,24 @@ defmodule ReactiveProxy.Pipelines.StepVarsOutputsTest do
       %{steps: [entry]} = StepVars.redact_summary(summary, ctx.tenant.id)
       assert entry.outputs == %{"body" => "Bearer x", "status" => 200}
     end
+  end
+
+  test "a body output is redacted by the tenant's body patterns, cut or whole", ctx do
+    cut = StepVars.cut(%{"body" => "secret=abc " <> String.duplicate("x", @limit)})["body"]
+
+    summary = %{
+      steps: [
+        %{outputs: %{"body" => "token secret=abc here", "status" => 200}},
+        %{outputs: %{"body" => cut}}
+      ]
+    }
+
+    %{steps: [whole, long]} = StepVars.redact_summary(summary, ctx.tenant.id)
+
+    refute whole.outputs["body"] =~ "secret=abc"
+    assert whole.outputs["status"] == 200
+    assert %{"$cut" => true, "head" => head} = long.outputs["body"]
+    refute head =~ "secret=abc"
   end
 
   describe "the cut" do

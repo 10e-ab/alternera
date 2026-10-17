@@ -2032,7 +2032,8 @@ the others always; a value over the variable cap (`var_bytes/1`, as for a
 variable; a body handle measured by its length before it is read) fails
 the step with `step_output_too_large`. The outcome
 records what was kept as `outputs`, which `StepOutcomes.summary/1` cuts
-like `vars` and `StepVars.redact_summary/3` redacts, the `headers`
+like `vars` and `StepVars.redact_summary/3` redacts (the `body` output by
+the tenant's body patterns, a cut one in its head), the `headers`
 output's entries as headers.
 
 A step reads them through `Location.read/2` (`%{in: :steps, id:, output:,
