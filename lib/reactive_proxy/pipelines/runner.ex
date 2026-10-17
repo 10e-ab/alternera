@@ -3939,12 +3939,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
        when is_list(rows) do
     case Map.get(response, "body") do
       %{"text" => text, "truncated" => false} ->
-        headers =
-          response
-          |> Map.get("headers", [])
-          |> Map.new(fn [name, value] -> {String.downcase(name), value} end)
-
-        values = %{"status" => status, "headers" => headers}
+        values = %{"status" => status, "headers" => record_headers(response)}
 
         writes =
           Enum.flat_map(rows, fn row ->
@@ -3965,6 +3960,19 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp replayed_writes(_entry, _step), do: :none
 
+  # A saved record's response headers (`[[name, value], …]`) as a live run
+  # reads a head's headers (`Location.headers/1`): lower-case names, a
+  # header sent more than once as its values joined with `", "`. An entry
+  # that is not a name and a value is left out.
+  defp record_headers(response) do
+    pairs =
+      for [name, value] <- List.wrap(Map.get(response, "headers")),
+          is_binary(name),
+          do: {name, value}
+
+    Location.headers(%{headers: pairs})
+  end
+
   # The step's outputs (`Pipelines.StepOutputs`) from the response its
   # saved call got (decision 2A): the status, the headers and the body
   # text, JSON when it is, as a live run keeps them. A body that was cut or
@@ -3974,12 +3982,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
          %{"record" => %{"response" => %{"status" => status} = response}},
          summary
        ) do
-    headers =
-      response
-      |> Map.get("headers", [])
-      |> Map.new(fn [name, value] -> {String.downcase(name), value} end)
-
-    values = %{"status" => status, "headers" => headers}
+    values = %{"status" => status, "headers" => record_headers(response)}
 
     case Map.get(response, "body") do
       %{"text" => text, "truncated" => false} when is_binary(text) ->

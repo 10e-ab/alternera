@@ -431,6 +431,31 @@ defmodule ReactiveProxy.Plugins.RequestRunTest do
       assert %{outcome: :failed} = outcome(result, "read")
     end
 
+    test "a saved response's repeated header reads as a live one does, joined" do
+      entry =
+        saved()
+        |> update_in(["record", "response", "headers"], fn headers ->
+          headers ++ [["Set-Cookie", "a=1"], ["set-cookie", "b=2"], ["broken"]]
+        end)
+
+      reader = %{
+        "plugin" => "script",
+        "id" => "read",
+        "settings" => %{
+          "source" => ~s|return steps.a.headers["set-cookie"]|,
+          "target" => %{"in" => "vars", "name" => "cookies"}
+        }
+      }
+
+      result =
+        run([step("a", settings(%{"targets" => []}) |> Map.delete("target")), reader], %{
+          dry_run?: true,
+          step_outputs: %{"a" => entry}
+        })
+
+      assert var(result, "cookies") == "a=1, b=2"
+    end
+
     test "live traffic ignores saved outputs" do
       entry = saved()
       flush_calls()
