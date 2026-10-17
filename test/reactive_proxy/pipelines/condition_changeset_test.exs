@@ -57,4 +57,62 @@ defmodule ReactiveProxy.Pipelines.ConditionChangesetTest do
       end
     end
   end
+
+  describe "the operator" do
+    # An operator a type does not tell apart was read as the type's
+    # default (equality): a path condition with `ends_with` saved and then
+    # never matched what its author meant.
+    test "an operator the type does not take is refused, naming the ones it does" do
+      cs = build(%{"type" => "path", "operator" => "ends_with", "pattern" => "/health"})
+      refute cs.valid?
+      assert {:operator, {message, _}} = Enum.find(cs.errors, &(elem(&1, 0) == :operator))
+      assert message =~ ~s("ends_with" is not an operator of a path condition)
+      assert message =~ "equals, starts_with, contains, regex, matches, wildcard"
+    end
+
+    test "every operator the matcher tells apart is accepted" do
+      for {type, operators} <- [
+            {"path", ~w(equals starts_with contains regex matches wildcard)},
+            {"url", ~w(equals equals_without_query starts_with contains regex matches wildcard)},
+            {"host", ~w(equals wildcard matches starts_with contains regex)},
+            {"headers",
+             ~w(equals exists contains_key starts_with contains regex matches wildcard)},
+            {"query", ~w(equals exists starts_with contains regex matches wildcard)},
+            {"client_ip", ~w(equals starts_with contains regex in_list wildcard)},
+            {"request_body", ~w(contains equals regex)}
+          ],
+          operator <- operators do
+        assert build(%{"type" => type, "operator" => operator, "pattern" => "x", "value" => "x"}).valid?,
+               "expected #{type} #{operator} to be accepted"
+      end
+    end
+
+    test "= is a spelling of equals, where the type takes equals" do
+      assert build(%{"type" => "header", "operator" => "=", "name" => "x-a", "value" => "1"}).valid?
+
+      assert build(%{"type" => "method", "operator" => "=", "value" => "GET"}).valid?
+      refute build(%{"type" => "path", "operator" => "==", "pattern" => "/x"}).valid?
+    end
+
+    test "no operator, or an empty one, takes the type's default" do
+      assert build(%{"type" => "path", "pattern" => "/x"}).valid?
+      assert build(%{"type" => "path", "operator" => "", "pattern" => "/x"}).valid?
+    end
+
+    test "a type that ignores its operator takes equals only" do
+      assert build(%{"type" => "method", "operator" => "equals", "value" => "GET"}).valid?
+      refute build(%{"type" => "method", "operator" => "not_equals", "value" => "GET"}).valid?
+      refute build(%{"type" => "port", "operator" => "in_list", "value" => "443"}).valid?
+    end
+
+    test "a type whose operator is not checked keeps what it has" do
+      assert build(%{
+               "type" => "request_body_json",
+               "operator" => "json_path",
+               "json_path" => "$.a"
+             }).valid?
+
+      assert build(%{"type" => "user_agent", "operator" => "matches", "pattern" => "curl*"}).valid?
+    end
+  end
 end

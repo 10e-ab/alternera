@@ -304,6 +304,16 @@ Body conditions are always residual in a compiled pipeline module and
 delegated to `Pipelines.Matcher.compiled_conditions_match?/2`, which
 answers them through `Matching`, the evaluator tests use too.
 
+Each condition goes through `Pipelines.Condition.changeset/2` on a write
+that changes the conditions (a pipeline's match conditions, and the
+match-type branch and catch conditions `FlowCheck` checks). Its operator
+must be one its type tells apart, as `Matching.Conditions.operators/1`
+lists them; any other was read as the type's default (equality) and
+never matched what its author meant (a path `ends_with`). `=` is taken
+as `equals`; no operator takes the default; the body types and the
+legacy aliases are not checked (`:any`). Stored conditions are not
+checked again until a write changes them.
+
 ==== Tests
 
 For a request whose body the pipelines did not read,

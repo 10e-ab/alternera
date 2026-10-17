@@ -822,6 +822,13 @@ accept condition types and operators the editor does not offer:
   like a host pattern, and `wildcard`, a wildcard pattern only.
 - The Client IP operator `wildcard`, e.g. `10.0.*`.
 
+An operator its condition type does not take, such as `ends_with` on a
+path, is refused when you save, with a message naming the ones it does
+take; Method, Protocol, Port, Proxy User and `boolean` take `equals`
+only. `=` is the same as `equals`. A condition without an operator uses
+its type's default. Conditions saved before this check are not refused
+until you change them.
+
 These conditions mean the same on a pipeline as on a
 [mock or spy](tests.md#the-test-editor). A condition of a type the proxy
 does not know, or one missing the value it compares against (a method,
