@@ -84,8 +84,8 @@ repositories"). Do them right after the visibility flip.
   Phases 1–4 on main (PR #302).
   - First try two real instances on one draft (never done): edits arrive,
     presence says "on another instance", a save shows Saved on the other.
-  - Plan + handover: `specs/055-live-shared-editing/` in worktree
-    `bandit-http2-cve-b709ef`.
+  - Plan + handover: `specs/055-live-shared-editing/` (git-ignored, this
+    machine only).
 
 ## Assistant sidebar (spec 057, not started)
 - [ ] Pick up the in-app assistant sidebar: a super admin of a local
