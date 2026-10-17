@@ -156,29 +156,30 @@ defmodule ReactiveProxy.ExportImport.Importer do
   defp pipeline_to_flow(%{} = pipeline, sites) do
     if Flow.legacy?(pipeline) do
       upstream? = SiteUpstream.decide(sites, pipeline["host_pattern"])
-
-      row =
-        cond do
-          pipeline["continue"] == true ->
-            "on_receive in Before, a Continue as Implementation, on_send in After"
-
-          upstream? ->
-            "on_receive in Before, an Upstream as Implementation, on_send in After"
-
-          true ->
-            "on_receive as Implementation (its host reaches a site with no upstream), on_send in After"
-        end
+      converted = Flow.from_legacy(pipeline, upstream?)
 
       pipeline
       |> Map.drop(["on_receive", "on_send", "continue"])
-      |> Map.merge(Flow.from_legacy(pipeline, upstream?))
-      |> Map.put(@conversion_key, row)
+      |> Map.merge(converted)
+      |> Map.put(@conversion_key, conversion_row(converted["implementation"]))
     else
       pipeline
     end
   end
 
   defp pipeline_to_flow(other, _sites), do: other
+
+  # The preview's words for the row `Flow.from_legacy/3` took, read from
+  # what it produced, so the two cannot drift apart.
+  defp conversion_row([%{"plugin" => "continue"}]),
+    do: "on_receive in Before, a Continue as Implementation, on_send in After"
+
+  defp conversion_row([%{"plugin" => "upstream"}]),
+    do: "on_receive in Before, an Upstream as Implementation, on_send in After"
+
+  defp conversion_row(_own_steps),
+    do:
+      "on_receive as Implementation (its host reaches a site with no upstream), on_send in After"
 
   defp flow_warnings(pipelines) do
     for %{@conversion_key => row} = pipeline <- pipelines do

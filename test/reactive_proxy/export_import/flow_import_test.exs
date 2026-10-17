@@ -107,6 +107,36 @@ defmodule ReactiveProxy.ExportImport.FlowImportTest do
     refute Map.has_key?(exported, "continue")
   end
 
+  test "a converted pipeline's export imports unchanged into another tenant", %{tenant: t} do
+    yaml = old_document("chain", true) |> Exporter.to_yaml()
+    {:ok, _} = Importer.apply_import(yaml, t.id, :create_only)
+    [converted] = read_all(t)
+
+    # A tenant with no reverse site for the host: nothing to place it by.
+    other = TestHelpers.create_tenant()
+    exported = converted |> Exporter.export_pipeline() |> Exporter.to_yaml()
+
+    assert {:ok, %{pipelines: %{created: 1}}} =
+             Importer.apply_import(exported, other.id, :create_only)
+
+    assert [again] = read_all(other)
+
+    assert {again.before, again.implementation, again.after} ==
+             {converted.before, converted.implementation, converted.after}
+
+    assert [%{"plugin" => "continue"}] = again.implementation
+  end
+
+  test "validate words each conversion by the row it took", %{tenant: t} do
+    yaml = old_document("chain", true) |> Exporter.to_yaml()
+    assert {:ok, preview} = Importer.validate(yaml, t.id)
+    assert Enum.any?(preview.warnings, &(&1 =~ "a Continue as Implementation"))
+
+    yaml = old_document("terminal", false) |> Exporter.to_yaml()
+    assert {:ok, preview} = Importer.validate(yaml, t.id)
+    assert Enum.any?(preview.warnings, &(&1 =~ "an Upstream as Implementation"))
+  end
+
   test "a format 3 document (sections) converts the same way", %{tenant: t} do
     yaml = old_document("three", true) |> Map.put("format_version", 3) |> Exporter.to_yaml()
 
