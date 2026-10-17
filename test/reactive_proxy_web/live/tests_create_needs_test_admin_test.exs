@@ -173,8 +173,10 @@ defmodule ReactiveProxyWeb.TestsCreateNeedsTestAdminTest do
         |> form("#test-editor-form", test: mock_params("Made by a #{unquote(role)}"))
         |> render_submit()
 
-        {saved_to, _flash} = assert_redirect(editor, @notify_timeout)
-        assert saved_to =~ "/tests"
+        # Save keeps the editor open (feature 055): a new test opens again
+        # at its own edit route.
+        saved_to = assert_patch(editor, @notify_timeout)
+        assert saved_to =~ ~r{/tests/[0-9a-f-]+/edit}
         assert [%{type: :mock, name: name}] = tests(tenant)
         assert name == "Made by a #{unquote(role)}"
       end
@@ -193,8 +195,10 @@ defmodule ReactiveProxyWeb.TestsCreateNeedsTestAdminTest do
 
         editor |> form("#test-editor-form", test: %{}) |> render_submit()
 
-        {saved_to, _flash} = assert_redirect(editor, @notify_timeout)
-        assert saved_to =~ "/tests"
+        # Save keeps the editor open (feature 055): a new test opens again
+        # at its own edit route.
+        saved_to = assert_patch(editor, @notify_timeout)
+        assert saved_to =~ ~r{/tests/[0-9a-f-]+/edit}
         assert [%{type: :mock} = mock] = tests(tenant)
         assert mock.created_from_request_id == exchange.id
       end

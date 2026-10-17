@@ -191,9 +191,18 @@ defmodule ReactiveProxyWeb.CreatePipelineFromExchangeTest do
 
       {:ok, editor, _html} = live(ctx.conn, path)
       editor |> form("#pipeline-editor-form") |> render_submit()
+
+      # Save keeps the editor open, now on the stored pipeline; Close goes back.
+      assert [pipeline] = pipelines(ctx.tenant)
+
+      assert_patch(
+        editor,
+        "/pipelines/#{pipeline.id}/edit?" <> URI.encode_query(%{return_to: params["return_to"]})
+      )
+
+      editor |> element("#pipeline-editor-cancel") |> render_click()
       assert_redirect(editor, params["return_to"])
 
-      assert [pipeline] = pipelines(ctx.tenant)
       assert pipeline.host_pattern == "pipelinefrom.example.test"
 
       assert pipeline.conditions == [

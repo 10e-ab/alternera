@@ -43,7 +43,7 @@ assertions see the response the client receives.
    **Rewrite** from **Add step...**. In the step, pick **Header
    Manipulation** from **Add rewrite...** and under **Add headers** press
    **Add**, then type `X-Env` as the name and `staging` as the value.
-3. **Create Pipeline**, then expand the pipeline in the
+3. **Save**, then expand the pipeline in the
    [list](app:/pipelines?pipelines_tab=pipelines) and check that
    the request-side step `rewrite-1` shows the header.
 4. On a tenant with a compiled version active, compile and activate a
@@ -150,6 +150,143 @@ disabled or enabled again. A choice or a try can be disabled the same
 way: nothing in it runs. A disabled Continue or Upstream step is no
 pivot: the Implementation then counts as own steps, and with nothing
 else in it, it makes no response.
+
+## Drafts and saving
+
+The editor keeps what you change as a draft of the pipeline, on the
+server, from the first change on. Close the tab, lose the connection or
+come back the next day: [**Pipelines**](app:/pipelines) marks the
+pipeline **Draft**, with who changed it last when you point at the badge,
+and opening it shows the editor as you left it, with the note "Unsaved
+changes are kept as a draft until you save or discard them". Nothing in
+a draft reaches traffic: the proxy runs the saved pipeline until you save.
+
+- **Save** saves the draft as the pipeline's new version and keeps the
+  editor open, so you can go on editing. A new pipeline is created and
+  the editor stays open on it, as on any saved pipeline; **Close** then
+  goes back to where you came from.
+- **Close** returns to the list. When the draft has unsaved changes it
+  asks first, and so do the ✕ and Esc: **Keep editing**, **Discard and
+  close** (the changes are dropped for everyone in the draft), **Close and
+  keep the draft** (the changes wait in the draft, with the **Draft** badge
+  on the list), or **Save and close**. A new pipeline that was never saved
+  has no draft to come back to: the editor says "Not saved yet: Save
+  creates the pipeline", and closing it offers only to keep editing,
+  discard it or save it.
+- **Discard draft**, on the "Unsaved changes" line in the editor, and
+  **Discard**, beside the **Draft** badge in the list, drop the unsaved
+  changes, for everyone in the draft, and leave the saved pipeline as it
+  was; both ask once more before they do. In a new pipeline that was
+  never saved, discarding closes the editor.
+
+A draft is never thrown away on its own. Deleting the pipeline deletes
+its draft. A new pipeline that was never created has no draft to come
+back to once its editor is closed.
+
+If the pipeline is saved somewhere else while you edit it (an import, an
+assistant using the MCP tools, the JSON:API, a version restore), the
+editor says so at once, under **Saved outside this editor**, with who
+saved it and when (an assistant's save names its API key). Update is refused until you choose (each asks once
+more before it acts):
+
+- **Take theirs** drops your unsaved changes and loads the pipeline as it
+  is saved now.
+- **Overwrite** saves your version over it. The other version stays in
+  the pipeline's history.
+
+A step id the save would refuse, one that is not a slug or that another
+step already has, is shown under the field as you type and keeps Update
+from saving until you correct it.
+
+## Editing together
+
+Several people, and assistants using the MCP tools, can have one pipeline
+open at the same time. They all edit the same draft, and each change
+shows in everyone's editor as it is made, without a reload.
+
+- **Who is here.** The editor's heading shows a chip for each person in
+  the pipeline, an assistant with a robot icon and the name of its API
+  key. Someone who only watches is shown dimmed. With several instances
+  of the proxy behind a load balancer, someone on another instance shows
+  too, marked "on another instance" when you point at the chip, and may
+  appear up to half a minute late.
+- **Where they are.** A step shows, in its heading and in each person's
+  colour, everyone who is working on it, from the moment they click
+  anywhere in the step.
+- **Pointers and cursors.** Each person's mouse pointer moves over your
+  editor as a coloured arrow with their name, on the same spot of the
+  same step whatever the size of your window. In the field they type in,
+  a cursor in their colour, with their name, shows where they are in the
+  text, including in a Script step's code.
+- **Who is typing.** A field shows who is in it, and "is typing…" while
+  someone is changing it. Nothing is locked: everyone can type in any
+  field, and when two people change the same field the later change
+  wins. A step's settings count as one field, and so does each
+  condition. A field you are in shows someone else's change to it as it
+  comes, as long as you have not typed there yourself, and typing in
+  another field never sends the old text back.
+- **What someone just changed.** A field, condition or step someone
+  else changes rings for a moment, labelled "<name> changed this". An
+  assistant's changes also show as a notification, "<name> changed the
+  description, the settings of tag", with **Show**, which takes you to
+  the first of them; changes that follow within a few seconds join the
+  same notification. When an assistant says what it is about to do
+  before a longer change (rewriting a script, translating a body), a
+  notification "<name> is working on …" stays until its change lands,
+  and its chip sits on that place meanwhile.
+- **What an assistant changed, until you have seen it.** Where an
+  assistant changed something, its own chip (in the step's heading, or on
+  the field) becomes "<name> changed" with a robot, and pulses for a few
+  seconds after the change. It stays until you have looked: click it for
+  what the place was and is now, and **Seen** to put the chip back to
+  normal (your browser remembers it). A newer change by the assistant to
+  the same place marks it again, and saving the draft clears every mark.
+- **Where people are, at a glance.** Everyone in the draft is listed in
+  the editor's heading, which stays in view while you scroll. A chip
+  pulses briefly when its person or assistant joins, and a chip's dot
+  pings while they are active (moving the pointer, typing, changing
+  something) and goes still a few seconds after. A step's
+  heading names who is in it; the lines inside a step (Id & description,
+  Configuration, Advanced) show a coloured dot per person, the name when
+  you point at it.
+- **Collapsed parts.** A collapsed section, step, Choice or Try still
+  shows, on its heading, who is working inside it, and for a few
+  seconds what someone just did there ("Bob added a step"). Inside a
+  step, the headings **Id & description**, **Advanced** and the
+  settings' own heading show who is in a field under them, open or
+  closed, and so does each branch of a Choice and each catch of a Try.
+  Where several people are in one place, the first shows by name and the
+  rest as "+2"; point at it for all the names.
+- **Changes in this draft.** Above the Activity panel, a list of what the
+  draft changes compared with the saved pipeline: each pipeline field,
+  label and condition, and each step added, removed, moved, renamed or
+  changed (a step's settings one by one), with the old and new value and
+  who made the change. It empties when the pipeline is saved.
+- **Activity.** The **Activity** panel lists the changes to the draft,
+  who made them and when, and the saves, also when the pipeline was
+  saved somewhere else. Repeated changes to the same thing by the same
+  person are one line with a count, and the newest eight show until you
+  ask for all. It shows what changed and where, never a value.
+
+When two people change the same field at the same moment, the later
+change wins, and the Activity panel shows both. Watch for "is typing…"
+on a field before you change it. A change to a step that
+someone else has just removed is refused and shown on the step.
+
+Without the licence for collaborative editing, one person edits a
+pipeline at a time. Anyone else who opens it is told who is editing and
+watches: they see the draft and every change live, but cannot change
+anything, and the editor shows no **Save** for them. When the
+editor leaves, **Start editing** lets the watcher take over. The draft, the Activity panel and the notice of a save made
+elsewhere work the same with or without the licence.
+
+Members who may not change pipelines always watch.
+
+An assistant using the MCP tools can join the draft too. It shows by the
+name of its API key, with a robot icon, its changes appear as anyone's
+do, and it saves as any editor does. It does not count against the
+one-editor limit: one person and their assistants can edit together
+without the licence.
 
 ## The sections
 
@@ -2697,7 +2834,7 @@ when it is not the scheme's default), a method and a
 path condition (the query string is left out), the method and URL as
 the **Name**, and no steps beyond the Implementation's default for the
 door the exchange came in by: add the ones it should run; nothing is created
-until you save, and **Cancel** goes back to where you came from. These
+until you save, and **Close** goes back to where you came from. These
 come from the request as the client sent it: when a pipeline changed the
 host, path or method on the way out, the pipeline is seeded from the
 request before that change, which is what pipelines match on. A
@@ -2735,7 +2872,7 @@ or **No exchange linked**. It works as the box in the
 
 Each takes effect in the editor at once (the
 [preview](#previewing-against-the-recorded-exchange) and the step
-editors' suggestions follow) and is written when you save; **Cancel**
+editors' suggestions follow) and is written when you save; **Close**
 leaves the stored link as it was.
 
 #### The copy of the linked exchange
@@ -3113,7 +3250,7 @@ upstream sent. An answer in another coding, in several, or one that does
 not decode is reported as not previewed, with the reason. Call upstream
 now works on a pipeline you have not saved yet, such as one you are
 creating from an exchange: the editor holds the answer while you edit,
-and **Create Pipeline** keeps it with the new pipeline. Closing the
+and **Save** keeps it with the new pipeline. Closing the
 editor without creating it discards the answer. The call goes straight to the upstream, as **Direct to
 upstream** in [Replay](replay.md) does: the checks against internal
 addresses and the tenant's TLS verification apply, but no pipeline runs
@@ -3324,7 +3461,7 @@ entries were not applied; **Show** opens the list.
 
 ### Saving
 
-**Create Pipeline** or **Update Pipeline** validates the pipeline — a
+**Save** validates the pipeline — a
 duplicate name, a condition without a type, a step its plugin refuses, a
 choice without a branch, a call to a pipeline that does not exist — and
 shows the problem without saving: a node's problem under that node (a

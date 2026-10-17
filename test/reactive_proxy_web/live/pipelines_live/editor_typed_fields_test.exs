@@ -84,7 +84,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTypedFieldsTest do
     assert field_value(view, "pipeline_host_pattern") == "new.example.com"
   end
 
-  test "opening another pipeline does not carry the typed values over", %{
+  # The typed values are the pipeline's draft (feature 055): opening it
+  # again shows them, unsaved, until they are saved or discarded.
+  test "opening the pipeline again shows the typed values as its draft", %{
     conn: conn,
     pipeline: pipeline
   } do
@@ -92,6 +94,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTypedFieldsTest do
     type_fields(view)
 
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
-    assert field_value(view, "pipeline_host_pattern") == "old.example.com"
+    assert field_value(view, "pipeline_host_pattern") == "new.example.com"
+    assert has_element?(view, "#editing-draft-note")
   end
 end

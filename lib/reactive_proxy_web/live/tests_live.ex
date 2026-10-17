@@ -144,6 +144,12 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:filters_collapsed, false)
       # Editor modal state - managed by parent
       |> assign(:show_editor, false)
+      # The open editor's editing session (feature 055): whether its draft
+      # has unsaved changes, whether it only reads or watches, and whether
+      # Close is asking first.
+      |> assign(:editor_dirty, false)
+      |> assign(:editor_watching, false)
+      |> assign(:editor_close_warning, false)
       |> assign(:show_history_modal, false)
       |> assign(:selected_test, nil)
       |> assign(:timezone, current_user.timezone || "UTC")
@@ -824,17 +830,26 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
+  # Close, the modal's ✕, Escape and the backdrop. A draft with unsaved
+  # changes is not closed at once: the action row says so in the page and
+  # offers Keep editing, Discard and close, Close and keep the draft (a
+  # saved test only) and Save and close (an in-page question: a browser
+  # that suppresses dialogs answers `window.confirm` with false at once).
+  # A member who only reads, or one who watches, has nothing of theirs to
+  # lose and closes at once.
   def handle_event("close_editor", _, socket) do
-    return_path = get_return_path(socket)
+    %{editor_dirty: dirty?, editor_watching: watching?} = socket.assigns
 
-    socket =
-      socket
-      |> assign(:show_editor, false)
-      |> assign(:selected_test, nil)
-      |> push_navigate(to: return_path)
-
-    {:noreply, socket}
+    if dirty? and not watching?,
+      do: {:noreply, assign(socket, :editor_close_warning, true)},
+      else: {:noreply, close_editor(socket)}
   end
+
+  def handle_event("close_editor_stay", _params, socket),
+    do: {:noreply, assign(socket, :editor_close_warning, false)}
+
+  # The draft stays in the session (and on the list's badge).
+  def handle_event("close_editor_keep", _params, socket), do: {:noreply, close_editor(socket)}
 
   def handle_event("close_history", _, socket) do
     {:noreply, push_navigate(socket, to: get_return_path(socket))}
@@ -1833,7 +1848,66 @@ defmodule ReactiveProxyWeb.TestsLive do
   end
 
   # Handle info callbacks from Editor LiveComponent
+  #
+  # A save that keeps the editor open (feature 055, G2): the page holds the
+  # stored test the editor now holds, so the editor keeps its state.
   @impl true
+  def handle_info({:test_saved, {:kept_open, test}}, socket) do
+    {:noreply,
+     socket
+     |> notify_success("Test updated successfully")
+     |> assign(:selected_test, test)
+     |> load_tests()}
+  end
+
+  # A new test saved without closing: the editor opens again on the stored
+  # test, at its edit route, with the same way back, in the test's own
+  # editing session.
+  def handle_info({:test_saved, {:created_open, test}}, socket) do
+    query = if return_to = socket.assigns[:return_to], do: %{return_to: return_to}, else: %{}
+
+    {:noreply,
+     socket
+     |> notify_test_saved("Test created successfully", test, get_return_path(socket))
+     |> assign(:editor_dirty, false)
+     |> assign(:editor_close_warning, false)
+     |> load_tests()
+     |> push_patch(to: ~p"/tests/#{test.id}/edit?#{query}")}
+  end
+
+  # The open editor only reads or watches: no Save.
+  def handle_info({:test_editor_watching, watching?}, socket),
+    do: {:noreply, assign(socket, :editor_watching, watching?)}
+
+  # Whether the open editor's draft has unsaved changes, sent when it
+  # changes: Close asks first while it has.
+  def handle_info({:test_editor_dirty, dirty?}, socket) do
+    {:noreply,
+     socket
+     |> assign(:editor_dirty, dirty?)
+     |> assign(:editor_close_warning, dirty? and socket.assigns.editor_close_warning)}
+  end
+
+  # The editing session sends to this process; the open editor is the one
+  # it is about.
+  def handle_info({:editing, key, message}, socket) do
+    if socket.assigns.show_editor and socket.assigns.selected_test do
+      send_update(ReactiveProxyWeb.TestsLive.Editor,
+        id: editor_id(socket.assigns.selected_test),
+        editing_message: message,
+        editing_key: key
+      )
+    end
+
+    {:noreply, socket}
+  end
+
+  # The open editor discarded its draft and closes: a new test's (its
+  # session is gone), or any, from the close warning's Discard and close.
+  def handle_info({:test_draft_discarded, message}, socket) do
+    {:noreply, socket |> notify_success(message) |> close_editor()}
+  end
+
   def handle_info({:test_saved, action, saved_test}, socket) do
     message =
       case action do
@@ -1848,6 +1922,8 @@ defmodule ReactiveProxyWeb.TestsLive do
       socket
       |> notify_test_saved(message, saved_test, return_path)
       |> assign(:show_editor, false)
+      |> assign(:editor_dirty, false)
+      |> assign(:editor_close_warning, false)
       |> assign(:selected_test, nil)
       |> load_tests()
       |> push_navigate(to: return_path)
@@ -3619,6 +3695,20 @@ defmodule ReactiveProxyWeb.TestsLive do
       duration: 10_000
     })
   end
+
+  # Closing the editor, by any of its ways out: back to where it opened
+  # from.
+  defp close_editor(socket) do
+    socket
+    |> assign(:show_editor, false)
+    |> assign(:editor_dirty, false)
+    |> assign(:editor_close_warning, false)
+    |> assign(:selected_test, nil)
+    |> push_navigate(to: get_return_path(socket))
+  end
+
+  # The editor component's id: the test's, or `:new` for one not saved.
+  defp editor_id(test), do: Map.get(test, :id) || :new
 
   defp get_return_path(socket) do
     case Map.get(socket.assigns, :return_to) do

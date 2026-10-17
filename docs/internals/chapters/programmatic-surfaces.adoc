@@ -147,6 +147,21 @@ keys only). `run_step` and `forget_step_output` take the reserved step id
 `__upstream__` for the upstream call (<<run-steps>>); the preview's
 JSON carries the node as `upstream`.
 
+A pipeline `PATCH` may carry `expected_updated_at` among its attributes,
+an argument of `Pipeline`'s `:update`: the `updated_at` the client last
+read. `Pipelines.Validations.ExpectedUpdatedAt` compares it with the
+stored value and, when they differ, fails the update with
+`Pipelines.Errors.StalePipeline`, which renders as `409` with code
+`stale`, the pointer `/data/attributes/expected_updated_at` and `meta`
+`{updated_at, by}` (the actor of the latest `Pipeline.Version`, read
+without the `version_history` gate, else "someone"). `Editing.RecheckUpdatedAt` repeats the comparison inside the
+update's transaction under a row lock (`FOR UPDATE`), so two writers naming
+the same value cannot both pass. Without the
+argument the update is unchanged. The MCP `update_pipeline` tool takes the
+same value as an ISO 8601 string and answers a stale write with a tool
+error starting `stale:`; the editing session sets it on every save
+(<<web-application>>, editing sessions).
+
 Version history for resources that record it is exposed as sibling
 version routes only when the `version_history` feature is on. Only the
 multitenant version resources are wired this way; the global
@@ -174,6 +189,7 @@ through `ash_ai`; the tool implementations are grouped by area under
 | `ObservatoryTools` | Running and reading system, load, conformance and download runs.
 | `SessionTools` | Listing tenants and switching the active one.
 | `VersionTools` | Version history, export and import.
+| `EditingTools` | Joining a pipeline's shared draft as a lease client: listing drafts, joining, reading changes, applying operations, committing, leaving.
 |===
 
 Declaring a tool in the domain is not enough to expose it. The router
@@ -184,7 +200,7 @@ a tool therefore means two edits, not one, and `McpToolAllowlistTest`
 holds the two lists together: it fails while a declared tool is neither
 routed nor named in its `@unrouted` map with a reason, while the router
 lists a tool the domain does not declare, and while a tool is both routed
-and listed as unrouted. Today the domain declares 140 tools and routes
+and listed as unrouted. Today the domain declares 150 tools and routes
 every one of them. Before the test existed 22 sat unrouted, among them
 the whole `ReverseProxyTools` and `VersionTools` groups, with policies and
 tests but no client able to call them. A tool's description and arguments
@@ -198,7 +214,9 @@ A client sees the tool's description, not the action's:
 `AshAi.Tools.description/1` takes `tool.description || action.description`.
 `create_pipeline` therefore carries the whole pipeline format on the tool
 itself, `"Create a new pipeline." <> Mcp.PipelineGuide.format()`, built at
-compile time. Every fact a save enforces in that text comes from the code
+compile time, and `join_editing_session` the editing loop and the
+operation vocabulary, `Mcp.PipelineGuide.editing/0`, whose field lists
+come from `Editing.Document`. Every fact a save enforces in that text comes from the code
 that enforces it: the error types (`Runner.Error.types/0`), the limits,
 the condition operators (`Matcher.match_vocabulary/0`, the
 `FlowCheck` lists) and where each shipped plugin's steps stand (its

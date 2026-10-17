@@ -86,4 +86,123 @@ defmodule ReactiveProxyWeb.DiffHelper do
       Enum.reverse(result)
     end
   end
+
+  @doc """
+  A line diff for reading: like `compute_diff/2` (three lines of context,
+  `:separator` between hunks, JSON pretty-printed first), but each line a
+  map `%{type, old, new, segments}`: `old` and `new` its line numbers on
+  each side (nil where it has none), and `segments` its text as
+  `[{:eq | :changed, text}]`. A removed line and the added line it became
+  (paired in order within a change) mark the words that differ as
+  `:changed`; any other line is one `:eq` segment.
+  """
+  @spec numbered_diff(String.t(), String.t()) :: [map()]
+  def numbered_diff(from, to) when is_binary(from) and is_binary(to) do
+    from_lines = from |> normalize_for_diff() |> String.split("\n")
+    to_lines = to |> normalize_for_diff() |> String.split("\n")
+
+    {lines, _old, _new} =
+      from_lines
+      |> List.myers_difference(to_lines)
+      |> runs()
+      |> Enum.reduce({[], 1, 1}, fn run, {acc, old, new} -> number_run(run, acc, old, new) end)
+
+    lines |> Enum.reverse() |> with_context(3)
+  end
+
+  # Myers' edits as runs: unchanged lines, or a change (lines removed and
+  # lines added in their place).
+  defp runs(edits) do
+    {runs, change} =
+      Enum.reduce(edits, {[], nil}, fn
+        {:eq, lines}, {runs, nil} ->
+          {[{:eq, lines} | runs], nil}
+
+        {:eq, lines}, {runs, change} ->
+          {[{:eq, lines}, change | runs], nil}
+
+        {op, lines}, {runs, change} ->
+          {runs, put_change(change || %{del: [], ins: []}, op, lines)}
+      end)
+
+    Enum.reverse(if change, do: [change | runs], else: runs)
+  end
+
+  defp put_change(change, :del, lines), do: %{change | del: change.del ++ lines}
+  defp put_change(change, :ins, lines), do: %{change | ins: change.ins ++ lines}
+
+  defp number_run({:eq, lines}, acc, old, new) do
+    {acc, old, new} =
+      Enum.reduce(lines, {acc, old, new}, fn line, {acc, old, new} ->
+        {[%{type: :equal, old: old, new: new, segments: [{:eq, line}]} | acc], old + 1, new + 1}
+      end)
+
+    {acc, old, new}
+  end
+
+  defp number_run(%{del: del, ins: ins}, acc, old, new) do
+    pairs = min(length(del), length(ins))
+
+    {removed, old} =
+      del
+      |> Enum.with_index()
+      |> Enum.map_reduce(old, fn {line, i}, old ->
+        segments = if i < pairs, do: word_diff(line, Enum.at(ins, i), :del), else: [{:eq, line}]
+        {%{type: :removed, old: old, new: nil, segments: segments}, old + 1}
+      end)
+
+    {added, new} =
+      ins
+      |> Enum.with_index()
+      |> Enum.map_reduce(new, fn {line, i}, new ->
+        segments = if i < pairs, do: word_diff(Enum.at(del, i), line, :ins), else: [{:eq, line}]
+        {%{type: :added, old: nil, new: new, segments: segments}, new + 1}
+      end)
+
+    {Enum.reverse(removed ++ added) ++ acc, old, new}
+  end
+
+  # The words of `from` and `to` that differ, as one side's segments.
+  defp word_diff(from, to, side) do
+    from
+    |> tokens()
+    |> List.myers_difference(tokens(to))
+    |> Enum.flat_map(fn
+      {:eq, words} -> [{:eq, Enum.join(words)}]
+      {^side, words} -> [{:changed, Enum.join(words)}]
+      {_other, _words} -> []
+    end)
+  end
+
+  defp tokens(line),
+    do: Regex.split(~r/(\w+|\s+|[^\w\s])/u, line, include_captures: true, trim: true)
+
+  defp with_context(lines, context) do
+    changed =
+      lines
+      |> Enum.with_index()
+      |> Enum.reject(fn {line, _i} -> line.type == :equal end)
+      |> Enum.map(&elem(&1, 1))
+
+    if changed == [] do
+      []
+    else
+      keep =
+        changed
+        |> Enum.flat_map(&Range.new(max(0, &1 - context), min(length(lines) - 1, &1 + context)))
+        |> MapSet.new()
+
+      {kept, _previous} =
+        lines
+        |> Enum.with_index()
+        |> Enum.filter(fn {_line, i} -> MapSet.member?(keep, i) end)
+        |> Enum.flat_map_reduce(nil, fn {line, i}, previous ->
+          if previous != nil and i > previous + 1,
+            do: {[%{type: :separator, old: nil, new: nil, segments: [{:eq, "⋯"}]}, line], i},
+            else: {[line], i}
+        end)
+
+      kept
+    end
+  end
 end

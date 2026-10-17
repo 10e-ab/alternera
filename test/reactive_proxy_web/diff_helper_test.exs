@@ -169,4 +169,41 @@ defmodule ReactiveProxyWeb.DiffHelperTest do
       assert length(equal_lines) <= 6
     end
   end
+
+  describe "numbered_diff/2" do
+    test "numbers each side and marks the words that changed in a pair" do
+      from = "local a = 1\n\"latitude\", input.latitude,\nreturn a"
+      to = "local a = 1\n\"latitud\", input.latitude,\nreturn a"
+
+      assert [
+               %{type: :equal, old: 1, new: 1},
+               %{type: :removed, old: 2, new: nil, segments: removed},
+               %{type: :added, old: nil, new: 2, segments: added},
+               %{type: :equal, old: 3, new: 3}
+             ] = DiffHelper.numbered_diff(from, to)
+
+      assert {:changed, "latitude"} in removed
+      assert {:changed, "latitud"} in added
+      assert {:eq, " input.latitude,"} not in added
+      assert Enum.map_join(added, &elem(&1, 1)) == ~s("latitud", input.latitude,)
+    end
+
+    test "keeps three lines of context and separates hunks further apart" do
+      lines = Enum.map(1..20, &"line #{&1}")
+      from = Enum.join(lines, "\n")
+
+      to =
+        lines |> List.replace_at(1, "LINE 2") |> List.replace_at(17, "LINE 18") |> Enum.join("\n")
+
+      diff = DiffHelper.numbered_diff(from, to)
+      assert Enum.count(diff, &(&1.type == :separator)) == 1
+      assert %{old: 1} = hd(diff)
+      assert %{old: 20, new: 20} = List.last(diff)
+    end
+
+    test "an added line with no removed partner is one unmarked segment" do
+      assert [_, %{type: :added, new: 2, segments: [{:eq, "new"}]}] =
+               DiffHelper.numbered_diff("a", "a\nnew")
+    end
+  end
 end

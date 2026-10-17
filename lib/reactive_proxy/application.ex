@@ -162,6 +162,13 @@ defmodule ReactiveProxy.Application do
       {DNSCluster, query: Application.get_env(:reactive_proxy, :dns_cluster_query) || :ignore},
       # Registry to track LiveView pause states
       {Registry, keys: :duplicate, name: ReactiveProxy.LiveViewRegistry},
+      # Editing sessions (feature 055): one process per open pipeline,
+      # holding its shared working copy. Web-side and here, not under the
+      # proxy or recording supervisors, so an editing crash never restarts
+      # a proxy child and the reverse. After PubSub (a session subscribes
+      # to its tenant's pipeline writes) and the Repo (its draft row).
+      {Registry, keys: :unique, name: ReactiveProxy.Editing.SessionRegistry},
+      ReactiveProxy.Editing.SessionSupervisor,
       # Task supervisor for background jobs (LiveView search/timeline queries,
       # async rule-compilation jobs from Pipelines.CompilationSupervisor)
       {Task.Supervisor, name: ReactiveProxy.TaskSupervisor},

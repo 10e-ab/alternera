@@ -90,6 +90,361 @@ pauses timers when the browser tab is hidden, lets the process hibernate,
 and shows a short "woke up" indicator when the tab returns after long
 enough that hibernation happened.
 
+=== Editing sessions
+
+While the pipeline editor or the tests editor is open, the document's
+working copy lives in an editing session, `Editing.Session`: one process
+per open document, keyed `{tenant_id, kind, document_id}`, where
+`document_id` is the pipeline's (or test's) id or `new:<uuid>` for one not
+saved yet. What follows describes pipelines; tests differ only where
+*Tests* below says. `Editing.Sessions.open/2`
+finds the session in `Editing.SessionRegistry` or starts it under
+`Editing.SessionSupervisor` (at most 200 children per instance); both are
+children of the application supervisor next to `LiveViewRegistry`, outside
+the proxy and recording supervisors. A session is `:transient` and stops
+`:editing_idle_ms` after its last client left (ten minutes; 100 ms in the
+test environment, where every editor test starts one). A stopped session
+loses nothing: the working copy is in its draft row.
+
+The working copy is an `Editing.Document`: the pipeline in its stored
+shape, string keys, the fields the `:update` action accepts. Steps and
+containers are addressed by their stored ids; branches, catches and
+conditions, which have none a client could address, get an editing id
+under `"_eid"` (`b-<n>`, `c-<n>`, `cond-<n>`) for the life of the draft,
+stripped by `Document.to_stored/1` before anything is saved. Every change
+is an operation (`insert_node`, `move_node`, `set_node`, `set_settings`,
+`add_branch`, `set_meta` and so on, listed in `Document`'s moduledoc and
+the feature's session-protocol contract) applied by the pure
+`Document.apply/2`. There is no merging: a field set twice keeps the
+second value, and an operation on something removed is refused as `:gone`.
+
+ifdef::env-github[]
+image::images/editing-session.svg[editing session]
+endif::[]
+ifndef::env-github[]
+[mermaid, target=editing-session, format=svg]
+....
+sequenceDiagram
+    participant E as PipelinesLive.Editor
+    participant S as Editing.Session
+    participant D as editing_drafts row
+    participant P as Pipeline :update
+    E->>E: change its own state (EditorTree, form)
+    E->>E: EditorSync.assign_ids, Editing.Diff.diff
+    E->>S: Session.apply(op) per operation
+    S->>D: apply_op, rev = base_rev + 1 (filter rev == base_rev)
+    S-->>E: {:editing, key, {:ops, rev, ops}} to every client
+    E->>S: Session.commit (Update)
+    S->>P: for_update(:update, to_stored, expected_updated_at) as the saver
+    S->>D: rebase, rev + 1, dirty = false
+    S-->>E: {:committed, info}, {:resync, snapshot}
+....
+endif::[]
+
+*The draft row.* `Editing.Draft` (`editing_drafts`) holds the document,
+`rev`, `dirty`, the stored pipeline's `updated_at` and latest version id
+when the draft started (`base_updated_at`, `base_version_id`), whether it
+diverged, and a log of the last 500 operations (what and where, who and
+when; never a value, since settings can hold secrets). The session writes
+every operation to the row before it broadcasts it. `apply_op` carries
+`Ash.Changeset.filter(rev == ^base_rev)`, so a row another instance's
+session moved updates nothing and AshPostgres raises
+`Ash.Error.Changes.StaleRecord`; the session reloads the row, applies the
+operation again on it and sends its clients `{:resync, snapshot}`. That
+compare-and-set is what keeps two instances apart without a cluster
+(<<multi-instance>>): their sessions lag, they never diverge. `rev` only
+grows; a save and *Take theirs* advance it with `rebase`. Nothing deletes
+a draft by age: a save, *Discard* on the list, or the pipeline's destroy
+(`Pipelines.Changes.DiscardEditingDraft`) does, and so does a session
+that idles out on a `new:` key, whose draft nobody can reopen.
+The draft log is also what the editor's Activity panel shows: the
+snapshot carries its last 50 entries (`activity`), and the session sends
+`{:activity, [entry]}` after each operation and when the stored pipeline
+moves underneath (a `"diverged"` entry, kept in the session, not the
+row). A resync's snapshot carries the activity instead of a message.
+The editor merges back-to-back entries of one person on one thing
+(`ActivityText.condense/1`) and shows the newest eight.
+
+The log also says who changed what for *Changes in this draft*.
+`Editing.DraftDiff.diff/3` compares the draft with the stored pipeline
+(as a document, rebuilt only when its `updated_at` moves) item by item:
+pipeline fields, labels, the match conditions, and nodes added, removed,
+moved, renamed or changed, a step's settings one setting at a time.
+Nodes are matched by id through the renames the log records, and each
+item is attributed to the entries since the last save that touched it.
+For that, two entries carry a name: an added node's id (`"node"`) and a
+renamed node's new id (`"to"`); neither is a value. The session keeps the
+whole log for this (`log`, capped at 500 like the row), recomputes the
+diff after every change of the draft or of the stored pipeline, and sends
+`{:changes, items}` when it changed; the snapshot carries `changes`.
+Unlike the log, the items carry values, as the version history does.
+
+*Saving.* `Session.commit/3` re-reads the pipeline and refuses with
+`{:base_moved, info}` when its `updated_at` is not the draft's base. It
+then runs the pipeline's own `:update` (or `:create` for a `new:` key) as
+the saving user with `expected_updated_at` set, so every change of a
+save runs as before (validation, `ClearCacheAfterChange`, the paper
+trail) and a write that slipped in between the check and the update is
+refused the same way (`Pipelines.Errors.StalePipeline`). The session also
+subscribes to `"pipelines:<tenant_id>"`: on `{:pipeline_changed, _}` it
+re-reads its pipeline, and a moved `updated_at` either marks the draft
+diverged and sends `{:diverged, info}` (unsaved edits) or rebases the
+draft quietly (none). `info.by` names the latest version's saver: the
+API key's name when the version row has one, else its user. The
+pipeline and test resources record that name with a paper-trail
+`metadata :api_key_name` column, which `PaperTrail.ApiKeyMetadata` fills
+in a before-action hook from the actor's key (`ApiKey.from_actor/1`).
+`resolve_divergence/3` is *Take theirs* (rebase on
+the stored pipeline) or *Overwrite* (commit with the base check skipped).
+
+*The editor as a client.* `PipelinesLive.Editor` keeps its own state for
+the page and edits it as before; every event goes through one
+`handle_event/3` that runs the handler and then `sync_session/1`.
+`EditorSync.assign_ids/3` gives everything new in the editor the id the
+session will know it by (a typed step id when it is a free slug, else
+`Step.default_id/2`; a branch, catch or condition its editor key), so the
+editor never waits for the session to name what it added.
+`EditorSync.wanted/1` reads the editor as a document, `Editing.Diff.diff/2`
+turns the difference into operations, applying each to a working copy so
+positions are right, and reports the ones the reducer refuses (a
+malformed or taken step id) instead of sending them; such a change stays
+on the page with its error and blocks Update. The editor joins on its
+connected render, from the session's snapshot, so a draft reopens as it
+was left; the session's messages reach the page's process and
+`PipelinesLive.Index` forwards them to the component with `send_update`.
+*Save* keeps the editor open. On a `new:` key the create ends the session, so the editor tells the page `{:pipeline_saved, {:created_open, pipeline}}` and the page patches to the pipeline's edit route, where a new editor joins the pipeline's own session. *Close* asks first while the draft is dirty (the editor tells the page `{:pipeline_editor_dirty, _}`); the warning's *Save and close* commits with `close: true`, and *Close and keep the draft* leaves the draft for the list's badge. *Discard draft* (on the draft note) and *Take theirs* / *Overwrite* confirm in the page, never with `data-confirm`, which some embedded browsers answer with an immediate cancel.
+A page that could not reach a session edits without one and saves through
+the action directly, as before.
+
+*Seeing another client's change.* `ReactiveProxyWeb.EditingFeedback`, in
+both editors: after another client's operations (`{:ops, rev, entries}`
+carries each entry's `client_id` and `client_kind`) the page pushes
+`editing:flash` `{targets, name, color}`, and `EditingFocus` rings each
+target (the `editing-flash` animation in `app.css`, an outline, so
+nothing moves) and labels it "<name> changed this" in the cursors
+overlay for 3 seconds. An agent's operations also raise a toast through
+the `Notification` hook ("notification" with an `id`, replaced in place,
+so changes within 6 seconds join one toast; an `action` `{label,
+selector}` gives it **Show**). A person's raise none: one per keystroke
+would bury the page. An agent says what it is about to do with
+`Session.working_on/5` (MCP `focus_editing_session`): its presence entry
+gets `focus`, `field` and a `note`, and the page shows a toast with
+`persist: true` until the note goes; the agent's next applied operation
+moves its focus to where it landed (`Editing.Fields.place/1`) and clears
+the note, and the page then sends `notification-dismiss` `{id}`.
+What an agent changed stays marked until the page's user has seen it:
+each change item (`DraftDiff`, `TestDraftDiff`) carries `agent`, the
+agent whose log entry touched it last (the entry's `"client_kind"`), and
+`EditingFeedback.collab/6` (what both editors hand their chips) turns the
+agent items this page has not seen into `marks`, one per place (`{node,
+field}`), `recent` for one under 15 seconds old. `EditingPresence` draws
+a mark as the agent's own pill, in place of its presence chip: in a
+step's heading (`node_chips/1`, its before and after opened under the
+heading by `node_mark_panel/1`) or on a field (`in_field/1`); a recent
+one pulses (`editing-mark-pulse`, thirteen times). **Seen** sends
+`editing_mark_seen` with the keys (`<item key>@<at>`, so a newer change
+marks the place again), which `EditingFocus` also keeps in local storage
+and sends again when an editor opens. The marks come from the draft's
+changes, so a save clears them. The heading's presence row sits in the
+pipeline editor's sticky heading, and a subsection line shows a dot per
+client (`chips/1`, `size: :sm`). `EditingFocus` animates the heading's
+chips without a server round trip: a client's dot pings (`animate-ping`
+on its `data-editing-ping` layer) for 8 seconds after its pointer, caret,
+typing (the `typing` ids of `editing:clients`) or a change of its (the
+`client_id` of `editing:flash`), and a client new in `editing:clients`
+makes its chip pulse (`editing-join-pulse`); the classes go on through
+the hook's `js()`, so patches keep them.
+
+*A field another client changed while it had the focus here.* LiveView
+never patches the value of a focused input, and the form posts every
+field on every change and on Save, so such a field would keep the old
+text and write it back over the other's change at the next keystroke
+anywhere in the form. Both editors therefore take from a change event
+only the field its `_target` names, and from a Save every posted field
+but those another client set after this page last changed them
+(`editing_stale`), unless this page's user is in that field now
+(`ReactiveProxyWeb.EditingPostedFields`). And they push the values
+another client changed in text and number fields as
+`editing:field-value` (`{node, field, input, from, to}`, `from` and `to`
+as this viewer sees them; `EditorSync.field_values/3` in either editor,
+also after a resync, from a diff against what the page showed);
+`EditingFocus` puts `to` into the control while it still holds `from`,
+that is while its user has not typed there. A condition's inputs, which
+send on blur or keyup rather than with the form, are pushed by their DOM
+id (`EditingPostedFields.condition_values/5`). A step's plugin settings
+are not pushed.
+
+*Who is in it.* The session knows its own clients (each joined pid,
+monitored) and sends `{:presence, clients}` when one joins or leaves,
+when one moves (`Session.focus/4`: the node it is in, `"meta"` for the
+pipeline's own fields or `"labels"` for a label, and the field in it,
+or nil), and when one starts or stops typing. A change to a field
+(`Editing.Fields.keys_of/1`) marks its client as typing in that field
+for `:editing_typing_ms` (3 seconds), renewed by each further change. A
+client entry is `%{id, name, client_kind, mode, focus, field, typing,
+remote}`; an agent is named by its API key (`ApiKey.from_actor/1`),
+never by the user behind it. None of this is persisted or logged.
+`Session.cursor/4` is lighter still: a client's mouse pointer
+(`%{"node", "field", "rx", "ry"}`, fractions of the box of the field or
+node under it, so it lands on the same spot on a screen of another size)
+or text caret (`%{"node", "field", "input", "offset"}`, `input` the
+index of the text control within the field, since a step's settings are
+one field with several), at most every 100 ms, is
+sent straight on to the other clients as `{:cursor, info}` and not kept
+at all.
+
+*Nothing is locked.* Two clients may change the same field; the later
+change wins, as between any two operations. A field is never held for
+the one typing in it: the signal of who is in a field and who is typing
+in it is what keeps two people from typing over each other. A step's
+plugin settings count as one field, `{id, "settings"}`, since they
+travel as one `set_settings` operation, and a condition as one field,
+`{eid, "condition"}`: the editor sends a changed row as one
+`replace_condition` (`Editing.Diff`), and an agent's `set_condition`
+lands in the same row.
+
+*One editor without the licence.* Without the `:collaborative_editing`
+gate (`Licensing`), a join to edit is refused with
+`{:editor_cap, names}` while another user edits, counting editors of
+other instances by their live `editing_clients` rows, read at the join.
+The same user may edit from a second tab. The refused client may join to
+watch. The gate is read at every join and never cached, so a licence
+that lapses throws nobody out; it only stops the next editor.
+
+*Other instances.* Every `:editing_heartbeat_ms` (15 seconds, the
+instance heartbeat's cadence) a session with clients upserts their
+`Editing.Client` rows (`editing_clients`: client id, `InstanceIdentity`
+id, name, kind, mode, focus, `last_seen`), deletes the tenant's rows not
+seen for 90 seconds, and reads the other instances' live rows of its
+document. Those clients appear in `{:presence, _}` with `remote: true`,
+up to about 30 seconds late, with the node they are in but not the field
+or whether they type. A join writes its row at once and a leave
+deletes it; a session that dies leaves rows the 90-second rule ignores.
+While another instance has clients, the session reads its draft row
+every `:editing_poll_ms` (5 seconds); a higher `rev` means another
+instance's session wrote it, and the session takes the row, adds a
+`"resynced"` entry to its activity and sends `{:resync, snapshot}`.
+Without other instances nothing polls.
+
+*The editor's side.* The `EditingFocus` hook
+(`assets/js/hooks/editing_focus.js`), on `#pipeline-editor-form`,
+reports where the user is: a click or a focus inside a
+`data-editing-node` sends `editing_focus` with that node and the closest
+`data-editing-field`, a field left for nothing else falls back to the
+node, and only a click outside every node sends `editing_blur`. The
+editor passes it on as `Session.focus/4`. The same hook sends the mouse
+position and the caret (`editing_cursor`, throttled to 100 ms; the Lua
+editor reports its caret to it with an `editing:caret` DOM event), and
+draws the others': the editor forwards each `{:cursor, info}` as the
+push event `editing:cursor`, with no render, and the hook places a named
+arrow or caret in an overlay inside the form, measuring a caret's place
+in a text field with a mirror element and handing carets in the Lua
+editor to CodeMirror (`editing:remote-carets`), which draws them as
+widgets. `PipelinesLive.EditingPresence`
+draws the heading's chips, the chips on a step card for everyone in that
+step, on each subsection heading of a card (*Id & description*,
+*Advanced*, the plugin's settings) and on each branch or catch, everyone
+in a field under it, and, on a field, who is in it and who is typing.
+`PipelinesLive.EditingInside` works out what a node, branch or catch sits
+in, for the signals on collapsed sections, cards and parts. A chip row
+shows the first client by name and the rest as `+N`, gives way to the
+title on a narrow header, and never changes its line's height, so
+presence never moves the page. A sync goes on
+past an operation refused as `:gone`, shows it on its node, and puts the
+session's value back. A join refused with `{:editor_cap, names}` joins
+again to watch; the editor is then read-only and tells the page
+(`{:pipeline_editor_watching, _}`), which hides its Update buttons, until
+*Start editing* rejoins it as an editor once no other editor is left.
+
+*Agents.* An MCP agent has no process to send to, so it joins as a lease
+client (`join(…, lease: true)`, client id `mcp:<uuid>`): it receives
+nothing and asks instead. Each of its calls renews a five-minute lease
+(`:editing_lease_ms`) and counts against 20 calls a second
+(`:editing_rate_per_s`); the heartbeat drops a lease not renewed, as a
+`:DOWN` drops a process client. To answer "what changed since revision
+N" the session keeps the last 500 applied operations, with their values,
+in memory (`:editing_ops_history`): `changes_since/3` returns those after
+N, and `apply_many/4` applies up to 100 operations each on its own and
+returns the others' since the revision the agent names. A save, *Take
+theirs*, a discard or a resync starts the history over, and a revision
+older than it gets the whole snapshot. An agent is named by its API key
+and is left out of the one-editor licence limit, which counts people.
+`Mcp.EditingTools` puts the seven MCP tools on top: the token is the
+session key and client id, URL-safe Base64, with no secret. Every call
+checks it against the caller's tenant and asks the session
+(`Session.held_by?/3`) whether the caller joined as that client: the
+same user with the same API key. Client ids are listed to every
+participant, watchers included, so a token built from another agent's
+id is refused as `editing_session_gone`; `Sessions.list/1` finds the drafts people are in from the
+live `editing_clients` rows (any instance) and the local sessions, and
+`Sessions.participants/3` is what makes `update_pipeline` (and
+`update_test`) refuse with `editing_session_open` unless `force: true`.
+
+*Tests.* A test (`Testing.Test`) is edited in the same kind of session,
+keyed `{tenant_id, :test, document_id}`. What differs is the kind's
+module, `Editing.Kind.module/1`: `Editing.Kinds.Pipeline` and
+`Editing.Kinds.Test` say how to read, check and save the stored document,
+which document and diff modules to use, which version resource names the
+last saver, and which topic says the document changed. The test's
+document is an `Editing.TestDocument`: the test's own fields (binary
+bodies as base64, `assertions` as one value; the fields the system writes,
+such as `last_executed_at` and `update_available`, are left out, so a
+save never writes them), the conditions as a list with `"_eid"`, the
+response headers as rows with an `"id"`, `name`, `value` and `enabled`
+(stored, as the editor's Save always stored them, as a flat `name =>
+value` map of the enabled rows with a name; a mock's reserved headers are
+dropped on reading), and the request headers and query parameters as
+`name => value` maps, the name being the identity. Its operations are
+`set_field`, the condition operations, `add_header` / `remove_header` /
+`set_header`, `set_entry` / `remove_entry` / `rename_entry` and the label
+operations; `Editing.TestDiff` sends a condition or a header row field
+by field, never whole, so an editor never sends a value it did not
+change. A save writes only the fields that differ from the stored test
+(`TestDocument.changed_fields/2`), with `expected_updated_at`
+(`Testing.Validations.ExpectedUpdatedAt`, refusing with
+`Testing.Errors.StaleTest`). `Testing.Changes.BroadcastTestChange` sends
+`{:test_changed, tenant_id, id}` after a create or update and
+`{:tests_deleted, tenant_id, [id]}` after a destroy on
+`"tests:<tenant_id>"`, which the session hears as a pipeline's hears
+`"pipelines:<tenant_id>"`; a destroy also drops the draft
+(`Pipelines.Changes.DiscardEditingDraft` with `kind: :test`). The live
+save check of a test runs only checks without side effects (building a
+`Test` changeset writes a large body to a file): the host pattern, and
+each response header row's name, which also refuses the save
+(`Kinds.Test.refuse_save/1`). An `editing_session_open` refusal of
+`update_test` and `update_pipeline` comes from `Mcp.DraftGuard`, and the
+MCP editing tools take `kind: "test"`, cutting a body over 64 KiB from
+their results.
+
+`TestsLive.Editor` is a client the way the pipeline editor is: it joins
+on its connected render, keeps its own working copy, and after every
+event sends the difference (`TestDiff`) to the session. What it compares
+is the test as its viewer may see it. The draft holds real values, and a
+viewer who may not see the tenant's masked values is shown them masked
+(`TestsLive.EditorSync.display_doc/2`), so the editor keeps `shown`, the
+masked document it last showed, as the base of each diff: a value the
+viewer did not touch is never sent, and a mask token reaches the draft
+only where the viewer edited that field (`RestoreMaskedWrites` restores
+or refuses it at Save; a rename of a masked header, entry or condition
+key sends the token with it, `EditorSync.guard_masked_renames/3`). Another
+client's operations refresh only the places they touched (`follow/3`),
+and *Changes in this draft* is masked the same way (`mask_items/2`). A
+condition keeps its editor key by `"_eid"` and a response header row by
+its `"id"`, so an input nobody else touched keeps its DOM id; the
+document remembers the key each condition was stored under (`"_key"`),
+so a save never renames stored condition keys. A body upload is consumed
+at Save and the commit runs inside the consume callback. A member who
+may not write tests, or a second editor without the licence, watches:
+the form is disabled and `TestsLive` hides Save (`{:test_editor_watching,
+_}`). Save keeps the editor open (`{:test_saved, {:kept_open, _}}`; a new
+test `{:created_open, _}`, patched to its edit route), and Close warns
+while the draft is dirty, as for pipelines. The tests list shows the
+**Draft** badge and *Discard* from `Sessions.drafts(tenant_id, :test)`.
+
+In tests a session inherits its opener's `$callers` and settings-cache
+instance (`SettingsCache.instance_pdict_entries/0`), as a Task would, so
+it reaches the opener's sandboxed connection.
+
 === Bounded queries
 
 Traffic tables are bounded in the query, never sliced in memory. Three

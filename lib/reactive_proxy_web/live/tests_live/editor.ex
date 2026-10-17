@@ -1,4 +1,57 @@
 defmodule ReactiveProxyWeb.TestsLive.Editor do
+  @moduledoc """
+  The test editor: a mock's, spy's or probe's fields, conditions,
+  response and assertions, in the page's modal (`TestsLive`).
+
+  ## Editing together
+
+  The editor is a client of the test's editing session
+  (`ReactiveProxy.Editing.Session`, kind `:test`): the session holds the
+  working copy as an `Editing.TestDocument` in a draft row, so it
+  survives a reload and is shared by everyone with the test open. The
+  editor keeps its state for the page and changes it as it always has;
+  after each event (`handle_event/3`, but for `@unsynced_events`) it sends
+  the difference to the session (`TestsLive.EditorSync`,
+  `Editing.TestDiff`), and rebuilds its state from another client's
+  operations. Without a session (a page not connected yet, a session that
+  could not be reached) it edits and saves on its own, as before.
+
+  What it compares is what the viewer is shown: for a viewer who may not
+  see the tenant's masked values, the session's document masked the way
+  the editor has always masked a stored test (`EditorSync.display_doc/2`).
+  A value the viewer did not touch is never sent, so a mask token is only
+  ever written where the viewer edited that field; the save passes
+  `masked_write_source` on to `Testing.Changes.RestoreMaskedWrites`, which
+  remains the last guard. *Changes in this draft* is masked the same way.
+
+  Save keeps the editor open: a saved test's page holds the stored test
+  (`{:test_saved, {:kept_open, test}}`), a created one opens again at its
+  edit route (`{:test_saved, {:created_open, test}}`) in the test's own
+  session. An uploaded body file is imported at Save and its fields
+  become part of the draft before the save runs. *Save and close* (the
+  page's close warning) sends the old `{:test_saved, action, test}`.
+
+  The header (`#editing-presence`) shows everyone in the session; the
+  `EditingFocus` hook on the form reports where this client is
+  (`data-editing-node` / `data-editing-field`: `"meta"` and a
+  `TestDocument` field, a condition's editing id and `"condition"`, a
+  response header row's id and `"header"`, `"request_headers"` /
+  `"query_params"` and a name, `"labels"` and a key) and draws the
+  others' pointers and carets (`#editing-cursors`). Field chips are drawn
+  over the page; presence never moves it. Under the form, *Changes in
+  this draft* and *Activity* (`PipelinesLive.EditingPanels`).
+
+  A member who may not change tests (`read_only_access`) watches, and so
+  does a second editor without the `:collaborative_editing` gate
+  (`#editing-watching`, with *Start editing* once nobody else edits):
+  `read_only` disables every field (`#test-editor-fields`) and the page
+  hides Save (`{:test_editor_watching, read_only?}`). *Saved outside this
+  editor* (`#editing-diverged`) offers *Take theirs* and *Overwrite*,
+  each confirmed in the page; *Discard draft* sits on the draft note.
+
+  Removing a diff ignore rule changes the draft, like any field: it is
+  stored at Save.
+  """
   use ReactiveProxyWeb, :live_component
 
   import ReactiveProxyWeb.Components.VariableInput
@@ -8,6 +61,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Compression
   alias ReactiveProxy.DataMasker
+  alias ReactiveProxy.Editing.Session
+  alias ReactiveProxy.Editing.Sessions
+  alias ReactiveProxy.Editing.TestDiff
+  alias ReactiveProxy.Editing.TestDocument
   alias ReactiveProxy.ErrorMessage
   alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Proxy.HttpExchange
@@ -16,6 +73,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   alias ReactiveProxy.Testing
   alias ReactiveProxy.Testing.ConditionEvaluator
   alias ReactiveProxy.Testing.Environment
+  alias ReactiveProxy.Testing.IgnoreRuleMatcher
   alias ReactiveProxy.Testing.TestFromExchange
   alias ReactiveProxy.Testing.TestMasking
   alias ReactiveProxy.Testing.TestMatcher
@@ -25,8 +83,33 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   alias ReactiveProxyWeb.Components.HostPatternField
   alias ReactiveProxyWeb.Components.MaskedValue
   alias ReactiveProxyWeb.Components.ProxyUserCondition
+  alias ReactiveProxyWeb.EditingFeedback
+  alias ReactiveProxyWeb.EditingPostedFields
   alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
+  alias ReactiveProxyWeb.PipelinesLive.EditingPanels
+  alias ReactiveProxyWeb.PipelinesLive.EditingPresence
+  alias ReactiveProxyWeb.TestsLive.EditorSync
   alias ReactiveProxyWeb.TestWriteAccess
+
+  # What a read-only editor still answers: reads, the masked values' eye
+  # (checked again on its own), where this client is in the editing
+  # session, and *Start editing* (which checks for itself that it may).
+  @read_only_events ~w(toggle_ignore_rules toggle_history reveal_masked_value hide_masked_value
+    editing_focus editing_blur editing_cursor editing_start_editing
+    toggle_change_diff toggle_activity_all editing_mark_seen editing_mark_open)
+
+  # Events that change nothing the editing session holds: reads, buffers
+  # that are not the test yet, and Save and the session's own buttons,
+  # which talk to the session themselves.
+  @unsynced_events @read_only_events ++
+                     ~w(save set_exchange_id_input cancel_body_upload
+                        editing_confirm_resolve editing_take_theirs editing_overwrite
+                        editing_discard_ask editing_discard_cancel editing_discard
+                        editing_discard_close)
+
+  # The Activity panel keeps as many entries as the session's snapshot
+  # carries.
+  @activity_kept 50
 
   # Helper functions for JSONPath and XPath extraction
 
@@ -199,10 +282,6 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       process_path_extraction(updated_condition, field, value, exchange_data)
 
     updated_test = Map.put(test, :conditions, Map.put(conditions, key, updated_condition))
-
-    # Send the updated test to the parent immediately, and keep the working
-    # copy across parent-triggered update/2 calls.
-    send(self(), {:update_test_conditions, updated_test})
 
     socket
     |> assign(:local_test, updated_test)
@@ -774,7 +853,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   defp header_rows(headers, masking, tenant_id) do
     headers
-    |> Enum.sort()
+    |> EditorSync.ordered_headers()
     |> Enum.map(fn {key, header} ->
       Map.get(header, "name", "")
       |> value_row(
@@ -994,7 +1073,17 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
      )}
   end
 
+  # A message of the editing session, forwarded by the page (`TestsLive`):
+  # the session sends to the page's process. One of a session this editor
+  # is not in (a new test's, just created) is not about it.
   @impl true
+  def update(%{editing_message: message} = assigns, socket) do
+    case {assigns[:editing_key], socket.assigns[:editing]} do
+      {key, %{key: current}} when not is_nil(key) and key != current -> {:ok, socket}
+      _ -> {:ok, on_session_message(socket, message)}
+    end
+  end
+
   def update(%{test: test} = assigns, socket) do
     Logger.debug("[TestEditor.update] ===== UPDATE CALLED =====")
     log_incoming_test(test)
@@ -1004,6 +1093,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     {should_update_test, current_test} =
       socket |> working_copy(assigns, local_test) |> determine_should_update(test)
+
+    # Another test, or the same one under another tenant: the session the
+    # editor was in is not this one's.
+    socket = if should_update_test, do: leave_session(socket), else: socket
 
     socket = maybe_assign_masking(socket, assigns, test, should_update_test)
 
@@ -1058,6 +1151,30 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       else
         assign_new(socket, :response_body_file, fn -> nil end)
       end
+
+    socket =
+      socket
+      |> assign_new(:editing, fn -> nil end)
+      |> assign_new(:editing_diverged, fn -> nil end)
+      |> assign_new(:editing_confirm, fn -> nil end)
+      |> assign_new(:editing_discard_confirm, fn -> false end)
+      |> assign_new(:editing_dirty, fn -> false end)
+      |> assign_new(:editing_clients, fn -> [] end)
+      |> assign_new(:editing_activity, fn -> [] end)
+      |> assign_new(:editing_activity_all, fn -> false end)
+      |> assign_new(:editing_changes, fn -> [] end)
+      |> assign_new(:editing_change_open, fn -> MapSet.new() end)
+      |> assign_new(:editing_focus, fn -> nil end)
+      |> assign_new(:editing_stale, fn -> MapSet.new() end)
+      |> assign_new(:editing_feedback, fn -> nil end)
+      |> assign_new(:editing_mark_open, fn -> nil end)
+      |> assign_new(:editing_changes, fn -> [] end)
+      |> assign_new(:editing_watching, fn -> nil end)
+      |> assign_new(:editing_can_start, fn -> false end)
+      |> assign_new(:session_errors, fn -> %{} end)
+      |> assign_read_only_access(should_update_test)
+      |> join_session(test)
+      |> put_read_only()
 
     Logger.debug("[TestEditor.update] ===== UPDATE END =====")
     {:ok, socket}
@@ -1342,7 +1459,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       Map.has_key?(socket.assigns, :tenant_id) and
         socket.assigns.tenant_id != assigns.tenant_id
 
-    if tenant_changed?, do: nil, else: local_test || Map.get(socket.assigns, :test)
+    if tenant_changed?, do: nil, else: Map.get(socket.assigns, :test) || local_test
   end
 
   defp maybe_assign_masking(socket, assigns, test, true),
@@ -1495,18 +1612,837 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     |> assign_body_matching(assigns.tenant_id)
   end
 
-  defp update_socket_for_test(socket, _assigns, _test, local_test, false) do
-    socket =
-      if local_test do
-        Logger.debug("[TestEditor.update] Using local_test to force re-render")
-        assign(socket, :test, local_test)
-      else
-        Logger.debug("[TestEditor.update] No local_test, keeping existing socket")
-        socket
-      end
+  # The same test again (the page re-rendered): the working copy stays as
+  # the editor holds it. In an editing session it is the truth, and the
+  # page's copy of the test is the one it opened on.
+  defp update_socket_for_test(socket, _assigns, _test, _local_test, false) do
+    assign_new(socket, :add_request_assertion_select, fn -> "" end)
+  end
+
+  # ── the editing session (feature 055, phase 4) ──────────────────────────
+  #
+  # The test lives in an editing session (`ReactiveProxy.Editing.Session`,
+  # kind `:test`) while the editor is open: its working copy is written to
+  # a draft row on every change, survives a reload, and is what Save
+  # stores. The editor keeps its own state for the page and changes it as
+  # before; after each change `sync_session/1` sends the difference
+  # (`EditorSync`, `Editing.TestDiff`). A page that is not connected yet,
+  # or a session that could not be reached, edits without one and saves as
+  # before.
+
+  # Who may change tests: read when the editor opens on a test, and after a
+  # tenant switch. A member who may not edits nothing and watches.
+  defp assign_read_only_access(socket, reread?) do
+    if reread? or not Map.has_key?(socket.assigns, :read_only_access) do
+      access = TestWriteAccess.check(socket.assigns[:current_user], socket.assigns[:tenant_id])
+      assign(socket, :read_only_access, not TestWriteAccess.granted?(access))
+    else
+      socket
+    end
+  end
+
+  defp join_session(socket, given) do
+    cond do
+      socket.assigns[:editing] -> socket
+      not connected?(socket) -> socket
+      is_nil(socket.assigns[:tenant_id]) -> socket
+      true -> do_join_session(socket, given)
+    end
+  end
+
+  defp do_join_session(socket, given) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+    id = Map.get(given, :id)
+
+    key =
+      if id,
+        do: Sessions.key(tenant_id, :test, id),
+        else: Sessions.new_key(tenant_id, :test)
+
+    mode = if socket.assigns.read_only_access, do: :watch, else: :edit
+
+    with {:ok, pid} <- Sessions.open(key, seed: seed(given)),
+         {:ok, client_id, snapshot, watching} <- join_as(pid, user, mode) do
+      shown = shown_of(snapshot.document, socket.assigns.masking)
+
+      socket
+      |> assign(:editing, %{
+        pid: pid,
+        client_id: client_id,
+        key: key,
+        doc: snapshot.document,
+        shown: shown,
+        rev: snapshot.rev
+      })
+      |> assign(:editing_watching, watching)
+      |> put_read_only()
+      |> assign_snapshot_state(snapshot)
+      |> show_document(shown)
+    else
+      error ->
+        Logger.error(
+          "TestsLive.Editor: no editing session for #{inspect(key)}, editing without one: " <>
+            inspect(error)
+        )
+
+        assign(socket, :editing, nil)
+    end
+  catch
+    :exit, reason ->
+      Logger.error("TestsLive.Editor: the editing session did not answer: #{inspect(reason)}")
+      assign(socket, :editing, nil)
+  end
+
+  # Joins in `mode`. Without the `:collaborative_editing` gate a session
+  # takes one editing user, and a member who may not change tests is
+  # refused as an editor: either way the editor watches instead and names
+  # who edits (`watching`, nil when editing; empty when nobody does).
+  defp join_as(pid, user, mode) do
+    case Session.join(pid, user, mode: mode) do
+      {:ok, client_id, snapshot} ->
+        {:ok, client_id, snapshot, if(mode == :watch, do: editors(snapshot.clients))}
+
+      {:error, {:editor_cap, names}} ->
+        Logger.warning(
+          "TestsLive.Editor: #{Enum.join(names, ", ")} edits this test and the licence allows one editor, watching"
+        )
+
+        case Session.join(pid, user, mode: :watch) do
+          {:ok, client_id, snapshot} -> {:ok, client_id, snapshot, names}
+          other -> other
+        end
+
+      {:error, :denied} when mode == :edit ->
+        Logger.warning("TestsLive.Editor: editing this test was refused, watching")
+
+        case Session.join(pid, user, mode: :watch) do
+          {:ok, client_id, snapshot} -> {:ok, client_id, snapshot, editors(snapshot.clients)}
+          other -> other
+        end
+
+      other ->
+        other
+    end
+  end
+
+  defp editors(clients) do
+    for client <- clients, to_string(client.mode) == "edit", do: client.name
+  end
+
+  defp leave_session(%{assigns: %{editing: %{} = editing}} = socket) do
+    session_call(fn -> Session.leave(editing.pid, editing.client_id) end)
 
     socket
-    |> assign_new(:add_request_assertion_select, fn -> "" end)
+    |> assign(:editing, nil)
+    |> assign(:editing_watching, nil)
+    |> assign(:editing_clients, [])
+  end
+
+  defp leave_session(socket), do: socket
+
+  # The editor is read-only for a member who may not change tests
+  # (`read_only_access`) and while it watches someone else edit. The page,
+  # whose Save button sits outside the component, hears when that changes.
+  defp put_read_only(socket) do
+    read_only? =
+      Map.get(socket.assigns, :read_only_access, false) or
+        not is_nil(socket.assigns[:editing_watching])
+
+    if socket.assigns[:editing_read_only_told] != read_only?,
+      do: send(self(), {:test_editor_watching, read_only?})
+
+    socket
+    |> assign(:read_only, read_only?)
+    |> assign(:editing_read_only_told, read_only?)
+  end
+
+  # Whether the draft has unsaved changes. The page, whose Close sits
+  # outside the component and asks first while it has, hears when it
+  # changes.
+  defp put_dirty(socket, dirty?) do
+    if socket.assigns[:editing_dirty_told] != dirty?,
+      do: send(self(), {:test_editor_dirty, dirty?})
+
+    socket
+    |> assign(:editing_dirty, dirty?)
+    |> assign(:editing_dirty_told, dirty?)
+  end
+
+  # What a test not saved yet starts with: what the page gave the editor
+  # (a seed from an exchange, or a blank one), with the condition a new
+  # mock gets when it has none. A saved test starts from its row.
+  defp seed(given) do
+    if is_nil(Map.get(given, :id)) do
+      conditions =
+        given
+        |> Map.get(:conditions)
+        |> list_to_map_for_ui()
+        |> maybe_add_default_mock_condition(given)
+
+      given
+      |> Map.take(Enum.map(TestDocument.fields(), &String.to_existing_atom/1))
+      |> Map.merge(%{
+        conditions: conditions,
+        response_headers: Map.get(given, :response_headers) || %{},
+        request_headers: Map.get(given, :request_headers) || %{},
+        query_params: Map.get(given, :query_params) || %{},
+        labels: Map.get(given, :labels) || %{}
+      })
+      |> Map.reject(fn {_field, value} -> is_nil(value) end)
+    else
+      %{}
+    end
+  end
+
+  # The comparison's base for the session's document: as this viewer is
+  # shown it (`EditorSync`).
+  defp shown_of(doc, masking),
+    do: doc |> EditorSync.display_doc(masking.scope) |> EditorSync.normalize()
+
+  defp assign_snapshot_state(socket, snapshot) do
+    socket
+    |> assign(:editing_diverged, snapshot.diverged)
+    |> assign(:editing_confirm, nil)
+    |> assign(:editing_discard_confirm, false)
+    |> put_dirty(snapshot.dirty)
+    |> assign(:editing_clients, snapshot.clients)
+    |> assign(:editing_activity, Map.get(snapshot, :activity, []))
+    |> assign_changes(Map.get(snapshot, :changes, []))
+    |> assign(:session_errors, Map.get(snapshot, :errors, %{}))
+    |> assign_can_start()
+  end
+
+  # A watcher may start editing once nobody else edits, here or on another
+  # instance, unless it may not change tests at all.
+  defp assign_can_start(socket) do
+    me = socket.assigns.editing && socket.assigns.editing.client_id
+
+    can? =
+      not is_nil(socket.assigns.editing_watching) and not socket.assigns.read_only_access and
+        not Enum.any?(socket.assigns.editing_clients, fn client ->
+          client.id != me and to_string(client.mode) == "edit"
+        end)
+
+    assign(socket, :editing_can_start, can?)
+  end
+
+  # The draft's changes (`Editing.TestDraftDiff`), their values masked as
+  # the rest of the editor shows them; a diff left open stays open while
+  # its item is still there.
+  defp assign_changes(socket, items) when is_list(items) do
+    items = EditorSync.mask_items(items, socket.assigns.masking.scope)
+    keys = MapSet.new(items, & &1.key)
+
+    socket
+    |> assign(:editing_changes, items)
+    |> update(:editing_change_open, &MapSet.intersection(&1, keys))
+  end
+
+  # The working copy from the document this editor shows (`shown`),
+  # keeping the keys of the conditions and header rows it already showed,
+  # and what follows from it: the bodies' masking, the stored body file,
+  # the linked exchange and the conditions' match against it.
+  defp show_document(socket, shown) do
+    before = socket.assigns.test
+    test = EditorSync.state_from_doc(shown, before)
+
+    socket
+    |> assign(:test, test)
+    |> assign(:body_masking, body_masking(real_bodies(socket), socket.assigns.masking.tenant_id))
+    |> then(fn socket ->
+      if body_file_moved?(before, test), do: assign_response_body_file(socket), else: socket
+    end)
+    |> then(fn socket ->
+      if Map.get(before, :created_from_request_id) != Map.get(test, :created_from_request_id),
+        do:
+          assign(
+            socket,
+            :exchange_data,
+            get_exchange_data(test, socket.assigns.tenant_id, socket.assigns.current_user)
+          ),
+        else: socket
+    end)
+    |> then(fn socket ->
+      if Map.get(before, :conditions) != test.conditions or
+           Map.get(before, :created_from_request_id) != Map.get(test, :created_from_request_id),
+         do:
+           assign(
+             socket,
+             :condition_match_status,
+             build_condition_match_status(socket, socket.assigns.exchange_data)
+           ),
+         else: socket
+    end)
+  end
+
+  # The bodies as the session holds them: what their masking is worked out
+  # from (`body_masking/2`), never what the form shows.
+  defp real_bodies(%{assigns: %{editing: %{doc: doc}}}) do
+    Map.new(@body_fields, &{&1, doc[Atom.to_string(&1)]})
+  end
+
+  defp real_bodies(socket), do: socket.assigns.test
+
+  defp body_file_moved?(before, test) do
+    Map.get(before, :response_body_file_path) != Map.get(test, :response_body_file_path) or
+      to_string(Map.get(before, :response_storage_type)) !=
+        to_string(Map.get(test, :response_storage_type))
+  end
+
+  # The document the working copy stands for. A file-backed mock's
+  # "Replace body" box starts empty: left empty (or emptied again) it keeps
+  # the stored file (`drop_blank_body_replacement/2`), so the draft holds
+  # no inline body for it.
+  defp wanted_doc(socket) do
+    wanted = EditorSync.wanted_doc(socket.assigns.test)
+    text = wanted["response_text_body"]
+
+    if to_string(wanted["response_storage_type"]) == "file" and is_binary(text) and
+         String.trim(text) == "",
+       do: Map.put(wanted, "response_text_body", nil),
+       else: wanted
+  end
+
+  # Sends the editor's changes to the session.
+  defp sync_session(%{assigns: %{editing: %{} = editing, read_only: false}} = socket) do
+    socket = assign(socket, :test, EditorSync.assign_ids(socket.assigns.test))
+    wanted = wanted_doc(socket)
+
+    ops =
+      editing.shown
+      |> TestDiff.diff(wanted)
+      |> EditorSync.guard_masked_renames(wanted, socket.assigns.masking.permitted)
+
+    socket = update(socket, :editing_stale, &forget_stale(&1, ops))
+
+    case send_ops(editing, ops) do
+      {:ok, _rev, _refused} when ops == [] ->
+        socket
+
+      {:ok, rev, []} when rev == editing.rev + length(ops) ->
+        socket
+        |> assign(:editing, %{
+          editing
+          | doc: doc_with(editing.doc, ops),
+            shown: doc_with(editing.shown, ops),
+            rev: rev
+        })
+        |> put_dirty(true)
+
+      # Another client's operation landed in between, or one of these was
+      # refused (a row removed meanwhile): the session's copy is the one
+      # to go on from.
+      {:ok, _rev, refused} ->
+        if refused != [],
+          do:
+            Logger.warning(
+              "TestsLive.Editor: the editing session refused #{inspect(Enum.map(refused, &elem(&1, 1)))}, reloading its copy"
+            )
+
+        resync(socket)
+
+      {:error, reason} ->
+        Logger.warning(
+          "TestsLive.Editor: the editing session refused a change (#{inspect(reason)}), reloading its copy"
+        )
+
+        resync(socket)
+    end
+  end
+
+  defp sync_session(socket), do: socket
+
+  # Sends the operations in order. A refusal of one operation (a row
+  # already gone) does not stop the others; any other refusal does.
+  defp send_ops(editing, ops) do
+    ops
+    |> Enum.reduce_while({:ok, editing.rev, []}, fn op, {:ok, last, refused} ->
+      case Session.apply(editing.pid, editing.client_id, op) do
+        {:ok, rev} ->
+          {:cont, {:ok, rev, refused}}
+
+        {:error, :gone = reason} ->
+          Logger.warning(
+            "TestsLive.Editor: the editing session refused #{inspect(op["type"])}: #{inspect(reason)}"
+          )
+
+          {:cont, {:ok, last, [{op, reason} | refused]}}
+
+        {:error, reason} ->
+          {:halt, {:error, reason}}
+      end
+    end)
+    |> case do
+      {:ok, rev, refused} -> {:ok, rev, Enum.reverse(refused)}
+      error -> error
+    end
+  catch
+    :exit, reason -> {:error, {:session_down, reason}}
+  end
+
+  defp doc_with(doc, ops) do
+    Enum.reduce(ops, doc, fn op, doc ->
+      case TestDocument.apply(doc, op) do
+        {:ok, doc, _applied} ->
+          doc
+
+        {:error, reason} ->
+          Logger.warning(
+            "TestsLive.Editor: an operation does not apply to the copy: #{inspect(op["type"])} #{inspect(reason)}"
+          )
+
+          doc
+      end
+    end)
+  end
+
+  # Throws the editor's copy away for the session's.
+  defp resync(%{assigns: %{editing: %{} = editing}} = socket) do
+    snapshot = Session.snapshot(editing.pid)
+    take_snapshot(socket, snapshot)
+  catch
+    :exit, reason ->
+      Logger.error(
+        "TestsLive.Editor: the editing session is gone (#{inspect(reason)}), joining again"
+      )
+
+      socket |> assign(:editing, nil) |> join_session(socket.assigns.test)
+  end
+
+  defp resync(socket), do: socket
+
+  defp take_snapshot(socket, snapshot) do
+    editing = socket.assigns.editing
+    shown = shown_of(snapshot.document, socket.assigns.masking)
+
+    # What changed against what this page showed, as the operations that
+    # would have done it: the same marks and pushes as another client's ops.
+    changed = if editing[:shown], do: TestDiff.diff(editing.shown, shown), else: []
+
+    socket
+    |> assign(:editing, %{editing | doc: snapshot.document, shown: shown, rev: snapshot.rev})
+    |> update(:editing_stale, &MapSet.union(&1, MapSet.new(EditorSync.fields_set(changed))))
+    |> assign_snapshot_state(snapshot)
+    |> show_document(shown)
+    |> push_field_values(
+      EditorSync.field_values(editing[:shown] || %{}, shown, changed) ++
+        condition_values(socket, editing[:shown] || %{}, shown, changed)
+    )
+  end
+
+  defp on_session_message(%{assigns: %{editing: nil}} = socket, _message), do: socket
+
+  defp on_session_message(%{assigns: assigns} = socket, _message)
+       when not is_map_key(assigns, :editing), do: socket
+
+  defp on_session_message(socket, {:ops, rev, entries}) do
+    editing = socket.assigns.editing
+
+    cond do
+      # Our own, already applied when they were sent.
+      rev <= editing.rev ->
+        socket
+
+      rev - length(entries) == editing.rev ->
+        ops = Enum.map(entries, & &1.op)
+        doc = doc_with(editing.doc, ops)
+        display = shown_of(doc, socket.assigns.masking)
+        shown = EditorSync.follow(editing.shown, display, ops)
+
+        socket
+        |> assign(:editing, %{editing | doc: doc, shown: shown, rev: rev})
+        |> update(:editing_stale, &MapSet.union(&1, MapSet.new(EditorSync.fields_set(ops))))
+        |> put_dirty(true)
+        |> show_document(shown)
+        |> push_field_values(
+          EditorSync.field_values(editing.shown, shown, ops) ++
+            condition_values(socket, editing.shown, shown, ops)
+        )
+        |> EditingFeedback.after_ops(entries, doc)
+
+      true ->
+        resync(socket)
+    end
+  end
+
+  defp on_session_message(socket, {:resync, snapshot}), do: take_snapshot(socket, snapshot)
+
+  defp on_session_message(socket, {:diverged, info}),
+    do: socket |> assign(:editing_diverged, info) |> assign(:editing_confirm, nil)
+
+  defp on_session_message(socket, {:presence, clients}) do
+    socket
+    |> assign(:editing_clients, clients)
+    |> assign_can_start()
+    |> push_event("editing:clients", %{
+      ids: Enum.map(clients, & &1.id),
+      typing: for(client <- clients, client[:typing], do: client.id)
+    })
+    |> EditingFeedback.after_presence(clients, socket.assigns.editing.doc)
+  end
+
+  # Another client's pointer or caret: straight on to the EditingFocus
+  # hook, which draws it. No assign, no render.
+  defp on_session_message(socket, {:cursor, info}) do
+    push_event(socket, "editing:cursor", %{
+      client_id: info.client_id,
+      name: info.name,
+      kind: info.kind,
+      position: info.position,
+      color: EditingPresence.solid_color(info.client_id)
+    })
+  end
+
+  defp on_session_message(socket, {:activity, entries}),
+    do: update(socket, :editing_activity, &Enum.take(&1 ++ entries, -@activity_kept))
+
+  defp on_session_message(socket, {:changes, items}), do: assign_changes(socket, items)
+
+  defp on_session_message(socket, {:errors, errors}), do: assign(socket, :session_errors, errors)
+
+  defp on_session_message(socket, {:committed, _info}) do
+    socket
+    |> put_dirty(false)
+    |> assign(:editing_confirm, nil)
+    |> assign(:editing_discard_confirm, false)
+  end
+
+  defp on_session_message(socket, :discarded) do
+    socket
+    |> assign(:editing, nil)
+    |> assign(:form_error, "This test was deleted, or its draft discarded, elsewhere.")
+  end
+
+  defp on_session_message(socket, _message), do: socket
+
+  # The session's live save check by where it is: the host pattern, or a
+  # response header row by its id.
+  defp session_errors_for(errors, where) when is_map(errors), do: Map.get(errors, where, [])
+  defp session_errors_for(_errors, _where), do: []
+
+  # Where this client is: the EditingFocus hook reports the field (or
+  # node) with the focus; the session shows it to the others. Nothing is
+  # held: the others' fields stay enabled and the last change wins.
+  # A field's own change since another client set it makes it this page's
+  # again (`EditorSync.take_posted/3`).
+  defp forget_stale(stale, ops),
+    do: MapSet.difference(stale, MapSet.new(EditorSync.fields_set(ops)))
+
+  # Another client's values into the fields this page shows: LiveView leaves
+  # a focused input's value alone, so `EditingFocus` sets it while the user
+  # has not typed there (`EditorSync.field_values/3`).
+  # A condition's inputs by their DOM ids (`condition-<key>-<field>`), the
+  # keys those conditions had on this page before the change.
+  defp condition_values(socket, before, after_ops, ops) do
+    key_of = EditingPostedFields.keys_by_eid(Map.get(socket.assigns.test, :conditions) || %{})
+    EditingPostedFields.condition_values(before, after_ops, ops, key_of, "condition-")
+  end
+
+  defp push_field_values(socket, []), do: socket
+
+  defp push_field_values(socket, values),
+    do: push_event(socket, "editing:field-value", %{values: values})
+
+  defp move_focus(%{assigns: %{editing: nil}} = socket, _node, _field),
+    do: assign(socket, :editing_focus, nil)
+
+  defp move_focus(socket, node, field) do
+    %{editing: editing, editing_focus: old} = socket.assigns
+    new = if node, do: {node, field}
+
+    if new == old do
+      socket
+    else
+      Session.focus(editing.pid, editing.client_id, node, field)
+      assign(socket, :editing_focus, new)
+    end
+  end
+
+  defp session_call(fun) do
+    fun.()
+  catch
+    :exit, reason ->
+      Logger.error("TestsLive.Editor: the editing session did not answer: #{inspect(reason)}")
+      {:error, {:session_down, reason}}
+  end
+
+  defp field_param(field) when is_binary(field) and field != "", do: field
+  defp field_param(_field), do: nil
+
+  # Save, through the session: the form's fields and the editor's last
+  # changes first, an uploaded body file imported into the draft, then the
+  # session stores the working copy. Refused, the editor stays as it is.
+  defp session_save(socket, test_params, close?) do
+    test_params =
+      EditorSync.take_posted(test_params, :save,
+        stale: socket.assigns.editing_stale,
+        focus: socket.assigns.editing_focus
+      )
+
+    socket =
+      socket
+      |> put_form_params(test_params)
+      |> update(:test, &put_blank_defaults(&1, test_params))
+
+    test = socket.assigns.test
+
+    case validate_response_headers(test.response_headers, test) do
+      {:error, invalid_headers} ->
+        Logger.warning(
+          "TestsLive.Editor: save refused, invalid response headers #{inspect(invalid_headers)}"
+        )
+
+        {:noreply,
+         socket
+         |> sync_session()
+         |> assign(
+           :form_error,
+           "Cannot save test with invalid headers: #{Enum.join(invalid_headers, ", ")}. " <>
+             "Please fix or remove the invalid headers before saving."
+         )}
+
+      :ok ->
+        case check_body_upload(socket) do
+          {:ok, socket, :no_upload} ->
+            socket |> sync_session() |> commit(close?)
+
+          {:ok, socket, :upload} ->
+            socket |> sync_session() |> save_with_upload(close?)
+
+          {:error, socket, message} ->
+            {:noreply, socket |> sync_session() |> assign(:form_error, message)}
+        end
+    end
+  end
+
+  # A number field cleared before Save takes its default, as Save has
+  # always stored it (`prepare_test_params/1`).
+  @blank_defaults %{"priority" => 100, "status_code" => 200, "response_delay_ms" => 0}
+
+  defp put_blank_defaults(test, test_params) do
+    Enum.reduce(@blank_defaults, test, fn {field, default}, test ->
+      case Map.fetch(test_params, field) do
+        {:ok, value} when is_binary(value) ->
+          if String.trim(value) == "",
+            do: Map.put(test, String.to_existing_atom(field), default),
+            else: test
+
+        _ ->
+          test
+      end
+    end)
+  end
+
+  # The uploaded body file is copied into the tenant's mock directory and
+  # becomes the draft's body (`uploaded_body_params/3`): its path, size and
+  # storage type are synced like any field, and the save runs inside the
+  # upload's consume callback. Refused, the draft's body goes back to what
+  # it was, the copy is deleted and the entry is kept for a retry
+  # (`{:postpone, _}`): nothing is parked on disk outside a saved row.
+  defp save_with_upload(socket, close?) do
+    tenant_id = socket.assigns.tenant_id
+    before = socket.assigns.test
+
+    consumed =
+      consume_uploaded_entries(socket, :response_body_file, fn %{path: tmp_path}, entry ->
+        case Testing.Test.import_response_body_file(tmp_path, tenant_id) do
+          {:ok, stored} ->
+            fields =
+              stored
+              |> uploaded_body_params(entry, before)
+              |> Map.new(fn {field, value} -> {String.to_existing_atom(field), value} end)
+
+            uploaded = socket |> assign(:test, Map.merge(before, fields)) |> sync_session()
+
+            case commit_call(uploaded, close?) do
+              {:ok, info} ->
+                {:ok, {:saved, info, uploaded}}
+
+              {:error, reason} ->
+                back =
+                  uploaded
+                  |> update(
+                    :test,
+                    &Map.merge(&1, Map.new(Map.keys(fields), fn f -> {f, Map.get(before, f)} end))
+                  )
+                  |> sync_session()
+
+                remove_unsaved_body_file(stored.path)
+                {:postpone, {:failed, reason, back}}
+            end
+
+          {:error, reason} ->
+            {:postpone, {:import_failed, reason}}
+        end
+      end)
+
+    case consumed do
+      [{:saved, info, socket}] ->
+        committed(socket, {:ok, info}, close?)
+
+      [{:failed, reason, socket}] ->
+        committed(socket, {:error, reason}, close?)
+
+      [{:import_failed, reason}] ->
+        Logger.error(
+          "TestsLive.Editor: the uploaded body file was not imported: #{inspect(reason)}"
+        )
+
+        {:noreply, assign(socket, :form_error, "Failed to save test")}
+
+      other ->
+        Logger.error("[TestEditor] unexpected body upload consume result: #{inspect(other)}")
+
+        {:noreply,
+         assign(
+           socket,
+           :form_error,
+           "The uploaded body file could not be read — please pick it again."
+         )}
+    end
+  end
+
+  defp commit(socket, close?), do: committed(socket, commit_call(socket, close?), close?)
+
+  defp commit_call(socket, close?) do
+    editing = socket.assigns.editing
+
+    opts =
+      case write_context(socket) do
+        context when context == %{} -> [close: close?]
+        context -> [close: close?, context: context]
+      end
+
+    session_call(fn -> Session.commit(editing.pid, editing.client_id, opts) end)
+  end
+
+  defp committed(socket, result, close?) do
+    test = socket.assigns.test
+
+    case result do
+      {:ok, %{created: true, test_id: id}} ->
+        created(socket, id, close?)
+
+      {:ok, %{test_id: id}} ->
+        saved(socket, id, close?)
+
+      {:error, {:base_moved, info}} ->
+        Logger.warning("TestsLive.Editor: save refused, the test was saved elsewhere meanwhile")
+
+        {:noreply,
+         socket
+         |> assign(:editing_diverged, info)
+         |> assign(:editing_confirm, nil)
+         |> assign(:form_error, nil)}
+
+      {:error, access} when access in [:denied, :unknown] ->
+        %{current_user: user, tenant_id: tenant_id} = socket.assigns
+        TestWriteAccess.log_refusal("TestsLive.Editor save", user, tenant_id, access)
+        action = if Map.get(test, :id), do: "change this test", else: "create tests"
+        {:noreply, assign(socket, :form_error, TestWriteAccess.refusal_message(access, action))}
+
+      {:error, {:session_down, _reason}} ->
+        {:noreply, assign(socket, :form_error, "The test was not saved: try again.")}
+
+      {:error, error} ->
+        finish_save({:error, error}, test, socket)
+    end
+  end
+
+  # Created: a new test's session ends with its create. Kept open, the page
+  # opens the editor again on the stored test (its own session); closing,
+  # it returns as before.
+  defp created(socket, id, close?) do
+    case Ash.get(Testing.Test, id,
+           actor: socket.assigns.current_user,
+           tenant: socket.assigns.tenant_id
+         ) do
+      {:ok, test} ->
+        send(
+          self(),
+          if(close?,
+            do: {:test_saved, :created, test},
+            else: {:test_saved, {:created_open, test}}
+          )
+        )
+
+      {:error, error} ->
+        Logger.error(
+          "TestsLive.Editor: created test #{id} could not be read back: #{inspect(error)}"
+        )
+
+        send(
+          self(),
+          {:test_saved, :created, %{id: id, type: Map.get(socket.assigns.test, :type)}}
+        )
+    end
+
+    {:noreply, assign(socket, :editing, nil)}
+  end
+
+  # Saved and staying open (G2): the page shows the stored test as the one
+  # the editor opened on, so a re-render keeps the editor as it is.
+  defp saved(socket, id, close?) do
+    case Ash.get(Testing.Test, id,
+           actor: socket.assigns.current_user,
+           tenant: socket.assigns.tenant_id
+         ) do
+      {:ok, test} ->
+        send(
+          self(),
+          if(close?, do: {:test_saved, :updated, test}, else: {:test_saved, {:kept_open, test}})
+        )
+
+        {:noreply,
+         socket
+         |> assign(:form_error, nil)
+         |> assign(:field_errors, %{})
+         |> assign(:editing_diverged, nil)
+         |> assign(:editing_confirm, nil)}
+
+      {:error, error} ->
+        Logger.error(
+          "TestsLive.Editor: saved test #{id} could not be read back: #{inspect(error)}"
+        )
+
+        send(
+          self(),
+          {:test_saved, :updated, %{id: id, type: Map.get(socket.assigns.test, :type)}}
+        )
+
+        {:noreply, socket}
+    end
+  end
+
+  # *Start editing*: the watcher joins as an editor, then leaves as a
+  # watcher.
+  defp start_editing(socket, editing) do
+    user = socket.assigns.current_user
+
+    case session_call(fn -> Session.join(editing.pid, user, mode: :edit) end) do
+      {:ok, client_id, snapshot} ->
+        session_call(fn -> Session.leave(editing.pid, editing.client_id) end)
+
+        {:noreply,
+         socket
+         |> assign(:editing, %{editing | client_id: client_id})
+         |> assign(:editing_watching, nil)
+         |> assign(:editing_focus, nil)
+         |> put_read_only()
+         |> take_snapshot(snapshot)}
+
+      {:error, {:editor_cap, names}} ->
+        Logger.warning("TestsLive.Editor: start editing refused, #{Enum.join(names, ", ")} edits")
+
+        {:noreply,
+         socket
+         |> assign(:editing_watching, names)
+         |> assign(:editing_can_start, false)}
+
+      {:error, reason} ->
+        Logger.warning("TestsLive.Editor: start editing refused: #{inspect(reason)}")
+        {:noreply, socket}
+    end
   end
 
   # The tenant's body matching switch and cap, for the note under the match
@@ -1519,23 +2455,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     |> assign(:body_match_max_bytes, Settings.get_body_match_max_bytes(tenant_id))
   end
 
-  # Only called from the `should_update_test` branch of update/2 — the
-  # skip-refetch case reuses socket.assigns[:condition_match_status] inline.
-  defp build_condition_match_status(socket, exchange_data) do
-    conditions = Map.get(socket.assigns.test, :conditions, %{})
-
-    Enum.reduce(conditions, %{}, fn {key, condition}, acc ->
-      if is_map(condition) and Map.has_key?(condition, "type") do
-        match_result = evaluate_condition_against_request(condition, exchange_data, socket)
-        Map.put(acc, key, match_result)
-      else
-        acc
-      end
-    end)
-  end
-
-  @impl true
-  def handle_event("validate", %{"test" => test_params}, socket) do
+  # The form's fields on the working copy: what `validate` does on every
+  # change, and Save first (a field changed without a change event).
+  defp put_form_params(socket, test_params) do
     test = socket.assigns.test
 
     # Update basic form fields to preserve values during re-renders
@@ -1559,45 +2481,336 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     socket = assign(socket, :test, updated_test)
 
     # Update request assertions from form if present
-    socket =
-      case get_in(test_params, ["assertions", "probe"]) do
-        nil ->
-          socket
+    case get_in(test_params, ["assertions", "probe"]) do
+      nil ->
+        socket
 
-        request_assertions_map when is_map(request_assertions_map) ->
-          # Convert map to list, filtering out empty entries
-          request_assertions =
-            request_assertions_map
-            |> Map.values()
-            |> Enum.filter(fn assertion ->
-              # Keep assertions that have a type
-              Map.get(assertion, "type") != nil && Map.get(assertion, "type") != ""
-            end)
-            |> Enum.map(fn assertion ->
-              # Handle special fields based on type
-              assertion
-              |> normalize_request_assertion()
-            end)
+      request_assertions_map when is_map(request_assertions_map) ->
+        # Convert map to list, filtering out empty entries
+        request_assertions =
+          request_assertions_map
+          |> Map.values()
+          |> Enum.filter(fn assertion ->
+            # Keep assertions that have a type
+            Map.get(assertion, "type") != nil && Map.get(assertion, "type") != ""
+          end)
+          |> Enum.map(fn assertion ->
+            # Handle special fields based on type
+            assertion
+            |> normalize_request_assertion()
+          end)
 
-          # Update test with new request assertions under "request" key
-          # Wrap in the expected structure: %{"assertions" => [...]}
-          current_test = socket.assigns.test
-          assertions = Map.get(current_test, :assertions, %{})
-          request_assertions_structure = %{"assertions" => request_assertions}
-          updated_assertions = Map.put(assertions, "request", request_assertions_structure)
-          updated_test_with_assertions = Map.put(current_test, :assertions, updated_assertions)
+        # Update test with new request assertions under "request" key
+        # Wrap in the expected structure: %{"assertions" => [...]}
+        current_test = socket.assigns.test
+        assertions = Map.get(current_test, :assertions, %{})
+        request_assertions_structure = %{"assertions" => request_assertions}
+        updated_assertions = Map.put(assertions, "request", request_assertions_structure)
+        updated_test_with_assertions = Map.put(current_test, :assertions, updated_assertions)
 
-          assign(socket, :test, updated_test_with_assertions)
+        assign(socket, :test, updated_test_with_assertions)
 
-        _ ->
-          socket
+      _ ->
+        socket
+    end
+  end
+
+  # Called when the editor opens on a test, and when another client's
+  # change in the editing session touches the conditions or the linked
+  # exchange; the skip-refetch case of update/2 reuses
+  # socket.assigns[:condition_match_status] inline.
+  defp build_condition_match_status(socket, exchange_data) do
+    conditions = Map.get(socket.assigns.test, :conditions, %{})
+
+    Enum.reduce(conditions, %{}, fn {key, condition}, acc ->
+      if is_map(condition) and Map.has_key?(condition, "type") do
+        match_result = evaluate_condition_against_request(condition, exchange_data, socket)
+        Map.put(acc, key, match_result)
+      else
+        acc
       end
+    end)
+  end
+
+  # Every event goes through here: the handler changes the editor's state
+  # the way it always has, then the change goes to the editing session
+  # (`sync_session/1`). Save syncs and commits itself.
+  @impl true
+  def handle_event(event, params, socket) do
+    {:noreply, socket} = editor_event(event, params, socket)
+
+    if event in @unsynced_events,
+      do: {:noreply, socket},
+      else: {:noreply, sync_session(socket)}
+  end
+
+  # A read-only editor (a member who may not change tests, or one watching
+  # someone else edit) renders its fields disabled and has no Save, so none
+  # of the editing events can come from the page itself. One pushed by hand
+  # changes nothing.
+  defp editor_event(event, _params, %{assigns: %{read_only: true}} = socket)
+       when event not in @read_only_events do
+    if socket.assigns.read_only_access do
+      %{current_user: user, tenant_id: tenant_id} = socket.assigns
+      TestWriteAccess.log_refusal("TestsLive.Editor #{event}", user, tenant_id, :denied)
+
+      {:noreply,
+       assign(socket, :form_error, TestWriteAccess.refusal_message(:denied, "change this test"))}
+    else
+      names = Enum.join(socket.assigns.editing_watching || [], ", ")
+      Logger.warning("TestsLive.Editor refused #{event}: watching while #{names} edits")
+      {:noreply, notify_info(socket, "You are watching: #{names} is editing this test.")}
+    end
+  end
+
+  # Where this client is: the field (or node) with the focus.
+  # The page's user has seen what an agent changed there
+  # (`EditingFeedback.collab/6`): the mark goes until a newer change. The
+  # keys come joined by "|" from the mark's Seen, as a list from the
+  # EditingFocus hook (the ones this browser saw on an earlier visit).
+  defp editor_event("editing_mark_seen", %{"keys" => keys}, socket) when is_binary(keys),
+    do: {:noreply, EditingFeedback.seen(socket, String.split(keys, "|", trim: true))}
+
+  defp editor_event("editing_mark_seen", %{"keys" => keys}, socket) when is_list(keys),
+    do: {:noreply, EditingFeedback.seen(socket, keys)}
+
+  defp editor_event("editing_mark_seen", params, socket) do
+    Logger.warning("Editor ignored a malformed editing_mark_seen: #{inspect(params)}")
+    {:noreply, socket}
+  end
+
+  # A mark's before and after, open or closed (one at a time).
+  defp editor_event("editing_mark_open", %{"key" => key}, socket) when is_binary(key) do
+    open = if socket.assigns[:editing_mark_open] == key, do: nil, else: key
+    {:noreply, assign(socket, :editing_mark_open, open)}
+  end
+
+  defp editor_event("editing_focus", %{"node" => node} = params, socket) when is_binary(node),
+    do: {:noreply, move_focus(socket, node, field_param(params["field"]))}
+
+  defp editor_event("editing_focus", params, socket) do
+    Logger.warning("TestsLive.Editor ignored editing_focus: #{inspect(params)}")
+    {:noreply, socket}
+  end
+
+  defp editor_event("editing_blur", _params, socket), do: {:noreply, move_focus(socket, nil, nil)}
+
+  # This client's mouse pointer or text caret, for the others to see.
+  defp editor_event("editing_cursor", params, socket) do
+    with %{editing: %{pid: pid, client_id: client_id}} <- socket.assigns,
+         {:ok, kind, position} <- EditingPresence.cursor_params(params) do
+      Session.cursor(pid, client_id, kind, position)
+    else
+      {:error, reason} ->
+        Logger.warning(
+          "TestsLive.Editor ignored editing_cursor (#{reason}): #{inspect(params, limit: 20)}"
+        )
+
+      _no_session ->
+        :ok
+    end
 
     {:noreply, socket}
   end
 
+  # *Start editing*, once nobody else edits: the watcher joins as an
+  # editor, then leaves as a watcher.
+  defp editor_event(
+         "editing_start_editing",
+         _params,
+         %{
+           assigns: %{
+             editing: %{} = editing,
+             editing_watching: [_ | _] = _names,
+             read_only_access: false
+           }
+         } =
+           socket
+       ),
+       do: start_editing(socket, editing)
+
+  defp editor_event(
+         "editing_start_editing",
+         _params,
+         %{assigns: %{editing: %{} = editing, editing_watching: [], read_only_access: false}} =
+           socket
+       ),
+       do: start_editing(socket, editing)
+
+  defp editor_event("editing_start_editing", _params, socket) do
+    Logger.warning("TestsLive.Editor ignored editing_start_editing: not watching")
+    {:noreply, socket}
+  end
+
+  # The first click on *Take theirs* or *Overwrite* only asks, in the page
+  # (never `data-confirm`, which a browser that suppresses dialogs cancels
+  # at once).
+  defp editor_event("editing_confirm_resolve", %{"choice" => choice}, socket)
+       when choice in ["take_theirs", "overwrite"] do
+    {:noreply, assign(socket, :editing_confirm, String.to_existing_atom(choice))}
+  end
+
+  defp editor_event("editing_confirm_resolve", %{"choice" => "cancel"}, socket),
+    do: {:noreply, assign(socket, :editing_confirm, nil)}
+
+  defp editor_event("editing_confirm_resolve", params, socket) do
+    Logger.warning("TestsLive.Editor ignored editing_confirm_resolve: #{inspect(params)}")
+    {:noreply, socket}
+  end
+
+  # *Discard draft*: the first click asks on the draft note's own line.
+  defp editor_event("editing_discard_ask", _params, socket),
+    do: {:noreply, assign(socket, :editing_discard_confirm, true)}
+
+  defp editor_event("editing_discard_cancel", _params, socket),
+    do: {:noreply, assign(socket, :editing_discard_confirm, false)}
+
+  # A saved test's draft goes back to the stored test: every client gets
+  # `{:resync, snapshot}`, this one too. A new test's draft is deleted and
+  # its session stops: the editor closes. *Discard and close*, in the
+  # page's close warning (which is its confirmation), discards the same
+  # way and closes either way.
+  defp editor_event(event, _params, %{assigns: %{editing: %{} = editing}} = socket)
+       when event in ["editing_discard", "editing_discard_close"] do
+    new? = editing.key |> elem(2) |> String.starts_with?("new:")
+    close? = event == "editing_discard_close"
+    socket = assign(socket, :editing_discard_confirm, false)
+
+    case session_call(fn -> Session.discard(editing.pid, editing.client_id) end) do
+      :ok when close? ->
+        send(self(), {:test_draft_discarded, "Unsaved changes discarded"})
+        {:noreply, assign(socket, :editing, nil)}
+
+      :ok when new? ->
+        send(self(), {:test_draft_discarded, "Draft discarded"})
+        {:noreply, assign(socket, :editing, nil)}
+
+      :ok ->
+        {:noreply,
+         socket
+         |> assign(:form_error, nil)
+         |> assign(:field_errors, %{})
+         |> notify_info("Unsaved changes discarded")}
+
+      {:error, access} when access in [:denied, :unknown] ->
+        %{current_user: user, tenant_id: tenant_id} = socket.assigns
+        TestWriteAccess.log_refusal("TestsLive.Editor #{event}", user, tenant_id, access)
+
+        {:noreply,
+         assign(socket, :form_error, TestWriteAccess.refusal_message(access, "change this test"))}
+
+      {:error, reason} ->
+        Logger.error("TestsLive.Editor: discarding the draft failed: #{inspect(reason)}")
+
+        {:noreply,
+         socket
+         |> assign(:form_error, "The draft was not discarded: try again.")
+         |> notify_error("The draft was not discarded")}
+    end
+  end
+
+  defp editor_event(event, _params, socket)
+       when event in ["editing_discard", "editing_discard_close"] do
+    Logger.warning("TestsLive.Editor ignored #{event}: not in an editing session")
+
+    if event == "editing_discard_close",
+      do: send(self(), {:test_draft_discarded, "Unsaved changes discarded"})
+
+    {:noreply, socket}
+  end
+
+  # The stored test changed outside the session: *Take theirs* drops the
+  # unsaved edits for it, *Overwrite* saves them over it.
+  defp editor_event(
+         "editing_take_theirs",
+         _params,
+         %{assigns: %{editing: %{} = editing}} = socket
+       ) do
+    case session_call(fn ->
+           Session.resolve_divergence(editing.pid, editing.client_id, :take_theirs)
+         end) do
+      {:ok, snapshot} ->
+        {:noreply,
+         socket
+         |> take_snapshot(snapshot)
+         |> assign(:form_error, nil)
+         |> assign(:field_errors, %{})}
+
+      {:error, reason} ->
+        Logger.error("TestsLive.Editor: take theirs failed: #{inspect(reason)}")
+        {:noreply, assign(socket, :form_error, "The stored test could not be loaded: try again.")}
+    end
+  end
+
+  defp editor_event("editing_overwrite", _params, %{assigns: %{editing: %{} = editing}} = socket) do
+    socket = sync_session(socket)
+
+    case session_call(fn ->
+           Session.resolve_divergence(editing.pid, editing.client_id, :overwrite)
+         end) do
+      {:ok, %{test_id: id}} ->
+        saved(socket, id, false)
+
+      {:error, %Ash.Error.Invalid{} = error} ->
+        Logger.error("Failed to save test over the stored one: #{inspect(error)}")
+        finish_save({:error, error}, socket.assigns.test, socket)
+
+      {:error, reason} ->
+        Logger.error("TestsLive.Editor: overwrite failed: #{inspect(reason)}")
+        {:noreply, assign(socket, :form_error, "The test was not saved: #{inspect(reason)}")}
+    end
+  end
+
+  defp editor_event(event, _params, socket)
+       when event in ["editing_take_theirs", "editing_overwrite"] do
+    Logger.warning("TestsLive.Editor ignored #{event}: not in an editing session")
+    {:noreply, socket}
+  end
+
+  defp editor_event("toggle_change_diff", %{"key" => key}, socket) do
+    {:noreply,
+     update(socket, :editing_change_open, fn open ->
+       if MapSet.member?(open, key), do: MapSet.delete(open, key), else: MapSet.put(open, key)
+     end)}
+  end
+
+  defp editor_event("toggle_activity_all", _params, socket),
+    do: {:noreply, update(socket, :editing_activity_all, &(not &1))}
+
+  # Save in an editing session: the editor stays open (`close` comes from
+  # the page's *Save and close*).
+  defp editor_event(
+         "save",
+         %{"test" => test_params} = params,
+         %{assigns: %{editing: %{}}} = socket
+       ) do
+    socket = assign(socket, :field_errors, %{})
+
+    case create_access(socket.assigns.test, socket) do
+      :granted ->
+        session_save(socket, test_params, params["close"] == "true")
+
+      access ->
+        %{current_user: user, tenant_id: tenant_id} = socket.assigns
+        TestWriteAccess.log_refusal("TestsLive.Editor save", user, tenant_id, access)
+
+        {:noreply,
+         assign(socket, :form_error, TestWriteAccess.refusal_message(access, "create tests"))}
+    end
+  end
+
+  # Only the field the user changed: the form posts every field, and one
+  # another client changed while it had the focus here still holds the
+  # old text (`EditorSync.take_posted/3`).
+  defp editor_event("validate", %{"test" => test_params} = params, socket) do
+    typed = EditorSync.take_posted(test_params, :change, target: params["_target"])
+    {:noreply, put_form_params(socket, typed)}
+  end
+
+  defp editor_event("validate", _params, socket), do: {:noreply, socket}
+
   # Label event handlers
-  def handle_event("add_label", %{"key" => key, "value" => value}, socket) do
+  defp editor_event("add_label", %{"key" => key, "value" => value}, socket) do
     key = String.trim(key)
     value = String.trim(value)
 
@@ -1612,7 +2825,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
-  def handle_event("remove_label", %{"key" => key}, socket) do
+  defp editor_event("remove_label", %{"key" => key}, socket) do
     test = socket.assigns.test
     labels = Map.get(test, :labels) || %{}
     updated_labels = Map.delete(labels, key)
@@ -1621,41 +2834,35 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   end
 
   # Response header event handlers
-  def handle_event("add_response_header", _, socket) do
+  # A new row goes on top. Rows keep their keys (a row another editor has
+  # open keeps its DOM id); the order is each row's `"_pos"`
+  # (`EditorSync.ordered_headers/1`).
+  defp editor_event("add_response_header", _, socket) do
     test = socket.assigns.test
-    headers = Map.get(test, :response_headers, %{})
+    headers = Map.get(test, :response_headers) || %{}
 
     new_header = %{
+      "id" => EditorSync.new_id("rh-"),
       "name" => "",
       "value" => "",
       "enabled" => true,
-      "auto_managed" => false
+      "auto_managed" => false,
+      "_pos" => EditorSync.top_pos(headers)
     }
 
-    # Add new header at key "0" and shift all others down
-    updated_headers =
+    key =
       headers
-      |> Enum.map(fn {key, header} ->
-        {Integer.to_string(String.to_integer(key) + 1), header}
-      end)
-      |> Map.new()
-      |> Map.put("0", new_header)
-
-    updated_test = %{test | response_headers: updated_headers}
-
-    # The rows' refs carry their key, so they shift with the rows.
-    shift_ref = fn
-      "response_header:" <> key -> "response_header:#{String.to_integer(key) + 1}"
-      ref -> ref
-    end
+      |> Map.keys()
+      |> Enum.map(&ConditionEditor.key_number/1)
+      |> Enum.max(fn -> -1 end)
+      |> Kernel.+(1)
+      |> Integer.to_string()
 
     {:noreply,
-     socket
-     |> assign(:test, updated_test)
-     |> update_masking(&MaskedValue.rename(&1, shift_ref))}
+     assign(socket, :test, Map.put(test, :response_headers, Map.put(headers, key, new_header)))}
   end
 
-  def handle_event("remove_response_header", %{"key" => key}, socket) do
+  defp editor_event("remove_response_header", %{"key" => key}, socket) do
     test = socket.assigns.test
     headers = Map.get(test, :response_headers, %{})
     updated_headers = Map.delete(headers, key)
@@ -1669,7 +2876,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
      |> update_masking(&MaskedValue.forget(&1, "response_header:#{key}"))}
   end
 
-  def handle_event("toggle_response_header", %{"key" => key}, socket) do
+  defp editor_event("toggle_response_header", %{"key" => key}, socket) do
     test = socket.assigns.test
     headers = Map.get(test, :response_headers, %{})
     header = Map.get(headers, key, %{})
@@ -1687,11 +2894,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
-  def handle_event(
-        "update_response_header",
-        %{"key" => key, "field" => field, "value" => value},
-        socket
-      ) do
+  defp editor_event(
+         "update_response_header",
+         %{"key" => key, "field" => field, "value" => value},
+         socket
+       ) do
     test = socket.assigns.test
     headers = Map.get(test, :response_headers, %{})
     header = Map.get(headers, key, %{})
@@ -1709,7 +2916,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   end
 
   # Request header event handlers (for request tests)
-  def handle_event("add_request_header", _, socket) do
+  defp editor_event("add_request_header", _, socket) do
     test = socket.assigns.test
     headers = Map.get(test, :request_headers, %{})
     # Add a new empty header
@@ -1719,7 +2926,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, assign(socket, :test, updated_test)}
   end
 
-  def handle_event("remove_request_header", %{"name" => name}, socket) do
+  defp editor_event("remove_request_header", %{"name" => name}, socket) do
     test = socket.assigns.test
     headers = Map.get(test, :request_headers, %{})
     updated_headers = Map.delete(headers, name)
@@ -1732,11 +2939,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
      |> update_masking(&MaskedValue.forget(&1, "request_header:#{name}"))}
   end
 
-  def handle_event(
-        "update_request_header_name",
-        %{"old-name" => old_name, "value" => new_name},
-        socket
-      ) do
+  defp editor_event(
+         "update_request_header_name",
+         %{"old-name" => old_name, "value" => new_name},
+         socket
+       ) do
     test = socket.assigns.test
     headers = Map.get(test, :request_headers, %{})
     value = Map.get(headers, old_name, "")
@@ -1750,7 +2957,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
      |> rename_masking_ref("request_header:#{old_name}", "request_header:#{new_name}")}
   end
 
-  def handle_event("update_request_header_value", %{"name" => name, "value" => value}, socket) do
+  defp editor_event("update_request_header_value", %{"name" => name, "value" => value}, socket) do
     test = socket.assigns.test
     headers = Map.get(test, :request_headers, %{})
     updated_headers = Map.put(headers, name, value)
@@ -1764,7 +2971,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   end
 
   # Request query param event handlers (for request tests)
-  def handle_event("add_request_query_param", _, socket) do
+  defp editor_event("add_request_query_param", _, socket) do
     test = socket.assigns.test
     params = Map.get(test, :query_params, %{})
     updated_params = Map.put(params, "new_param", "")
@@ -1773,7 +2980,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, assign(socket, :test, updated_test)}
   end
 
-  def handle_event("remove_request_query_param", %{"name" => name}, socket) do
+  defp editor_event("remove_request_query_param", %{"name" => name}, socket) do
     test = socket.assigns.test
     params = Map.get(test, :query_params, %{})
     updated_params = Map.delete(params, name)
@@ -1786,11 +2993,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
      |> update_masking(&MaskedValue.forget(&1, "query_param:#{name}"))}
   end
 
-  def handle_event(
-        "update_request_query_param_name",
-        %{"old-name" => old_name, "value" => new_name},
-        socket
-      ) do
+  defp editor_event(
+         "update_request_query_param_name",
+         %{"old-name" => old_name, "value" => new_name},
+         socket
+       ) do
     test = socket.assigns.test
     params = Map.get(test, :query_params, %{})
     value = Map.get(params, old_name, "")
@@ -1804,11 +3011,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
      |> rename_masking_ref("query_param:#{old_name}", "query_param:#{new_name}")}
   end
 
-  def handle_event(
-        "update_request_query_param_value",
-        %{"name" => name, "value" => value},
-        socket
-      ) do
+  defp editor_event(
+         "update_request_query_param_value",
+         %{"name" => name, "value" => value},
+         socket
+       ) do
     test = socket.assigns.test
     params = Map.get(test, :query_params, %{})
     updated_params = Map.put(params, name, value)
@@ -1826,7 +3033,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   # The permission is read again rather than taken from the assigns: the eye
   # is only sent to a viewer who had it when the editor opened, and an event
   # pushed by a client that was never sent one is refused here.
-  def handle_event("reveal_masked_value", %{"row" => ref}, socket) do
+  defp editor_event("reveal_masked_value", %{"row" => ref}, socket) do
     user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
 
@@ -1863,7 +3070,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
-  def handle_event("hide_masked_value", %{"row" => ref}, socket) do
+  defp editor_event("hide_masked_value", %{"row" => ref}, socket) do
     socket = update_masking(socket, &MaskedValue.close(&1, ref))
 
     # A revealed body may have been edited: what is shown in its place once
@@ -1889,7 +3096,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, socket}
   end
 
-  def handle_event("override_masked_value", %{"row" => ref}, socket) do
+  defp editor_event("override_masked_value", %{"row" => ref}, socket) do
     masking = socket.assigns.masking
     parsed = parse_ref(ref)
 
@@ -1927,7 +3134,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
-  def handle_event("discard_masked_override", %{"row" => ref}, socket) do
+  defp editor_event("discard_masked_override", %{"row" => ref}, socket) do
     masking = socket.assigns.masking
     parsed = parse_ref(ref)
 
@@ -1949,7 +3156,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
-  def handle_event("save", %{"test" => test_params}, socket) do
+  defp editor_event("save", %{"test" => test_params}, socket) do
     Logger.info("[TestEditor.save] ========== SAVE EVENT RECEIVED ==========")
     Logger.info("[TestEditor.save] test_params: #{inspect(test_params)}")
 
@@ -1975,7 +3182,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   # `cancel_upload/3` raises on a ref that is no longer in the upload — a
   # double-click on the X, or a click racing a save that consumed the entry —
   # and that raise would take the whole editor (and its unsaved edits) down.
-  def handle_event("cancel_body_upload", %{"ref" => ref}, socket) do
+  defp editor_event("cancel_body_upload", %{"ref" => ref}, socket) do
     if Enum.any?(socket.assigns.uploads.response_body_file.entries, &(&1.ref == ref)) do
       {:noreply, cancel_upload(socket, :response_body_file, ref)}
     else
@@ -1983,7 +3190,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
-  def handle_event("add_condition", params, socket) do
+  defp editor_event("add_condition", params, socket) do
     type = params["condition_type"] || ""
 
     cond do
@@ -2012,7 +3219,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
-  def handle_event("remove_condition", %{"key" => key}, socket) do
+  defp editor_event("remove_condition", %{"key" => key}, socket) do
     test = socket.assigns.test
     updated_conditions = Map.delete(test.conditions || %{}, key)
     updated_test = %{test | conditions: updated_conditions}
@@ -2033,7 +3240,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, socket}
   end
 
-  def handle_event("toggle_condition", %{"key" => key}, socket) do
+  defp editor_event("toggle_condition", %{"key" => key}, socket) do
     test = socket.assigns.test
     conditions = test.conditions || %{}
 
@@ -2049,8 +3256,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, assign(socket, :test, updated_test)}
   end
 
-  def handle_event("add_request_assertion", %{"request_assertion_type" => type}, socket)
-      when type != "" do
+  defp editor_event("add_request_assertion", %{"request_assertion_type" => type}, socket)
+       when type != "" do
     Logger.info("[TestEditor] Adding request assertion of type: #{type}")
 
     test = socket.assigns.test
@@ -2119,9 +3326,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
      |> assign(:add_request_assertion_select, "")}
   end
 
-  def handle_event("add_request_assertion", _params, socket), do: {:noreply, socket}
+  defp editor_event("add_request_assertion", _params, socket), do: {:noreply, socket}
 
-  def handle_event("remove_request_assertion", %{"index" => index_str}, socket) do
+  defp editor_event("remove_request_assertion", %{"index" => index_str}, socket) do
     index = String.to_integer(index_str)
     test = socket.assigns.test
     assertions = Map.get(test, :assertions, %{})
@@ -2146,7 +3353,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   end
 
   # An operator select of `ConditionEditor`, named `operator_<key>`.
-  def handle_event("update_condition_operator", params, socket) do
+  defp editor_event("update_condition_operator", params, socket) do
     with ["operator_" <> key = name] <- params["_target"],
          value when is_binary(value) <- params[name] do
       {:noreply, put_condition_field(socket, key, "operator", value)}
@@ -2160,7 +3367,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
-  def handle_event("update_condition", params, socket) do
+  defp editor_event("update_condition", params, socket) do
     case extract_condition_params(params) do
       {key, field, value} when is_binary(key) and is_binary(field) and not is_nil(value) ->
         {:noreply, put_condition_field(socket, key, field, value)}
@@ -2177,7 +3384,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   # The host field's "Any host" / "Specific hosts" choice
   # (`Components.HostPatternField`). "Any host" saves as nil; what was typed
   # is kept so "Specific hosts" can put it back.
-  def handle_event("set_host_mode", %{"mode" => "any"}, socket) do
+  defp editor_event("set_host_mode", %{"mode" => "any"}, socket) do
     test = socket.assigns.test
     current = Map.get(test, :host_pattern)
 
@@ -2193,7 +3400,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
      |> assign(:host_pattern_draft, draft)}
   end
 
-  def handle_event("set_host_mode", %{"mode" => "pattern"}, socket) do
+  defp editor_event("set_host_mode", %{"mode" => "pattern"}, socket) do
     test = socket.assigns.test
     current = Map.get(test, :host_pattern)
 
@@ -2208,18 +3415,18 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
      |> assign(:host_mode, :pattern)}
   end
 
-  def handle_event("set_host_mode", params, socket) do
+  defp editor_event("set_host_mode", params, socket) do
     Logger.warning("[TestEditor] set_host_mode called with unknown params: #{inspect(params)}")
     {:noreply, socket}
   end
 
-  def handle_event("set_exchange_id_input", %{"exchange_id" => exchange_id}, socket) do
+  defp editor_event("set_exchange_id_input", %{"exchange_id" => exchange_id}, socket) do
     {:noreply, assign(socket, :exchange_id_input, exchange_id)}
   end
 
   # Update, or Enter in the box (its own form's submit, which carries the
   # input's value).
-  def handle_event("update_exchange_link", params, socket) do
+  defp editor_event("update_exchange_link", params, socket) do
     exchange_id =
       params
       |> Map.get("exchange_id", Map.get(socket.assigns, :exchange_id_input, ""))
@@ -2285,7 +3492,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
-  def handle_event("clear_exchange_link", _params, socket) do
+  defp editor_event("clear_exchange_link", _params, socket) do
     test = socket.assigns.test
     updated_test = Map.put(test, :created_from_request_id, nil)
 
@@ -2302,7 +3509,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, socket}
   end
 
-  def handle_event("repopulate_response", _params, socket) do
+  defp editor_event("repopulate_response", _params, socket) do
     test = socket.assigns.test
     exchange_id = Map.get(test, :created_from_request_id)
 
@@ -2378,7 +3585,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   # Assertion event handlers
 
-  def handle_event("add_assertion", %{"path" => path}, socket) do
+  defp editor_event("add_assertion", %{"path" => path}, socket) do
     Logger.debug("[TestEditor] ===== ADD ASSERTION START =====")
     Logger.debug("[TestEditor] Adding assertion at path: #{path}")
 
@@ -2479,10 +3686,6 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     # Keep the working copy across parent-triggered update/2 calls
     socket = assign(socket, :local_test, updated_test)
 
-    # Notify parent to update its selected_test
-    send(self(), {:update_editor_test, updated_test})
-    Logger.debug("[TestEditor] Sent message to parent")
-
     Logger.debug("[TestEditor] Successfully added assertion")
     Logger.debug("[TestEditor] ===== ADD ASSERTION END (returning with updated test) =====")
 
@@ -2496,7 +3699,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       {:noreply, socket}
   end
 
-  def handle_event("remove_assertion", %{"path" => path, "index" => index_str}, socket) do
+  defp editor_event("remove_assertion", %{"path" => path, "index" => index_str}, socket) do
     index = String.to_integer(index_str)
     test = socket.assigns.test
 
@@ -2523,7 +3726,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
      |> forget_assertion_refs(path)}
   end
 
-  def handle_event("add_assertion_group", %{"path" => path}, socket) do
+  defp editor_event("add_assertion_group", %{"path" => path}, socket) do
     test = socket.assigns.test
 
     # Get assertions for this path (request or response)
@@ -2561,7 +3764,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, assign(socket, :test, updated_test)}
   end
 
-  def handle_event("remove_assertion_group", %{"path" => path}, socket) do
+  defp editor_event("remove_assertion_group", %{"path" => path}, socket) do
     test = socket.assigns.test
 
     # Get assertions for this path (request or response)
@@ -2588,7 +3791,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
-  def handle_event("toggle_assertion_combinator", %{"path" => path}, socket) do
+  defp editor_event("toggle_assertion_combinator", %{"path" => path}, socket) do
     test = socket.assigns.test
 
     # Get assertions for this path (request or response)
@@ -2608,7 +3811,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, assign(socket, :test, updated_test)}
   end
 
-  def handle_event("toggle_assertion_group_not", %{"path" => path}, socket) do
+  defp editor_event("toggle_assertion_group_not", %{"path" => path}, socket) do
     test = socket.assigns.test
 
     # Get assertions for this path (request or response)
@@ -2627,7 +3830,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, assign(socket, :test, updated_test)}
   end
 
-  def handle_event("toggle_assertion_enabled", %{"path" => path, "index" => index_str}, socket) do
+  defp editor_event("toggle_assertion_enabled", %{"path" => path, "index" => index_str}, socket) do
     index = String.to_integer(index_str)
     test = socket.assigns.test
 
@@ -2651,7 +3854,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, assign(socket, :test, updated_test)}
   end
 
-  def handle_event("toggle_assertion_group_enabled", %{"path" => path}, socket) do
+  defp editor_event("toggle_assertion_group_enabled", %{"path" => path}, socket) do
     test = socket.assigns.test
 
     # Get assertions for this path (request or response)
@@ -2670,7 +3873,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, assign(socket, :test, updated_test)}
   end
 
-  def handle_event("update_assertion_type", params, socket) do
+  defp editor_event("update_assertion_type", params, socket) do
     Logger.debug("[TestEditor] update_assertion_type params: #{inspect(params)}")
 
     # Find the field name that matches "assertion_type_*"
@@ -2742,7 +3945,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
-  def handle_event("update_assertion_operator", params, socket) do
+  defp editor_event("update_assertion_operator", params, socket) do
     Logger.debug("[TestEditor] update_assertion_operator params: #{inspect(params)}")
 
     # Find the field name that matches "assertion_operator_*"
@@ -2818,7 +4021,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
-  def handle_event("update_assertion_value", params, socket) do
+  defp editor_event("update_assertion_value", params, socket) do
     Logger.debug("[TestEditor.update_assertion_value] params: #{inspect(params)}")
 
     {path, index_str, value} = extract_assertion_value_params(params)
@@ -2836,7 +4039,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
-  def handle_event("update_assertion_header_name", params, socket) do
+  defp editor_event("update_assertion_header_name", params, socket) do
     case extract_header_name_params(params) do
       {nil, _, _} ->
         {:noreply, socket}
@@ -2854,7 +4057,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     end
   end
 
-  def handle_event("update_assertion_description", params, socket) do
+  defp editor_event("update_assertion_description", params, socket) do
     # Handle both old form-based params and new phx-value params
     {path, index_str, description} =
       case params do
@@ -2885,7 +4088,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, assign(socket, :test, updated_test)}
   end
 
-  def handle_event("update_assertion_json_path", params, socket) do
+  defp editor_event("update_assertion_json_path", params, socket) do
     # Handle JSONPath field updates for json_path_equals operator
     {path, index_str, json_path} =
       case params do
@@ -2916,7 +4119,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, assign(socket, :test, updated_test)}
   end
 
-  def handle_event("update_assertion_schema", params, socket) do
+  defp editor_event("update_assertion_schema", params, socket) do
     # Handle JSON Schema field updates for json_schema operator
     {path, index_str, schema_str} =
       case params do
@@ -2955,7 +4158,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, assign(socket, :test, updated_test)}
   end
 
-  def handle_event("toggle_normalize_json", %{"path" => path, "index" => index_str}, socket) do
+  defp editor_event("toggle_normalize_json", %{"path" => path, "index" => index_str}, socket) do
     # Toggle normalize_json flag for response_body equals operator
     index = String.to_integer(index_str)
     test = socket.assigns.test
@@ -2980,11 +4183,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, assign(socket, :test, updated_test)}
   end
 
-  def handle_event(
-        "update_assertion_ignore_fields",
-        %{"path" => path, "index" => index_str, "value" => ignore_fields},
-        socket
-      ) do
+  defp editor_event(
+         "update_assertion_ignore_fields",
+         %{"path" => path, "index" => index_str, "value" => ignore_fields},
+         socket
+       ) do
     # Update ignore_fields for response_body equals operator
     index = String.to_integer(index_str)
     test = socket.assigns.test
@@ -3008,21 +4211,35 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     {:noreply, assign(socket, :test, updated_test)}
   end
 
-  @impl true
-  def handle_event("toggle_ignore_rules", _params, socket) do
+  defp editor_event("toggle_ignore_rules", _params, socket) do
     {:noreply, assign(socket, :show_ignore_rules, !socket.assigns.show_ignore_rules)}
   end
 
-  def handle_event("toggle_history", _params, socket) do
+  defp editor_event("toggle_history", _params, socket) do
     {:noreply, assign(socket, :show_history, !socket.assigns.show_history)}
   end
 
-  @impl true
-  def handle_event(
-        "remove_ignore_rule",
-        %{"rule-type" => rule_type, "identifier" => identifier},
-        socket
-      ) do
+  # In an editing session the rules are a field of the draft like any
+  # other: a write of its own here would read as a save outside the
+  # session, and Save stores them.
+  defp editor_event(
+         "remove_ignore_rule",
+         %{"rule-type" => rule_type, "identifier" => identifier},
+         %{assigns: %{editing: %{}}} = socket
+       ) do
+    test = socket.assigns.test
+
+    rules =
+      IgnoreRuleMatcher.remove_ignore_rule(test, rule_type, identifier)
+
+    {:noreply, assign(socket, :test, Map.put(test, :ignored_diff_patterns, rules))}
+  end
+
+  defp editor_event(
+         "remove_ignore_rule",
+         %{"rule-type" => rule_type, "identifier" => identifier},
+         socket
+       ) do
     alias ReactiveProxy.Testing.IgnoreRuleMatcher
     alias ReactiveProxy.Testing.Test
 
@@ -3318,15 +4535,35 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   # Helper functions for form field updates
 
   # Helper to update a field only if value is provided
+  # An empty input over a field that holds nothing is no change: the form
+  # posts every field on every change, and the editing session would log
+  # each one as set.
   defp maybe_update_field(test, _key, nil), do: test
+
+  defp maybe_update_field(test, key, "") do
+    if is_nil(Map.get(test, key)), do: test, else: Map.put(test, key, "")
+  end
+
   defp maybe_update_field(test, key, value), do: Map.put(test, key, value)
 
   # A locked body's textarea holds the masked text while the working copy
   # holds the stored one, so what the form posts for it is not an edit.
+  # A masked body posted as it was shown (a browser posts a textarea's line
+  # breaks as CRLF) is not an edit either.
   defp maybe_update_body(test, field, test_params, socket) do
+    posted = test_params[Atom.to_string(field)]
+
     case body_state(socket.assigns.masking, socket.assigns.body_masking, field) do
-      :locked -> test
-      _ -> maybe_update_field(test, field, test_params[Atom.to_string(field)])
+      :locked ->
+        test
+
+      :masked ->
+        if same_text?(posted, get_in(socket.assigns.body_masking, [field, :shown])),
+          do: test,
+          else: maybe_update_field(test, field, posted)
+
+      _ ->
+        maybe_update_field(test, field, posted)
     end
   end
 
@@ -4619,6 +5856,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :tenant_id, :any, default: nil
   attr :masking, :map, default: nil
   attr :errors, :list, default: []
+  attr :collab, :map, default: nil
 
   def request_assertions_column(assigns) do
     assigns = assign_masking_default(assigns)
@@ -4640,7 +5878,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         </p>
       </div>
 
-      <div>
+      <%!-- The assertions are one field of the test (`assertions`). --%>
+      <div class="relative" data-editing-node="meta" data-editing-field="assertions">
+        <EditingPresence.in_field
+          collab={@collab}
+          node="meta"
+          field="assertions"
+          class="right-0 -top-5"
+        />
         <ReactiveProxyWeb.Components.AssertionBuilder.assertion_builder
           assertions={ensure_request_assertions_structure(@test)}
           target={@myself}
@@ -4679,6 +5924,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :tenant_id, :any, default: nil
   attr :masking, :map, default: nil
   attr :errors, :list, default: []
+  attr :collab, :map, default: nil
 
   def response_assertions_section(assigns) do
     assigns = assign_masking_default(assigns)
@@ -4686,8 +5932,16 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     ~H"""
     <div
       :if={to_string(Map.get(@test, :type)) in ["assert", "spy", "probe"]}
-      class="space-y-4"
+      class="relative space-y-4"
+      data-editing-node="meta"
+      data-editing-field="assertions"
     >
+      <EditingPresence.in_field
+        collab={@collab}
+        node="meta"
+        field="assertions"
+        class="right-0 -top-5"
+      />
       <ReactiveProxyWeb.Components.AssertionBuilder.assertion_builder
         assertions={ensure_assertions_structure(@test)}
         target={@myself}
@@ -4718,6 +5972,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :masking, :map, default: nil
   attr :body_masking, :map, default: nil
   attr :field_errors, :map, default: %{}
+  attr :collab, :map, default: nil
+  attr :session_errors, :map, default: %{}
 
   def mock_response_section(assigns) do
     assigns =
@@ -4732,7 +5988,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       class="space-y-4"
     >
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div>
+        <div class="relative" data-editing-node="meta" data-editing-field="status_code">
+          <EditingPresence.in_field collab={@collab} node="meta" field="status_code" />
           <label
             for="test_status_code"
             class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
@@ -4750,7 +6007,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           />
         </div>
 
-        <div>
+        <div class="relative" data-editing-node="meta" data-editing-field="response_delay_ms">
+          <EditingPresence.in_field collab={@collab} node="meta" field="response_delay_ms" />
           <label
             for="test_response_delay"
             class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
@@ -4768,7 +6026,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           />
         </div>
 
-        <div>
+        <div
+          class="relative"
+          data-editing-node="meta"
+          data-editing-field="response_content_encoding"
+        >
+          <EditingPresence.in_field collab={@collab} node="meta" field="response_content_encoding" />
           <label
             for="test_response_content_encoding"
             class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
@@ -4802,9 +6065,23 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         tenant_id={@tenant_id}
         masking={@masking}
         errors={Map.get(@field_errors, :response_headers, [])}
+        collab={@collab}
+        session_errors={@session_errors}
       />
 
-      <div :if={@body_file}>
+      <div
+        :if={@body_file}
+        class="relative"
+        data-editing-node="meta"
+        data-editing-field="response_text_body"
+      >
+        <%!-- On the label line, left of Format. --%>
+        <EditingPresence.in_field
+          collab={@collab}
+          node="meta"
+          field="response_text_body"
+          class="right-[5.5rem] top-0.5"
+        />
         <div class="flex items-center justify-between mb-1">
           <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
             Response Body
@@ -4897,7 +6174,19 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         />
       </div>
 
-      <div :if={is_nil(@body_file)}>
+      <div
+        :if={is_nil(@body_file)}
+        class="relative"
+        data-editing-node="meta"
+        data-editing-field="response_text_body"
+      >
+        <%!-- On the label line, left of Format. --%>
+        <EditingPresence.in_field
+          collab={@collab}
+          node="meta"
+          field="response_text_body"
+          class="right-[5.5rem] top-0.5"
+        />
         <div class="flex items-center justify-between mb-1">
           <label
             for="test_response_body"
@@ -5059,6 +6348,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :tenant_id, :any, required: true
   attr :masking, :map, default: nil
   attr :errors, :list, default: []
+  attr :collab, :map, default: nil
+  attr :session_errors, :map, default: %{}
 
   def response_headers_section(assigns) do
     assigns = assign_masking_default(assigns)
@@ -5092,8 +6383,10 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               header_rows(Map.get(@test, :response_headers, %{}), @masking, @tenant_id)
           }
           id={"response-header-#{key}"}
+          data-editing-node={header["id"]}
+          data-editing-field={header["id"] && "header"}
           class={[
-            "p-2 rounded border transition-all duration-200",
+            "relative p-2 rounded border transition-all duration-200",
             if(Map.get(header, "enabled", true),
               do: "bg-white dark:bg-gray-700 border-gray-300 dark:border-gray-600",
               else: "bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 opacity-60"
@@ -5221,6 +6514,17 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               <.icon name="hero-trash" class="h-4 w-4" />
             </button>
           </div>
+          <EditingPresence.in_field
+            collab={@collab}
+            node={header["id"]}
+            field="header"
+            class="right-8 -top-2"
+            overlay
+          />
+          <.field_errors
+            id={"response-header-#{key}-session-errors"}
+            errors={session_errors_for(@session_errors, header["id"])}
+          />
         </div>
 
         <%= if Map.get(@test, :response_headers, %{}) == %{} do %>
@@ -5338,6 +6642,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :myself, :any, required: true
   attr :available_environments, :list, required: true
   attr :exchange_id_input, :string, default: ""
+  attr :collab, :map, default: nil
 
   def basic_fields_section(assigns) do
     ~H"""
@@ -5367,7 +6672,17 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     <% end %>
 
     <%!-- Linked Exchange --%>
-    <div class="bg-gray-50 dark:bg-gray-800 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
+    <div
+      class="relative bg-gray-50 dark:bg-gray-800 rounded-lg p-3 border border-gray-200 dark:border-gray-700"
+      data-editing-node="meta"
+      data-editing-field="created_from_request_id"
+    >
+      <EditingPresence.in_field
+        collab={@collab}
+        node="meta"
+        field="created_from_request_id"
+        class="right-2 top-2"
+      />
       <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
         Linked Exchange
       </label>
@@ -5434,7 +6749,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     </div>
 
     <%!-- Environment Selection --%>
-    <div :if={ReactiveProxy.Licensing.feature_enabled?(:variables)}>
+    <div
+      :if={ReactiveProxy.Licensing.feature_enabled?(:variables)}
+      class="relative"
+      data-editing-node="meta"
+      data-editing-field="environment_id"
+    >
+      <EditingPresence.in_field collab={@collab} node="meta" field="environment_id" />
       <label
         for="test_environment_id"
         class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
@@ -5469,7 +6790,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     </div>
 
     <%!-- Name Field --%>
-    <div>
+    <div class="relative" data-editing-node="meta" data-editing-field="name">
+      <EditingPresence.in_field collab={@collab} node="meta" field="name" />
       <label
         for="test_name"
         class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
@@ -5491,7 +6813,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     <input type="hidden" name="test[type]" value={to_string(Map.get(@test, :type, "mock"))} />
 
     <%!-- Description Field --%>
-    <div>
+    <div class="relative" data-editing-node="meta" data-editing-field="description">
+      <EditingPresence.in_field collab={@collab} node="meta" field="description" />
       <label
         for="test_description"
         class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
@@ -5513,10 +6836,17 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   Renders the priority field - not shown for probe tests.
   """
   attr :test, :map, required: true
+  attr :collab, :map, default: nil
 
   def priority_method_section(assigns) do
     ~H"""
-    <div :if={to_string(Map.get(@test, :type)) != "probe"}>
+    <div
+      :if={to_string(Map.get(@test, :type)) != "probe"}
+      class="relative"
+      data-editing-node="meta"
+      data-editing-field="priority"
+    >
+      <EditingPresence.in_field collab={@collab} node="meta" field="priority" />
       <label
         for="test_priority"
         class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
@@ -5587,10 +6917,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   Renders the enabled checkbox.
   """
   attr :test, :map, required: true
+  attr :collab, :map, default: nil
 
   def enabled_checkbox(assigns) do
     ~H"""
-    <div>
+    <div class="relative" data-editing-node="meta" data-editing-field="enabled">
+      <EditingPresence.in_field collab={@collab} node="meta" field="enabled" />
       <label class="inline-flex items-center">
         <%!-- An unchecked checkbox posts nothing, and `prepare_test_params/1`
              defaults a missing "enabled" to true — so without this companion,
@@ -5615,6 +6947,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   """
   attr :test, :map, required: true
   attr :myself, :any, required: true
+  attr :collab, :map, default: nil
 
   def labels_editor(assigns) do
     labels = Map.get(assigns.test, :labels) || %{}
@@ -5628,7 +6961,18 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       <%= if @sorted_labels != [] do %>
         <div class="flex flex-wrap gap-1.5 mb-3">
           <%= for {key, value} <- @sorted_labels do %>
-            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-300">
+            <span
+              data-editing-node="labels"
+              data-editing-field={key}
+              class="relative inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-300"
+            >
+              <EditingPresence.in_field
+                collab={@collab}
+                node="labels"
+                field={key}
+                class="left-0 -top-4"
+                overlay
+              />
               <span class="font-semibold">{key}:</span>
               <span>{value}</span>
               <button
@@ -5682,6 +7026,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :masking, :map, default: nil
   attr :body_masking, :map, default: nil
   attr :field_errors, :map, default: %{}
+  attr :collab, :map, default: nil
 
   def probe_request_config_section(assigns) do
     assigns =
@@ -5697,7 +7042,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         </h3>
 
         <div class="space-y-4">
-          <div>
+          <div class="relative" data-editing-node="meta" data-editing-field="target_url">
+            <EditingPresence.in_field collab={@collab} node="meta" field="target_url" />
             <.variable_input
               id="test_target_url"
               name="test[target_url]"
@@ -5722,7 +7068,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
+            <div class="relative" data-editing-node="meta" data-editing-field="target_method">
+              <EditingPresence.in_field collab={@collab} node="meta" field="target_method" />
               <label
                 for="test_target_method"
                 class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
@@ -5752,7 +7099,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
               </select>
             </div>
 
-            <div>
+            <div class="relative" data-editing-node="meta" data-editing-field="timeout_ms">
+              <EditingPresence.in_field collab={@collab} node="meta" field="timeout_ms" />
               <label
                 for="test_timeout_ms"
                 class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
@@ -5779,6 +7127,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             tenant_id={@tenant_id}
             masking={@masking}
             errors={Map.get(@field_errors, :request_headers, [])}
+            collab={@collab}
           />
 
           <%!-- Query Parameters --%>
@@ -5788,10 +7137,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
             tenant_id={@tenant_id}
             masking={@masking}
             errors={Map.get(@field_errors, :query_params, [])}
+            collab={@collab}
           />
 
           <%!-- Request Body --%>
-          <div>
+          <div class="relative" data-editing-node="meta" data-editing-field="request_text_body">
+            <EditingPresence.in_field collab={@collab} node="meta" field="request_text_body" />
             <label
               for="test_request_body"
               class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
@@ -5844,6 +7195,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :tenant_id, :any, required: true
   attr :masking, :map, default: nil
   attr :errors, :list, default: []
+  attr :collab, :map, default: nil
 
   def probe_request_headers(assigns) do
     assigns = assign_masking_default(assigns)
@@ -5875,8 +7227,17 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                 @tenant_id
               )
           }
-          class="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-700 rounded border border-gray-200 dark:border-gray-600"
+          data-editing-node="request_headers"
+          data-editing-field={name}
+          class="relative flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-700 rounded border border-gray-200 dark:border-gray-600"
         >
+          <EditingPresence.in_field
+            collab={@collab}
+            node="request_headers"
+            field={name}
+            class="right-8 -top-2"
+            overlay
+          />
           <input
             type="text"
             value={name}
@@ -5965,6 +7326,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :tenant_id, :any, required: true
   attr :masking, :map, default: nil
   attr :errors, :list, default: []
+  attr :collab, :map, default: nil
 
   def probe_query_params(assigns) do
     assigns = assign_masking_default(assigns)
@@ -5996,8 +7358,17 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
                 @tenant_id
               )
           }
-          class="flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-700 rounded border border-gray-200 dark:border-gray-600"
+          data-editing-node="query_params"
+          data-editing-field={name}
+          class="relative flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-700 rounded border border-gray-200 dark:border-gray-600"
         >
+          <EditingPresence.in_field
+            collab={@collab}
+            node="query_params"
+            field={name}
+            class="right-8 -top-2"
+            overlay
+          />
           <input
             type="text"
             value={name}

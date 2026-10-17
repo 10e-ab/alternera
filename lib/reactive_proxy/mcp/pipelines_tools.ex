@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
   require Ash.Query
   require Logger
 
+  alias ReactiveProxy.Mcp.DraftGuard
   alias ReactiveProxy.Mcp.ErrorLog
   alias ReactiveProxy.Mcp.PipelineGuide
   alias ReactiveProxy.Partition.UUIDv7
@@ -373,6 +374,14 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         description "Replacement labels (the whole map); omit to keep the current labels"
       end
 
+      argument :expected_updated_at, :string do
+        description "ISO 8601 timestamp: the pipeline's `updated_at` as you last read it, copied exactly (microseconds included; a rounded value never matches). The update is refused (the error starts with `stale`) if the pipeline changed since; the error gives the current updated_at and who changed it. Omit to update regardless"
+      end
+
+      argument :force, :boolean do
+        description "true to save although people or agents have the pipeline's draft open. Their unsaved drafts are not discarded but go stale: each editor shows the pipeline changed and must take this version or overwrite it. Omit to be refused with `editing_session_open`, naming them, and join their draft with join_editing_session instead"
+      end
+
       run fn input, context ->
         try do
           actor = Map.get(context, :actor)
@@ -385,31 +394,46 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
               [actor: ReactiveProxy.SystemActor.new()]
             end
 
-          case Ash.get(Pipeline, input.arguments[:pipeline_id], read_opts) do
-            {:ok, nil} ->
-              {:error, "Pipeline not found"}
+          with {:ok, expected} <-
+                 DraftGuard.parse_expected_updated_at(
+                   input.arguments[:expected_updated_at],
+                   "update_pipeline"
+                 ) do
+            case Ash.get(Pipeline, input.arguments[:pipeline_id], read_opts) do
+              {:ok, nil} ->
+                {:error, "Pipeline not found"}
 
-            {:ok, rule} ->
-              # Build update attributes from provided arguments - pass through as-is
-              attrs =
-                input.arguments
-                |> Map.drop([:pipeline_id])
-                |> Map.reject(fn {_k, v} -> is_nil(v) end)
+              {:ok, rule} ->
+                # Build update attributes from provided arguments - pass through as-is
+                attrs =
+                  input.arguments
+                  |> Map.drop([:pipeline_id, :expected_updated_at, :force])
+                  |> Map.reject(fn {_k, v} -> is_nil(v) end)
+                  |> then(&if expected, do: Map.put(&1, :expected_updated_at, expected), else: &1)
 
-              update_opts = [actor: actor, tenant: tenant_id]
+                update_opts = [actor: actor, tenant: tenant_id]
 
-              case Ash.update(rule, attrs, update_opts) do
-                {:ok, updated_pipeline} ->
-                  {:ok, format_pipeline_full(updated_pipeline)}
+                with :ok <-
+                       DraftGuard.check(
+                         rule.tenant_id,
+                         :pipeline,
+                         rule.id,
+                         input.arguments[:force] == true
+                       ) do
+                  case Ash.update(rule, attrs, update_opts) do
+                    {:ok, updated_pipeline} ->
+                      {:ok, format_pipeline_full(updated_pipeline)}
 
-                {:error, error} ->
-                  ErrorLog.log("update pipeline", error)
-                  {:error, "Failed to update pipeline: #{inspect(error)}"}
-              end
+                    {:error, error} ->
+                      ErrorLog.log("update pipeline", error)
+                      {:error, update_error_message(error)}
+                  end
+                end
 
-            {:error, error} ->
-              ErrorLog.log("get pipeline for update", error)
-              {:error, "Failed to get pipeline: #{inspect(error)}"}
+              {:error, error} ->
+                ErrorLog.log("get pipeline for update", error)
+                {:error, "Failed to get pipeline: #{inspect(error)}"}
+            end
           end
         rescue
           error ->
@@ -1240,6 +1264,13 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       updated_at: rule.updated_at
     }
   end
+
+  # A refused stale write says `stale` and gives the current updated_at and
+  # who changed the pipeline; any other failure keeps the generic text.
+  defp update_error_message(error),
+    do:
+      DraftGuard.stale_message(error, "pipeline") ||
+        "Failed to update pipeline: #{inspect(error)}"
 
   # Format pipeline with full details
   defp format_pipeline_full(rule) do

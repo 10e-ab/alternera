@@ -127,12 +127,19 @@ batches straight to the subscriber pids it holds in its own state, with no
 PubSub and no cross-node forwarding. A monitor open on one node therefore
 shows only that node's live tail, clustered or not; the database-backed
 history and the node-stamped metric snapshots are what make the other
-nodes visible (<<observability>>). Phoenix PubSub, used for notifications
-and for test, scenario and pipeline events, is local until the nodes
-are clustered; with `DNS_CLUSTER_QUERY` set, `DNSCluster` joins them,
-which also needs distribution configured (`RELEASE_DISTRIBUTION=name` and
-a shared cookie), something the release's `rel/env.sh.eex` sets only
-under Fly. The license snapshot needs each node restarted.
+nodes visible (<<observability>>). Two editors of one pipeline on two
+nodes have a session each; they share the draft row, whose
+compare-and-set on `rev` keeps them from overwriting each other, and each
+reads the row every five seconds while the other node has clients, so an
+edit reaches the other node within that. Presence across nodes comes from
+the `editing_clients` rows, up to about thirty seconds late, and shows
+the step each one is in but not the field or whether they type
+(<<web-application>>). Phoenix PubSub,
+used for notifications and for test, scenario and pipeline events, is
+local until the nodes are clustered; with `DNS_CLUSTER_QUERY` set,
+`DNSCluster` joins them, which also needs distribution configured
+(`RELEASE_DISTRIBUTION=name` and a shared cookie), something the
+release's `rel/env.sh.eex` sets only under Fly. The license snapshot needs each node restarted.
 
 === What is still per node
 

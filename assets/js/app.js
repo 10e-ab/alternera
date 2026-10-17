@@ -38,6 +38,7 @@ import ActionsDropdown from "./hooks/actions_dropdown";
 import MermaidDiagram from "./hooks/mermaid_diagram";
 import LuaEditor from "./hooks/lua_editor";
 import EditorColumns from "./hooks/editor_columns";
+import EditingFocus from "./hooks/editing_focus";
 import RememberCollapse from "./hooks/remember_collapse";
 import DocsHash from "./hooks/docs_hash";
 import { initKeyboardShortcuts, addTabShortcutHints } from "./hooks/keyboard_shortcuts";
@@ -1135,11 +1136,33 @@ const ensureToastRegion = () => {
   return region;
 };
 
+// The toast with this id (`showNotification`'s `id`), if one is up.
+function findToast(id) {
+  return Array.from(document.querySelectorAll("[data-toast-id]")).find((el) => el.dataset.toastId === id) || null;
+}
+
+function dismissToast(toast) {
+  clearTimeout(toast._toastTimer);
+  toast.classList.remove('translate-x-0');
+  toast.classList.add('translate-x-full');
+  setTimeout(() => toast.remove(), 300);
+}
+
 // Notification Hook for showing toast notifications
 const NotificationHook = {
   mounted() {
+    // `id` replaces a toast with the same id in place (one toast that
+    // grows, as live-editing changes do); `persist` keeps it until it is
+    // dismissed, by its ✕ or by "notification-dismiss" {id}; `action`
+    // {label, selector} adds a button that scrolls to an element of the
+    // page and flashes it (ReactiveProxyWeb.EditingFeedback).
     this.handleEvent("notification", (payload) => {
-      this.showNotification(payload.type, payload.message, false, payload.link, payload.link_text, payload.duration);
+      this.showNotification(payload.type, payload.message, payload.persist === true, payload.link, payload.link_text, payload.duration, payload.id, payload.action);
+    });
+
+    this.handleEvent("notification-dismiss", ({ id }) => {
+      const toast = id && findToast(id);
+      if (toast) dismissToast(toast);
     });
     
     // Handle disconnection
@@ -1205,9 +1228,14 @@ const NotificationHook = {
     }
   },
   
-  showNotification(type, message, persist = false, link = null, linkText = null, duration = 5000) {
+  showNotification(type, message, persist = false, link = null, linkText = null, duration = 5000, id = null, action = null) {
+    // A toast with this id already up is replaced where it is, without
+    // sliding in again.
+    const previous = id ? findToast(id) : null;
+
     // Create notification element
     const notification = document.createElement('div');
+    if (id) notification.dataset.toastId = id;
     // Positioning and stacking belong to the region; a toast is just a card in
     // its column, so two of them can never land on top of each other.
     notification.className = `pointer-events-auto w-full p-4 rounded-md shadow-lg transform transition-all duration-300 translate-x-full`;
@@ -1231,6 +1259,14 @@ const NotificationHook = {
       ? link
       : null;
 
+    const actionHtml = action && action.label && action.selector ? `
+      <div class="mt-2">
+        <button type="button" data-toast-action class="inline-flex items-center text-sm font-medium text-white underline hover:no-underline">
+          ${escapeHtml(action.label)}
+        </button>
+      </div>
+    ` : '';
+
     // Build link HTML if provided (with escaped content)
     const linkHtml = safeLink && safeLinkText ? `
       <div class="mt-2">
@@ -1249,6 +1285,7 @@ const NotificationHook = {
         <div class="flex-1">
           <p class="text-sm font-medium">${safeMessage}</p>
           ${linkHtml}
+          ${actionHtml}
         </div>
         <button type="button" aria-label="Dismiss notification" class="ml-4 text-white hover:text-gray-200" data-toast-dismiss>
           <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1270,21 +1307,39 @@ const NotificationHook = {
     notification.querySelector("[data-toast-dismiss]")
       .addEventListener("click", () => notification.remove());
 
-    ensureToastRegion().appendChild(notification);
+    const actionButton = notification.querySelector("[data-toast-action]");
+    if (actionButton) {
+      actionButton.addEventListener("click", () => {
+        let target = null;
+        try { target = document.querySelector(action.selector); } catch (_e) { target = null; }
+        if (!target) return;
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+        target.classList.remove("editing-flash");
+        // Restart the animation even when it already ran on this element.
+        void target.offsetWidth;
+        target.classList.add("editing-flash");
+        setTimeout(() => target.classList.remove("editing-flash"), 2600);
+      });
+    }
 
-    // Animate in
-    setTimeout(() => {
+    if (previous) {
+      clearTimeout(previous._toastTimer);
       notification.classList.remove('translate-x-full');
       notification.classList.add('translate-x-0');
-    }, 10);
+      previous.replaceWith(notification);
+    } else {
+      ensureToastRegion().appendChild(notification);
+
+      // Animate in
+      setTimeout(() => {
+        notification.classList.remove('translate-x-full');
+        notification.classList.add('translate-x-0');
+      }, 10);
+    }
 
     // Only auto-remove if not persistent
     if (!persist) {
-      setTimeout(() => {
-        notification.classList.remove('translate-x-0');
-        notification.classList.add('translate-x-full');
-        setTimeout(() => notification.remove(), 300);
-      }, duration);
+      notification._toastTimer = setTimeout(() => dismissToast(notification), duration);
     }
 
     return notification; // Return the notification element so we can remove it later
@@ -2329,6 +2384,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     MermaidDiagram: MermaidDiagram,
     LuaEditor: LuaEditor,
     EditorColumns: EditorColumns,
+    EditingFocus: EditingFocus,
     RememberCollapse: RememberCollapse,
     DocsHash: DocsHash,
     OverflowTabs: OverflowTabs,

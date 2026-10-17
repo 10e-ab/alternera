@@ -163,10 +163,48 @@ passes a save:
    exchange, as the editor's preview does: whether it matches, the
    request and response before and after, the bodies and what each step
    did. Nothing is sent.
-4. `create_pipeline` or `update_pipeline` saves it.
+4. `create_pipeline` or `update_pipeline` saves it. Give
+   `update_pipeline` the pipeline's `updated_at` as you last read it,
+   copied exactly (with its microseconds), in `expected_updated_at`, and an update made since (someone in the
+   editor, another assistant) is refused instead of overwritten: the
+   error starts with `stale` and names the current `updated_at` and who
+   saved it. Read the pipeline again and apply your change to that.
 5. `match_test_pipelines` runs a request you describe through the
    tenant's saved pipelines, as the editor's Test tab does, and lists
    every pipeline that matched with what its steps did.
+
+### Working on a pipeline with the people editing it
+
+A pipeline open in the [editor](pipelines.md) has one shared draft. An
+assistant can join it and work in it alongside the people there, who see
+its changes as they happen, under the name of its API key:
+
+1. `list_editing_sessions` lists the drafts people are in, a new
+   pipeline not saved yet included.
+2. `join_editing_session` with the pipeline's id (or none, for a new
+   pipeline; `watch: true` to only read) returns a token and the draft:
+   the pipeline as it stands, its revision, what it changes compared with
+   the saved pipeline and who changed it, the recent activity and who is
+   there. Editing needs the tenant admin role; watching any role.
+3. `apply_editing_ops` applies a list of changes, each on its own:
+   applied, gone (removed in the meantime) or refused with a reason. It
+   also returns what the others did since the revision you name.
+4. `get_editing_changes` returns what changed since a revision; call it
+   before each decision. A call every five minutes keeps the assistant in
+   the draft; after that it leaves.
+5. `commit_editing_session` saves the draft as a new version, under the
+   API key's user; `leave_editing_session` leaves.
+
+Nothing is locked: when the assistant and a person change the same field,
+the later change wins. The changes an assistant can make, and the whole
+loop, are in the `join_editing_session` description. Without the licence
+for collaborative editing one person edits a pipeline at a time, but an
+assistant joins as well: the limit counts people.
+
+While people are in a pipeline's draft, `update_pipeline` is refused with
+an error starting `editing_session_open` that names them: join the draft
+instead, or pass `force: true` to write over it (the people in the editor
+are told the pipeline was saved elsewhere).
 
 `get_pipeline` also lists the pipeline's callers: the pipelines that call
 it, which keep it from being deleted. The `create_pipeline` description
@@ -196,4 +234,6 @@ A refused or failed call comes back as a tool error carrying the reason
 (`Pipeline not found`, a policy refusal, a validation message) rather than a
 generic failure, and every change is attributed to the key's user, so
 [version history](tests.md#history) reads the same whether a change came
-from the UI or from an assistant.
+from the UI or from an assistant. A pipeline or test version also keeps the
+key's name, and an editor open on that document names the key under
+**Saved outside this editor**.

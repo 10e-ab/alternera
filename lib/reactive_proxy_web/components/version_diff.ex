@@ -13,9 +13,16 @@ defmodule ReactiveProxyWeb.Components.VersionDiff do
   ## Attributes
     * `changes` - map of `%{field => %{from: old, to: new}}`
     * `mode` - `:inline` (default) or `:side_by_side`
+    * `header` - the field's name over its diff (default); false where the
+      surrounding row already names it (*Changes in this draft*)
+
+  A text or JSON value is diffed line by line (`DiffHelper.numbered_diff/2`):
+  old and new line numbers in a gutter, three lines of context, and the
+  words that differ between a removed line and the line it became marked.
   """
   attr :changes, :map, required: true
   attr :mode, :atom, default: :inline
+  attr :header, :boolean, default: true
 
   def version_changes(assigns) do
     ~H"""
@@ -27,12 +34,15 @@ defmodule ReactiveProxyWeb.Components.VersionDiff do
           :for={{field, diff} <- Enum.sort(@changes)}
           class="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden"
         >
-          <div class="px-3 py-1.5 bg-gray-50 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
+          <div
+            :if={@header}
+            class="px-3 py-1.5 bg-gray-50 dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700"
+          >
             <span class="text-xs font-mono font-semibold text-gray-700 dark:text-gray-300">
               {field}
             </span>
           </div>
-          <div class="px-3 py-2">
+          <div class="py-1">
             {render_field_diff(assigns, field, diff)}
           </div>
         </div>
@@ -60,7 +70,7 @@ defmodule ReactiveProxyWeb.Components.VersionDiff do
 
   defp render_simple_diff(assigns) do
     ~H"""
-    <div class="flex items-center gap-2 text-sm">
+    <div class="flex items-center gap-2 px-3 py-1 text-sm">
       <span class="bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300 px-2 py-0.5 rounded line-through font-mono">
         {format_value(@from)}
       </span>
@@ -73,42 +83,67 @@ defmodule ReactiveProxyWeb.Components.VersionDiff do
   end
 
   defp render_text_diff(assigns) do
-    diff_lines = DiffHelper.compute_diff(to_string(assigns.from), to_string(assigns.to))
+    diff_lines = DiffHelper.numbered_diff(to_string(assigns.from), to_string(assigns.to))
     assigns = assign(assigns, :diff_lines, diff_lines)
 
     render_diff_lines(assigns)
   end
 
   defp render_map_diff(assigns) do
-    diff_lines = DiffHelper.compute_diff(format_map(assigns.from), format_map(assigns.to))
+    diff_lines = DiffHelper.numbered_diff(format_map(assigns.from), format_map(assigns.to))
     assigns = assign(assigns, :diff_lines, diff_lines)
 
     render_diff_lines(assigns)
   end
 
-  # One <pre> per line: HEEx leaves <pre> content untouched, so the +/- marker
-  # and the line stay on the same rendered line with no template whitespace.
+  # A table: old and new line numbers, the +/- marker, the line. The
+  # changed words of a removed or added line carry a stronger tint. <pre>
+  # cells: HEEx leaves their content untouched, so a line keeps its
+  # leading spaces.
   defp render_diff_lines(assigns) do
     ~H"""
-    <div class="font-mono text-xs overflow-x-auto">
-      <pre
-        :for={{type, line} <- @diff_lines}
-        class={[
-          "px-2 py-0.5",
-          type == :added && "bg-green-50 dark:bg-green-900/20 text-green-800 dark:text-green-300",
-          type == :removed && "bg-red-50 dark:bg-red-900/20 text-red-800 dark:text-red-300",
-          type == :equal && "text-gray-600 dark:text-gray-300",
-          type == :separator && "text-gray-600 dark:text-gray-300 italic"
-        ]}
-      >{line_marker(type)}{line}</pre>
+    <div class="overflow-x-auto">
+      <table class="w-full border-collapse font-mono text-xs">
+        <tbody>
+          <tr
+            :for={line <- @diff_lines}
+            data-diff-line={line.type}
+            class={[
+              line.type == :added &&
+                "bg-green-50 dark:bg-green-900/20 text-green-800 dark:text-green-300",
+              line.type == :removed && "bg-red-50 dark:bg-red-900/20 text-red-800 dark:text-red-300",
+              line.type == :equal && "text-gray-600 dark:text-gray-300",
+              line.type == :separator &&
+                "bg-gray-50 dark:bg-gray-800/60 text-gray-500 dark:text-gray-400"
+            ]}
+          >
+            <td class="w-10 select-none pr-2 text-right align-top text-gray-400 dark:text-gray-500">
+              {line.old}
+            </td>
+            <td class="w-10 select-none border-r border-gray-200 pr-2 text-right align-top text-gray-400 dark:border-gray-700 dark:text-gray-500">
+              {line.new}
+            </td>
+            <td class="w-5 select-none pl-2 align-top">{line_marker(line.type)}</td>
+            <td class="pr-3">
+              <pre class="whitespace-pre"><span
+                  :for={{kind, text} <- line.segments}
+                  class={kind == :changed && changed_class(line.type)}
+                >{text}</span></pre>
+            </td>
+          </tr>
+        </tbody>
+      </table>
     </div>
     """
   end
 
-  defp line_marker(:added), do: "+ "
-  defp line_marker(:removed), do: "- "
-  defp line_marker(:equal), do: "  "
-  defp line_marker(:separator), do: ""
+  defp changed_class(:added), do: "rounded-sm bg-green-200 dark:bg-green-700/60"
+  defp changed_class(:removed), do: "rounded-sm bg-red-200 dark:bg-red-700/60"
+  defp changed_class(_type), do: nil
+
+  defp line_marker(:added), do: "+"
+  defp line_marker(:removed), do: "-"
+  defp line_marker(_type), do: ""
 
   defp format_value(nil), do: "nil"
   defp format_value(val) when is_binary(val), do: val

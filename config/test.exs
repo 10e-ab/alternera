@@ -241,3 +241,9 @@ config :reactive_proxy, Oban,
 # would come from a process the ExUnit sandbox never checked out, so the
 # notification side is off here; the unit test turns it back on per-test.
 config :reactive_proxy, :monitoring, socket_monitor_notifications: false
+
+# An editing session (feature 055) waits this long after its last client
+# left before it stops. Every LiveView test that opens the pipeline editor
+# starts one; at the production ten minutes they would fill
+# `Editing.SessionSupervisor`'s 200 children within a run.
+config :reactive_proxy, :editing_idle_ms, 100

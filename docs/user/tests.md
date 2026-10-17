@@ -234,7 +234,7 @@ all unticked matches every request.
 
 ### Saving
 
-Nothing is saved until you press **Create Test**. The exchange stays
+Nothing is saved until you press **Save**. The exchange stays
 linked as the test's source (**Linked Exchange** in the editor), and a
 snapshot of it — headers, query, status, timing and bodies up to 64 KB
 — is stored on the test so staleness checks keep working after the
@@ -404,19 +404,21 @@ and then remove the header condition, or keep it and have the client
 send the header
 ([making the mock answer ordinary traffic](#making-the-mock-answer-ordinary-traffic)).
 Fill in the **Mock Response** for a mock or the **Request Assertions**
-for a spy, and press **Create Test**. Starting from a
+for a spy, and press **Save**. Starting from a
 [recorded exchange](#creating-a-test-from-an-exchange) is quicker
 whenever one exists.
 
 ## The test editor
 
 The [editor](app:/tests/new) opens as a full-screen modal headed
-**Create New Mock**, **Edit Spy**, and so on, with **Cancel** and
-**Create Test** /
-**Update Test** at the bottom. Saving returns to the list you came
-from and shows a toast with an **Edit mock** / **Edit spy** link for
-ten seconds. A saved test shows a **History** button next to the
-heading with the `version_history` gate.
+**Create New Mock**, **Edit Spy**, and so on, with **Save** and
+**Close** at the bottom. **Save** keeps the editor open: a new test is
+created and the editor stays on it, with a toast whose **Edit mock** /
+**Edit spy** link lasts ten seconds; **Close** returns to the list you
+came from. A saved test shows a **History** button next to the heading
+with the `version_history` gate. Unsaved changes are kept as a draft,
+and several people can edit one test at once
+([Drafts and editing together](#drafts-and-editing-together)).
 
 The left column holds the identity and matching fields:
 
@@ -637,14 +639,53 @@ count badge — **Body Ignore Rules**, **Header Ignore Rules** and
 **Remove** button. Rules are added with **Ignore** and **Ignore for all
 tests** in the review views
 ([Accepting and ignoring](staleness.md#accepting-and-ignoring)). Removing a rule
-writes immediately, outside the form save.
+changes the draft, like any other edit, and is stored with **Save**.
 
-**Create Test** / **Update Test** saves and invalidates the matcher's
+**Save** stores the test and invalidates the matcher's
 per-tenant cache, so the change applies to the next matching request in
 interpreted mode. With an active compiled version only the enabled
 flag reaches the compiled matcher; changed conditions, responses and
 assertions wait for a recompile, and the editor does not warn about
 this.
+
+## Drafts and editing together
+
+A test is kept as a draft from the first change on, exactly as a
+pipeline is ([Drafts and saving](pipelines.md#drafts-and-saving)): close
+the tab or come back the next day and the editor shows the test as you
+left it, with "Unsaved changes are kept as a draft until you save or
+discard them". Nothing in a draft reaches traffic until you save. The
+tests list marks such a test **Draft**, with who changed it last when
+you point at the badge, and **Discard** beside it drops the unsaved
+changes for everyone (it asks once more). **Discard draft** in the
+editor does the same.
+
+**Close** asks first while the draft has unsaved changes: **Keep
+editing**, **Discard and close**, **Close and keep the draft**, or **Save
+and close**. A test never saved has no draft to come back to, so it
+offers only to keep editing, discard it or save it. If the test is saved
+somewhere else while you edit (another person, an assistant using
+`update_test`, an import), the editor says so under **Saved outside this
+editor**, and **Save** waits until you choose **Take theirs** or
+**Overwrite**.
+
+Several people, and assistants using the MCP tools, can edit one test at
+the same time, as described for
+[pipelines](pipelines.md#editing-together): everyone's chips in the
+heading, who is in which field and who is typing, their pointers and
+cursors, **Changes in this draft** and the **Activity** panel. Nothing is
+locked, and when two people change the same field the later change
+wins. What counts as one field: each field of the form, each condition,
+each response header row, and each request header or query parameter by
+its name. One person adding a response header while another types in
+an existing one changes neither's work. Without the licence for
+collaborative editing one person edits a test at a time and anyone else
+watches. Members who may not change tests always watch: the form is
+read-only and has no **Save**.
+
+The draft keeps the test's real values. Someone who sees a value masked
+sees it masked in the draft too, also under **Changes in this draft**,
+and a masked value is only written when that person replaces it.
 
 ## Executions
 

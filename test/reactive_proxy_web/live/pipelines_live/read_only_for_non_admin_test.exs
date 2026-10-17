@@ -98,8 +98,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
         :enabled,
         :labels,
         :conditions,
-        :on_receive,
-        :on_send,
+        :before,
+        :after,
         :on_error,
         :updated_at
       ])
@@ -287,12 +287,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
               {"remove_condition", %{"key" => "item_0"}},
               {"add_step",
                %{
-                 "_target" => ["add_step", "on_receive"],
-                 "add_step" => %{"on_receive" => "rewrite"}
+                 "_target" => ["add_step", "before"],
+                 "add_step" => %{"before" => "rewrite"}
                }},
-              {"add_container", %{"type" => "choice", "list" => "on_receive"}},
+              {"add_container", %{"type" => "choice", "list" => "before"}},
               {"move_node", %{"key" => "n1", "direction" => "down"}},
-              {"drop_node", %{"key" => "n1", "list" => "on_send", "index" => "0"}},
+              {"drop_node", %{"key" => "n1", "list" => "after", "index" => "0"}},
               {"remove_node", %{"key" => "n1"}},
               {"add_branch", %{"key" => "n1"}},
               {"add_catch", %{"key" => "n1"}}
@@ -402,8 +402,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
 
       refute has_element?(view, "#pipeline-editor-read-only-note")
       refute has_element?(view, "fieldset#pipeline-editor-fields[disabled]")
-      assert has_element?(view, "#pipeline-editor-save", "Update Pipeline")
-      assert has_element?(view, "#pipeline-editor-cancel", "Cancel")
+      assert has_element?(view, "#pipeline-editor-save", "Save")
+      assert has_element?(view, "#pipeline-editor-cancel", "Close")
 
       view
       |> element("#pipeline-editor-form")
@@ -419,7 +419,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
     test "creates a pipeline from /pipelines/new", %{conn: conn, tenant: tenant} do
       {:ok, view, _html} = live(conn, "/pipelines/new")
 
-      assert has_element?(view, "#pipeline-editor-save", "Create Pipeline")
+      assert has_element?(view, "#pipeline-editor-save", "Save")
 
       view
       |> element("#pipeline-editor-form")

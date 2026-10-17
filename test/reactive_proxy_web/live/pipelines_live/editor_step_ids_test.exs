@@ -173,7 +173,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepIdsTest do
     assert stored_ids(tenant, pipeline) == ["set-a", "rewrite-1"]
   end
 
-  test "a step stored before steps had ids shows the id save gives it as placeholder",
+  # The editing session (feature 055) gives every node its id when it
+  # loads the pipeline, the rule a save applies, so the field shows it.
+  test "a step stored before steps had ids shows the id save gives it",
        %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline(tenant, [@header])
 
@@ -183,8 +185,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepIdsTest do
     )
 
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
-    assert attribute(view, 0, "value") in [nil, ""]
-    assert attribute(view, 0, "placeholder") == "rewrite-1"
+    assert attribute(view, 0, "value") == "rewrite-1"
 
     save(view, pipeline)
     assert stored_ids(tenant, pipeline) == ["rewrite-1"]

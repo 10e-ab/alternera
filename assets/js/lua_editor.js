@@ -6,7 +6,7 @@
 //
 // The editor is a view of the hook's textarea, which stays the source of
 // truth for the form: see hooks/lua_editor.js for the sync model.
-import { EditorState, Compartment, Annotation } from "@codemirror/state";
+import { EditorState, Compartment, Annotation, StateField, StateEffect } from "@codemirror/state";
 import {
   EditorView,
   keymap,
@@ -16,6 +16,8 @@ import {
   highlightSpecialChars,
   drawSelection,
   hoverTooltip,
+  Decoration,
+  WidgetType,
 } from "@codemirror/view";
 import {
   StreamLanguage,
@@ -217,9 +219,96 @@ const hoverDocs = hoverTooltip((view, pos, side) => {
   };
 });
 
+// The others' carets in this source (editing together): a bar in the
+// client's colour (a background class) with its name above, at its
+// offset; below on the first line, where the scroller would clip it. Replaced as a whole by `setRemoteCarets`; mapped through the
+// document's changes in between, so a caret stays at its text while this
+// client types before it.
+const setRemoteCaretsEffect = StateEffect.define();
+
+class RemoteCaretWidget extends WidgetType {
+  constructor(name, color, below) {
+    super();
+    this.name = name;
+    this.color = color;
+    this.below = below;
+  }
+
+  eq(other) {
+    return other.name === this.name && other.color === this.color && other.below === this.below;
+  }
+
+  toDOM() {
+    const wrap = document.createElement("span");
+    wrap.className = "cm-remote-caret";
+    wrap.setAttribute("aria-hidden", "true");
+    const bar = wrap.appendChild(document.createElement("span"));
+    bar.className = `cm-remote-caret-bar ${this.color || "bg-gray-500"}`;
+    const flag = wrap.appendChild(document.createElement("span"));
+    flag.className = `cm-remote-caret-flag ${this.below ? "cm-remote-caret-flag-below " : ""}${this.color || "bg-gray-500"} text-white`;
+    flag.textContent = this.name || "";
+    return wrap;
+  }
+
+  ignoreEvent() {
+    return true;
+  }
+}
+
+function remoteCaretDecorations(carets, doc) {
+  const ranges = carets
+    .filter((c) => Number.isInteger(c.offset) && c.offset >= 0)
+    .map((c) => ({ at: Math.min(c.offset, doc.length), c }))
+    .sort((a, b) => a.at - b.at)
+    .map(({ at, c }) =>
+      Decoration.widget({
+        widget: new RemoteCaretWidget(c.name, c.color, doc.lineAt(at).number === 1),
+        side: 1,
+      }).range(at),
+    );
+  return Decoration.set(ranges);
+}
+
+const remoteCarets = StateField.define({
+  create: () => Decoration.none,
+  update(value, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setRemoteCaretsEffect)) return remoteCaretDecorations(effect.value, tr.state.doc);
+    }
+    return tr.docChanged ? value.map(tr.changes) : value;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+// The caret is an inline box of no size: its bar and flag are positioned
+// out of the line, so a caret arriving or leaving never changes a line's
+// height (an inline-block as tall as the line pushed the lines under it
+// down by a pixel or two whenever another client's caret came in).
+const remoteCaretTheme = EditorView.baseTheme({
+  ".cm-remote-caret": { position: "relative", display: "inline", width: "0" },
+  ".cm-remote-caret-bar": { position: "absolute", left: "-1px", top: "-0.1em", width: "2px", height: "1.2em" },
+  ".cm-remote-caret-flag": {
+    position: "absolute",
+    left: "-1px",
+    bottom: "100%",
+    whiteSpace: "nowrap",
+    fontSize: "10px",
+    lineHeight: "14px",
+    fontWeight: "600",
+    padding: "0 4px",
+    borderRadius: "3px 3px 3px 0",
+    fontFamily: "ui-sans-serif, system-ui, sans-serif",
+    zIndex: "10",
+    pointerEvents: "none",
+  },
+  ".cm-remote-caret-flag-below": { bottom: "auto", top: "100%", borderRadius: "0 3px 3px 3px" },
+});
+
 // Opens an editor in `parent` holding `doc`. `onChange(doc)` hears every
-// change the user makes (not the ones `setDoc` brings in).
-function create({ parent, doc, readOnly, fields, isDark, onChange, labelledBy }) {
+// change the user makes (not the ones `setDoc` brings in); `onCaret(offset)`
+// hears the caret's place while the editor has the focus, and null when it
+// loses it.
+function create({ parent, doc, readOnly, fields, isDark, onChange, onCaret, labelledBy }) {
   const readOnlyConf = new Compartment();
   const themeConf = new Compartment();
   let fieldTree = buildFieldTree(fields);
@@ -257,6 +346,16 @@ function create({ parent, doc, readOnly, fields, isDark, onChange, labelledBy })
         themeConf.of(themeExtension(isDark)),
         readOnlyConf.of(readOnlyExtension(readOnly)),
         EditorView.contentAttributes.of(labelledBy ? { "aria-labelledby": labelledBy } : {}),
+
+        remoteCarets,
+        remoteCaretTheme,
+
+        EditorView.updateListener.of((update) => {
+          if (!onCaret) return;
+          if (update.focusChanged && !update.view.hasFocus) onCaret(null);
+          else if (update.view.hasFocus && (update.selectionSet || update.focusChanged || update.docChanged))
+            onCaret(update.state.selection.main.head);
+        }),
 
         EditorView.updateListener.of((update) => {
           if (!update.docChanged) return;
@@ -303,6 +402,11 @@ function create({ parent, doc, readOnly, fields, isDark, onChange, labelledBy })
     },
     setFields(paths) {
       fieldTree = buildFieldTree(paths);
+    },
+    // The others' carets: [{client_id, name, color, offset}], replacing
+    // the ones drawn.
+    setRemoteCarets(carets) {
+      view.dispatch({ effects: setRemoteCaretsEffect.of(Array.isArray(carets) ? carets : []) });
     },
     // One error marker on `line` (1-based) with `message`, or none.
     setError(line, message) {

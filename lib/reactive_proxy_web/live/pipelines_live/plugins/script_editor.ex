@@ -103,6 +103,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
       |> assign(assigns)
       |> assign_new(:errors, fn -> [] end)
       |> assign_new(:read_only, fn -> false end)
+      |> assign_new(:editing_in, fn -> nil end)
       |> assign_new(:step_input?, fn -> false end)
       |> assign_new(:starter, fn -> nil end)
       |> assign_new(:generate_note, fn -> nil end)
@@ -574,7 +575,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
       </Editor.disclosure>
 
       <div id={"#{@prefix}-code"} class="group/code">
-        <Editor.section_toggle id={"#{@prefix}-code"}>Configuration</Editor.section_toggle>
+        <Editor.section_toggle id={"#{@prefix}-code"} editing={@editing_in}>
+          Configuration
+        </Editor.section_toggle>
         <div id={"#{@prefix}-code-content"} class="mt-2 space-y-4 group-data-[collapsed]/code:hidden">
           <div id={"#{@prefix}-mode"} role="radiogroup" aria-label="Mode" class="space-y-1">
             <div class="inline-flex rounded-md border border-gray-300 dark:border-gray-600 overflow-hidden text-xs">

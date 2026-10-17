@@ -127,7 +127,8 @@ config :reactive_proxy,
     ReactiveProxy.Search,
     ReactiveProxy.Testing,
     ReactiveProxy.Telemetry,
-    ReactiveProxy.Observatory
+    ReactiveProxy.Observatory,
+    ReactiveProxy.Editing
   ],
   # Note: the legacy `streaming_h1_via_pool` and `streaming_h2_via_holder`
   # levers were removed in 024 — `H1PoolForwarder` is the sole H1 forwarding

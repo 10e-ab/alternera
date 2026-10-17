@@ -124,6 +124,7 @@ defmodule ReactiveProxy.Testing.Test do
     reference_source?(false)
     attributes_as_attributes([:tenant_id])
     public_timestamps?(true)
+    metadata :api_key_name, :string, allow_nil?: true
 
     version_extensions(
       extensions: [AshJsonApi.Resource],
@@ -190,6 +191,11 @@ defmodule ReactiveProxy.Testing.Test do
       change after_transaction(fn changeset, result, _context ->
                release_destroyed_body_file(changeset, result)
              end)
+
+      change {ReactiveProxy.Testing.Changes.BroadcastTestChange, []}
+
+      # Its live-editing draft goes with it.
+      change {ReactiveProxy.Pipelines.Changes.DiscardEditingDraft, kind: :test}
     end
 
     create :create do
@@ -243,12 +249,25 @@ defmodule ReactiveProxy.Testing.Test do
                _changeset, {:error, error}, _context ->
                  {:error, error}
              end)
+
+      change {ReactiveProxy.Testing.Changes.BroadcastTestChange, []}
     end
 
     update :update do
       primary? true
       require_atomic? false
       accept @test_fields
+
+      argument :expected_updated_at, :utc_datetime_usec do
+        allow_nil? true
+
+        description "The test's updated_at as you last read it; the update is refused if the test changed since."
+      end
+
+      validate ReactiveProxy.Testing.Validations.ExpectedUpdatedAt
+
+      change {ReactiveProxy.Editing.RecheckUpdatedAt,
+              validation: ReactiveProxy.Testing.Validations.ExpectedUpdatedAt}
 
       # See the :create action above — restore a masked-read caller's mask
       # token before anything else reads the incoming values.
@@ -306,6 +325,8 @@ defmodule ReactiveProxy.Testing.Test do
                _changeset, {:error, error}, _context ->
                  {:error, error}
              end)
+
+      change {ReactiveProxy.Testing.Changes.BroadcastTestChange, []}
     end
 
     read :list_by_priority do
@@ -424,6 +445,8 @@ defmodule ReactiveProxy.Testing.Test do
                _changeset, {:error, error}, _context ->
                  {:error, error}
              end)
+
+      change {ReactiveProxy.Testing.Changes.BroadcastTestChange, []}
     end
 
     # Housekeeping writes: the staleness scan's own bookkeeping and the badge
@@ -507,6 +530,10 @@ defmodule ReactiveProxy.Testing.Test do
     policy action_type(:read) do
       authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
     end
+  end
+
+  changes do
+    change ReactiveProxy.PaperTrail.ApiKeyMetadata, on: [:create, :update, :destroy]
   end
 
   @doc false

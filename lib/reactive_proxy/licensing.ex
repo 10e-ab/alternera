@@ -82,6 +82,7 @@ defmodule ReactiveProxy.Licensing do
     advanced_retention
     configuration_plugin
     masking_access
+    collaborative_editing
   )a
 
   # Features enabled by default even on the free tier. They keep their flag —
@@ -180,7 +181,9 @@ defmodule ReactiveProxy.Licensing do
     configuration_plugin:
       "The Configuration plugin: a pipeline step that replaces the tenant's retry policy, read timeout, upstream protocol and spool threshold for the requests the pipeline matches.",
     masking_access:
-      "Lets a member or an API key below the administrator role be granted the right to see masked values as recorded, and lets a tenant keep searches from matching the values it masks."
+      "Lets a member or an API key below the administrator role be granted the right to see masked values as recorded, and lets a tenant keep searches from matching the values it masks.",
+    collaborative_editing:
+      "Several users and agents editing one pipeline at the same time; without it, one editor and any number of watchers."
   }
 
   @doc "Every licensable feature, in declaration order."

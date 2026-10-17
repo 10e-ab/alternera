@@ -27,6 +27,11 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
       hides renders as `MaskedValue` (ref `condition:<key>`).
     * the `status` slot, given `{key, condition}`: whatever the owner shows
       beside the type (the tests editor's linked-exchange match badge).
+    * `editing_field` and the `presence` slot: in a shared editing session
+      a row is one field (`data-editing-node` its condition's `"_eid"`,
+      `data-editing-field` this name), and the slot, given
+      `{key, condition}`, draws who else is in it over the row (which is
+      `relative`).
 
   Events, all sent to `target`:
 
@@ -340,6 +345,8 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
   is what tells two conditions of the same type apart. `name_suggestions`
   maps a header or query type to names offered in a datalist; `errors`
   maps a key to a message shown under a body condition's path.
+  `editing_field` marks each row as one field of an editing session, and
+  `presence` draws who is in it.
   """
   attr :conditions, :map, required: true
   attr :target, :any, required: true
@@ -354,8 +361,10 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
   attr :value_states, :map, default: %{}
   attr :name_suggestions, :map, default: %{}
   attr :errors, :map, default: %{}
+  attr :editing_field, :string, default: nil
 
   slot :status, doc: "rendered beside a row's type with `{key, condition}`"
+  slot :presence, doc: "rendered over a row with `{key, condition}`, with `editing_field`"
 
   def rows(assigns) do
     assigns =
@@ -380,8 +389,10 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         :for={{{key, condition}, index} <- @entries}
         id={"#{@id_prefix}#{key}"}
         data-condition-type={condition["type"]}
+        data-editing-node={@editing_field && condition["_eid"]}
+        data-editing-field={@editing_field && condition["_eid"] && @editing_field}
         class={[
-          "p-2 bg-gray-50 dark:bg-gray-800 rounded",
+          "relative p-2 bg-gray-50 dark:bg-gray-800 rounded",
           (@enabled_toggle and not enabled?(condition)) && "opacity-50"
         ]}
       >
@@ -422,6 +433,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
           </button>
         </div>
         <.fields key={key} index={index} condition={condition} opts={@opts} />
+        {render_slot(@presence, {key, condition})}
       </div>
     </div>
     """

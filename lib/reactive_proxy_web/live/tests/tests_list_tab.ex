@@ -13,6 +13,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.Accounts.Tenant
   alias ReactiveProxy.Accounts.TenantRole
+  alias ReactiveProxy.Editing.Sessions
   alias ReactiveProxy.Policies.SuperAdminCheck
   alias ReactiveProxy.Proxy.TrafficQuery
   alias ReactiveProxy.Testing.Assertions.Evaluator
@@ -114,6 +115,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:add_to_scenario_test, nil)
      |> assign(:available_scenarios, [])
      |> assign(:scenario_search, "")
+     |> assign(:test_drafts, %{})
      |> stream(:tests, [], reset: true)}
   end
 
@@ -1256,6 +1258,31 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         )
 
         {:noreply, socket}
+    end
+  end
+
+  # Drops a test's unsaved edits (the list's Draft badge), for everyone in
+  # its draft. The role that may create tests may discard them.
+  def handle_event("discard_draft", %{"id" => id}, socket) do
+    if socket.assigns.can_create_test do
+      key = Sessions.key(socket.assigns.tenant_id, :test, id)
+
+      case Sessions.discard(key, socket.assigns.current_user) do
+        :ok ->
+          send(self(), {:tests_list_tab_notify, :success, "Draft discarded"})
+          {:noreply, load_tests(socket)}
+
+        {:error, error} ->
+          Logger.error("Failed to discard the draft of test #{id}: #{inspect(error)}")
+          send(self(), {:tests_list_tab_notify, :error, "The draft could not be discarded"})
+          {:noreply, socket}
+      end
+    else
+      Logger.warning(
+        "TestsListTab: discard_draft of test #{id} refused, the role may not write tests"
+      )
+
+      {:noreply, socket}
     end
   end
 
@@ -3348,10 +3375,34 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   defp load_tests(socket) do
+    socket = load_drafts(socket)
+
     if socket.assigns.view_mode == :labels do
       maybe_load_labels_view(socket)
     else
       load_tests_table(socket)
+    end
+  end
+
+  # The tests with unsaved changes in a shared draft (feature 055), by id:
+  # the Draft badge and its Discard.
+  defp load_drafts(socket) do
+    drafts =
+      case socket.assigns[:tenant_id] do
+        nil -> %{}
+        tenant_id -> Sessions.drafts(tenant_id, :test)
+      end
+
+    assign(socket, :test_drafts, drafts)
+  end
+
+  @doc false
+  def draft_title(draft) do
+    by = "Unsaved changes by #{draft.last_editor || "someone"}"
+
+    case Map.get(draft, :editing, []) do
+      [] -> by
+      names -> by <> "; " <> Enum.join(names, ", ") <> " editing"
     end
   end
 
@@ -4175,6 +4226,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   attr :test_executions, :map, default: %{}
   attr :timezone, :string, default: "UTC"
   attr :masking_scope, :any, default: nil
+  attr :test_drafts, :map, default: %{}
 
   def labels_tree_nodes(assigns) do
     ~H"""
@@ -4195,7 +4247,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           myself: @myself,
           scenarios_enabled: @scenarios_enabled,
           timezone: @timezone,
-          masking_scope: @masking_scope
+          masking_scope: @masking_scope,
+          drafts: @test_drafts
         }
       }
       target={@myself}
@@ -4428,6 +4481,15 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             </span>
             <span class="text-sm text-gray-900 dark:text-white truncate">
               {@item.name || "Unnamed Test"}
+            </span>
+            <%!-- Unsaved edits in a shared draft (feature 055). --%>
+            <span
+              :if={draft = (@ctx[:drafts] || %{})[to_string(@item.id)]}
+              id={"test-tree-draft-#{@item.id}"}
+              title={draft_title(draft)}
+              class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-medium rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+            >
+              Draft
             </span>
             <%= if @item.update_available do %>
               <span

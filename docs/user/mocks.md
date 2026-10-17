@@ -32,7 +32,7 @@ a mock needs the `test_admin` or `tenant_admin` role, see
    ordinary traffic — the method and URL conditions stay and keep the
    mock to this request — or keep it and have the client send the header
    ([selecting a mock with a header](#selecting-a-mock-with-a-header)).
-4. Press **Create Test**. On a tenant with a compiled mock version
+4. Press **Save**. On a tenant with a compiled mock version
    active, compile and activate a new version first
    ([compiled mocks and spies](#compiled-mocks-and-spies)).
 5. Repeat the request. The exchange's **Test** column shows a **Mock**
@@ -256,7 +256,7 @@ each assertion's outcome.
    ([making the mock answer ordinary traffic](tests.md#making-the-mock-answer-ordinary-traffic)),
    then add **Request Assertions** for what the client must send — a
    header, a query parameter, a JSON field of the body.
-3. **Create Test** and run the client.
+3. **Save** and run the client.
 4. Read the verdict on the [Executions](tests.md#executions) tab, where
    each assertion shows its outcome, or in the response itself: a spy
    adds `reactive-proxy-test-result: success` or `failure` (with
