@@ -77,6 +77,43 @@ repositories"). Do them right after the visibility flip.
     4. Opt-in only, and per Request step or tenant setting: send a `traceparent` (same trace-id, a new parent-id per call) on the calls a pipeline makes. Never add or change it on the client's forwarded request by default: the proxy forwards what the client sent.
   - Open questions: what goes in the column for an exchange no pipeline touched (mint always, or only when a pipeline ran / a `traceparent` came in); whether a WebSocket session carries one; retention when the client's exchange and its calls land in different partitions.
 
+## Live shared editing (spec 055, phase 5 not started)
+- [ ] Phase 5 (optional): broadcast draft changes on `"editing:changes"`
+  across the cluster when `DNSCluster` is on; keep the poll (5 s draft,
+  15 s presence) as fallback. Only matters with more than one node.
+  Phases 1–4 on main (PR #302).
+  - First try two real instances on one draft (never done): edits arrive,
+    presence says "on another instance", a save shows Saved on the other.
+  - Plan + handover: `specs/055-live-shared-editing/` in worktree
+    `bandit-http2-cve-b709ef`.
+
+## Assistant sidebar (spec 057, not started)
+- [ ] Pick up the in-app assistant sidebar: a super admin of a local
+  installation chats, from any page, with the coding agent installed and
+  signed in on the same machine; the agent gets the proxy's MCP tools
+  through a key minted per conversation and edits pipeline drafts through
+  the 055 phase 3 lease tools.
+  - Everything is written, nothing is built: `specs/057-assistant-sidebar/`
+    (git-ignored, this machine only) holds DISCUSSION, ANALYSIS, DECISIONS
+    (D1–D4, C1–C6), spec, plan, research (R1–R12), data-model, four
+    contracts, quickstart and `tasks.md` (T001–T046). Read DECISIONS.md
+    first, then tasks.md.
+  - Decided: the proxy spawns the agent's CLI once per turn
+    (`claude -p --output-format stream-json --resume <id>`), no model key
+    in the proxy; permission prompts go to an MCP tool the proxy serves and
+    show as cards; per-tenant `assistant_data_access`
+    (config_only / masked / unmasked, default config_only); per-user working
+    folder, empty = no file tools; super admins only; 30-day retention.
+  - First task is T001, a spike on the dev box: the permission tool's
+    input/return shape is undocumented and the CLI aborts an idle HTTP tool
+    call after 5 min unless `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` is raised in
+    the spawned env.
+  - Depends on 055 phase 3 (lease clients, branch
+    `055-live-shared-editing-phase2`) for the two draft-editing tasks
+    (T035/T036); everything else can proceed. The spec branch
+    `057-assistant-sidebar` sits in worktree `infallible-euclid-6b0888` at
+    055 phase 2 with no commits of its own.
+
 ## Code Quality & Refactoring
 - [ ] Upstream the `test_server` dispatch-timeout patch and drop the fork.
   `mix.exs` pins `johan-carlsson/test_server` at tag `v0.1.21-dispatch-timeout`:
