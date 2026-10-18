@@ -4247,14 +4247,15 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   # A Return step (`Plugins.Return`): the walk stops with its value, the
-  # result of the call the pipeline runs in (`run_callee/4`).
+  # result of the call the pipeline runs in (`run_callee/4`). A spooled
+  # body stays a handle, unread: `call_result/5` reads it only where a row
+  # needs the value, within the cap (`read_result/3`), as any result.
   defp returned(step, frame, value) do
-    {:return, plain(value), %{frame | last_value: plain(value)},
+    value = with {:inline, body} <- value, do: body
+
+    {:return, value, %{frame | last_value: value},
      outcome(step, frame, :applied, %{returned: true}, nil)}
   end
-
-  defp plain(value) when is_tuple(value), do: Body.read(value)
-  defp plain(value), do: value
 
   defp applied_head(step, frame, new_message, extras) do
     {frame, calls} = adopt_calls(frame, extras)

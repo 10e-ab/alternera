@@ -442,4 +442,67 @@ defmodule ReactiveProxy.Pipelines.RunnerBodyHandleTest do
       refute_received {:input, _}
     end
   end
+
+  # A Return whose `from` is a spooled body hands the call its handle,
+  # unread, as a producing step does.
+  describe "a Return of a spooled body" do
+    setup do
+      tenant = "tenant-#{System.unique_integer([:positive])}"
+      on_exit(fn -> :ets.delete(:pipelines_cache, {tenant, :pipelines}) end)
+      {:ok, from} = Location.parse(%{"in" => "request_body"})
+
+      step = %{
+        plugin: "return",
+        id: "return",
+        path: "implementation/0",
+        module: ReactiveProxy.Plugins.Return,
+        feature: nil,
+        opts: %{from: from, value: nil, direction: :request},
+        error: nil,
+        needs: [:request_body],
+        any_phase?: true,
+        exchange?: true,
+        body_handles?: true,
+        result?: true
+      }
+
+      callee = %{
+        id: "callee",
+        name: "callee",
+        tenant_id: tenant,
+        flow: %{request: [], pivot: nil, response: [], call: %{request: [step], response: []}},
+        on_error: %{request: [], response: []}
+      }
+
+      :ets.insert(:pipelines_cache, {{tenant, :pipelines}, [callee]})
+      {:ok, tenant: tenant}
+    end
+
+    test "a whole-body row takes the handle, unread", %{dir: dir, tenant: t} do
+      {:file, path, _size} = body = file_body(dir, @large)
+
+      call = %{
+        plugin: "call",
+        id: "get",
+        path: "on_receive/0",
+        module: ReactiveProxy.Plugins.Call,
+        feature: nil,
+        opts: %{
+          pipeline_id: "callee",
+          inputs: [],
+          targets: [%{output: "body", key: nil, kind: :body, to: %{in: :request_body, path: nil}}]
+        },
+        error: nil,
+        needs: [:request_body],
+        call?: true
+      }
+
+      caller = pipeline(%{id: "caller", name: "caller", tenant_id: t, on_receive: [call]})
+      result = Runner.run_body([caller], :request_body, body)
+
+      assert result.status == :cont
+      assert result.body == body
+      assert File.exists?(path)
+    end
+  end
 end
