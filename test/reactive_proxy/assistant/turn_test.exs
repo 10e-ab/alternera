@@ -181,6 +181,46 @@ defmodule ReactiveProxy.Assistant.TurnTest do
       assert ["--append-system-prompt", "ctx"] == Enum.take(argv, -2)
     end
 
+    test "the key is passed in a file only the proxy's user can read, never in the argv", %{
+      dir: dir
+    } do
+      input = input(dir, %{key: "rp_secret_key"})
+      argv = Claude.argv(input)
+
+      refute Enum.any?(argv, &String.contains?(&1, "rp_secret_key"))
+      path = Enum.at(argv, Enum.find_index(argv, &(&1 == "--mcp-config")) + 1)
+      assert path == Claude.mcp_config_path(input)
+
+      log = Path.join(dir, "argv.log")
+
+      spec = Claude.spec(input)
+
+      spec = %{
+        spec
+        | env:
+            spec.env ++
+              FakeAgent.fixture_env("simple_text",
+                delay_ms: 0,
+                sleep_before_result: 1,
+                argv_log: log
+              )
+      }
+
+      {:ok, turn} = Turn.start(self(), spec, batch_ms: 20)
+
+      # While the turn runs: the file exists, mode 0600, holding the key.
+      assert_receive {:turn_event, ^turn, {:init, _}}, 5_000
+      assert %{mode: mode} = File.stat!(path)
+      assert Bitwise.band(mode, 0o777) == 0o600
+      assert File.read!(path) =~ "rp_secret_key"
+
+      {_events, {:done, _}} = collect(turn)
+      ref = Process.monitor(turn)
+      assert_receive {:DOWN, ^ref, :process, ^turn, _}, 5_000
+      refute File.exists?(path)
+      refute File.read!(log) =~ "rp_secret_key"
+    end
+
     test "the MCP config names our server with the key and a long timeout" do
       config = Jason.decode!(Claude.mcp_config("http://127.0.0.1:4000/mcp", "rp_k"))
 

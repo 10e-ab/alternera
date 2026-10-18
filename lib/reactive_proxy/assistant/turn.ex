@@ -114,7 +114,7 @@ defmodule ReactiveProxy.Assistant.Turn do
     %{spec: spec} = state
 
     with :ok <- File.mkdir_p(Path.dirname(spec.stderr_path)),
-         :ok <- File.write(spec.stdin_path, spec.stdin_line),
+         :ok <- write_private(spec.files),
          {:ok, port} <- open_port(spec) do
       {:os_pid, os_pid} = Port.info(port, :os_pid)
       Logger.info("Assistant #{state.label}: agent started (os pid #{os_pid})")
@@ -192,8 +192,24 @@ defmodule ReactiveProxy.Assistant.Turn do
 
   @impl true
   def terminate(_reason, state) do
-    File.rm(state.spec.stdin_path)
+    Enum.each(state.spec.files, fn {path, _content} -> File.rm(path) end)
     :ok
+  end
+
+  # The turn's files (the prompt line, the MCP config with the conversation
+  # key): created empty with mode 0600 before anything is written into them,
+  # so no other local user can read the key, even for a moment.
+  defp write_private(files) do
+    Enum.reduce_while(files, :ok, fn {path, content}, :ok ->
+      with :ok <- File.mkdir_p(Path.dirname(path)),
+           :ok <- File.write(path, ""),
+           :ok <- File.chmod(path, 0o600),
+           :ok <- File.write(path, content) do
+        {:cont, :ok}
+      else
+        {:error, reason} -> {:halt, {:error, {path, reason}}}
+      end
+    end)
   end
 
   defp open_port(spec) do

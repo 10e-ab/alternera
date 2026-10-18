@@ -70,6 +70,10 @@ DELAY=$(awk "BEGIN { print ${FAKE_AGENT_DELAY_MS:-5} / 1000 }")
 
 URL=""
 AUTH=""
+# --mcp-config takes a file (as the proxy passes it) or the JSON itself.
+if [ -n "$MCP_CONFIG" ] && [ -f "$MCP_CONFIG" ]; then
+  MCP_CONFIG=$(cat "$MCP_CONFIG")
+fi
 if [ -n "$MCP_CONFIG" ]; then
   URL=$(jq -r '.mcpServers.reactive_proxy.url // empty' <<<"$MCP_CONFIG")
   AUTH=$(jq -r '.mcpServers.reactive_proxy.headers.Authorization // empty' <<<"$MCP_CONFIG")

@@ -22,6 +22,13 @@ defmodule ReactiveProxy.Assistant.Agent.Claude do
     `assistant_data_access` instead, and the permission tool itself must
     not need permission. Built-in tools (writes, commands) and the user's
     other MCP servers still ask, through the sidebar card.
+  * **The key never appears in the command line.** `--mcp-config` names a
+    file, written with mode 0600 like the prompt file and removed when the
+    turn ends, so another local user cannot read the conversation key from
+    the process list. The key itself lives for the conversation, not the
+    turn: a day, renewed while the conversation is used, and revoked when
+    it is deleted, swept or moved to another tenant
+    (`ReactiveProxy.Assistant.ConversationKey`).
   * **The server entry carries `"timeout"`**: the CLI aborts an HTTP MCP
     request after `max(timeout, MCP_TOOL_TIMEOUT, 60 s)`, so without it a
     permission card would be denied after a minute. 660 s sits above the
@@ -78,8 +85,7 @@ defmodule ReactiveProxy.Assistant.Agent.Claude do
           args: [String.t()],
           env: [{charlist(), charlist() | false}],
           cwd: String.t(),
-          stdin_path: String.t(),
-          stdin_line: String.t(),
+          files: [{String.t(), iodata()}],
           stderr_path: String.t()
         }
 
@@ -89,7 +95,9 @@ defmodule ReactiveProxy.Assistant.Agent.Claude do
 
   @doc """
   Everything `Turn` needs to spawn one turn: `/bin/sh` runs `@wrapper`
-  with the agent's executable and `args`, in `cwd`, with `env`.
+  with the agent's executable and `args`, in `cwd`, with `env`, after
+  writing `files` (the prompt line and the MCP config, readable by the
+  proxy's OS user only, removed when the turn ends).
   """
   @spec spec(input()) :: spec()
   def spec(input) do
@@ -98,11 +106,20 @@ defmodule ReactiveProxy.Assistant.Agent.Claude do
       args: ["-c", @wrapper, input.executable | argv(input)],
       env: env(input),
       cwd: input.cwd,
-      stdin_path: input.stdin_path,
-      stdin_line: stdin_line(input.message),
+      files: [
+        {input.stdin_path, stdin_line(input.message)},
+        {mcp_config_path(input), mcp_config(input.mcp_url, input.key)}
+      ],
       stderr_path: input.stderr_path
     }
   end
+
+  @doc """
+  Where a turn's `--mcp-config` file goes: beside its prompt file
+  (`<turn>.json` → `<turn>.mcp.json`).
+  """
+  @spec mcp_config_path(input()) :: String.t()
+  def mcp_config_path(input), do: Path.rootname(input.stdin_path) <> ".mcp.json"
 
   @doc "The agent's own arguments (after the executable)."
   @spec argv(input()) :: [String.t()]
@@ -128,11 +145,11 @@ defmodule ReactiveProxy.Assistant.Agent.Claude do
       "--allowedTools",
       "mcp__#{@server}",
       "--mcp-config",
-      mcp_config(input.mcp_url, input.key)
+      mcp_config_path(input)
     ] ++ tools_args(input) ++ system_prompt_args(input[:system_prompt])
   end
 
-  @doc "The inline `--mcp-config` JSON naming the proxy's endpoint and the conversation key."
+  @doc "The `--mcp-config` JSON naming the proxy's endpoint and the conversation key."
   @spec mcp_config(String.t(), String.t()) :: String.t()
   def mcp_config(url, key) do
     Jason.encode!(%{
