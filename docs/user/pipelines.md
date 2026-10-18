@@ -1094,7 +1094,8 @@ A save is refused for a template the proxy cannot read (`/a/{}`,
 for a second template condition in the same pipeline, and for a step
 that reads a parameter the template does not name. The values belong to
 the pipeline whose template matched: a pipeline inside it reads its own,
-and a pipeline it [calls](#the-call-pipeline-plugin) reads none.
+and a pipeline it [calls](#the-call-pipeline-plugin) reads none; the
+caller passes a value on as an [input](#inputs-and-the-result).
 
 ### Answering 405 when the path takes another method
 
@@ -2189,7 +2190,7 @@ reads as [its inputs](#inputs-and-the-result), and the call returns the
 called pipeline's result (a table when it is JSON):
 
 ```lua
-local part = pipeline.call("get item", {item_number = vars.part_id})
+local part = pipeline.call("get item", {item_number = req.path_params.id})
 return part.PartNo
 ```
 
@@ -2609,7 +2610,7 @@ A Call step can pass **inputs** and gets the called pipeline's
 ```json
 {"plugin": "call", "settings": {
   "pipeline_id": "0192f0c4-…",
-  "inputs": [{"name": "item_number", "value": "${var.part_id}"},
+  "inputs": [{"name": "item_number", "value": "${path.id}"},
              {"name": "who", "from": {"in": "request_headers", "name": "X-User"}}],
   "targets": [{"output": "body", "to": {"in": "vars", "name": "part"}}]}}
 ```
@@ -2622,7 +2623,10 @@ in a template (`${input.item_number.<path>}` inside a JSON value), as an
 `input` condition in a choice or catch, and as `input.item_number` in a
 script. An input the Call step did not pass reads as missing. A called
 pipeline sees only the inputs its own caller passed, never those of the
-pipeline that called its caller.
+pipeline that called its caller. That includes [path
+parameters](#path-templates): a called pipeline reads none of its
+caller's, so the caller passes one on as an input (`"value":
+"${path.id}"`).
 
 In the editor, once a pipeline is chosen, the Call step lists the inputs
 that pipeline reads, one field each, for a template.

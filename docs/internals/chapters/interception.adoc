@@ -1479,9 +1479,11 @@ callee's match, pivot, On error and deadline do not apply. A missing or disabled
 
 A Call step's `inputs` (`Pipelines.CallInputs`, parsed by `Call.init/1`,
 each a `value` template or a `from` location the caller's side may read)
-are resolved before the walk, against the caller's view
-(`callee_inputs/3`; an unreadable location or a template that does not
-resolve fails the step with `input_error`), and the callee frame's
+are resolved before the walk, against the caller's view, before the
+callee's frame drops the caller's path values, so `${path.id}` and
+`{"in": "path"}` read the caller's (`callee_inputs/3`; an unreadable
+location or a template that does not resolve fails the step with
+`input_error`), and the callee frame's
 exchange gets them as `ex.input`. Every view (`put_scope/2`) and the
 choice and catch subject carry `ex.input` as `input`, which the `input`
 location (`Location.read/2`, read only), `${input.<name>[.<path>]}`

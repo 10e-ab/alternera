@@ -229,6 +229,41 @@ defmodule ReactiveProxy.Pipelines.RunnerCallInputsTest do
     end
   end
 
+  # ── D2: a path parameter passed on as an input ─────────────────────────
+
+  describe "D2: a callee reads none of its caller's path values" do
+    test "${path.id} in a Call input passes the caller's value on", %{tenant: t} do
+      path_value = %{"in" => "path", "name" => "id"}
+
+      cache(t, [
+        stored(t, "part", %{
+          implementation: [
+            copy("item", input("item_number"), "X-Item"),
+            copy("own-path", path_value, "X-Callee-Path")
+          ]
+        })
+      ])
+
+      caller =
+        caller(t, %{
+          before: [
+            call("get", "part", [value("item_number", "${path.id}")]),
+            copy("after", path_value, "X-Caller-Path")
+          ]
+        })
+        |> Map.put(:conditions, [
+          %{"type" => "path", "operator" => "template", "pattern" => "/parts/{id}"}
+        ])
+
+      request = %{@request | path: "/parts/AB-12", url: "http://h/parts/AB-12"}
+      {request, _applied, _continue?} = quiet(fn -> Runner.cascade_step(caller, request) end)
+
+      assert request.headers["X-Item"] == "AB-12"
+      assert request.headers["X-Callee-Path"] in [nil, ""]
+      assert request.headers["X-Caller-Path"] == "AB-12"
+    end
+  end
+
   # ── case 2: an input not passed ────────────────────────────────────────
 
   describe "case 2: an input that was not passed reads as missing" do

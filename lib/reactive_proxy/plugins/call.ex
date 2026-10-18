@@ -3,7 +3,7 @@ defmodule ReactiveProxy.Plugins.Call do
   Runs another pipeline of the tenant on the current exchange.
 
       %{"pipeline_id" => "0192…",
-        "inputs" => [%{"name" => "item_number", "value" => "${var.part_id}"}],
+        "inputs" => [%{"name" => "item_number", "value" => "${path.id}"}],
         "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "part"}}]}
 
   The runner runs the call itself (`Pipelines.Runner`): the called
