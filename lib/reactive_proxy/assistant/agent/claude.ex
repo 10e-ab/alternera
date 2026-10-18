@@ -18,8 +18,11 @@ defmodule ReactiveProxy.Assistant.Agent.Claude do
     own settings may default to a mode that approves on its own.
   * **Our MCP server is pre-allowed** (`--allowedTools mcp__reactive_proxy`).
     In `manual` mode the CLI asks before MCP tools as well; the proxy's
-    tools are gated by the conversation key's role and the tenant's
-    `assistant_data_access` instead, and the permission tool itself must
+    tools are gated by the conversation key's role, the tenant's
+    `assistant_data_access` and `ReactiveProxy.Assistant.ToolScope`
+    instead, which never offers the tools that would widen what the key may
+    read or change who may do what (and `Validations.NotByAssistant`
+    refuses those writes behind it), and the permission tool itself must
     not need permission. Built-in tools (writes, commands) and the user's
     other MCP servers still ask, through the sidebar card.
   * **The key never appears in the command line.** `--mcp-config` names a

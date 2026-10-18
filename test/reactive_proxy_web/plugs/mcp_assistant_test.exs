@@ -114,6 +114,9 @@ defmodule ReactiveProxyWeb.Plugs.McpAssistantTest do
       assert "search_http_proxy_logs" in names
       refute "fetch_auth_profile_token" in names
       refute "export_all" in names
+      # It could raise its own tenant's level without a card.
+      refute "update_tenant_masking" in names
+      refute "update_member_role" in names
     end
 
     test "an ordinary key is not offered the permission prompt", ctx do

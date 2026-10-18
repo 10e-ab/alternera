@@ -9,8 +9,12 @@ defmodule ReactiveProxy.Assistant.ToolScope do
 
   * the tools in `never_for_assistant/0` are always dropped: they return a
     secret (a proxy user's password, a generated private key) or a bundle
-    that has not been checked for secret content (the exports), and
-    `fetch_auth_profile_token`, which reaches out with a stored credential;
+    that has not been checked for secret content (the exports);
+    `fetch_auth_profile_token` reaches out with a stored credential; the
+    masking settings tool and the imports would let the assistant widen
+    what it may read; and the membership, role, account and tenant tools
+    change who may do what. The agent's proxy tools run without a
+    permission card, so these stay with people;
   * at the tenant's `assistant_data_access` level `:config_only`, the tools
     in `traffic_tools/0` are dropped as well: everything that reads recorded
     traffic, execution history, connection logs, per-host statistics, or
@@ -63,7 +67,23 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     # Return a credential in their answer.
     :create_proxy_user,
     :regenerate_proxy_user,
-    :generate_proxy_client_cert
+    :generate_proxy_client_cert,
+    # Would widen what the assistant may read: its own tenant's
+    # assistant_data_access and the mask and redaction lists, or a settings
+    # import carrying them (Validations.NotByAssistant refuses those writes
+    # as well, whatever the path).
+    :update_tenant_masking,
+    :import_validate,
+    :import_apply,
+    # Change who may do what: memberships, roles, accounts, tenants. The
+    # agent's tools are pre-approved (no card), so these stay with people.
+    :add_tenant_member,
+    :update_member_role,
+    :remove_tenant_member,
+    :create_user,
+    :update_user_admin_status,
+    :create_tenant,
+    :delete_tenant
   ]
 
   # Tools whose name or module looks like traffic but which read none.

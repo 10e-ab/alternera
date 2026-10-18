@@ -394,6 +394,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
       # still cover future dates — warn on every write path, not just the UI
       change ReactiveProxy.Accounts.Changes.WarnPendingIntervalTransition
 
+      validate {ReactiveProxy.Assistant.Validations.NotByAssistant, fields: @masking_fields}
+
       # Tenant-wide ignore rules can cover candidates of any test — retire them
       # instead of leaving each one to resolve itself when opened
       change {ReactiveProxy.Testing.Changes.SweepCoveredCandidates, scope: :tenant}
@@ -412,6 +414,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
       accept @masking_fields
       require_atomic? false
       description "Update data masking and redaction settings"
+
+      validate {ReactiveProxy.Assistant.Validations.NotByAssistant, fields: @masking_fields}
     end
 
     update :update_recording do
