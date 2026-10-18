@@ -252,8 +252,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
   test "typing: a change shows the other as typing in that field until typing_ms passes", ctx do
     # The session waits for the first editor however long its page takes
     # to mount (the test config's idle_ms is 100 ms): else the editor
-    # starts a session of its own, with the default typing_ms.
-    {:ok, _pid} = Sessions.open(ctx.key, typing_ms: 100, idle_ms: 60_000)
+    # starts a session of its own, with the default typing_ms. A typing_ms
+    # of 100 ms ran out under a loaded suite before the first assertion
+    # read the page; 1,000 ms still ends within the wait below.
+    {:ok, _pid} = Sessions.open(ctx.key, typing_ms: 1_000, idle_ms: 60_000)
     a = open(ctx.ada, ctx)
     b = open(ctx.bob, ctx)
 
@@ -276,12 +278,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
 
     # The session ends the typing after typing_ms; its presence reaches
     # the editor through the page (a `send_update`), so it is waited for.
-    assert eventually(fn ->
-             _ = render(b)
+    assert eventually(
+             fn ->
+               _ = render(b)
 
-             not has_element?(b, "#editing-in-meta-description") and
-               not has_element?(b, "[data-editing-typing]")
-           end)
+               not has_element?(b, "#editing-in-meta-description") and
+                 not has_element?(b, "[data-editing-typing]")
+             end,
+             200
+           )
   end
 
   test "a condition row is one field: who is in it and who is typing in it shows on it", ctx do
@@ -631,6 +636,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
     assert_receive {:DOWN, ^ref, :process, _pid, _reason}, 2_000
     settle(ctx)
 
+    # The session tells Bob's page, and the page its editor (a
+    # `send_update`): the button can still be on its way after the settle.
+    assert eventually(fn -> has_element?(b, "#editing-start-editing") end)
     b |> element("#editing-start-editing") |> render_click()
     refute has_element?(b, "#editing-watching")
     assert has_element?(b, "#pipeline-editor-save")
