@@ -12,10 +12,16 @@ defmodule ReactiveProxy.Matching.PathTemplate do
       `%2F` is `/`, `+` stays `+`). A segment with a malformed escape does
       not match.
 
-  The parser runs once per template; its result is cached in
-  `:pipelines_cache` beside `ReactiveProxy.RegexCache`'s entries. The
-  matcher stays boolean (`Matching.Conditions`); the values come from the
-  same parse when a pipeline is applied (`Pipelines.Runner.cascade_step/2`).
+  `match/2`, which runs per request, parses a template once and caches the
+  result in `:pipelines_cache` beside `ReactiveProxy.RegexCache`'s entries.
+  `parse/1`, `names/1` and `literal_prefix/1` do not cache: validation, the
+  editor and the compiler call them with templates that may never be saved,
+  and a cache keyed by every string typed would only grow. A stored
+  template that does not parse (one saved before validation existed)
+  matches nothing and is logged at warning level once, when its failed
+  parse is cached. The matcher stays boolean (`Matching.Conditions`); the
+  values come from the same parse when a pipeline is applied
+  (`Pipelines.Runner.cascade_step/2`).
   """
 
   require Logger
@@ -31,20 +37,7 @@ defmodule ReactiveProxy.Matching.PathTemplate do
   is wrong, for a write to refuse (`Pipelines.Condition`).
   """
   @spec parse(term()) :: {:ok, t()} | {:error, String.t()}
-  def parse(template) when is_binary(template) do
-    key = {:path_template, template}
-
-    case lookup(key) do
-      {:ok, parsed} ->
-        parsed
-
-      :miss ->
-        parsed = do_parse(template)
-        store(key, parsed)
-        parsed
-    end
-  end
-
+  def parse(template) when is_binary(template), do: do_parse(template)
   def parse(_template), do: {:error, "the template must be text"}
 
   @doc "The parameter names of `template`, in order; `[]` for one that does not parse."
@@ -87,13 +80,9 @@ defmodule ReactiveProxy.Matching.PathTemplate do
   """
   @spec match(term(), term()) :: {:ok, %{String.t() => String.t()}} | :no_match
   def match(path, template) when is_binary(path) do
-    case parse(template) do
-      {:ok, segments} ->
-        match_segments(segments, split(path), %{})
-
-      {:error, message} ->
-        Logger.debug("[PathTemplate] #{inspect(template)} matches nothing: #{message}")
-        :no_match
+    case cached_parse(template) do
+      {:ok, segments} -> match_segments(segments, split(path), %{})
+      {:error, _message} -> :no_match
     end
   end
 
@@ -199,6 +188,32 @@ defmodule ReactiveProxy.Matching.PathTemplate do
   end
 
   # -- cache --------------------------------------------------------------------
+
+  # The parse `match/2` uses. A failure is cached too, so it is logged once
+  # per template while the entry lives, not on every request.
+  defp cached_parse(template) when is_binary(template) do
+    key = {:path_template, template}
+
+    case lookup(key) do
+      {:ok, parsed} ->
+        parsed
+
+      :miss ->
+        parsed = do_parse(template)
+
+        with {:error, message} <- parsed do
+          Logger.warning(
+            "[PathTemplate] Path template #{inspect(template)} does not parse, so its " <>
+              "condition matches nothing: #{message}"
+          )
+        end
+
+        store(key, parsed)
+        parsed
+    end
+  end
+
+  defp cached_parse(_template), do: {:error, "the template must be text"}
 
   defp lookup(key) do
     case :ets.lookup(@table, key) do

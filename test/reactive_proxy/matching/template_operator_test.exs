@@ -15,9 +15,12 @@ defmodule ReactiveProxy.Matching.TemplateOperatorTest do
 
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureLog
+
   alias ReactiveProxy.Matching
   alias ReactiveProxy.Matching.Conditions
   alias ReactiveProxy.Matching.Operators
+  alias ReactiveProxy.Matching.PathTemplate
 
   defp condition(template),
     do: %{"type" => "path", "operator" => "template", "pattern" => template}
@@ -84,6 +87,35 @@ defmodule ReactiveProxy.Matching.TemplateOperatorTest do
 
     test "an encoded space and plus decode as a path does: %20 is a space, + stays" do
       assert Operators.template_match("/a/x%20y+z", "/a/{id}") == {:ok, %{"id" => "x y+z"}}
+    end
+
+    test "parsing outside the matcher caches nothing" do
+      # Validation and the editor parse templates that may never be saved.
+      template = "/typed/#{System.unique_integer([:positive])}/{id}"
+
+      assert {:ok, _segments} = PathTemplate.parse(template)
+      assert PathTemplate.names(template) == ["id"]
+      assert :ets.lookup(:pipelines_cache, {:path_template, template}) == []
+
+      assert {:ok, %{"id" => "1"}} =
+               Operators.template_match(template |> String.replace("{id}", "1"), template)
+
+      assert [_cached] = :ets.lookup(:pipelines_cache, {:path_template, template})
+    end
+
+    test "a stored template that does not parse matches nothing and warns once" do
+      template = "/broken/#{System.unique_integer([:positive])}/{}"
+      Logger.put_module_level(PathTemplate, :warning)
+      on_exit(fn -> Logger.delete_module_level(PathTemplate) end)
+
+      log =
+        capture_log([level: :warning], fn ->
+          assert Operators.template_match("/broken/1/x", template) == :no_match
+          assert Operators.template_match("/broken/1/x", template) == :no_match
+        end)
+
+      assert [_once] = Regex.scan(~r/does not parse/, log)
+      assert log =~ template
     end
 
     test "a negated template condition inverts the match" do

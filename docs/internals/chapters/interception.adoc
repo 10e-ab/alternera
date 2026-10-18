@@ -256,9 +256,12 @@ A path condition with the operator `template` and a pattern such as
 `/orders/{id}/lines/{line}` matches per segment (`Matching.PathTemplate`):
 a literal segment compares case-sensitively, a parameter takes one
 non-empty segment, one trailing `/` on either side is ignored, and there
-is no catch-all. The parser runs once per template and caches its result
-in `:pipelines_cache` under `{:path_template, pattern}`, beside
-`RegexCache`'s entries; a template that does not parse matches nothing.
+is no catch-all. The request-time matcher (`match/2`) parses a template
+once and caches the result in `:pipelines_cache` under
+`{:path_template, pattern}`, beside `RegexCache`'s entries; validation,
+the editor and the compiler parse without caching, since they see
+templates that may never be saved. A template that does not parse matches
+nothing; its failure is cached too and logged at warning level once.
 `Pipelines.Condition` refuses such a template on a write with the
 parser's message, `Changes.ValidateConditions` refuses a second template
 condition in one pipeline, and `Changes.ValidateSections` refuses a step
