@@ -147,6 +147,13 @@ defmodule ReactiveProxy.Mcp.AssistantTools do
              "#{prepared.label} form filled in. Nothing is saved until the user saves the form."
        }}
     else
+      {:error, :not_stored} ->
+        Logger.error(
+          "Assistant proposal for conversation #{conversation_id} failed: its row was not stored"
+        )
+
+        {:error, "The proposal could not be stored."}
+
       {:error, reason} when is_binary(reason) ->
         Logger.warning("Assistant proposal for #{inspect(form)} refused: #{reason}")
         {:error, reason}

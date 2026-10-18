@@ -614,8 +614,10 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       |> assign(:assistant_fill, Map.put(proposal, :ref, System.unique_integer([:positive])))
     else
       error ->
+        # The parameter comes from the URL: logged short.
         Logger.warning(
-          "Assistant form proposal #{inspect(param)} not opened for user #{user.id} " <>
+          "Assistant form proposal #{String.slice(inspect(param), 0, 100)} " <>
+            "not opened for user #{user.id} " <>
             "in tenant #{tenant.id}: #{inspect(error)}"
         )
 
