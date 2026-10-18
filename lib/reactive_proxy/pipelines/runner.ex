@@ -3427,6 +3427,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
        do: {:cont, frame}
 
   defp visit_choice(node, frame) do
+    # `fresh_scope/2` clears a call's decisions by this key's shape.
     key = {frame.scope, node.id || node.path}
 
     {branch, frame} =
@@ -4937,6 +4938,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # the exchange: the callee's phase-neutral steps run then, and only then.
   # Kept with the choices' decisions, which outlive a phase.
   defp call_entry(step, section, frame) do
+    # `fresh_scope/2` clears a call's entries by this key's shape.
     key = "call-entry:#{section}:#{frame.scope}>#{Map.get(step, :path)}"
 
     case Map.fetch(frame.ex.decisions, key) do
@@ -5101,6 +5103,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
         {"call-entry:" <> rest, _phase} ->
           rest |> String.split(":", parts: 2) |> List.last() |> String.starts_with?(scope <> ">")
 
+        # The only scoped keys are a choice's (`visit_choice/2`) and a
+        # call's entry (`call_entry/3`); a new kind of decision keyed by
+        # scope must be added above, or a call keeps it from an earlier run.
         _other ->
           false
       end)
