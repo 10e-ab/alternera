@@ -163,10 +163,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
     })
   end
 
+  # With the `_target` a browser sends: without one the editor takes every
+  # posted field (`EditingPostedFields.take/3`), and this client's form may
+  # still hold a value another client has just changed.
   defp set_host(view, host) do
     view
     |> form("#pipeline-editor-form", %{"pipeline" => %{"host_pattern" => host}})
-    |> render_change()
+    |> render_change(%{"_target" => ["pipeline", "host_pattern"]})
   end
 
   test "scenario 1: both are in each header; a rename and a label reach the other", ctx do
@@ -271,7 +274,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
 
     a
     |> form("#pipeline-editor-form", %{"pipeline" => %{"description" => "typed"}})
-    |> render_change()
+    |> render_change(%{"_target" => ["pipeline", "description"]})
 
     settle(ctx)
     assert has_element?(b, "#editing-in-meta-description [data-editing-typing]", "Ada")

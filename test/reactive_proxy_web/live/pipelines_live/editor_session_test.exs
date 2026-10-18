@@ -70,10 +70,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
     |> render_change(%{"_target" => ["add_step", section], "add_step" => %{section => "rewrite"}})
   end
 
+  # With the `_target` a browser sends: without one the editor takes every
+  # posted field (`EditingPostedFields.take/3`), and this client's form may
+  # still hold a value another client has just changed.
   defp type_name(view, name) do
     view
     |> form("#pipeline-editor-form", %{"pipeline" => %{"name" => name}})
-    |> render_change()
+    |> render_change(%{"_target" => ["pipeline", "name"]})
   end
 
   # Waits until the session has handled what it was sent, so a message it
