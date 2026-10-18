@@ -686,9 +686,10 @@ whether it is ready or what it lacks:
 - **OpenAI-compatible API** takes a base URL (`https://api.openai.com/v1`
   when blank; `http://127.0.0.1:11434/v1` for a local Ollama), a model,
   which it needs, and an API key, which a server on the proxy's own
-  machine does not need. An address on the proxy's own machine is trusted
-  as it is: the proxy calls it with no key and sends it the conversation,
-  so point it only at a model server you run there.
+  machine does not need. The proxy calls the base URL from its own
+  machine and sends it the conversation, so it reaches whatever that
+  machine reaches, internal hosts included; an address on the proxy's own
+  machine also gets no key. Point it only at a model service you trust.
 
 A key field is never filled in again after a save: the card says a key is
 stored, and **Remove the stored key** removes it; leaving the field blank

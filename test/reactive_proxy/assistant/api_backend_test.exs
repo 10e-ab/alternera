@@ -293,6 +293,23 @@ defmodule ReactiveProxy.Assistant.ApiBackendTest do
              )
   end
 
+  test "a large tool result is cut before it goes to the model", ctx do
+    put_env(:assistant_max_result_bytes, 20)
+
+    {conversation, server, fake} =
+      open(ctx, "anthropic_api", [{:tool, "list_pipelines", %{}}, {:text, "Done."}])
+
+    :ok = ConversationServer.send_message(server, "list my pipelines", ctx.admin)
+    assert %{outcome: :success} = await_turn()
+
+    [_first, second] = FakeModelApi.requests(fake)
+    [%{"content" => [result]}] = Enum.take(second["messages"], -1)
+    assert result["content"] =~ ~r/^.{1,20}\n\[Result cut at 20 of \d+ bytes/s
+
+    assert [tool] = Enum.filter(rows(conversation), &(&1.kind == :tool_call))
+    assert tool.result_preview =~ "Result cut at 20"
+  end
+
   test "a provider error ends the turn with its message", ctx do
     {_conversation, server, _fake} =
       open(ctx, "anthropic_api", [

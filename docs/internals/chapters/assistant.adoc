@@ -257,7 +257,10 @@ kind ran. A worker process runs the loop:
   after 100 answers, or it stops for length or declines. Calls in an
   answer cut off at the length limit are answered "not run" and never run,
   since their arguments may be incomplete; a call without a tool name is
-  answered with an error.
+  answered with an error. A tool result longer than 100,000 bytes is cut
+  there, with a note saying how long it was, before it goes into the
+  history. A stop reason the adapter does not know ends the turn as
+  unfinished (logged), not as a success.
 
 The history is the provider's own message format, kept per agent session
 in `<assistant_dir>/history/<conversation_id>/<session_id>.json`, rewritten

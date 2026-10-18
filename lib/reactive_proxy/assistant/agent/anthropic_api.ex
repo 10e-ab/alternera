@@ -235,7 +235,11 @@ defmodule ReactiveProxy.Assistant.Agent.AnthropicApi do
   defp stop("stop_sequence"), do: :end_turn
   defp stop("max_tokens"), do: :max_tokens
   defp stop("refusal"), do: :refusal
-  defp stop(_other), do: :other
+
+  defp stop(other) do
+    Logger.warning("[Assistant] Anthropic API stopped for #{inspect(other)}, read as unfinished")
+    :other
+  end
 
   defp put_if(map, nil, _key, _fun), do: map
   defp put_if(map, false, _key, _fun), do: map

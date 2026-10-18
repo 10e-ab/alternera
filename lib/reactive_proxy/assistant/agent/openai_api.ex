@@ -208,7 +208,14 @@ defmodule ReactiveProxy.Assistant.Agent.OpenaiApi do
   defp stop(_finish, [_ | _]), do: :tool_use
   defp stop("stop", []), do: :end_turn
   defp stop("content_filter", []), do: :refusal
-  defp stop(_other, []), do: :end_turn
+
+  defp stop(other, []) do
+    Logger.warning(
+      "[Assistant] OpenAI-compatible API finished with #{inspect(other)}, read as unfinished"
+    )
+
+    :other
+  end
 
   defp present(value) when is_binary(value) do
     case String.trim(value) do

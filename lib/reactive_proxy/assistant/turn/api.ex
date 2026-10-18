@@ -51,6 +51,11 @@ defmodule ReactiveProxy.Assistant.Turn.Api do
   @batch_ms 150
   @ceiling_ms 30 * 60_000
   @max_steps 100
+  # A tool result goes into the history and every later request; past this
+  # it is cut, with a note saying so, so one large body cannot fill the
+  # model's context. `config :reactive_proxy, :assistant_max_result_bytes`
+  # replaces it (tests).
+  @max_result_bytes 100_000
   @prefix "mcp__reactive_proxy__"
 
   @doc """
@@ -257,7 +262,8 @@ defmodule ReactiveProxy.Assistant.Turn.Api do
             {:ok, "error_during_execution", ["The model declined to answer."], step}
 
           :other ->
-            {:ok, "success", [], step}
+            {:ok, "error_during_execution", ["The model stopped without finishing its answer."],
+             step}
         end
 
       {:error, reason} ->
@@ -334,7 +340,21 @@ defmodule ReactiveProxy.Assistant.Turn.Api do
 
   defp call(client, use) do
     {text, error?} = McpClient.call_tool(client, use.name, use.input)
-    tool_result(use, text, error?)
+    tool_result(use, cap_result(text), error?)
+  end
+
+  defp cap_result(text) do
+    max = Application.get_env(:reactive_proxy, :assistant_max_result_bytes, @max_result_bytes)
+
+    if byte_size(text) <= max do
+      text
+    else
+      kept = text |> binary_part(0, max) |> String.replace_invalid()
+
+      kept <>
+        "\n[Result cut at #{max} of #{byte_size(text)} bytes. Ask for less, " <>
+        "such as a narrower search or one body at a time.]"
+    end
   end
 
   defp tool_result(use, content, error?),
