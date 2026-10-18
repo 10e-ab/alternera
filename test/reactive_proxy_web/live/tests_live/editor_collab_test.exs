@@ -116,10 +116,14 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
     |> render_hook("editing_focus", %{"node" => node, "field" => field})
   end
 
+  # With the `_target` a browser sends: without one the editor takes every
+  # posted field (`EditingPostedFields.take/3`), and this client's form may
+  # still hold a value another client has just changed — the agent's
+  # status code would be written back.
   defp type_name(view, name) do
     view
     |> form("#test-editor-form", %{"test" => %{"name" => name}})
-    |> render_change()
+    |> render_change(%{"_target" => ["test", "name"]})
   end
 
   # The UI key and the editing id of the response header row named `name`.
