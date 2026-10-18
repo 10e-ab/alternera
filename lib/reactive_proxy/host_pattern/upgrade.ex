@@ -173,7 +173,7 @@ defmodule ReactiveProxy.HostPattern.Upgrade do
   # lifts.
   defp lift_equals(value, host, port) do
     case HostPattern.parse(String.trim(value)) do
-      {:ok, {:exact, exact, nil}} -> merge(host, port, exact, nil, value)
+      {:ok, {:exact, exact, nil}} -> merge(host, port, exact, value)
       _other -> never_matched("equals", value)
     end
   end
@@ -188,7 +188,7 @@ defmodule ReactiveProxy.HostPattern.Upgrade do
     else
       case host_field(value) do
         {:ok, :any, _port} -> never_matched("wildcard", value)
-        {:ok, lifted, nil} -> merge(host, port, lifted, nil, value)
+        {:ok, lifted, nil} -> merge(host, port, lifted, value)
         {:ok, _lifted, _port} -> never_matched("wildcard", value)
         {:unconvertible, _reason} = refusal -> refusal
       end
@@ -200,14 +200,14 @@ defmodule ReactiveProxy.HostPattern.Upgrade do
       {:unconvertible,
        "a host condition that never matched a host (#{operator} #{inspect(value)})"}
 
-  defp merge(host, port, lifted, lifted_port, value) do
-    cond do
-      lifted == :any and lifted_port == nil -> {:ok, host, port}
-      port != nil and lifted_port != nil and port != lifted_port -> two_hosts(value)
-      host == :any -> {:ok, lifted, port || lifted_port}
-      lifted == :any -> {:ok, host, port || lifted_port}
-      narrower = narrower(host, lifted) -> {:ok, narrower, port || lifted_port}
-      true -> two_hosts(value)
+  # The lifted host is a host or `*.suffix` without a port (`*` and
+  # any-host spellings never reach here), so the Host field keeps its port.
+  defp merge(:any, port, lifted, _value), do: {:ok, lifted, port}
+
+  defp merge(host, port, lifted, value) do
+    case narrower(host, lifted) do
+      nil -> two_hosts(value)
+      narrower -> {:ok, narrower, port}
     end
   end
 
