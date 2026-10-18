@@ -21,8 +21,10 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyLimitsTest do
       `body_too_large`, and on HTTP/1.1 the connection is closed. Then the
       same with an On error answering `${error.status}`.
     * B-4: a 6 MiB response refused: 502. A second request on the same
-      client connection succeeds, and the upstream sees it on a new
-      connection: the refused one was not put back in the pool.
+      client connection succeeds, and from an HTTP/1.1 client the upstream
+      sees it on a new connection: the refused one was not put back in the
+      pool. Behind an HTTP/2 client the bridge may have drained the body
+      before the refusal stopped it, so its connection may be reused.
     * B-5: `over_limit: bypass`: the body goes through byte for byte, with
       "body over the limit".
     * B-6: two pipelines on one path with limits of 4 and 8 MiB and a
@@ -266,13 +268,18 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyLimitsTest do
     # An HTTP/1.1 upstream connection still carrying the refused body must
     # not serve the next request. Over HTTP/2 (the forward door dials the
     # plain upstream with h2c prior knowledge) the refused stream is
-    # cancelled and the connection rightly carries on.
+    # cancelled and the connection rightly carries on. An HTTP/2 client on
+    # an HTTP/1.1 upstream goes through the bridge translator, which the
+    # refusal kills; the pool drops a connection whose holder dies, but a
+    # translator that already read the whole body checks it in drained
+    # first, and that connection is rightly reused. Only the HTTP/1.1
+    # client's forwarder stops reading mid-body every time.
     assert [%{peer_port: refused_port, protocol: upstream_protocol}] =
              PipelineUpstream.seen(ctx.upstreams, refused.test_id)
 
     assert [%{peer_port: next_port}] = PipelineUpstream.seen(ctx.upstreams, next.test_id)
 
-    if upstream_protocol == :"HTTP/1.1" do
+    if upstream_protocol == :"HTTP/1.1" and h1?(ctx) do
       refute refused_port == next_port, "#{ctx.label}: the refused upstream connection was reused"
     end
 
