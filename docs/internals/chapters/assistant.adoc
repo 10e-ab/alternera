@@ -124,7 +124,12 @@ with `scripts/assistant_spike.sh`:
   `update_tenant_*` settings tool, and the tools that change trust or
   routing (certificates and CAs, reverse sites, the active compiled
   pipelines, an auth profile's token), which recorded traffic the agent
-  reads could otherwise talk it into. The permission tool must not itself need permission.
+  reads could otherwise talk it into. The other writes stay pre-approved by
+  decision: pipelines and their drafts, tests, variables and auth-profile
+  settings. Each shows as a card after it ran, a pipeline save is a new
+  version that can be restored, and at `:masked`/`:unmasked` a prompt
+  injected through recorded traffic could still steer them; that risk is
+  accepted for the assistant's working speed. The permission tool must not itself need permission.
   Built-in tools and the user's other MCP servers still ask.
 * `--mcp-config <file>`: the turn writes it beside the prompt file
   (`<turn>.mcp.json`) in a folder it makes 0700, sets the file to 0600
