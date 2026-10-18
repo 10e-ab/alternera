@@ -39,6 +39,8 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
     TestsLive
   }
 
+  require Logger
+
   @router ReactiveProxyWeb.Router
   @live_dir Path.expand("../live", __DIR__)
 
@@ -232,6 +234,7 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
     with true <- String.starts_with?(href, "/"),
          %URI{scheme: nil, host: nil, userinfo: nil, fragment: nil} <- URI.parse(href),
          {:ok, route} <- resolve(href, tenant_id: tenant_id),
+         true <- valid_text?(route),
          {:ok, extra} <- Map.fetch(@agent_params, {route.module, route.action}),
          true <- own_tenant?(route, tenant_id),
          [] <- query_problems(route.module, route.query, extra),
@@ -240,9 +243,32 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
     else
       _ -> :error
     end
+  rescue
+    # The agent's text can carry anything recorded traffic talked it into,
+    # and this runs while the sidebar renders: a link that trips the URI
+    # decoder or a regex is refused, never a crashed page.
+    error in ArgumentError ->
+      Logger.warning(
+        "[AppLinks] refused an agent link that could not be read: " <>
+          "#{inspect(String.slice(href, 0, 120))}: #{Exception.message(error)}"
+      )
+
+      :error
   end
 
   def agent_link(_href, _tenant_id), do: :error
+
+  # Percent-escapes can decode to bytes that are not UTF-8, which the
+  # unicode regexes below would raise on: such a path or query is refused.
+  # The route's own parameters (a pipeline's, a test's or the tenant's id)
+  # must be ids, as the page will read them.
+  defp valid_text?(%{path: path, path_params: path_params, query: query}) do
+    String.valid?(path) and
+      Enum.all?(path_params, fn {_name, value} -> id?(value) end) and
+      Enum.all?(query, fn {key, value} -> String.valid?(key) and String.valid?(value) end)
+  end
+
+  defp id?(value), do: is_binary(value) and String.valid?(value) and Regex.match?(@id_like, value)
 
   # The tenant page only for the conversation's own tenant.
   defp own_tenant?(%{module: TenantShowLive, path_params: %{"id" => id}}, tenant_id),

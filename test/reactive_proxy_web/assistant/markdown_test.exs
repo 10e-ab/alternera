@@ -58,6 +58,13 @@ defmodule ReactiveProxyWeb.Assistant.MarkdownTest do
     assert out =~ "…)"
   end
 
+  test "a link with an escape that is not UTF-8 renders as text instead of raising" do
+    out = html("[x](app:/monitor?url=%E0%A4) and [y](app:/monitor?url=%zz)")
+
+    assert out =~ "[x](app:/monitor?url=%E0%A4)"
+    assert out =~ ~s(<a href="/monitor?url=%25zz")
+  end
+
   test "raw HTML is shown as text, never as markup" do
     out = html("<script>alert(1)</script>\n\nand <b>bold</b> <img src=x onerror=alert(1)>")
 

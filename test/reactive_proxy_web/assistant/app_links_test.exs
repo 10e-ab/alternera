@@ -62,6 +62,23 @@ defmodule ReactiveProxyWeb.Assistant.AppLinksTest do
       assert :error == link("app:/monitor?id=#{@id}&id=#{@id}")
     end
 
+    test "malformed percent-escapes are refused, never raised" do
+      for href <- [
+            "app:/monitor?url=%E0%A4",
+            "app:/tenants/{tenant}?tenants_tab=settings&group=%E0%A4",
+            "app:/monitor?%E0%A4=1",
+            "app:/pipelines/%E0%A4/edit",
+            "app:/search?search_type=http&url=%FF%FE"
+          ] do
+        assert :error == link(href), href
+      end
+
+      # Escapes that decode to text are read as that text, and stay escaped
+      # in the rebuilt path.
+      assert {:ok, "/monitor?url=%25zz"} == link("app:/monitor?url=%zz")
+      assert {:ok, "/monitor?url=%25"} == link("app:/monitor?url=%")
+    end
+
     test "anything that is not an in-app path" do
       assert :error == link("https://example.com")
       assert :error == link("app:monitor")
