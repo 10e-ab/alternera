@@ -92,6 +92,9 @@ defmodule ReactiveProxy.Pipelines.DeclarationsTest do
       assert Declarations.convert(1.5, "number") == {:ok, 1.5}
       assert Declarations.convert("20", "number") == {:ok, 20}
       assert Declarations.convert("-1.25", "number") == {:ok, -1.25}
+      assert Declarations.convert("1.5e-3", "number") == {:ok, 0.0015}
+      assert Declarations.convert(".5", "number") == :error
+      assert Declarations.convert("1.", "number") == :error
       assert Declarations.convert("twelve", "number") == :error
       assert Declarations.convert("12abc", "number") == :error
       assert Declarations.convert("", "number") == :error

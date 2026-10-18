@@ -169,7 +169,7 @@ defmodule ReactiveProxy.Pipelines.Declarations do
   @doc """
   `value` as `type`: `{:ok, converted}` or `:error`. text takes text as
   is and any other value as its JSON text; number takes a number or a
-  text that reads as an integer or a decimal; boolean takes `true`,
+  text that reads as an integer or a decimal (`1.5e-3` too, not `.5` or `1.`); boolean takes `true`,
   `false` or their text; json takes any value and parses a text.
   """
   @spec convert(term(), String.t()) :: {:ok, term()} | :error
