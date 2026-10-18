@@ -1,0 +1,95 @@
+defmodule ReactiveProxy.Matching.TemplateOperatorTest do
+  @moduledoc """
+  The `template` operator of a path condition (spec 056 S3,
+  `contracts/path-templates.md`, FR-050 and FR-051).
+
+  A template is literal segments and named parameters (`/a/{id}/b/{n}`).
+  A parameter matches exactly one non-empty segment, matching is case
+  sensitive, a trailing slash is ignored, and there are no catch-all
+  segments. The matcher stays boolean (`Matching.evaluate/2` answers true
+  or false); the values come from the same parser
+  (`Operators.template_match/2`), percent-decoded.
+
+  Pure: no database, no processes.
+  """
+
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.Matching
+  alias ReactiveProxy.Matching.Conditions
+  alias ReactiveProxy.Matching.Operators
+
+  defp condition(template),
+    do: %{"type" => "path", "operator" => "template", "pattern" => template}
+
+  defp request(path), do: %{method: "GET", path: path, host: "h", headers: %{}}
+
+  defp matches?(template, path), do: Matching.evaluate(condition(template), request(path))
+
+  # The contract's table: template, path, match, params.
+  @table [
+    {"/a/{id}", "/a/AB-12", true, %{"id" => "AB-12"}},
+    {"/a/{id}", "/a/AB-12/", true, %{"id" => "AB-12"}},
+    {"/a/{id}", "/a/", false, nil},
+    {"/a/{id}", "/a/x/y", false, nil},
+    {"/a/{id}/b/{n}", "/a/x%2Fy/b/3", true, %{"id" => "x/y", "n" => "3"}},
+    {"/A/{id}", "/a/1", false, nil}
+  ]
+
+  test "path takes the template operator" do
+    assert "template" in Conditions.operators("path")
+  end
+
+  describe "the contract's table" do
+    for {template, path, match?, params} <- @table do
+      @template template
+      @path path
+      @match match?
+      @params params
+
+      test "#{template} against #{path}" do
+        assert matches?(@template, @path) == @match
+
+        assert Matching.all?([condition(@template)], request(@path), []) == @match
+
+        if @match do
+          assert Operators.template_match(@path, @template) == {:ok, @params}
+        else
+          assert Operators.template_match(@path, @template) == :no_match
+        end
+      end
+    end
+  end
+
+  describe "beyond the table" do
+    test "a template with no parameter matches its literal path and gives no values" do
+      assert matches?("/health", "/health")
+      assert Operators.template_match("/health", "/health") == {:ok, %{}}
+      refute matches?("/health", "/health/x")
+    end
+
+    test "a literal segment is compared whole, not as a prefix" do
+      refute matches?("/a/{id}", "/ab/1")
+      refute matches?("/a/{id}", "/a")
+    end
+
+    test "a parameter at the root" do
+      assert Operators.template_match("/AB-12", "/{id}") == {:ok, %{"id" => "AB-12"}}
+      refute matches?("/{id}", "/")
+    end
+
+    test "an empty segment in the middle does not match a parameter" do
+      refute matches?("/a/{id}/b", "/a//b")
+    end
+
+    test "an encoded space and plus decode as a path does: %20 is a space, + stays" do
+      assert Operators.template_match("/a/x%20y+z", "/a/{id}") == {:ok, %{"id" => "x y+z"}}
+    end
+
+    test "a negated template condition inverts the match" do
+      negated = Map.put(condition("/a/{id}"), "negate", true)
+      assert Matching.evaluate(negated, request("/b/1"))
+      refute Matching.evaluate(negated, request("/a/1"))
+    end
+  end
+end

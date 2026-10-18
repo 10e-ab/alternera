@@ -1184,14 +1184,14 @@ defmodule ReactiveProxy.Plugins.Script do
   # request by the same function, so `req.path` is `${path}` at this step:
   # the path without the query, after any earlier Rewrite of it. A copy,
   # like the rest of `req`: a script that assigns to one changes nothing.
+  # `req.path_params` holds the values the pipeline's path template
+  # matched (`Pipelines.PathParams`), an empty table without one.
   defp with_facts(message, view) do
     request = view && Map.get(view, :request)
 
-    Enum.reduce(
-      HttpUtils.request_facts(),
-      message,
-      &Map.put(&2, &1, HttpUtils.request_fact(&1, request))
-    )
+    HttpUtils.request_facts()
+    |> Enum.reduce(message, &Map.put(&2, &1, HttpUtils.request_fact(&1, request)))
+    |> Map.put(:path_params, (request && Map.get(request, :path_params)) || %{})
   end
 
   # `req.allowed_methods` (`Pipelines.AllowedMethods`), only for a script

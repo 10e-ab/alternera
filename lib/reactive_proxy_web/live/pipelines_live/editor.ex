@@ -302,6 +302,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.JsonPaths
   alias ReactiveProxy.Pipelines.Node
+  alias ReactiveProxy.Pipelines.PathParams
   alias ReactiveProxy.Pipelines.PreviewInputs
   alias ReactiveProxy.Pipelines.PreviewUpstream
   alias ReactiveProxy.Pipelines.Runner
@@ -462,6 +463,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   defp list_to_map_for_ui(map) when is_map(map), do: map
+
+  # The parameters of the pipeline's path template, for the From pickers'
+  # `path` kind (`LocationPicker.hints/2`), in the form `NameHints` gives
+  # header names.
+  defp with_path_hints(name_hints, pipeline) do
+    names =
+      pipeline
+      |> Map.get(:conditions)
+      |> convert_map_to_list()
+      |> PathParams.names()
+
+    Map.put(name_hints || %{}, :path, Enum.map(names, &{&1, nil}))
+  end
 
   # A message of the editing session, forwarded by the page
   # (`PipelinesLive.Index`): the session sends to the page's process.
@@ -8385,7 +8399,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     tenant_id={@tenant_id}
                     read_only={@read_only}
                     json_paths={@json_paths}
-                    name_hints={@name_hints}
+                    name_hints={with_path_hints(@name_hints, @pipeline)}
                     step_input?={not is_nil(@preview_exchange_id)}
                     proxy_user_options={@proxy_user_options}
                     call_targets={@call_targets}

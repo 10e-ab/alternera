@@ -1019,7 +1019,8 @@ defmodule ReactiveProxy.Plugins.Request do
   # Each `${…}` in the path and query is resolved on its own and
   # percent-encoded, so a `#`, `?`, a space, `&` or `=` in a value stays
   # data and cannot end the path or start a query parameter. `/` is kept,
-  # so `${path}` reads as a path. A value with a `.` or `..` segment is
+  # so `${path}` reads as a path; a path value (`${path.<name>}`) encodes
+  # its `/` as well, since it was one segment. A value with a `.` or `..` segment is
   # refused (`invalid_request`): encoding its dots would not stop a service
   # that decodes before it resolves them from reaching another path. The
   # text around the templates is sent as written.
@@ -1031,6 +1032,7 @@ defmodule ReactiveProxy.Plugins.Request do
     parts =
       Regex.split(@path_template, path, include_captures: true)
       |> Enum.map(fn
+        "${path." <> _ = template -> {:segment, Template.resolve(template, view)}
         "${" <> _ = template -> {:value, Template.resolve(template, view)}
         "{{" <> _ = template -> {:value, Template.resolve(template, view)}
         text -> {:text, text}
@@ -1041,6 +1043,7 @@ defmodule ReactiveProxy.Plugins.Request do
     else
       resolved =
         Enum.map_join(parts, fn
+          {:segment, value} -> encode_segment(value)
           {:value, value} -> encode_value(value)
           {:text, text} -> text
         end)
@@ -1060,9 +1063,15 @@ defmodule ReactiveProxy.Plugins.Request do
   defp dot_segment?({:value, value}),
     do: Enum.any?(String.split(value, "/"), &(&1 in [".", ".."]))
 
+  defp dot_segment?({:segment, value}), do: value in [".", ".."]
   defp dot_segment?({:text, _text}), do: false
 
   defp encode_value(value), do: URI.encode(value, &(URI.char_unreserved?(&1) or &1 == ?/))
+
+  # A path value (`${path.<name>}`) was one segment of the request path,
+  # decoded: written into the URL it is one segment again, its `/`
+  # encoded too (`x/y` goes out as `x%2Fy`, decision D4).
+  defp encode_segment(value), do: URI.encode(value, &URI.char_unreserved?/1)
 
   defp outgoing_body(nil, _view), do: {:ok, <<>>, nil}
 
@@ -1577,7 +1586,7 @@ defmodule ReactiveProxy.Plugins.Request do
         type: :string,
         required: true,
         description:
-          "The URL called, http:// or https://. Its scheme, host and port are fixed; the path and query may hold templates (`${var.name}`, `${path}`) and tenant variables (`{{NAME}}`, `{{secret.NAME}}`), each value percent-encoded."
+          "The URL called, http:// or https://. Its scheme, host and port are fixed; the path and query may hold templates (`${var.name}`, `${path}`, `${path.name}` for a value of the pipeline's path template, its `/` encoded too) and tenant variables (`{{NAME}}`, `{{secret.NAME}}`), each value percent-encoded."
       },
       %{
         key: "headers",

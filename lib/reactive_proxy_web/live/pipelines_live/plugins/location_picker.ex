@@ -45,10 +45,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
     {"request_body", "Request body"},
     {"response_headers", "Response header"},
     {"response_body", "Response body"},
-    {"vars", "Variable"}
+    {"vars", "Variable"},
+    {"path", "Path parameter"}
   ]
 
-  @request_kinds ~w(query request_headers request_body vars)
+  @request_kinds ~w(query request_headers request_body vars path)
+  # The kinds a step reads only (`Plugins.Location.allowed/3`).
+  @read_only ["path"]
   @bodies ["request_body", "response_body"]
 
   @doc """
@@ -60,8 +63,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   """
   @spec kinds(String.t(), String.t()) :: [{String.t(), String.t()}]
   def kinds("source", "response"), do: @kinds
-  def kinds(_role, "answer"), do: @kinds
-  def kinds(_role, "request"), do: only(@request_kinds)
+  def kinds("source", "answer"), do: @kinds
+  def kinds("source", "request"), do: only(@request_kinds)
+  def kinds(_target, "answer"), do: writable(@kinds)
+  def kinds(_target, "request"), do: writable(only(@request_kinds))
   def kinds("target", "response"), do: only(~w(response_headers response_body vars))
 
   @doc """
@@ -75,6 +80,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   def default_body(_role, side), do: "#{side}_body"
 
   defp only(names), do: Enum.filter(@kinds, fn {kind, _label} -> kind in names end)
+  defp writable(kinds), do: Enum.reject(kinds, fn {kind, _label} -> kind in @read_only end)
 
   @doc """
   The settings after a `location` event: `{:ok, settings}` with the role
@@ -225,8 +231,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   @doc """
   The suggestions a field gets, by kind, as the `SuggestInput` hook reads
   them (JSON, or nil without any): the source exchange's header and query
-  names (`PipelinesLive.NameHints`) and its bodies' JSON paths. Names
-  only, never values.
+  names (`PipelinesLive.NameHints`), its bodies' JSON paths, and the
+  parameters of the pipeline's path template (`:path`, which the pipeline
+  editor adds). Names only, never values.
   """
   @spec hints(map(), map()) :: %{String.t() => String.t() | nil}
   def hints(name_hints, json_paths) do
@@ -243,7 +250,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
       "response_headers" => encode.(names.(:response_headers)),
       "request_body" => encode.(Map.get(json_paths, :request, [])),
       "response_body" => encode.(Map.get(json_paths, :response, [])),
-      "vars" => nil
+      "vars" => nil,
+      "path" => encode.(names.(:path))
     }
   end
 
@@ -312,6 +320,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   defp placeholder("response_status", _role), do: nil
   defp placeholder(kind, _role) when kind in @bodies, do: "JSON path (empty: the whole body)"
   defp placeholder("vars", _role), do: "Variable name"
+  defp placeholder("path", _role), do: "Parameter of the path template, e.g. id"
   defp placeholder("query", "source"), do: "Parameter name (empty: all of them)"
   defp placeholder("query", _role), do: "Parameter name"
   defp placeholder(_headers, "source"), do: "Header name (empty: all of them)"
@@ -324,6 +333,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   defp kind_icon("vars"), do: "hero-variable"
   defp kind_icon("response_status"), do: "hero-hashtag"
   defp kind_icon("steps:" <> _rest), do: "hero-arrow-down-on-square"
+  defp kind_icon("path"), do: "hero-slash"
   defp kind_icon(_kind), do: "hero-question-mark-circle"
 
   @doc """

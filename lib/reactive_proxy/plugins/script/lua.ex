@@ -169,8 +169,9 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   A message a script reads: headers and query parameters by name (strings),
   the body and its content type, each nil when there is none. The request
   also carries the facts a template resolves (`path`, `method`,
-  `request_id`, `timestamp`, `client_ip`; `Proxy.HttpUtils.request_fact/2`)
-  and, when the script reads it, `allowed_methods`
+  `request_id`, `timestamp`, `client_ip`; `Proxy.HttpUtils.request_fact/2`),
+  the values of the pipeline's path template (`path_params`,
+  `Pipelines.PathParams`) and, when the script reads it, `allowed_methods`
   (`Pipelines.AllowedMethods`).
   """
   @type message :: %{
@@ -183,6 +184,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
           optional(:request_id) => String.t(),
           optional(:timestamp) => integer(),
           optional(:client_ip) => String.t(),
+          optional(:path_params) => %{String.t() => String.t()},
           optional(:allowed_methods) => [String.t()]
         }
 
@@ -943,14 +945,22 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
 
   # A message as a Lua table: an object of `headers`, `query`, `body` and
   # `content_type`, and on the request its facts (`path`, `method`,
-  # `request_id`, `timestamp`, `client_ip`; `HttpUtils.request_facts/0`)
+  # `request_id`, `timestamp`, `client_ip`; `HttpUtils.request_facts/0`),
+  # `path_params` (an object, empty without a path template)
   # and, for a script that reads it, `allowed_methods` (a sequence), a key left out when its value
   # is nil (so a script's `if req.body then` reads as it should;
   # `json.null` would be true).
   defp message_table(message, st, markers) do
     values =
       for key <-
-            [:headers, :query, :body, :content_type, :allowed_methods | HttpUtils.request_facts()],
+            [
+              :headers,
+              :query,
+              :body,
+              :content_type,
+              :allowed_methods,
+              :path_params | HttpUtils.request_facts()
+            ],
           value = Map.get(message, key),
           value != nil,
           do: {Atom.to_string(key), if(is_map(value), do: json_object(value), else: value)}

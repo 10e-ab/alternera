@@ -65,6 +65,7 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Matcher
   alias ReactiveProxy.Pipelines.Node
+  alias ReactiveProxy.Pipelines.PathParams
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Pipelines.Step
@@ -726,6 +727,41 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
   # Own Implementation steps decide before any response exists.
   defp condition_side(:implementation), do: :request
   defp condition_side(side), do: side
+
+  @doc """
+  The steps of `lists` (sections and On error, string or atom keys) that
+  read a path parameter the pipeline's template does not name (spec 056
+  S3): `${path.<name>}` in a setting, or the location `{"in": "path",
+  "name": name}` (`Pipelines.PathParams.references/1`). `conditions` are
+  the pipeline's, whose template (`PathParams.template/1`) names the
+  parameters. One `{list, message}` per step and name. `${path}` alone is
+  the request path and needs no template.
+  """
+  @spec path_param_errors(map(), term()) :: errors()
+  def path_param_errors(lists, conditions) do
+    declared = PathParams.names(conditions)
+
+    has =
+      case declared do
+        [] -> "it has no path template"
+        names -> "its template names #{Enum.map_join(names, ", ", &"{#{&1}}")}"
+      end
+
+    for {list, nodes} <- lists,
+        is_list(nodes),
+        step <- Node.steps_in(nodes),
+        name <- PathParams.references(Map.get(step, "settings")),
+        name not in declared do
+      section = list |> to_string() |> String.to_existing_atom()
+
+      {section,
+       "#{section_label(section)} step #{Map.get(step, "id")}: path.#{name} is not a " <>
+         "parameter of the pipeline's path template (#{has})"}
+    end
+  end
+
+  defp section_label(:on_error), do: "on error"
+  defp section_label(section), do: to_string(section)
 
   @doc """
   Why a branch or catch condition is refused on `side` (`:request`,

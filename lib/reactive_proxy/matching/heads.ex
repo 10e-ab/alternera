@@ -29,6 +29,11 @@ defmodule ReactiveProxy.Matching.Heads do
     * `url` — the normalised request URL (`Matching.URL`), with or without
       its query.
 
+  A path `template` bakes `{:starts_with, prefix}`, the literal segments
+  before its first parameter (`Matching.PathTemplate.literal_prefix/1`),
+  and is never covered: the prefix is necessary, the template stays in the
+  clause body. A template that starts with a parameter bakes nothing.
+
   ## Never baked
 
   A condition that is not a map, is disabled (`"enabled"` falsy), is
@@ -44,7 +49,7 @@ defmodule ReactiveProxy.Matching.Heads do
   """
 
   alias ReactiveProxy.HostPattern
-  alias ReactiveProxy.Matching.{Conditions, URL}
+  alias ReactiveProxy.Matching.{Conditions, PathTemplate, URL}
   alias ReactiveProxy.Pipelines
 
   @type slot :: :method | :path | :host | :port | :header | :query | :url
@@ -231,6 +236,14 @@ defmodule ReactiveProxy.Matching.Heads do
 
         "starts_with" when is_binary(pattern) ->
           {{:starts_with, String.trim_leading(pattern, "/")}, [index]}
+
+        # The literal segments before the first parameter narrow the head;
+        # the template itself stays residual, so its index is not covered.
+        "template" ->
+          case PathTemplate.literal_prefix(pattern) do
+            prefix when is_binary(prefix) and prefix != "" -> {{:starts_with, prefix}, []}
+            _none -> nil
+          end
 
         _ ->
           nil

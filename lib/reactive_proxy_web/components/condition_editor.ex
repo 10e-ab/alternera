@@ -148,7 +148,8 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
       {"Starts with", "starts_with"},
       {"Contains", "contains"},
       {"Wildcard (use *)", "wildcard"},
-      {"Regex", "regex"}
+      {"Regex", "regex"},
+      {"Template (use {name})", "template"}
     ],
     "header" => [
       {"Equals", "equals"},
@@ -592,6 +593,15 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
           label={"#{@noun} match operator"}
         />
       </div>
+      <p
+        :if={@noun == "Path" and Map.get(@condition, "operator") == "template"}
+        class="mt-1 text-xs text-gray-500 dark:text-gray-400"
+      >
+        Literal segments and parameters, e.g. <code>/orders/&lbrace;id&rbrace;</code>.
+        A parameter matches one segment; case counts and a trailing slash does not.
+        Steps read its value as <code>$&lbrace;path.id&rbrace;</code>, the location
+        Path parameter, or <code>req.path_params.id</code> in a script.
+      </p>
     </div>
     """
   end

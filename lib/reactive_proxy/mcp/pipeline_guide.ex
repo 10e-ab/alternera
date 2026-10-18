@@ -83,7 +83,9 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     facts templates resolve (req.path as ${path}, no query and after any
     earlier Rewrite; req.method, req.request_id, req.timestamp in Unix
     seconds as a number, req.client_ip; read-only copies like the rest),
-    req.allowed_methods (see respond), and vars. It
+    req.path_params (the values of the pipeline's path template by name,
+    decoded; an empty table without one), req.allowed_methods (see
+    respond), and vars. It
     returns a string for a body, a header or a query parameter, any
     JSON value for a variable; a body target is the whole body, never a
     path in it; nil leaves the target unchanged; anything else fails the
@@ -233,7 +235,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     (never beside "targets"). A variable a headers row writes is redacted
     and masked as that header. The URL's scheme, host and
     port are fixed; only the path and query take templates (each value
-    percent-encoded, a . or .. segment refused). The proxy user must be
+    percent-encoded, a ${path.<name>} value its / too, a . or .. segment
+    refused). The proxy user must be
     the tenant's, active, with pipelines_may_act_as granted
     (update_proxy_user); forward-side pipelines matched on the service's
     host and that user add its credentials. Errors: http_status (a status
@@ -486,8 +489,9 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     read with text read as JSON first, written into the variable, an
     unset one created as an object; a headers row writes a whole
     variable only),
-    "response_status", and "error" (read only:
-    the error a catch or On error handles). A variable lives for one
+    "response_status", "error" (read only:
+    the error a catch or On error handles), and "path" (read only, by
+    name: a value of the pipeline's path template, see Path templates). A variable lives for one
     exchange: set on the request, it is read on the response; at most
     #{Location.max_vars()} per exchange, each as large as the tenant's
     body_inspect_max_bytes as JSON (at least #{Location.max_var_bytes()} bytes), so a variable
@@ -549,6 +553,19 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     pipelines, for the requests the pipeline's other conditions match, and
     holds them until the client has sent all of it. A pipeline with body
     conditions only is refused unless its host pattern names one host.
+
+    #### Path templates
+    A path condition with "operator": "template" and a "pattern" of
+    literal segments and {name} parameters, like
+    {"type": "path", "operator": "template", "pattern": "/orders/{id}/lines/{line}"},
+    matches a path whose segments fit it: a parameter one non-empty
+    segment (a letter or _, then letters, digits or _), literals
+    case-sensitive, one trailing slash ignored, no catch-all. A pipeline
+    takes one template. Its steps read the values, percent-decoded, as
+    ${path.id} in a template, the location {"in": "path", "name": "id"}
+    and req.path_params.id in a script; ${path} stays the whole request
+    path. A reference to a name the template does not declare is refused
+    at save. A called pipeline reads none of its caller's values.
 
     #### Rewrites (a rewrite step's "rewrites")
     - Add headers: {"type": "headers", "add": {"X-New": "value", "X-Other": "val2"}}

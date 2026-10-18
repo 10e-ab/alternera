@@ -21,10 +21,13 @@ defmodule ReactiveProxy.Matching.Operators do
       reading the pipelines engine has always given a `^` pattern).
     * `paths_equal?/2`, `path_starts_with?/2` — path comparisons that
       tolerate a difference in leading slashes.
+    * `template_match/2` — a path against a path template
+      (`ReactiveProxy.Matching.PathTemplate`), with the values it names.
   """
 
   require Logger
 
+  alias ReactiveProxy.Matching.PathTemplate
   alias ReactiveProxy.RegexCache
 
   @doc """
@@ -103,4 +106,12 @@ defmodule ReactiveProxy.Matching.Operators do
   end
 
   def path_starts_with?(_path, _pattern), do: false
+
+  @doc """
+  Matches `path` against the path template `template`
+  (`ReactiveProxy.Matching.PathTemplate`): `{:ok, params}`, the names it
+  declares to their percent-decoded values, or `:no_match`.
+  """
+  @spec template_match(term(), term()) :: {:ok, %{String.t() => String.t()}} | :no_match
+  defdelegate template_match(path, template), to: PathTemplate, as: :match
 end

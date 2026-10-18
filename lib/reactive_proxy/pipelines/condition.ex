@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Pipelines.Condition do
   import Ecto.Changeset
 
   alias ReactiveProxy.Matching.Conditions
+  alias ReactiveProxy.Matching.PathTemplate
 
   @primary_key false
   embedded_schema do
@@ -51,7 +52,23 @@ defmodule ReactiveProxy.Pipelines.Condition do
     end)
     |> validate_readable_negate(attrs)
     |> validate_operator()
+    |> validate_template()
     |> validate_proxy_user()
+  end
+
+  # A path template that does not parse matches nothing
+  # (`Matching.PathTemplate`): refuse it, saying what is wrong.
+  defp validate_template(changeset) do
+    if get_field(changeset, :type) == "path" and get_field(changeset, :operator) == "template" do
+      field = if get_field(changeset, :pattern), do: :pattern, else: :value
+
+      case PathTemplate.parse(get_field(changeset, field)) do
+        {:ok, _segments} -> changeset
+        {:error, message} -> add_error(changeset, field, message)
+      end
+    else
+      changeset
+    end
   end
 
   # An operator its type does not tell apart is read as the type's default
