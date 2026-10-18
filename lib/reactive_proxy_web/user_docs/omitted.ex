@@ -35,7 +35,9 @@ defmodule ReactiveProxyWeb.UserDocs.Omitted do
     # Called by the coding agent with the assistant's own key, never by a
     # person; McpNormalizeInput hides it from every other key.
     {{:mcp_tool, :assistant_permission},
-     "assistant: internal protocol tool, called by the coding agent, not by people"}
+     "assistant: internal protocol tool, called by the coding agent, not by people"},
+    {{:mcp_tool, :propose_form_values},
+     "assistant: prepares a form for the user, called by the coding agent, not by people"}
   ]
 
   @doc """

@@ -9,6 +9,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   import ReactiveProxyWeb.ReactiveInfoCard
   require Logger
   alias ReactiveProxy.Accounts.{ProxyUser, Tenant, TenantRole, UserTenantMembership}
+  alias ReactiveProxy.Assistant.ConversationServer
   alias ReactiveProxy.Partition.Manager, as: PartitionManager
 
   alias ReactiveProxy.Settings.Defaults
@@ -68,6 +69,7 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   ]
 
   @default_tab "settings"
+  @assistant_params ["assistant_fill", "group"]
 
   @doc """
   What the assistant sidebar is told here (spec 057, FR-014): the tenant
@@ -230,6 +232,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
     socket
     |> assign(:page_title, "Tenant: #{tenant.name}")
+    |> assign(:assistant_fill, nil)
+    |> assign(:settings_scroll, nil)
     |> assign(:current_scope, current_user)
     |> assign(:current_user, current_user)
     |> assign(:current_uri, current_uri)
@@ -545,6 +549,16 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   @impl true
   def handle_params(params, uri, socket) do
+    # The assistant's two parameters (spec 058) act once, on the connected
+    # render, and then leave the URL: a reload must not fill a form again or
+    # jump to a card again. The first, disconnected render leaves them be:
+    # taking the proposal there would spend it on a page that is thrown away,
+    # and a patch there becomes an HTTP redirect.
+    {assistant_params, params} =
+      if connected?(socket),
+        do: Map.split(params, @assistant_params),
+        else: {%{}, Map.drop(params, @assistant_params)}
+
     active_tab = params["tenants_tab"] || socket.assigns.active_tab || @default_tab
     {show_extract_form, extract_form_data} = extract_cert_form_state(params, socket)
 
@@ -571,10 +585,59 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       |> assign(:extract_form_data, extract_form_data)
       |> maybe_load_storage_stats(active_tab)
       |> LicenseCard.refresh_license_status()
+      |> take_assistant_fill(assistant_params["assistant_fill"])
+      |> scroll_to_group(assistant_params["group"])
 
-    socket = if fallback?, do: push_patch(socket, to: current_uri), else: socket
+    socket =
+      if fallback? or assistant_params != %{},
+        do: push_patch(socket, to: current_uri, replace: true),
+        else: socket
 
     {:noreply, socket}
+  end
+
+  # A proposal's link (spec 058, R4): the conversation's server hands the
+  # proposal to its user, once, for this tenant; the settings tab opens the
+  # form and fills it. Anything else is a notice and nothing more.
+  defp take_assistant_fill(socket, nil), do: socket
+
+  defp take_assistant_fill(socket, param) do
+    %{current_user: user} = socket.assigns
+    tenant = socket.assigns[:tenant] || %{id: nil}
+
+    with %{id: tenant_id} when is_binary(tenant_id) <- tenant,
+         {:ok, {conversation_id, proposal_id}} <- ConversationServer.parse_fill_param(param),
+         {:ok, proposal} <-
+           ConversationServer.take_proposal(conversation_id, proposal_id, user.id, tenant_id) do
+      socket
+      |> assign(:active_tab, "settings")
+      |> assign(:assistant_fill, Map.put(proposal, :ref, System.unique_integer([:positive])))
+    else
+      error ->
+        Logger.warning(
+          "Assistant form proposal #{inspect(param)} not opened for user #{user.id} " <>
+            "in tenant #{tenant.id}: #{inspect(error)}"
+        )
+
+        notify_error(
+          socket,
+          "This change from the assistant is no longer available. Ask the assistant to prepare it again."
+        )
+    end
+  end
+
+  # `?group=<section>`: bring a settings card into view.
+  defp scroll_to_group(socket, nil), do: socket
+
+  defp scroll_to_group(socket, group) do
+    if group in SettingsTab.sections() do
+      socket
+      |> assign(:active_tab, "settings")
+      |> assign(:settings_scroll, {group, System.unique_integer([:positive])})
+    else
+      Logger.warning("Tenant page ignored an unknown settings group #{inspect(group)}")
+      socket
+    end
   end
 
   # A hidden tab's id in the URL (a bookmark, a stale link, a licence that

@@ -1,0 +1,263 @@
+defmodule ReactiveProxyWeb.Assistant.AppLinks do
+  @moduledoc """
+  `app:` links: in-app paths written as `[text](app:/monitor?monitor_tab=http)`
+  (spec 058, decisions R2 and R3).
+
+  Two readers share one table of the application's screens:
+
+    * the user guide, whose `app:` links
+      `test/reactive_proxy_web/user_docs_app_links_test.exs` resolves with
+      `resolve/2` and `query_problems/3`, and
+    * the assistant: `agent_link/2` decides whether a link the agent wrote
+      in its answer becomes a live link in the sidebar. A link it refuses
+      stays plain text, so a path the agent was talked into (an admin page,
+      another tenant, a parameter the page does not read) is never followed.
+
+  The table is the router plus the query parameter that selects a tab on
+  each LiveView, with the tab ids read at compile time from the page
+  templates' `<:tab id="…">` literals (as the user-guide coverage test reads
+  them), `SettingsLive.tabs/0`, or a fixed list.
+
+  The agent may link to fewer screens and with more parameters than the
+  guide: only the monitor, search, the pipelines and tests lists and
+  editors, and its own tenant's page; with each page's selection
+  parameters (`@agent_params`), whose values must be id-like. It never
+  links to Admin, the user's own settings, the Observatory or another
+  tenant.
+  """
+
+  alias ReactiveProxyWeb.{
+    PipelinesLive,
+    ProxyMonitorLive,
+    SearchLive,
+    SettingsLive,
+    TenantShowLive,
+    TestsLive
+  }
+
+  @router ReactiveProxyWeb.Router
+  @live_dir Path.expand("../live", __DIR__)
+
+  # The query parameter(s) that select a tab on each LiveView, and where
+  # their ids come from. A page with more than one selector (Search: the
+  # traffic type strip and the Simple/Advanced mode) lists them all.
+  @tab_params %{
+    ProxyMonitorLive => {"monitor_tab", {:template, "proxy_monitor_live.html.heex"}},
+    ReactiveProxyWeb.AdminLive => {"admin_tab", {:template, "admin_live.html.heex"}},
+    TenantShowLive => {"tenants_tab", {:template, "tenant_show_live.html.heex"}},
+    TestsLive => {"tests_tab", {:template, "tests_live.html.heex"}},
+    PipelinesLive.Index => {"pipelines_tab", {:template, "pipelines_live/index.html.heex"}},
+    SettingsLive => {"settings_tab", {:settings, nil}},
+    SearchLive => [
+      {"search_tab", {:ids, ~w(simple advanced)}},
+      {"search_type", {:template, "search_live.html.heex"}}
+    ]
+  }
+
+  @templates for {_module, selectors} <- @tab_params,
+                 {_param, {:template, template}} <- List.wrap(selectors),
+                 uniq: true,
+                 do: template
+
+  for template <- @templates do
+    @external_resource Path.join(@live_dir, template)
+  end
+
+  @template_tab_ids Map.new(@templates, fn template ->
+                      source = File.read!(Path.join(@live_dir, template))
+
+                      ids =
+                        for [_, id] <- Regex.scan(~r/<:tab\b[^>]*?\bid="([a-z_]+)"/s, source),
+                            do: id
+
+                      {template, ids}
+                    end)
+
+  # The screens the agent may link to, by LiveView and live action, and the
+  # selection parameters each reads besides its tab parameter. `step` is the
+  # pipeline editor's (R2: a step's stored id), `group` the tenant settings
+  # tab's. The test editor has no steps to bring into view, so it takes none.
+  @agent_params %{
+    {ProxyMonitorLive, :index} => ~w(id http_expanded websocket_expanded),
+    {SearchLive, :index} => ~w(exchange_id search_expanded),
+    {PipelinesLive.Index, :index} => ~w(pipelines_row_expanded),
+    {PipelinesLive.Index, :edit} => ~w(step),
+    {TestsLive, :index} => ~w(tests_row_expanded),
+    {TestsLive, :edit} => [],
+    {TenantShowLive, :show} => ~w(group)
+  }
+
+  @id_like ~r/\A[\w:.\-]{1,80}\z/u
+  @max_href 600
+  # A markdown link to an `app:` target, as `segments/2` finds them.
+  @app_link ~r/\[([^\]\n]{1,200})\]\((app:[^)\s]{1,#{@max_href + 4}})\)/u
+  @whole_app_link ~r/\A\[([^\]\n]{1,200})\]\((app:[^)\s]+)\)\z/u
+
+  @typedoc "A route an `app:` path resolved to."
+  @type resolved :: %{
+          module: module(),
+          action: atom(),
+          path: String.t(),
+          path_params: map(),
+          query: [{String.t(), String.t()}]
+        }
+
+  @doc "The tab-selecting parameter(s) of each LiveView, as `{param, source}`."
+  @spec tab_params() :: %{module() => {String.t(), term()} | [{String.t(), term()}]}
+  def tab_params, do: @tab_params
+
+  @doc "The tab ids a tab source names."
+  @spec tab_ids({:template, String.t()} | {:settings, nil} | {:ids, [String.t()]}) ::
+          [String.t()]
+  def tab_ids({:template, template}), do: Map.fetch!(@template_tab_ids, template)
+  def tab_ids({:settings, _}), do: Enum.map(SettingsLive.tabs(), & &1.id)
+  def tab_ids({:ids, ids}), do: ids
+
+  @doc """
+  Resolves an in-app path (without the `app:` prefix) against the router.
+  `opts`: `:tenant_id`, which replaces the user guide's `{tenant}`
+  placeholder.
+  """
+  @spec resolve(String.t(), keyword()) :: {:ok, resolved()} | {:error, String.t()}
+  def resolve(href, opts \\ []) when is_binary(href) do
+    uri = URI.parse(href)
+    path = String.replace(uri.path || "", "{tenant}", opts[:tenant_id] || "{tenant}")
+
+    query =
+      if uri.query, do: uri.query |> URI.query_decoder() |> Enum.to_list(), else: []
+
+    case Phoenix.Router.route_info(@router, "GET", path, "localhost") do
+      %{phoenix_live_view: live, path_params: path_params} when is_tuple(live) ->
+        {:ok,
+         %{
+           module: elem(live, 0),
+           action: elem(live, 1),
+           path: path,
+           path_params: path_params,
+           query: query
+         }}
+
+      %{} ->
+        {:error, "#{path} is not a LiveView route"}
+
+      :error ->
+        {:error, "#{path} is not a route"}
+    end
+  end
+
+  @doc """
+  Everything wrong with a link's query for `module`, as messages; `[]` when
+  it is fine. A tab parameter must name one of the page's tabs; any other
+  parameter must be in `extra` (`[]` for the user guide, which links to
+  screens only).
+  """
+  @spec query_problems(module(), [{String.t(), String.t()}], [String.t()]) :: [String.t()]
+  def query_problems(module, query, extra \\ []) do
+    selectors = @tab_params |> Map.get(module, []) |> List.wrap()
+    params = Enum.map(selectors, fn {param, _source} -> param end)
+
+    Enum.flat_map(query, fn {key, value} ->
+      case List.keyfind(selectors, key, 0) do
+        {^key, source} ->
+          ids = tab_ids(source)
+
+          if value in ids,
+            do: [],
+            else: ["#{inspect(module)} has no tab #{inspect(value)} (has #{inspect(ids)})"]
+
+        nil ->
+          cond do
+            key in extra and Regex.match?(@id_like, value) ->
+              []
+
+            key in extra ->
+              ["#{key} is not an id: #{inspect(value)}"]
+
+            params == [] ->
+              ["#{inspect(module)} takes no #{key} parameter from a link"]
+
+            true ->
+              ["#{inspect(module)} selects its tab with #{Enum.join(params, " or ")}, not #{key}"]
+          end
+      end
+    end)
+  end
+
+  @doc """
+  `{tab bar template, tab id}` for each tab a link's query selects, for the
+  user-guide test's check against `UserDocs.Coverage.undocumented/0`.
+  """
+  @spec tab_selections(module(), [{String.t(), String.t()}]) :: [{String.t(), String.t()}]
+  def tab_selections(module, query) do
+    selectors = @tab_params |> Map.get(module, []) |> List.wrap()
+
+    for {key, value} <- query,
+        {^key, {:template, template}} <- [List.keyfind(selectors, key, 0)],
+        do: {Path.basename(template), value}
+  end
+
+  @doc """
+  The live path for an `app:` link the agent wrote in the conversation of
+  `tenant_id`, or `:error` when the sidebar must show it as text. The path
+  is rebuilt from the parsed parts, so nothing but the route and the checked
+  parameters reaches the page.
+  """
+  @spec agent_link(String.t(), String.t() | nil) :: {:ok, String.t()} | :error
+  def agent_link("app:" <> href, tenant_id)
+      when is_binary(tenant_id) and byte_size(href) <= @max_href do
+    with true <- String.starts_with?(href, "/"),
+         %URI{scheme: nil, host: nil, userinfo: nil, fragment: nil} <- URI.parse(href),
+         {:ok, route} <- resolve(href, tenant_id: tenant_id),
+         {:ok, extra} <- Map.fetch(@agent_params, {route.module, route.action}),
+         true <- own_tenant?(route, tenant_id),
+         [] <- query_problems(route.module, route.query, extra),
+         true <- unique_keys?(route.query) do
+      {:ok, build(route.path, route.query)}
+    else
+      _ -> :error
+    end
+  end
+
+  def agent_link(_href, _tenant_id), do: :error
+
+  @doc """
+  The agent's answer as text and live-link segments, for the sidebar:
+  `[{:text, text} | {:link, label, path}]`. A markdown link whose target is
+  an `app:` path `agent_link/2` accepts becomes a link; every other
+  markdown link stays exactly as written.
+  """
+  @spec segments(String.t() | nil, String.t() | nil) ::
+          [{:text, String.t()} | {:link, String.t(), String.t()}]
+  def segments(nil, _tenant_id), do: []
+
+  def segments(text, tenant_id) when is_binary(text) do
+    Regex.split(@app_link, text, include_captures: true)
+    |> Enum.map(fn part ->
+      case Regex.run(@whole_app_link, part) do
+        [_, label, href] ->
+          case agent_link(href, tenant_id) do
+            {:ok, path} -> {:link, label, path}
+            :error -> {:text, part}
+          end
+
+        nil ->
+          {:text, part}
+      end
+    end)
+    |> Enum.reject(&(&1 == {:text, ""}))
+  end
+
+  # The tenant page only for the conversation's own tenant.
+  defp own_tenant?(%{module: TenantShowLive, path_params: %{"id" => id}}, tenant_id),
+    do: id == tenant_id
+
+  defp own_tenant?(_route, _tenant_id), do: true
+
+  defp unique_keys?(query) do
+    keys = Enum.map(query, &elem(&1, 0))
+    length(keys) == length(Enum.uniq(keys))
+  end
+
+  defp build(path, []), do: path
+  defp build(path, query), do: path <> "?" <> URI.encode_query(query)
+end

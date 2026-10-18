@@ -9,8 +9,12 @@ defmodule ReactiveProxy.FakeAgent do
   `mcp_failed`, `no_result_exit_1`, `unknown_session`, `partial_text`
   (the start of `simple_text`: text streams, no message line, no result)
   `delete_call` (`tool_call` with the call made to `delete_pipeline`, a
-  tool that needs a card) and `auto_mode` (`simple_text` from an agent
-  whose init line reports permission mode "auto").
+  tool that needs a card), `auto_mode` (`simple_text` from an agent
+  whose init line reports permission mode "auto") and `propose_form`
+  (`delete_call` made to `propose_form_values` for the rate-limit form,
+  with one field the assistant may not fill, answered with `app:` links;
+  spec 058). The real agent wraps a proxy tool's arguments as
+  `{"input": {...}}`, and so do the fixtures.
   """
 
   @dir Path.expand("fake_agent", __DIR__)

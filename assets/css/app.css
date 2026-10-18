@@ -653,6 +653,13 @@
   border-radius: 0.375rem;
 }
 
+/* A field the assistant filled in a form (spec 058 R4), until the user
+   edits it, saves or cancels: a violet outline, so the page does not move. */
+.assistant-filled {
+  outline: 2px solid rgb(139 92 246 / 0.9);
+  outline-offset: 1px;
+}
+
 /* An agent's change of the last seconds: its pill pulses
    (EditingPresence's marks, EditingFeedback.collab/6). */
 @keyframes editing-mark-pulse {

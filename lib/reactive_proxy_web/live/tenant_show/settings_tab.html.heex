@@ -22,8 +22,33 @@
     </.link>
   </div>
 
+  <%!-- The assistant's fill (spec 058, R4): what it put into the open form.
+       Nothing is saved until the form's own Save. --%>
+  <.callout :if={@assistant_filled} id="assistant-fill-notice" kind={:info}>
+    <:title>The assistant filled in {@assistant_filled.label}</:title>
+    <p class="text-sm">
+      The fields it set are outlined. Check them, then save the form; nothing is saved
+      until you do.
+    </p>
+    <ul id="assistant-fill-changes" class="mt-2 space-y-0.5 text-sm font-mono">
+      <li :for={change <- @assistant_filled.changes} data-field={change.field}>
+        {change.field}: {change.old} → {change.new}
+      </li>
+    </ul>
+    <button
+      type="button"
+      id="assistant-fill-discard"
+      phx-click="discard_assistant_fill"
+      phx-target={@myself}
+      class="mt-2 text-sm font-medium text-blue-700 dark:text-blue-400 hover:underline"
+    >
+      Discard the assistant's changes
+    </button>
+  </.callout>
+
   <%!-- Basic Information --%>
   <div
+    id="settings-card-basic"
     data-palette-section="Basic Information"
     class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
   >
@@ -114,6 +139,7 @@
 
   <%!-- Data Masking Settings --%>
   <div
+    id="settings-card-masking"
     data-palette-section="Data Masking"
     class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
   >
@@ -409,6 +435,7 @@
 
   <%!-- Data Redaction Settings --%>
   <div
+    id="settings-card-redaction"
     data-palette-section="Data Redaction"
     class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
   >
@@ -661,6 +688,7 @@
 
   <%!-- Proxy Settings --%>
   <div
+    id="settings-card-proxy"
     data-palette-section="Proxy Settings"
     class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
   >
@@ -1779,6 +1807,7 @@
 
   <%!-- File Storage Settings --%>
   <div
+    id="settings-card-file-storage"
     data-palette-section="File Storage"
     class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
   >
@@ -2288,6 +2317,7 @@
 
   <%!-- Connection Pool Tuning Settings --%>
   <div
+    id="settings-card-pool-tuning"
     data-palette-section="Connection Pool"
     class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
     data-section="pool_tuning"
@@ -2761,6 +2791,7 @@
 
   <%!-- Storage & Buffer Tuning Settings --%>
   <div
+    id="settings-card-storage-tuning"
     class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
     data-section="storage_tuning"
   >
@@ -2916,6 +2947,7 @@
 
   <%!-- Monitor Settings --%>
   <div
+    id="settings-card-monitor"
     class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
     data-section="monitor"
   >
@@ -3054,6 +3086,7 @@
 
   <%!-- Tree views: the default Organize by of each tree view --%>
   <div
+    id="settings-card-tree-views"
     class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
     data-section="tree_views"
   >
@@ -3174,7 +3207,10 @@
   </div>
 
   <%!-- Testing & Auto-Mock Settings --%>
-  <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg overflow-hidden">
+  <div
+    id="settings-card-testing"
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg overflow-hidden"
+  >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
         <div>

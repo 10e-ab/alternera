@@ -2476,17 +2476,88 @@ const PEEK_EVENTS = { show: "reveal_masked_value", hide: "hide_masked_value" };
 // card may arrive a frame or two after the event (the component's patch
 // and the step editor's own mount), so look for it over a few frames.
 // `block: "center"` keeps the card clear of the sticky section header.
+// With `flash: true` (a `?step=` link, spec 058 R2) the card also rings
+// once, so the eye finds it.
 window.addEventListener("phx:pipeline_scroll_to_node", (e) => {
-  const { key } = e.detail;
+  const { key, flash } = e.detail;
   if (typeof key !== "string") return;
-  const selector = `[data-node-key="${CSS.escape(key)}"]`;
+  scrollToWhenDrawn(`[data-node-key="${CSS.escape(key)}"]`, flash === true);
+});
+
+// Scroll to an element once it is drawn, trying for ~30 frames, and
+// optionally ring it with the shared editing flash.
+function scrollToWhenDrawn(selector, flash) {
   let tries = 0;
   const look = () => {
-    const card = document.querySelector(selector);
-    if (card) card.scrollIntoView({ behavior: "smooth", block: "center" });
-    else if (tries++ < 30) requestAnimationFrame(look);
+    let target = null;
+    try { target = document.querySelector(selector); } catch (_e) { return; }
+    if (target) {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (flash) {
+        target.classList.remove("editing-flash");
+        void target.offsetWidth;
+        target.classList.add("editing-flash");
+        setTimeout(() => target.classList.remove("editing-flash"), 2600);
+      }
+    } else if (tries++ < 30) {
+      requestAnimationFrame(look);
+    }
   };
   requestAnimationFrame(look);
+}
+
+// The assistant's links and proposals (spec 058): a page brings an element
+// into view by its DOM id (`?group=` on the tenant settings tab, a form the
+// assistant filled).
+window.addEventListener("phx:assistant:scroll_to", (e) => {
+  const { id } = e.detail;
+  if (typeof id !== "string") return;
+  scrollToWhenDrawn(`#${CSS.escape(id)}`, true);
+});
+
+// Fields of a form the assistant filled (spec 058 R4) carry the
+// `assistant-filled` class until the user edits them, saves or cancels. Set
+// through LiveView's own JS commands (`execJS`), which keep a class across
+// the server's patches; a plain classList change would be undone by the
+// next render of the form.
+const ASSISTANT_FILLED = "assistant-filled";
+
+function assistantFieldsOf(form, names) {
+  return names.flatMap((name) => [
+    ...form.querySelectorAll(`[name="form[${CSS.escape(name)}]"], [name="form[${CSS.escape(name)}][]"]`),
+  ]);
+}
+
+function setAssistantFilled(el, on) {
+  const op = on ? "add_class" : "remove_class";
+  liveSocket.execJS(el, JSON.stringify([[op, { names: [ASSISTANT_FILLED] }]]));
+}
+
+window.addEventListener("phx:assistant:mark_filled", (e) => {
+  const { form: formId, names } = e.detail;
+  if (typeof formId !== "string" || !Array.isArray(names)) return;
+  let tries = 0;
+  const mark = () => {
+    const form = document.getElementById(formId);
+    if (!form) {
+      if (tries++ < 30) requestAnimationFrame(mark);
+      return;
+    }
+    for (const field of assistantFieldsOf(form, names)) {
+      setAssistantFilled(field, true);
+      field.addEventListener("input", () => setAssistantFilled(field, false), { once: true });
+    }
+  };
+  requestAnimationFrame(mark);
+});
+
+window.addEventListener("phx:assistant:clear_filled", (e) => {
+  const { form: formId } = e.detail;
+  const form = typeof formId === "string" && document.getElementById(formId);
+  if (!form) return;
+  for (const field of form.querySelectorAll(`.${ASSISTANT_FILLED}`)) {
+    setAssistantFilled(field, false);
+  }
 });
 
 window.addEventListener("phx:peek_value", (e) => {

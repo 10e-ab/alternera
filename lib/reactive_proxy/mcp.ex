@@ -1099,6 +1099,14 @@ defmodule ReactiveProxy.Mcp do
       coding agent may run a tool. Only the assistant's own key may call it.
       """
     end
+
+    tool :propose_form_values, ReactiveProxy.Mcp.AssistantTools, :propose_form_values do
+      description """
+      Prepare a change to one of the tenant's settings forms for the user to check
+      and save in the form itself. Nothing is saved. Only the assistant's own key
+      may call it.
+      """
+    end
   end
 
   resources do

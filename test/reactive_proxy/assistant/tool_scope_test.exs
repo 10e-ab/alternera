@@ -113,19 +113,25 @@ defmodule ReactiveProxy.Assistant.ToolScopeTest do
     end
   end
 
-  test "an ordinary key keeps every tool but the assistant's permission prompt" do
-    expected = List.delete(@names, :assistant_permission)
+  test "an ordinary key keeps every tool but the assistant's own" do
+    expected = @names -- [:assistant_permission, :propose_form_values]
     assert :assistant_permission in @names
+    assert :propose_form_values in @names
+    assert ToolScope.own_tools() == [:assistant_permission, :propose_form_values]
     assert ToolScope.narrow(@names, %{conversation_id: nil}, :config_only) == expected
     assert ToolScope.narrow(@names, nil, :config_only) == expected
   end
 
-  test "a conversation key keeps the permission prompt" do
-    assert :assistant_permission in ToolScope.narrow(
-             @names,
-             %{conversation_id: Ecto.UUID.generate()},
-             :config_only
-           )
+  test "a conversation key keeps the permission prompt and the form proposal" do
+    narrowed = ToolScope.narrow(@names, %{conversation_id: Ecto.UUID.generate()}, :config_only)
+
+    assert :assistant_permission in narrowed
+    assert :propose_form_values in narrowed
+  end
+
+  test "the form proposal runs without a card: it writes nothing" do
+    assert :propose_form_values in ToolScope.pre_approved()
+    refute :propose_form_values in ToolScope.needs_card()
   end
 
   test "config_only drops traffic and the never list" do

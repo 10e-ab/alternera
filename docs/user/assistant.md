@@ -135,6 +135,29 @@ retention schedule, and it is never given the tools listed under
 proxy later is not given to the assistant until it has been reviewed for
 this list.
 
+## Links and prepared settings
+
+When the agent talks about something you can open, such as an exchange, a
+pipeline or one of its steps, a test or a group of your tenant's settings,
+it links to it, and the link opens that screen. The page never moves by
+itself: you decide when to follow a link. Links to other places stay
+plain text: Admin, your personal settings and other tenants are never
+linked.
+
+The agent can also prepare a change to your tenant's settings on the
+[**Configuration**](app:/tenants/{tenant}?tenants_tab=settings) tab for you to
+check, instead of saving it. The sidebar then shows a card with each
+setting it would change, from the current value to the new one, and
+**Open the form with these values**. That opens the settings group in
+edit mode with the values filled in and the changed fields outlined, and a
+notice above the settings lists the changes. Nothing is saved until you
+press the form's own **Save**; **Discard the assistant's changes** puts
+the form back as it was, and **Cancel** leaves without saving. Each card
+opens its form once; after that it shows **Opened in the form**. The agent cannot prepare the masking or redaction
+settings, which include what it may read itself. Because you save the
+form, the tenant's settings history shows the change as yours; the card
+in the conversation is the record that the agent prepared it.
+
 ## Changing pipelines
 
 The agent changes a pipeline the way a second editor does: it joins the
