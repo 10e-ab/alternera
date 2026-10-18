@@ -5128,41 +5128,43 @@ defmodule ReactiveProxy.Pipelines.Runner do
       {:applied, frame, %{out | outcome: :called} |> Map.put(:calls, calls)}
     end
 
-    with false <- is_nil(result),
-         {:ok, result} <- result_for_rows(result, call_rows(step), step, frame) do
-      values = %{"body" => result}
-      writes = Targets.writes(call_rows(step), values)
-      json_type = json_type(writes, result, frame)
-
-      written =
-        if head_phase?(frame),
-          do:
-            applied_head_writes(step, frame, frame.msg, %{
-              writes: writes ++ json_type_write(json_type),
-              summary: summary
-            }),
-          else:
-            applied_body_writes(
-              step,
-              frame,
-              frame.body || {:inline, <<>>},
-              summary,
-              if(json_type,
-                do: %{writes: writes, content_type: json_type},
-                else: %{writes: writes}
-              )
-            )
-
-      case keep_values(written, step, %{values: values}) do
-        {:applied, _frame, _out} = applied -> called.(applied)
-        {:failed, error, frame} -> {:failed, error, frame}
-      end
+    if is_nil(result) do
+      {:applied, frame, outcome(step, frame, :called, summary, nil) |> Map.put(:calls, calls)}
     else
-      true ->
-        {:applied, frame, outcome(step, frame, :called, summary, nil) |> Map.put(:calls, calls)}
+      case result_for_rows(result, call_rows(step), step, frame) do
+        {:ok, result} -> write_call_result(step, frame, result, summary, called)
+        {:error, error} -> {:failed, error, frame}
+      end
+    end
+  end
 
-      {:error, error} ->
-        {:failed, error, frame}
+  defp write_call_result(step, frame, result, summary, called) do
+    values = %{"body" => result}
+    writes = Targets.writes(call_rows(step), values)
+    json_type = json_type(writes, result, frame)
+
+    written =
+      if head_phase?(frame),
+        do:
+          applied_head_writes(step, frame, frame.msg, %{
+            writes: writes ++ json_type_write(json_type),
+            summary: summary
+          }),
+        else:
+          applied_body_writes(
+            step,
+            frame,
+            frame.body || {:inline, <<>>},
+            summary,
+            if(json_type,
+              do: %{writes: writes, content_type: json_type},
+              else: %{writes: writes}
+            )
+          )
+
+    case keep_values(written, step, %{values: values}) do
+      {:applied, _frame, _out} = applied -> called.(applied)
+      {:failed, error, frame} -> {:failed, error, frame}
     end
   end
 
@@ -5320,7 +5322,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         end
 
       {:respond, _answer, sub, out} ->
-        sub = %{sub | outcomes: frame.outcomes}
+        sub = %{sub | outcomes: frame.outcomes, last_value: frame.last_value}
 
         {{:error, "invalid_result",
           "pipeline #{inspect(target)} answered the request; a script's pipeline.call " <>
@@ -5328,7 +5330,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
       {:failed, error, sub} ->
         outs = Enum.reverse(sub.outcomes) ++ state.outs
-        sub = %{sub | outcomes: frame.outcomes}
+        sub = %{sub | outcomes: frame.outcomes, last_value: frame.last_value}
         type = call_failure_type(error.type, cap < budget)
         {{:error, type, error.message}, %{state | frame: sub, outs: outs}}
     end
