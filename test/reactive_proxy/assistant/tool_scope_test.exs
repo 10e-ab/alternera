@@ -48,6 +48,7 @@ defmodule ReactiveProxy.Assistant.ToolScopeTest do
 
     for tool <- [
           :create_upstream_ca_cert,
+          :create_proxy_client_cert,
           :upload_server_certificate,
           :create_reverse_site,
           :set_auth_profile_token
