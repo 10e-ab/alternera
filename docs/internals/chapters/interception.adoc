@@ -2360,8 +2360,11 @@ fetch.
 After an invalidation every request in flight misses at once, so one of
 them builds (`Engine.fill_pipelines/2`): it takes the lock row
 `{tenant_id, :pipelines_storing}` with `insert_new`, reads and prepares
-the list, stores it under a new key and casts `{:sweep_pipelines,
-tenant_id}` to the engine, which erases the keys the row no longer names.
+the list, stores it under a new key and casts `{:sweep_pipelines, key}`
+to the engine, which erases the tenant's keys stored before that one. Keys
+are numbered in the order they are stored and the row only moves to a
+newer one, so an older key is one the row no longer names; reading the
+row instead raced a build that stored while the sweep ran.
 The others poll every 2 ms for the stored list, and one that waited
 2,000 ms reads a list of its own and stores nothing; a lock a builder
 left behind is taken over after 5,000 ms. A read that fails is logged and

@@ -514,8 +514,8 @@ defmodule ReactiveProxy.Pipelines.Engine do
 
   # A new key each time: putting a new persistent term costs nothing more,
   # replacing one makes the VM scan every process. The lists it replaces are
-  # erased by this process (`{:sweep_pipelines, tenant_id}`), once, and not
-  # by the requests that missed together after an invalidation.
+  # erased by this process (`{:sweep_pipelines, key}`), once, and not by
+  # the requests that missed together after an invalidation.
   #
   # Stored first, then checked: a clear deletes the lock before the row, so
   # a lock still holding `token` after the row is in means no clear came in
@@ -528,7 +528,7 @@ defmodule ReactiveProxy.Pipelines.Engine do
 
     case :ets.lookup(:pipelines_cache, lock) do
       [{^lock, _taken, ^token}] ->
-        GenServer.cast(server_name(), {:sweep_pipelines, tenant_id})
+        GenServer.cast(server_name(), {:sweep_pipelines, key})
 
       _cleared ->
         :ets.delete_object(:pipelines_cache, row)
@@ -538,24 +538,30 @@ defmodule ReactiveProxy.Pipelines.Engine do
 
   @doc """
   Erases the lists `:persistent_term` keeps for `tenant_id` (`:all` for
-  every tenant), but the one the cache row names when `keep_current` is
-  true. `Pipelines.Cache.clear/2` calls it with the row already gone.
-  Each erase makes the VM scan every process, so it is done when a list
-  is replaced or the cache cleared, never per request.
+  every tenant). `Pipelines.Cache.clear/2` calls it with the row already
+  gone. Each erase makes the VM scan every process, so it is done when a
+  list is replaced or the cache cleared, never per request.
   """
-  @spec erase_pipelines(String.t() | :all, boolean()) :: :ok
-  def erase_pipelines(tenant_id, keep_current \\ false) do
-    current =
-      if keep_current and is_binary(tenant_id) do
-        case :ets.lookup(:pipelines_cache, {tenant_id, :pipelines}) do
-          [{_key, {:persistent_term, key}}] -> key
-          _other -> nil
-        end
-      end
-
+  @spec erase_pipelines(String.t() | :all) :: :ok
+  def erase_pipelines(tenant_id) do
     for {{__MODULE__, :pipelines, owner, _n} = key, _list} <- :persistent_term.get(),
         tenant_id == :all or owner == tenant_id,
-        key != current,
+        do: :persistent_term.erase(key)
+
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  # The lists of `stored`'s tenant stored before it. Keys are numbered in
+  # the order they are stored and the row only ever names a newer one, so
+  # an older key is one the row no longer names. Reading the row instead
+  # raced a build: a sweep that read the row while an invalidation had it
+  # deleted, then listed the terms after the next build had stored, erased
+  # the list the row had just come to name.
+  defp sweep_pipelines({__MODULE__, :pipelines, tenant_id, stored_n}) do
+    for {{__MODULE__, :pipelines, ^tenant_id, n} = key, _list} <- :persistent_term.get(),
+        n < stored_n,
         do: :persistent_term.erase(key)
 
     :ok
@@ -651,8 +657,8 @@ defmodule ReactiveProxy.Pipelines.Engine do
     {:noreply, state}
   end
 
-  def handle_cast({:sweep_pipelines, tenant_id}, state) do
-    erase_pipelines(tenant_id, true)
+  def handle_cast({:sweep_pipelines, stored}, state) do
+    sweep_pipelines(stored)
     {:noreply, state}
   end
 
