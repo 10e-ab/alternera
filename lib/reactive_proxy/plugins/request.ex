@@ -598,7 +598,7 @@ defmodule ReactiveProxy.Plugins.Request do
     reads_steps?(opts) and
       (neutral?(opts) or
          (requirements(opts) == [direction] and Map.get(opts, :answer?) == true and
-            Enum.all?(rows(opts), &answer_row?/1)))
+            Enum.all?(rows(opts), &Location.answer_write?(&1.to))))
   end
 
   defp reads_steps?(opts) do
@@ -606,12 +606,6 @@ defmodule ReactiveProxy.Plugins.Request do
       String.contains?(opts.path, "${steps.") or
       Enum.any?(opts.headers, fn {_name, value} -> String.contains?(value, "${steps.") end)
   end
-
-  defp answer_row?(%{to: %{in: kind}})
-       when kind in [:vars, :response_body, :response_status, :response_headers],
-       do: true
-
-  defp answer_row?(_row), do: false
 
   @impl true
   def exchange?(_opts), do: true

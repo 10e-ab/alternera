@@ -143,8 +143,8 @@ defmodule ReactiveProxy.Plugins.Script do
     reads_steps?(opts) and
       (neutral?(opts) or
          (requirements(opts) == [direction] and Map.get(opts, :answer?) == true and
-            answer_writes?(target(opts)) and
-            Enum.all?(Map.get(opts, :outputs) || [], &answer_writes?(Map.get(&1, :to)))))
+            Location.answer_write?(target(opts)) and
+            Enum.all?(Map.get(opts, :outputs) || [], &Location.answer_write?(Map.get(&1, :to)))))
   end
 
   def follows?(_opts), do: false
@@ -157,12 +157,6 @@ defmodule ReactiveProxy.Plugins.Script do
   defp vars_only?(nil), do: true
   defp vars_only?(%{in: :vars}), do: true
   defp vars_only?(_location), do: false
-
-  defp answer_writes?(%{in: kind})
-       when kind in [:response_body, :response_status, :response_headers],
-       do: true
-
-  defp answer_writes?(location), do: vars_only?(location)
 
   # A Stream script (`each`, 046 3c) streams on its own body: the proxy
   # calls `each` per element as the array arrives (`stream_chunk/2`).

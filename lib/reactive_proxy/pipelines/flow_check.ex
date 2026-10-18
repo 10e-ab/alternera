@@ -305,43 +305,42 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
           into: %{},
           do: {id, Map.get(step, :needs, [])}
 
-    sections
-    |> then(fn lists ->
-      Enum.flat_map(~w(before implementation after), &walk_order(&1, Map.get(lists, &1, [])))
-    end)
-    |> Enum.flat_map_reduce(MapSet.new(), fn
-      {:step, id, refs, section, label}, body_ids ->
-        errors =
-          case head_body(Map.get(needs, id, [])) do
-            nil ->
-              []
-
-            body ->
-              for ref <- Enum.uniq(refs), MapSet.member?(body_ids, {ref, body}) do
-                {String.to_existing_atom(section),
-                 "#{label}: reads the output of step #{ref}, which runs in the body phase, " <>
-                   "but this step runs on the head, before it, and would read nothing: a step " <>
-                   "that reads a body step's output may write only variables, or the response " <>
-                   "of an Implementation of own steps"}
-              end
-          end
-
-        body_ids =
-          Enum.reduce(Map.get(needs, id, []), body_ids, fn
-            phase, acc when phase in [:request_body, :response_body] ->
-              MapSet.put(acc, {id, phase})
-
-            _head, acc ->
-              acc
-          end)
-
-        {errors, body_ids}
-
-      _container, body_ids ->
-        {[], body_ids}
-    end)
+    ~w(before implementation after)
+    |> Enum.flat_map(&walk_order(&1, Map.get(sections, &1, [])))
+    |> Enum.flat_map_reduce(MapSet.new(), &early_reads(&1, &2, needs))
     |> elem(0)
   end
+
+  # One walked node: the errors of a head step reading an earlier body
+  # step's output, and the body steps seen so far (`{id, phase}`).
+  defp early_reads({:step, id, refs, section, label}, body_ids, needs) do
+    step_needs = Map.get(needs, id, [])
+
+    errors =
+      case head_body(step_needs) do
+        nil ->
+          []
+
+        body ->
+          for ref <- Enum.uniq(refs), MapSet.member?(body_ids, {ref, body}) do
+            {String.to_existing_atom(section),
+             "#{label}: reads the output of step #{ref}, which runs in the body phase, " <>
+               "but this step runs on the head, before it, and would read nothing: a step " <>
+               "that reads a body step's output may write only variables, or the response " <>
+               "of an Implementation of own steps"}
+          end
+      end
+
+    body_ids =
+      for phase <- step_needs,
+          phase in [:request_body, :response_body],
+          reduce: body_ids,
+          do: (acc -> MapSet.put(acc, {id, phase}))
+
+    {errors, body_ids}
+  end
+
+  defp early_reads(_container, body_ids, _needs), do: {[], body_ids}
 
   # The body phase of a head step's side, nil for a step that is not one.
   defp head_body([:request]), do: :request_body
