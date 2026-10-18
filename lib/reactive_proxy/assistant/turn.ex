@@ -355,16 +355,26 @@ defmodule ReactiveProxy.Assistant.Turn do
 
   defp kill_tree(_state, _sig), do: :ok
 
+  # Through the shell's builtin `kill`, as `Observatory.TestWorker` does:
+  # a slim image has no `kill` program, and System.cmd("kill", …) raises
+  # there. Negative targets are process groups.
   defp signal(targets, sig) do
-    args = ["-#{sig}" | Enum.map(targets, &Integer.to_string/1)]
+    args = Enum.map_join(targets, " ", &Integer.to_string/1)
 
-    case System.cmd("kill", args, stderr_to_stdout: true) do
+    case System.cmd("/bin/sh", ["-c", "kill -#{sig} #{args}"], stderr_to_stdout: true) do
       {_out, 0} -> :ok
       # The process may have exited between the check and the signal.
-      {out, status} -> Logger.debug("kill #{Enum.join(args, " ")} exited #{status}: #{out}")
+      {out, status} -> Logger.debug("kill -#{sig} #{args} exited #{status}: #{String.trim(out)}")
     end
 
     :ok
+  rescue
+    error ->
+      Logger.error(
+        "Assistant: could not send SIG#{sig} to #{inspect(targets)}: #{Exception.message(error)}"
+      )
+
+      :ok
   end
 
   # The agent's process group, unless it is the BEAM's own (never signalled).

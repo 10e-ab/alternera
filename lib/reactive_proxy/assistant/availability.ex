@@ -200,10 +200,11 @@ defmodule ReactiveProxy.Assistant.Availability do
     end
   end
 
+  # The shell's builtin `kill`: a slim image has no `kill` program.
   defp kill(port) do
     with info when is_list(info) <- Port.info(port),
          pid when is_integer(pid) <- info[:os_pid] do
-      System.cmd("kill", ["-9", Integer.to_string(pid)], stderr_to_stdout: true)
+      System.cmd("/bin/sh", ["-c", "kill -9 #{pid}"], stderr_to_stdout: true)
     end
 
     Port.close(port)
