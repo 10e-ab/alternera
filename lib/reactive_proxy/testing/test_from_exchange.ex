@@ -56,6 +56,7 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
   alias ReactiveProxy.Compression
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.HostPattern
+  alias ReactiveProxy.HostPattern.Upgrade
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.OriginalResponse
@@ -132,6 +133,7 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
   def params(exchange, type, tenant_id, opts \\ []) do
     url = exchange.url || "/"
     test_id = test_id(exchange, type, opts)
+    {host_pattern, conditions} = host_and_conditions(exchange, type, test_id)
 
     base = %{
       tenant_id: tenant_id,
@@ -140,9 +142,9 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
       enabled: boolean_opt(opts, :enabled, true),
       type: type,
       priority: opts[:priority] || @default_priority,
-      host_pattern: host_pattern(exchange, type),
+      host_pattern: host_pattern,
       labels: default_labels(exchange, adopted_test_id(exchange, test_id)),
-      conditions: conditions(exchange, type, test_id),
+      conditions: conditions,
       assertions: assertions(exchange, type),
       request_headers: request_headers(exchange, test_id),
       query_params: exchange.query_params,
@@ -285,11 +287,22 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
     "#{exchange.method} #{strip_query(exchange.url || "/")}"
   end
 
-  # The exchange's host, with its port unless that is the scheme's default,
-  # so the test is indexed by host rather than checked on every request.
+  # The exchange's host, so the test is indexed by host rather than checked
+  # on every request; a port other than the scheme's default becomes a Port
+  # condition, since the Host field takes none (`HostPattern.Upgrade`).
   # Probes are not matched against requests and get none.
-  defp host_pattern(_exchange, :probe), do: nil
-  defp host_pattern(exchange, _type), do: HostPattern.exact_for_url(exchange.url)
+  defp host_and_conditions(exchange, :probe, test_id),
+    do: {nil, conditions(exchange, :probe, test_id)}
+
+  defp host_and_conditions(exchange, type, test_id) do
+    {:ok, host, conditions} =
+      Upgrade.upgrade(
+        HostPattern.exact_for_url(exchange.url),
+        conditions(exchange, type, test_id)
+      )
+
+    {if(host == :any, do: nil, else: host), conditions}
+  end
 
   # Routing conditions, indexed sequentially from "0" so no condition can land on
   # another's slot.

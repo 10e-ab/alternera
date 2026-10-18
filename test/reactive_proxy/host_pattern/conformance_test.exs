@@ -48,6 +48,17 @@ defmodule ReactiveProxy.HostPattern.ConformanceTest do
     {22, "selection is by host only"}
   ]
 
+  # A pipeline's Host field refuses a `:port` on write
+  # (`HostPattern.validate_match_host/1`) and `Matcher.parse_host_pattern/1`
+  # matches nothing for one; the port is a Port condition. The test below
+  # asserts both for these rows.
+  @port_skips [
+    {19, "a port is a Port condition"},
+    {20, "a port is a Port condition"},
+    {21, "a port is a Port condition"},
+    {22, "a port is a Port condition"}
+  ]
+
   # Reverse sites are not listed: `SiteCache.match/1` reads the named
   # `:reverse_proxy_vhosts` table, which an async test must not seed. Their
   # rows go through `SiteCache.vhost_rows/1`, built on `HostPattern.Index`,
@@ -55,7 +66,10 @@ defmodule ReactiveProxy.HostPattern.ConformanceTest do
   @adopters [
     {"HostPattern", &HostPattern.match?/3},
     {"HostPattern, host-list tiers", &HostPattern.match?/3, tiers: [:exact, :suffix]},
-    {"Pipeline host pattern", &__MODULE__.pipelines_adopter/3},
+    {"Pipeline host pattern", &__MODULE__.pipelines_adopter/3,
+     tiers: [:any, :exact, :suffix],
+     validate: &HostPattern.validate_match_host/1,
+     skip: @port_skips},
     {"Ignored, recorded and large-payload host lists", &ProxyHelpers.host_list_entry_match?/3,
      tiers: [:exact, :suffix]},
     {"TLS skip-verification list", &__MODULE__.tls_skip_adopter/3,
@@ -97,6 +111,16 @@ defmodule ReactiveProxy.HostPattern.ConformanceTest do
 
       assert failures == [],
              "#{unquote(label)} disagrees with the table:\n" <> Enum.join(failures, "\n")
+    end
+  end
+
+  test "a pipeline's Host field refuses a port, and a stored one matches nothing" do
+    for %{row: row} = row_case <- @rows, row in Enum.map(@port_skips, &elem(&1, 0)) do
+      assert HostPattern.validate_match_host(row_case.pattern) == {:error, :port},
+             "row #{row}: #{inspect(row_case.pattern)}"
+
+      refute pipelines_adopter(row_case.pattern, row_case.host, row_case.port),
+             "row #{row}: #{inspect(row_case.pattern)} matched #{inspect(row_case.host)}"
     end
   end
 

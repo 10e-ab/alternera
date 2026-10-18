@@ -3,10 +3,15 @@ defmodule ReactiveProxy.Pipelines.MatcherPortTest do
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Proxy.HttpUtils
 
+  # The port is matched by a Port condition; the Host field names the host
+  # alone, and a stored `host:port` matches nothing.
+  defp port(value), do: %{"type" => "port", "operator" => "equals", "value" => value}
+
   describe "host matching with ports" do
-    test "matches HTTPS request without explicit port against pipeline with :443" do
+    test "matches HTTPS request without explicit port against a Port condition of 443" do
       pipeline = %{
-        host_pattern: "erp.local:443",
+        host_pattern: "erp.local",
+        conditions: [port(443)],
         name: "Test Pipeline with Port 443"
       }
 
@@ -19,12 +24,13 @@ defmodule ReactiveProxy.Pipelines.MatcherPortTest do
       }
 
       # HTTPS defaults to port 443, so this should match
-      assert Pipelines.Matcher.host_matches?(pipeline, request)
+      assert Pipelines.Matcher.matches?(pipeline, request)
     end
 
-    test "matches HTTPS request with explicit :443 against pipeline with :443" do
+    test "matches HTTPS request with explicit :443 against a Port condition of 443" do
       pipeline = %{
-        host_pattern: "erp.local:443",
+        host_pattern: "erp.local",
+        conditions: [port(443)],
         name: "Test Pipeline with Port 443"
       }
 
@@ -37,12 +43,13 @@ defmodule ReactiveProxy.Pipelines.MatcherPortTest do
         path: "/test"
       }
 
-      assert Pipelines.Matcher.host_matches?(pipeline, request)
+      assert Pipelines.Matcher.matches?(pipeline, request)
     end
 
-    test "does not match HTTP request against pipeline with :443" do
+    test "does not match HTTP request against a Port condition of 443" do
       pipeline = %{
-        host_pattern: "erp.local:443",
+        host_pattern: "erp.local",
+        conditions: [port(443)],
         name: "Test Pipeline with Port 443"
       }
 
@@ -55,7 +62,22 @@ defmodule ReactiveProxy.Pipelines.MatcherPortTest do
       }
 
       # HTTP defaults to port 80, not 443
-      refute Pipelines.Matcher.host_matches?(pipeline, request)
+      refute Pipelines.Matcher.matches?(pipeline, request)
+    end
+
+    test "a host pattern with a port matches nothing" do
+      request = %{
+        host: "erp.local",
+        port: 443,
+        scheme: "https",
+        headers: %{"Host" => "erp.local"},
+        method: "GET",
+        path: "/test"
+      }
+
+      for pattern <- ["erp.local:443", "*.local:443"] do
+        refute Pipelines.Matcher.host_matches?(%{host_pattern: pattern}, request), pattern
+      end
     end
 
     test "matches any port when pipeline has no port specified" do
@@ -85,9 +107,10 @@ defmodule ReactiveProxy.Pipelines.MatcherPortTest do
       assert Pipelines.Matcher.host_matches?(pipeline, request_http)
     end
 
-    test "wildcard pattern with port matches correctly" do
+    test "a suffix host with a Port condition matches correctly" do
       pipeline = %{
-        host_pattern: "*.local:443",
+        host_pattern: "*.local",
+        conditions: [port(443)],
         name: "Wildcard Pipeline with Port"
       }
 
@@ -107,8 +130,8 @@ defmodule ReactiveProxy.Pipelines.MatcherPortTest do
         path: "/test"
       }
 
-      assert Pipelines.Matcher.host_matches?(pipeline, request_match)
-      refute Pipelines.Matcher.host_matches?(pipeline, request_no_match)
+      assert Pipelines.Matcher.matches?(pipeline, request_match)
+      refute Pipelines.Matcher.matches?(pipeline, request_no_match)
     end
 
     test "extract_port_from_request returns correct defaults" do

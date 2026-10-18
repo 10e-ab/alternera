@@ -93,16 +93,18 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
     assert Enum.all?(applied.step_outcomes, &is_integer(&1.time_us))
   end
 
-  # The regex host pattern is checked in the clause body, so a miss resumes
+  # The client IP condition is checked in the clause body, so a miss resumes
   # the walk at the second pipeline (a head of its own) through
   # `try_pipeline`; both answer with the
   # answer from `pipeline_match/1`, which the source writes once.
   test "the payload is written once and answers both do_match and the resumed walk" do
     tenant = Ecto.UUID.generate()
+    client_ip = %{"type" => "client_ip", "operator" => "starts_with", "value" => "10."}
 
     first =
       stored_pipeline()
-      |> Map.merge(%{"name" => "payload-once-first", "host_pattern" => "^shape\\..*$"})
+      |> Map.update!("conditions", &(&1 ++ [client_ip]))
+      |> Map.put("name", "payload-once-first")
 
     second =
       stored_pipeline()
@@ -116,10 +118,11 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
 
     {:ok, result} = Pipelines.Compiler.compile_pipelines(tenant, [first, second], version: 1)
 
-    assert {_request, [%{id: id}]} = result.module_name.evaluate_cascade(request())
+    from_ten = Map.put(request(), :client_ip, "10.0.0.1")
+    assert {_request, [%{id: id}]} = result.module_name.evaluate_cascade(from_ten)
     assert id == first["id"]
 
-    other = %{request() | host: "other.example.com", headers: %{"host" => "other.example.com"}}
+    other = Map.put(request(), :client_ip, "192.168.0.1")
     assert {_request, [%{id: id}]} = result.module_name.evaluate_cascade(other)
     assert id == second["id"]
 

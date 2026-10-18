@@ -52,7 +52,7 @@ defmodule ReactiveProxy.SystemTest.StreamingPipelineFallbackTest do
         %{
           name: "BF fallback test #{test_id}",
           enabled: true,
-          host_pattern: "^.*$",
+          host_pattern: "*",
           priority: 1,
           conditions: [
             %{"type" => "path", "operator" => "starts_with", "pattern" => "/bf-fallback"}

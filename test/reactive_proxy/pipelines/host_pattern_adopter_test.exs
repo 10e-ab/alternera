@@ -1,7 +1,8 @@
 defmodule ReactiveProxy.Pipelines.HostPatternAdopterTest do
   @moduledoc """
   Pipelines read host patterns with `ReactiveProxy.HostPattern`: the
-  matcher, the per-host fast path in `Pipelines.Evaluator` and the
+  matcher (any host, an exact host or `*.suffix`; a glob, a regular
+  expression or a `:port` matches nothing), the per-host fast path in `Pipelines.Evaluator` and the
   compiled module's `has_pipelines_for_host?/1`, and the write-time
   validation of `Pipeline.host_pattern`.
 
@@ -12,6 +13,7 @@ defmodule ReactiveProxy.Pipelines.HostPatternAdopterTest do
 
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.HostPatternCases
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.Matcher
@@ -19,13 +21,18 @@ defmodule ReactiveProxy.Pipelines.HostPatternAdopterTest do
 
   @table :pipelines_cache
 
-  # The pipelines adopter: (pattern, host, port) -> boolean, every tier.
+  # The pipelines adopter: (pattern, host, port) -> boolean.
   defp pipeline_match?(pattern, host, port),
     do: Matcher.host_matches?(%{host_pattern: pattern}, %{host: host, port: port})
 
+  # A pipeline's host is any host, an exact host or `*.suffix` without a
+  # port: the pattern-tier rows and the port rows (19–22) match nothing.
   describe "Matcher.host_matches?/2 on the conformance rows" do
-    for %{row: row, pattern: pattern, host: host, port: port, expected: expected} <-
+    for %{row: row, pattern: pattern, host: host, port: port, expected: expected} = row_case <-
           HostPatternCases.match_rows() do
+      supported? = row_case.tier in [:any, :exact, :suffix] and row not in 19..22
+      expected = supported? and expected
+
       @tag row: row
       test "row #{row}: #{inspect(pattern)} vs #{inspect(host)} port #{inspect(port)}" do
         assert pipeline_match?(unquote(pattern), unquote(host), unquote(port)) ==
@@ -34,9 +41,8 @@ defmodule ReactiveProxy.Pipelines.HostPatternAdopterTest do
     end
   end
 
-  # What every pattern shape matched before `HostPattern` (a glob compiled
-  # to an anchored case-insensitive regex, `:port` split off), and still
-  # matches.
+  # What the pattern shapes a pipeline keeps matched before `HostPattern`,
+  # and still match; the shapes it no longer takes match nothing.
   describe "pattern meanings kept from the glob matcher" do
     test "a bare host is exact, case-insensitive" do
       assert pipeline_match?("api.example.com", "API.example.com", 443)
@@ -51,21 +57,19 @@ defmodule ReactiveProxy.Pipelines.HostPatternAdopterTest do
       refute pipeline_match?("*.example.com", "badexample.com", 443)
     end
 
-    test "globs keep their regex" do
-      assert pipeline_match?("api-*", "api-v1", 80)
-      refute pipeline_match?("api-*", "web-api", 80)
-      assert pipeline_match?("*.*.internal", "a.b.internal", 80)
-      refute pipeline_match?("*.*.internal", "a.internal", 80)
-      assert pipeline_match?("localhost*", "localhost2", 80)
-      assert pipeline_match?("*example.com", "myexample.com", 80)
-      assert pipeline_match?("*example.com", "example.com", 80)
-      assert pipeline_match?("api.*.com", "api.x.com", 80)
+    test "a glob matches nothing" do
+      refute pipeline_match?("api-*", "api-v1", 80)
+      refute pipeline_match?("*.*.internal", "a.b.internal", 80)
+      refute pipeline_match?("localhost*", "localhost2", 80)
+      refute pipeline_match?("*example.com", "myexample.com", 80)
+      refute pipeline_match?("*example.com", "example.com", 80)
+      refute pipeline_match?("api.*.com", "api.x.com", 80)
     end
 
-    test "a pattern with a port matches that port only" do
-      assert pipeline_match?("*.local:443", "erp.local", 443)
+    test "a pattern with a port matches nothing, on that port or another" do
+      refute pipeline_match?("*.local:443", "erp.local", 443)
       refute pipeline_match?("*.local:443", "erp.local", 80)
-      assert pipeline_match?("^api\\..*:8443", "api.x", 8443)
+      refute pipeline_match?("^api\\..*:8443", "api.x", 8443)
       refute pipeline_match?("^api\\..*:8443", "api.x", 443)
     end
 
@@ -81,8 +85,9 @@ defmodule ReactiveProxy.Pipelines.HostPatternAdopterTest do
     end
   end
 
-  test "host_pattern_matches?/2 ignores the pattern's port" do
-    assert Matcher.host_pattern_matches?("*.local:443", "erp.local")
+  test "host_pattern_matches?/2 refuses a pattern with a port" do
+    refute Matcher.host_pattern_matches?("*.local:443", "erp.local")
+    assert Matcher.host_pattern_matches?("*.local", "erp.local")
     assert Matcher.host_pattern_matches?("API.example.com", "api.example.com.")
     refute Matcher.host_pattern_matches?("*.local", "local")
   end
@@ -139,9 +144,18 @@ defmodule ReactiveProxy.Pipelines.HostPatternAdopterTest do
       assert host_entries(tenant.id) == []
     end
 
-    test "a pattern-tier pipeline caches the per-host answer, host normalised",
+    # A glob is refused on write; a row the host-pattern migration could not
+    # convert stays stored (disabled by it, here left enabled), so it is
+    # written past the resource. The fast path still indexes it.
+    test "a stored pattern-tier pipeline caches the per-host answer, host normalised",
          %{tenant: tenant} do
-      create_pipeline!(tenant, "api-*.example.com")
+      pipeline = create_pipeline!(tenant, "api.example.com")
+
+      ReactiveProxy.Repo.query!("UPDATE pipelines SET host_pattern = $1 WHERE id = $2", [
+        "api-*.example.com",
+        Ecto.UUID.dump!(pipeline.id)
+      ])
+
       Pipelines.clear_cache(tenant.id)
 
       assert Pipelines.Evaluator.has_pipelines_for_host?(tenant.id, "API-1.example.com") ==
@@ -201,10 +215,28 @@ defmodule ReactiveProxy.Pipelines.HostPatternAdopterTest do
       |> Ash.create(tenant: tenant.id)
     end
 
-    test "every tier is accepted", %{tenant: tenant} do
-      for pattern <-
-            ~w(api.example.com *.example.com api-*.example.com ^api\\d+\\.example\\.com$ * erp.local:443 [::1]:8443) do
+    test "any host, an exact host and a suffix are accepted", %{tenant: tenant} do
+      for pattern <- ~w(api.example.com *.example.com * [::1] 127.0.0.1) do
         assert {:ok, _} = create(tenant, pattern), pattern
+      end
+    end
+
+    test "a glob, a regular expression or a port is refused", %{tenant: tenant} do
+      for {pattern, reason} <- [
+            {"api-*.example.com", :tier},
+            {"^api\\d+\\.example\\.com$", :tier},
+            {"^.*$", :tier},
+            {"erp.local:443", :port},
+            {"[::1]:8443", :port}
+          ] do
+        assert {:error, %Ash.Error.Invalid{errors: errors}} = create(tenant, pattern)
+
+        assert Enum.any?(
+                 errors,
+                 &(&1.field == :host_pattern and
+                     Exception.message(&1) =~ HostPattern.match_host_message(pattern, reason))
+               ),
+               pattern
       end
     end
 

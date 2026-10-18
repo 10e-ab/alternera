@@ -144,7 +144,7 @@ defmodule ReactiveProxy.SystemTest.PipelineMatrix do
       |> Map.put(:upstreams, upstreams)
       |> Map.put(:upstream, forward_upstream(row.protocol, upstreams))
       |> Map.put(:site, nil)
-      |> Map.put(:host_pattern, "^localhost.*$")
+      |> Map.put(:host_pattern, "localhost")
 
     put_mode!(ctx, row.mode)
     ExUnit.Callbacks.on_exit(fn -> restore_mode(base.tenant.id, was_compiled?) end)

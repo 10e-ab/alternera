@@ -5,6 +5,11 @@ defmodule ReactiveProxy.Testing.HostPatternPrefilterTest do
   key, while the editor stores the host under "pattern" with the wildcard
   operator — so a test whose only host-related condition came from the
   editor's Host Pattern was skipped before evaluation.
+
+  Host conditions are refused on write now (the Host field and a Port
+  condition replace them); a test the host-pattern migration could not
+  convert keeps its stored host condition, so those tests write the row
+  past the resource.
   """
 
   use ReactiveProxy.DataCase, async: false
@@ -86,13 +91,26 @@ defmodule ReactiveProxy.Testing.HostPatternPrefilterTest do
     }
   end
 
-  test "an editor-built Host Pattern condition reaches evaluation", %{tenant: tenant} do
+  test "a host condition is refused on write", %{tenant: tenant} do
+    error =
+      assert_raise Ash.Error.Invalid, fn ->
+        create_mock(tenant, %{
+          "type" => "host",
+          "operator" => "equals",
+          "value" => "a.example.com"
+        })
+      end
+
+    assert Exception.message(error) =~ "host conditions are no longer supported"
+  end
+
+  test "a stored editor-built Host Pattern condition reaches evaluation", %{tenant: tenant} do
     mock =
-      create_mock(tenant, %{
-        "type" => "host",
-        "operator" => "matches",
-        "pattern" => "api.example.com"
-      })
+      create_mock_with_conditions(
+        tenant,
+        %{"0" => %{"type" => "host", "operator" => "matches", "pattern" => "api.example.com"}},
+        100
+      )
 
     assert {:ok, %{id: id}, _} =
              TestMatcher.find_matching_test(request("api.example.com"), tenant.id)
@@ -100,13 +118,13 @@ defmodule ReactiveProxy.Testing.HostPatternPrefilterTest do
     assert id == mock.id
   end
 
-  test "a wildcard Host Pattern is honoured by the pre-check", %{tenant: tenant} do
+  test "a stored wildcard Host Pattern is honoured by the pre-check", %{tenant: tenant} do
     mock =
-      create_mock(tenant, %{
-        "type" => "host",
-        "operator" => "matches",
-        "pattern" => "*.example.com"
-      })
+      create_mock_with_conditions(
+        tenant,
+        %{"0" => %{"type" => "host", "operator" => "matches", "pattern" => "*.example.com"}},
+        100
+      )
 
     assert {:ok, %{id: id}, _} =
              TestMatcher.find_matching_test(request("api.example.com"), tenant.id)
@@ -115,13 +133,13 @@ defmodule ReactiveProxy.Testing.HostPatternPrefilterTest do
     assert {:error, _} = TestMatcher.find_matching_test(request("api.example.org"), tenant.id)
   end
 
-  test "an API-style host value still works", %{tenant: tenant} do
+  test "a stored API-style host value still works", %{tenant: tenant} do
     mock =
-      create_mock(tenant, %{
-        "type" => "host",
-        "operator" => "equals",
-        "value" => "api.example.com"
-      })
+      create_mock_with_conditions(
+        tenant,
+        %{"0" => %{"type" => "host", "operator" => "equals", "value" => "api.example.com"}},
+        100
+      )
 
     assert {:ok, %{id: id}, _} =
              TestMatcher.find_matching_test(request("api.example.com"), tenant.id)
@@ -285,7 +303,12 @@ defmodule ReactiveProxy.Testing.HostPatternPrefilterTest do
   describe "the host no-match cache" do
     test "a tenant with exact-host tests only never writes a row", %{tenant: tenant} do
       hosted_mock(tenant, "api.example.com")
-      create_mock(tenant, %{"type" => "host", "operator" => "equals", "value" => "b.example.com"})
+
+      create_mock_with_conditions(
+        tenant,
+        %{"0" => %{"type" => "host", "operator" => "equals", "value" => "b.example.com"}},
+        100
+      )
 
       create_mock(tenant, %{
         "type" => "url",
@@ -306,8 +329,15 @@ defmodule ReactiveProxy.Testing.HostPatternPrefilterTest do
       assert cached_entries(tenant.id) == []
     end
 
-    test "a tenant with a pattern-tier host does", %{tenant: tenant} do
-      hosted_mock(tenant, "api-*.example.com")
+    # A glob host is refused on write; a stored one (left by the
+    # host-pattern migration) is written past the resource.
+    test "a tenant with a stored pattern-tier host does", %{tenant: tenant} do
+      mock = hosted_mock(tenant, "api.example.com")
+
+      from(t in "tests", where: t.id == type(^mock.id, :binary_id))
+      |> Repo.update_all(set: [host_pattern: "api-*.example.com"])
+
+      TestMatcher.invalidate_test_list_cache(tenant.id)
 
       assert {:error, _} = TestMatcher.find_matching_test(request("x.example.org"), tenant.id)
       assert cached_entries(tenant.id) != []

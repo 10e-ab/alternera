@@ -240,7 +240,8 @@ tests alike:
   case-insensitive), or a regex when the pattern starts with `^`; path
   `wildcard` is the glob or `equals`. Path `template` matches per
   segment (<<path-templates>>).
-* Host `equals` ignores case.
+* A `host` condition is retired (<<host-field>>); one a row still
+  carries reads `equals` without regard to case.
 * The `url` operator goes through `canonical_operator/2`, so `matches` is
   `wildcard`: the glob, or a `^` regex.
 * A header or query condition applies `starts_with`, `contains`, `regex`
@@ -2346,6 +2347,42 @@ step text. The recorder unstamps the response's headers as well
 entries and broadcasts `{:variables_changed, tenant_id}` on
 `"pipelines:changes"`; every node's `Pipelines.Engine` clears its own.
 
+[[host-field]]
+==== The Host field
+
+A pipeline's or a test's `host_pattern` is any host (`*` on a pipeline,
+`nil` on a test), an exact host or `*.suffix`, with no port:
+`HostPattern.validate_match_host/1` is the rule, and
+`HostPattern.match_host_message/2` says why it refused (`:syntax`, `:tier`
+for a glob or a regex, `:port`). `Pipelines.Validations.HostPattern` and
+`Testing.Validations.HostPattern` apply it when a write sets the host or
+enables the row, and both editors show the same message in the shared
+`HostPatternField`. The port is matched by a Port condition, which reads
+`HttpUtils.extract_port_from_request/1` as the host pattern's port did.
+`host` conditions are retired: `Matching.Validations.NoHostConditions`
+refuses one when a write sets the conditions or enables the row.
+`HostPattern` itself keeps every tier for its other adopters.
+
+`HostPattern.Upgrade.upgrade/2` rewrites the old forms: a `:port` becomes
+a Port condition, a `^` regex spelling one host (optionally ending in
+`(:\d+)?`) becomes that host, `^.*$` and `.*` become any host, and an
+enabled `host` condition moves into the Host field (or narrows it to the
+inner host when one nests in the other) only as far as it matched: `equals` with an exact
+host without a port, `wildcard` or `matches` with an exact host or
+`*.suffix` without a port (`*` is dropped). One that never matched a host,
+such as `equals "*.example.com"` or a value with a port, is unconvertible,
+so its row is disabled rather than widened. Anything else is
+`{:unconvertible, reason}` too.
+`priv/repo/migrations/20261018100000_restrict_host_patterns.exs` ran it
+over every stored pipeline and test and disabled the unconvertible ones,
+with a `system` notification per row; the importer runs it on every
+document row and leaves an unconvertible one for the resource to refuse;
+`PipelineFromExchange`, `TestFromExchange` and `AutoMockCreator` run it on
+the seeded host, so a non-default port becomes a Port condition. At match
+time `Pipelines.Matcher.parse_host_pattern/1` reads a glob, a regex or a
+port as `{:error, :unsupported}`: such a pipeline matches nothing,
+interpreted and compiled.
+
 ==== Evaluation
 
 `Pipelines.Engine.apply_pipelines/3` is called on the request's own
@@ -2381,17 +2418,14 @@ only glob and `^regex` patterns are a scan. A per-host verdict
 pattern-tier entries, since otherwise the lookup costs no more than
 reading the verdict would; it has no TTL, and the invalidations below drop
 the verdicts and the index together. A compiled tenant gets the answer
-from its module, which the compiler generates from the same tiers.
-`host_check/1` decides an exact or suffix host itself, in less time than
-the ETS lookup of a verdict takes, and nothing is written for it. A host
-only a glob or `^regex` pattern can decide comes back as `{:pattern,
-host}`, and that answer, which costs a `RegexCache` lookup and a match per
-pattern, is kept as a verdict under `{tenant_id, :host_has_pipelines,
-{module, host}}`: keyed by the module, so a later version never reads an
-earlier one's answer. A module compiled before `host_check/1` answers
-through `has_pipelines_for_host?/1` uncached, and one older still falls
-back to the index. A verdict written from the index is deleted again if
-the index is gone once it is in, whatever the tenant's mode. A tenant writes at
+from its module's `has_pipelines_for_host?/1`, which the compiler
+generates from the exact, suffix and any-host patterns
+`Matcher.parse_host_pattern/1` accepts. It decides every host itself,
+runs no regex, and takes less time than the ETS lookup of a verdict
+would, so nothing is written for it. A module without the function
+falls back to the index. A verdict written
+from the index is deleted again if the index is gone once it is in,
+whatever the tenant's mode. A tenant writes at
 most 10,000 verdicts between two invalidations
 (`Evaluator.max_host_verdicts/0`, a counter under `{tenant_id,
 :host_has_pipelines, :count}` that the same `select_delete` resets): a
@@ -4314,11 +4348,19 @@ change behaviour.
 pattern-match compiler turns those heads into a decision tree. The heads
 come from `Matching.heads/3` (<<one-condition-evaluator>>), which encodes
 only facts that are provably equivalent to what `Matching` computes: an
-exact ASCII host pattern, or else a host `equals` condition, against a
-downcased host slot, an explicit port, path equality or prefix against a
+exact or `*.suffix` host pattern (the pipelines compiler passes
+`suffix_hosts: true`), or else a host `equals` condition, against the host
+slot, a Port condition's port, path equality or prefix against a
 trimmed path (a path template's literal prefix included, never covered),
 single-value methods, and header or query equality against a
-stated value. Everything else, wildcard and regex hosts, `contains` and
+stated value. The pipelines compiler's host slot is the normalised host
+reversed (`HostPattern.reverse/1`), so an exact host is a literal and a
+suffix a binary prefix: `*.example.com` is
+`<<"moc.elpmaxe."::binary, _, _::binary>>`, the trailing byte keeping the
+apex out. The generated moduledoc explains this once, and each clause's
+comment names the pipeline's host as written
+(`# Host: mule.local · Port: 443`), the port being the one the head
+proves. Everything else, `contains` and
 `regex` operators, client IP, proxy user, protocol and body conditions, any
 condition carrying `negate: true` (a head can prove that a slot has a
 value, not that it lacks one), and a header or query condition whose
@@ -4385,7 +4427,7 @@ the compiled module is not.
 A generated pipeline module is named
 `ReactiveProxy.CompiledPipelines.Tenant<id>_v<N>`, the tenant id with its
 dashes removed, and exports `pipelines_metadata/0`, `match_definitions/0`,
-`record_execution?/0`, `has_pipelines_for_host?/1`, `host_check/1` and
+`record_execution?/0`, `has_pipelines_for_host?/1` and
 `evaluate_cascade/1`.
 
 `TestsCompiler` does the same for mocks and spies, with one module per
@@ -4646,9 +4688,8 @@ did not match outright (<<compiling-pipelines-and-tests>>). It substitutes
 `{{VARIABLE}}` references from the test's environment and the global
 variables before comparing.
 
-A test's `host_pattern` (`HostPattern` grammar: an exact host, `*.suffix`
-or a glob or `^` regex, each with an optional `:port`; `nil` is any host,
-and `"*"` is stored as `nil`) is checked before its conditions, by
+A test's `host_pattern` (an exact host or `*.suffix`, <<host-field>>;
+`nil` is any host, and `"*"` is stored as `nil`) is checked before its conditions, by
 `TestMatcher.host_pattern_matches?/2` against the request host and port.
 The column came with a backfill
 (`priv/repo/migrations/20261009150000_backfill_test_host_pattern.exs`)
@@ -4674,8 +4715,10 @@ stay; a lifted host condition is a duplicate the editor's next save drops.
 
 A test made from an exchange is seeded with the same exact host
 (`TestFromExchange.params/4` and `AutoMockCreator` call
-`HostPattern.exact_for_url/1` on the exchange URL; a probe gets none), as a
-pipeline is (`PipelineFromExchange.seed/2`). Tests made from exchanges
+`HostPattern.exact_for_url/1` on the exchange URL and pass it through
+`HostPattern.Upgrade`, so a port other than the scheme's default becomes a
+Port condition; a probe gets none), as a pipeline is
+(`PipelineFromExchange.seed/2`). Tests made from exchanges
 between the first backfill and that seed had none; a second backfill
 (`priv/repo/migrations/20261010090000_backfill_hostless_test_hosts.exs`)
 writes `TestHost.derived_pattern/1` into every row whose `host_pattern` is

@@ -118,10 +118,9 @@ defmodule ReactiveProxy.Pipelines.AllowedMethodsTest do
       assert both(api(), request("DELETE", "/v1/ping", %{host: "other.example.test"})) == []
     end
 
-    test "a host pattern with a port counts only on that port" do
-      pipelines = [
-        pipeline("ported", 10, [path("/a"), method("GET")], %{"host_pattern" => "#{@host}:8443"})
-      ]
+    test "a Port condition counts only on that port" do
+      port = %{"type" => "port", "operator" => "equals", "value" => 8443}
+      pipelines = [pipeline("ported", 10, [path("/a"), method("GET"), port])]
 
       assert both(pipelines, request("POST", "/a", %{port: 8443})) == ["GET"]
       assert both(pipelines, request("POST", "/a")) == []

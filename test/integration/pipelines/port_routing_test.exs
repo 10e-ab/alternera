@@ -32,7 +32,8 @@ defmodule ReactiveProxy.Integration.Pipelines.PortRoutingTest do
         insert_pipeline(%{
           tenant_id: tenant_id,
           name: "Port Redirect Pipeline",
-          host_pattern: "localhost:8082",
+          host_pattern: "localhost",
+          conditions: [%{"type" => "port", "operator" => "equals", "value" => 8082}],
           enabled: true,
           priority: 10,
           request_transformations: [
@@ -110,7 +111,8 @@ defmodule ReactiveProxy.Integration.Pipelines.PortRoutingTest do
       insert_pipeline(%{
         tenant_id: tenant_id,
         name: "Lower Priority Pipeline",
-        host_pattern: "localhost:8082",
+        host_pattern: "localhost",
+        conditions: [%{"type" => "port", "operator" => "equals", "value" => 8082}],
         enabled: true,
         priority: 50,
         request_transformations: [
@@ -209,7 +211,8 @@ defmodule ReactiveProxy.Integration.Pipelines.PortRoutingTest do
       insert_pipeline(%{
         tenant_id: tenant_id,
         name: "HTTPS Port Redirect",
-        host_pattern: "secure.example.com:8443",
+        host_pattern: "secure.example.com",
+        conditions: [%{"type" => "port", "operator" => "equals", "value" => 8443}],
         enabled: true,
         priority: 5,
         request_transformations: [
@@ -249,7 +252,8 @@ defmodule ReactiveProxy.Integration.Pipelines.PortRoutingTest do
       insert_pipeline(%{
         tenant_id: tenant_id,
         name: "Gateway HTTPS non-443 redirect",
-        host_pattern: "erp.local:443",
+        host_pattern: "erp.local",
+        conditions: [%{"type" => "port", "operator" => "equals", "value" => 443}],
         enabled: true,
         priority: 5,
         request_transformations: [
@@ -297,7 +301,8 @@ defmodule ReactiveProxy.Integration.Pipelines.PortRoutingTest do
       insert_pipeline(%{
         tenant_id: tenant_id,
         name: "TrafficRepo Write Pipeline",
-        host_pattern: "localhost:8082",
+        host_pattern: "localhost",
+        conditions: [%{"type" => "port", "operator" => "equals", "value" => 8082}],
         enabled: true,
         priority: 10,
         request_transformations: [

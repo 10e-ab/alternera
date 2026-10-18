@@ -358,7 +358,7 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyLimitsSaveTest do
     attrs = %{
       name: "#{ctx.prefix} b8",
       enabled: true,
-      host_pattern: "^localhost.*$",
+      host_pattern: "localhost",
       priority: 1,
       tenant_id: ctx.tenant.id,
       body_max_bytes: 16 * 1_048_576 + 1,

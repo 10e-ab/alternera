@@ -31,8 +31,15 @@ upgrade applied to stored pipelines
 with the host matched against the importing tenant's reverse sites; the
 import's check names each pipeline it converted and the row it took.
 A test exported before tests had a [**Host**](tests.md#the-test-editor)
-carries no `host_pattern` and imports as any host; its host and URL
-conditions still apply as written.
+carries no `host_pattern` and imports as any host.
+
+A pipeline or test whose host was saved when the Host field took more is
+rewritten on import, as the stored ones were: a `:port` becomes a Port
+condition, a regular expression naming one host becomes that host, and a
+`host` condition naming one host moves into the Host field. One that
+cannot be rewritten (a wildcard pattern, a regular expression matching
+several hosts, a `host` condition with another operator) is refused, with
+the reason.
 
 What travels:
 

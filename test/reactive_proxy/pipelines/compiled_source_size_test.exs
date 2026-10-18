@@ -30,12 +30,17 @@ defmodule ReactiveProxy.Pipelines.CompiledSourceSizeTest do
     )
   end
 
-  # A catch-all with a body check first, so the later pipeline is reachable
-  # only through the `resume` walk and both `do_match` and `try_pipeline` are
+  # A catch-all with a body check first (a client IP condition: the host
+  # itself is proven in the head), so the later pipeline is reachable only
+  # through the `resume` walk and both `do_match` and `try_pipeline` are
   # generated.
   defp pipelines do
     [
-      pipeline(%{"name" => "catchall", "priority" => 10}),
+      pipeline(%{
+        "name" => "catchall",
+        "priority" => 10,
+        "conditions" => [%{"type" => "client_ip", "operator" => "starts_with", "value" => "10."}]
+      }),
       pipeline(%{
         "name" => "specific",
         "priority" => 20,
@@ -51,7 +56,7 @@ defmodule ReactiveProxy.Pipelines.CompiledSourceSizeTest do
         include_source: true
       )
 
-    assert source =~ "defp try_pipeline(1,"
+    assert source =~ ~r/defp try_pipeline\(\s*1,/
 
     # `directives: %{}` opens every matched-pipeline payload exactly once.
     payloads = source |> String.split("directives: %{}") |> length() |> Kernel.-(1)

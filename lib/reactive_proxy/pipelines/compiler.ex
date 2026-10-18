@@ -184,6 +184,13 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       runs each matched pipeline's steps before evaluating later pipelines,
       re-deriving the match components the steps changed, exactly like
       interpreted cascade evaluation.
+
+      The host slot (`dhost`) holds the request host normalised and reversed
+      (`ReactiveProxy.HostPattern.reverse/1`): `api.example.com` is
+      `"moc.elpmaxe.ipa"`. An exact host is that literal, and `*.example.com`
+      is the prefix `<<"moc.elpmaxe."::binary, _, _::binary>>`, the extra
+      byte keeping `example.com` itself out; Elixir can match a prefix but
+      not a suffix. Each clause's comment names its host as written.
       \"\"\"
 
       def pipelines_metadata, do: #{code_literal(extract_pipelines_metadata(pipelines))}
@@ -318,7 +325,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     conditions = pipeline["conditions"] || []
     conditions = if is_list(conditions), do: conditions, else: []
 
-    head = Matching.heads(conditions, host_pattern, slots: @head_slots)
+    head = Matching.heads(conditions, host_pattern, slots: @head_slots, suffix_hosts: true)
     data = matched_pipeline_data(pipeline)
 
     residual =
@@ -522,7 +529,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     {"method", "method_slot(request[:method])", "request[:method] === previous[:method]"},
     {"tpath", "tpath_slot(request[:path] || \"/\")", "request[:path] === previous[:path]"},
     {"dhost",
-     "ReactiveProxy.HostPattern.normalize(ReactiveProxy.Proxy.HttpUtils.get_host_from_request(request)) || \"\"",
+     "ReactiveProxy.HostPattern.reverse(ReactiveProxy.HostPattern.normalize(ReactiveProxy.Proxy.HttpUtils.get_host_from_request(request)) || \"\")",
      "ReactiveProxy.Proxy.HttpUtils.host_inputs_equal?(request, previous)"},
     {"port", "request[:port] || ReactiveProxy.Proxy.HttpUtils.extract_port_from_request(request)",
      "ReactiveProxy.Proxy.HttpUtils.port_inputs_equal?(request, previous)"},
@@ -602,6 +609,8 @@ defmodule ReactiveProxy.Pipelines.Compiler do
 
     """
     # The match slots for a request, in dispatch order: #{args}.
+    # dhost is the normalised host reversed, so a `*.suffix` host is a
+    # prefix the clause heads can match (see the moduledoc).
     defp match_slots(#{request_var}) do
       {
     #{initial}
@@ -854,7 +863,23 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     """
     # Pipeline #{index}: #{sanitize_for_comment(pipeline["name"] || "Unnamed")}
     # ID: #{sanitize_for_comment(to_string(pipeline["id"] || "?"))} | Priority: #{sanitize_for_comment(pipeline["priority"] || 100)}#{if entry.continue?, do: " | continue", else: ""}
+    # Host: #{host_comment(entry)}
     """
+  end
+
+  # The host as the user wrote it (the head holds it reversed), and the
+  # port the head proves, if any.
+  defp host_comment(entry) do
+    host =
+      case entry.host_pattern do
+        pattern when pattern in [nil, "", "*"] -> "any"
+        pattern -> sanitize_for_comment(pattern)
+      end
+
+    case entry.head.port do
+      {:exact, port} -> "#{host} · Port: #{port}"
+      :any -> host
+    end
   end
 
   # Sanitize user input for safe inclusion in generated code comments.
@@ -880,7 +905,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     [
       {"method", exact_pattern(head.method)},
       {"tpath", tpath_pattern(head.tpath)},
-      {"dhost", exact_pattern(head.dhost)},
+      {"dhost", host_pattern(head.dhost)},
       {"port", exact_pattern(head.port)},
       {"headers", map_pattern(head.headers)},
       {"query_params", map_pattern(head.query)},
@@ -890,6 +915,17 @@ defmodule ReactiveProxy.Pipelines.Compiler do
 
   defp exact_pattern({:exact, value}), do: code_literal(value)
   defp exact_pattern(:any), do: nil
+
+  # The host slot holds the normalised host reversed (`HostPattern.reverse/1`),
+  # so an exact host is a literal and a `*.suffix` a prefix: the reversed
+  # `"." <> suffix` and at least one more byte, since a suffix never matches
+  # its apex.
+  defp host_pattern({:exact, host}), do: code_literal(HostPattern.reverse(host))
+
+  defp host_pattern({:suffix, suffix}),
+    do: "<<#{code_literal(HostPattern.reverse("." <> suffix))}::binary, _, _::binary>>"
+
+  defp host_pattern(:any), do: nil
 
   defp tpath_pattern({:equals, path}), do: code_literal(path)
 
@@ -956,7 +992,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
 
   defp heads_disjoint?(a, b) do
     exact_conflict?(a.method, b.method) or
-      exact_conflict?(a.dhost, b.dhost) or
+      host_disjoint?(a.dhost, b.dhost) or
       exact_conflict?(a.port, b.port) or
       tpath_disjoint?(a.tpath, b.tpath) or
       map_conflict?(a.headers, b.headers) or
@@ -965,6 +1001,17 @@ defmodule ReactiveProxy.Pipelines.Compiler do
 
   defp exact_conflict?({:exact, a}, {:exact, b}), do: a != b
   defp exact_conflict?(_, _), do: false
+
+  defp host_disjoint?({:exact, a}, {:exact, b}), do: a != b
+  defp host_disjoint?({:exact, host}, {:suffix, suffix}), do: not below?(host, suffix)
+  defp host_disjoint?({:suffix, suffix}, {:exact, host}), do: not below?(host, suffix)
+
+  defp host_disjoint?({:suffix, a}, {:suffix, b}),
+    do: not (a == b or below?(a, b) or below?(b, a))
+
+  defp host_disjoint?(_, _), do: false
+
+  defp below?(host, suffix), do: String.ends_with?(host, "." <> suffix)
 
   defp tpath_disjoint?({:equals, a}, {:equals, b}), do: a != b
   defp tpath_disjoint?({:equals, a}, {:starts_with, b}), do: not String.starts_with?(a, b)
@@ -986,30 +1033,17 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     end)
   end
 
-  # `host_check/1` splits the answer by what it cost, so
-  # `Pipelines.Evaluator` caches only the answers that took a regex:
-  # `true` or `false` when the exact and suffix tiers decide (cheaper than
-  # an ETS lookup), `{:pattern, normalized_host}` when only the pattern
-  # tier can, which the evaluator answers from a per-host verdict.
-  @host_check_doc ~S'''
-  @doc """
-  The host check split by tier: `true` or `false` when an exact or suffix
-  pattern decides, `{:pattern, normalized_host}` when only a glob or
-  `^regex` pattern can (`has_pipelines_for_host?/1` answers that).
-  """
-  '''
-
   # Generates the has_pipelines_for_host?/1 function that checks if ANY pipeline's
   # host_pattern matches a given host. This is used for the fast path to
   # skip pipeline evaluation entirely for hosts that don't match any pattern.
   #
-  # The patterns are read by `ReactiveProxy.HostPattern.parse/1`, the parser
-  # the interpreted matcher uses, and grouped by tier the way
+  # The patterns are read by `Pipelines.Matcher.parse_host_pattern/1`, the
+  # parser the interpreted matcher uses, and grouped by tier the way
   # `HostPattern.Index.any_for?/2` reads them: exact hosts, `*.suffix`
-  # suffixes (any depth, never the apex), pattern-tier regexes, and any
-  # host, which makes the answer `true` for every host. Ports are ignored
-  # here, as in the index. A pattern that does not parse matches nothing
-  # in the interpreted matcher and is left out.
+  # suffixes (any depth, never the apex), and any host, which makes the
+  # answer `true` for every host. A pattern the parser refuses (one that
+  # does not parse, a glob, a regex, a `:port`) matches nothing and is left
+  # out, so no regex is ever run here.
   defp generate_host_check_function(pipelines) do
     parsed =
       pipelines
@@ -1017,17 +1051,10 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       |> Enum.reject(&is_nil/1)
       |> Enum.uniq()
       |> Enum.flat_map(fn pattern ->
-        case HostPattern.parse(pattern) do
-          {:ok, parsed} ->
-            [parsed]
-
-          {:error, reason} ->
-            Logger.warning(
-              "Pipeline host pattern #{inspect(pattern)} does not parse (#{reason}); " <>
-                "the compiled host check leaves it out"
-            )
-
-            []
+        case Pipelines.Matcher.parse_host_pattern(pattern) do
+          {:ok, parsed} -> [parsed]
+          # Logged by parse_host_pattern/1; it matches no host.
+          {:error, _reason} -> []
         end
       end)
 
@@ -1040,9 +1067,6 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       Returns true if there are potentially matching pipelines, false otherwise.
       """
       def has_pipelines_for_host?(_host), do: true
-
-      #{@host_check_doc}
-      def host_check(_host), do: true
       '''
     else
       generate_host_pattern_checks(parsed)
@@ -1055,10 +1079,9 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   defp generate_host_pattern_checks(parsed) do
     exact_hosts = for {:exact, host, _port} <- parsed, uniq: true, do: host
     suffixes = for {:suffix, suffix, _port} <- parsed, uniq: true, do: "." <> suffix
-    regexes = for {:pattern, regex, _port} <- parsed, uniq: true, do: Regex.source(regex)
 
     checks =
-      [exact_host_check(exact_hosts), suffix_host_check(suffixes), regex_host_check(regexes)]
+      [exact_host_check(exact_hosts), suffix_host_check(suffixes)]
       |> Enum.reject(&is_nil/1)
 
     doc = ~s'''
@@ -1070,9 +1093,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
 
     case checks do
       [] ->
-        doc <>
-          "def has_pipelines_for_host?(_host), do: false\n\n" <>
-          @host_check_doc <> "def host_check(_host), do: false\n"
+        doc <> "def has_pipelines_for_host?(_host), do: false"
 
       parts ->
         doc <>
@@ -1088,35 +1109,8 @@ defmodule ReactiveProxy.Pipelines.Compiler do
           end
 
           def has_pipelines_for_host?(_), do: false
-          """ <> generate_host_check(exact_hosts, suffixes, regexes)
+          """
     end
-  end
-
-  defp generate_host_check(exact_hosts, suffixes, regexes) do
-    undecided = if regexes == [], do: "false", else: "{:pattern, host}"
-
-    decided =
-      [exact_host_check(exact_hosts), suffix_host_check(suffixes)]
-      |> Enum.reject(&is_nil/1)
-
-    answer =
-      case decided do
-        [] -> undecided
-        parts -> "if #{Enum.join(parts, " or ")}, do: true, else: #{undecided}"
-      end
-
-    """
-
-    #{@host_check_doc}
-    def host_check(host) when is_binary(host) do
-      case ReactiveProxy.HostPattern.normalize(host) do
-        nil -> false
-        host -> #{answer}
-      end
-    end
-
-    def host_check(_), do: false
-    """
   end
 
   defp exact_host_check([]), do: nil
@@ -1124,14 +1118,4 @@ defmodule ReactiveProxy.Pipelines.Compiler do
 
   defp suffix_host_check([]), do: nil
   defp suffix_host_check(suffixes), do: "String.ends_with?(host, #{code_literal(suffixes)})"
-
-  defp regex_host_check([]), do: nil
-
-  defp regex_host_check(regex_patterns) do
-    """
-    Enum.any?(#{code_literal(regex_patterns)}, fn pattern ->
-              ReactiveProxy.RegexCache.match_case_insensitive?(pattern, host)
-            end)\
-    """
-  end
 end

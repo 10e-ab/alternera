@@ -294,7 +294,7 @@ defmodule ReactiveProxy.SystemTest.PipelineForwardedTargetTest do
     attrs = %{
       name: "#{@name_prefix} #{name}",
       enabled: true,
-      host_pattern: "^localhost.*$",
+      host_pattern: "localhost",
       priority: 1,
       tenant_id: ctx.tenant.id,
       conditions: [%{"type" => "path", "operator" => "starts_with", "pattern" => path_prefix}],

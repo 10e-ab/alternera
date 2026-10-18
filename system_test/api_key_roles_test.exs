@@ -165,7 +165,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
           type: "pipeline",
           attributes: %{
             name: "Role Test Pipeline #{name_suffix} #{unique}",
-            host_pattern: "^role-test-#{unique}\\.example\\.com$",
+            host_pattern: "role-test-#{unique}.example.com",
             enabled: false,
             priority: 999,
             tenant_id: tenant_id
@@ -238,7 +238,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
           %{
             input: %{
               name: "TA MCP Pipeline #{:rand.uniform(100_000)}",
-              host_pattern: "^ta-mcp-test\\.example\\.com$",
+              host_pattern: "ta-mcp-test.example.com",
               enabled: false
             }
           },
@@ -450,7 +450,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
           %{
             input: %{
               name: "TestAdmin Forbidden Pipeline #{:rand.uniform(100_000)}",
-              host_pattern: "^ta-forbidden\\.example\\.com$",
+              host_pattern: "ta-forbidden.example.com",
               enabled: false
             }
           },
@@ -603,7 +603,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyRolesTest do
           %{
             input: %{
               name: "LV Forbidden Pipeline #{:rand.uniform(100_000)}",
-              host_pattern: "^lv-forbidden\\.example\\.com$",
+              host_pattern: "lv-forbidden.example.com",
               enabled: false
             }
           },

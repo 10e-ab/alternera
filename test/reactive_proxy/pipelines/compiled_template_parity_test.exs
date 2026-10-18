@@ -158,10 +158,10 @@ defmodule ReactiveProxy.Pipelines.CompiledTemplateParityTest do
     end
   end
 
-  test "the template operator moves the matching semantics on to version 4" do
+  test "the template operator moved the matching semantics on past version 3" do
     # 3 is #306's `match_definitions/0`. A module compiled under 3 knows no
     # `template`, so it is refused and the tenant runs interpreted until it
-    # is recompiled.
-    assert Matching.semantics_version() == 4
+    # is recompiled. (5 is the restricted Host field.)
+    assert Matching.semantics_version() >= 4
   end
 end

@@ -121,7 +121,7 @@ defmodule ReactiveProxy.Pipelines.ContinueCascadeTest do
           :create,
           ReactiveProxy.PipelineFactory.with_steps(%{
             name: "API Version",
-            host_pattern: "api.*.com",
+            host_pattern: "*.test.com",
             priority: 20,
             enabled: true,
             # Continue to next pipeline

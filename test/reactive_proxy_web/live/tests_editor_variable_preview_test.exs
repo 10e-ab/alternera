@@ -67,7 +67,15 @@ defmodule ReactiveProxyWeb.TestsEditorVariablePreviewTest do
           response_text_body: ~s({"ok": true}),
           environment_id: env.id,
           created_from_request_id: exchange.id,
-          conditions: %{"0" => %{"type" => "host", "value" => "{{API_HOST}}"}}
+          # Host conditions are retired; the Host header carries the same value.
+          conditions: %{
+            "0" => %{
+              "type" => "header",
+              "field" => "host",
+              "operator" => "equals",
+              "value" => "{{API_HOST}}"
+            }
+          }
         },
         authorize?: false
       )

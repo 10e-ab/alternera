@@ -955,18 +955,24 @@ trailing dot:
 |---------------------------|--------------------------------------------|
 | `api.example.com`         | Exactly that host, not the hosts below it  |
 | `*.example.com`           | Every host below `example.com`, at any depth (`a.example.com`, `a.b.example.com`), never `example.com` itself |
-| `api-*.example.com`       | A `*` anywhere else is a wildcard for any run of characters (a pattern) |
-| `^api-\d+\.example\.com$` | A pattern starting with `^` is a regular expression (a pattern) |
-| `api.example.com:8443`    | The host, and only requests on port 8443; works with every other shape too |
 
-A pattern the proxy cannot read (`**.example.com`, `example..com`, a
-regular expression that does not compile) is refused when you save.
+A pattern is one of those two shapes, or **Any host**. The proxy refuses
+on save a pattern it cannot read (`example..com`), a wildcard anywhere
+but the front (`api-*.example.com`, `*.*.internal`), a regular
+expression (anything starting with `^`) and a port (`api.example.com:8443`).
+To match a port, add a **Port** condition; to match several hosts that
+share no suffix, use one pipeline per host.
 
 **Any host** runs the pipeline's conditions on every request to the
-tenant. The first two shapes are looked up directly; a wildcard pattern
-or a regular expression is tagged **pattern** in the editor and is
-checked against every request's host, so prefer `*.example.com` where it
-says what you mean.
+tenant. Both host shapes are looked up directly, never tried one
+pipeline at a time, so name a host wherever you can.
+
+Pipelines saved when the field took more were rewritten: a port became a
+Port condition, and a regular expression naming one host
+(`^api\.example\.com$`) became that host. One whose host could not be
+rewritten (a wildcard pattern, a regular expression matching several
+hosts) was disabled and a notification names it; give it a host the
+field takes before you enable it again.
 
 The [editor](app:/pipelines/new) offers eleven condition types under
 **Add condition...**:
@@ -1002,13 +1008,10 @@ accept condition types and operators the editor does not offer:
 - `url` with `equals`, `equals_without_query`, `starts_with`, `contains`,
   `regex` or `wildcard`; `matches` is the same as `wildcard`, and a
   wildcard pattern starting with `^` is a regex.
-- `host` with `equals` (case-insensitive), `starts_with`, `contains`,
-  `regex` or `wildcard`, on the request host without its port; it adds to
-  the host pattern, and both must hold.
 - `boolean` on `ssl`, `has_request_body` or `has_query_params`.
 - A list of methods.
-- The path operators `matches`, which takes a wildcard or a `^` regex
-  like a host pattern, and `wildcard`, a wildcard pattern only.
+- The path operators `matches`, which takes a wildcard or a `^` regex,
+  and `wildcard`, a wildcard pattern only.
 - The Client IP operator `wildcard`, e.g. `10.0.*`.
 
 An operator its condition type does not take, such as `ends_with` on a
@@ -1109,7 +1112,7 @@ Which pipelines count:
   compiled version answers for its own pipelines, as the
   [match tester](#the-match-tester) does.
 - A pipeline counts when it has a **Method** condition and every other
-  condition, and its host pattern (with its port), holds. A list of
+  condition, and its host pattern, holds. A list of
   methods counts all of them; two Method conditions count only the
   methods both name.
 - A pipeline without a Method condition matches every method, so it
@@ -1172,9 +1175,9 @@ hold for it.
 
 A negated body condition (`negate: true` through the API) holds when the
 body does not match. A pipeline whose only conditions are body conditions
-is refused unless its host pattern names one host: **Any host**, a
-`*.example.com` suffix or a pattern could match every request and have
-every body read.
+is refused unless its host pattern names one host: **Any host** or a
+`*.example.com` suffix could match every request and have every body
+read.
 
 ## The Rewrite and Transform plugins
 

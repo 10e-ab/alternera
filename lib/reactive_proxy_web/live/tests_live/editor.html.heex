@@ -444,9 +444,14 @@
                 field="host_pattern"
                 class="left-28 top-0.5"
               />
+              <%!-- The host field shows its own refusal; the same message
+                   from the session's check is not repeated under it. --%>
               <.field_errors
                 id="test-host-session-errors"
-                errors={session_errors_for(@session_errors, "host_pattern")}
+                errors={
+                  session_errors_for(@session_errors, "host_pattern") --
+                    [HostPatternField.invalid_message(Map.get(@test, :host_pattern))]
+                }
               />
             </fieldset>
 

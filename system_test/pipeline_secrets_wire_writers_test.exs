@@ -437,7 +437,7 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsReverseWritersTest do
          }) do
       {:ok, site} ->
         on_exit(fn -> ReverseSite.stop(site) end)
-        %{ctx | site: site, host_pattern: "^" <> Regex.escape(site.host) <> "(:\\d+)?$"}
+        %{ctx | site: site, host_pattern: site.host}
 
       {:skip, reason} ->
         flunk("reverse site for #{slug}: #{reason}")

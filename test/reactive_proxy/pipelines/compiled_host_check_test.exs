@@ -99,42 +99,26 @@ defmodule ReactiveProxy.Pipelines.CompiledHostCheckTest do
     assert host_verdicts(tenant) == []
   end
 
-  test "only a host the pattern tier decides is cached, keyed by the module",
+  test "a glob or regex host is no host: the module never runs a regex for it",
        %{tenant: tenant, pipeline: pipeline} do
     patterned = %{pipeline | "id" => Ecto.UUID.generate(), "host_pattern" => "^erp\\..*$"}
 
-    {:ok, %{module_name: module}} =
+    {:ok, %{module_name: module, source: source}} =
       Pipelines.Compiler.compile_pipelines(tenant.id, [pipeline, patterned], version: 2)
 
     mode = {:compiled, module, 2}
-    check = &Pipelines.Evaluator.has_pipelines_for_host?(tenant.id, &1, mode)
 
-    assert module.host_check("erp.local") == true
-    assert module.host_check("ERP.Other.") == {:pattern, "erp.other"}
+    assert Pipelines.Evaluator.has_pipelines_for_host?(tenant.id, "erp.local", mode) ==
+             :has_pipelines
 
-    assert check.("erp.local") == :has_pipelines
-    assert host_verdicts(tenant) == []
+    assert Pipelines.Evaluator.has_pipelines_for_host?(tenant.id, "erp.other", mode) ==
+             :no_pipelines
 
-    assert check.("ERP.Other.") == :has_pipelines
-    assert check.("zzz.org") == :no_pipelines
-
-    # Two verdicts, and the counter that bounds them.
-    assert Enum.sort(host_verdicts(tenant)) == [
-             {{tenant.id, :host_has_pipelines, :count}, 2},
-             {{tenant.id, :host_has_pipelines, {module, "erp.other"}}, true},
-             {{tenant.id, :host_has_pipelines, {module, "zzz.org"}}, false}
-           ]
-
-    # A cached verdict answers the next request.
-    :ets.insert(:pipelines_cache, {{tenant.id, :host_has_pipelines, {module, "zzz.org"}}, true})
-    assert check.("zzz.org") == :has_pipelines
-
-    # The tenant's invalidation drops them with the rest.
-    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
+    refute source =~ "RegexCache"
     assert host_verdicts(tenant) == []
   end
 
-  test "host_check/1 of a catch-all or an empty set decides every host", %{tenant: tenant} do
+  test "a catch-all or an empty set decides every host", %{tenant: tenant} do
     catch_all = %{
       "id" => Ecto.UUID.generate(),
       "name" => "all",
@@ -148,13 +132,13 @@ defmodule ReactiveProxy.Pipelines.CompiledHostCheckTest do
 
     {:ok, %{module_name: none}} = Pipelines.Compiler.compile_pipelines(tenant.id, [], version: 4)
 
-    assert any.host_check("anything.example") == true
-    assert none.host_check("anything.example") == false
+    assert any.has_pipelines_for_host?("anything.example")
+    refute none.has_pipelines_for_host?("anything.example")
   end
 
   # Compiled modules are stored as bytecode and loaded across releases, so
-  # an active one may predate `host_check/1`, or the host check altogether.
-  describe "a module compiled before host_check/1" do
+  # an active one may predate the host check.
+  describe "a module's own host check" do
     test "answers through has_pipelines_for_host?/1, uncached", %{tenant: tenant} do
       module =
         legacy_module(tenant, "WithHostCheck", ~s"""

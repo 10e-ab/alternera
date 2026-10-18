@@ -94,7 +94,7 @@ defmodule ReactiveProxy.SystemTest.PipelineConfigurationMoreTest do
     case ReverseSite.start(ctx, "cfg-#{ctx.mode}-#{System.unique_integer([:positive])}", %{scheme: "http", host: "127.0.0.1", port: port}) do
       {:ok, site} ->
         on_exit(fn -> ReverseSite.stop(site) end)
-        %{ctx | site: site, host_pattern: "^" <> Regex.escape(site.host) <> "(:\\d+)?$"}
+        %{ctx | site: site, host_pattern: site.host}
 
       {:skip, reason} ->
         flunk("reverse site: #{reason}")

@@ -114,7 +114,7 @@ defmodule ReactiveProxy.Proxy.Streaming.AnyPhaseWithoutBodyTest do
         %{
           tenant_id: tenant.id,
           name: name,
-          host_pattern: "^127\\.0\\.0\\.1.*$",
+          host_pattern: "127.0.0.1",
           enabled: true
         },
         sections

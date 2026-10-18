@@ -38,7 +38,7 @@ defmodule ReactiveProxy.ExportImport.UnknownPluginImportTest do
         PipelineFactory.to_flow(%{
           tenant_id: tenant.id,
           name: "From elsewhere",
-          host_pattern: "^api\\.example\\.com$",
+          host_pattern: "api.example.com",
           on_receive: [@request_rewrite]
         })
       )

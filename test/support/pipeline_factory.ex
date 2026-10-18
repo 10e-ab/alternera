@@ -286,13 +286,16 @@ defmodule ReactiveProxy.PipelineFactory do
   Creates a pipeline with port redirection transformation.
   """
   def port_redirect_pipeline_attrs(attrs \\ %{}) do
-    from_host = attrs[:from_host] || "localhost:8082"
+    from_host = attrs[:from_host] || "localhost"
     to_host = attrs[:to_host] || "localhost:8089"
 
     pipeline_attrs(
       Map.merge(attrs, %{
         name: attrs[:name] || "Port redirect pipeline",
         host_pattern: from_host,
+        # The Host field takes no port: the source port is a Port condition.
+        conditions:
+          attrs[:conditions] || [%{"type" => "port", "operator" => "equals", "value" => 8082}],
         request_transformations: [
           %{
             "type" => "rewrite_host",

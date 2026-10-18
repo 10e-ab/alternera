@@ -30,26 +30,20 @@ defmodule ReactiveProxy.Pipelines.MatcherTest do
       assert {:error, :syntax} = Pipelines.Matcher.parse_host_pattern("localhost:808*")
     end
 
-    test "a pattern with a port compiles its host part" do
-      regex = Pipelines.Matcher.compile_pattern("localhost:8080")
-      assert Regex.match?(regex, "localhost")
-      assert Regex.match?(regex, "LOCALHOST")
-      refute Regex.match?(regex, "localhost2")
+    # A pipeline's host names no port (a Port condition matches it), so a
+    # stored `host:port` matches nothing.
+    test "a pattern with a port is unsupported" do
+      assert Pipelines.Matcher.compile_pattern("localhost:8080") == nil
+      assert {:error, :unsupported} = Pipelines.Matcher.parse_host_pattern("localhost:8080")
     end
 
-    test "compiles prefix wildcards" do
-      regex = Pipelines.Matcher.compile_pattern("api-*")
-      assert Regex.match?(regex, "api-v1")
-      assert Regex.match?(regex, "api-v2")
-      assert Regex.match?(regex, "api-production")
-      refute Regex.match?(regex, "web-api")
-    end
-
-    test "compiles multiple wildcard patterns" do
-      regex = Pipelines.Matcher.compile_pattern("*.*.example.com")
-      assert Regex.match?(regex, "api.v1.example.com")
-      assert Regex.match?(regex, "www.staging.example.com")
-      refute Regex.match?(regex, "api.example.com")
+    # Globs and regular expressions are not a pipeline host; a stored one
+    # matches nothing.
+    test "a glob is unsupported" do
+      for pattern <- ["api-*", "*.*.example.com", "^api\\d+\\.example\\.com$"] do
+        assert Pipelines.Matcher.compile_pattern(pattern) == nil, pattern
+        assert {:error, :unsupported} = Pipelines.Matcher.parse_host_pattern(pattern)
+      end
     end
 
     test "escapes the dots of an exact host" do

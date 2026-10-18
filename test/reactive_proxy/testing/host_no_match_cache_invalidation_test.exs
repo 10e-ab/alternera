@@ -38,22 +38,31 @@ defmodule ReactiveProxy.Testing.HostNoMatchCacheInvalidationTest do
   end
 
   # An enabled test whose host is a regex: what makes host misses worth
-  # caching. It matches none of the hosts below.
+  # caching. It matches none of the hosts below. The Host field no longer
+  # takes a regex, so the row is written as one stored before that was.
   defp pattern_tier_test!(tenant) do
-    Test
-    |> Ash.Changeset.for_create(
-      :create,
-      %{
-        tenant_id: tenant.id,
-        name: "pattern-tier host",
-        type: :mock,
-        status_code: 200,
-        host_pattern: "^never-\\d+\\.example\\.invalid$",
-        conditions: %{"0" => %{"type" => "method", "value" => "GET"}}
-      },
-      authorize?: false
-    )
-    |> Ash.create!(authorize?: false, tenant: tenant.id)
+    test =
+      Test
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          name: "pattern-tier host",
+          type: :mock,
+          status_code: 200,
+          host_pattern: "never.example.invalid",
+          conditions: %{"0" => %{"type" => "method", "value" => "GET"}}
+        },
+        authorize?: false
+      )
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+    ReactiveProxy.Repo.query!("UPDATE tests SET host_pattern = $1 WHERE id = $2", [
+      "^never-\\d+\\.example\\.invalid$",
+      Ecto.UUID.dump!(test.id)
+    ])
+
+    test
   end
 
   # The matcher rebuilds the URL from these parts rather than reading a :url

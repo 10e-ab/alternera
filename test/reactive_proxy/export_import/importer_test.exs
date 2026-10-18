@@ -331,7 +331,8 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
                Importer.apply_import(yaml, tenant.id, :update_existing)
 
       merged = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
-      assert merged.host_pattern == "^new\\.example\\.com$"
+      # An older document's regex spelling of one host imports as that host.
+      assert merged.host_pattern == "new.example.com"
       assert merged.description == "old"
       # `continue: true` is an Implementation of Continue now; a merge keeps it.
       assert Flow.pivot_kind(merged) == :continue
@@ -510,6 +511,66 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
 
       pipelines = Pipeline |> Ash.read!(authorize?: false, tenant: tenant.id)
       assert Enum.any?(pipelines, &(&1.name == "Imported Pipeline"))
+    end
+
+    test "an older document's host is upgraded to the restricted Host field",
+         %{tenant: tenant} do
+      port = %{"type" => "port", "operator" => "equals", "value" => 8443}
+      path = %{"type" => "path", "value" => "/api"}
+
+      for {name, host_pattern, conditions, expected_host, expected_conditions} <- [
+            {"Literal regex", "^api\\.example\\.com$", [path], "api.example.com", [path]},
+            {"Host and port", "api.example.com:8443", [path], "api.example.com", [path, port]},
+            {"Host condition", "*",
+             [%{"type" => "host", "operator" => "equals", "value" => "api.example.com"}, path],
+             "api.example.com", [path]},
+            {"No host", nil, [path], "*", [path]}
+          ] do
+        yaml =
+          Exporter.to_yaml(
+            %{
+              "format_version" => 1,
+              "resource_type" => "pipeline",
+              "name" => name,
+              "conditions" => conditions
+            }
+            |> then(&if(host_pattern, do: Map.put(&1, "host_pattern", host_pattern), else: &1))
+          )
+
+        assert {:ok, %{pipelines: %{created: 1}}} =
+                 Importer.apply_import(yaml, tenant.id, :create_only),
+               name
+
+        pipeline =
+          Pipeline
+          |> Ash.read!(authorize?: false, tenant: tenant.id)
+          |> Enum.find(&(&1.name == name))
+
+        assert pipeline.host_pattern == expected_host, name
+        assert pipeline.conditions == expected_conditions, name
+      end
+    end
+
+    test "an older document's glob or regex host is refused", %{tenant: tenant} do
+      for {name, host_pattern} <- [
+            {"Glob", "api-*.example.com"},
+            {"Regex", "^api\\d+\\.example\\.com$"}
+          ] do
+        yaml =
+          Exporter.to_yaml(%{
+            "format_version" => 1,
+            "resource_type" => "pipeline",
+            "name" => name,
+            "host_pattern" => host_pattern
+          })
+
+        assert {:ok, results} = Importer.apply_import(yaml, tenant.id, :create_only)
+        assert results.pipelines.created == 0, name
+        assert results.pipelines.failed == 1, name
+      end
+
+      pipelines = Pipeline |> Ash.read!(authorize?: false, tenant: tenant.id)
+      refute Enum.any?(pipelines, &(&1.name in ["Glob", "Regex"]))
     end
 
     test "imports a pipeline's steps, a legacy value kept for its plugin to read",
@@ -822,7 +883,7 @@ defmodule ReactiveProxy.ExportImport.ImporterTest do
     defaults = %{
       tenant_id: tenant.id,
       name: "Pipeline #{System.unique_integer([:positive])}",
-      host_pattern: "^example\\.com$",
+      host_pattern: "example.com",
       priority: 100,
       enabled: true
     }

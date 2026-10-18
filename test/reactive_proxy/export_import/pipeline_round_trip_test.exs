@@ -38,7 +38,7 @@ defmodule ReactiveProxy.ExportImport.PipelineRoundTripTest do
       %{
         tenant_id: tenant.id,
         name: "Round trip",
-        host_pattern: "^api\\.example\\.com$",
+        host_pattern: "api.example.com",
         priority: 25,
         conditions: @conditions
       }

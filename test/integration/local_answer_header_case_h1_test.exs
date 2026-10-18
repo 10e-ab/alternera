@@ -113,13 +113,8 @@ defmodule ReactiveProxy.Integration.LocalAnswerHeaderCaseH1Test do
         type: :mock,
         enabled: true,
         priority: 100,
+        host_pattern: ctx.host,
         conditions: %{
-          "1" => %{
-            "type" => "host",
-            "value" => ctx.host,
-            "operator" => "equals",
-            "enabled" => true
-          },
           "2" => %{
             "type" => "path",
             "pattern" => "/mocked",

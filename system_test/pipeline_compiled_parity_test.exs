@@ -330,7 +330,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
         %{
           name: "#{@name_prefix} cascade 1",
           enabled: true,
-          host_pattern: "^localhost.*$",
+          host_pattern: "localhost",
           priority: 1,
           implementation: [@continue_step],
           conditions: [path_cond],
@@ -341,7 +341,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
         %{
           name: "#{@name_prefix} cascade 2",
           enabled: true,
-          host_pattern: "^localhost.*$",
+          host_pattern: "localhost",
           priority: 2,
           implementation: [@continue_step],
           conditions: [
@@ -360,7 +360,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
         %{
           name: "#{@name_prefix} cascade 3",
           enabled: true,
-          host_pattern: "^localhost.*$",
+          host_pattern: "localhost",
           priority: 3,
           implementation: [@continue_step],
           conditions: [
@@ -833,7 +833,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
       %{
         name: "#{@name_prefix} #{name}",
         enabled: true,
-        host_pattern: "^localhost.*$",
+        host_pattern: "localhost",
         priority: 1,
         conditions: [path_condition(path_prefix)]
       },

@@ -9,6 +9,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.ErrorMessage
   alias ReactiveProxy.ExportImport.{Archive, Exporter, Format}
+  alias ReactiveProxy.HostPattern.Upgrade
   alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Pipelines.Changes.ValidateSections
   alias ReactiveProxy.Pipelines.Flow
@@ -739,7 +740,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
   }
 
   @pipeline_defaults %{
-    host_pattern: ".*",
+    host_pattern: "*",
     priority: 100,
     enabled: true,
     conditions: [],
@@ -1570,6 +1571,42 @@ defmodule ReactiveProxy.ExportImport.Importer do
   # Param builders
 
   defp test_params(data) do
+    data
+    |> test_fields()
+    |> upgrade_host(nil, %{})
+  end
+
+  # A document from before the Host field was restricted can carry a port, a
+  # regex spelling one host or a `host` condition: `HostPattern.Upgrade`
+  # rewrites them as the migration rewrote the stored rows. One it cannot
+  # rewrite goes in as written, and the resource refuses it, saying why.
+  # A field the document does not state stays nil (the default fills it).
+  defp upgrade_host(%{host_pattern: nil, conditions: nil} = params, _any, _empty), do: params
+
+  defp upgrade_host(params, any_host, empty_conditions) do
+    case Upgrade.upgrade(params.host_pattern, params.conditions || empty_conditions) do
+      {:ok, host, conditions} ->
+        %{
+          params
+          | host_pattern: upgraded_host(host, params.host_pattern, any_host),
+            conditions:
+              if(params.conditions == nil and conditions == empty_conditions,
+                do: nil,
+                else: conditions
+              )
+        }
+
+      {:unconvertible, reason} ->
+        Logger.warning("Imported host #{inspect(params.host_pattern)} kept as written: #{reason}")
+        params
+    end
+  end
+
+  defp upgraded_host(:any, nil, _any_host), do: nil
+  defp upgraded_host(:any, _stated, any_host), do: any_host
+  defp upgraded_host(host, _stated, _any_host), do: host
+
+  defp test_fields(data) do
     %{
       name: data["name"],
       type: test_type(data["type"]),
@@ -1688,6 +1725,12 @@ defmodule ReactiveProxy.ExportImport.Importer do
     do: %{keys.text => nil, keys.binary => nil, keys.file => nil, keys.storage => nil}
 
   defp pipeline_params(data) do
+    data
+    |> pipeline_fields()
+    |> upgrade_host("*", [])
+  end
+
+  defp pipeline_fields(data) do
     %{
       name: data["name"],
       description: data["description"],

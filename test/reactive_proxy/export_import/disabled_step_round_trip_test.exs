@@ -27,7 +27,7 @@ defmodule ReactiveProxy.ExportImport.DisabledStepRoundTripTest do
         PipelineFactory.to_flow(%{
           tenant_id: source.id,
           name: "Half off",
-          host_pattern: "^api\\.example\\.com$",
+          host_pattern: "api.example.com",
           on_receive: [Map.put(@header, "enabled", false), Map.put(@header, "id", "on")]
         })
       )

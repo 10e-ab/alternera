@@ -3,6 +3,7 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
   import ReactiveProxy.PipelineFactory
   import ReactiveProxy.TestHelpers, only: [create_tenant: 0]
 
+  alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Pipelines
 
   describe "wildcard pattern matching" do
@@ -27,32 +28,18 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
           ]
         })
 
-      multi_level_pipeline =
+      # A suffix matches every host below it, however many labels deep.
+      internal_pipeline =
         insert_pipeline(%{
           tenant_id: tenant_id,
-          name: "Multi-level Wildcard",
-          host_pattern: "*.*.internal",
+          name: "Internal Suffix",
+          host_pattern: "*.internal",
           enabled: true,
           priority: 30,
           request_transformations: [
             %{
               "type" => "headers",
-              "add" => %{"X-Matched-Pipeline" => "multi-level-wildcard"}
-            }
-          ]
-        })
-
-      prefix_pipeline =
-        insert_pipeline(%{
-          tenant_id: tenant_id,
-          name: "Prefix Wildcard",
-          host_pattern: "api-*",
-          enabled: true,
-          priority: 40,
-          request_transformations: [
-            %{
-              "type" => "headers",
-              "add" => %{"X-Matched-Pipeline" => "prefix-wildcard"}
+              "add" => %{"X-Matched-Pipeline" => "internal-suffix"}
             }
           ]
         })
@@ -60,8 +47,7 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
       {:ok,
        tenant_id: tenant_id,
        subdomain_pipeline: subdomain_pipeline,
-       multi_level_pipeline: multi_level_pipeline,
-       prefix_pipeline: prefix_pipeline}
+       internal_pipeline: internal_pipeline}
     end
 
     test "matches single level subdomain wildcard", %{tenant_id: tenant_id} do
@@ -95,11 +81,11 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
       {:ok, transformed, _applied_pipelines} =
         Pipelines.Engine.apply_pipelines(request, tenant_id)
 
-      # Should match *.example.com pattern (more specific than *.*.internal)
+      # *.example.com matches every host below example.com
       assert transformed.headers["X-Matched-Pipeline"] == "subdomain-wildcard"
     end
 
-    test "matches multi-level wildcard pattern", %{tenant_id: tenant_id} do
+    test "a suffix matches a host several labels below it", %{tenant_id: tenant_id} do
       request = %{
         method: "GET",
         url: "http://service.region.internal/health",
@@ -113,24 +99,19 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
       {:ok, transformed, _applied_pipelines} =
         Pipelines.Engine.apply_pipelines(request, tenant_id)
 
-      assert transformed.headers["X-Matched-Pipeline"] == "multi-level-wildcard"
+      assert transformed.headers["X-Matched-Pipeline"] == "internal-suffix"
     end
 
-    test "matches prefix wildcard", %{tenant_id: tenant_id} do
-      request = %{
-        method: "GET",
-        url: "http://api-v2/endpoints",
-        headers: %{
-          "Host" => "api-v2",
-          "X-Tenant-ID" => tenant_id
-        },
-        path: "/endpoints"
-      }
+    # Globs are not a pipeline host: the write is refused.
+    test "refuses a glob host pattern", %{tenant_id: tenant_id} do
+      for pattern <- ["*.*.internal", "api-*"] do
+        error =
+          assert_raise Ash.Error.Invalid, fn ->
+            insert_pipeline(%{tenant_id: tenant_id, host_pattern: pattern})
+          end
 
-      {:ok, transformed, _applied_pipelines} =
-        Pipelines.Engine.apply_pipelines(request, tenant_id)
-
-      assert transformed.headers["X-Matched-Pipeline"] == "prefix-wildcard"
+        assert Exception.message(error) =~ HostPattern.match_host_message(pattern, :tier)
+      end
     end
 
     test "does not match when wildcard doesn't apply", %{tenant_id: tenant_id} do
@@ -186,11 +167,21 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
       assert transformed.headers["X-Matched-Pipeline"] == "specific-host"
     end
 
-    test "handles port numbers in wildcard patterns", %{tenant_id: tenant_id} do
+    # The port is a Port condition; a port on the host is refused.
+    test "matches a port with a Port condition", %{tenant_id: tenant_id} do
+      error =
+        assert_raise Ash.Error.Invalid, fn ->
+          insert_pipeline(%{tenant_id: tenant_id, host_pattern: "*.example.com:8080"})
+        end
+
+      assert Exception.message(error) =~
+               HostPattern.match_host_message("*.example.com:8080", :port)
+
       insert_pipeline(%{
         tenant_id: tenant_id,
         name: "Port Wildcard",
-        host_pattern: "*.example.com:8080",
+        host_pattern: "*.example.com",
+        conditions: [%{"type" => "port", "operator" => "equals", "value" => 8080}],
         enabled: true,
         priority: 15,
         request_transformations: [
@@ -215,6 +206,18 @@ defmodule ReactiveProxy.Integration.Pipelines.WildcardMatchingTest do
         Pipelines.Engine.apply_pipelines(request, tenant_id)
 
       assert transformed.headers["X-Matched-Pipeline"] == "port-wildcard"
+
+      # Another port falls through to the suffix pipeline without one.
+      other_port = %{
+        request
+        | url: "http://api.example.com:8081/test",
+          headers: %{request.headers | "Host" => "api.example.com:8081"}
+      }
+
+      {:ok, transformed, _applied_pipelines} =
+        Pipelines.Engine.apply_pipelines(other_port, tenant_id)
+
+      assert transformed.headers["X-Matched-Pipeline"] == "subdomain-wildcard"
     end
 
     test "compiles and caches wildcard patterns", %{tenant_id: tenant_id} do

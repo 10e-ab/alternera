@@ -89,9 +89,9 @@ defmodule ReactiveProxy.Editing.Kinds.Test do
   def noun, do: "test"
 
   defp host_errors(pattern) when is_binary(pattern) and pattern != "" do
-    case HostPattern.validate(pattern) do
+    case HostPattern.validate_match_host(pattern) do
       {:error, reason} ->
-        %{"host_pattern" => ["#{inspect(pattern)} is not a host pattern: #{reason}"]}
+        %{"host_pattern" => [HostPattern.match_host_message(pattern, reason)]}
 
       _ok ->
         %{}
