@@ -12,7 +12,8 @@ defmodule ReactiveProxy.Pipelines.Declarations do
   A name follows the input name rule (`Pipelines.CallInputs.name?/1`);
   `type` is `text` (the default), `number`, `boolean` or `json`; a
   `default` only on an optional parameter; it must convert to the type
-  and hold at most what a variable may (`Location.max_var_bytes/0`). At most 32 parameters, as a Call passes at most 32 inputs.
+  and hold at most what a variable may (`Location.max_var_bytes/0`). At
+  most 32 parameters, as a Call passes at most 32 inputs.
 
   An empty list declares nothing: the pipeline takes any input, as in
   spec 056 S4. A declaring pipeline is bound with `bind/3` before any of
@@ -169,8 +170,9 @@ defmodule ReactiveProxy.Pipelines.Declarations do
   @doc """
   `value` as `type`: `{:ok, converted}` or `:error`. text takes text as
   is and any other value as its JSON text; number takes a number or a
-  text that reads as an integer or a decimal (`1.5e-3` too, not `.5` or `1.`); boolean takes `true`,
-  `false` or their text; json takes any value and parses a text.
+  text that reads as an integer or a decimal (`1.5e-3` too, not `.5` or
+  `1.`); boolean takes `true`, `false` or their text; json takes any
+  value and parses a text.
   """
   @spec convert(term(), String.t()) :: {:ok, term()} | :error
   def convert(value, "text") when is_binary(value), do: {:ok, value}
