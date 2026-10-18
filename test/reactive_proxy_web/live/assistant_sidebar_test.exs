@@ -19,6 +19,7 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Accounts.User
+  alias ReactiveProxy.Assistant.Backends
   alias ReactiveProxy.Assistant.Conversation
   alias ReactiveProxy.Assistant.Conversations
   alias ReactiveProxy.Assistant.ConversationServer
@@ -185,6 +186,19 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
       eventually(view, "#assistant-transcript [data-kind='assistant']", "Hello")
       eventually(view, "#assistant-transcript [data-kind='result'][data-outcome='success']")
       refute has_element?(view, "#assistant-working")
+    end
+
+    test "the conversation heading names its backend beside the tenant", ctx do
+      {_conversation, _server} = conversation_with_server(ctx, "simple_text")
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+
+      assert has_element?(view, "#assistant-tenant", ctx.tenant.name)
+
+      assert has_element?(
+               view,
+               "#assistant-backend[data-backend='claude_code']",
+               Backends.label("claude_code")
+             )
     end
 
     test "a draft the agent changed shows a notice that links to the editor", ctx do

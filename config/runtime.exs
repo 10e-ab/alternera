@@ -812,6 +812,17 @@ end
 #
 # config/test.exs keeps its literals: it is not reachable over a network, and
 # tests want a fixed key.
+
+# The assistant's model API keys from the environment. When set, each replaces
+# the key stored under Admin → System → Assistant
+# (`ReactiveProxy.SystemSettings.assistant_api_key/1`), for operators who keep
+# secrets out of the database. Never passed to a CLI agent's environment.
+if config_env() != :test do
+  config :reactive_proxy, :assistant_api_keys,
+    anthropic: System.get_env("ASSISTANT_ANTHROPIC_API_KEY"),
+    openai: System.get_env("ASSISTANT_OPENAI_API_KEY")
+end
+
 if config_env() == :dev do
   dev_secret = fn env_var, filename, bytes ->
     from_env = System.get_env(env_var) || ""

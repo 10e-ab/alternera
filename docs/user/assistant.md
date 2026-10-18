@@ -2,22 +2,43 @@
 title: The assistant
 section: Installation administration
 order: 42
-summary: Chat with the coding agent installed on the proxy's machine from a sidebar on every page, and what it may read and change.
+summary: Chat with an AI agent that works through the proxy's tools, from a sidebar on every page; which backends it runs on, and what it may read and change.
 verified: "0.1.0"
 licensed: assistant
 ---
 
 The assistant is a sidebar on every page where a super admin chats with
-the coding agent installed and signed in on the proxy's own machine. The
-agent works through the proxy's tools, the same ones an API key reaches
-over MCP: it can list and explain pipelines, tests and settings, change a
-pipeline in its shared draft, and, when the tenant allows it, read the
-recorded traffic. The proxy starts the agent for each message, shows its
-answer as it arrives, and asks you before the agent writes a file or runs
-a command.
+an AI agent. The agent works through the proxy's tools, the same ones an
+API key reaches over MCP: it can list and explain pipelines, tests and
+settings, change a pipeline in its shared draft, and, when the tenant
+allows it, read the recorded traffic. Its answer shows as it arrives, and
+it asks you before it changes anything that matters.
 
-The proxy holds no key for a model provider. The agent signs in with its
-own login on the machine, and the conversation runs on that login.
+## Backends
+
+The agent runs on one of three backends:
+
+| Backend | What runs | Key |
+|---|---|---|
+| **Coding agent (local CLI)** | the coding agent program installed on the proxy's machine, started for each message; it can also read and change files in a working folder you set | none: it signs in with its own login on the machine |
+| **Anthropic API** | the proxy calls the Anthropic API itself; `claude-opus-5-5` unless another model is set | an Anthropic API key |
+| **OpenAI-compatible API** | the proxy calls a Chat Completions API: OpenAI, Azure OpenAI, a company gateway, or a local server such as Ollama (`http://127.0.0.1:11434/v1`) | the service's key; a server on the proxy's own machine needs none |
+
+A super admin switches backends on and configures them in the
+**Assistant** card of the [**System**](app:/admin?admin_tab=system) tab:
+the model, the effort (Anthropic) or the address (OpenAI-compatible), the
+API key, and which backend is the default. A key is stored encrypted and
+never shown again; the card only says that one is stored. To keep keys
+out of the database, set `ASSISTANT_ANTHROPIC_API_KEY` or
+`ASSISTANT_OPENAI_API_KEY` in the proxy's environment instead: a key from
+the environment replaces the stored one, and the card says so.
+
+Each user picks a backend in their own
+[**Settings**](app:/settings?settings_tab=user), among those switched on
+and ready; with none picked, the installation's default is used. A
+conversation stays on the backend it started on, so a change applies to
+your next new conversation; the sidebar names the backend of the one you
+are in.
 
 ## Who sees it
 
@@ -25,15 +46,17 @@ The sidebar is shown to super admins only, and only when all of these
 hold:
 
 - the installation is licensed for the assistant;
-- a coding agent was found on the machine when the proxy started (it must
-  be on the proxy's `PATH` and signed in as the operating-system user the
-  proxy runs as);
 - the switch on the [**System**](app:/admin?admin_tab=system) tab of the
-  Admin Panel is on.
+  Admin Panel is on;
+- at least one backend is switched on and ready: for the coding agent, the
+  program was found on the machine (on the proxy's `PATH`, or at the path
+  set on the System tab) and is signed in as the operating-system user the
+  proxy runs as; for an API backend, its key is set (and, for the
+  OpenAI-compatible one, a model).
 
-The System tab's **Assistant** card says whether an agent was found, where,
-and why not when it was not. A newly installed agent is found at the next
-start of the proxy. Other users of a team installation do not see the
+The System tab's **Assistant** card says, per backend, whether it is ready
+and what it lacks. A newly installed coding agent is found with **Detect
+again** there, or at the next start of the proxy. Other users of a team installation do not see the
 sidebar.
 
 ## A conversation
@@ -88,11 +111,17 @@ sidebar too. Whatever the setting, the agent is never offered the tools
 that return a secret: fetching an auth profile's token, a proxy user's
 password, a generated private key, or an export.
 
-What the agent reads is sent to its model provider under the agent's own
-terms. That is why a tenant sends nothing of its traffic until a tenant
-administrator raises the setting.
+What the agent reads is sent to the model provider of the conversation's
+backend (the coding agent's own provider, Anthropic for the Anthropic API, the service at
+the configured address for the OpenAI-compatible one) under that
+provider's terms. That is why a tenant sends nothing of its traffic until
+a tenant administrator raises the setting. The setting applies whichever
+backend a user picks.
 
 ## Files and commands
+
+Only the coding agent has file or command tools; on an API backend the agent
+has the proxy's tools alone, and the working folder plays no part.
 
 By default the agent has no file or command tools, only the proxy's. To
 let it work on a project on the machine, set **Assistant works in** on the
@@ -102,7 +131,7 @@ readable by the proxy's operating-system user. The folder's own project
 files, such as its agent instructions, apply as when you run the agent
 there yourself.
 
-With a folder set, the agent reads inside it freely, and every write or
+With a folder set, the agent reads inside it without asking, and every write or
 command waits for you: a card shows the tool, the file or the command,
 and, for an edit, the change. **Allow** lets that one action run; **Deny**
 refuses it and the agent continues without it. A card that is not answered

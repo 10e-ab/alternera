@@ -1,32 +1,37 @@
 [[assistant]]
 == The assistant
 
-The assistant is a sidebar in which a super admin chats with the coding
-agent installed on the proxy's own machine. The proxy does not talk to a
-model provider. It starts the agent's command-line program once per
-message, reads the JSON lines the program writes, shows them, and serves
-the program its tools over the proxy's own MCP endpoint
-(<<programmatic-surfaces>>) with a key minted for the conversation. The
-only backend today is that CLI (`claude`, checked against 2.1.302); the
-one module that knows it is `Assistant.Agent.Claude`.
+The assistant is a sidebar in which a super admin chats with an agent
+that works through the proxy's own MCP tools (<<programmatic-surfaces>>),
+with a key minted for the conversation. The agent runs on one of three
+backends (<<assistant-backends>>): the Claude Code CLI on the proxy's own
+machine (`claude`, checked against 2.1.302), which the proxy starts once
+per message and whose JSON lines it reads; or a model API, the Anthropic
+Messages API or an OpenAI-compatible Chat Completions API, which the
+proxy calls itself, running the agent's tool loop in its own process.
+Either way the sidebar, the transcript, the permission cards and the key
+are the same.
 
 Everything sits behind the `:assistant` licensing gate and two more
 conditions, combined in `Assistant.Availability.enabled?/0`: the gate
-(read live, so a lapsed licence refuses the next turn), a coding agent
-found at boot, and the installation switch
-(`SystemSettings.assistant_enabled?/0`). Only super admins see the
+(read live, so a lapsed licence refuses the next turn), the installation
+switch (`SystemSettings.assistant_enabled?/0`), and at least one usable
+backend (`Assistant.Backends.usable/0`). Only super admins see the
 sidebar.
 
 [cols="1,2"]
 |===
 | Module | Role
 
-| `Assistant.Availability` | Boot detection: `init/0` (called from `Application.start/2` beside `InstanceIdentity.init/0`) looks for the executable (`config :reactive_proxy, :assistant_executable`, else `claude` on `PATH`), runs it with `--version` and stores the outcome in `persistent_term`. A newly installed agent is found at the next start.
+| `Assistant.Availability` | Detection of the coding agent: `init/0` (called from `Application.start/2` beside `InstanceIdentity.init/0`) looks for the executable (`config :reactive_proxy, :assistant_executable`, else `claude` on `PATH`), runs it with `--version` and stores the outcome in `persistent_term`. A path a super admin stored on the System tab (`backends["claude_code"]["executable"]`) cannot be read before the Repo starts, so a one-shot task right after the Repo (`apply_stored_path/0`) detects again with it; the configuration's path wins over it. `redetect/0` detects again on demand (the System tab's **Detect again**, and a saved path, which the tab first checks with `detect/1`: it must be absolute and answer `--version`).
 | `Assistant.Conversation`, `Assistant.Message` | Ash resources of the `ReactiveProxy.Assistant` domain, tables `assistant_conversations` and `assistant_messages`. A conversation belongs to a user and works in one tenant; its messages are the transcript, one row per event, ordered by a per-conversation `seq` that `Changes.AssignSeq` assigns as the highest stored plus one (a unique index backs it).
 | `Assistant.Conversations` | Start, list, delete; lookup-or-start of a conversation's server; the retention sweep.
 | `Assistant.ConversationServer` | One process per active conversation: runs its turns one at a time, writes the rows, holds the open permission card, broadcasts to the sidebars.
-| `Assistant.Turn`, `Assistant.Turn.Parser` | One turn: the agent's Port and the stream-json parser.
-| `Assistant.Agent.Claude` | The argument list, environment and stdin line of one turn.
+| `Assistant.Backends` | The three backends, which are usable, and which one a new conversation gets.
+| `Assistant.Turn`, `Assistant.Turn.Parser` | One turn of the CLI: the agent's Port and the stream-json parser.
+| `Assistant.Agent.Claude` | The argument list, environment and stdin line of one CLI turn.
+| `Assistant.Turn.Api`, `Assistant.McpClient` | One turn on a model API: the tool loop, run by the proxy, and its client of the proxy's own MCP endpoint.
+| `Assistant.Agent.AnthropicApi`, `Assistant.Agent.OpenaiApi`, `Assistant.Agent.Sse` | The two model APIs (behaviour `Assistant.Agent.Api`) and their streamed call.
 | `Assistant.ConversationKey` | Mints, renews and revokes the conversation's API key.
 | `Assistant.ToolScope` | Which MCP tools that key may use.
 | `Assistant.Permissions`, `Mcp.AssistantTools` | The permission card and the MCP tool the agent calls to ask for one.
@@ -197,6 +202,82 @@ writes a `result` line, `terminal_reason: "aborted_streaming"`, and exits
 not by an exit code; the row's outcome is `:stopped`. An agent still running 5 s later
 gets SIGTERM on its process tree (`Observatory.ProcessTree.kill_targets/1`),
 then SIGKILL; a turn whose server dies kills the tree at once.
+
+[[assistant-backends]]
+=== Backends
+
+`Assistant.Backends` names the three backends and decides which can run:
+
+[cols="1,1,3"]
+|===
+| Id | Kind | Usable when
+
+| `claude_code` | CLI | switched on (the default) and the CLI found at boot (`Availability.found?/0`)
+| `anthropic_api` | API | switched on and an Anthropic key set
+| `openai_api` | API | switched on, a model set, and a key set, or a base URL on the loopback (a local Ollama needs none)
+|===
+
+The installation's settings (`SystemSettings.assistant/0`, Admin → System
+→ Assistant) hold each backend's switch and config (`backends`, a map of
+id to config: `model`, `effort`, `base_url`), the `default_backend`, and
+the two API keys, Vault-encrypted in the `installation_settings` row like
+the SMTP password. `ASSISTANT_ANTHROPIC_API_KEY` and
+`ASSISTANT_OPENAI_API_KEY` (`config :reactive_proxy, :assistant_api_keys`)
+replace a stored key when set. `SystemSettings.assistant_api_key/1` reads a
+key on every call and is the only way to it: `assistant/0` and its cache
+carry only whether each key is set, no tool returns one, and the CLI agent
+never gets one (its environment allowlist leaves out every key variable;
+the CLI uses its own sign-in).
+
+A user picks a backend in their own settings (`User.assistant_backend`;
+nil means the installation's default). `Backends.for_user/1` gives a new
+conversation the user's choice when usable, else the default when usable,
+else the first usable backend, and `Conversation.backend` keeps it: an
+agent session cannot move between backends. A turn on a backend that is no
+longer usable is refused with an `:error` row that names the backend and
+what it lacks.
+
+*A turn on a model API.* `ConversationServer` starts `Turn.Api` instead of
+`Turn`. It sends the server the same messages (`{:init, …}`, batched
+`{:text, …}`, `{:assistant, …}`, `{:tool_results, …}`, then `:turn_done` or
+`:turn_error`) and answers the same stop, so nothing after it knows which
+kind ran. A worker process runs the loop:
+
+. `McpClient` opens an MCP session on the proxy's own endpoint with the
+  conversation key and lists its tools: the same `ToolScope` narrowing,
+  policies and masking the CLI gets. `assistant_permission` is left out.
+. The history is loaded, the user's message appended, and the model asked
+  (`Agent.Api.answer/3`), streaming.
+. Each tool call in `ToolScope.pre_approved/0` runs at once; any other
+  waits for the card (`Permissions.ask/2`), as the CLI's call of
+  `assistant_permission` does. No mode of the agent can skip a card here,
+  because the proxy runs every call. A call whose input did not parse as a
+  JSON object is answered with an error and not run.
+. The results go back to the model, until it answers without a call, or
+  after 100 answers, or it stops for length or declines.
+
+The history is the provider's own message format, kept per agent session
+in `<assistant_dir>/history/<conversation_id>/<session_id>.json`, rewritten
+after every step and only ever appended to: an Anthropic assistant message
+goes back with every block as it streamed in, thinking blocks and their
+signatures included, since a changed earlier turn invalidates them. A call
+a stopped turn never answered is answered "stopped" when the history is
+next loaded. A resumed session whose file is gone is `:unknown_session`,
+handled as for the CLI. `Conversations.delete/2` and `sweep_stale/1` remove
+the folder with the conversation.
+
+`Agent.AnthropicApi` posts to `<base_url>/v1/messages` (`x-api-key`,
+`anthropic-version: 2023-06-01`), `claude-opus-5-5` unless a model is set,
+`max_tokens` 64000, thinking left at the model's default and never shown,
+`effort` in `output_config` when set. Tools carry `eager_input_streaming`,
+so their input is parsed by the adapter. On the models that take it
+(Claude Fable 5.1, Claude Opus 5.5, Claude Opus 5, Claude Sonnet 5.5) the
+request opts into server-side fallback (`fallbacks: "default"`, beta
+`server-side-fallback-2026-07-01`); a `refusal` that remains ends the turn.
+`Agent.OpenaiApi` posts to `<base_url>/chat/completions` with a bearer key,
+the tools as `function` tools, one `tool` message per result (an error
+prefixed `Error:`). Both stream Server-Sent Events through `Agent.Sse`; a
+non-2xx answer ends the turn with the provider's message.
 
 === The conversation key
 

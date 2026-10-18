@@ -21,7 +21,7 @@ defmodule ReactiveProxy.SystemSettingsAssistantTest do
   end
 
   test "defaults with no row: enabled, 30 days" do
-    assert SystemSettings.assistant() == %{enabled: true, retention_days: 30}
+    assert %{enabled: true, retention_days: 30} = SystemSettings.assistant()
     assert SystemSettings.assistant_enabled?()
   end
 
@@ -30,7 +30,7 @@ defmodule ReactiveProxy.SystemSettingsAssistantTest do
              SystemSettings.put_assistant(%{enabled: false, retention_days: 7})
 
     SystemSettings.clear_assistant_cache()
-    assert SystemSettings.assistant() == %{enabled: false, retention_days: 7}
+    assert %{enabled: false, retention_days: 7} = SystemSettings.assistant()
   end
 
   test "a key left out keeps its stored value" do
@@ -57,12 +57,12 @@ defmodule ReactiveProxy.SystemSettingsAssistantTest do
     assert email.sender_address == "proxy@example.com"
     assert email.password == "s3cret"
 
-    assert SystemSettings.assistant() == %{enabled: false, retention_days: 5}
+    assert %{enabled: false, retention_days: 5} = SystemSettings.assistant()
 
     # And the other way round: an email write leaves the assistant settings.
     {:ok, _} = SystemSettings.put_email(%{sender_name: "Someone"})
     SystemSettings.clear_assistant_cache()
-    assert SystemSettings.assistant() == %{enabled: false, retention_days: 5}
+    assert %{enabled: false, retention_days: 5} = SystemSettings.assistant()
   end
 
   test "is not gated on :multi_user" do

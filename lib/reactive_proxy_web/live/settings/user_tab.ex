@@ -9,11 +9,22 @@ defmodule ReactiveProxyWeb.Settings.UserTab do
   the user's approval, edit. Saved through the user's own
   `:update_assistant_preferences` action, which checks each folder on the
   proxy's machine; a refused folder is shown under its field.
+
+  The same form picks the user's backend (spec 059, `assistant_backend`):
+  the installation's default (nil) or one of the usable backends
+  (`ReactiveProxy.Assistant.Backends.usable/0`); a stored choice that is no
+  longer usable stays listed, marked, so a save does not silently drop it.
+  New conversations start on it (`Backends.for_user/1`); a conversation
+  keeps the backend it started on. While the chosen or effective backend is
+  an API backend the card notes that the folders apply to the coding agent
+  only: an API backend has no file or command tools.
   """
   use ReactiveProxyWeb, :live_component
   require Logger
   import ReactiveProxyWeb.NotificationHelpers
   alias ReactiveProxy.Assistant.Availability
+  alias ReactiveProxy.Assistant.Backends
+  alias ReactiveProxy.SystemSettings
   alias ReactiveProxyWeb.Settings.Shared.TimezoneHelpers
 
   @impl true
@@ -60,14 +71,44 @@ defmodule ReactiveProxyWeb.Settings.UserTab do
   defp assistant_params(user) do
     %{
       "working_dir" => user.assistant_working_dir || "",
-      "extra_dirs" => Enum.join(user.assistant_extra_dirs || [], "\n")
+      "extra_dirs" => Enum.join(user.assistant_extra_dirs || [], "\n"),
+      "backend" => user.assistant_backend || ""
     }
   end
 
+  # "" = the installation's default, then the usable backends, plus a
+  # stored choice that is no longer usable.
+  defp backend_options(user) do
+    default = SystemSettings.assistant().default_backend
+    usable = Backends.usable()
+
+    stale =
+      if user.assistant_backend in [nil | usable],
+        do: [],
+        else: [
+          {"#{Backends.label(user.assistant_backend)} (not available)", user.assistant_backend}
+        ]
+
+    [{"Installation default (#{Backends.label(default)})", ""}] ++
+      Enum.map(usable, &{Backends.label(&1), &1}) ++ stale
+  end
+
+  # The backend a new conversation would get with the form's choice.
+  defp effective_backend(params) do
+    Backends.for_user(%{assistant_backend: blank_to_nil(params["backend"])})
+  end
+
+  defp blank_to_nil(value) when value in [nil, ""], do: nil
+  defp blank_to_nil(value), do: value
+
   defp assign_assistant_form(socket, params, errors) do
+    effective = effective_backend(params)
+
     socket
     |> assign(:assistant_form, to_form(params, as: :assistant))
     |> assign(:assistant_errors, errors)
+    |> assign(:assistant_backend_options, backend_options(socket.assigns.current_user))
+    |> assign(:assistant_api_backend?, effective != nil and Backends.kind(effective) == :api)
   end
 
   defp split_lines(value) when is_binary(value) do
@@ -86,6 +127,7 @@ defmodule ReactiveProxyWeb.Settings.UserTab do
     |> Enum.flat_map(fn
       %{field: :assistant_working_dir, message: message} -> [{:working_dir, message}]
       %{field: :assistant_extra_dirs, message: message} -> [{:extra_dirs, message}]
+      %{field: :assistant_backend, message: message} -> [{:backend, message}]
       _ -> []
     end)
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
@@ -95,13 +137,18 @@ defmodule ReactiveProxyWeb.Settings.UserTab do
   defp assistant_errors(_error), do: %{}
 
   @impl true
+  def handle_event("validate_assistant_settings", %{"assistant" => params}, socket) do
+    {:noreply, assign_assistant_form(socket, params, socket.assigns.assistant_errors)}
+  end
+
   def handle_event("save_assistant_settings", %{"assistant" => params}, socket) do
     current_user = socket.assigns.current_user
 
     if assistant_card?(current_user) do
       attrs = %{
         assistant_working_dir: params["working_dir"],
-        assistant_extra_dirs: split_lines(params["extra_dirs"])
+        assistant_extra_dirs: split_lines(params["extra_dirs"]),
+        assistant_backend: blank_to_nil(params["backend"])
       }
 
       case Ash.update(current_user, attrs,
@@ -115,11 +162,11 @@ defmodule ReactiveProxyWeb.Settings.UserTab do
            socket
            |> assign(:current_user, updated_user)
            |> assign_assistant_form(assistant_params(updated_user), %{})
-           |> notify_success("Assistant folders saved")}
+           |> notify_success("Assistant settings saved")}
 
         {:error, error} ->
           Logger.warning(
-            "Assistant folders of user #{current_user.id} not saved: #{inspect(error)}"
+            "Assistant settings of user #{current_user.id} not saved: #{inspect(error)}"
           )
 
           errors = assistant_errors(error)
@@ -129,14 +176,14 @@ defmodule ReactiveProxyWeb.Settings.UserTab do
             |> assign_assistant_form(params, errors)
             |> notify_error(
               if errors == %{},
-                do: "Failed to save the assistant folders",
-                else: "Assistant folders were not saved — check the marked fields"
+                do: "Failed to save the assistant settings",
+                else: "Assistant settings were not saved — check the marked fields"
             )
 
           {:noreply, socket}
       end
     else
-      Logger.warning("User #{current_user.id} tried to save assistant folders without access")
+      Logger.warning("User #{current_user.id} tried to save assistant settings without access")
       {:noreply, socket}
     end
   end

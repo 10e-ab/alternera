@@ -51,13 +51,19 @@ change it.
 
 A super admin of an installation licensed for the
 [assistant](assistant.md) also sees an **Assistant** card on the
-[**User**](app:/settings?settings_tab=user) tab. **Assistant works in** is
-the folder on the proxy's machine the assistant's coding agent may work
-in, and **Extra folders** lists more; both are empty by default, which
-leaves the agent with the proxy's tools only. A folder must be an
-absolute path to a directory the proxy can read. With a folder set, every
-write and command the agent wants waits for your answer in the sidebar;
-see [files and commands](assistant.md#files-and-commands).
+[**User**](app:/settings?settings_tab=user) tab. **Backend** is the
+[backend](assistant.md#backends) your new conversations run on, among
+those the installation has ready; **Installation default** follows the
+default a super admin set. A conversation keeps the backend it started on.
+**Assistant works in** is the folder on the proxy's machine the
+assistant's coding agent may work in, and **Extra folders** lists more;
+both are empty by default, which leaves the agent with the proxy's tools
+only, and they apply only to the coding agent (local CLI): an API backend
+has no file or command tools, and the card says so when one is chosen. A
+folder must be an absolute path to a directory the proxy can read. With a
+folder set, every write and command the agent wants waits for your answer
+in the sidebar; see [files and commands](assistant.md#files-and-commands).
+**Save** stores both.
 
 ## Security
 

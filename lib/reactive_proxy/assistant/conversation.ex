@@ -55,9 +55,10 @@ defmodule ReactiveProxy.Assistant.Conversation do
     create :start do
       description "Start a conversation working in a tenant, for the acting super admin."
       primary? true
-      accept [:tenant_id]
+      accept [:tenant_id, :backend]
 
       change relate_actor(:user)
+      validate one_of(:backend, ["claude_code", "anthropic_api", "openai_api"])
       validate ReactiveProxy.Assistant.Validations.Available
     end
 
@@ -131,6 +132,14 @@ defmodule ReactiveProxy.Assistant.Conversation do
       public? true
       constraints max_length: 120
       description "Short name of the conversation; the first message, shortened, until set."
+    end
+
+    attribute :backend, :string do
+      allow_nil? false
+      default "claude_code"
+      public? true
+
+      description "The assistant backend this conversation runs on; fixed when it starts, since an agent session cannot move to another backend."
     end
 
     attribute :agent_session_id, :string do

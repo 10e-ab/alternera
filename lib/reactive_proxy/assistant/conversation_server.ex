@@ -83,6 +83,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   alias ReactiveProxy.Accounts.User
   alias ReactiveProxy.Assistant.Agent.Claude
   alias ReactiveProxy.Assistant.Availability
+  alias ReactiveProxy.Assistant.Backends
   alias ReactiveProxy.Assistant.Conversation
   alias ReactiveProxy.Assistant.ConversationKey
   alias ReactiveProxy.Assistant.Conversations
@@ -228,6 +229,8 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
         idle_timer: nil,
         idle_ms: Keyword.get(opts, :idle_ms, @idle_ms),
         turn_opts: Keyword.get(opts, :turn_opts, []),
+        # Tests point an API backend at a fake provider.
+        api_config: Keyword.get(opts, :api_config, %{}),
         extra_env: Keyword.get(opts, :extra_env, [])
       }
 
@@ -529,7 +532,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
             append(state, %{
               turn_id: turn_id,
               kind: :error,
-              text: error_text({:spawn_failed, reason})
+              text: error_text(spawn_failure(reason))
             })
 
           broadcast(state, {:turn_finished, turn_id, row})
@@ -546,6 +549,58 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   end
 
   defp spawn_turn(state, turn_id, text, page_context, session_id, resume?) do
+    backend = state.conversation.backend
+
+    case Backends.problem(backend) do
+      nil ->
+        if Backends.kind(backend) == :cli,
+          do: spawn_cli_turn(state, turn_id, text, page_context, session_id, resume?),
+          else: spawn_api_turn(state, backend, text, page_context, session_id, resume?)
+
+      problem ->
+        Logger.warning(
+          "Assistant conversation #{state.conversation.id}: backend #{backend} not usable (#{problem})"
+        )
+
+        {:error, {:backend_unusable, backend, problem}}
+    end
+  end
+
+  # A model API backend: the proxy runs the tool loop (`Turn.Api`). It has
+  # no file or command tools, so the working folder plays no part.
+  defp spawn_api_turn(state, backend, text, page_context, session_id, resume?) do
+    user = state.user
+    tenant_id = state.conversation.tenant_id
+
+    prompt =
+      PageContext.system_prompt(page_context || PageContext.new(tenant_id: tenant_id),
+        user_name: user.name || to_string(user.email),
+        data_access: Settings.get_assistant_data_access(tenant_id),
+        working_dir: nil
+      )
+
+    spec = %{
+      adapter: Backends.adapter(backend),
+      config: Map.merge(Backends.api_config(backend), state.api_config),
+      mcp_url: Paths.mcp_url(),
+      key: state.plaintext,
+      conversation_id: state.conversation.id,
+      user_id: user.id,
+      session_id: session_id,
+      resume?: resume?,
+      history_path: Paths.history_path(state.conversation.id, session_id),
+      system_prompt: prompt,
+      message: text
+    }
+
+    Turn.Api.start(
+      self(),
+      spec,
+      Keyword.put(state.turn_opts, :label, "conversation #{state.conversation.id}")
+    )
+  end
+
+  defp spawn_cli_turn(state, turn_id, text, page_context, session_id, resume?) do
     user = state.user
     tenant_id = state.conversation.tenant_id
     working_dir = present(user.assistant_working_dir)
@@ -764,12 +819,26 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   defp error_text({:no_result, status, tail}),
     do: "The agent stopped without an answer (exit #{status}):\n" <> tail
 
+  defp error_text({:api_failed, message}), do: "The model API failed: #{message}"
+
+  defp error_text({:backend_unusable, backend, problem}),
+    do:
+      "This conversation runs on #{Backends.label(backend)}, which cannot run now (#{backend_problem(problem)}). Start a new conversation, or ask an administrator."
+
   defp error_text(:ceiling), do: "The agent did not finish in time and was stopped."
 
   defp error_text({:spawn_failed, reason}),
     do: "The agent could not be started: #{inspect(reason)}"
 
   defp error_text(reason), do: "The turn failed: #{inspect(reason)}"
+
+  defp spawn_failure({:backend_unusable, _backend, _problem} = reason), do: reason
+  defp spawn_failure(reason), do: {:spawn_failed, reason}
+
+  defp backend_problem(:disabled), do: "switched off"
+  defp backend_problem(:not_found), do: "the CLI was not found"
+  defp backend_problem(:no_key), do: "no API key"
+  defp backend_problem(:no_model), do: "no model set"
 
   # --- Permission cards ----------------------------------------------------
 

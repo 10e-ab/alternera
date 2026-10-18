@@ -49,6 +49,7 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
   require Logger
 
   alias ReactiveProxy.Accounts.TenantCache
+  alias ReactiveProxy.Assistant.Backends
   alias ReactiveProxy.Assistant.Conversation
   alias ReactiveProxy.Assistant.Conversations
   alias ReactiveProxy.Assistant.ConversationServer
@@ -515,8 +516,17 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
           <div class="font-medium text-gray-900 dark:text-gray-100 truncate">
             {@conversation.title || "New conversation"}
           </div>
-          <div id="assistant-tenant">
-            Working in tenant {@tenant_name || @conversation.tenant_id}
+          <div class="flex items-center gap-2 min-w-0">
+            <span id="assistant-tenant" class="truncate">
+              Working in tenant {@tenant_name || @conversation.tenant_id}
+            </span>
+            <span
+              id="assistant-backend"
+              data-backend={@conversation.backend}
+              class="shrink-0 px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300"
+            >
+              {Backends.label(@conversation.backend)}
+            </span>
           </div>
         </div>
 

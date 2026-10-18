@@ -496,8 +496,7 @@ it, **License key rejected** for a stored key that fails; see
 The [**System**](app:/admin?admin_tab=system) tab holds settings that
 belong to the installation rather than to a tenant. It is offered with
 the `multi_user` feature, and also when the installation is licensed for
-the [assistant](assistant.md) and a coding agent was found on the
-machine; without either the tab is absent and `?admin_tab=system` opens
+the [assistant](assistant.md); without either the tab is absent and `?admin_tab=system` opens
 the **Users** tab. It has two cards: **Email** (with `multi_user` only)
 and **Assistant** (with the assistant's licensing only).
 
@@ -661,11 +660,37 @@ With email off the application stops promising mail it cannot send:
 
 ### Assistant
 
-The **Assistant** card says whether a coding agent was found on the
-proxy's machine at start-up, with its path and version, or why not. Its
-switch, **Offer the assistant to super admins**, turns the
-[assistant](assistant.md) sidebar off for the whole installation without
-uninstalling the agent; it is on by default and cannot be turned on while
-no agent was found. **Keep conversations for** sets how many days an
-unused conversation is kept (30 by default) before the hourly cleanup
+The **Assistant** card's switch, **Offer the assistant to super admins**,
+turns the [assistant](assistant.md) sidebar off for the whole
+installation; it is on by default, and the sidebar shows only while at
+least one backend is ready. **Keep conversations for** sets how many days
+an unused conversation is kept (30 by default) before the hourly cleanup
 removes it with its messages.
+
+Under **Backends** each of the three
+[backends](assistant.md#backends) has its own switch and a line saying
+whether it is ready or what it lacks:
+
+- **Coding agent (local CLI)** says whether the program was found on the
+  proxy's machine, with its path and version, or why not. It is on unless
+  switched off. **Program path** names the program when it is not the one
+  on the proxy's `PATH`: an absolute path, which is run with `--version`
+  before it is saved and refused when that fails, since the proxy runs
+  that program for every message. Empty searches the `PATH`. **Detect
+  again** looks for the program again without restarting the proxy, after
+  installing or signing in to it. When the proxy's configuration sets the
+  path (`assistant_executable`), the field shows that path and cannot be
+  changed here.
+- **Anthropic API** takes a model (`claude-opus-5-5` when blank), an
+  effort (blank leaves the model's default) and an API key.
+- **OpenAI-compatible API** takes a base URL (`https://api.openai.com/v1`
+  when blank; `http://127.0.0.1:11434/v1` for a local Ollama), a model,
+  which it needs, and an API key, which a server on the proxy's own
+  machine does not need.
+
+A key field is never filled in again after a save: the card says a key is
+stored, and **Remove the stored key** removes it; leaving the field blank
+keeps it. When `ASSISTANT_ANTHROPIC_API_KEY` or `ASSISTANT_OPENAI_API_KEY`
+is set in the proxy's environment, the card says so and that key is used
+instead. **Default backend** is what a new conversation runs on for a user
+who has not picked one.

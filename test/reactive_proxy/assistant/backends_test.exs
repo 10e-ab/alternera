@@ -1,0 +1,220 @@
+defmodule ReactiveProxy.Assistant.BackendsTest do
+  @moduledoc """
+  Which assistant backends can run and which one a new conversation gets
+  (`Assistant.Backends`), and the API keys behind them
+  (`SystemSettings.assistant_api_key/1`, `put_assistant/1`): stored
+  encrypted, kept when a save leaves the field blank, removed on a clear,
+  and replaced by the environment's when set.
+  """
+
+  # async: false — sets the API keys in the application env and writes the
+  # installation row.
+  use ReactiveProxy.DataCase, async: false
+
+  alias ReactiveProxy.Accounts.InstallationSettings
+  alias ReactiveProxy.Assistant.Availability
+  alias ReactiveProxy.Assistant.Backends
+  alias ReactiveProxy.SystemSettings
+
+  setup do
+    previous = Application.fetch_env(:reactive_proxy, :assistant_api_keys)
+    Application.delete_env(:reactive_proxy, :assistant_api_keys)
+    SystemSettings.clear_assistant_cache()
+
+    on_exit(fn ->
+      SystemSettings.delete_test_override(:assistant)
+      SystemSettings.clear_assistant_cache()
+
+      case previous do
+        {:ok, value} -> Application.put_env(:reactive_proxy, :assistant_api_keys, value)
+        :error -> Application.delete_env(:reactive_proxy, :assistant_api_keys)
+      end
+    end)
+
+    :ok
+  end
+
+  defp detection(found?) do
+    Availability.put_test_override(:detection, %{
+      found?: found?,
+      executable: if(found?, do: "/usr/bin/claude"),
+      version: if(found?, do: "1.0"),
+      reason: if(found?, do: nil, else: :not_on_path),
+      checked_at: DateTime.utc_now()
+    })
+  end
+
+  describe "usable backends" do
+    test "Claude Code is on unless switched off, and needs the CLI" do
+      detection(true)
+      SystemSettings.put_test_override(:assistant, %{})
+      assert Backends.usable() == ["claude_code"]
+
+      detection(false)
+      assert Backends.problem("claude_code") == :not_found
+      assert Backends.usable() == []
+
+      detection(true)
+
+      SystemSettings.put_test_override(:assistant, %{
+        backends: %{"claude_code" => %{"enabled" => false}}
+      })
+
+      assert Backends.problem("claude_code") == :disabled
+    end
+
+    test "an API backend is off until switched on, then needs its key (and a model)" do
+      detection(false)
+      SystemSettings.put_test_override(:assistant, %{})
+      assert Backends.problem("anthropic_api") == :disabled
+
+      SystemSettings.put_test_override(:assistant, %{
+        backends: %{"anthropic_api" => %{"enabled" => true}, "openai_api" => %{"enabled" => true}}
+      })
+
+      assert Backends.problem("anthropic_api") == :no_key
+      assert Backends.problem("openai_api") == :no_key
+
+      SystemSettings.put_test_override(:assistant, %{
+        backends: %{"anthropic_api" => %{"enabled" => true}, "openai_api" => %{"enabled" => true}},
+        anthropic_api_key_set?: true,
+        openai_api_key_set?: true
+      })
+
+      assert Backends.problem("anthropic_api") == nil
+      assert Backends.problem("openai_api") == :no_model
+    end
+
+    test "an OpenAI-compatible server on the loopback needs no key" do
+      detection(false)
+
+      SystemSettings.put_test_override(:assistant, %{
+        backends: %{
+          "openai_api" => %{
+            "enabled" => true,
+            "model" => "llama3",
+            "base_url" => "http://127.0.0.1:11434/v1"
+          }
+        }
+      })
+
+      assert Backends.usable() == ["openai_api"]
+    end
+  end
+
+  describe "for_user/1" do
+    setup do
+      detection(true)
+
+      SystemSettings.put_test_override(:assistant, %{
+        backends: %{"anthropic_api" => %{"enabled" => true}},
+        anthropic_api_key_set?: true,
+        default_backend: "anthropic_api"
+      })
+
+      :ok
+    end
+
+    test "the user's choice when usable" do
+      assert Backends.for_user(%{assistant_backend: "claude_code"}) == "claude_code"
+    end
+
+    test "else the installation's default" do
+      assert Backends.for_user(%{assistant_backend: nil}) == "anthropic_api"
+      assert Backends.for_user(%{assistant_backend: "openai_api"}) == "anthropic_api"
+    end
+
+    test "else the first usable one" do
+      SystemSettings.put_test_override(:assistant, %{default_backend: "openai_api"})
+      assert Backends.for_user(%{assistant_backend: nil}) == "claude_code"
+    end
+  end
+
+  describe "API keys" do
+    test "stored encrypted, kept when left blank, removed on a clear" do
+      assert {:ok, %{anthropic_api_key_set?: true}} =
+               SystemSettings.put_assistant(%{anthropic_api_key: "sk-ant-stored"})
+
+      [row] = Ash.read!(InstallationSettings, authorize?: false)
+      refute row.assistant_anthropic_api_key_encrypted == "sk-ant-stored"
+      assert SystemSettings.assistant_api_key("anthropic_api") == "sk-ant-stored"
+
+      assert {:ok, %{anthropic_api_key_set?: true}} =
+               SystemSettings.put_assistant(%{anthropic_api_key: "", retention_days: 7})
+
+      assert SystemSettings.assistant_api_key("anthropic_api") == "sk-ant-stored"
+
+      assert {:ok, %{anthropic_api_key_set?: false}} =
+               SystemSettings.put_assistant(%{clear_anthropic_api_key: true})
+
+      assert SystemSettings.assistant_api_key("anthropic_api") == nil
+    end
+
+    test "setting one key leaves the other alone" do
+      {:ok, _} = SystemSettings.put_assistant(%{openai_api_key: "sk-openai"})
+      {:ok, _} = SystemSettings.put_assistant(%{anthropic_api_key: "sk-ant"})
+
+      assert SystemSettings.assistant_api_key("openai_api") == "sk-openai"
+      assert SystemSettings.assistant_api_key("anthropic_api") == "sk-ant"
+    end
+
+    test "the environment's key wins over the stored one" do
+      {:ok, _} = SystemSettings.put_assistant(%{anthropic_api_key: "sk-ant-stored"})
+      Application.put_env(:reactive_proxy, :assistant_api_keys, anthropic: "sk-ant-env")
+
+      assert SystemSettings.assistant_api_key("anthropic_api") == "sk-ant-env"
+      assert SystemSettings.assistant_api_key_from_env?("anthropic_api")
+      refute SystemSettings.assistant_api_key_from_env?("openai_api")
+    end
+
+    test "backends and the default are stored" do
+      backends = %{"anthropic_api" => %{"enabled" => true, "model" => "claude-sonnet-5-5"}}
+
+      assert {:ok, %{backends: ^backends, default_backend: "anthropic_api"}} =
+               SystemSettings.put_assistant(%{
+                 backends: backends,
+                 default_backend: "anthropic_api"
+               })
+
+      SystemSettings.clear_assistant_cache()
+      assert %{backends: ^backends, default_backend: "anthropic_api"} = SystemSettings.assistant()
+    end
+  end
+
+  describe "the coding agent's program path" do
+    setup do
+      configured = Application.fetch_env(:reactive_proxy, :assistant_executable)
+
+      on_exit(fn ->
+        case configured do
+          {:ok, path} -> Application.put_env(:reactive_proxy, :assistant_executable, path)
+          :error -> Application.delete_env(:reactive_proxy, :assistant_executable)
+        end
+
+        SystemSettings.clear_assistant_cache()
+        Availability.init()
+      end)
+
+      %{fake_agent: ReactiveProxy.FakeAgent.path()}
+    end
+
+    test "a stored path is applied at boot unless the configuration sets one", %{
+      fake_agent: fake_agent
+    } do
+      {:ok, _} =
+        SystemSettings.put_assistant(%{
+          backends: %{"claude_code" => %{"executable" => fake_agent}}
+        })
+
+      Application.put_env(:reactive_proxy, :assistant_executable, "/nonexistent/agent")
+      :persistent_term.put({Availability, :detection}, Availability.detect())
+      :ok = Availability.apply_stored_path()
+      refute Availability.found?()
+
+      Application.delete_env(:reactive_proxy, :assistant_executable)
+      :ok = Availability.apply_stored_path()
+      assert Availability.found?()
+      assert Availability.executable() == fake_agent
+    end
+  end
+end

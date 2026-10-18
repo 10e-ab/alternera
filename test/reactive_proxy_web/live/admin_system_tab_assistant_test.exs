@@ -1,11 +1,12 @@
 defmodule ReactiveProxyWeb.AdminSystemTabAssistantTest do
   @moduledoc """
   The "Assistant" card on Admin → System (spec 057, C2, C6 narrowed by D5):
-  what detection found, the installation switch and the retention. The tab
-  shows when `:multi_user` is licensed, or when the `:assistant` gate is
-  licensed and a coding agent was found; in the second case a super admin
-  without `:super_admin_bypass` is admitted to that tab only. The Email card
-  stays on `:multi_user`.
+  what detection found, the installation switch, the retention and (spec
+  059) the backends with their keys and the default backend. The tab shows
+  when `:multi_user` is licensed, or when the `:assistant` gate is licensed
+  (no coding agent needed: an API backend can run without it); in the second
+  case a super admin without `:super_admin_bypass` is admitted to that tab
+  only. The Email card stays on `:multi_user`.
   """
 
   # async: false — the save test writes the singleton installation_settings
@@ -16,6 +17,7 @@ defmodule ReactiveProxyWeb.AdminSystemTabAssistantTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Assistant.Availability
+  alias ReactiveProxy.Assistant.Backends
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.SystemSettings
 
@@ -71,15 +73,23 @@ defmodule ReactiveProxyWeb.AdminSystemTabAssistantTest do
       |> form(@form, %{"assistant" => %{"enabled" => "true", "retention_days" => "0"}})
       |> render_submit()
 
-      assert has_element?(view, "#system-assistant-retention-days-error")
+      assert has_element?(view, "#system-assistant-retention-days-wrap .text-red-600")
     end
 
-    test "no agent found: the reason, and the switch disabled", %{conn: conn} do
+    test "no agent found: the reason, the CLI backend's status, and the switch still editable",
+         %{conn: conn} do
       Availability.put_test_override(:detection, %{found?: false, reason: :not_on_path})
       {:ok, view, _html} = live(conn, @path)
 
       assert has_element?(view, "#system-assistant-detection", "No coding agent found")
-      assert has_element?(view, "#system-assistant-enabled[disabled]")
+      assert has_element?(view, "#system-assistant-enabled:not([disabled])")
+
+      assert has_element?(
+               view,
+               "#system-assistant-backend-claude_code-status[data-problem='not_found']"
+             )
+
+      assert has_element?(view, "#system-assistant-enabled-note")
     end
   end
 
@@ -108,11 +118,15 @@ defmodule ReactiveProxyWeb.AdminSystemTabAssistantTest do
       assert {:error, {:redirect, %{to: "/"}}} = live(conn, @path)
     end
 
-    test "with the assistant licensed but no agent found, /admin redirects", %{conn: conn} do
+    test "with the assistant licensed but no agent found, the System tab is still offered",
+         %{conn: conn} do
       features(%{super_admin_bypass: false, multi_user: false, assistant: true})
       Availability.put_test_override(:detection, %{found?: false, reason: :not_on_path})
 
-      assert {:error, {:redirect, %{to: "/"}}} = live(conn, @path)
+      {:ok, view, _html} = live(conn, @path)
+
+      assert has_element?(view, @card)
+      assert has_element?(view, "#system-assistant-backend-anthropic_api")
     end
 
     test "a member is still redirected", %{conn: conn} do
@@ -120,6 +134,264 @@ defmodule ReactiveProxyWeb.AdminSystemTabAssistantTest do
       member = create_user(%{})
 
       assert {:error, {:redirect, %{to: "/"}}} = live(log_in_user(conn, member), @path)
+    end
+  end
+
+  describe "backends (spec 059)" do
+    setup do
+      features(%{super_admin_bypass: true, multi_user: true, assistant: true})
+      on_exit(fn -> SystemSettings.clear_assistant_cache() end)
+      :ok
+    end
+
+    defp submit(view, fields) do
+      params =
+        Map.merge(
+          %{"enabled" => "true", "retention_days" => "30", "default_backend" => "claude_code"},
+          fields
+        )
+
+      view |> form(@form, %{"assistant" => params}) |> render_submit()
+    end
+
+    defp put_env_keys(keys) do
+      previous = Application.fetch_env(:reactive_proxy, :assistant_api_keys)
+      Application.put_env(:reactive_proxy, :assistant_api_keys, keys)
+
+      on_exit(fn ->
+        case previous do
+          {:ok, value} -> Application.put_env(:reactive_proxy, :assistant_api_keys, value)
+          :error -> Application.delete_env(:reactive_proxy, :assistant_api_keys)
+        end
+      end)
+    end
+
+    test "one block per backend, its fields, and the default select", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @path)
+
+      for id <- Backends.ids() do
+        assert has_element?(view, "#system-assistant-backend-#{id}")
+        assert has_element?(view, "#system-assistant-backend-#{id}-enabled")
+        assert has_element?(view, "#system-assistant-backend-#{id}-status")
+        assert has_element?(view, "#system-assistant-default-backend option[value='#{id}']")
+      end
+
+      assert has_element?(
+               view,
+               "#system-assistant-anthropic-model[placeholder='#{Backends.default_model("anthropic_api")}']"
+             )
+
+      assert has_element?(view, "#system-assistant-anthropic-effort option[value='xhigh']")
+      assert has_element?(view, "#system-assistant-anthropic-key[type='password'][value='']")
+      assert has_element?(view, "#system-assistant-openai-base-url")
+      assert has_element?(view, "#system-assistant-openai-model")
+      assert has_element?(view, "#system-assistant-openai-key[type='password'][value='']")
+
+      # Off and keyless until configured.
+      assert has_element?(
+               view,
+               "#system-assistant-backend-anthropic_api-status[data-problem='disabled']"
+             )
+
+      refute has_element?(view, "#system-assistant-anthropic-key-stored")
+      refute has_element?(view, "#system-assistant-anthropic-clear-key")
+    end
+
+    test "saving the backends, a key and the default in one call", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @path)
+
+      submit(view, %{
+        "anthropic_api_enabled" => "true",
+        "anthropic_api_model" => " claude-sonnet-5-5 ",
+        "anthropic_api_effort" => "high",
+        "anthropic_api_key" => "sk-ant-test",
+        "openai_api_enabled" => "true",
+        "openai_api_base_url" => "http://127.0.0.1:11434/v1",
+        "openai_api_model" => "llama3",
+        "default_backend" => "anthropic_api"
+      })
+
+      assert_push_event(view, "notification", %{type: "success"})
+      saved = SystemSettings.assistant()
+      assert saved.default_backend == "anthropic_api"
+      assert saved.anthropic_api_key_set?
+
+      assert %{"enabled" => true, "model" => "claude-sonnet-5-5", "effort" => "high"} =
+               saved.backends["anthropic_api"]
+
+      assert %{"enabled" => true, "base_url" => "http://127.0.0.1:11434/v1", "model" => "llama3"} =
+               saved.backends["openai_api"]
+
+      assert SystemSettings.assistant_api_key("anthropic_api") == "sk-ant-test"
+
+      assert has_element?(
+               view,
+               "#system-assistant-backend-anthropic_api-status[data-problem='none']"
+             )
+
+      # Loopback base URL: no key needed.
+      assert has_element?(
+               view,
+               "#system-assistant-backend-openai_api-status[data-problem='none']"
+             )
+
+      assert has_element?(view, "#system-assistant-anthropic-key-stored")
+      assert has_element?(view, "#system-assistant-anthropic-key[value='']")
+    end
+
+    test "a blank key keeps the stored one, and the removal box clears it", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @path)
+      submit(view, %{"anthropic_api_enabled" => "true", "anthropic_api_key" => "sk-ant-keep"})
+      assert_push_event(view, "notification", %{type: "success"})
+
+      submit(view, %{"anthropic_api_enabled" => "true", "anthropic_api_key" => ""})
+      assert SystemSettings.assistant_api_key("anthropic_api") == "sk-ant-keep"
+
+      submit(view, %{"anthropic_api_enabled" => "true", "clear_anthropic_api_key" => "true"})
+      assert SystemSettings.assistant_api_key("anthropic_api") == nil
+      refute SystemSettings.assistant().anthropic_api_key_set?
+      refute has_element?(view, "#system-assistant-anthropic-key-stored")
+
+      assert has_element?(
+               view,
+               "#system-assistant-backend-anthropic_api-status[data-problem='no_key']"
+             )
+    end
+
+    test "an OpenAI-compatible backend without a model says so", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @path)
+      submit(view, %{"openai_api_enabled" => "true", "openai_api_key" => "sk-test"})
+
+      assert has_element?(
+               view,
+               "#system-assistant-backend-openai_api-status[data-problem='no_model']"
+             )
+    end
+
+    test "a base URL that is not http(s) is refused on its field", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @path)
+      submit(view, %{"openai_api_base_url" => "ftp://example.com"})
+
+      assert has_element?(view, "#system-assistant-openai-base-url-wrap .text-red-600")
+      assert SystemSettings.assistant().backends["openai_api"] == nil
+    end
+
+    test "a key set by the environment is named, with no removal box", %{conn: conn} do
+      put_env_keys(anthropic: "sk-ant-env")
+      SystemSettings.clear_assistant_cache()
+
+      {:ok, view, _html} = live(conn, @path)
+
+      assert has_element?(
+               view,
+               "#system-assistant-anthropic-key-env",
+               "ASSISTANT_ANTHROPIC_API_KEY"
+             )
+
+      refute has_element?(view, "#system-assistant-anthropic-clear-key")
+      refute has_element?(view, "#system-assistant-openai-key-env")
+    end
+  end
+
+  describe "the coding agent's program path" do
+    setup do
+      features(%{super_admin_bypass: true, multi_user: true, assistant: true})
+      configured = Application.fetch_env(:reactive_proxy, :assistant_executable)
+
+      on_exit(fn ->
+        case configured do
+          {:ok, path} -> Application.put_env(:reactive_proxy, :assistant_executable, path)
+          :error -> Application.delete_env(:reactive_proxy, :assistant_executable)
+        end
+
+        SystemSettings.clear_assistant_cache()
+        Availability.init()
+      end)
+
+      %{fake_agent: ReactiveProxy.FakeAgent.path()}
+    end
+
+    defp without_configured_path,
+      do: Application.delete_env(:reactive_proxy, :assistant_executable)
+
+    defp submit_path(view, path) do
+      view
+      |> form(@form, %{
+        "assistant" => %{
+          "enabled" => "true",
+          "retention_days" => "30",
+          "default_backend" => "claude_code",
+          "claude_code_executable" => path
+        }
+      })
+      |> render_submit()
+    end
+
+    test "a path set by the configuration disables the field and says so", %{
+      conn: conn,
+      fake_agent: fake_agent
+    } do
+      Application.put_env(:reactive_proxy, :assistant_executable, fake_agent)
+      {:ok, view, _html} = live(conn, @path)
+
+      assert has_element?(view, "#system-assistant-claude-executable[disabled]")
+      assert render(view) =~ "Set by the configuration"
+    end
+
+    test "a working program is checked, stored and detected at once", %{
+      conn: conn,
+      fake_agent: fake_agent
+    } do
+      without_configured_path()
+      {:ok, view, _html} = live(conn, @path)
+
+      submit_path(view, fake_agent)
+
+      assert_push_event(view, "notification", %{type: "success"})
+      assert Availability.stored_executable() == fake_agent
+      assert Availability.executable() == fake_agent
+      assert has_element?(view, "#system-assistant-detection", fake_agent)
+    end
+
+    test "a relative path is refused on the field", %{conn: conn} do
+      without_configured_path()
+      {:ok, view, _html} = live(conn, @path)
+
+      submit_path(view, "bin/agent")
+
+      assert has_element?(
+               view,
+               "#system-assistant-claude-executable-wrap .text-red-600",
+               "absolute"
+             )
+
+      assert Availability.stored_executable() == nil
+    end
+
+    test "a file that is not a program is refused before anything is saved", %{conn: conn} do
+      without_configured_path()
+      file = Path.join(System.tmp_dir!(), "not_a_program_#{System.unique_integer([:positive])}")
+      File.write!(file, "hello")
+      on_exit(fn -> File.rm(file) end)
+      {:ok, view, _html} = live(conn, @path)
+
+      submit_path(view, file)
+
+      assert has_element?(
+               view,
+               "#system-assistant-claude-executable-wrap .text-red-600",
+               "cannot be used"
+             )
+
+      assert Availability.stored_executable() == nil
+    end
+
+    test "Detect again detects with the path in force", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @path)
+
+      view |> element("#system-assistant-redetect") |> render_click()
+
+      assert_push_event(view, "notification", %{type: "success", message: "Coding agent found"})
     end
   end
 end

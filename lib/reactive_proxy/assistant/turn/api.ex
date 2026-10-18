@@ -1,0 +1,393 @@
+defmodule ReactiveProxy.Assistant.Turn.Api do
+  @moduledoc """
+  One turn on a model API backend (`Agent.AnthropicApi`, `Agent.OpenaiApi`):
+  the proxy runs the agent's tool loop itself. It tells its owner (the
+  conversation's server) what happened with the same messages
+  `ReactiveProxy.Assistant.Turn` sends for a CLI agent, so the server, the
+  transcript and the sidebar do not know which kind ran:
+  `{:turn_event, turn, event}` with `{:init, %{session_id}}`,
+  `{:text, chunk}` (batched every `:batch_ms`, 150 ms), `{:assistant,
+  %{text, tool_uses}}` and `{:tool_results, results}`, then one
+  `{:turn_done, turn, info}` or `{:turn_error, turn, reason}`. `stop/1` is
+  `Turn.stop/1`: the same cast.
+
+  ## The loop
+
+  A worker process does the work, so the turn stays free to batch text,
+  answer a stop and enforce the ceiling (30 min):
+
+  1. It opens an MCP session on the proxy's own endpoint with the
+     conversation key (`Assistant.McpClient`) and lists the tools the key
+     may use: the same `Assistant.ToolScope` narrowing, policies and
+     masking a CLI agent gets. `assistant_permission` is not offered; the
+     turn asks for cards itself.
+  2. It loads the conversation's history for this agent session
+     (`Paths.history_path/2`), appends the user's message and asks the
+     model (`Agent.Api.answer/3`).
+  3. For each tool call: a tool in `ToolScope.pre_approved/0` runs at once;
+     any other waits for the user's card in the sidebar
+     (`Assistant.Permissions.ask/2`), exactly as a CLI agent's
+     `assistant_permission` call does, so no agent mode can skip a card.
+     A call whose input did not parse is answered with an error, not run.
+  4. The results go back to the model, until it answers without a call, or
+     `@max_steps` (100) answers, or it stops for length or declines.
+
+  The history file is rewritten after every step and only ever appended
+  to. A call the turn was stopped before answering is answered "stopped"
+  when the history is next loaded, so the provider never sees a call
+  without its result. A resumed session whose file is gone is
+  `:unknown_session`, as for a CLI agent: the server clears it and the next
+  turn starts a fresh one.
+  """
+
+  use GenServer, restart: :temporary
+
+  require Logger
+
+  alias ReactiveProxy.Assistant.McpClient
+  alias ReactiveProxy.Assistant.Permissions
+  alias ReactiveProxy.Assistant.ToolScope
+
+  @batch_ms 150
+  @ceiling_ms 30 * 60_000
+  @max_steps 100
+  @prefix "mcp__reactive_proxy__"
+
+  @doc """
+  Starts a turn for `owner`. `spec` has `:adapter` (an `Agent.Api`
+  module), `:config`, `:mcp_url`, `:key`, `:conversation_id`, `:user_id`,
+  `:session_id`, `:resume?`, `:history_path`, `:system_prompt` and
+  `:message`. Options: `:batch_ms`, `:ceiling_ms`, `:label`.
+  """
+  @spec start(pid(), map(), keyword()) :: GenServer.on_start()
+  def start(owner, spec, opts \\ []), do: GenServer.start(__MODULE__, {owner, spec, opts})
+
+  @impl true
+  def init({owner, spec, opts}) do
+    Process.flag(:trap_exit, true)
+    turn = self()
+    callers = [turn | Process.get(:"$callers", [])]
+
+    state = %{
+      owner: owner,
+      owner_ref: Process.monitor(owner),
+      label: Keyword.get(opts, :label, "turn"),
+      batch_ms: Keyword.get(opts, :batch_ms, @batch_ms),
+      text: [],
+      batch_timer: nil,
+      worker:
+        spawn_link(fn ->
+          Process.put(:"$callers", callers)
+          run(turn, spec)
+        end),
+      started_at: System.monotonic_time(:millisecond),
+      session_id: spec.session_id
+    }
+
+    Process.send_after(self(), :ceiling, Keyword.get(opts, :ceiling_ms, @ceiling_ms))
+    {:ok, state}
+  end
+
+  @impl true
+  def handle_cast(:stop, state) do
+    Logger.info("[Assistant] #{state.label}: stopped by the user")
+    state = kill_worker(state)
+
+    finish(
+      state,
+      {:turn_done, %{exit_status: 0, result: result(state, "stopped", true, []), stopped?: true}}
+    )
+  end
+
+  @impl true
+  def handle_info({:worker, {:text, chunk}}, state) do
+    state = %{state | text: [state.text | chunk]}
+
+    if state.batch_timer,
+      do: {:noreply, state},
+      else: {:noreply, %{state | batch_timer: Process.send_after(self(), :flush, state.batch_ms)}}
+  end
+
+  def handle_info({:worker, event}, state) do
+    state = flush_text(state)
+    send(state.owner, {:turn_event, self(), event})
+    {:noreply, state}
+  end
+
+  def handle_info({:worker_done, outcome}, state) do
+    state = flush_text(state)
+
+    message =
+      case outcome do
+        {:ok, subtype, errors, steps} ->
+          {:turn_done,
+           %{
+             exit_status: 0,
+             result: %{result(state, subtype, subtype != "success", errors) | num_turns: steps},
+             stopped?: false
+           }}
+
+        {:error, reason} ->
+          {:turn_error, reason}
+      end
+
+    finish(state, message)
+  end
+
+  def handle_info(:flush, state), do: {:noreply, flush_text(%{state | batch_timer: nil})}
+
+  def handle_info(:ceiling, state) do
+    Logger.warning("[Assistant] #{state.label}: the turn ran past its ceiling and was stopped")
+    finish(kill_worker(state), {:turn_error, :ceiling})
+  end
+
+  def handle_info({:EXIT, pid, reason}, %{worker: pid} = state) when reason != :normal do
+    Logger.error("[Assistant] #{state.label}: the turn's worker crashed: #{inspect(reason)}")
+    finish(state, {:turn_error, {:api_failed, "the assistant's turn failed"}})
+  end
+
+  def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
+
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, %{owner_ref: ref} = state) do
+    {:stop, :normal, kill_worker(state)}
+  end
+
+  def handle_info(_message, state), do: {:noreply, state}
+
+  defp flush_text(%{text: []} = state), do: state
+
+  defp flush_text(state) do
+    if state.batch_timer, do: Process.cancel_timer(state.batch_timer)
+    send(state.owner, {:turn_event, self(), {:text, IO.iodata_to_binary(state.text)}})
+    %{state | text: [], batch_timer: nil}
+  end
+
+  defp finish(state, {kind, payload}) do
+    send(state.owner, {kind, self(), payload})
+    {:stop, :normal, state}
+  end
+
+  defp kill_worker(%{worker: nil} = state), do: state
+
+  defp kill_worker(state) do
+    Process.unlink(state.worker)
+    Process.exit(state.worker, :kill)
+    %{state | worker: nil}
+  end
+
+  defp result(state, subtype, error?, errors) do
+    %{
+      subtype: subtype,
+      is_error: error?,
+      terminal_reason: nil,
+      errors: errors,
+      text: nil,
+      session_id: state.session_id,
+      num_turns: nil,
+      duration_ms: System.monotonic_time(:millisecond) - state.started_at,
+      total_cost_usd: nil,
+      permission_denials: []
+    }
+  end
+
+  # ── the worker ──────────────────────────────────────────────────────────
+
+  defp run(turn, spec) do
+    outcome =
+      with {:ok, client} <- connect(spec),
+           {:ok, tools} <- McpClient.list_tools(client),
+           {:ok, messages} <- load(spec) do
+        tools = Enum.reject(tools, &(&1.name == "assistant_permission"))
+        send(turn, {:worker, {:init, %{session_id: spec.session_id}}})
+        messages = messages ++ [spec.adapter.user_message(spec.message)]
+        :ok = save(spec, messages, [])
+        loop(turn, spec, client, tools, messages, 1)
+      end
+
+    send(turn, {:worker_done, outcome})
+  end
+
+  defp connect(spec) do
+    case McpClient.connect(spec.mcp_url, spec.key) do
+      {:ok, client} -> {:ok, client}
+      {:error, reason} -> {:error, {:mcp_failed, "reactive_proxy", inspect(reason)}}
+    end
+  end
+
+  defp loop(_turn, _spec, _client, _tools, _messages, step) when step > @max_steps,
+    do: {:ok, "error_max_turns", ["The assistant stopped after #{@max_steps} steps."], @max_steps}
+
+  defp loop(turn, spec, client, tools, messages, step) do
+    request = %{system: spec.system_prompt, messages: messages, tools: tools}
+    on_text = fn text -> send(turn, {:worker, {:text, text}}) end
+
+    case spec.adapter.answer(spec.config, request, on_text) do
+      {:ok, answer} ->
+        messages = messages ++ answer.messages
+        :ok = save(spec, messages, Enum.map(answer.tool_uses, & &1.id))
+
+        uses =
+          Enum.map(answer.tool_uses, fn use ->
+            %{id: use.id, name: @prefix <> use.name, input: use.input || %{}}
+          end)
+
+        send(turn, {:worker, {:assistant, %{text: answer.text, tool_uses: uses}}})
+
+        case answer.stop do
+          :tool_use ->
+            names = MapSet.new(tools, & &1.name)
+            results = Enum.map(answer.tool_uses, &run_tool(spec, client, names, &1))
+            send(turn, {:worker, {:tool_results, results}})
+            messages = messages ++ spec.adapter.tool_results_messages(results)
+            :ok = save(spec, messages, [])
+            loop(turn, spec, client, tools, messages, step + 1)
+
+          :end_turn ->
+            {:ok, "success", [], step}
+
+          :max_tokens ->
+            {:ok, "error_during_execution",
+             ["The answer was cut off at the model's length limit."], step}
+
+          :refusal ->
+            {:ok, "error_during_execution", ["The model declined to answer."], step}
+
+          :other ->
+            {:ok, "success", [], step}
+        end
+
+      {:error, reason} ->
+        {:error, {:api_failed, describe(reason)}}
+    end
+  end
+
+  defp run_tool(_spec, _client, _names, %{input: nil} = use),
+    do: tool_result(use, "The tool input was not a valid JSON object; call the tool again.", true)
+
+  defp run_tool(spec, client, names, use) do
+    cond do
+      not MapSet.member?(names, use.name) ->
+        Logger.warning(
+          "[Assistant] the model called #{inspect(use.name)}, which it was not offered"
+        )
+
+        tool_result(use, "There is no tool named #{use.name}.", true)
+
+      pre_approved?(use.name) ->
+        call(client, use)
+
+      true ->
+        request = %{
+          tool_name: @prefix <> use.name,
+          input: use.input,
+          tool_use_id: use.id,
+          user_id: spec.user_id
+        }
+
+        case Permissions.ask(spec.conversation_id, request) do
+          {:ok, :allowed} ->
+            call(client, use)
+
+          {:ok, :denied} ->
+            tool_result(use, "Denied in the assistant sidebar", true)
+
+          {:ok, :timed_out} ->
+            tool_result(
+              use,
+              "No answer in the assistant sidebar within #{Permissions.timeout_minutes()} minutes",
+              true
+            )
+
+          {:error, reason} ->
+            Logger.error(
+              "[Assistant] conversation #{spec.conversation_id}: the card for #{use.name} failed: #{inspect(reason)}"
+            )
+
+            tool_result(
+              use,
+              "The assistant sidebar could not ask the user, so the tool was not run",
+              true
+            )
+        end
+    end
+  end
+
+  defp call(client, use) do
+    {text, error?} = McpClient.call_tool(client, use.name, use.input)
+    tool_result(use, text, error?)
+  end
+
+  defp tool_result(use, content, error?),
+    do: %{tool_use_id: use.id, content: content, is_error: error?}
+
+  defp pre_approved?(name), do: Enum.any?(ToolScope.pre_approved(), &(Atom.to_string(&1) == name))
+
+  defp describe({:http, status, body}),
+    do: "the model API answered HTTP #{status}: #{api_message(body)}"
+
+  defp describe({:unreachable, %Req.TransportError{reason: :timeout}}),
+    do: "the model API sent nothing for 10 minutes, so the turn was ended"
+
+  defp describe({:unreachable, _error}), do: "the model API could not be reached"
+  defp describe({:stream, error}), do: "the model API reported an error: #{api_message(error)}"
+  defp describe(other), do: inspect(other)
+
+  defp api_message(%{"message" => message}) when is_binary(message), do: message
+
+  defp api_message(body) when is_binary(body) do
+    case Jason.decode(body) do
+      {:ok, %{"error" => %{"message" => message}}} -> message
+      {:ok, %{"error" => message}} when is_binary(message) -> message
+      _ -> String.slice(body, 0, 300)
+    end
+  end
+
+  defp api_message(other), do: inspect(other)
+
+  # ── history ─────────────────────────────────────────────────────────────
+
+  defp load(%{resume?: false}), do: {:ok, []}
+
+  defp load(spec) do
+    with {:ok, raw} <- File.read(spec.history_path),
+         {:ok, %{"messages" => messages} = stored} <- Jason.decode(raw) do
+      {:ok, messages ++ answer_pending(spec, Map.get(stored, "pending", []))}
+    else
+      {:error, :enoent} ->
+        Logger.warning("[Assistant] history #{spec.history_path} is gone; the session is unknown")
+        {:error, :unknown_session}
+
+      other ->
+        Logger.error(
+          "[Assistant] history #{spec.history_path} could not be read: #{inspect(other)}"
+        )
+
+        {:error, :unknown_session}
+    end
+  end
+
+  # Calls a stopped turn never answered: the provider refuses a history
+  # with a call and no result.
+  defp answer_pending(_spec, []), do: []
+
+  defp answer_pending(spec, ids) do
+    spec.adapter.tool_results_messages(
+      Enum.map(ids, &%{tool_use_id: &1, content: "Stopped before it ran.", is_error: true})
+    )
+  end
+
+  defp save(spec, messages, pending) do
+    path = spec.history_path
+    tmp = path <> ".tmp"
+
+    with :ok <- File.mkdir_p(Path.dirname(path)),
+         :ok <- File.write(tmp, Jason.encode!(%{"messages" => messages, "pending" => pending})),
+         :ok <- File.rename(tmp, path) do
+      :ok
+    else
+      {:error, reason} ->
+        Logger.error("[Assistant] history #{path} could not be written: #{inspect(reason)}")
+        raise "assistant history not written: #{inspect(reason)}"
+    end
+  end
+end
