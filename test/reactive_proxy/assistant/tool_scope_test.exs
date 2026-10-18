@@ -57,6 +57,36 @@ defmodule ReactiveProxy.Assistant.ToolScopeTest do
            "classify these in ToolScope (traffic, never or not_traffic): #{inspect(suspicious)}"
   end
 
+  # What a tool's action puts into its result when it hands out a secret
+  # it just minted: a proxy user's password, a generated private key.
+  @secret_markers ~r/plaintext_password|private_key_pem/
+
+  test "every tool whose action can return a minted secret is never offered" do
+    returning_secrets =
+      for tool <- AshAi.Info.tools(ReactiveProxy.Mcp),
+          block = action_source(tool.resource, tool.action),
+          Regex.match?(@secret_markers, block),
+          do: tool.name
+
+    # The scan finds the known ones, so it reads the right blocks.
+    assert :create_proxy_user in returning_secrets
+    assert :generate_proxy_client_cert in returning_secrets
+
+    assert returning_secrets -- ToolScope.never_for_assistant() == [],
+           "these tools can return a minted secret; add them to ToolScope's never list"
+  end
+
+  # The source of one `action :name` block of a tools module, up to the
+  # next action or the end of the actions block.
+  defp action_source(resource, action) do
+    source = resource.__info__(:compile)[:source] |> to_string() |> File.read!()
+
+    case String.split(source, ~r/\n    action :#{action}[ ,]/, parts: 2) do
+      [_before, rest] -> rest |> String.split(~r/\n    action :|\n  end\n/, parts: 2) |> hd()
+      [_whole] -> nil
+    end
+  end
+
   test "an ordinary key keeps every tool but the assistant's permission prompt" do
     expected = List.delete(@names, :assistant_permission)
     assert :assistant_permission in @names

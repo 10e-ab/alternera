@@ -64,9 +64,11 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     :export_settings,
     :export_pipeline,
     :export_test,
-    # Return a credential in their answer.
+    # Return a credential in their answer (update_proxy_user mints a
+    # password when it turns the password method on for a user without one).
     :create_proxy_user,
     :regenerate_proxy_user,
+    :update_proxy_user,
     :generate_proxy_client_cert,
     # Would widen what the assistant may read: its own tenant's
     # assistant_data_access and the mask and redaction lists, or a settings
