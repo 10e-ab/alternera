@@ -16,7 +16,8 @@ defmodule ReactiveProxyWeb.Assistant.Markdown do
     * a link is live only when `AppLinks.agent_link/2` accepts its `app:`
       target for the conversation's tenant, and then it is the in-app link
       LiveView navigates (`data-phx-link="redirect"`). Any other link,
-      external URLs included, is shown as the markdown the agent wrote;
+      external URLs included, is shown as the markdown the agent wrote,
+      its target on one line and cut at 120 characters;
     * an image is shown as its markdown, so nothing is fetched;
     * headings become bold paragraphs: the sidebar is narrow.
   """
@@ -26,6 +27,7 @@ defmodule ReactiveProxyWeb.Assistant.Markdown do
 
   @allowed ~w(p strong em del code pre ul ol li blockquote br hr table thead tbody tr th td)
   @headings ~w(h1 h2 h3 h4 h5 h6)
+  @shown_href 120
   @link_class "text-blue-700 dark:text-blue-400 underline underline-offset-2 " <>
                 "hover:text-blue-900 dark:hover:text-blue-300"
 
@@ -86,8 +88,18 @@ defmodule ReactiveProxyWeb.Assistant.Markdown do
 
       :error ->
         label = text_of(children)
-        if label == href, do: href, else: "[#{label}](#{href})"
+        if label == href, do: shown(href), else: "[#{label}](#{shown(href)})"
     end
+  end
+
+  # A refused target as the text shows it: on one line, and at most
+  # @shown_href characters, so a long or odd target cannot swamp the answer.
+  defp shown(href) do
+    href = String.replace(href, ~r/\s+/u, " ")
+
+    if String.length(href) > @shown_href,
+      do: String.slice(href, 0, @shown_href - 1) <> "…",
+      else: href
   end
 
   defp source(tag, atts, children) do

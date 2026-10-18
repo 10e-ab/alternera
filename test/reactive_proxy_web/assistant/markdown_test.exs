@@ -49,6 +49,15 @@ defmodule ReactiveProxyWeb.Assistant.MarkdownTest do
     assert out =~ "https://bare.example"
   end
 
+  test "a refused link's target is shown on one line and cut short" do
+    long = "https://example.com/" <> String.duplicate("a", 300)
+    out = html("[x](#{long})")
+
+    refute out =~ String.duplicate("a", 200)
+    assert out =~ "[x](https://example.com/aaa"
+    assert out =~ "…)"
+  end
+
   test "raw HTML is shown as text, never as markup" do
     out = html("<script>alert(1)</script>\n\nand <b>bold</b> <img src=x onerror=alert(1)>")
 
