@@ -39,9 +39,21 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   * `{:permission_requested, card}` / `{:permission_resolved, req_id, outcome, row}`
   * `{:turn_finished, turn_id, row}` — the `:result` or `:error` row
   * `{:conversation_changed, conversation}`
+  * `{:drafts_changed, drafts}` — the drafts with unsaved changes to review
 
   The server stops `:idle_ms` (10 min) after the last turn when no sidebar
   is attached.
+
+  ## Drafts to review (FR-023)
+
+  The agent edits a pipeline or a test through the shared draft
+  (`ReactiveProxy.Mcp.EditingTools`), and nothing it does there reaches
+  traffic until the draft is saved. When an `apply_editing_ops` call of
+  the agent succeeds, the draft its token names joins the server's list
+  of drafts to review (`%{kind, document_id, name, at}`, oldest first);
+  a successful `commit_editing_session` takes it off, as do
+  `dismiss_draft/3` and a tenant switch. The list is held by this process
+  only and goes with it; the draft itself stays in the session.
 
   ## Permission cards
 
@@ -65,6 +77,8 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   alias ReactiveProxy.Assistant.Paths
   alias ReactiveProxy.Assistant.Permissions
   alias ReactiveProxy.Assistant.Turn
+  alias ReactiveProxy.Editing.Kind
+  alias ReactiveProxy.Mcp.EditingTools
   alias ReactiveProxy.Settings
   alias ReactiveProxy.SystemActor
 
@@ -85,7 +99,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   @doc """
   Attaches a sidebar process (monitored; it keeps the server from idling
   out) and returns what a sidebar needs to catch up mid-turn:
-  `%{turn_id, streamed_text, pending_permission}`.
+  `%{turn_id, streamed_text, pending_permission, drafts}`.
   """
   @spec attach(pid(), pid()) :: {:ok, map()}
   def attach(server, sidebar), do: GenServer.call(server, {:attach, sidebar})
@@ -102,6 +116,11 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
           :ok | {:error, term()}
   def send_message(server, text, user, page_context \\ nil),
     do: GenServer.call(server, {:send_message, text, user.id, page_context}, 15_000)
+
+  @doc "Takes a draft off the list of drafts to review."
+  @spec dismiss_draft(pid(), :pipeline | :test, String.t()) :: :ok
+  def dismiss_draft(server, kind, document_id),
+    do: GenServer.cast(server, {:dismiss_draft, kind, document_id})
 
   @doc "Stops the running turn, if any."
   @spec stop_turn(pid()) :: :ok
@@ -145,6 +164,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
         plaintext: nil,
         turn: nil,
         pending: nil,
+        drafts: %{},
         sidebars: %{},
         idle_timer: nil,
         idle_ms: Keyword.get(opts, :idle_ms, @idle_ms),
@@ -173,7 +193,8 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
     snapshot = %{
       turn_id: state.turn && state.turn.id,
       streamed_text: (state.turn && IO.iodata_to_binary(state.turn.streamed)) || "",
-      pending_permission: state.pending && state.pending.card
+      pending_permission: state.pending && state.pending.card,
+      drafts: draft_list(state)
     }
 
     {:reply, {:ok, snapshot}, cancel_idle(state)}
@@ -308,6 +329,9 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
 
   def handle_cast(:stop_turn, state), do: {:noreply, state}
 
+  def handle_cast({:dismiss_draft, kind, document_id}, state),
+    do: {:noreply, drop_draft(state, {kind, document_id})}
+
   @impl true
   def handle_info({:turn_event, pid, event}, %{turn: %{pid: pid}} = state),
     do: {:noreply, handle_turn_event(event, state)}
@@ -370,6 +394,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
             resume?: resume?,
             streamed: [],
             tools: %{},
+            draft_calls: %{},
             result: nil,
             stopping?: false
           }
@@ -486,12 +511,15 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
         })
 
       broadcast(state, {:message, state.turn.id, row})
+      state = remember_draft_call(state, use)
       if row, do: put_in(state.turn.tools[use.id], row), else: state
     end)
   end
 
   defp handle_turn_event({:tool_results, results}, state) do
     Enum.reduce(results, state, fn result, state ->
+      state = note_draft(state, result)
+
       case Map.get(state.turn.tools, result.tool_use_id) do
         nil ->
           state
@@ -805,6 +833,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
            ),
          state = %{state | conversation: conversation, key: nil, plaintext: nil},
          {:ok, state} <- mint_key(state) do
+      state = clear_drafts(state)
       row = append(state, %{kind: :system, text: "Now working in tenant #{tenant.name}."})
       broadcast(state, {:message, nil, row})
       broadcast(state, {:conversation_changed, conversation})
@@ -816,6 +845,100 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
         )
 
         {:reply, {:error, reason}, state}
+    end
+  end
+
+  # --- Drafts to review ----------------------------------------------------
+
+  @draft_tools %{
+    "mcp__reactive_proxy__apply_editing_ops" => :changed,
+    "mcp__reactive_proxy__commit_editing_session" => :saved
+  }
+
+  # Which draft an editing call is about, from its token, kept until its
+  # result says whether it succeeded. The proxy's tools take their
+  # arguments under "input", as `summary/1` reads them too.
+  defp remember_draft_call(state, %{name: name, input: input, id: id}) do
+    with {:ok, how} <- Map.fetch(@draft_tools, name),
+         %{"input" => %{"token" => token}} <- input,
+         {:ok, {tenant_id, kind, document_id}} <- EditingTools.token_document(token) do
+      put_in(state.turn.draft_calls[id], {how, tenant_id, kind, document_id})
+    else
+      _ -> state
+    end
+  end
+
+  defp note_draft(state, %{is_error: true}), do: state
+
+  defp note_draft(state, %{tool_use_id: id}) do
+    case Map.get(state.turn.draft_calls, id) do
+      {:changed, tenant_id, kind, document_id} ->
+        add_draft(state, tenant_id, kind, document_id)
+
+      {:saved, _tenant_id, kind, document_id} ->
+        drop_draft(state, {kind, document_id})
+
+      nil ->
+        state
+    end
+  end
+
+  defp add_draft(state, tenant_id, kind, document_id) do
+    if Map.has_key?(state.drafts, {kind, document_id}) do
+      state
+    else
+      draft = %{
+        kind: kind,
+        document_id: document_id,
+        name: document_name(state, tenant_id, kind, document_id),
+        at: DateTime.utc_now()
+      }
+
+      state = put_in(state.drafts[{kind, document_id}], draft)
+      broadcast(state, {:drafts_changed, draft_list(state)})
+      state
+    end
+  end
+
+  defp drop_draft(state, key) do
+    case Map.pop(state.drafts, key) do
+      {nil, _drafts} ->
+        state
+
+      {_draft, drafts} ->
+        state = %{state | drafts: drafts}
+        broadcast(state, {:drafts_changed, draft_list(state)})
+        state
+    end
+  end
+
+  defp clear_drafts(%{drafts: drafts} = state) when drafts == %{}, do: state
+
+  defp clear_drafts(state) do
+    state = %{state | drafts: %{}}
+    broadcast(state, {:drafts_changed, []})
+    state
+  end
+
+  defp draft_list(state), do: state.drafts |> Map.values() |> Enum.sort_by(& &1.at, DateTime)
+
+  # A draft of a document not saved yet ("new:<uuid>") has no name to read.
+  defp document_name(_state, _tenant_id, _kind, "new:" <> _), do: nil
+
+  defp document_name(state, tenant_id, kind, document_id) do
+    case Ash.get(Kind.module(kind).resource(), document_id,
+           tenant: tenant_id,
+           actor: SystemActor.new()
+         ) do
+      {:ok, record} ->
+        Map.get(record, :name)
+
+      {:error, error} ->
+        Logger.warning(
+          "Assistant conversation #{state.conversation.id}: #{kind} #{document_id} not read for the draft notice: #{inspect(error)}"
+        )
+
+        nil
     end
   end
 

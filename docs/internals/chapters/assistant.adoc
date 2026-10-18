@@ -314,7 +314,26 @@ evenly. Below `lg` the sidebar lies over the dialog. The toast region
 (`#toast-region`, built in `app.js`) is `z-[70]`, over both.
 
 A sidebar that mounts mid-turn renders the rows and catches up from
-`attach/2`, which returns the streamed text so far and the open card.
+`attach/2`, which returns the streamed text so far, the open card and the
+drafts to review.
+
+The drafts to review are how the sidebar says that a draft has changes
+nobody has saved. The conversation's server reads them off the agent's
+own tool calls rather than off the editing session, which tells only its
+joined clients and has no PubSub topic of its own: when a tool call to
+`apply_editing_ops` succeeds, `Mcp.EditingTools.token_document/1` reads
+the draft's kind and document id from the call's token, and the server
+adds that draft (with the document's name, read once) to its list and
+broadcasts `{:drafts_changed, drafts}`. A successful
+`commit_editing_session` on the same draft takes it off, as do the
+notice's dismiss button (`ConversationServer.dismiss_draft/3`) and a
+tenant switch. The component renders one notice per draft above the
+input, with a link to `/pipelines/:id/edit` or `/tests/:id/edit`; a draft
+of a document not saved yet (`"new:<uuid>"`) has no editor page and gets
+no link. The list lives in the server process only: a server that stops
+forgets it, while the draft itself stays in its `Editing.Draft` row. A
+save made in the editor rather than by the agent leaves the notice until
+it is dismissed.
 Navigating keeps the conversation's server running, so an answer continues
 on the next page. This is a per-conversation PubSub topic rather than
 `StreamBuffer`, which fans one stream out to many views and drops under

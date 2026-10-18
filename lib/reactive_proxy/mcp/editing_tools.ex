@@ -318,6 +318,22 @@ defmodule ReactiveProxy.Mcp.EditingTools do
     Base.url_encode64("#{tenant_id}|#{kind}|#{document_id}|#{client_id}", padding: false)
   end
 
+  @doc """
+  The draft a `join_editing_session` token names, `{tenant_id, kind,
+  document_id}`, read without checking that its session or client still
+  exists. The assistant's sidebar uses it to say which draft its agent
+  changed.
+  """
+  @spec token_document(term()) :: {:ok, {String.t(), :pipeline | :test, String.t()}} | :error
+  def token_document(token) when is_binary(token) do
+    case decode_token(token) do
+      {:ok, key, _client_id} -> {:ok, key}
+      :error -> :error
+    end
+  end
+
+  def token_document(_token), do: :error
+
   defp decode_token(token) do
     with {:ok, raw} <- Base.url_decode64(token, padding: false),
          [tenant_id, kind, document_id, "mcp:" <> _ = client_id] <-

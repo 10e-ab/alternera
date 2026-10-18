@@ -94,10 +94,10 @@ repositories"). Do them right after the visibility flip.
   and the spike's findings: `specs/057-assistant-sidebar/` (git-ignored,
   this machine only; DECISIONS D1–D6) and
   `docs/internals/chapters/assistant.adoc`.
-- [ ] Still open from `tasks.md`: the "draft changed — review in the editor"
-  notice in the sidebar (T035), a fake-agent fixture that edits a draft
-  through the editing tools (T036), the opt-in live system test against
-  the real agent (T044), the final pass over the spec's contracts (T046).
+- [ ] Still open from `tasks.md`: a fake-agent fixture that edits a draft
+  through the editing tools (T036) and the final pass over the spec's
+  contracts (T046). The live system test against the real agent (T044)
+  is dropped (Johan, 2026-10-18).
 - [ ] Not tried in the browser yet: **Deny** on a permission card, and a
   tenant at "Traffic, masked" / "Traffic, unmasked".
 - [ ] Analyse letting the agent control the UI. Johan wants all of these
