@@ -84,6 +84,26 @@ defmodule ReactiveProxy.Editing.SessionLeaseTest do
                Enum.find(clients, &(&1.id == id))
     end
 
+    test "the assistant's agent shows as the assistant of its user", ctx do
+      bob = ctx.bob
+
+      actor = %{
+        bob
+        | __metadata__:
+            Map.put(bob.__metadata__ || %{}, :api_key, %{
+              role: :tenant_admin,
+              name: "assistant:c1",
+              conversation_id: Ecto.UUID.generate()
+            })
+      }
+
+      {:ok, id, _snap} = Session.join(ctx.session, actor, lease: true)
+      assert_receive {:a, {:editing, _, {:presence, clients}}}
+
+      assert %{name: name, client_kind: :agent} = Enum.find(clients, &(&1.id == id))
+      assert name == "Assistant for #{bob.name}"
+    end
+
     test "an agent says what it is working on; its change moves it there and ends the note",
          ctx do
       {id, snap} = join_agent(ctx)

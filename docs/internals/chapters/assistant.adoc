@@ -1,0 +1,333 @@
+[[assistant]]
+== The assistant
+
+The assistant is a sidebar in which a super admin chats with the coding
+agent installed on the proxy's own machine. The proxy does not talk to a
+model provider. It starts the agent's command-line program once per
+message, reads the JSON lines the program writes, shows them, and serves
+the program its tools over the proxy's own MCP endpoint
+(<<programmatic-surfaces>>) with a key minted for the conversation. The
+only backend today is that CLI (`claude`, checked against 2.1.302); the
+one module that knows it is `Assistant.Agent.Claude`.
+
+Everything sits behind the `:assistant` licensing gate and two more
+conditions, combined in `Assistant.Availability.enabled?/0`: the gate
+(read live, so a lapsed licence refuses the next turn), a coding agent
+found at boot, and the installation switch
+(`SystemSettings.assistant_enabled?/0`). Only super admins see the
+sidebar.
+
+[cols="1,2"]
+|===
+| Module | Role
+
+| `Assistant.Availability` | Boot detection: `init/0` (called from `Application.start/2` beside `InstanceIdentity.init/0`) looks for the executable (`config :reactive_proxy, :assistant_executable`, else `claude` on `PATH`), runs it with `--version` and stores the outcome in `persistent_term`. A newly installed agent is found at the next start.
+| `Assistant.Conversation`, `Assistant.Message` | Ash resources of the `ReactiveProxy.Assistant` domain, tables `assistant_conversations` and `assistant_messages`. A conversation belongs to a user and works in one tenant; its messages are the transcript, one row per event, ordered by a per-conversation `seq` that `Changes.AssignSeq` assigns as the highest stored plus one (a unique index backs it).
+| `Assistant.Conversations` | Start, list, delete; lookup-or-start of a conversation's server; the retention sweep.
+| `Assistant.ConversationServer` | One process per active conversation: runs its turns one at a time, writes the rows, holds the open permission card, broadcasts to the sidebars.
+| `Assistant.Turn`, `Assistant.Turn.Parser` | One turn: the agent's Port and the stream-json parser.
+| `Assistant.Agent.Claude` | The argument list, environment and stdin line of one turn.
+| `Assistant.ConversationKey` | Mints, renews and revokes the conversation's API key.
+| `Assistant.ToolScope` | Which MCP tools that key may use.
+| `Assistant.Permissions`, `Mcp.AssistantTools` | The permission card and the MCP tool the agent calls to ask for one.
+| `Assistant.PageContext` | Where the user is (ids only) and the system prompt built from it.
+| `Assistant.Paths` | The scratch folder, the prompt files, the stderr files, the MCP URL.
+|===
+
+=== Processes
+
+`Assistant.ConversationRegistry` (unique keys) and
+`Assistant.ConversationSupervisor` (a `DynamicSupervisor`, at most 100
+children) are children of the application supervisor next to the editing
+sessions' pair (<<web-application>>). A conversation's server is
+registered by the conversation id and started by
+`Conversations.open/2`, lookup-or-start as `Editing.Sessions.open/2`,
+retrying a few times when the registry still names a server that just
+stopped. The opener's `$callers` and settings-cache entries go with it, so
+under the test sandbox the server reaches the opener's database
+connection and its licensing and availability overrides.
+
+A server is `:temporary`. Nothing it holds outlives it but what is in the
+database: the current turn dies with it, and the key's plaintext, which
+exists only in its state, is replaced by a fresh key on its next turn. It
+stops ten minutes after its last turn when no sidebar is attached
+(`attach/2` monitors the sidebar's LiveView).
+
+=== A turn
+
+`ConversationServer.send_message/4` refuses a message while a turn runs
+(`{:error, :turn_in_progress}`), when the assistant is not available, and
+from anyone but the conversation's user. Otherwise it makes sure the key
+exists and has more than half its 24-hour lifetime left (renewing or
+minting it), sets the title from the first message, touches
+`last_used_at`, writes the `:user` row and starts a `Turn`.
+
+ifdef::env-github[]
+image::images/assistant-turn.svg[assistant turn]
+endif::[]
+ifndef::env-github[]
+[mermaid, target=assistant-turn, format=svg]
+....
+sequenceDiagram
+    participant L as Sidebar (LiveView)
+    participant S as ConversationServer
+    participant T as Turn
+    participant A as agent CLI (Port)
+    participant M as /mcp (AssistantTools)
+    L->>S: send_message
+    S->>T: start (Agent.Claude.spec)
+    T->>A: sh -c 'exec claude … < prompt 2>> stderr'
+    A-->>T: stream-json lines
+    T-->>S: {:turn_event, …} (text batched 150 ms)
+    S-->>L: PubSub {:assistant, id, event}
+    A->>M: tools/call assistant_permission
+    M->>S: ask_permission (blocks)
+    S-->>L: {:permission_requested, card}
+    L->>S: answer_permission (allow)
+    S-->>M: {:ok, :allowed}
+    M-->>A: {"behavior":"allow", …}
+    A-->>T: result line, exit 0
+    T-->>S: {:turn_done, …}
+    S-->>L: {:turn_finished, turn, row}
+....
+endif::[]
+
+The Port runs `/bin/sh -c 'exec "$0" "$@" < "$ASSISTANT_STDIN" 2>>
+"$ASSISTANT_STDERR"'` with the agent as `$0`. An Erlang port cannot close
+its child's stdin and keep reading its stdout, so the prompt, one
+`stream-json` user line, is written to a file the shell redirects
+(`Paths.stdin_path/1`, `<assistant_dir>/turns/<turn>.json`, removed when the
+turn stops), and stderr goes to a per-conversation file
+(`<log_dir>/assistant/<conversation>.stderr.log`) so it never interleaves
+with the JSON on stdout. The turn notes the file's size when it starts and
+reads what it added, the last 20 lines, when the agent fails.
+
+The arguments (`Agent.Claude.argv/1`) were checked against the real CLI
+with `scripts/assistant_spike.sh`:
+
+* `-p --output-format stream-json --include-partial-messages --verbose
+  --input-format stream-json`. The prompt is never positional: `--tools`,
+  `--add-dir` and `--allowedTools` take several values and swallow an
+  argument that follows them.
+* `--session-id <uuid>` on a conversation's first turn, `--resume <uuid>`
+  after; the server stores the id once the agent's `init` line confirms
+  it. When the agent reports the session unknown, the id is cleared and a
+  `:system` row says the next message starts afresh.
+* `--permission-mode manual`, always: the machine's own settings may
+  default to a mode that approves by itself. The init line reports the
+  mode the agent actually runs in (`manual` shows as `default`); any other
+  mode, as from a CLI that ignored the flag, kills the turn at once
+  (`{:permission_mode, mode}`).
+* `--permission-prompt-tool mcp__reactive_proxy__assistant_permission`
+  and `--allowedTools` listing, comma-separated, the permission tool and
+  every proxy tool in `ToolScope.pre_approved/0` (`Agent.Claude.allowed_tools/0`).
+  In `manual` mode the CLI asks before MCP tools too, so a proxy tool left
+  out of the list goes through the permission tool like a file write:
+  `ToolScope.needs_card/0`, an explicit list: every delete, every
+  `update_tenant_*` settings tool, and the tools that change trust or
+  routing (certificates and CAs, reverse sites, the active compiled
+  pipelines, auth profiles and their tokens), every pipeline save
+  (`create_pipeline`, `update_pipeline`, `commit_editing_session`: while
+  the tenant runs interpreted a saved pipeline serves traffic at once), and
+  the tools that send a real request from the proxy and return its answer
+  (`run_scenario`, `run_pipeline_step`: the agent can set their target
+  without a card, so they would otherwise reach internal hosts from the
+  proxy's position), all of which recorded traffic the agent reads could
+  otherwise talk it into, and the test and variable writes
+  (`create_test`, `update_test`, `create_variable`, `update_variable`, and
+  `create_test_from_exchange`/`create_pipeline_from_exchange`, which create
+  enabled records too: an
+  enabled mock or spy answers real clients, a variable is read by live
+  pipelines and auth profiles). What stays pre-approved: the reads the
+  level allows, edits inside a pipeline's draft (live only once saved),
+  compiling, and the editing session's join, focus and leave; each shows
+  as a card after it ran. The permission tool must not itself need permission.
+  Built-in tools and the user's other MCP servers still ask.
+* `--mcp-config <file>`: the turn writes it beside the prompt file
+  (`<turn>.mcp.json`) in a folder it makes 0700, sets the file to 0600
+  before the key is written, and removes it when the turn ends (a failed
+  removal is logged), so the conversation key never appears in the process
+  list or in a file another user can open. It holds one HTTP server named `reactive_proxy` at
+  `Paths.mcp_url/0` (`http://127.0.0.1:<endpoint port>/mcp`), the key as a
+  bearer header and `"timeout": 660000`. The CLI aborts an HTTP MCP request
+  after `max(timeout, MCP_TOOL_TIMEOUT, 60 s)`, so without the entry's own
+  timeout a permission card would fail after a minute. The name
+  `reactive_proxy` replaces a user-scoped server of the same name, which a
+  developer of the proxy usually has with their own unnarrowed key.
+* `--tools ""` with no working folder (no built-in tools at all), else
+  `--tools default` plus `--add-dir` per extra folder, with the folder as
+  the working directory. With no folder the agent runs in
+  `<assistant_dir>/scratch`, empty.
+* `--append-system-prompt` from `PageContext.system_prompt/2`: where the
+  user is (tenant, page, selected ids — never rendered content), the
+  tenant's data-access level, how to change a pipeline through its shared
+  draft, and whether the agent has file tools.
+
+The environment is an allowlist (`Agent.Claude.env/2`): everything of the
+proxy's own environment but `PATH`, `HOME`, `USER`, `LANG`, `LC_*`,
+`TMPDIR`, the XDG directories, `CLAUDE_CONFIG_DIR`, the proxy variables and
+the CA-file variables is unset in the child. That keeps
+`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN`
+from switching the agent off the user's own sign-in, and the proxy's own
+secrets from reaching it. The proxy and CA-file variables are kept so the
+agent uses the machine's network path; a proxy URL carrying credentials
+therefore reaches the agent, and any command approved in a card.
+
+`Turn` turns each line into an event (`Turn.Parser`): the `init` line
+(our server must be `connected`, otherwise the agent is killed at once and
+the turn ends `{:mcp_failed, …}`), text deltas, tool starts, the
+authoritative `assistant` message, `tool_result` blocks and the `result`
+line. Hooks, status lines, rate-limit notices, `input_json_delta` and a
+subagent's lines (`parent_tool_use_id` set) are skipped. Text deltas are
+joined and sent at most every 150 ms; pending text is sent before the next
+event, so the order holds. The server writes an `:assistant` row per
+message, a `:tool_call` row per tool use (finished with a preview of at
+most 2048 characters and the full size), a `:result` row at the end, or an
+`:error` row when the agent exited without a result, did not reach our
+server, or ran past the 30-minute ceiling.
+
+*Stopping.* `stop_turn/1` sends SIGINT to the agent. The CLI then still
+writes a `result` line, `terminal_reason: "aborted_streaming"`, and exits
+0, so a stopped turn is recognised by the turn's own record of the stop,
+not by an exit code; the row's outcome is `:stopped`. An agent still running 5 s later
+gets SIGTERM on its process tree (`Observatory.ProcessTree.kill_targets/1`),
+then SIGKILL; a turn whose server dies kills the tree at once.
+
+=== The conversation key
+
+`ConversationKey.mint/2` creates an `Accounts.ApiKey` with
+`conversation_id` set, through the system-only `:create_for_conversation`
+action: pinned to the conversation's tenant, at the user's membership role
+there (`:tenant_admin` without one), `view_unmasked` false, expiring after
+24 hours, named `assistant:<conversation id>`. It refuses without the
+`:assistant` gate. A conversation has at most one key: minting revokes the
+previous one, a tenant switch (between turns only) revokes and mints in
+the new tenant, and deleting or sweeping the conversation revokes it before
+the row goes, so the API-key cache forgets it at once. Policies keep every
+user, a licensed super admin included, from reading, changing or deleting
+such a key, and the key listings leave them out.
+
+On the MCP endpoint `McpNormalizeInput` narrows the tool list for that key
+(`ToolScope.narrow/3`, <<programmatic-surfaces>>), and `MaskingAccess`
+reads the tenant's `assistant_data_access` for it (<<recording>>):
+
+[cols="1,2,2"]
+|===
+| `assistant_data_access` | Tools | Masking
+
+| `:config_only` (default) | no traffic tools | (no traffic to mask)
+| `:masked` | traffic tools offered | always masked
+| `:unmasked` | traffic tools offered | as for the user and the key's role
+|===
+
+For a conversation key `ToolScope` is an allowlist, since the agent's proxy
+tools run without a permission card: every MCP tool is in exactly one of
+`offered/0` (configuration work at the user's role), `traffic_tools/0`
+(offered at `:masked` and `:unmasked`) and `never_for_assistant/0`, and a
+tool in none is not offered at all; `tool_scope_test.exs` fails until a
+new tool is classified, and a source scan fails for a tool that puts a
+minted secret into its result without being in the never list. Never
+offered: the tools that return a secret (the auth token fetch, the
+proxy-user password tools, the generated client key, the exports), that
+would widen what the key may read (`update_tenant_masking`, the imports),
+that change who may do what (memberships, roles, accounts, tenants), that
+act on the installation rather than the tenant (the user directory, the
+tenant list, the Observatory's runs), `trigger_data_cleanup`, and
+`switch_tenant`. Behind
+that, `Assistant.Validations.NotByAssistant` on the tenant's `update` and
+`update_masking` refuses any change to the masking group made with a
+conversation key; it is a validation rather than a policy because the
+tenant's policies begin with a super-admin bypass. The level is read per request, so a lowered
+level applies from the agent's next tool call. The editor shows the
+agent's lease client as "Assistant for <name>" (`Editing.Session`), and the
+session's client carries `assistant_of`, the key's user, on every `{:ops,
+…}` entry and in the presence list. `EditingFeedback` raises no toast for
+the changes and notes of the page user's own assistant while that user's
+sidebar is open; they still flash and stay marked, and every other
+agent's changes toast as before.
+
+=== The permission card
+
+`assistant_permission` (`Mcp.AssistantTools`) is offered to conversation
+keys only and is gated on `:assistant`. The CLI calls it with a fixed
+shape of its own, `{tool_name, input, tool_use_id}` at the top level;
+AshAi expects a generic action's arguments under `input`, so
+`McpNormalizeInput` rewraps that one call, the agent's `input` becoming the
+action's `tool_input`. The action calls `Permissions.ask/2`, which makes a
+`GenServer.call` to the conversation's server and waits. The server writes a
+`:permission` row (`outcome: :pending`), broadcasts the card (tool, target —
+the file, command or URL — and, for an edit, the old and new text) and
+replies when the user answers (`Permissions.answer/4`, the conversation's
+user only) or after 600 s
+(`config :reactive_proxy, :assistant_permission_timeout_ms`). The answer is
+the JSON the CLI expects, `{"behavior":"allow","updatedInput":…}` or
+`{"behavior":"deny","message":…}`; every failure on our side (a second
+card while one is open, a server that is gone, a turn that ended) is a
+deny. The request process blocks for as long as the card is open, which the
+660 s server timeout above allows.
+
+=== The sidebar
+
+The sidebar is `ReactiveProxyWeb.Components.AssistantSidebar`, a
+LiveComponent rendered by `Layouts.app` with a toggle in the navbar
+(shortcut `G ?`) for a super admin while `Availability.enabled?/0` holds.
+`LiveUserAuth` calls `Live.Hooks.AssistantHook.attach/1` on every
+authenticated mount; for anyone else it does nothing, so a page whose user
+cannot have the assistant pays no subscription and no process. For a
+super admin it assigns the default page context and attaches two hooks to
+the LiveView: one for `handle_info`, one for `handle_event`. A
+LiveComponent cannot subscribe or read its parent's assigns, so the
+LiveView does both:
+
+* The topic, `"assistant:conversation:<id>"`, is subscribed when the
+  sidebar shows a conversation (it picks the most recently used one) and
+  unsubscribed when it switches or closes, through
+  `AssistantHook.subscribe/1`, in the LiveView process. Events are
+  `{:assistant, id, event}`: the turn's start, streamed text, new and
+  updated rows, the card and its outcome, the turn's end. Text becomes
+  `push_event("assistant:append", …)` for the `AssistantTranscript` JS hook
+  (`assets/js/hooks/assistant_transcript.js`), which appends it, and an
+  `:assistant` row also pushes `"assistant:reset"`, since the row replaces
+  the streamed text. Every other event goes to the component by
+  `send_update/3`. The same JS hook ticks the permission card's countdown.
+* The send form is untargeted, so its event reaches the LiveView, whose
+  hook builds the page context at send time (`AssistantHook.page_context/1`:
+  the default, the tab's current tenant, and what the LiveView's own
+  `assistant_page_context/1` callback says is selected, where it defines
+  one) and hands it to the component. When the page's tenant is not the
+  conversation's, the sidebar switches the conversation before sending.
+  The toggle event persists `assistant_sidebar_open` and replaces
+  `@current_user`, so the layout re-renders open or closed.
+
+The sidebar is a fixed panel under the header at `z-30`, below the
+modals' `z-50`. Every `reactive_modal` carries its own **Assistant**
+button beside the close button, since the navbar's is under the modal's
+backdrop: it sends the navbar's `assistant_toggle`, untargeted, to the
+page's LiveView, and as a modal has no current user it is rendered hidden
+and shown by `assets/css/app.css` only where the navbar's
+`#assistant-toggle` exists. While a modal is open the same file lifts the
+open sidebar to `z-index: 60`, so a permission card can be answered with
+the pipeline editor open, and from the `lg` breakpoint up ends the
+modal's panel area (its scrolling `fixed inset-0 z-10` layer) at the
+sidebar's left edge; the backdrop keeps the full width, so the navbar dims
+evenly. Below `lg` the sidebar lies over the dialog. The toast region
+(`#toast-region`, built in `app.js`) is `z-[70]`, over both.
+
+A sidebar that mounts mid-turn renders the rows and catches up from
+`attach/2`, which returns the streamed text so far and the open card.
+Navigating keeps the conversation's server running, so an answer continues
+on the next page. This is a per-conversation PubSub topic rather than
+`StreamBuffer`, which fans one stream out to many views and drops under
+load; one turn is at most a few events a second to one LiveView.
+
+=== Retention
+
+The hourly cron tick of `DataCleanupWorker` (<<background-jobs>>) calls
+`Conversations.sweep_stale/1` with the installation's retention
+(`SystemSettings.assistant/0`, 30 days by default, 1 to 3650): each
+conversation last used before the cutoff has its server stopped, its key
+revoked and its row destroyed, its messages with it. A traffic tool's
+result is stored only as the card's 2048-character preview and its size,
+so a conversation never keeps a full copy of a body past the tenant's own
+traffic retention. The agent keeps its own transcript on the machine,
+outside the proxy.

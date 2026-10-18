@@ -47,6 +47,18 @@ theme** and **System theme (follows OS setting)**. The choice is stored
 in the browser, not in your account, and this card is the only place to
 change it.
 
+### Assistant
+
+A super admin of an installation licensed for the
+[assistant](assistant.md) also sees an **Assistant** card on the
+[**User**](app:/settings?settings_tab=user) tab. **Assistant works in** is
+the folder on the proxy's machine the assistant's coding agent may work
+in, and **Extra folders** lists more; both are empty by default, which
+leaves the agent with the proxy's tools only. A folder must be an
+absolute path to a directory the proxy can read. With a folder set, every
+write and command the agent wants waits for your answer in the sidebar;
+see [files and commands](assistant.md#files-and-commands).
+
 ## Security
 
 ### Changing your password

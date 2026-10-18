@@ -26,6 +26,8 @@ defmodule ReactiveProxyWeb.UserDocs.Help do
     admin: {"admin-users-and-tenants", nil},
     tenant: {"tenant-settings", nil},
     admin_user: {"admin-users-and-tenants", "a-users-page"},
+    assistant: {"assistant", nil},
+    admin_system_assistant: {"admin-users-and-tenants", "assistant"},
     pipelines: {"pipelines", nil},
     pipeline_editor: {"pipelines", "the-pipeline-editor"},
     pipeline_variables: {"pipelines", "tenant-variables-and-secrets"},

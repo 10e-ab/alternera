@@ -38,6 +38,15 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   # Collapsible field groups in expanded HTTP exchange details (details_collapsed URL param)
   @details_groups ReactiveProxyWeb.Components.HttpExchangeComponents.details_groups()
 
+  @doc """
+  What the assistant sidebar is told is selected here (spec 057, FR-014):
+  the monitor tab and the expanded exchange. Read by
+  `ReactiveProxyWeb.Live.Hooks.AssistantHook.page_context/1` at send time.
+  """
+  def assistant_page_context(assigns) do
+    [page: :monitor, tab: assigns[:active_tab], exchange_id: assigns[:selected_exchange_id]]
+  end
+
   @impl true
   def mount(params, _session, socket) do
     # Emit telemetry event for mount

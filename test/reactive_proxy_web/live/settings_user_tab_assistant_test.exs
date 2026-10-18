@@ -1,0 +1,97 @@
+defmodule ReactiveProxyWeb.SettingsUserTabAssistantTest do
+  @moduledoc """
+  The "Assistant" card on the user's Settings page (spec 057, D3): a super
+  admin on an installation where the assistant is available names the
+  folders it works in. The folders are checked on save; a member never sees
+  the card, nor does anyone while the assistant is unavailable.
+  """
+
+  use ReactiveProxyWeb.ConnCase, async: true
+
+  import Phoenix.LiveViewTest
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.Accounts.User
+  alias ReactiveProxy.SystemSettings
+
+  @moduletag :tmp_dir
+  @path "/settings?settings_tab=user"
+  @card "#settings-assistant-card"
+  @form "#settings-assistant-form"
+
+  defp reload(user), do: Ash.get!(User, user.id, authorize?: false)
+
+  describe "a super admin" do
+    setup %{conn: conn} do
+      tenant = create_tenant()
+      user = create_user(%{is_super_admin: true, current_tenant_id: tenant.id})
+      {:ok, conn: log_in_user(conn, user), user: user}
+    end
+
+    test "sees the card when the assistant is available", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @path)
+      assert has_element?(view, @card)
+      assert has_element?(view, @form)
+    end
+
+    test "does not see it while the assistant is switched off", %{conn: conn} do
+      SystemSettings.put_test_override(:assistant, %{enabled: false})
+      {:ok, view, _html} = live(conn, @path)
+      refute has_element?(view, @card)
+    end
+
+    test "saving an existing folder and extra folders persists them", %{
+      conn: conn,
+      user: user,
+      tmp_dir: dir
+    } do
+      extra = Path.join(dir, "extra")
+      File.mkdir_p!(extra)
+
+      {:ok, view, _html} = live(conn, @path)
+
+      view
+      |> form(@form, %{"assistant" => %{"working_dir" => dir, "extra_dirs" => extra <> "\n"}})
+      |> render_submit()
+
+      assert_push_event(view, "notification", %{type: "success"})
+      saved = reload(user)
+      assert saved.assistant_working_dir == dir
+      assert saved.assistant_extra_dirs == [extra]
+    end
+
+    test "a folder that does not exist shows the reason and is not stored", %{
+      conn: conn,
+      user: user,
+      tmp_dir: dir
+    } do
+      missing = Path.join(dir, "missing")
+      {:ok, view, _html} = live(conn, @path)
+
+      view
+      |> form(@form, %{"assistant" => %{"working_dir" => missing, "extra_dirs" => ""}})
+      |> render_submit()
+
+      assert has_element?(view, "#settings-assistant-working-dir-error", "does not exist")
+      assert reload(user).assistant_working_dir == nil
+    end
+
+    test "an invalid extra folder shows the reason", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @path)
+
+      view
+      |> form(@form, %{"assistant" => %{"working_dir" => "", "extra_dirs" => "relative/dir"}})
+      |> render_submit()
+
+      assert has_element?(view, "#settings-assistant-extra-dirs-error", "absolute")
+    end
+  end
+
+  test "a member never sees the card", %{conn: conn} do
+    tenant = create_tenant()
+    user = create_user(%{current_tenant_id: tenant.id})
+    {:ok, view, _html} = live(log_in_user(conn, user), @path)
+
+    refute has_element?(view, @card)
+  end
+end

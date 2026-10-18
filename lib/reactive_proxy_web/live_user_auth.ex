@@ -7,7 +7,8 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   instead of the user's default `current_tenant_id` from the database.
 
   Also loads persistent notifications for the current tenant and attaches hooks
-  for acknowledging and refreshing notifications in real-time.
+  for acknowledging and refreshing notifications in real-time, and the
+  assistant sidebar's hooks (`ReactiveProxyWeb.Live.Hooks.AssistantHook`).
   """
 
   import Phoenix.Component
@@ -20,6 +21,7 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
   alias ReactiveProxy.Accounts.{Notification, UserTenantMembership}
   alias ReactiveProxy.Accounts.TenantCache
   alias ReactiveProxy.Monitoring.SystemNotifications
+  alias ReactiveProxyWeb.Live.Hooks.AssistantHook
 
   # This is used for nested liveviews to fetch the current user.
   # To use, place the following at the top of that liveview:
@@ -189,6 +191,10 @@ defmodule ReactiveProxyWeb.LiveUserAuth do
       Phoenix.Component.assign_new(socket, :user_tenants, fn ->
         licensed_tenants(memberships)
       end)
+
+    # The assistant sidebar's page context and event hooks: a super admin
+    # while the assistant is available, nothing for anyone else (spec 057).
+    socket = AssistantHook.attach(socket)
 
     {:cont, socket}
   end

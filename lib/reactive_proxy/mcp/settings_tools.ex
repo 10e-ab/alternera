@@ -70,7 +70,8 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
 
       Fields: mask_headers (array), mask_query_params (array), mask_body_patterns (array),
       allow_filter_on_masked_data (boolean), redaction_enabled (boolean),
-      redact_headers (array), redact_query_params (array), redact_body_patterns (array).
+      redact_headers (array), redact_query_params (array), redact_body_patterns (array),
+      assistant_data_access ("config_only", "masked" or "unmasked").
       """
 
       argument :mask_headers, {:array, :string} do
@@ -103,6 +104,11 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
 
       argument :redact_body_patterns, {:array, :string} do
         description "Regex patterns for permanent body redaction"
+      end
+
+      argument :assistant_data_access, :atom do
+        description "What the in-app assistant may read of this tenant's recorded traffic: config_only (no traffic tools), masked (traffic as a plain member sees it) or unmasked (what the asking user may see)"
+        constraints one_of: [:config_only, :masked, :unmasked]
       end
 
       run fn input, context ->

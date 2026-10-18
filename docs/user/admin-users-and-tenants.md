@@ -495,9 +495,11 @@ it, **License key rejected** for a stored key that fails; see
 
 The [**System**](app:/admin?admin_tab=system) tab holds settings that
 belong to the installation rather than to a tenant. It is offered with
-the `multi_user` feature; without it the tab is absent and
-`?admin_tab=system` opens the **Users** tab. Today it has one card,
-**Email**.
+the `multi_user` feature, and also when the installation is licensed for
+the [assistant](assistant.md) and a coding agent was found on the
+machine; without either the tab is absent and `?admin_tab=system` opens
+the **Users** tab. It has two cards: **Email** (with `multi_user` only)
+and **Assistant** (with the assistant's licensing only).
 
 ### Email
 
@@ -656,3 +658,14 @@ With email off the application stops promising mail it cannot send:
   new address becomes the sign-in address as soon as the current
   password is accepted, with no confirmation link
   ([changing your email](your-account.md#changing-your-email)).
+
+### Assistant
+
+The **Assistant** card says whether a coding agent was found on the
+proxy's machine at start-up, with its path and version, or why not. Its
+switch, **Offer the assistant to super admins**, turns the
+[assistant](assistant.md) sidebar off for the whole installation without
+uninstalling the agent; it is on by default and cannot be turned on while
+no agent was found. **Keep conversations for** sets how many days an
+unused conversation is kept (30 by default) before the hourly cleanup
+removes it with its messages.

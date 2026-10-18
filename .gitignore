@@ -40,6 +40,7 @@ priv/ssl
 priv/cert/
 priv/body_storage/
 priv/mcp_exports/
+priv/assistant/
 
 # Log files
 /logs/

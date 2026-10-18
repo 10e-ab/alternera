@@ -191,7 +191,10 @@ storage_paths = [
       Application.get_env(:reactive_proxy, :storage_paths)[:body_storage_dir],
   mcp_export_dir:
     System.get_env("MCP_EXPORT_DIR") ||
-      Application.get_env(:reactive_proxy, :storage_paths)[:mcp_export_dir]
+      Application.get_env(:reactive_proxy, :storage_paths)[:mcp_export_dir],
+  assistant_dir:
+    System.get_env("ASSISTANT_DIR") ||
+      Application.get_env(:reactive_proxy, :storage_paths)[:assistant_dir]
 ]
 
 config :reactive_proxy, storage_paths: storage_paths

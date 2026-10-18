@@ -1230,4 +1230,104 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
              end)
     end
   end
+
+  describe "the page's user's own assistant (spec 057)" do
+    # A super admin whose assistant sidebar is open: their own assistant's
+    # changes are reported in the sidebar, so the editor raises no toast
+    # for them. Every other agent's still do.
+    setup ctx do
+      %{sam: create_user(%{name: "Sam", is_super_admin: true, current_tenant_id: ctx.tenant.id})}
+    end
+
+    defp sidebar_open(user, open?) do
+      user
+      |> Ash.Changeset.for_update(:update_assistant_preferences, %{assistant_sidebar_open: open?},
+        actor: user
+      )
+      |> Ash.update!()
+    end
+
+    defp key_actor(user, key) do
+      %{user | __metadata__: Map.put(user.__metadata__ || %{}, :api_key, key)}
+    end
+
+    defp agent_sets_description(ctx, actor, value) do
+      session = Sessions.lookup(ctx.key)
+      {:ok, agent_id, snap} = Session.join(session, actor, lease: true)
+
+      {:ok, %{results: [:applied]}} =
+        Session.apply_many(
+          session,
+          agent_id,
+          [%{"type" => "set_meta", "field" => "description", "value" => value}],
+          snap.rev
+        )
+
+      settle(ctx)
+      agent_id
+    end
+
+    # A conversation key's metadata, as CachedApiKeyAuth leaves it.
+    defp assistant(_user),
+      do: %{role: :tenant_admin, name: "assistant:c1", conversation_id: Ecto.UUID.generate()}
+
+    test "with the sidebar open, the own assistant's change flashes but raises no toast", ctx do
+      sam = sidebar_open(ctx.sam, true)
+      page = open(log_in_user(build_conn(), sam), ctx)
+      settle(ctx)
+
+      agent_id = agent_sets_description(ctx, key_actor(sam, assistant(sam)), "from the assistant")
+      _ = render(page)
+
+      assert_push_event(page, "editing:flash", %{name: "Assistant for Sam"})
+      refute_push_event(page, "notification", %{id: "editing-changed-" <> ^agent_id})
+    end
+
+    test "another agent of the same user still raises a toast", ctx do
+      sam = sidebar_open(ctx.sam, true)
+      page = open(log_in_user(build_conn(), sam), ctx)
+      settle(ctx)
+
+      other = key_actor(sam, %{role: :tenant_admin, name: "dev-agent"})
+      agent_id = agent_sets_description(ctx, other, "from the other agent")
+      _ = render(page)
+
+      assert_push_event(page, "notification", %{
+        id: "editing-changed-" <> ^agent_id,
+        message: "dev-agent changed the description"
+      })
+    end
+
+    test "with the sidebar closed, the own assistant's change raises a toast", ctx do
+      sam = sidebar_open(ctx.sam, false)
+      page = open(log_in_user(build_conn(), sam), ctx)
+      settle(ctx)
+
+      agent_id = agent_sets_description(ctx, key_actor(sam, assistant(sam)), "from the assistant")
+      _ = render(page)
+
+      assert_push_event(page, "notification", %{
+        id: "editing-changed-" <> ^agent_id,
+        message: "Assistant for Sam changed the description"
+      })
+    end
+
+    test "someone else's assistant raises a toast", ctx do
+      sam = sidebar_open(ctx.sam, true)
+      page = open(log_in_user(build_conn(), sam), ctx)
+      settle(ctx)
+
+      ada = Ash.get!(ReactiveProxy.Accounts.User, ctx.ada_user.id, authorize?: false)
+
+      agent_id =
+        agent_sets_description(ctx, key_actor(ada, assistant(ada)), "from Ada's assistant")
+
+      _ = render(page)
+
+      assert_push_event(page, "notification", %{
+        id: "editing-changed-" <> ^agent_id,
+        message: "Assistant for Ada changed the description"
+      })
+    end
+  end
 end

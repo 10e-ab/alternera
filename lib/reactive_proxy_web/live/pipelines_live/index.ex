@@ -68,6 +68,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
   import ReactiveProxyWeb.Components.ReactiveExpandableTree
 
+  @doc """
+  What the assistant sidebar is told is selected here (spec 057, FR-014):
+  the pipeline open in the editor. Read by
+  `ReactiveProxyWeb.Live.Hooks.AssistantHook.page_context/1` at send time.
+  """
+  def assistant_page_context(assigns) do
+    case assigns[:selected_pipeline] do
+      %{id: id} when is_binary(id) -> [page: :pipelines, pipeline_id: id]
+      _ -> [page: :pipelines]
+    end
+  end
+
   @impl true
   def mount(params, session, socket) do
     # Get the current user from socket assigns (set by LiveUserAuth)

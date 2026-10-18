@@ -1,0 +1,316 @@
+defmodule ReactiveProxy.Assistant.ConversationServerTest do
+  @moduledoc """
+  A conversation's server running turns of the fake coding agent (spec 057):
+  the transcript rows, the events a sidebar receives, one turn at a time,
+  stopping, the agent session, the tenant switch, and the fake agent's real
+  MCP calls (a tool, a permission card) against the proxy's own endpoint,
+  served on a test port.
+  """
+
+  # async: false — spawns OS processes, serves the endpoint on a real port
+  # (shared sandbox), and sets the argv sink and MCP url in the application env.
+  use ReactiveProxy.DataCase, async: false
+
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.Accounts.ApiKey
+  alias ReactiveProxy.Assistant.Conversation
+  alias ReactiveProxy.Assistant.Conversations
+  alias ReactiveProxy.Assistant.ConversationServer
+  alias ReactiveProxy.Assistant.Message
+  alias ReactiveProxy.Assistant.PageContext
+  alias ReactiveProxy.Assistant.Permissions
+  alias ReactiveProxy.FakeAgent
+  alias ReactiveProxy.Licensing
+
+  setup do
+    {:ok, listener} =
+      start_supervised(
+        {Bandit, plug: ReactiveProxyWeb.Endpoint, port: 0, ip: :loopback, startup_log: false}
+      )
+
+    {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
+    put_env(:assistant_mcp_url, "http://127.0.0.1:#{port}/mcp")
+    put_env(:assistant_argv_sink, self())
+
+    dir = Path.join(System.tmp_dir!(), "assistant_server_#{System.unique_integer([:positive])}")
+
+    put_env(
+      :storage_paths,
+      Keyword.put(Application.get_env(:reactive_proxy, :storage_paths), :assistant_dir, dir)
+    )
+
+    on_exit(fn -> File.rm_rf(dir) end)
+
+    tenant = create_tenant()
+    admin = create_user(%{is_super_admin: true, name: "Ada"})
+    create_membership(admin, tenant, "tenant_admin")
+    {:ok, conversation} = Conversation.start(%{tenant_id: tenant.id}, actor: admin)
+    Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, ConversationServer.topic(conversation.id))
+
+    %{tenant: tenant, admin: admin, conversation: conversation}
+  end
+
+  defp put_env(key, value) do
+    previous = Application.fetch_env(:reactive_proxy, key)
+    Application.put_env(:reactive_proxy, key, value)
+
+    on_exit(fn ->
+      case previous do
+        {:ok, value} -> Application.put_env(:reactive_proxy, key, value)
+        :error -> Application.delete_env(:reactive_proxy, key)
+      end
+    end)
+  end
+
+  defp open(ctx, fixture, opts \\ []) do
+    {fake_opts, server_opts} = Keyword.split(opts, [:sleep_before_result, :sleep_at_end])
+
+    {:ok, server} =
+      Conversations.open(
+        ctx.conversation.id,
+        Keyword.merge(
+          [
+            turn_opts: [batch_ms: 20, grace_ms: 500],
+            extra_env: FakeAgent.fixture_env(fixture, Keyword.put(fake_opts, :delay_ms, 0))
+          ],
+          server_opts
+        )
+      )
+
+    on_exit(fn ->
+      if Process.alive?(server),
+        do:
+          DynamicSupervisor.terminate_child(
+            ReactiveProxy.Assistant.ConversationSupervisor,
+            server
+          )
+    end)
+
+    server
+  end
+
+  defp await_turn(timeout \\ 10_000) do
+    receive do
+      {:assistant, _, {:turn_finished, _turn, row}} -> row
+    after
+      timeout -> flunk("the turn did not finish")
+    end
+  end
+
+  defp rows(conversation) do
+    {:ok, rows} = Message.for_conversation(conversation.id, authorize?: false)
+    rows
+  end
+
+  test "a turn: the user row, streamed text, the assistant row and the result", ctx do
+    server = open(ctx, "simple_text")
+
+    assert :ok = ConversationServer.send_message(server, "hello", ctx.admin)
+    assert_receive {:assistant, _, {:turn_started, turn_id, %{kind: :user, text: "hello"}}}, 5_000
+    assert_receive {:assistant, _, {:text, ^turn_id, _chunk}}, 5_000
+    assert_receive {:assistant, _, {:message, ^turn_id, %{kind: :assistant, text: text}}}, 5_000
+    assert %{kind: :result, outcome: :success} = await_turn()
+
+    assert [:user, :assistant, :result] == Enum.map(rows(ctx.conversation), & &1.kind)
+    assert [1, 2, 3] == Enum.map(rows(ctx.conversation), & &1.seq)
+    assert text =~ "Hello"
+
+    conversation = ConversationServer.conversation(server)
+    assert conversation.turns == 1
+    assert conversation.title == "hello"
+    assert is_binary(conversation.agent_session_id)
+  end
+
+  test "the first turn mints the session, the next resumes it; the page context reaches the prompt",
+       ctx do
+    server = open(ctx, "simple_text")
+
+    context =
+      PageContext.new(
+        tenant_id: ctx.tenant.id,
+        page: :pipelines,
+        pipeline_id: "p-1"
+      )
+
+    :ok = ConversationServer.send_message(server, "one", ctx.admin, context)
+    assert_receive {:assistant_argv, first}, 5_000
+    await_turn()
+    :ok = ConversationServer.send_message(server, "two", ctx.admin)
+    assert_receive {:assistant_argv, second}, 5_000
+    await_turn()
+
+    session = Enum.at(first, Enum.find_index(first, &(&1 == "--session-id")) + 1)
+    assert Enum.at(second, Enum.find_index(second, &(&1 == "--resume")) + 1) == session
+
+    prompt = Enum.at(first, Enum.find_index(first, &(&1 == "--append-system-prompt")) + 1)
+    assert prompt =~ "pipeline p-1"
+    assert prompt =~ "working with Ada"
+    assert prompt =~ "configuration only"
+  end
+
+  test "one turn at a time", ctx do
+    server = open(ctx, "simple_text", sleep_before_result: 5)
+
+    :ok = ConversationServer.send_message(server, "first", ctx.admin)
+
+    assert {:error, :turn_in_progress} =
+             ConversationServer.send_message(server, "second", ctx.admin)
+  end
+
+  test "stop: the turn ends with a stopped result", ctx do
+    server = open(ctx, "simple_text", sleep_before_result: 30)
+
+    :ok = ConversationServer.send_message(server, "go", ctx.admin)
+    assert_receive {:assistant, _, {:message, _, %{kind: :assistant}}}, 5_000
+    ConversationServer.stop_turn(server)
+
+    assert %{kind: :result, outcome: :stopped} = await_turn()
+  end
+
+  test "stopping mid-answer keeps the text streamed so far", ctx do
+    server = open(ctx, "partial_text", sleep_at_end: 30)
+
+    :ok = ConversationServer.send_message(server, "go", ctx.admin)
+    assert_receive {:assistant, _, {:text, _, _}}, 5_000
+    Process.sleep(200)
+    ConversationServer.stop_turn(server)
+    assert %{kind: :result, outcome: :stopped} = await_turn()
+    assert [%{text: text}] = Enum.filter(rows(ctx.conversation), &(&1.kind == :assistant))
+    assert text =~ "Hello"
+  end
+
+  test "a sidebar attaching mid-turn gets the streamed text so far", ctx do
+    server = open(ctx, "simple_text", sleep_before_result: 5)
+
+    :ok = ConversationServer.send_message(server, "go", ctx.admin)
+    assert_receive {:assistant, _, {:text, turn_id, _}}, 5_000
+
+    assert {:ok, %{turn_id: ^turn_id, pending_permission: nil}} =
+             ConversationServer.attach(server, self())
+  end
+
+  test "an idle server with no sidebar stops", ctx do
+    server = open(ctx, "simple_text", idle_ms: 50)
+    ref = Process.monitor(server)
+    assert_receive {:DOWN, ^ref, :process, ^server, :normal}, 2_000
+  end
+
+  test "an attached sidebar keeps it running", ctx do
+    server = open(ctx, "simple_text", idle_ms: 50)
+    {:ok, _} = ConversationServer.attach(server, self())
+    Process.sleep(150)
+    assert Process.alive?(server)
+  end
+
+  test "a message from someone else is refused", ctx do
+    server = open(ctx, "simple_text")
+    other = create_user(%{is_super_admin: true})
+    assert {:error, :not_owner} = ConversationServer.send_message(server, "hi", other)
+  end
+
+  test "without the licence no turn starts", ctx do
+    server = open(ctx, "simple_text")
+
+    Licensing.put_test_override(
+      :features,
+      Map.put(Map.new(Licensing.configured_features()), :assistant, false)
+    )
+
+    assert {:error, :not_available} = ConversationServer.send_message(server, "hi", ctx.admin)
+  end
+
+  test "an unknown agent session is cleared and said so", ctx do
+    {:ok, _} =
+      Conversation.set_agent_session(ctx.conversation, %{agent_session_id: Ecto.UUID.generate()},
+        authorize?: false
+      )
+
+    server = open(ctx, "unknown_session")
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+
+    assert %{kind: :system, text: text} = await_turn()
+    assert text =~ "afresh"
+    assert ConversationServer.conversation(server).agent_session_id == nil
+  end
+
+  test "an agent that fails without a result leaves an error row with its stderr", ctx do
+    server = open(ctx, "no_result_exit_1")
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+
+    assert %{kind: :error, text: text} = await_turn()
+    assert text =~ "exit 1"
+    assert text =~ "stopped unexpectedly"
+  end
+
+  test "the tenant switch re-mints the key in the new tenant", ctx do
+    server = open(ctx, "simple_text")
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+    await_turn()
+
+    [old] = conversation_keys(ctx.conversation)
+    other = create_tenant()
+
+    assert :ok = ConversationServer.switch_tenant(server, other.id, ctx.admin)
+    assert [new] = conversation_keys(ctx.conversation)
+    refute new.id == old.id
+    assert new.tenant_id == other.id
+    assert ConversationServer.conversation(server).tenant_id == other.id
+
+    assert Enum.any?(
+             rows(ctx.conversation),
+             &(&1.kind == :system and &1.text =~ "Now working in")
+           )
+  end
+
+  defp conversation_keys(conversation) do
+    ApiKey
+    |> Ash.read!(authorize?: false)
+    |> Enum.filter(&(&1.conversation_id == conversation.id))
+  end
+
+  test "a proxy tool call: the fake agent calls the real endpoint, the card keeps a preview",
+       ctx do
+    server = open(ctx, "tool_call")
+    :ok = ConversationServer.send_message(server, "list my pipelines", ctx.admin)
+    await_turn()
+
+    assert [tool] = Enum.filter(rows(ctx.conversation), &(&1.kind == :tool_call))
+    assert tool.tool_name == "mcp__reactive_proxy__list_pipelines"
+    assert tool.is_error == false
+    assert tool.result_size > 0
+    assert tool.result_preview =~ "pipelines"
+  end
+
+  test "a delete asks for a card first; a deny keeps it from running", ctx do
+    server = open(ctx, "delete_call")
+    :ok = ConversationServer.send_message(server, "delete it", ctx.admin)
+
+    assert_receive {:assistant, _, {:permission_requested, card}}, 10_000
+    assert card.tool == "mcp__reactive_proxy__delete_pipeline"
+
+    :ok = Permissions.answer(ctx.conversation.id, card.req_id, :deny, ctx.admin)
+    await_turn()
+
+    assert [tool] = Enum.filter(rows(ctx.conversation), &(&1.kind == :tool_call))
+    assert tool.tool_name == "mcp__reactive_proxy__delete_pipeline"
+    assert tool.is_error
+    assert tool.result_preview =~ "Denied"
+  end
+
+  test "a permission card end to end: the fake agent asks, the sidebar allows", ctx do
+    server = open(ctx, "permission_roundtrip")
+    :ok = ConversationServer.send_message(server, "write a file", ctx.admin)
+
+    assert_receive {:assistant, _, {:permission_requested, card}}, 10_000
+    assert card.tool == "Write"
+    assert {:ok, %{pending_permission: ^card}} = ConversationServer.attach(server, self())
+
+    :ok = Permissions.answer(ctx.conversation.id, card.req_id, :allow, ctx.admin)
+    assert %{kind: :result, outcome: :success} = await_turn()
+
+    kinds = Enum.map(rows(ctx.conversation), & &1.kind)
+    assert :permission in kinds
+    assert [%{outcome: :allowed}] = Enum.filter(rows(ctx.conversation), &(&1.kind == :permission))
+  end
+end

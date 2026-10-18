@@ -34,7 +34,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :redaction_enabled,
     :redact_headers,
     :redact_query_params,
-    :redact_body_patterns
+    :redact_body_patterns,
+    :assistant_data_access
   ]
 
   @recording_fields [
@@ -393,6 +394,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
       # still cover future dates — warn on every write path, not just the UI
       change ReactiveProxy.Accounts.Changes.WarnPendingIntervalTransition
 
+      validate {ReactiveProxy.Assistant.Validations.NotByAssistant, fields: @masking_fields}
+
       # Tenant-wide ignore rules can cover candidates of any test — retire them
       # instead of leaving each one to resolve itself when opened
       change {ReactiveProxy.Testing.Changes.SweepCoveredCandidates, scope: :tenant}
@@ -411,6 +414,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
       accept @masking_fields
       require_atomic? false
       description "Update data masking and redaction settings"
+
+      validate {ReactiveProxy.Assistant.Validations.NotByAssistant, fields: @masking_fields}
     end
 
     update :update_recording do
@@ -750,6 +755,14 @@ defmodule ReactiveProxy.Accounts.Tenant do
       description "Allow filtering/searching on masked headers and query parameters"
       default false
       public? true
+    end
+
+    attribute :assistant_data_access, :atom do
+      description "What the in-app assistant may read of this tenant's recorded traffic: config_only (pipelines, tests and settings only; no traffic tools), masked (traffic as a plain member sees it, masked values stay masked), unmasked (what the asking user may see). Default config_only."
+      default :config_only
+      allow_nil? false
+      public? true
+      constraints one_of: [:config_only, :masked, :unmasked]
     end
 
     attribute :ignored_hosts, {:array, :string} do

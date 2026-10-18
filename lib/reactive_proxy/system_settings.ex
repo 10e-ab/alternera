@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.SystemSettings do
   @moduledoc """
   Persistence facade for installation-wide settings that are NOT the licence
-  key — today, just outbound email (SMTP). Mirrors
+  key — outbound email (SMTP) and the assistant's switch and retention. Mirrors
   `ReactiveProxy.Licensing.Store`: wraps the singleton
   `ReactiveProxy.Accounts.InstallationSettings` row so callers never touch
   that resource, its actor, or its policy bypass directly. Every read and
@@ -20,6 +20,17 @@ defmodule ReactiveProxy.SystemSettings do
   changed setting takes effect on the very next call — unlike
   `ReactiveProxy.Licensing`, which snapshots into `persistent_term` because
   `feature_enabled?/1` is on hot paths (every TLS accept, etc).
+
+  ## The assistant settings
+
+  `assistant/0`, `assistant_enabled?/0` and `put_assistant/1` are NOT gated
+  on `:multi_user` (the assistant has its own `:assistant` gate, checked by
+  `ReactiveProxy.Assistant.Availability`). Unlike `email/0` they are cached
+  in `:persistent_term`, because the layout asks `assistant_enabled?/0` on
+  every mount: `put_assistant/1` refreshes the cache, a missing term is
+  read through from the database, and an entry older than 30 seconds is
+  read again so a write on another node of a cluster shows up.
+  `clear_assistant_cache/0` drops it.
 
   ## Test override
 
@@ -109,6 +120,12 @@ defmodule ReactiveProxy.SystemSettings do
 
   @valid_auth_values [:password, :oauth2_client_credentials]
 
+  @type assistant_settings :: %{enabled: boolean(), retention_days: pos_integer()}
+
+  @assistant_defaults %{enabled: true, retention_days: 30}
+  @assistant_cache_key {__MODULE__, :assistant}
+  @assistant_cache_ttl_ms 30_000
+
   @doc """
   The installation's email configuration. No stored row (a fresh install,
   or one where email has never been configured) means disabled — see the
@@ -188,6 +205,137 @@ defmodule ReactiveProxy.SystemSettings do
       )
 
       {:error, :not_licensed}
+    end
+  end
+
+  @doc """
+  The assistant's installation settings: `%{enabled: boolean, retention_days:
+  pos_integer}`. No stored row means the defaults (`enabled: true`,
+  `retention_days: 30`). Served from the `:persistent_term` cache when it is
+  fresh; a database read error is logged, answers the defaults for this call
+  and is not cached.
+  """
+  @spec assistant() :: assistant_settings()
+  def assistant, do: assistant_source()
+
+  @doc """
+  Whether the installation switch for the assistant is on (default: on).
+  This is the switch only — `ReactiveProxy.Assistant.Availability.enabled?/0`
+  adds the licence and the detection of a coding agent.
+  """
+  @spec assistant_enabled?() :: boolean()
+  def assistant_enabled?, do: assistant().enabled
+
+  @doc """
+  Update the assistant's switch and retention. `params` takes `:enabled`
+  (boolean) and `:retention_days` (1..3650), as atoms or strings; a key left
+  out keeps its stored value. Not gated on `:multi_user`. Writes only the two
+  assistant columns, so the licence key and the email configuration are
+  untouched. Refreshes the cache before returning.
+
+  Returns `{:ok, assistant_settings()}` or `{:error, term()}` (logged).
+  """
+  @spec put_assistant(map()) :: {:ok, assistant_settings()} | {:error, term()}
+  def put_assistant(params) when is_map(params) do
+    current = assistant()
+
+    action_params = %{
+      assistant_enabled: fetch_present_value(params, [:enabled, "enabled"], current.enabled),
+      assistant_retention_days:
+        fetch_present_value(params, [:retention_days, "retention_days"], current.retention_days)
+    }
+
+    case InstallationSettings.set_assistant_settings(action_params,
+           actor: actor(),
+           authorize?: false
+         ) do
+      {:ok, row} ->
+        settings = assistant_from_row(row)
+        put_assistant_cache(settings)
+        {:ok, settings}
+
+      {:error, error} = result ->
+        Logger.error("[SystemSettings] failed to update assistant settings: #{inspect(error)}")
+        result
+    end
+  end
+
+  @doc "Drops the cached assistant settings; the next read goes to the database."
+  @spec clear_assistant_cache() :: :ok
+  def clear_assistant_cache do
+    :persistent_term.erase(@assistant_cache_key)
+    :ok
+  end
+
+  defp cached_assistant do
+    case :persistent_term.get(@assistant_cache_key, nil) do
+      {settings, stamp} ->
+        if System.monotonic_time(:millisecond) - :atomics.get(stamp, 1) < @assistant_cache_ttl_ms do
+          settings
+        else
+          reread_assistant(settings)
+        end
+
+      nil ->
+        reread_assistant(@assistant_defaults)
+    end
+  end
+
+  defp reread_assistant(fallback) do
+    case fetch_assistant() do
+      {:ok, settings} ->
+        put_assistant_cache(settings)
+        settings
+
+      :error ->
+        fallback
+    end
+  end
+
+  # Replacing a persistent term makes the VM scan every process, so the term
+  # is only rewritten when the settings changed; a re-read that finds the
+  # same values just moves the timestamp, which lives in an `:atomics` the
+  # term points at.
+  defp put_assistant_cache(settings) do
+    now = System.monotonic_time(:millisecond)
+
+    case :persistent_term.get(@assistant_cache_key, nil) do
+      {^settings, stamp} ->
+        :atomics.put(stamp, 1, now)
+
+      {_previous, stamp} ->
+        :atomics.put(stamp, 1, now)
+        :persistent_term.put(@assistant_cache_key, {settings, stamp})
+
+      nil ->
+        stamp = :atomics.new(1, signed: true)
+        :atomics.put(stamp, 1, now)
+        :persistent_term.put(@assistant_cache_key, {settings, stamp})
+    end
+  end
+
+  defp fetch_assistant do
+    case Ash.read(InstallationSettings, actor: actor(), authorize?: false) do
+      {:ok, [%InstallationSettings{} = row | _]} ->
+        {:ok, assistant_from_row(row)}
+
+      {:ok, []} ->
+        {:ok, @assistant_defaults}
+
+      {:error, error} ->
+        Logger.error("[SystemSettings] failed to fetch assistant settings: #{inspect(error)}")
+        :error
+    end
+  end
+
+  defp assistant_from_row(row) do
+    %{enabled: row.assistant_enabled, retention_days: row.assistant_retention_days}
+  end
+
+  defp fetch_present_value(map, keys, default) do
+    case fetch_present(map, keys) do
+      {:ok, value} -> value
+      :not_present -> default
     end
   end
 
@@ -392,6 +540,7 @@ defmodule ReactiveProxy.SystemSettings do
 
   if @test_overrides do
     @email_pdict_key :reactive_proxy_system_settings_email_override
+    @assistant_pdict_key :reactive_proxy_system_settings_assistant_override
 
     @doc """
     Test-only. Scopes an email-settings override to the calling process and
@@ -399,17 +548,43 @@ defmodule ReactiveProxy.SystemSettings do
     compiled when `config :reactive_proxy, :licensing_test_overrides, true`
     (`config/test.exs`).
     """
-    @spec put_test_override(:email, map()) :: :ok
+    @spec put_test_override(:email | :assistant, map()) :: :ok
     def put_test_override(:email, settings) when is_map(settings) do
       Process.put(@email_pdict_key, settings)
       :ok
     end
 
+    # `:assistant` replaces `assistant/0` (merged over its defaults) for the
+    # calling process tree, so a test can switch the assistant off without
+    # touching the shared `:persistent_term` cache.
+    def put_test_override(:assistant, settings) when is_map(settings) do
+      Process.put(@assistant_pdict_key, settings)
+      :ok
+    end
+
     @doc "Test-only. Drops an override placed by `put_test_override/2`."
-    @spec delete_test_override(:email) :: :ok
+    @spec delete_test_override(:email | :assistant) :: :ok
     def delete_test_override(:email) do
       Process.delete(@email_pdict_key)
       :ok
+    end
+
+    def delete_test_override(:assistant) do
+      Process.delete(@assistant_pdict_key)
+      :ok
+    end
+
+    defp assistant_source do
+      override =
+        case Process.get(@assistant_pdict_key, :__no_override__) do
+          :__no_override__ -> caller_override(@assistant_pdict_key, Process.get(:"$callers", []))
+          value -> {:ok, value}
+        end
+
+      case override do
+        {:ok, value} -> Map.merge(@assistant_defaults, value)
+        nil -> cached_assistant()
+      end
     end
 
     defp settings_source do
@@ -428,28 +603,28 @@ defmodule ReactiveProxy.SystemSettings do
 
     defp test_override do
       case Process.get(@email_pdict_key, :__no_override__) do
-        :__no_override__ -> caller_override(Process.get(:"$callers", []))
+        :__no_override__ -> caller_override(@email_pdict_key, Process.get(:"$callers", []))
         value -> {:ok, value}
       end
     end
 
-    defp caller_override([]), do: nil
+    defp caller_override(_key, []), do: nil
 
-    defp caller_override([pid | rest]) do
+    defp caller_override(key, [pid | rest]) do
       with {:dictionary, dict} <- Process.info(pid, :dictionary),
-           {@email_pdict_key, value} <- List.keyfind(dict, @email_pdict_key, 0) do
+           {^key, value} <- List.keyfind(dict, key, 0) do
         {:ok, value}
       else
-        _ -> caller_override(rest)
+        _ -> caller_override(key, rest)
       end
     end
   else
-    @spec put_test_override(:email, map()) :: no_return()
+    @spec put_test_override(:email | :assistant, map()) :: no_return()
     def put_test_override(_kind, _value) do
       raise "SystemSettings test overrides are only available when :licensing_test_overrides is set"
     end
 
-    @spec delete_test_override(:email) :: no_return()
+    @spec delete_test_override(:email | :assistant) :: no_return()
     def delete_test_override(_kind) do
       raise "SystemSettings test overrides are only available when :licensing_test_overrides is set"
     end
@@ -460,5 +635,7 @@ defmodule ReactiveProxy.SystemSettings do
         settings -> settings
       end
     end
+
+    defp assistant_source, do: cached_assistant()
   end
 end

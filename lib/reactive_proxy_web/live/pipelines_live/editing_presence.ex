@@ -271,7 +271,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
       aria-expanded={to_string(@open?)}
       title={"#{@agent} changed this — show what changed"}
       class={[
-        "pointer-events-auto inline-flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded-full text-xs font-semibold leading-none text-white shadow-sm hover:brightness-110",
+        "pointer-events-auto inline-flex h-5 min-w-0 shrink-[2] items-center gap-1 whitespace-nowrap rounded-full text-xs font-semibold leading-none text-white shadow-sm hover:brightness-110",
         if(@compact, do: "w-5 justify-center", else: "px-2"),
         @color,
         @recent && "editing-mark-pulse"
@@ -298,8 +298,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
           fill="currentColor"
         />
       </svg>
-      <span :if={not @compact} class="max-w-[8rem] truncate">{@agent}</span>
-      <span :if={not @compact} class="font-normal">changed</span>
+      <%!-- In a crowded heading the pill gives way (`min-w-0 shrink-[2]`):
+           the name ellipsizes first, the robot and "changed" stay. --%>
+      <span :if={not @compact} class="min-w-0 max-w-[8rem] truncate">{@agent}</span>
+      <span :if={not @compact} class="shrink-0 font-normal">changed</span>
       <span :if={@compact} class="sr-only">changed by {@agent}</span>
     </button>
     """

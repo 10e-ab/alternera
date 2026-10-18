@@ -24,6 +24,7 @@ defmodule ReactiveProxy.ExportImport.SettingsRoundTripTest do
     mask_query_params: ["session"],
     mask_body_patterns: ["card=\\d+"],
     allow_filter_on_masked_data: true,
+    assistant_data_access: :masked,
     redaction_enabled: true,
     redact_headers: ["authorization"],
     redact_query_params: ["api_key"],

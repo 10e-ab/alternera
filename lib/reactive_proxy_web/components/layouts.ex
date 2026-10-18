@@ -8,6 +8,7 @@ defmodule ReactiveProxyWeb.Layouts do
 
   import ReactiveProxyWeb.Components.CommandPalette
 
+  alias ReactiveProxyWeb.Live.Hooks.AssistantHook
   alias ReactiveProxyWeb.Live.Shared.AdminReturn
   alias ReactiveProxyWeb.ProxyMonitor.UrlHelpers
 
@@ -134,7 +135,8 @@ defmodule ReactiveProxyWeb.Layouts do
     #
     # Sticky, so the navbar stays in view while a page scrolls. z-40 keeps it
     # over page content (the tables' z-10/z-20 column handles) and under every
-    # overlay: modals and toasts are z-50, and the command palette's z-40
+    # overlay: modals are z-50, the assistant sidebar 30 (60 while a dialog is
+    # open), toasts 70 over all of them, and the command palette's z-40
     # backdrop comes later in the document. Sticky elements below it, like the
     # docs sidebars, stick at top-20 or lower to clear its 3.5rem.
     ~H"""
@@ -197,6 +199,31 @@ defmodule ReactiveProxyWeb.Layouts do
         <span x-cloak x-text="shortcutLabel" class="font-mono hidden lg:inline">
           Command K
         </span>
+      </button>
+
+      <%!-- Assistant sidebar toggle (spec 057): super admins, while available --%>
+      <button
+        :if={assistant_sidebar?(@current_user)}
+        type="button"
+        id="assistant-toggle"
+        phx-click="assistant_toggle"
+        data-shortcut="G ?"
+        aria-label="Assistant"
+        aria-pressed={to_string(Map.get(@current_user, :assistant_sidebar_open) == true)}
+        title="Assistant (G ?)"
+        data-palette-section="Actions"
+        class={[
+          "flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs border transition-colors whitespace-nowrap shrink-0",
+          if(Map.get(@current_user, :assistant_sidebar_open) == true,
+            do:
+              "bg-blue-50 text-blue-700 border-blue-200 dark:bg-gray-700 dark:text-blue-300 dark:border-blue-700",
+            else:
+              "text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 border-transparent dark:border-gray-600 hover:bg-gray-200 dark:hover:bg-gray-600 hover:text-gray-900 dark:hover:text-white"
+          )
+        ]}
+      >
+        <.icon name="hero-sparkles" class="w-3.5 h-3.5" />
+        <span class="hidden lg:inline">Assistant</span>
       </button>
 
       <%!-- Navigation (fills remaining space, right-aligned) --%>
@@ -388,16 +415,36 @@ defmodule ReactiveProxyWeb.Layouts do
     <.command_palette />
     <.docs_palette_entries />
 
-    <main class="px-4 py-6 sm:px-6 lg:px-8">
+    <main class={[
+      "px-4 py-6 sm:px-6",
+      if(assistant_sidebar_open?(@current_user), do: "lg:pl-8 lg:pr-[30rem]", else: "lg:px-8")
+    ]}>
       <div class="mx-auto max-w-none space-y-4">
         {render_slot(@inner_block)}
       </div>
     </main>
 
+    <.live_component
+      :if={assistant_sidebar?(@current_user)}
+      module={ReactiveProxyWeb.Components.AssistantSidebar}
+      id="assistant-sidebar"
+      current_user={@current_user}
+    />
+
     <.flash_group flash={@flash} />
     <div id="notification-container" phx-hook="Notification"></div>
     """
   end
+
+  # The assistant sidebar and its toggle (spec 057, D4/D5): a super admin
+  # while the assistant is available. A plain map without the flag (a
+  # component test's user) gets neither.
+  defp assistant_sidebar?(user), do: AssistantHook.offered?(user)
+
+  defp assistant_sidebar_open?(%{assistant_sidebar_open: true} = user),
+    do: assistant_sidebar?(user)
+
+  defp assistant_sidebar_open?(_user), do: false
 
   defp show_navbar_memory? do
     Application.get_env(:reactive_proxy, :show_navbar_memory, false)

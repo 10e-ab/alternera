@@ -171,7 +171,8 @@ defmodule ReactiveProxy.Settings.DefaultsTest do
       assert Map.has_key?(section, :mask_headers)
       assert Map.has_key?(section, :mask_query_params)
       assert Map.has_key?(section, :mask_body_patterns)
-      assert length(Map.keys(section)) == 3
+      assert section.assistant_data_access == :config_only
+      assert length(Map.keys(section)) == 4
     end
 
     test ":redaction returns map with redaction fields" do

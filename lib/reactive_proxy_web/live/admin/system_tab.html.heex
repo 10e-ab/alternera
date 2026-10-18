@@ -1,5 +1,6 @@
 <div id="system-tab" class="space-y-6">
   <div
+    :if={@multi_user?}
     id="system-email-card"
     data-palette-section="Email"
     class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg overflow-hidden"
@@ -347,6 +348,100 @@
           These settings live in the database and apply at once on every instance sharing it.
           There are no environment variables for SMTP.
         </p>
+      </.form>
+    </div>
+  </div>
+
+  <div
+    id="system-assistant-card"
+    data-palette-section="Assistant"
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg overflow-hidden"
+  >
+    <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+      <div class="flex items-center justify-between gap-4">
+        <h2 class="text-lg font-semibold text-gray-900 dark:text-white flex items-center gap-2">
+          Assistant <.help_link topic={:admin_system_assistant} />
+        </h2>
+        <.reactive_badge
+          id="system-assistant-state"
+          variant="pill"
+          color={if @agent_found? and @assistant_saved.enabled, do: "green", else: "gray"}
+          data-state={
+            if @agent_found? and @assistant_saved.enabled, do: "enabled", else: "disabled"
+          }
+        >
+          {if @agent_found? and @assistant_saved.enabled, do: "Offered", else: "Off"}
+        </.reactive_badge>
+      </div>
+    </div>
+
+    <div class="px-6 py-4 text-sm text-gray-700 dark:text-gray-300 space-y-4">
+      <p id="system-assistant-detection">
+        <%= if @agent_found? do %>
+          <.icon name="hero-check-circle" class="w-4 h-4 text-green-600 dark:text-green-400" />
+          Coding agent found: <code class="font-mono">{@agent_executable}</code>
+          <span :if={@agent_version}>(version {@agent_version})</span>
+        <% else %>
+          <.icon
+            name="hero-exclamation-triangle"
+            class="w-4 h-4 text-amber-600 dark:text-amber-400"
+          />
+          No coding agent found on this machine: {agent_reason_text(@agent_reason)}. Install it,
+          sign in, and restart the proxy.
+        <% end %>
+      </p>
+
+      <.form
+        for={@assistant_form}
+        id="system-assistant-form"
+        phx-change="validate_assistant"
+        phx-submit="save_assistant"
+        phx-target={@myself}
+        class="space-y-4 max-w-2xl"
+      >
+        <div>
+          <.input
+            field={@assistant_form[:enabled]}
+            id="system-assistant-enabled"
+            type="checkbox"
+            label="Offer the assistant to super admins"
+            disabled={not @agent_found?}
+          />
+          <p
+            :if={not @agent_found?}
+            id="system-assistant-enabled-note"
+            class="text-xs text-gray-500 dark:text-gray-300 mt-1"
+          >
+            The switch takes effect once a coding agent is found.
+          </p>
+        </div>
+
+        <div class="max-w-xs">
+          <.input
+            field={@assistant_form[:retention_days]}
+            id="system-assistant-retention-days"
+            type="number"
+            min="1"
+            max="3650"
+            label="Keep conversations for"
+          />
+          <p class="text-xs text-gray-500 dark:text-gray-300">
+            Days. Conversations unused for this long are removed with their messages.
+          </p>
+          <p
+            :if={@assistant_errors[:retention_days]}
+            id="system-assistant-retention-days-error"
+            class="text-sm text-red-600 dark:text-red-400"
+          >
+            {@assistant_errors[:retention_days]}
+          </p>
+        </div>
+
+        <div data-palette-section="Actions">
+          <.reactive_button type="submit" id="system-assistant-save">
+            Save
+          </.reactive_button>
+        </div>
       </.form>
     </div>
   </div>

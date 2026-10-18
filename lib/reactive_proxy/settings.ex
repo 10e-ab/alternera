@@ -130,6 +130,17 @@ defmodule ReactiveProxy.Settings do
   end
 
   @doc """
+  What the in-app assistant may read of `tenant_id`'s recorded traffic:
+  `:config_only` (the default; no traffic tools), `:masked` or `:unmasked`.
+  Read from the same cache as the other masking settings.
+  """
+  @spec get_assistant_data_access(String.t() | nil) :: :config_only | :masked | :unmasked
+  def get_assistant_data_access(tenant_id \\ nil) do
+    settings = get_settings(tenant_id)
+    Map.get(settings, :assistant_data_access, :config_only)
+  end
+
+  @doc """
   Whether a search may match masked values for `tenant_id`, right now.
 
   `allow_filter_on_masked_data` is the licensed `:masking_access` feature

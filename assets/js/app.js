@@ -41,6 +41,8 @@ import EditorColumns from "./hooks/editor_columns";
 import EditingFocus from "./hooks/editing_focus";
 import RememberCollapse from "./hooks/remember_collapse";
 import DocsHash from "./hooks/docs_hash";
+import AssistantTranscript from "./hooks/assistant_transcript";
+import AssistantInput from "./hooks/assistant_input";
 import { initKeyboardShortcuts, addTabShortcutHints } from "./hooks/keyboard_shortcuts";
 import { initLiveLinkUrls } from "./hooks/live_link_urls";
 import { reindentJson } from "./json_reindent";
@@ -1126,7 +1128,9 @@ const ensureToastRegion = () => {
     region.id = "toast-region";
     // pointer-events-none so the empty column never swallows clicks; each toast
     // turns them back on for itself.
-    region.className = "fixed top-4 right-4 z-50 flex flex-col items-end gap-2 max-w-md pointer-events-none";
+    // z-[70]: over everything, modals (z-50) and the assistant sidebar
+    // included, which is lifted to 60 while a dialog is open (app.css).
+    region.className = "fixed top-4 right-4 z-[70] flex flex-col items-end gap-2 max-w-md pointer-events-none";
     region.setAttribute("role", "region");
     region.setAttribute("aria-label", "Notifications");
     region.setAttribute("aria-live", "polite");
@@ -2387,6 +2391,8 @@ const liveSocket = new LiveSocket("/live", Socket, {
     EditingFocus: EditingFocus,
     RememberCollapse: RememberCollapse,
     DocsHash: DocsHash,
+    AssistantTranscript: AssistantTranscript,
+    AssistantInput: AssistantInput,
     OverflowTabs: OverflowTabs,
     VariableInput: VariableInput,
     SuggestInput: SuggestInput,

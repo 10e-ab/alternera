@@ -1,0 +1,870 @@
+defmodule ReactiveProxyWeb.Components.AssistantSidebar do
+  @moduledoc """
+  The assistant sidebar (spec 057, R8, contracts/sidebar-events.md): a fixed
+  right panel that `ReactiveProxyWeb.Layouts.app/1` renders for a super admin
+  while the assistant is available, on every page.
+
+  ## State
+
+  Nothing is loaded while the panel is closed or the socket is not
+  connected. On opening it reads the user's conversations and shows the most
+  recently used one (opening another touches it, so it stays the current one
+  on the next page): it opens the conversation's server
+  (`Assistant.Conversations.open/2`, lookup-or-start), subscribes the
+  LiveView to its topic (`Live.Hooks.AssistantHook.subscribe/1`), attaches
+  (`ConversationServer.attach/2`, which returns the turn in progress, the
+  text streamed so far and an open permission card) and reads the
+  transcript (`Assistant.Message.for_conversation/2`). A page navigated to
+  mid-turn therefore picks up where the last one was.
+
+  ## Updates
+
+  * `assistant_event: {conversation_id, event}` — from the LiveView's
+    `:assistant_info` hook; rows are upserted by id, the permission card and
+    the running turn are tracked. Streamed text never comes here: the hook
+    pushes it straight to the `AssistantTranscript` JS hook on the
+    `phx-update="ignore"` element, which renders the text of the current
+    turn until the `:assistant` row replaces it.
+  * `action: {:send, text, page_context}` — the form's submit, which goes to
+    the LiveView first for its page context. Starts a conversation when
+    there is none, moves the conversation to the page's tenant when they
+    differ (FR-016), then `ConversationServer.send_message/4`; a refusal
+    while a turn runs shows the "wait" notice (FR-009).
+
+  The component's own events: stop, permission (allow/deny), new, open and
+  delete conversation, and the conversation list toggle.
+  """
+
+  use ReactiveProxyWeb, :live_component
+
+  require Logger
+
+  alias ReactiveProxy.Accounts.TenantCache
+  alias ReactiveProxy.Assistant.Conversation
+  alias ReactiveProxy.Assistant.Conversations
+  alias ReactiveProxy.Assistant.ConversationServer
+  alias ReactiveProxy.Assistant.Message
+  alias ReactiveProxy.Assistant.Permissions
+  alias ReactiveProxyWeb.Live.Hooks.AssistantHook
+
+  @proxy_tool_prefix "mcp__reactive_proxy__"
+
+  @impl true
+  def mount(socket) do
+    {:ok,
+     socket
+     |> assign(:loaded?, false)
+     |> assign(:open?, false)
+     |> assign(:conversations, [])
+     |> assign(:show_list?, false)
+     |> reset_conversation()
+     |> assign(:form, to_form(%{"text" => ""}, as: :assistant))}
+  end
+
+  defp reset_conversation(socket) do
+    socket
+    |> assign(:conversation, nil)
+    |> assign(:tenant_name, nil)
+    |> assign(:server, nil)
+    |> assign(:messages, [])
+    |> assign(:turn_id, nil)
+    |> assign(:streamed_text, "")
+    |> assign(:pending, nil)
+    |> assign(:notice, nil)
+  end
+
+  @impl true
+  def update(%{assistant_event: {conversation_id, event}}, socket) do
+    case socket.assigns.conversation do
+      %{id: ^conversation_id} -> {:ok, apply_event(socket, event)}
+      _ -> {:ok, socket}
+    end
+  end
+
+  def update(%{action: {:send, text, page_context}}, socket) do
+    {:ok, send_text(socket, text, page_context)}
+  end
+
+  def update(assigns, socket) do
+    user = assigns.current_user
+    open? = Map.get(user, :assistant_sidebar_open) == true
+
+    socket =
+      socket
+      |> assign(:current_user, user)
+      |> assign(:open?, open?)
+
+    socket =
+      cond do
+        open? and not socket.assigns.loaded? and connected?(socket) -> load(socket)
+        not open? and socket.assigns.loaded? -> unload(socket)
+        true -> socket
+      end
+
+    {:ok, socket}
+  end
+
+  # --- Loading --------------------------------------------------------------
+
+  defp load(socket) do
+    conversations = Conversations.list_mine(socket.assigns.current_user)
+    socket = socket |> assign(:loaded?, true) |> assign(:conversations, conversations)
+
+    case conversations do
+      [conversation | _] -> show(socket, conversation)
+      [] -> socket
+    end
+  end
+
+  defp unload(socket) do
+    socket
+    |> leave()
+    |> assign(:loaded?, false)
+    |> assign(:conversations, [])
+    |> assign(:show_list?, false)
+  end
+
+  defp leave(socket) do
+    %{conversation: conversation, server: server} = socket.assigns
+
+    if conversation, do: AssistantHook.unsubscribe(conversation.id)
+    if server && Process.alive?(server), do: ConversationServer.detach(server, self())
+
+    reset_conversation(socket)
+  end
+
+  defp show(socket, conversation) do
+    socket = leave(socket)
+    user = socket.assigns.current_user
+
+    # Subscribed before attaching, so nothing between the snapshot and the
+    # subscription is lost.
+    AssistantHook.subscribe(conversation.id)
+
+    with {:ok, server} <- Conversations.open(conversation.id),
+         {:ok, snapshot} <- ConversationServer.attach(server, self()),
+         {:ok, messages} <- Message.for_conversation(conversation.id, actor: user) do
+      socket
+      |> assign(:conversation, conversation)
+      |> assign(:tenant_name, tenant_name(conversation.tenant_id))
+      |> assign(:server, server)
+      |> assign(:messages, messages)
+      |> assign(:turn_id, snapshot.turn_id)
+      |> assign(:streamed_text, snapshot.streamed_text)
+      |> assign(:pending, snapshot.pending_permission)
+    else
+      {:error, error} ->
+        Logger.error(
+          "[Assistant] conversation #{conversation.id} could not be shown: #{inspect(error)}"
+        )
+
+        AssistantHook.unsubscribe(conversation.id)
+
+        socket
+        |> assign(:conversation, nil)
+        |> assign(:notice, {:error, "This conversation could not be opened."})
+    end
+  end
+
+  defp tenant_name(nil), do: nil
+
+  defp tenant_name(tenant_id) do
+    case TenantCache.fetch(tenant_id) do
+      {:ok, tenant} -> tenant.name
+      {:error, _error} -> nil
+    end
+  end
+
+  # --- Server events ----------------------------------------------------------
+
+  defp apply_event(socket, {:turn_started, turn_id, row}) do
+    socket
+    |> assign(:turn_id, turn_id)
+    |> assign(:streamed_text, "")
+    |> assign(:notice, nil)
+    |> upsert(row)
+  end
+
+  defp apply_event(socket, {:message, _turn_id, row}), do: upsert(socket, row)
+  defp apply_event(socket, {:message_updated, _turn_id, row}), do: upsert(socket, row)
+
+  defp apply_event(socket, {:permission_requested, card}), do: assign(socket, :pending, card)
+
+  defp apply_event(socket, {:permission_resolved, req_id, _outcome, row}) do
+    socket =
+      case socket.assigns.pending do
+        %{req_id: ^req_id} -> assign(socket, :pending, nil)
+        _ -> socket
+      end
+
+    upsert(socket, row)
+  end
+
+  defp apply_event(socket, {:turn_finished, _turn_id, row}) do
+    socket
+    |> assign(:turn_id, nil)
+    |> assign(:pending, nil)
+    |> upsert(row)
+  end
+
+  defp apply_event(socket, {:conversation_changed, %Conversation{} = conversation}) do
+    conversations =
+      Enum.map(socket.assigns.conversations, fn
+        %{id: id} when id == conversation.id -> conversation
+        other -> other
+      end)
+
+    socket
+    |> assign(:conversation, conversation)
+    |> assign(:conversations, conversations)
+    |> assign(:tenant_name, tenant_name(conversation.tenant_id))
+  end
+
+  defp apply_event(socket, _event), do: socket
+
+  defp upsert(socket, nil), do: socket
+
+  defp upsert(socket, %Message{} = row) do
+    messages = socket.assigns.messages
+
+    messages =
+      if Enum.any?(messages, &(&1.id == row.id)),
+        do: Enum.map(messages, &if(&1.id == row.id, do: row, else: &1)),
+        else: messages ++ [row]
+
+    assign(socket, :messages, messages)
+  end
+
+  # --- Sending ------------------------------------------------------------------
+
+  defp send_text(socket, text, page_context) do
+    if String.trim(text) == "" do
+      socket
+    else
+      case prepare(socket, page_context) do
+        {:ok, socket} -> deliver(socket, text, page_context)
+        {:error, :turn_in_progress, socket} -> assign(socket, :notice, :busy)
+        {:error, reason, socket} -> send_failed(socket, reason)
+      end
+    end
+  end
+
+  defp prepare(socket, page_context) do
+    with {:ok, socket} <- ensure_conversation(socket, page_context) do
+      ensure_tenant(socket, page_context)
+    end
+  catch
+    :exit, reason ->
+      Logger.error("[Assistant] the conversation's server did not answer: #{inspect(reason)}")
+      {:error, :server_exit, assign(socket, :server, nil)}
+  end
+
+  defp deliver(socket, text, page_context) do
+    %{server: server, current_user: user} = socket.assigns
+
+    case ConversationServer.send_message(server, text, user, page_context) do
+      :ok -> socket |> assign(:notice, nil) |> push_event("assistant:sent", %{})
+      {:error, :turn_in_progress} -> assign(socket, :notice, :busy)
+      {:error, :empty} -> socket
+      {:error, reason} -> send_failed(socket, reason)
+    end
+  catch
+    :exit, reason ->
+      Logger.error("[Assistant] the conversation's server did not answer: #{inspect(reason)}")
+      socket |> assign(:server, nil) |> send_failed(:server_exit)
+  end
+
+  defp send_failed(socket, reason) do
+    Logger.error(
+      "[Assistant] message of user #{socket.assigns.current_user.id} not sent: #{inspect(reason)}"
+    )
+
+    text =
+      case reason do
+        :not_available -> "The assistant is not available right now."
+        _ -> "The message could not be sent. See the server log for details."
+      end
+
+    assign(socket, :notice, {:error, text})
+  end
+
+  defp ensure_conversation(%{assigns: %{conversation: nil}} = socket, page_context) do
+    user = socket.assigns.current_user
+    tenant_id = page_context.tenant_id || user.current_tenant_id
+
+    case Conversations.start(user, tenant_id) do
+      {:ok, conversation} ->
+        socket =
+          socket
+          |> assign(:conversations, [conversation | socket.assigns.conversations])
+          |> show(conversation)
+
+        if socket.assigns.server, do: {:ok, socket}, else: {:error, :not_opened, socket}
+
+      {:error, error} ->
+        {:error, error, socket}
+    end
+  end
+
+  defp ensure_conversation(socket, _page_context) do
+    server = socket.assigns.server
+
+    if server && Process.alive?(server) do
+      {:ok, socket}
+    else
+      # The server stopped (a crash): open it again and catch up.
+      socket = show(socket, socket.assigns.conversation)
+      if socket.assigns.server, do: {:ok, socket}, else: {:error, :not_opened, socket}
+    end
+  end
+
+  defp ensure_tenant(socket, %{tenant_id: tenant_id}) when is_binary(tenant_id) do
+    %{conversation: conversation, server: server, current_user: user} = socket.assigns
+
+    if conversation.tenant_id == tenant_id do
+      {:ok, socket}
+    else
+      case ConversationServer.switch_tenant(server, tenant_id, user) do
+        :ok -> {:ok, socket}
+        {:error, :turn_in_progress} -> {:error, :turn_in_progress, socket}
+        {:error, reason} -> {:error, {:switch_tenant, reason}, socket}
+      end
+    end
+  end
+
+  defp ensure_tenant(socket, _page_context), do: {:ok, socket}
+
+  # --- Component events -----------------------------------------------------------
+
+  @impl true
+  def handle_event("stop", _params, socket) do
+    if socket.assigns.server, do: ConversationServer.stop_turn(socket.assigns.server)
+    {:noreply, socket}
+  end
+
+  def handle_event("permission", %{"req" => req_id, "decision" => decision}, socket)
+      when decision in ["allow", "deny"] do
+    %{conversation: conversation, current_user: user} = socket.assigns
+    decision = if decision == "allow", do: :allow, else: :deny
+
+    socket =
+      case conversation && Permissions.answer(conversation.id, req_id, decision, user) do
+        :ok ->
+          socket
+
+        {:error, reason} ->
+          Logger.warning("[Assistant] permission #{req_id} not answered: #{inspect(reason)}")
+          assign(socket, :notice, {:error, "The answer did not reach the assistant."})
+
+        nil ->
+          socket
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("toggle_list", _params, socket) do
+    {:noreply, assign(socket, :show_list?, not socket.assigns.show_list?)}
+  end
+
+  def handle_event("new_conversation", _params, socket) do
+    # The next message starts it: no empty conversations are stored.
+    {:noreply, socket |> leave() |> assign(:show_list?, false)}
+  end
+
+  def handle_event("open_conversation", %{"id" => id}, socket) do
+    user = socket.assigns.current_user
+
+    socket =
+      case Enum.find(socket.assigns.conversations, &(&1.id == id)) do
+        nil ->
+          Logger.warning("[Assistant] user #{user.id} opened unknown conversation #{id}")
+          socket
+
+        conversation ->
+          conversation =
+            case Conversation.touch(conversation, actor: user) do
+              {:ok, touched} ->
+                touched
+
+              {:error, error} ->
+                Logger.error("[Assistant] conversation #{id} not touched: #{inspect(error)}")
+                conversation
+            end
+
+          socket
+          |> assign(:conversations, [
+            conversation | Enum.reject(socket.assigns.conversations, &(&1.id == id))
+          ])
+          |> show(conversation)
+      end
+
+    {:noreply, assign(socket, :show_list?, false)}
+  end
+
+  def handle_event("delete_conversation", %{"id" => id}, socket) do
+    user = socket.assigns.current_user
+    current? = match?(%{id: ^id}, socket.assigns.conversation)
+    socket = if current?, do: leave(socket), else: socket
+
+    socket =
+      case Conversations.delete(id, user) do
+        :ok ->
+          assign(
+            socket,
+            :conversations,
+            Enum.reject(socket.assigns.conversations, &(&1.id == id))
+          )
+
+        {:error, error} ->
+          Logger.error("[Assistant] conversation #{id} not deleted: #{inspect(error)}")
+          assign(socket, :notice, {:error, "The conversation could not be deleted."})
+      end
+
+    {:noreply, socket}
+  end
+
+  # --- Rendering --------------------------------------------------------------------
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <aside
+      id="assistant-sidebar"
+      class={[
+        "fixed right-0 top-14 bottom-0 z-30 w-full sm:w-[28rem] flex-col",
+        "bg-white dark:bg-gray-900 border-l border-gray-200 dark:border-gray-700 shadow-lg",
+        if(@open?, do: "flex", else: "hidden")
+      ]}
+      aria-label="Assistant"
+      data-state={if @open?, do: "open", else: "closed"}
+      data-palette-exclude
+    >
+      <%= if @open? do %>
+        <header class="flex items-center gap-2 px-4 h-12 border-b border-gray-200 dark:border-gray-700 shrink-0">
+          <.icon name="hero-sparkles" class="w-4 h-4 text-blue-600 dark:text-blue-400" />
+          <h2 class="text-sm font-semibold text-gray-900 dark:text-white flex items-center gap-1">
+            Assistant <.help_link topic={:assistant} />
+          </h2>
+          <div class="ml-auto flex items-center gap-1">
+            <button
+              type="button"
+              id="assistant-conversations-toggle"
+              phx-click="toggle_list"
+              phx-target={@myself}
+              class="p-1.5 rounded-md text-gray-500 hover:text-gray-800 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-white dark:hover:bg-gray-800"
+              title="Conversations"
+              aria-label="Conversations"
+              aria-expanded={to_string(@show_list?)}
+            >
+              <.icon name="hero-queue-list" class="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              id="assistant-new-conversation"
+              phx-click="new_conversation"
+              phx-target={@myself}
+              class="p-1.5 rounded-md text-gray-500 hover:text-gray-800 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-white dark:hover:bg-gray-800"
+              title="New conversation"
+              aria-label="New conversation"
+            >
+              <.icon name="hero-plus" class="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              id="assistant-close"
+              phx-click="assistant_toggle"
+              class="p-1.5 rounded-md text-gray-500 hover:text-gray-800 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-white dark:hover:bg-gray-800"
+              title="Close the assistant"
+              aria-label="Close the assistant"
+            >
+              <.icon name="hero-x-mark" class="w-4 h-4" />
+            </button>
+          </div>
+        </header>
+
+        <div
+          :if={@conversation}
+          id="assistant-conversation-heading"
+          class="px-4 py-2 border-b border-gray-200 dark:border-gray-700 text-xs text-gray-600 dark:text-gray-300 shrink-0"
+        >
+          <div class="font-medium text-gray-900 dark:text-gray-100 truncate">
+            {@conversation.title || "New conversation"}
+          </div>
+          <div id="assistant-tenant">
+            Working in tenant {@tenant_name || @conversation.tenant_id}
+          </div>
+        </div>
+
+        <ul
+          :if={@show_list?}
+          id="assistant-conversations"
+          class="border-b border-gray-200 dark:border-gray-700 max-h-64 overflow-y-auto divide-y divide-gray-100 dark:divide-gray-800 shrink-0"
+        >
+          <li :if={@conversations == []} class="px-4 py-3 text-sm text-gray-500 dark:text-gray-400">
+            No conversations yet.
+          </li>
+          <li
+            :for={conversation <- @conversations}
+            id={"assistant-conversation-item-#{conversation.id}"}
+            class={[
+              "flex items-center gap-2 px-4 py-2 text-sm",
+              @conversation && @conversation.id == conversation.id &&
+                "bg-gray-50 dark:bg-gray-800"
+            ]}
+          >
+            <button
+              type="button"
+              id={"assistant-conversation-#{conversation.id}"}
+              phx-click="open_conversation"
+              phx-value-id={conversation.id}
+              phx-target={@myself}
+              class="flex-1 min-w-0 text-left truncate text-gray-800 dark:text-gray-200 hover:underline"
+            >
+              {conversation.title || "New conversation"}
+            </button>
+            <button
+              type="button"
+              id={"assistant-delete-#{conversation.id}"}
+              phx-click="delete_conversation"
+              phx-value-id={conversation.id}
+              phx-target={@myself}
+              data-confirm="Delete this conversation and its messages?"
+              class="p-1 rounded text-gray-400 hover:text-red-600 dark:hover:text-red-400"
+              title="Delete conversation"
+              aria-label="Delete conversation"
+            >
+              <.icon name="hero-trash" class="w-4 h-4" />
+            </button>
+          </li>
+        </ul>
+
+        <div id="assistant-transcript" class="flex-1 overflow-y-auto px-4 py-3 space-y-3 text-sm">
+          <p
+            :if={@conversation == nil}
+            id="assistant-empty"
+            class="text-gray-500 dark:text-gray-400"
+          >
+            Ask about what you see on this page: a pipeline, a test, an exchange. The assistant
+            works through the proxy's own tools at your role in the current tenant.
+          </p>
+
+          <%= for row <- @messages, show_row?(row, @pending) do %>
+            <.transcript_row row={row} />
+          <% end %>
+
+          <div
+            :if={@conversation}
+            id={"assistant-stream-#{@conversation.id}"}
+            phx-hook="AssistantTranscript"
+            phx-update="ignore"
+            data-turn={@turn_id}
+            class="whitespace-pre-wrap text-gray-900 dark:text-gray-100 empty:hidden"
+          >
+            {@streamed_text}
+          </div>
+
+          <.permission_card :if={@pending} card={@pending} myself={@myself} />
+
+          <p
+            :if={@turn_id}
+            id="assistant-working"
+            class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400"
+          >
+            <.icon name="hero-arrow-path" class="w-3.5 h-3.5 animate-spin" /> Working…
+          </p>
+        </div>
+
+        <div class="border-t border-gray-200 dark:border-gray-700 px-4 py-3 space-y-2 shrink-0">
+          <.callout :if={@notice == :busy} id="assistant-busy-notice" kind={:info} size={:sm}>
+            Wait for the current answer, or stop it, before sending the next message.
+          </.callout>
+          <.callout
+            :if={match?({:error, _}, @notice)}
+            id="assistant-error-notice"
+            kind={:error}
+            size={:sm}
+          >
+            {elem(@notice, 1)}
+          </.callout>
+
+          <.form for={@form} id="assistant-form" phx-submit="assistant_send" class="space-y-2">
+            <%!-- A plain textarea rather than <.input>: the input component's
+                 textarea has no padding and takes no class of its own. --%>
+            <textarea
+              id="assistant-input"
+              name={@form[:text].name}
+              rows="3"
+              placeholder="Ask the assistant…"
+              autocomplete="off"
+              aria-label="Message to the assistant"
+              phx-hook="AssistantInput"
+              class="block w-full min-h-[5rem] resize-y rounded-lg border border-zinc-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm leading-6 text-zinc-900 dark:text-zinc-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            >{Phoenix.HTML.Form.normalize_value("textarea", @form[:text].value)}</textarea>
+            <div class="flex items-center justify-end gap-2">
+              <p id="assistant-input-hint" class="mr-auto text-xs text-gray-500 dark:text-gray-400">
+                Enter to send, Shift+Enter for a new line
+              </p>
+              <.reactive_button
+                :if={@turn_id}
+                type="button"
+                id="assistant-stop"
+                variant="secondary"
+                size="sm"
+                phx-click="stop"
+                phx-target={@myself}
+              >
+                Stop
+              </.reactive_button>
+              <.reactive_button type="submit" id="assistant-send" size="sm">
+                Send
+              </.reactive_button>
+            </div>
+          </.form>
+        </div>
+      <% end %>
+    </aside>
+    """
+  end
+
+  # The open card stands in for its own row.
+  defp show_row?(%{kind: :permission, id: id}, %{message_id: id}), do: false
+  defp show_row?(_row, _pending), do: true
+
+  attr :row, Message, required: true
+
+  defp transcript_row(%{row: %{kind: :user}} = assigns) do
+    ~H"""
+    <div id={"assistant-msg-#{@row.id}"} data-kind="user" class="flex justify-end">
+      <div class="max-w-[85%] rounded-lg px-3 py-2 bg-blue-50 dark:bg-gray-800 text-gray-900 dark:text-gray-100 whitespace-pre-wrap">
+        {@row.text}
+      </div>
+    </div>
+    """
+  end
+
+  defp transcript_row(%{row: %{kind: :assistant}} = assigns) do
+    ~H"""
+    <div
+      id={"assistant-msg-#{@row.id}"}
+      data-kind="assistant"
+      class="whitespace-pre-wrap text-gray-900 dark:text-gray-100"
+    >
+      {@row.text}
+    </div>
+    """
+  end
+
+  defp transcript_row(%{row: %{kind: :tool_call}} = assigns) do
+    ~H"""
+    <div
+      id={"assistant-msg-#{@row.id}"}
+      data-kind="tool_call"
+      data-error={to_string(@row.is_error)}
+      class={[
+        "rounded-md border border-gray-200 dark:border-gray-700 border-l-4 px-3 py-2 text-xs",
+        "bg-white dark:bg-gray-900/60",
+        if(@row.is_error, do: "border-l-red-500", else: "border-l-gray-400 dark:border-l-gray-500")
+      ]}
+    >
+      <div class="flex items-center gap-1.5 font-medium text-gray-800 dark:text-gray-200">
+        <.icon
+          name={if @row.is_error, do: "hero-exclamation-circle", else: "hero-wrench-screwdriver"}
+          class={[
+            "w-3.5 h-3.5",
+            if(@row.is_error, do: "text-red-600 dark:text-red-400", else: "text-gray-500")
+          ]}
+        />
+        <span class="font-mono">{tool_label(@row.tool_name)}</span>
+        <span :if={@row.is_error} class="text-red-600 dark:text-red-400">failed</span>
+      </div>
+      <div :if={@row.input_summary} class="mt-0.5 font-mono text-gray-600 dark:text-gray-400 truncate">
+        {@row.input_summary}
+      </div>
+      <details :if={@row.result_preview} class="mt-1">
+        <summary class="cursor-pointer text-gray-500 dark:text-gray-400">
+          Result{if @row.result_size, do: " (#{format_size(@row.result_size)})", else: ""}
+        </summary>
+        <pre class="mt-1 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-gray-700 dark:text-gray-300">{@row.result_preview}</pre>
+      </details>
+    </div>
+    """
+  end
+
+  defp transcript_row(%{row: %{kind: :permission}} = assigns) do
+    ~H"""
+    <div
+      id={"assistant-msg-#{@row.id}"}
+      data-kind="permission"
+      data-outcome={@row.outcome}
+      class="text-xs text-gray-600 dark:text-gray-400 flex items-center gap-1.5"
+    >
+      <.icon name="hero-shield-check" class="w-3.5 h-3.5" />
+      <span>
+        <span class="font-mono">{tool_label(@row.tool_name)}</span>
+        <span :if={@row.input_summary} class="font-mono">{@row.input_summary}</span>
+        — {permission_outcome(@row.outcome)}
+      </span>
+    </div>
+    """
+  end
+
+  defp transcript_row(%{row: %{kind: :result, outcome: outcome}} = assigns)
+       when outcome in [:success, :stopped] do
+    ~H"""
+    <div
+      id={"assistant-msg-#{@row.id}"}
+      data-kind="result"
+      data-outcome={@row.outcome}
+      class="text-xs text-gray-500 dark:text-gray-400"
+    >
+      {result_line(@row)}
+    </div>
+    """
+  end
+
+  defp transcript_row(%{row: %{kind: kind}} = assigns) when kind in [:result, :error] do
+    ~H"""
+    <.callout id={"assistant-msg-#{@row.id}"} data-kind={@row.kind} kind={:error} size={:sm}>
+      <p class="whitespace-pre-wrap">{@row.text || "The turn ended with an error."}</p>
+    </.callout>
+    """
+  end
+
+  defp transcript_row(assigns) do
+    ~H"""
+    <.callout id={"assistant-msg-#{@row.id}"} data-kind="system" kind={:info} size={:sm}>
+      {@row.text}
+    </.callout>
+    """
+  end
+
+  attr :card, :map, required: true
+  attr :myself, :any, required: true
+
+  defp permission_card(assigns) do
+    ~H"""
+    <div
+      id="assistant-permission-card"
+      data-req={@card.req_id}
+      class="rounded-md bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-amber-500 px-3 py-2 space-y-2"
+    >
+      <div class="flex items-center gap-1.5 text-sm font-medium text-gray-900 dark:text-gray-100">
+        <.icon name="hero-hand-raised" class="w-4 h-4 text-amber-600 dark:text-amber-400" />
+        The assistant asks to use
+        <span id="assistant-permission-tool" class="font-mono">{@card.tool}</span>
+      </div>
+      <div
+        :if={@card.target}
+        id="assistant-permission-target"
+        class="font-mono text-xs text-gray-700 dark:text-gray-300 break-all"
+      >
+        {@card.target}
+      </div>
+      <.permission_change change={@card.change} />
+      <div class="flex items-center gap-2">
+        <span class="text-xs text-gray-500 dark:text-gray-400">
+          Denied automatically in
+          <time
+            id={"assistant-countdown-#{@card.req_id}"}
+            phx-update="ignore"
+            datetime={DateTime.to_iso8601(@card.expires_at)}
+            data-countdown
+          >{countdown(@card.expires_at)}</time>
+        </span>
+        <div class="ml-auto flex gap-2">
+          <.reactive_button
+            type="button"
+            id="assistant-permission-deny"
+            variant="secondary"
+            size="sm"
+            phx-click="permission"
+            phx-value-req={@card.req_id}
+            phx-value-decision="deny"
+            phx-target={@myself}
+          >
+            Deny
+          </.reactive_button>
+          <.reactive_button
+            type="button"
+            id="assistant-permission-allow"
+            size="sm"
+            phx-click="permission"
+            phx-value-req={@card.req_id}
+            phx-value-decision="allow"
+            phx-target={@myself}
+          >
+            Allow
+          </.reactive_button>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  attr :change, :any, required: true
+
+  defp permission_change(%{change: %{old: _old, new: _new}} = assigns) do
+    ~H"""
+    <div id="assistant-permission-diff" class="space-y-1 text-[11px] font-mono">
+      <pre class="max-h-40 overflow-auto whitespace-pre-wrap rounded px-2 py-1 border-l-4 border-l-red-500 bg-gray-50 dark:bg-gray-800 text-gray-800 dark:text-gray-200">{@change.old}</pre>
+      <pre class="max-h-40 overflow-auto whitespace-pre-wrap rounded px-2 py-1 border-l-4 border-l-green-500 bg-gray-50 dark:bg-gray-800 text-gray-800 dark:text-gray-200">{@change.new}</pre>
+    </div>
+    """
+  end
+
+  defp permission_change(%{change: %{content: _content}} = assigns) do
+    ~H"""
+    <pre
+      id="assistant-permission-diff"
+      class="max-h-48 overflow-auto whitespace-pre-wrap rounded px-2 py-1 border-l-4 border-l-green-500 bg-gray-50 dark:bg-gray-800 text-[11px] font-mono text-gray-800 dark:text-gray-200"
+    >{@change.content}</pre>
+    """
+  end
+
+  defp permission_change(%{change: %{edits: edits}} = assigns) when is_list(edits) do
+    ~H"""
+    <div id="assistant-permission-diff" class="space-y-2 text-[11px] font-mono">
+      <div :for={edit <- @change.edits} class="space-y-1">
+        <pre class="max-h-32 overflow-auto whitespace-pre-wrap rounded px-2 py-1 border-l-4 border-l-red-500 bg-gray-50 dark:bg-gray-800 text-gray-800 dark:text-gray-200">{edit["old_string"]}</pre>
+        <pre class="max-h-32 overflow-auto whitespace-pre-wrap rounded px-2 py-1 border-l-4 border-l-green-500 bg-gray-50 dark:bg-gray-800 text-gray-800 dark:text-gray-200">{edit["new_string"]}</pre>
+      </div>
+    </div>
+    """
+  end
+
+  defp permission_change(assigns), do: ~H""
+
+  defp tool_label(nil), do: "tool"
+  defp tool_label(@proxy_tool_prefix <> name), do: name
+  defp tool_label(name), do: name
+
+  defp permission_outcome(:pending), do: "waiting for an answer"
+  defp permission_outcome(:allowed), do: "allowed"
+  defp permission_outcome(:denied), do: "denied"
+  defp permission_outcome(:timed_out), do: "no answer in time, denied"
+  defp permission_outcome(other), do: to_string(other)
+
+  defp result_line(%{outcome: :stopped}), do: "Stopped."
+
+  defp result_line(%{stats: %{} = stats}) do
+    case stats["duration_ms"] || stats[:duration_ms] do
+      ms when is_integer(ms) -> "Done in #{Float.round(ms / 1000, 1)} s."
+      _ -> "Done."
+    end
+  end
+
+  defp result_line(_row), do: "Done."
+
+  defp format_size(bytes) when bytes < 1024, do: "#{bytes} B"
+  defp format_size(bytes) when bytes < 1_048_576, do: "#{Float.round(bytes / 1024, 1)} KB"
+  defp format_size(bytes), do: "#{Float.round(bytes / 1_048_576, 1)} MB"
+
+  # The server-rendered start of the countdown; the AssistantTranscript hook
+  # ticks it every second from the `datetime` attribute.
+  defp countdown(expires_at) do
+    seconds = max(DateTime.diff(expires_at, DateTime.utc_now()), 0)
+
+    "#{div(seconds, 60)}:#{seconds |> rem(60) |> Integer.to_string() |> String.pad_leading(2, "0")}"
+  end
+end

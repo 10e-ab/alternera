@@ -65,6 +65,8 @@ include::chapters/programmatic-surfaces.adoc[]
 
 include::chapters/web-application.adoc[]
 
+include::chapters/assistant.adoc[]
+
 include::chapters/background-jobs.adoc[]
 
 include::chapters/testing-and-observatory.adoc[]

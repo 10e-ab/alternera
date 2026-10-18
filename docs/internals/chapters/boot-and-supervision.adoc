@@ -23,6 +23,8 @@ Tables and state created here, in order:
 * `InstanceIdentity.init/0` resolves this instance's stable id from
   `INSTANCE_ID`, falling back to `node()`. Anything that stamps rows with an
   instance id or scopes a sweep to one instance depends on it.
+* `Assistant.Availability.init/0` looks once for the assistant's coding
+  agent and runs its `--version` (<<assistant>>).
 * A boot timestamp is captured. It is the cutoff for "orphan" cleanup: rows
   and runs older than this boot belong to a previous run of this instance.
 * `ProxyHelpers.reset_draining_on_boot/0` clears a drain flag that would

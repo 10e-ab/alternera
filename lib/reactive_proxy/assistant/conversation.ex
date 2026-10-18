@@ -1,0 +1,178 @@
+defmodule ReactiveProxy.Assistant.Conversation do
+  @moduledoc """
+  One chat with the assistant (spec 057). Installation-wide, with no
+  `multitenancy` block: a conversation belongs to a user and WORKS IN a
+  tenant, which changes when the user switches tenant (`:switch_tenant`; the
+  conversation's server re-mints the conversation key around it).
+
+  Conversations are personal. Only a super admin can start one, and only
+  while the assistant is available (`Assistant.Availability.enabled?/0`,
+  which includes the `:assistant` licensing gate); there is deliberately no
+  `SuperAdminCheck` bypass, so even a licensed super admin cannot read
+  another's. The system actor, used by the conversation's server and the
+  retention sweep, bypasses the policies.
+
+  `last_used_at` is the retention key: `read :stale` lists conversations
+  untouched for longer than the installation's retention.
+  """
+
+  use Ash.Resource,
+    otp_app: :reactive_proxy,
+    domain: ReactiveProxy.Assistant,
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer]
+
+  postgres do
+    table "assistant_conversations"
+    repo ReactiveProxy.Repo
+
+    references do
+      reference :user, on_delete: :delete
+      reference :tenant, on_delete: :delete
+    end
+
+    custom_indexes do
+      index [:user_id, :last_used_at]
+    end
+  end
+
+  code_interface do
+    domain ReactiveProxy.Assistant
+    define :start
+    define :touch
+    define :set_title
+    define :set_agent_session
+    define :switch_tenant
+    define :count_turn
+    define :mine
+    define :stale, args: [:cutoff]
+    define :destroy
+  end
+
+  actions do
+    defaults [:read]
+
+    create :start do
+      description "Start a conversation working in a tenant, for the acting super admin."
+      primary? true
+      accept [:tenant_id]
+
+      change relate_actor(:user)
+      validate ReactiveProxy.Assistant.Validations.Available
+    end
+
+    update :touch do
+      description "Record that the conversation was just used (a turn started or the sidebar opened)."
+      require_atomic? false
+      accept []
+      change set_attribute(:last_used_at, &DateTime.utc_now/0)
+    end
+
+    update :set_title do
+      require_atomic? false
+      accept [:title]
+    end
+
+    update :set_agent_session do
+      description "Remember the agent-side session id, or clear it when the agent reports it unknown."
+      require_atomic? false
+      accept [:agent_session_id]
+    end
+
+    update :switch_tenant do
+      require_atomic? false
+      accept [:tenant_id]
+    end
+
+    update :count_turn do
+      require_atomic? false
+      accept []
+      change atomic_update(:turns, expr(turns + 1))
+    end
+
+    read :mine do
+      description "The acting user's conversations, most recently used first."
+      filter expr(user_id == ^actor(:id))
+      prepare build(sort: [last_used_at: :desc])
+    end
+
+    read :stale do
+      description "Conversations last used before the cutoff (retention sweep)."
+      argument :cutoff, :utc_datetime_usec, allow_nil?: false
+      filter expr(last_used_at < ^arg(:cutoff))
+    end
+
+    destroy :destroy do
+      primary? true
+    end
+  end
+
+  policies do
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    # Super admins only (D4). Checked as the flag itself, not through
+    # `SuperAdminCheck`: that is licensed, and this gate is `:assistant`.
+    policy action_type(:create) do
+      authorize_if actor_attribute_equals(:is_super_admin, true)
+    end
+
+    policy action_type([:read, :update, :destroy]) do
+      authorize_if expr(user_id == ^actor(:id))
+    end
+  end
+
+  attributes do
+    uuid_v7_primary_key :id
+
+    attribute :title, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 120
+      description "Short name of the conversation; the first message, shortened, until set."
+    end
+
+    attribute :agent_session_id, :string do
+      allow_nil? true
+      description "The coding agent's own session id, minted on the first turn and resumed after."
+    end
+
+    attribute :last_used_at, :utc_datetime_usec do
+      allow_nil? false
+      default &DateTime.utc_now/0
+      public? true
+      description "When a turn last started or the sidebar last opened the conversation."
+    end
+
+    attribute :turns, :integer do
+      allow_nil? false
+      default 0
+      public? true
+      description "Number of completed turns."
+    end
+
+    timestamps()
+  end
+
+  relationships do
+    belongs_to :user, ReactiveProxy.Accounts.User do
+      allow_nil? false
+      attribute_writable? false
+      public? true
+    end
+
+    belongs_to :tenant, ReactiveProxy.Accounts.Tenant do
+      allow_nil? false
+      public? true
+    end
+
+    has_many :messages, ReactiveProxy.Assistant.Message do
+      destination_attribute :conversation_id
+    end
+
+    has_one :api_key, ReactiveProxy.Accounts.ApiKey do
+      destination_attribute :conversation_id
+    end
+  end
+end

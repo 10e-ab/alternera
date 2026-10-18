@@ -26,6 +26,11 @@ config :reactive_proxy,
     observatory_enabled: true
   }
 
+# The assistant's coding agent is the test double in test/support/fake_agent
+# (spec 057), never a real install found on the developer's PATH.
+config :reactive_proxy,
+  assistant_executable: Path.expand("../test/support/fake_agent/fake_agent.sh", __DIR__)
+
 # Boot-time local-target seeding (027) would commit OUTSIDE the ExUnit
 # sandbox and leak a row into the test DB — seeder tests call seed/1 directly.
 config :reactive_proxy, observatory_seed_local_target: false

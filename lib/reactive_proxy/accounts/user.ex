@@ -960,6 +960,19 @@ defmodule ReactiveProxy.Accounts.User do
       require_atomic? false
     end
 
+    # The assistant's working folders and sidebar flag (spec 057, D3). Only
+    # the user's own form and the sidebar toggle write these; the folders are
+    # checked against the proxy machine's file system on every save.
+    update :update_assistant_preferences do
+      accept [:assistant_working_dir, :assistant_extra_dirs, :assistant_sidebar_open]
+      require_atomic? false
+
+      change ReactiveProxy.Assistant.Changes.NormalizeFolders
+
+      validate {ReactiveProxy.Assistant.Validations.Folder,
+                fields: [:assistant_working_dir, :assistant_extra_dirs]}
+    end
+
     update :update_admin_status do
       accept [:is_super_admin, :disabled]
 
@@ -1282,6 +1295,10 @@ defmodule ReactiveProxy.Accounts.User do
       authorize_if expr(id == ^actor(:id))
     end
 
+    bypass action(:update_assistant_preferences) do
+      authorize_if expr(id == ^actor(:id))
+    end
+
     # Allow users to set their current tenant
     bypass action(:set_current_tenant) do
       authorize_if expr(id == ^actor(:id))
@@ -1468,6 +1485,26 @@ defmodule ReactiveProxy.Accounts.User do
     attribute :pause_on_focus_lost, :boolean do
       description "Pause live updates when browser window loses focus (may not work reliably on multi-monitor setups)"
       default true
+      public? true
+    end
+
+    attribute :assistant_working_dir, :string do
+      description "Folder on the proxy's machine the assistant works in; empty means the assistant has no file tools."
+      allow_nil? true
+      public? true
+    end
+
+    attribute :assistant_extra_dirs, {:array, :string} do
+      description "Extra folders the assistant may read and, with your approval, edit."
+      default []
+      allow_nil? false
+      public? true
+    end
+
+    attribute :assistant_sidebar_open, :boolean do
+      description "Whether the assistant sidebar is open when you load a page."
+      default false
+      allow_nil? false
       public? true
     end
 

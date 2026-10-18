@@ -228,6 +228,29 @@ defmodule ReactiveProxyWeb.SearchLive do
   # written to the URL (a remount restores at most this many expansions).
   @max_expansion_url_ids 50
 
+  @doc """
+  What the assistant sidebar is told is selected here (spec 057, FR-014):
+  the search tab and, when exactly one result row is expanded, its id — an
+  exchange or a WebSocket session, by the search type. Read by
+  `ReactiveProxyWeb.Live.Hooks.AssistantHook.page_context/1` at send time.
+  """
+  def assistant_page_context(assigns) do
+    selected =
+      case MapSet.to_list(assigns[:expanded_rows] || MapSet.new()) do
+        [row_id] ->
+          case assigns[:search_type] do
+            "http" -> [exchange_id: row_id]
+            "websocket_sessions" -> [session_id: row_id]
+            _ -> []
+          end
+
+        _ ->
+          []
+      end
+
+    [page: :search, tab: assigns[:search_type]] ++ selected
+  end
+
   @impl true
   def mount(params, _session, socket) do
     params = flatten_filters_param(params)

@@ -59,8 +59,9 @@ pinned to it (<<boot-and-supervision>>).
 | hourly tick, then per tenant
 | Two clauses. The cron tick prunes the installation-global tables no
   per-tenant sweep can reach, `system_metric_snapshots` against the
-  installation retention default and notifications with no tenant, then
-  enqueues one job per tenant. The per-tenant job deletes acknowledged and
+  installation retention default, notifications with no tenant and
+  assistant conversations unused for the installation's retention period
+  (<<assistant>>), then enqueues one job per tenant. The per-tenant job deletes acknowledged and
   recovered notifications older than 30 days and prunes old compiled
   module versions, but skips itself unless the tenant's
   `cleanup_interval_hours` has elapsed since its last successful run, so

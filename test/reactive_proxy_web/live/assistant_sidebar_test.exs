@@ -1,0 +1,308 @@
+defmodule ReactiveProxyWeb.AssistantSidebarTest do
+  @moduledoc """
+  The assistant sidebar in the layout (spec 057, R8,
+  contracts/sidebar-events.md), driven by the fake coding agent: who sees
+  it, the toggle, a turn's rows and streamed text, one turn at a time, Stop,
+  a permission card, the conversation list, a navigation mid-turn, and the
+  page context reaching the agent's system prompt.
+
+  The conversation's server is opened by the test before the view mounts,
+  with the fake agent's fixture; `Conversations.open/2` is lookup-or-start,
+  so the sidebar gets that server.
+  """
+
+  # async: false — spawns the fake agent's OS processes, and sets the argv
+  # sink and the assistant storage folder in the application env.
+  use ReactiveProxyWeb.ConnCase, async: false
+
+  import Phoenix.LiveViewTest
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.Accounts.User
+  alias ReactiveProxy.Assistant.Conversation
+  alias ReactiveProxy.Assistant.Conversations
+  alias ReactiveProxy.Assistant.ConversationServer
+  alias ReactiveProxy.Assistant.Permissions
+  alias ReactiveProxy.FakeAgent
+  alias ReactiveProxy.SystemSettings
+
+  @sidebar "#assistant-sidebar"
+  @toggle "#assistant-toggle"
+
+  setup %{conn: conn} do
+    dir = Path.join(System.tmp_dir!(), "assistant_sidebar_#{System.unique_integer([:positive])}")
+
+    put_env(
+      :storage_paths,
+      Keyword.put(Application.get_env(:reactive_proxy, :storage_paths), :assistant_dir, dir)
+    )
+
+    on_exit(fn -> File.rm_rf(dir) end)
+
+    tenant = create_tenant()
+    admin = create_user(%{is_super_admin: true, name: "Ada", current_tenant_id: tenant.id})
+
+    {:ok, conn: log_in_user(conn, admin), admin: admin, tenant: tenant}
+  end
+
+  defp put_env(key, value) do
+    previous = Application.fetch_env(:reactive_proxy, key)
+    Application.put_env(:reactive_proxy, key, value)
+
+    on_exit(fn ->
+      case previous do
+        {:ok, value} -> Application.put_env(:reactive_proxy, key, value)
+        :error -> Application.delete_env(:reactive_proxy, key)
+      end
+    end)
+  end
+
+  defp open_sidebar!(user) do
+    user
+    |> Ash.Changeset.for_update(:update_assistant_preferences, %{assistant_sidebar_open: true})
+    |> Ash.update!(authorize?: false)
+  end
+
+  # A conversation with a running server on the fake agent's fixture,
+  # started before the view so the sidebar gets this server.
+  defp conversation_with_server(ctx, fixture, fake_opts \\ []) do
+    {:ok, conversation} = Conversation.start(%{tenant_id: ctx.tenant.id}, actor: ctx.admin)
+
+    {:ok, server} =
+      Conversations.open(conversation.id,
+        turn_opts: [batch_ms: 20, grace_ms: 500],
+        extra_env: FakeAgent.fixture_env(fixture, Keyword.put(fake_opts, :delay_ms, 0))
+      )
+
+    on_exit(fn -> stop_servers() end)
+    Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, ConversationServer.topic(conversation.id))
+    {conversation, server}
+  end
+
+  defp stop_servers do
+    for {_, pid, _, _} <-
+          DynamicSupervisor.which_children(ReactiveProxy.Assistant.ConversationSupervisor),
+        is_pid(pid) do
+      DynamicSupervisor.terminate_child(ReactiveProxy.Assistant.ConversationSupervisor, pid)
+    end
+  end
+
+  defp send_message(view, text) do
+    view |> form("#assistant-form", %{"assistant" => %{"text" => text}}) |> render_submit()
+  end
+
+  defp await_turn(timeout \\ 10_000) do
+    receive do
+      {:assistant, _, {:turn_finished, _turn, row}} -> row
+    after
+      timeout -> flunk("the turn did not finish")
+    end
+  end
+
+  # The view handles the same broadcast the test just received; give it a
+  # moment rather than racing it.
+  defp eventually(view, selector, text \\ nil, tries \\ 100) do
+    found? = if text, do: has_element?(view, selector, text), else: has_element?(view, selector)
+
+    cond do
+      found? ->
+        true
+
+      tries == 0 ->
+        flunk("#{selector} did not appear")
+
+      true ->
+        Process.sleep(50)
+        eventually(view, selector, text, tries - 1)
+    end
+  end
+
+  describe "who sees it" do
+    test "a super admin sees the toggle and the panel element", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/search")
+      assert has_element?(view, @toggle)
+      assert has_element?(view, @sidebar <> "[data-state='closed']")
+    end
+
+    test "a member does not", %{conn: conn, tenant: tenant} do
+      member = create_user(%{current_tenant_id: tenant.id})
+      {:ok, view, _html} = live(log_in_user(conn, member), ~p"/search")
+      refute has_element?(view, @toggle)
+      refute has_element?(view, @sidebar)
+    end
+
+    test "nobody does while the assistant is switched off", %{conn: conn} do
+      SystemSettings.put_test_override(:assistant, %{enabled: false})
+      {:ok, view, _html} = live(conn, ~p"/search")
+      refute has_element?(view, @toggle)
+      refute has_element?(view, @sidebar)
+    end
+  end
+
+  test "the toggle opens the panel and persists the state", %{conn: conn, admin: admin} do
+    {:ok, view, _html} = live(conn, ~p"/search")
+
+    view |> element(@toggle) |> render_click()
+
+    assert has_element?(view, @sidebar <> "[data-state='open']")
+    assert has_element?(view, "#assistant-form")
+    assert Ash.get!(User, admin.id, authorize?: false).assistant_sidebar_open
+
+    view |> element("#assistant-close") |> render_click()
+    assert has_element?(view, @sidebar <> "[data-state='closed']")
+    refute Ash.get!(User, admin.id, authorize?: false).assistant_sidebar_open
+  end
+
+  describe "with the sidebar open" do
+    setup ctx do
+      %{admin: open_sidebar!(ctx.admin)}
+    end
+
+    test "a turn: the user row, streamed text, then the assistant and result rows", ctx do
+      {_conversation, _server} = conversation_with_server(ctx, "simple_text")
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+
+      send_message(view, "hello")
+
+      assert_push_event(view, "assistant:append", %{}, 5_000)
+      assert %{kind: :result} = await_turn()
+
+      eventually(view, "#assistant-transcript [data-kind='user']", "hello")
+      eventually(view, "#assistant-transcript [data-kind='assistant']", "Hello")
+      eventually(view, "#assistant-transcript [data-kind='result'][data-outcome='success']")
+      refute has_element?(view, "#assistant-working")
+    end
+
+    test "a second message mid-turn shows the wait notice", ctx do
+      conversation_with_server(ctx, "simple_text", sleep_before_result: 5)
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+
+      send_message(view, "first")
+      assert_receive {:assistant, _, {:turn_started, _, _}}, 5_000
+      send_message(view, "second")
+
+      eventually(view, "#assistant-busy-notice")
+    end
+
+    test "Stop ends the turn with a stopped result", ctx do
+      conversation_with_server(ctx, "simple_text", sleep_before_result: 30)
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+
+      send_message(view, "go")
+      assert_receive {:assistant, _, {:message, _, %{kind: :assistant}}}, 5_000
+      eventually(view, "#assistant-stop")
+      view |> element("#assistant-stop") |> render_click()
+
+      assert %{outcome: :stopped} = await_turn()
+
+      eventually(
+        view,
+        "#assistant-transcript [data-kind='result'][data-outcome='stopped']",
+        "Stopped"
+      )
+    end
+
+    test "a permission card shows tool, target and change, and Allow answers it", ctx do
+      {conversation, _server} = conversation_with_server(ctx, "simple_text")
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+
+      asker =
+        Task.async(fn ->
+          Permissions.ask(conversation.id, %{
+            tool_name: "Edit",
+            input: %{
+              "file_path" => "/tmp/project/lib/a.ex",
+              "old_string" => "old line",
+              "new_string" => "new line"
+            },
+            tool_use_id: "toolu_1",
+            user_id: ctx.admin.id
+          })
+        end)
+
+      assert_receive {:assistant, _, {:permission_requested, _card}}, 5_000
+      eventually(view, "#assistant-permission-card")
+      assert has_element?(view, "#assistant-permission-tool", "Edit")
+      assert has_element?(view, "#assistant-permission-target", "/tmp/project/lib/a.ex")
+      assert has_element?(view, "#assistant-permission-diff", "old line")
+      assert has_element?(view, "#assistant-permission-diff", "new line")
+      assert has_element?(view, "#assistant-permission-card time[data-countdown]")
+
+      view |> element("#assistant-permission-allow") |> render_click()
+
+      assert {:ok, :allowed} = Task.await(asker, 5_000)
+      eventually(view, "#assistant-transcript [data-kind='permission'][data-outcome='allowed']")
+      refute has_element?(view, "#assistant-permission-card")
+    end
+
+    test "the conversation list: new, switch and delete", ctx do
+      {conversation, _server} = conversation_with_server(ctx, "simple_text")
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+
+      assert has_element?(view, "#assistant-stream-#{conversation.id}")
+
+      view |> element("#assistant-new-conversation") |> render_click()
+      assert has_element?(view, "#assistant-empty")
+      refute has_element?(view, "#assistant-stream-#{conversation.id}")
+
+      view |> element("#assistant-conversations-toggle") |> render_click()
+      view |> element("#assistant-conversation-#{conversation.id}") |> render_click()
+      assert has_element?(view, "#assistant-stream-#{conversation.id}")
+
+      view |> element("#assistant-conversations-toggle") |> render_click()
+      view |> element("#assistant-delete-#{conversation.id}") |> render_click()
+      refute has_element?(view, "#assistant-conversation-#{conversation.id}")
+      assert has_element?(view, "#assistant-empty")
+      assert {:error, _} = Ash.get(Conversation, conversation.id, authorize?: false)
+    end
+
+    test "a message without a conversation starts one", ctx do
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      assert has_element?(view, "#assistant-empty")
+
+      # No fixture for the server the sidebar starts, so the turn fails; the
+      # conversation is what this checks.
+      send_message(view, "hi")
+
+      on_exit(fn -> stop_servers() end)
+      eventually(view, "#assistant-conversation-heading", "hi")
+      assert [%{title: "hi"}] = Conversations.list_mine(ctx.admin)
+    end
+
+    test "a navigation mid-turn keeps the turn on the new page", ctx do
+      {conversation, _server} =
+        conversation_with_server(ctx, "simple_text", sleep_before_result: 2)
+
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+
+      send_message(view, "go")
+      assert_receive {:assistant, _, {:message, _, %{kind: :assistant}}}, 5_000
+
+      {:ok, next, _html} = live(ctx.conn, ~p"/pipelines")
+      assert has_element?(next, "#assistant-stream-#{conversation.id}")
+      assert has_element?(next, "#assistant-working")
+      assert has_element?(next, "#assistant-transcript [data-kind='assistant']", "Hello")
+
+      assert %{kind: :result} = await_turn()
+      eventually(next, "#assistant-transcript [data-kind='result']")
+    end
+
+    test "the page context reaches the agent's system prompt", ctx do
+      put_env(:assistant_argv_sink, self())
+      conversation_with_server(ctx, "simple_text")
+      {:ok, view, _html} = live(ctx.conn, ~p"/monitor")
+
+      # What the monitor's HTTP tab tells its LiveView when a row is expanded.
+      exchange_id = Ecto.UUID.generate()
+      send(view.pid, {:palette_exchange_selected, exchange_id})
+      send_message(view, "why did this one not match?")
+
+      assert_receive {:assistant_argv, argv}, 5_000
+      prompt = Enum.at(argv, Enum.find_index(argv, &(&1 == "--append-system-prompt")) + 1)
+      assert prompt =~ "tenant #{ctx.tenant.id}"
+      assert prompt =~ "page monitor"
+      assert prompt =~ "selected exchange #{exchange_id}"
+      await_turn()
+    end
+  end
+end

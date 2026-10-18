@@ -705,3 +705,40 @@
   animation: editing-agent-pulse 1.6s ease-in-out 9;
   border-radius: 0.375rem;
 }
+
+/* The assistant sidebar (spec 057) stays usable while a dialog is open. From
+   lg up the modal's panel area (`reactive_modal`'s scrolling
+   `fixed inset-0 z-10` layer) ends at the open sidebar's left edge, so a
+   permission card can be answered with the pipeline editor open. The
+   backdrop keeps the full width, so the whole navbar dims evenly behind
+   the dialog. 28rem is the sidebar's width. */
+@media (min-width: 64rem) {
+  body:has(#assistant-sidebar[data-state="open"]) [role="dialog"][aria-modal="true"] > .fixed.inset-0.z-10 {
+    right: 28rem;
+  }
+}
+
+/* Opened from a modal (its Assistant button, below), the sidebar shows over
+   the dialog at every width; from lg up the dialog also makes room. */
+body:has([role="dialog"][aria-modal="true"]) #assistant-sidebar[data-state="open"] {
+  z-index: 60;
+}
+
+/* Every modal's Assistant button (`reactive_modal`), shown only where the
+   navbar's toggle exists: a super admin while the assistant is available.
+   While the sidebar is open it reads as pressed, like the navbar's. */
+body:has(#assistant-toggle) .modal-assistant-toggle {
+  display: inline-flex;
+}
+
+body:has(#assistant-sidebar[data-state="open"]) .modal-assistant-toggle {
+  background-color: var(--color-blue-50);
+  border-color: var(--color-blue-200);
+  color: var(--color-blue-700);
+}
+
+[data-theme="dark"] body:has(#assistant-sidebar[data-state="open"]) .modal-assistant-toggle {
+  background-color: var(--color-gray-700);
+  border-color: var(--color-blue-700);
+  color: var(--color-blue-300);
+}

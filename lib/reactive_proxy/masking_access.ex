@@ -24,6 +24,16 @@ defmodule ReactiveProxy.MaskingAccess do
       feature, the key's own `view_unmasked` flag is set. No key (a
       session actor) never restricts further.
 
+  **The assistant's conversation key** (an `ApiKey` with `conversation_id`,
+  spec 057) has a third condition before the two above: the tenant's
+  `assistant_data_access` level must be `:unmasked`. At `:masked` (and at
+  `:config_only`, where the traffic tools are not offered at all) the
+  assistant reads masked even though its key carries the user's role, so
+  a tenant admin asking the assistant about a 401 does not send the real
+  `Authorization` header to the agent's model provider unless the tenant
+  chose that. At `:unmasked` the ordinary key and user rules decide, so the
+  assistant never sees more than the person asking.
+
   With the `:masking_access` feature OFF, a stored `view_unmasked` flag on
   either side is ignored, not cleared — the flag reappears if the feature is
   relicensed.
@@ -38,6 +48,7 @@ defmodule ReactiveProxy.MaskingAccess do
   alias ReactiveProxy.Accounts.EffectiveRole
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.Policies.SuperAdminCheck
+  alias ReactiveProxy.Settings
 
   @doc """
   Whether `actor` may see `tenant_id`'s recorded data unmasked: the user side
@@ -47,7 +58,7 @@ defmodule ReactiveProxy.MaskingAccess do
   def unmasked?(_actor, nil), do: false
 
   def unmasked?(actor, tenant_id) do
-    user_permits_unmasked?(actor, tenant_id) and key_permits_unmasked?(actor)
+    user_permits_unmasked?(actor, tenant_id) and key_permits_unmasked?(actor, tenant_id)
   end
 
   @doc """
@@ -78,10 +89,17 @@ defmodule ReactiveProxy.MaskingAccess do
   defp standing_permits?(%{view_unmasked: true}), do: Licensing.feature_enabled?(:masking_access)
   defp standing_permits?(_standing), do: false
 
-  defp key_permits_unmasked?(actor) do
+  defp key_permits_unmasked?(actor, tenant_id) do
     case ApiKey.from_actor(actor) do
-      nil -> true
-      key -> key_role_permits?(actor, key) or key_flag_permits?(key)
+      nil ->
+        true
+
+      %{conversation_id: conversation_id} = key when is_binary(conversation_id) ->
+        Settings.get_assistant_data_access(tenant_id) == :unmasked and
+          (key_role_permits?(actor, key) or key_flag_permits?(key))
+
+      key ->
+        key_role_permits?(actor, key) or key_flag_permits?(key)
     end
   end
 

@@ -1,0 +1,149 @@
+---
+title: The assistant
+section: Installation administration
+order: 42
+summary: Chat with the coding agent installed on the proxy's machine from a sidebar on every page, and what it may read and change.
+verified: "0.1.0"
+licensed: assistant
+---
+
+The assistant is a sidebar on every page where a super admin chats with
+the coding agent installed and signed in on the proxy's own machine. The
+agent works through the proxy's tools, the same ones an API key reaches
+over MCP: it can list and explain pipelines, tests and settings, change a
+pipeline in its shared draft, and, when the tenant allows it, read the
+recorded traffic. The proxy starts the agent for each message, shows its
+answer as it arrives, and asks you before the agent writes a file or runs
+a command.
+
+The proxy holds no key for a model provider. The agent signs in with its
+own login on the machine, and the conversation runs on that login.
+
+## Who sees it
+
+The sidebar is shown to super admins only, and only when all of these
+hold:
+
+- the installation is licensed for the assistant;
+- a coding agent was found on the machine when the proxy started (it must
+  be on the proxy's `PATH` and signed in as the operating-system user the
+  proxy runs as);
+- the switch on the [**System**](app:/admin?admin_tab=system) tab of the
+  Admin Panel is on.
+
+The System tab's **Assistant** card says whether an agent was found, where,
+and why not when it was not. A newly installed agent is found at the next
+start of the proxy. Other users of a team installation do not see the
+sidebar.
+
+## A conversation
+
+Open the sidebar with the **Assistant** button in the navigation bar, or
+the one beside the close button of any dialog, such as the pipeline
+editor; it stays open across pages until you close it. On a wide screen
+an open dialog makes room for the sidebar beside it. Type a message and press
+Enter, or **Send**; Shift+Enter starts a new line. The answer streams in; each proxy tool the agent calls appears as
+a card with the tool's name, a short summary of its input, and what it
+returned, or the error it got.
+
+- One message at a time: while the agent is answering, a new message waits
+  until the answer ends.
+- **Stop** ends the current answer. What the agent produced so far stays
+  in the conversation.
+- Moving to another page does not interrupt an answer; the sidebar picks
+  it up on the new page.
+- The agent knows which page you are on and what is selected there (the
+  tenant, the pipeline, the test, the exchange), by id only. It reads the
+  thing itself through a tool, under the rules below.
+
+Each conversation keeps its history, and the agent continues where it left
+off. The list in the sidebar starts a new conversation, switches to an
+earlier one, or deletes one; deleting removes its messages. Conversations
+unused for 30 days are removed by the hourly cleanup; the period is set on
+the [**System**](app:/admin?admin_tab=system) tab. The agent keeps its own
+copy of each conversation on the machine, which the proxy does not manage.
+
+A conversation works in the tenant that was current when it started. When
+you switch tenants, the conversation switches with you between answers,
+and says so.
+
+## What the agent may read
+
+The agent acts at your role in the tenant, through a key of its own that
+exists only for the conversation and is never listed among your API keys.
+What it may read of the tenant's recorded traffic is the tenant's choice,
+set by a tenant administrator in the **Assistant data access** setting of
+the [**Data Masking Settings**](app:/tenants/{tenant}?tenants_tab=settings)
+card:
+
+| Setting               | What the agent reads                                                      |
+|-----------------------|---------------------------------------------------------------------------|
+| **Configuration only** | pipelines, tests, settings and variables; no recorded traffic at all (the default) |
+| **Traffic, masked**    | recorded traffic as a member without unmasked access sees it: masked values stay masked |
+| **Traffic, unmasked**  | recorded traffic as you may see it                                        |
+
+The agent never sees more than the person asking: at **Traffic, unmasked**
+a user who sees masked values in the monitor gets masked values in the
+sidebar too. Whatever the setting, the agent is never offered the tools
+that return a secret: fetching an auth profile's token, a proxy user's
+password, a generated private key, or an export.
+
+What the agent reads is sent to its model provider under the agent's own
+terms. That is why a tenant sends nothing of its traffic until a tenant
+administrator raises the setting.
+
+## Files and commands
+
+By default the agent has no file or command tools, only the proxy's. To
+let it work on a project on the machine, set **Assistant works in** on the
+[**User**](app:/settings?settings_tab=user) tab of your settings to that
+folder, and optionally extra folders. The folder must exist and be
+readable by the proxy's operating-system user. The folder's own project
+files, such as its agent instructions, apply as when you run the agent
+there yourself.
+
+With a folder set, the agent reads inside it freely, and every write or
+command waits for you: a card shows the tool, the file or the command,
+and, for an edit, the change. **Allow** lets that one action run; **Deny**
+refuses it and the agent continues without it. A card that is not answered
+within ten minutes is denied, and says so.
+
+A command or file tool you allow runs as the proxy's operating-system
+user: it can read what that user can read, its home folder included, and
+it sees the machine's proxy settings, including any user name and password
+written into a proxy address. Read the card's command before you allow it.
+
+Most of the proxy's own tools ask nothing first: at your role, the agent
+may read anything its level allows and edit a pipeline's shared draft,
+and each call shows as a card in the conversation once it has run. These
+wait for your answer on a card first, like a file write: saving a
+pipeline, and creating or changing a test (mock or spy) or a variable
+(each takes effect on live traffic at once), running a scenario or a
+pipeline step (a real request from the proxy, whose answer the agent
+reads), every delete, every change to the tenant's settings, and every
+change to what the tenant trusts or how its traffic is routed —
+certificates and CAs (adding, uploading, generating, activating,
+deactivating, and registering a client certificate that may sign in to
+the proxy), reverse sites, the active compiled pipelines, and auth
+profiles (creating or changing one, or its token). Recorded traffic the agent reads is written by others,
+and could try to talk it into any of them. Whatever your role, it may not change
+the tenant's masking settings (the data-access level among them), import
+settings, change members, roles, user accounts or tenants, run the
+installation's own test suites, or delete recorded data ahead of the
+retention schedule, and it is never given the tools listed under
+[What the agent may read](#what-the-agent-may-read). A tool added to the
+proxy later is not given to the assistant until it has been reviewed for
+this list.
+
+## Changing pipelines
+
+The agent changes a pipeline the way a second editor does: it joins the
+pipeline's shared draft, makes its changes there, and saves when it is
+done, at your role. People who have the pipeline open in the editor see
+its changes arrive, under the name "Assistant for" followed by yours. The
+editor's draft panel is where you review what it did; the agent says in
+the sidebar what it saved. While your sidebar is open, the editor does
+not pop up a notification for each change your own assistant makes, since
+the sidebar already shows them; the changed fields still light up and stay
+marked. Other agents' changes, and other people's assistants', still
+raise their notification.

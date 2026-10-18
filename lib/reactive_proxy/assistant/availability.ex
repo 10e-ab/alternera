@@ -1,0 +1,295 @@
+defmodule ReactiveProxy.Assistant.Availability do
+  @moduledoc """
+  Whether the assistant can be offered on this installation (spec 057, R10,
+  D5). Three independent questions, answered separately because the UI
+  words each differently:
+
+    * `found?/0` (with `executable/0`, `version/0`, `reason/0`) — is a coding
+      agent installed on the proxy's machine? A fact about the machine and
+      licence-free. Detected once at boot by `init/0` and kept in
+      `:persistent_term`; a user who installs the agent restarts the proxy.
+      The executable is `config :reactive_proxy, :assistant_executable` when
+      set (operators may pin a path; the test suite points it at
+      `test/support/fake_agent/fake_agent.sh`), else `claude` on the `PATH`.
+      It counts as found only when it is an executable file that prints a
+      version for `--version` within a few seconds.
+    * `licensed?/0` — the `:assistant` licensing gate, read live on every
+      call so a lapsed licence hides the sidebar on the next render and
+      refuses the next turn.
+    * `enabled?/0` — all of: licensed, found, and the installation switch on
+      (`ReactiveProxy.SystemSettings.assistant_enabled?/0`). This is what the
+      sidebar, `Assistant.Conversation.start` and the conversation key ask.
+
+  Like `ReactiveProxy.InstanceIdentity`, a missing term is computed on first
+  use, so tests need no boot step.
+
+  ## Test overrides
+
+  `detect/1` is pure given its options, so detection itself is tested by
+  calling it. For everything that merely READS availability,
+  `put_test_override(:detection, map)` replaces what `found?/0` and friends
+  report in the calling process and the processes that list it in
+  `$callers`, the same mechanism as `ReactiveProxy.Licensing`'s; compiled
+  only when `config :reactive_proxy, :licensing_test_overrides` is set.
+  """
+
+  require Logger
+
+  alias ReactiveProxy.Licensing
+  alias ReactiveProxy.SystemSettings
+
+  @key {__MODULE__, :detection}
+  @executable_name "claude"
+  @version_timeout_ms 5_000
+  @test_overrides Application.compile_env(:reactive_proxy, :licensing_test_overrides, false)
+
+  @type reason :: :not_on_path | :not_executable | :version_failed
+  @type detection :: %{
+          found?: boolean(),
+          executable: Path.t() | nil,
+          version: String.t() | nil,
+          reason: reason() | nil,
+          checked_at: DateTime.t()
+        }
+
+  @doc """
+  Detects the coding agent and caches the result. Call once at application
+  boot, beside `ReactiveProxy.InstanceIdentity.init/0`.
+  """
+  @spec init() :: :ok
+  def init do
+    :persistent_term.put(@key, detect())
+    :ok
+  end
+
+  @doc """
+  Looks for the coding agent and describes what it found. Options:
+
+    * `:executable` — the path to use instead of
+      `config :reactive_proxy, :assistant_executable` (`nil` means "search
+      the `PATH`")
+    * `:path` — the `PATH` string to search, instead of the process's
+  """
+  @spec detect(keyword()) :: detection()
+  def detect(opts \\ []) do
+    configured = Keyword.get_lazy(opts, :executable, &configured_executable/0)
+    now = DateTime.utc_now()
+
+    result =
+      with {:ok, executable} <- locate(configured, opts[:path]),
+           :ok <- check_executable(executable),
+           {:ok, version} <- read_version(executable) do
+        {:ok, executable, version}
+      end
+
+    case result do
+      {:ok, executable, version} ->
+        Logger.info("[Assistant] coding agent found: #{executable} (#{version})")
+
+        %{found?: true, executable: executable, version: version, reason: nil, checked_at: now}
+
+      {:error, reason} ->
+        Logger.warning(
+          "[Assistant] no usable coding agent (#{reason}); configured: #{inspect(configured)}"
+        )
+
+        %{found?: false, executable: nil, version: nil, reason: reason, checked_at: now}
+    end
+  end
+
+  @doc "Whether a usable coding agent was found on this machine at boot."
+  @spec found?() :: boolean()
+  def found?, do: detection().found?
+
+  @doc "The absolute path of the coding agent found at boot, or nil."
+  @spec executable() :: Path.t() | nil
+  def executable, do: detection().executable
+
+  @doc "The first line of the agent's `--version` output, or nil when none was found."
+  @spec version() :: String.t() | nil
+  def version, do: detection().version
+
+  @doc "Why no agent was found: `:not_on_path`, `:not_executable` or `:version_failed`; nil when found."
+  @spec reason() :: reason() | nil
+  def reason, do: detection().reason
+
+  @doc """
+  Whether the installation is licensed for the assistant (the `:assistant`
+  gate), read live.
+  """
+  @spec licensed?() :: boolean()
+  def licensed?, do: Licensing.feature_enabled?(:assistant)
+
+  @doc """
+  Whether the assistant may be offered now: licensed, an agent found, and the
+  installation switch on.
+  """
+  @spec enabled?() :: boolean()
+  def enabled? do
+    licensed?() and found?() and SystemSettings.assistant_enabled?()
+  end
+
+  defp configured_executable, do: Application.get_env(:reactive_proxy, :assistant_executable)
+
+  defp locate(nil, path) do
+    found =
+      case path do
+        nil ->
+          :os.find_executable(String.to_charlist(@executable_name))
+
+        path ->
+          :os.find_executable(String.to_charlist(@executable_name), String.to_charlist(path))
+      end
+
+    case found do
+      false -> {:error, :not_on_path}
+      charlist -> {:ok, List.to_string(charlist)}
+    end
+  end
+
+  defp locate(configured, _path) when is_binary(configured), do: {:ok, configured}
+
+  defp check_executable(path) do
+    case File.stat(path) do
+      {:ok, %File.Stat{type: :regular, mode: mode}} when Bitwise.band(mode, 0o111) != 0 -> :ok
+      _ -> {:error, :not_executable}
+    end
+  end
+
+  # Runs `<executable> --version` and takes the first line. The port is
+  # killed through its OS pid on a timeout, so a hung binary cannot linger.
+  defp read_version(executable) do
+    port =
+      Port.open({:spawn_executable, executable}, [
+        :binary,
+        :exit_status,
+        :stderr_to_stdout,
+        args: ["--version"]
+      ])
+
+    collect_version(port, "")
+  rescue
+    error in ErlangError ->
+      Logger.warning("[Assistant] could not run #{executable} --version: #{inspect(error)}")
+      {:error, :version_failed}
+  end
+
+  defp collect_version(port, acc) do
+    receive do
+      {^port, {:data, data}} ->
+        collect_version(port, acc <> data)
+
+      {^port, {:exit_status, 0}} ->
+        first_line(acc)
+
+      {^port, {:exit_status, status}} ->
+        Logger.warning("[Assistant] --version exited with status #{status}: #{inspect(acc)}")
+        {:error, :version_failed}
+    after
+      @version_timeout_ms ->
+        Logger.warning("[Assistant] --version did not finish in #{@version_timeout_ms} ms")
+        kill(port)
+        {:error, :version_failed}
+    end
+  end
+
+  defp first_line(output) do
+    case output |> String.split("\n", parts: 2) |> hd() |> String.trim() do
+      "" -> {:error, :version_failed}
+      line -> {:ok, line}
+    end
+  end
+
+  # The shell's builtin `kill`: a slim image has no `kill` program.
+  defp kill(port) do
+    with info when is_list(info) <- Port.info(port),
+         pid when is_integer(pid) <- info[:os_pid] do
+      System.cmd("/bin/sh", ["-c", "kill -9 #{pid}"], stderr_to_stdout: true)
+    end
+
+    Port.close(port)
+  catch
+    :error, :badarg -> :ok
+  end
+
+  if @test_overrides do
+    @pdict_key :reactive_proxy_assistant_detection_override
+
+    @doc """
+    Test-only. Replaces what `found?/0`, `executable/0`, `version/0` and
+    `reason/0` report, for the calling process and every process that lists
+    it in `$callers`. `detection` is merged over a "not found" detection, so
+    `%{found?: true, executable: "/x"}` is enough for a found agent.
+    """
+    @spec put_test_override(:detection, map()) :: :ok
+    def put_test_override(:detection, detection) when is_map(detection) do
+      Process.put(@pdict_key, detection)
+      :ok
+    end
+
+    @doc "Test-only. Drops an override placed by `put_test_override/2`."
+    @spec delete_test_override(:detection) :: :ok
+    def delete_test_override(:detection) do
+      Process.delete(@pdict_key)
+      :ok
+    end
+
+    defp detection do
+      case test_override(Process.get(@pdict_key, :__no_override__)) do
+        {:ok, override} -> Map.merge(not_found(), override)
+        nil -> cached_detection()
+      end
+    end
+
+    defp not_found do
+      %{
+        found?: false,
+        executable: nil,
+        version: nil,
+        reason: :not_on_path,
+        checked_at: DateTime.utc_now()
+      }
+    end
+
+    defp test_override(:__no_override__), do: caller_override(Process.get(:"$callers", []))
+    defp test_override(value), do: {:ok, value}
+
+    defp caller_override([]), do: nil
+
+    defp caller_override([pid | rest]) do
+      with {:dictionary, dict} <- Process.info(pid, :dictionary),
+           {@pdict_key, value} <- List.keyfind(dict, @pdict_key, 0) do
+        {:ok, value}
+      else
+        _ -> caller_override(rest)
+      end
+    end
+  else
+    @spec put_test_override(:detection, map()) :: no_return()
+    def put_test_override(_kind, _value) do
+      raise "Assistant test overrides are only available when :licensing_test_overrides is set"
+    end
+
+    @spec delete_test_override(:detection) :: no_return()
+    def delete_test_override(_kind) do
+      raise "Assistant test overrides are only available when :licensing_test_overrides is set"
+    end
+
+    defp detection, do: cached_detection()
+  end
+
+  # Computes on first use when `init/0` did not run (tests). The computation
+  # is deterministic for a boot, so a race between first callers only repeats
+  # the same work.
+  defp cached_detection do
+    case :persistent_term.get(@key, nil) do
+      nil ->
+        computed = detect()
+        :persistent_term.put(@key, computed)
+        computed
+
+      cached ->
+        cached
+    end
+  end
+end

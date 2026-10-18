@@ -1,0 +1,143 @@
+defmodule ReactiveProxy.Assistant.PageContext do
+  @moduledoc """
+  Where the user is when they send a message: the page and the ids of what
+  is selected on it (spec 057, FR-014). Ids and atoms only, never rendered
+  content: the tenant's `assistant_data_access` level is the one gate on
+  what the assistant reads, and it reads a selected exchange through a
+  tool like anything else.
+
+  LiveViews with a selection assign `:assistant_page_context`;
+  `ReactiveProxyWeb.LiveUserAuth` assigns a default (tenant and page)
+  for every other page. `system_prompt/2` renders it, with the fixed
+  guidance, into the text the agent gets as `--append-system-prompt`.
+  """
+
+  defstruct tenant_id: nil,
+            page: nil,
+            tab: nil,
+            pipeline_id: nil,
+            test_id: nil,
+            exchange_id: nil,
+            session_id: nil
+
+  @type t :: %__MODULE__{
+          tenant_id: String.t() | nil,
+          page: atom() | nil,
+          tab: String.t() | atom() | nil,
+          pipeline_id: String.t() | nil,
+          test_id: String.t() | nil,
+          exchange_id: String.t() | nil,
+          session_id: String.t() | nil
+        }
+
+  @fields [:tenant_id, :page, :tab, :pipeline_id, :test_id, :exchange_id, :session_id]
+
+  @doc """
+  A context from a keyword list or map; unknown keys are dropped and a
+  value that is not an id-like string or an atom is dropped too, so no
+  rendered content can ride along.
+  """
+  @spec new(keyword() | map()) :: t()
+  def new(fields) do
+    fields = Map.new(fields)
+
+    attrs =
+      for key <- @fields,
+          value = Map.get(fields, key),
+          id_like?(value),
+          do: {key, value}
+
+    struct(__MODULE__, attrs)
+  end
+
+  defp id_like?(value) when is_atom(value), do: not is_nil(value)
+  defp id_like?(value) when is_binary(value), do: Regex.match?(~r/\A[\w:.\-]{1,80}\z/u, value)
+  defp id_like?(_value), do: false
+
+  @doc """
+  The `--append-system-prompt` text for one turn: where the user is, and
+  how to work with the proxy (research R11). `opts`: `:user_name` (for
+  the "working with" line), `:tenant_name`, `:data_access` (the tenant's
+  level), `:working_dir`.
+  """
+  @spec system_prompt(t() | nil, keyword()) :: String.t()
+  def system_prompt(context, opts \\ []) do
+    [where(context, opts), guidance(opts)]
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.join("\n\n")
+  end
+
+  defp where(nil, _opts), do: ""
+
+  # Each id-bearing field and how the prompt names it, in prompt order.
+  @where_labels [
+    page: "page",
+    tab: "tab",
+    pipeline_id: "pipeline",
+    test_id: "test",
+    exchange_id: "selected exchange",
+    session_id: "selected WebSocket session"
+  ]
+
+  defp where(%__MODULE__{} = context, opts) do
+    tenant =
+      context.tenant_id &&
+        "tenant #{context.tenant_id}" <>
+          if(opts[:tenant_name], do: " (#{opts[:tenant_name]})", else: "")
+
+    lines =
+      [
+        tenant
+        | for(
+            {field, label} <- @where_labels,
+            value = Map.get(context, field),
+            do: "#{label} #{value}"
+          )
+      ]
+      |> Enum.reject(&is_nil/1)
+
+    case lines do
+      [] -> ""
+      lines -> "Where the user is in the proxy's web UI: " <> Enum.join(lines, ", ") <> "."
+    end
+  end
+
+  defp guidance(opts) do
+    data_access =
+      case opts[:data_access] do
+        :config_only ->
+          "This tenant lets you read configuration only (pipelines, tests, settings, variables): " <>
+            "the tools that read recorded traffic are not offered to you. If the user asks about " <>
+            "traffic, say that a tenant administrator can allow it in the tenant's Masking settings."
+
+        :masked ->
+          "You may read this tenant's recorded traffic; masked values stay masked for you."
+
+        :unmasked ->
+          "You may read this tenant's recorded traffic as the user may see it."
+
+        _ ->
+          nil
+      end
+
+    files =
+      if opts[:working_dir],
+        do:
+          "You work in #{opts[:working_dir]}. Reading there is free; every write and command waits " <>
+            "for the user's answer in the sidebar.",
+        else: "You have no file or command tools here, only the proxy's tools."
+
+    [
+      "You are the assistant in the sidebar of this reactive proxy's web UI" <>
+        if(opts[:user_name], do: ", working with #{opts[:user_name]}.", else: "."),
+      "The proxy's tools are the mcp__reactive_proxy__* tools; they act at the user's role in the tenant above.",
+      "To change a pipeline, join its draft with join_editing_session (document_id = the pipeline id), " <>
+        "apply operations with apply_editing_ops, and save with commit_editing_session when the change is " <>
+        "complete. People may be in the same draft; tell the user what you changed and what you saved.",
+      data_access,
+      files
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join("\n")
+  end
+end

@@ -837,7 +837,10 @@ when the actor authenticated with one, permits it with a role of
 `:tenant_admin` or above (`:super_admin` under the licensed bypass only)
 or with its own `view_unmasked` while the feature is on; an actor without
 a key has no second side. Neither side lends to the other: a plain key
-of a flagged member reads masked. The membership comes from
+of a flagged member reads masked. The assistant's conversation key
+(<<assistant>>) has a condition before its key side: the tenant's
+`assistant_data_access` must be `:unmasked`, so at `:masked` the agent
+reads masked whatever the user's role. The membership comes from
 `Accounts.EffectiveRole.fetch_standing/2` (<<tenancy-and-auth>>), one read
 for the role and the flag. A tenant admin configures the mask lists and
 could empty them, so masking their own view protects nothing. With the

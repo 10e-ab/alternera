@@ -30,7 +30,12 @@ defmodule ReactiveProxyWeb.UserDocs.Omitted do
     # guide like its pages in `Coverage.undocumented/0`.
     {{:mcp_tools_module, ReactiveProxy.Mcp.ObservatoryTools},
      "Observatory: not documented for users"},
-    {{:json_api_domain, ReactiveProxy.Observatory}, "Observatory: not documented for users"}
+    {{:json_api_domain, ReactiveProxy.Observatory}, "Observatory: not documented for users"},
+
+    # Called by the coding agent with the assistant's own key, never by a
+    # person; McpNormalizeInput hides it from every other key.
+    {{:mcp_tool, :assistant_permission},
+     "assistant: internal protocol tool, called by the coding agent, not by people"}
   ]
 
   @doc """

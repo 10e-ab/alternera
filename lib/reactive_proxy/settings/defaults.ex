@@ -160,6 +160,9 @@ defmodule ReactiveProxy.Settings.Defaults do
   @doc "Get default mask body patterns list"
   def mask_body_patterns, do: get(:mask_body_patterns) || []
 
+  @doc "Get default assistant data access level (`:config_only`, `:masked` or `:unmasked`)"
+  def assistant_data_access, do: get(:assistant_data_access) || :config_only
+
   # Redaction defaults
 
   @doc "Get default redact headers list"
@@ -354,7 +357,7 @@ defmodule ReactiveProxy.Settings.Defaults do
 
   ## Sections
 
-  - `:masking` - mask_headers, mask_query_params, mask_body_patterns
+  - `:masking` - mask_headers, mask_query_params, mask_body_patterns, assistant_data_access
   - `:redaction` - redact_headers, redact_query_params, redact_body_patterns
   - `:retention` - all *_retention fields
   - `:network` - ignored_hosts, ssl_skip_verification_hostnames
@@ -363,7 +366,8 @@ defmodule ReactiveProxy.Settings.Defaults do
     %{
       mask_headers: mask_headers(),
       mask_query_params: mask_query_params(),
-      mask_body_patterns: mask_body_patterns()
+      mask_body_patterns: mask_body_patterns(),
+      assistant_data_access: assistant_data_access()
     }
   end
 
