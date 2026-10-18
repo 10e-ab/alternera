@@ -100,14 +100,7 @@ defmodule ReactiveProxy.Matching.Heads do
   def heads(conditions, host_pattern, opts \\ []) do
     slots = Keyword.get(opts, :slots, [:method, :path, :host, :port, :header, :query, :url])
 
-    indexed =
-      if is_list(conditions) do
-        conditions
-        |> Enum.with_index()
-        |> Enum.filter(fn {condition, _index} -> bakeable?(condition) end)
-      else
-        []
-      end
+    indexed = bakeable_indexed(conditions)
 
     {pattern_host, pattern_port, host_proven?} =
       host_pattern_head(host_pattern, slots, Keyword.get(opts, :suffix_hosts, false))
@@ -115,15 +108,8 @@ defmodule ReactiveProxy.Matching.Heads do
     {method, method_covered} = if :method in slots, do: method_head(indexed), else: {:any, []}
     {path, path_covered} = if :path in slots, do: path_head(indexed), else: {:any, []}
 
-    {host, host_covered} =
-      if :host in slots and pattern_host == :any,
-        do: host_condition_head(indexed),
-        else: {pattern_host, []}
-
-    {port, port_covered} =
-      if :port in slots and pattern_port == :any,
-        do: port_condition_head(indexed),
-        else: {pattern_port, []}
+    {host, host_covered} = pattern_slot_head(:host, pattern_host, indexed, slots)
+    {port, port_covered} = pattern_slot_head(:port, pattern_port, indexed, slots)
 
     {header, header_covered} =
       if :header in slots, do: map_equals_head(indexed, :header), else: {[], []}
@@ -153,6 +139,14 @@ defmodule ReactiveProxy.Matching.Heads do
   end
 
   # -- bakeable ---------------------------------------------------------------
+
+  defp bakeable_indexed(conditions) when is_list(conditions) do
+    conditions
+    |> Enum.with_index()
+    |> Enum.filter(fn {condition, _index} -> bakeable?(condition) end)
+  end
+
+  defp bakeable_indexed(_conditions), do: []
 
   defp bakeable?(condition) when is_map(condition) do
     Map.get(condition, "enabled", true) not in [false, nil] and
@@ -202,14 +196,10 @@ defmodule ReactiveProxy.Matching.Heads do
         {:any, :any, true}
 
       {:ok, {:exact, host, port}} ->
-        if :host in slots and (port == nil or :port in slots),
-          do: {{:exact, host}, port_head(port), true},
-          else: {:any, :any, false}
+        proven_host_head({:exact, host}, port, slots)
 
       {:ok, {:suffix, suffix, port}} when suffix? ->
-        if :host in slots and (port == nil or :port in slots),
-          do: {{:suffix, suffix}, port_head(port), true},
-          else: {:any, :any, false}
+        proven_host_head({:suffix, suffix}, port, slots)
 
       {:ok, {tier, _value, _port}} when tier in [:suffix, :pattern] ->
         {:any, :any, false}
@@ -220,6 +210,25 @@ defmodule ReactiveProxy.Matching.Heads do
   end
 
   defp host_pattern_head(_pattern, _slots, _suffix?), do: {:any, :any, false}
+
+  # The head proves the host only when the caller renders the host slot, and
+  # the port slot too when the pattern names a port.
+  defp proven_host_head(host, port, slots) do
+    if :host in slots and (port == nil or :port in slots),
+      do: {host, port_head(port), true},
+      else: {:any, :any, false}
+  end
+
+  # A host or port the pattern proves fills its slot; otherwise the slot
+  # takes a host or port condition's literal, when the caller renders it.
+  defp pattern_slot_head(slot, :any, indexed, slots) do
+    if slot in slots, do: condition_slot_head(slot, indexed), else: {:any, []}
+  end
+
+  defp pattern_slot_head(_slot, pattern_head, _indexed, _slots), do: {pattern_head, []}
+
+  defp condition_slot_head(:host, indexed), do: host_condition_head(indexed)
+  defp condition_slot_head(:port, indexed), do: port_condition_head(indexed)
 
   defp port_head(nil), do: :any
   defp port_head(port) when is_integer(port), do: {:exact, port}
