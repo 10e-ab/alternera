@@ -70,6 +70,21 @@ defmodule ReactiveProxyWeb.TestsLive do
   # coalesced per test id and flushed on this interval.
   @test_execution_flush_ms 400
 
+  @doc """
+  What the assistant sidebar is told is selected here (spec 057, FR-014):
+  the tests tab and the test open in it. Read by
+  `ReactiveProxyWeb.Live.Hooks.AssistantHook.page_context/1` at send time.
+  """
+  def assistant_page_context(assigns) do
+    test_id =
+      case assigns[:selected_test] do
+        %{id: id} -> id
+        _ -> nil
+      end
+
+    [page: :tests, tab: assigns[:active_tab], test_id: test_id]
+  end
+
   @impl true
   def mount(_params, _session, socket) do
     Logger.info("[Tests] Mounting TestsLive")

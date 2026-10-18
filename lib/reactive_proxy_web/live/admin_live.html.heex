@@ -32,10 +32,10 @@
       on_change="switch_tab"
       class="border-none mb-0"
     >
-      <:tab id="tenants" label="Tenants" />
-      <:tab id="users" label="Users" />
-      <:tab id="notifications" label="Notifications" />
-      <:tab :if={@pro_edition} id="license" label="License" />
+      <:tab :if={not @system_only?} id="tenants" label="Tenants" />
+      <:tab :if={not @system_only?} id="users" label="Users" />
+      <:tab :if={not @system_only?} id="notifications" label="Notifications" />
+      <:tab :if={@pro_edition and not @system_only?} id="license" label="License" />
       <:tab :if={@system_tab?} id="system" label="System" />
     </.reactive_tabs>
   </div>
@@ -99,12 +99,14 @@
     </div>
   <% end %>
 
-  <%!-- System Tab: installation-wide settings (outbound email); :multi_user gate --%>
+  <%!-- System Tab: installation-wide settings. The Email card needs :multi_user,
+       the Assistant card the :assistant gate (see AdminLive's moduledoc). --%>
   <%= if @active_tab == "system" and @system_tab? do %>
     <.live_component
       module={ReactiveProxyWeb.Admin.SystemTab}
       id="system-tab-component"
       current_user={@current_user}
+      multi_user?={@multi_user?}
     />
   <% end %>
 </Layouts.app>

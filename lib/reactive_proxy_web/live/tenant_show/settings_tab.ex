@@ -387,7 +387,9 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       "mask_headers" => Enum.join(defaults.mask_headers || [], "\n"),
       "mask_query_params" => Enum.join(defaults.mask_query_params || [], "\n"),
       "mask_body_patterns" => Enum.join(defaults.mask_body_patterns || [], "\n"),
-      "allow_filter_on_masked_data" => to_string(tenant.allow_filter_on_masked_data)
+      "allow_filter_on_masked_data" => to_string(tenant.allow_filter_on_masked_data),
+      "assistant_data_access" =>
+        to_string(Map.get(defaults, :assistant_data_access) || :config_only)
     }
   end
 
@@ -422,7 +424,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       "mask_headers" => Enum.join(tenant.mask_headers || [], "\n"),
       "mask_query_params" => Enum.join(tenant.mask_query_params || [], "\n"),
       "mask_body_patterns" => Enum.join(tenant.mask_body_patterns || [], "\n"),
-      "allow_filter_on_masked_data" => to_string(tenant.allow_filter_on_masked_data || false)
+      "allow_filter_on_masked_data" => to_string(tenant.allow_filter_on_masked_data || false),
+      "assistant_data_access" => to_string(tenant.assistant_data_access || :config_only)
     }
   end
 
@@ -644,6 +647,13 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       mask_query_params: parse_list_field(params["mask_query_params"]),
       mask_body_patterns: parse_list_field(params["mask_body_patterns"])
     }
+
+    # A value outside the three levels is left out, so the stored one stays.
+    base =
+      case assistant_data_access(params["assistant_data_access"]) do
+        nil -> base
+        level -> Map.put(base, :assistant_data_access, level)
+      end
 
     if masking_access?() do
       Map.put(
@@ -1065,6 +1075,31 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   # parse_list_field/1 over a missing param and silently wipe patterns the
   # tenant had already configured.
   def redaction_editable?(form_data), do: form_data["redaction_enabled"] == "true"
+
+  @assistant_data_access_levels [
+    {"config_only", :config_only, "Configuration only"},
+    {"masked", :masked, "Traffic, masked"},
+    {"unmasked", :unmasked, "Traffic, unmasked"}
+  ]
+
+  # {label, value} pairs for the masking card's "Assistant data access" select.
+  defp assistant_data_access_options,
+    do: Enum.map(@assistant_data_access_levels, fn {value, _atom, label} -> {label, value} end)
+
+  # The label the masking card shows for a stored level.
+  defp assistant_data_access_label(level) do
+    Enum.find_value(@assistant_data_access_levels, "Configuration only", fn
+      {_value, ^level, label} -> label
+      _ -> nil
+    end)
+  end
+
+  defp assistant_data_access(value) do
+    Enum.find_value(@assistant_data_access_levels, fn
+      {^value, atom, _label} -> atom
+      _ -> nil
+    end)
+  end
 
   defp masking_access?, do: ReactiveProxy.Licensing.feature_enabled?(:masking_access)
 

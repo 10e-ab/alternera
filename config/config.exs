@@ -128,7 +128,8 @@ config :reactive_proxy,
     ReactiveProxy.Testing,
     ReactiveProxy.Telemetry,
     ReactiveProxy.Observatory,
-    ReactiveProxy.Editing
+    ReactiveProxy.Editing,
+    ReactiveProxy.Assistant
   ],
   # Note: the legacy `streaming_h1_via_pool` and `streaming_h2_via_holder`
   # levers were removed in 024 — `H1PoolForwarder` is the sole H1 forwarding
@@ -150,7 +151,10 @@ config :reactive_proxy,
     body_storage_dir: "priv/body_storage",
     # Root for MCP `save_to_file` exports. Client-supplied export paths are
     # resolved inside this directory; absolute paths and `..` are rejected.
-    mcp_export_dir: "priv/mcp_exports"
+    mcp_export_dir: "priv/mcp_exports",
+    # The assistant's coding agent (spec 057): its empty working folder when
+    # the user set none, and each turn's prompt file.
+    assistant_dir: "priv/assistant"
   ],
   # Eager (async) H1 pool worker dials: DISABLED. NimblePool's async-init
   # path (`{ref, result}` completions + demonitor-flush in the pool under

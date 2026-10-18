@@ -44,6 +44,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
   import Ash.Expr
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Assistant.Conversations
   alias ReactiveProxy.CompiledVersionPruner
   alias ReactiveProxy.Monitoring.CleanupStats
   alias ReactiveProxy.Partition.Period
@@ -138,6 +139,7 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     # pruned once here rather than in the per-tenant job.
     prune_system_metric_snapshots()
     prune_installation_notifications()
+    prune_assistant_conversations()
 
     # Queue individual cleanup jobs for each tenant
     tenants = Tenant |> Ash.read!(actor: ReactiveProxy.SystemActor.new())
@@ -179,6 +181,27 @@ defmodule ReactiveProxy.Workers.DataCleanupWorker do
     end
 
     deleted
+  end
+
+  # Assistant conversations (spec 057, C4) belong to a user, not a tenant,
+  # and are kept for the installation's retention period after their last
+  # use. Each goes with its messages and its key; a running conversation
+  # server is stopped first (`Assistant.Conversations.sweep_stale/1`).
+  defp prune_assistant_conversations do
+    days = ReactiveProxy.SystemSettings.assistant().retention_days
+    cutoff = DateTime.add(DateTime.utc_now(), -days * 24 * 3600, :second)
+
+    case Conversations.sweep_stale(cutoff) do
+      {:ok, 0} ->
+        :ok
+
+      {:ok, removed} ->
+        Logger.info("Cleanup: removed #{removed} assistant conversations unused for #{days} days")
+
+      # Logged by sweep_stale/1; the next hourly run tries again.
+      {:error, _error} ->
+        :ok
+    end
   end
 
   # `system_metric_snapshots` (feature 033) is installation-global and NOT

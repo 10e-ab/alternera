@@ -87,32 +87,27 @@ repositories"). Do them right after the visibility flip.
   - Plan + handover: `specs/055-live-shared-editing/` (git-ignored, this
     machine only).
 
-## Assistant sidebar (spec 057, not started)
-- [ ] Pick up the in-app assistant sidebar: a super admin of a local
-  installation chats, from any page, with the coding agent installed and
-  signed in on the same machine; the agent gets the proxy's MCP tools
-  through a key minted per conversation and edits pipeline drafts through
-  the 055 phase 3 lease tools.
-  - Everything is written, nothing is built: `specs/057-assistant-sidebar/`
-    (git-ignored, this machine only) holds DISCUSSION, ANALYSIS, DECISIONS
-    (D1–D4, C1–C6), spec, plan, research (R1–R12), data-model, four
-    contracts, quickstart and `tasks.md` (T001–T046). Read DECISIONS.md
-    first, then tasks.md.
-  - Decided: the proxy spawns the agent's CLI once per turn
-    (`claude -p --output-format stream-json --resume <id>`), no model key
-    in the proxy; permission prompts go to an MCP tool the proxy serves and
-    show as cards; per-tenant `assistant_data_access`
-    (config_only / masked / unmasked, default config_only); per-user working
-    folder, empty = no file tools; super admins only; 30-day retention.
-  - First task is T001, a spike on the dev box: the permission tool's
-    input/return shape is undocumented and the CLI aborts an idle HTTP tool
-    call after 5 min unless `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` is raised in
-    the spawned env.
-  - Depends on 055 phase 3 (lease clients, branch
-    `055-live-shared-editing-phase2`) for the two draft-editing tasks
-    (T035/T036); everything else can proceed. The spec branch
-    `057-assistant-sidebar` sits in worktree `infallible-euclid-6b0888` at
-    055 phase 2 with no commits of its own.
+## Assistant sidebar (spec 057)
+- The sidebar is built (licensing gate `:assistant`, super admins only): the
+  proxy runs the machine's coding agent once per turn, serves it the MCP
+  tools through a per-conversation key and shows permission cards. Design
+  and the spike's findings: `specs/057-assistant-sidebar/` (git-ignored,
+  this machine only; DECISIONS D1–D6) and
+  `docs/internals/chapters/assistant.adoc`.
+- [ ] Still open from `tasks.md`: the "draft changed — review in the editor"
+  notice in the sidebar (T035), a fake-agent fixture that edits a draft
+  through the editing tools (T036), the opt-in live system test against
+  the real agent (T044), the final pass over the spec's contracts (T046).
+- [ ] Not tried in the browser yet: **Deny** on a permission card, and a
+  tenant at "Traffic, masked" / "Traffic, unmasked".
+- [ ] Analyse whether the agent should be able to control the UI: open a
+  page, select an exchange or a step, open the pipeline editor, scroll to
+  what it talks about, fill a form for the user to confirm. Today it only
+  reads where the user is (`PageContext`, ids only) and acts through MCP
+  tools. Questions: which actions are worth it, how the agent asks for one
+  (an MCP tool the sidebar's LiveView carries out, like the permission
+  card), what needs the user's confirmation, and how it stays inside the
+  tenant's data-access level and the user's role.
 
 ## Code Quality & Refactoring
 - [ ] Upstream the `test_server` dispatch-timeout patch and drop the fork.

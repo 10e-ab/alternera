@@ -1,0 +1,197 @@
+defmodule ReactiveProxy.Assistant.Agent.Claude do
+  @moduledoc """
+  How one turn of the coding agent is spawned: the argument list, the
+  environment, the working folder and the stdin line for the agent's CLI
+  (`claude -p`, 2.1.302). The only module that knows the CLI; a later
+  backend replaces this one (spec 057, D2).
+
+  `ReactiveProxy.Assistant.Turn` runs what `spec/1` returns. The choices
+  below were checked against the real CLI on 2026-10-18
+  (`scripts/assistant_spike.sh`):
+
+  * **The prompt goes in on stdin**, one `stream-json` user line read from
+    a file the `sh` wrapper redirects (an Erlang port cannot close its
+    child's stdin and keep reading stdout). It is never positional:
+    `--tools`, `--add-dir` and `--allowedTools` take several values and
+    would swallow it.
+  * **`--permission-mode manual`** is always passed, because the machine's
+    own settings may default to a mode that approves on its own.
+  * **Our MCP server is pre-allowed** (`--allowedTools mcp__reactive_proxy`).
+    In `manual` mode the CLI asks before MCP tools as well; the proxy's
+    tools are gated by the conversation key's role and the tenant's
+    `assistant_data_access` instead, and the permission tool itself must
+    not need permission. Built-in tools (writes, commands) and the user's
+    other MCP servers still ask, through the sidebar card.
+  * **The server entry carries `"timeout"`**: the CLI aborts an HTTP MCP
+    request after `max(timeout, MCP_TOOL_TIMEOUT, 60 s)`, so without it a
+    permission card would be denied after a minute. 660 s sits above the
+    600 s card (`ReactiveProxy.Assistant.Permissions`).
+  * **The server is named `reactive_proxy`**, which replaces a user-scoped
+    server of the same name: someone developing the proxy usually has one
+    configured with their own key, and the conversation key must be the
+    only way in.
+  * **The environment is an allowlist.** Nothing of the proxy's own
+    environment reaches the agent but what it needs to find its login and
+    the network; in particular no `ANTHROPIC_API_KEY`,
+    `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN`, which would switch
+    the agent from the user's own sign-in to a key.
+  * **stderr goes to a file** (`2>>`), so it never interleaves with the
+    JSON on stdout; the turn reads its tail when the agent fails.
+  """
+
+  @server "reactive_proxy"
+  @permission_tool "mcp__#{@server}__assistant_permission"
+  # Above the permission card's 600 s, below nothing else: the turn's own
+  # ceiling is 30 min (`ReactiveProxy.Assistant.Turn`).
+  @mcp_timeout_ms 660_000
+
+  # What the agent keeps of the proxy's environment. Everything else is
+  # unset in the child.
+  @env_allowlist ~w(
+    PATH HOME USER LOGNAME SHELL LANG TMPDIR
+    XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME XDG_RUNTIME_DIR
+    CLAUDE_CONFIG_DIR
+    HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy
+    SSL_CERT_FILE SSL_CERT_DIR NODE_EXTRA_CA_CERTS
+  )
+  @env_allow_prefixes ["LC_"]
+
+  @wrapper ~s(exec "$0" "$@" < "$ASSISTANT_STDIN" 2>> "$ASSISTANT_STDERR")
+
+  @type input :: %{
+          required(:executable) => String.t(),
+          required(:session_id) => String.t(),
+          required(:resume?) => boolean(),
+          required(:mcp_url) => String.t(),
+          required(:key) => String.t(),
+          required(:message) => String.t(),
+          required(:cwd) => String.t(),
+          required(:stdin_path) => String.t(),
+          required(:stderr_path) => String.t(),
+          optional(:working_dir) => String.t() | nil,
+          optional(:extra_dirs) => [String.t()],
+          optional(:system_prompt) => String.t() | nil
+        }
+
+  @type spec :: %{
+          executable: String.t(),
+          args: [String.t()],
+          env: [{charlist(), charlist() | false}],
+          cwd: String.t(),
+          stdin_path: String.t(),
+          stdin_line: String.t(),
+          stderr_path: String.t()
+        }
+
+  @doc "The permission tool's name as the agent sees it."
+  @spec permission_tool() :: String.t()
+  def permission_tool, do: @permission_tool
+
+  @doc """
+  Everything `Turn` needs to spawn one turn: `/bin/sh` runs `@wrapper`
+  with the agent's executable and `args`, in `cwd`, with `env`.
+  """
+  @spec spec(input()) :: spec()
+  def spec(input) do
+    %{
+      executable: "/bin/sh",
+      args: ["-c", @wrapper, input.executable | argv(input)],
+      env: env(input),
+      cwd: input.cwd,
+      stdin_path: input.stdin_path,
+      stdin_line: stdin_line(input.message),
+      stderr_path: input.stderr_path
+    }
+  end
+
+  @doc "The agent's own arguments (after the executable)."
+  @spec argv(input()) :: [String.t()]
+  def argv(input) do
+    session = if input.resume?, do: "--resume", else: "--session-id"
+
+    [
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--include-partial-messages",
+      "--verbose",
+      "--input-format",
+      "stream-json",
+      session,
+      input.session_id,
+      "--permission-mode",
+      "manual",
+      "--permission-prompts",
+      "host",
+      "--permission-prompt-tool",
+      @permission_tool,
+      "--allowedTools",
+      "mcp__#{@server}",
+      "--mcp-config",
+      mcp_config(input.mcp_url, input.key)
+    ] ++ tools_args(input) ++ system_prompt_args(input[:system_prompt])
+  end
+
+  @doc "The inline `--mcp-config` JSON naming the proxy's endpoint and the conversation key."
+  @spec mcp_config(String.t(), String.t()) :: String.t()
+  def mcp_config(url, key) do
+    Jason.encode!(%{
+      "mcpServers" => %{
+        @server => %{
+          "type" => "http",
+          "url" => url,
+          "headers" => %{"Authorization" => "Bearer " <> key},
+          "timeout" => @mcp_timeout_ms
+        }
+      }
+    })
+  end
+
+  @doc "The one stdin line carrying the user's message."
+  @spec stdin_line(String.t()) :: String.t()
+  def stdin_line(message) do
+    Jason.encode!(%{"type" => "user", "message" => %{"role" => "user", "content" => message}}) <>
+      "\n"
+  end
+
+  @doc """
+  The child's environment for `Port.open/2`: every variable of the proxy's
+  own environment outside the allowlist is unset (`false`), and the turn's
+  own variables are set.
+  """
+  @spec env(input(), %{String.t() => String.t()}) :: [{charlist(), charlist() | false}]
+  def env(input, inherited \\ System.get_env()) do
+    unset =
+      for {name, _value} <- inherited, not allowed?(name), do: {String.to_charlist(name), false}
+
+    set =
+      for {name, value} <- [
+            {"TERM", "dumb"},
+            {"CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT", Integer.to_string(@mcp_timeout_ms)},
+            {"CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS", Integer.to_string(@mcp_timeout_ms)},
+            {"ASSISTANT_STDIN", input.stdin_path},
+            {"ASSISTANT_STDERR", input.stderr_path}
+          ],
+          do: {String.to_charlist(name), String.to_charlist(value)}
+
+    unset ++ set
+  end
+
+  defp allowed?(name) do
+    name in @env_allowlist or Enum.any?(@env_allow_prefixes, &String.starts_with?(name, &1))
+  end
+
+  # No folder: no built-in tools at all, only MCP (D3). A folder: the
+  # built-in set, the folder as cwd and the extra folders as --add-dir;
+  # every write and command still asks through the permission tool.
+  defp tools_args(%{working_dir: dir} = input) when is_binary(dir) and dir != "" do
+    ["--tools", "default"] ++
+      Enum.flat_map(Map.get(input, :extra_dirs) || [], &["--add-dir", &1])
+  end
+
+  defp tools_args(_input), do: ["--tools", ""]
+
+  defp system_prompt_args(nil), do: []
+  defp system_prompt_args(""), do: []
+  defp system_prompt_args(prompt), do: ["--append-system-prompt", prompt]
+end

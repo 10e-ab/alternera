@@ -228,6 +228,31 @@
             </div>
 
             <div>
+              <label
+                for="tenant-settings-assistant-data-access"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+              >
+                Assistant data access
+              </label>
+              <select
+                id="tenant-settings-assistant-data-access"
+                name="form[assistant_data_access]"
+                class="w-full max-w-sm px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                <option
+                  :for={{label, value} <- assistant_data_access_options()}
+                  value={value}
+                  selected={@form_data["assistant_data_access"] == value}
+                >
+                  {label}
+                </option>
+              </select>
+              <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+                What the assistant may read of this tenant's recorded traffic. Configuration only: pipelines, tests and settings, no traffic. Traffic, masked: traffic with masked values kept masked. Traffic, unmasked: traffic as the asking user may see it.
+              </p>
+            </div>
+
+            <div>
               <%!-- Without the masking_access gate the stored value is ignored and
                    every search matches the recorded values, so the switch shows
                    that and is disabled. A disabled input submits nothing, and
@@ -362,6 +387,11 @@
                 None configured
               </span>
             <% end %>
+          </:item>
+          <:item label="Assistant data access">
+            <span id="tenant-settings-assistant-data-access-value">
+              {assistant_data_access_label(@tenant.assistant_data_access)}
+            </span>
           </:item>
           <:item label="Allow Filter on Masked Data">
             <%= if @masking_access do %>

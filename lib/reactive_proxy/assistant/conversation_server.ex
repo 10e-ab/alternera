@@ -1,0 +1,861 @@
+defmodule ReactiveProxy.Assistant.ConversationServer do
+  @moduledoc """
+  One process per active assistant conversation (spec 057): it runs the
+  conversation's turns one at a time, writes the transcript, holds the
+  open permission card, and tells the sidebars that show it what happens.
+
+  ## Turns
+
+  `send_message/3` writes the user's `:user` row and starts a
+  `ReactiveProxy.Assistant.Turn` (the agent's Port), built by
+  `ReactiveProxy.Assistant.Agent.Claude` from the conversation, the user's
+  working folder and the page context. A second message while a turn runs
+  is refused with `{:error, :turn_in_progress}` (FR-009). The turn's events
+  become `ReactiveProxy.Assistant.Message` rows (`:assistant`,
+  `:tool_call`, `:result`, `:error`, `:system`); streamed text is only
+  broadcast, and the `:assistant` row replaces it when the agent's
+  authoritative message line arrives.
+
+  The agent-side session id is minted on the first turn (`--session-id`)
+  and stored once the agent confirms it; later turns `--resume` it. When the
+  agent no longer knows it, the id is cleared and the next turn starts a
+  fresh agent session, with a `:system` row saying so.
+
+  ## The key
+
+  The conversation's `ConversationKey` is minted when the first turn needs
+  it, renewed when less than half its lifetime is left, and re-minted on a
+  tenant switch. Its plaintext lives only in this process: a server that
+  stops (idle, crash) mints a new key on its next turn.
+
+  ## Sidebars
+
+  A LiveView `attach/2`es (monitored) and receives `{:assistant,
+  conversation_id, event}` on `topic/1`:
+
+  * `{:turn_started, turn_id, row}` — the `:user` row
+  * `{:text, turn_id, chunk}` — streamed text, batched by the turn
+  * `{:message, turn_id, row}` / `{:message_updated, turn_id, row}`
+  * `{:permission_requested, card}` / `{:permission_resolved, req_id, outcome, row}`
+  * `{:turn_finished, turn_id, row}` — the `:result` or `:error` row
+  * `{:conversation_changed, conversation}`
+
+  The server stops `:idle_ms` (10 min) after the last turn when no sidebar
+  is attached.
+
+  ## Permission cards
+
+  `ask_permission/3` is called from the agent's MCP request
+  (`ReactiveProxy.Assistant.Permissions`); the reply waits until
+  `answer_permission/4` or the card's timeout. At most one card is open.
+  """
+
+  use GenServer, restart: :temporary
+
+  require Logger
+
+  alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Accounts.User
+  alias ReactiveProxy.Assistant.Agent.Claude
+  alias ReactiveProxy.Assistant.Availability
+  alias ReactiveProxy.Assistant.Conversation
+  alias ReactiveProxy.Assistant.ConversationKey
+  alias ReactiveProxy.Assistant.Message
+  alias ReactiveProxy.Assistant.PageContext
+  alias ReactiveProxy.Assistant.Paths
+  alias ReactiveProxy.Assistant.Permissions
+  alias ReactiveProxy.Assistant.Turn
+  alias ReactiveProxy.Settings
+  alias ReactiveProxy.SystemActor
+
+  @idle_ms 10 * 60_000
+  @preview_chars 2048
+  @title_length 120
+
+  # --- API ---------------------------------------------------------------
+
+  def start_link(opts) do
+    GenServer.start_link(__MODULE__, opts, name: Keyword.fetch!(opts, :name))
+  end
+
+  @doc "The PubSub topic a conversation's events go to."
+  @spec topic(String.t()) :: String.t()
+  def topic(conversation_id), do: "assistant:conversation:#{conversation_id}"
+
+  @doc """
+  Attaches a sidebar process (monitored; it keeps the server from idling
+  out) and returns what a sidebar needs to catch up mid-turn:
+  `%{turn_id, streamed_text, pending_permission}`.
+  """
+  @spec attach(pid(), pid()) :: {:ok, map()}
+  def attach(server, sidebar), do: GenServer.call(server, {:attach, sidebar})
+
+  @doc "Detaches a sidebar process."
+  @spec detach(pid(), pid()) :: :ok
+  def detach(server, sidebar), do: GenServer.cast(server, {:detach, sidebar})
+
+  @doc """
+  Sends the user's message as a new turn. `{:error, :turn_in_progress}`
+  while a turn runs; `{:error, :not_available}` when the assistant is off.
+  """
+  @spec send_message(pid(), String.t(), struct(), PageContext.t() | nil) ::
+          :ok | {:error, term()}
+  def send_message(server, text, user, page_context \\ nil),
+    do: GenServer.call(server, {:send_message, text, user.id, page_context}, 15_000)
+
+  @doc "Stops the running turn, if any."
+  @spec stop_turn(pid()) :: :ok
+  def stop_turn(server), do: GenServer.cast(server, :stop_turn)
+
+  @doc "Moves the conversation to another tenant (refused during a turn)."
+  @spec switch_tenant(pid(), String.t(), struct()) :: :ok | {:error, term()}
+  def switch_tenant(server, tenant_id, user),
+    do: GenServer.call(server, {:switch_tenant, tenant_id, user.id}, 15_000)
+
+  @doc false
+  @spec ask_permission(pid(), Permissions.request(), timeout()) ::
+          {:ok, :allowed | :denied | :timed_out} | {:error, term()}
+  def ask_permission(server, request, timeout),
+    do: GenServer.call(server, {:ask_permission, request}, timeout)
+
+  @doc false
+  @spec answer_permission(pid(), String.t(), :allow | :deny, String.t()) :: :ok | {:error, term()}
+  def answer_permission(server, req_id, decision, user_id),
+    do: GenServer.call(server, {:answer_permission, req_id, decision, user_id})
+
+  @doc false
+  # The conversation as the server holds it, for tests.
+  def conversation(server), do: GenServer.call(server, :conversation)
+
+  # --- Server ------------------------------------------------------------
+
+  @impl true
+  def init(opts) do
+    Process.put(:"$callers", Keyword.get(opts, :callers, []))
+    Enum.each(Keyword.get(opts, :pdict, []), fn {k, v} -> Process.put(k, v) end)
+
+    conversation_id = Keyword.fetch!(opts, :conversation_id)
+
+    with {:ok, conversation} <- Ash.get(Conversation, conversation_id, actor: SystemActor.new()),
+         {:ok, user} <- Ash.get(User, conversation.user_id, actor: SystemActor.new()) do
+      state = %{
+        conversation: conversation,
+        user: user,
+        key: nil,
+        plaintext: nil,
+        turn: nil,
+        pending: nil,
+        sidebars: %{},
+        idle_timer: nil,
+        idle_ms: Keyword.get(opts, :idle_ms, @idle_ms),
+        turn_opts: Keyword.get(opts, :turn_opts, []),
+        extra_env: Keyword.get(opts, :extra_env, [])
+      }
+
+      {:ok, schedule_idle(state)}
+    else
+      {:error, error} ->
+        Logger.error(
+          "Assistant server for conversation #{conversation_id} could not load it: #{inspect(error)}"
+        )
+
+        {:stop, {:not_loaded, error}}
+    end
+  end
+
+  @impl true
+  def handle_call({:attach, pid}, _from, state) do
+    state =
+      if Map.has_key?(state.sidebars, pid),
+        do: state,
+        else: %{state | sidebars: Map.put(state.sidebars, pid, Process.monitor(pid))}
+
+    snapshot = %{
+      turn_id: state.turn && state.turn.id,
+      streamed_text: (state.turn && IO.iodata_to_binary(state.turn.streamed)) || "",
+      pending_permission: state.pending && state.pending.card
+    }
+
+    {:reply, {:ok, snapshot}, cancel_idle(state)}
+  end
+
+  def handle_call(
+        {:send_message, _text, user_id, _ctx},
+        _from,
+        %{conversation: %{user_id: owner}} = state
+      )
+      when user_id != owner do
+    Logger.error(
+      "Assistant conversation #{state.conversation.id}: message from user #{user_id}, not its owner"
+    )
+
+    {:reply, {:error, :not_owner}, state}
+  end
+
+  def handle_call({:send_message, _text, _user_id, _ctx}, _from, %{turn: %{}} = state) do
+    {:reply, {:error, :turn_in_progress}, state}
+  end
+
+  def handle_call({:send_message, text, _user_id, page_context}, _from, state) do
+    text = String.trim(text)
+
+    cond do
+      text == "" ->
+        {:reply, {:error, :empty}, state}
+
+      not Availability.enabled?() ->
+        Logger.warning(
+          "Assistant conversation #{state.conversation.id}: turn refused, the assistant is not available"
+        )
+
+        {:reply, {:error, :not_available}, state}
+
+      true ->
+        case start_turn(state, text, page_context) do
+          {:ok, state} ->
+            {:reply, :ok, cancel_idle(state)}
+
+          {:error, reason, state} ->
+            {:reply, {:error, reason}, state}
+        end
+    end
+  end
+
+  def handle_call({:switch_tenant, _tenant_id, _user_id}, _from, %{turn: %{}} = state),
+    do: {:reply, {:error, :turn_in_progress}, state}
+
+  def handle_call({:switch_tenant, tenant_id, user_id}, _from, state) do
+    if user_id != state.conversation.user_id do
+      Logger.error(
+        "Assistant conversation #{state.conversation.id}: tenant switch by user #{user_id}, not its owner"
+      )
+
+      {:reply, {:error, :not_owner}, state}
+    else
+      do_switch_tenant(state, tenant_id)
+    end
+  end
+
+  def handle_call({:ask_permission, _request}, _from, %{pending: %{}} = state) do
+    {:reply, {:error, :pending}, state}
+  end
+
+  def handle_call({:ask_permission, request}, from, state) do
+    req_id = Ecto.UUID.generate()
+    timeout = Permissions.timeout_ms()
+    expires_at = DateTime.add(DateTime.utc_now(), timeout, :millisecond)
+    turn_id = state.turn && state.turn.id
+
+    {target, change} = card_details(request.tool_name, request.input)
+
+    row =
+      append(state, %{
+        turn_id: turn_id,
+        kind: :permission,
+        tool_name: request.tool_name,
+        tool_use_id: request[:tool_use_id],
+        input_summary: truncate(target || summary(request.input)),
+        outcome: :pending
+      })
+
+    card = %{
+      req_id: req_id,
+      tool: request.tool_name,
+      target: target,
+      change: change,
+      expires_at: expires_at,
+      message_id: row && row.id
+    }
+
+    timer = Process.send_after(self(), {:permission_timeout, req_id}, timeout)
+    pending = %{req_id: req_id, from: from, timer: timer, row: row, card: card}
+
+    Logger.info(
+      "Assistant conversation #{state.conversation.id}: permission asked for #{request.tool_name}"
+    )
+
+    broadcast(state, {:permission_requested, card})
+    {:noreply, %{state | pending: pending}}
+  end
+
+  def handle_call({:answer_permission, _req_id, _decision, user_id}, _from, state)
+      when user_id != state.conversation.user_id do
+    {:reply, {:error, :not_owner}, state}
+  end
+
+  def handle_call(
+        {:answer_permission, req_id, decision, _user_id},
+        _from,
+        %{pending: %{req_id: req_id}} = state
+      ) do
+    outcome = if decision == :allow, do: :allowed, else: :denied
+    Logger.info("Assistant conversation #{state.conversation.id}: permission #{outcome}")
+    {:reply, :ok, resolve_permission(state, outcome, "#{outcome} in the sidebar")}
+  end
+
+  def handle_call({:answer_permission, _req_id, _decision, _user_id}, _from, state),
+    do: {:reply, {:error, :unknown_request}, state}
+
+  def handle_call(:conversation, _from, state), do: {:reply, state.conversation, state}
+
+  @impl true
+  def handle_cast({:detach, pid}, state), do: {:noreply, drop_sidebar(state, pid)}
+
+  def handle_cast(:stop_turn, %{turn: %{pid: pid}} = state) do
+    Turn.stop(pid)
+    {:noreply, put_in(state.turn.stopping?, true)}
+  end
+
+  def handle_cast(:stop_turn, state), do: {:noreply, state}
+
+  @impl true
+  def handle_info({:turn_event, pid, event}, %{turn: %{pid: pid}} = state),
+    do: {:noreply, handle_turn_event(event, state)}
+
+  def handle_info({:turn_done, pid, info}, %{turn: %{pid: pid}} = state),
+    do: {:noreply, finish_turn(state, {:done, info})}
+
+  def handle_info({:turn_error, pid, reason}, %{turn: %{pid: pid}} = state),
+    do: {:noreply, finish_turn(state, {:error, reason})}
+
+  def handle_info({:DOWN, ref, :process, _pid, reason}, %{turn: %{ref: ref}} = state) do
+    # The turn sends its outcome before it stops; a DOWN with the turn still
+    # current means it crashed.
+    Logger.error(
+      "Assistant conversation #{state.conversation.id}: turn process died: #{inspect(reason)}"
+    )
+
+    {:noreply, finish_turn(state, {:error, {:crashed, reason}})}
+  end
+
+  def handle_info({:DOWN, _ref, :process, pid, _reason}, state) do
+    {:noreply, drop_sidebar(state, pid)}
+  end
+
+  def handle_info({:permission_timeout, req_id}, %{pending: %{req_id: req_id}} = state) do
+    Logger.info("Assistant conversation #{state.conversation.id}: permission card timed out")
+    {:noreply, resolve_permission(state, :timed_out, "no answer in time")}
+  end
+
+  def handle_info({:permission_timeout, _req_id}, state), do: {:noreply, state}
+
+  def handle_info(:idle, %{turn: nil, sidebars: sidebars} = state) when map_size(sidebars) == 0 do
+    Logger.debug("Assistant conversation #{state.conversation.id}: idle, stopping")
+    {:stop, :normal, state}
+  end
+
+  def handle_info(:idle, state), do: {:noreply, %{state | idle_timer: nil}}
+
+  # --- Turns ---------------------------------------------------------------
+
+  defp start_turn(state, text, page_context) do
+    with {:ok, state} <- reload_user(state),
+         {:ok, state} <- ensure_key(state),
+         {:ok, state} <- ensure_title(state, text),
+         {:ok, conversation} <- touch(state.conversation) do
+      state = %{state | conversation: conversation}
+      turn_id = Ecto.UUID.generate()
+      user_row = append(state, %{turn_id: turn_id, kind: :user, text: text})
+
+      resume? = is_binary(conversation.agent_session_id)
+      session_id = conversation.agent_session_id || Ecto.UUID.generate()
+
+      case spawn_turn(state, turn_id, text, page_context, session_id, resume?) do
+        {:ok, pid} ->
+          turn = %{
+            id: turn_id,
+            pid: pid,
+            ref: Process.monitor(pid),
+            session_id: session_id,
+            resume?: resume?,
+            streamed: [],
+            tools: %{},
+            result: nil,
+            stopping?: false
+          }
+
+          broadcast(state, {:turn_started, turn_id, user_row})
+          {:ok, %{state | turn: turn}}
+
+        {:error, reason} ->
+          row =
+            append(state, %{
+              turn_id: turn_id,
+              kind: :error,
+              text: error_text({:spawn_failed, reason})
+            })
+
+          broadcast(state, {:turn_finished, turn_id, row})
+          {:error, :spawn_failed, state}
+      end
+    else
+      {:error, reason} ->
+        Logger.error(
+          "Assistant conversation #{state.conversation.id}: turn not started: #{inspect(reason)}"
+        )
+
+        {:error, reason, state}
+    end
+  end
+
+  defp spawn_turn(state, turn_id, text, page_context, session_id, resume?) do
+    user = state.user
+    tenant_id = state.conversation.tenant_id
+    working_dir = present(user.assistant_working_dir)
+
+    prompt =
+      PageContext.system_prompt(page_context || PageContext.new(tenant_id: tenant_id),
+        user_name: user.name || to_string(user.email),
+        data_access: Settings.get_assistant_data_access(tenant_id),
+        working_dir: working_dir
+      )
+
+    input = %{
+      executable: Availability.executable(),
+      session_id: session_id,
+      resume?: resume?,
+      mcp_url: Paths.mcp_url(),
+      key: state.plaintext,
+      message: text,
+      cwd: working_dir || Paths.scratch_dir(),
+      stdin_path: Paths.stdin_path(turn_id),
+      stderr_path: Paths.stderr_path(state.conversation.id),
+      working_dir: working_dir,
+      extra_dirs: (working_dir && user.assistant_extra_dirs) || [],
+      system_prompt: prompt
+    }
+
+    with :ok <- File.mkdir_p(Paths.scratch_dir()),
+         :ok <- File.mkdir_p(Path.dirname(input.stdin_path)) do
+      sink_argv(input)
+      spec = Claude.spec(input)
+      spec = %{spec | env: spec.env ++ state.extra_env}
+
+      Turn.start(
+        self(),
+        spec,
+        Keyword.put(state.turn_opts, :label, "conversation #{state.conversation.id}")
+      )
+    end
+  end
+
+  # Tests read the argv a turn was started with (page context, folders).
+  defp sink_argv(input) do
+    case Application.get_env(:reactive_proxy, :assistant_argv_sink) do
+      pid when is_pid(pid) -> send(pid, {:assistant_argv, Claude.argv(input)})
+      _ -> :ok
+    end
+  end
+
+  defp handle_turn_event({:init, info}, state) do
+    # The agent confirmed the session: store the id we minted, so the next
+    # turn resumes it.
+    if state.turn.resume? or state.conversation.agent_session_id == info.session_id do
+      state
+    else
+      set_session(state, info.session_id || state.turn.session_id)
+    end
+  end
+
+  defp handle_turn_event({:text, chunk}, state) do
+    state = update_in(state.turn.streamed, &[&1 | chunk])
+    broadcast(state, {:text, state.turn.id, chunk})
+    state
+  end
+
+  defp handle_turn_event({:tool_started, _started}, state), do: state
+
+  defp handle_turn_event({:assistant, %{text: text, tool_uses: uses}}, state) do
+    state =
+      if text != "" do
+        row = append(state, %{turn_id: state.turn.id, kind: :assistant, text: text})
+        broadcast(state, {:message, state.turn.id, row})
+        put_in(state.turn.streamed, [])
+      else
+        state
+      end
+
+    Enum.reduce(uses, state, fn use, state ->
+      row =
+        append(state, %{
+          turn_id: state.turn.id,
+          kind: :tool_call,
+          tool_name: use.name,
+          tool_use_id: use.id,
+          input_summary: truncate(summary(use.input))
+        })
+
+      broadcast(state, {:message, state.turn.id, row})
+      if row, do: put_in(state.turn.tools[use.id], row), else: state
+    end)
+  end
+
+  defp handle_turn_event({:tool_results, results}, state) do
+    Enum.reduce(results, state, fn result, state ->
+      case Map.get(state.turn.tools, result.tool_use_id) do
+        nil ->
+          state
+
+        row ->
+          attrs = %{
+            result_preview: truncate(result.content),
+            result_size: byte_size(result.content),
+            is_error: result.is_error
+          }
+
+          case Message.finish_tool(row, attrs, actor: SystemActor.new()) do
+            {:ok, row} ->
+              broadcast(state, {:message_updated, state.turn.id, row})
+              put_in(state.turn.tools[result.tool_use_id], row)
+
+            {:error, error} ->
+              Logger.error(
+                "Assistant conversation #{state.conversation.id}: tool result not stored: #{inspect(error)}"
+              )
+
+              state
+          end
+      end
+    end)
+  end
+
+  defp handle_turn_event({:result, result}, state), do: put_in(state.turn.result, result)
+
+  defp handle_turn_event(_event, state), do: state
+
+  defp finish_turn(state, outcome) do
+    %{turn: turn} = state
+    Process.demonitor(turn.ref, [:flush])
+
+    state =
+      if state.pending, do: resolve_permission(state, :denied, "the turn ended"), else: state
+
+    keep_streamed_text(state, turn)
+
+    {state, row} =
+      case outcome do
+        {:done, info} ->
+          state = count_turn(state)
+
+          row =
+            append(state, %{
+              turn_id: turn.id,
+              kind: :result,
+              outcome: result_outcome(info),
+              is_error: info.result.is_error,
+              text: result_text(info),
+              stats: %{
+                duration_ms: info.result.duration_ms,
+                num_turns: info.result.num_turns,
+                total_cost_usd: info.result.total_cost_usd
+              }
+            })
+
+          {state, row}
+
+        {:error, :unknown_session} ->
+          state = set_session(state, nil)
+
+          row =
+            append(state, %{
+              turn_id: turn.id,
+              kind: :system,
+              text:
+                "The agent's side of this conversation is gone; your next message starts it afresh."
+            })
+
+          {state, row}
+
+        {:error, reason} ->
+          {state, append(state, %{turn_id: turn.id, kind: :error, text: error_text(reason)})}
+      end
+
+    broadcast(state, {:turn_finished, turn.id, row})
+    schedule_idle(%{state | turn: nil})
+  end
+
+  # A turn that is stopped or fails mid-answer never gets the agent's
+  # authoritative message line; what it streamed so far stays (FR-010).
+  defp keep_streamed_text(state, turn) do
+    case turn.streamed |> IO.iodata_to_binary() |> String.trim() do
+      "" ->
+        :ok
+
+      text ->
+        row = append(state, %{turn_id: turn.id, kind: :assistant, text: text})
+        broadcast(state, {:message, turn.id, row})
+    end
+  end
+
+  defp result_outcome(%{stopped?: true}), do: :stopped
+
+  defp result_outcome(%{result: %{subtype: subtype}}) do
+    case subtype do
+      "success" -> :success
+      "error_max_turns" -> :error_max_turns
+      _ -> :error_during_execution
+    end
+  end
+
+  defp result_text(%{stopped?: true}), do: "Stopped."
+  defp result_text(%{result: %{errors: [_ | _] = errors}}), do: Enum.join(errors, "\n")
+  defp result_text(_info), do: nil
+
+  defp error_text({:mcp_failed, _server, status}),
+    do: "The agent could not reach the proxy's tools (#{status}), so the turn was stopped."
+
+  defp error_text({:no_result, status, ""}),
+    do: "The agent stopped without an answer (exit #{status})."
+
+  defp error_text({:no_result, status, tail}),
+    do: "The agent stopped without an answer (exit #{status}):\n" <> tail
+
+  defp error_text(:ceiling), do: "The agent did not finish in time and was stopped."
+
+  defp error_text({:spawn_failed, reason}),
+    do: "The agent could not be started: #{inspect(reason)}"
+
+  defp error_text(reason), do: "The turn failed: #{inspect(reason)}"
+
+  # --- Permission cards ----------------------------------------------------
+
+  defp resolve_permission(%{pending: pending} = state, outcome, note) do
+    Process.cancel_timer(pending.timer)
+    GenServer.reply(pending.from, {:ok, outcome})
+
+    row =
+      case pending.row &&
+             Message.resolve_permission(pending.row, %{outcome: outcome, result_preview: note},
+               actor: SystemActor.new()
+             ) do
+        {:ok, row} ->
+          row
+
+        {:error, error} ->
+          Logger.error(
+            "Assistant conversation #{state.conversation.id}: permission outcome not stored: #{inspect(error)}"
+          )
+
+          pending.row
+
+        nil ->
+          nil
+      end
+
+    broadcast(state, {:permission_resolved, pending.req_id, outcome, row})
+    %{state | pending: nil}
+  end
+
+  # What the card shows: the target (a path, a command, a URL) and, for an
+  # edit, the change (contracts/mcp-tools.md).
+  defp card_details(tool, input) when is_map(input) do
+    target =
+      input["file_path"] || input["notebook_path"] || input["command"] || input["url"] ||
+        input["path"]
+
+    change =
+      case tool do
+        "Edit" -> %{old: input["old_string"], new: input["new_string"]}
+        "MultiEdit" -> %{edits: input["edits"]}
+        "Write" -> %{content: input["content"]}
+        _ -> nil
+      end
+
+    {target, change}
+  end
+
+  defp card_details(_tool, _input), do: {nil, nil}
+
+  # --- Conversation rows and records ---------------------------------------
+
+  defp append(state, attrs) do
+    case Message.append(Map.put(attrs, :conversation_id, state.conversation.id),
+           actor: SystemActor.new()
+         ) do
+      {:ok, row} ->
+        row
+
+      {:error, error} ->
+        Logger.error(
+          "Assistant conversation #{state.conversation.id}: message not stored: #{inspect(error)}"
+        )
+
+        nil
+    end
+  end
+
+  # The user's working folders may change while the server runs (the
+  # settings page writes them); each turn reads them afresh.
+  defp reload_user(state) do
+    case Ash.get(User, state.user.id, actor: SystemActor.new()) do
+      {:ok, user} -> {:ok, %{state | user: user}}
+      {:error, error} -> {:error, {:user, error}}
+    end
+  end
+
+  defp ensure_key(%{key: nil} = state), do: mint_key(state)
+
+  defp ensure_key(%{key: key} = state) do
+    half = div(ConversationKey.lifetime_seconds(), 2)
+
+    if DateTime.diff(key.expires_at, DateTime.utc_now()) < half do
+      case ConversationKey.renew(key) do
+        {:ok, key} -> {:ok, %{state | key: key}}
+        {:error, _error} -> mint_key(state)
+      end
+    else
+      {:ok, state}
+    end
+  end
+
+  defp mint_key(state) do
+    case ConversationKey.mint(state.conversation, state.user) do
+      {:ok, key, plaintext} -> {:ok, %{state | key: key, plaintext: plaintext}}
+      {:error, reason} -> {:error, {:key, reason}}
+    end
+  end
+
+  defp ensure_title(%{conversation: %{title: nil} = conversation} = state, text) do
+    case Conversation.set_title(conversation, %{title: String.slice(text, 0, @title_length)},
+           actor: SystemActor.new()
+         ) do
+      {:ok, conversation} ->
+        broadcast(state, {:conversation_changed, conversation})
+        {:ok, %{state | conversation: conversation}}
+
+      {:error, error} ->
+        Logger.error(
+          "Assistant conversation #{conversation.id}: title not set: #{inspect(error)}"
+        )
+
+        {:ok, state}
+    end
+  end
+
+  defp ensure_title(state, _text), do: {:ok, state}
+
+  defp touch(conversation) do
+    case Conversation.touch(conversation, actor: SystemActor.new()) do
+      {:ok, conversation} ->
+        {:ok, conversation}
+
+      {:error, error} ->
+        Logger.error("Assistant conversation #{conversation.id}: not touched: #{inspect(error)}")
+        {:ok, conversation}
+    end
+  end
+
+  defp count_turn(state) do
+    case Conversation.count_turn(state.conversation, actor: SystemActor.new()) do
+      {:ok, conversation} ->
+        %{state | conversation: conversation}
+
+      {:error, error} ->
+        Logger.error(
+          "Assistant conversation #{state.conversation.id}: turn not counted: #{inspect(error)}"
+        )
+
+        state
+    end
+  end
+
+  defp set_session(state, session_id) do
+    case Conversation.set_agent_session(state.conversation, %{agent_session_id: session_id},
+           actor: SystemActor.new()
+         ) do
+      {:ok, conversation} ->
+        %{state | conversation: conversation}
+
+      {:error, error} ->
+        Logger.error(
+          "Assistant conversation #{state.conversation.id}: agent session not stored: #{inspect(error)}"
+        )
+
+        state
+    end
+  end
+
+  defp do_switch_tenant(state, tenant_id) do
+    with {:ok, tenant} <- Ash.get(Tenant, tenant_id, actor: SystemActor.new()),
+         :ok <- ConversationKey.revoke(state.conversation.id),
+         {:ok, conversation} <-
+           Conversation.switch_tenant(state.conversation, %{tenant_id: tenant_id},
+             actor: SystemActor.new()
+           ),
+         state = %{state | conversation: conversation, key: nil, plaintext: nil},
+         {:ok, state} <- mint_key(state) do
+      row = append(state, %{kind: :system, text: "Now working in tenant #{tenant.name}."})
+      broadcast(state, {:message, nil, row})
+      broadcast(state, {:conversation_changed, conversation})
+      {:reply, :ok, state}
+    else
+      {:error, reason} ->
+        Logger.error(
+          "Assistant conversation #{state.conversation.id}: tenant switch to #{tenant_id} failed: #{inspect(reason)}"
+        )
+
+        {:reply, {:error, reason}, state}
+    end
+  end
+
+  # --- Helpers -------------------------------------------------------------
+
+  defp broadcast(state, event) do
+    Phoenix.PubSub.broadcast(
+      ReactiveProxy.PubSub,
+      topic(state.conversation.id),
+      {:assistant, state.conversation.id, event}
+    )
+  end
+
+  defp drop_sidebar(state, pid) do
+    case Map.pop(state.sidebars, pid) do
+      {nil, _sidebars} ->
+        state
+
+      {ref, sidebars} ->
+        Process.demonitor(ref, [:flush])
+        schedule_idle(%{state | sidebars: sidebars})
+    end
+  end
+
+  defp schedule_idle(%{turn: nil, sidebars: sidebars, idle_timer: nil} = state)
+       when map_size(sidebars) == 0,
+       do: %{state | idle_timer: Process.send_after(self(), :idle, state.idle_ms)}
+
+  defp schedule_idle(state), do: state
+
+  defp cancel_idle(%{idle_timer: nil} = state), do: state
+
+  defp cancel_idle(state) do
+    Process.cancel_timer(state.idle_timer)
+    %{state | idle_timer: nil}
+  end
+
+  # The proxy's tools take their arguments under "input" (AshAi's shape);
+  # the summary describes those.
+  defp summary(%{"input" => inner} = input) when map_size(input) == 1 and is_map(inner),
+    do: if(inner == %{}, do: "", else: summary(inner))
+
+  defp summary(input) when is_map(input) do
+    case input["file_path"] || input["command"] || input["url"] || input["pattern"] do
+      value when is_binary(value) -> value
+      _ -> input |> Map.keys() |> Enum.take(6) |> Enum.join(", ")
+    end
+  end
+
+  defp summary(_input), do: ""
+
+  defp truncate(nil), do: nil
+
+  # The card's preview: at most @preview_chars characters (the attribute's
+  # max_length), the full size goes beside it.
+  defp truncate(text) when is_binary(text) do
+    if String.length(text) <= @preview_chars,
+      do: text,
+      else: String.slice(text, 0, @preview_chars - 1) <> "…"
+  end
+
+  defp present(value) when is_binary(value) and value != "", do: value
+  defp present(_value), do: nil
+end

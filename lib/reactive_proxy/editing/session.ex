@@ -9,7 +9,7 @@ defmodule ReactiveProxy.Editing.Session do
   pid and gets a snapshot; the session monitors the pid and sends it every
   change as `{:editing, key, message}`:
 
-    * `{:ops, rev, [%{op:, by:, at:, rev:, client_id:, client_kind:}]}` —
+    * `{:ops, rev, [%{op:, by:, at:, rev:, client_id:, client_kind:, assistant_of:}]}` —
       operations applied, in order, and by whom; a client applies `op` to
       its copy with `Editing.Document.apply/2`;
     * `{:resync, snapshot}` — replace the copy (after a save, *Take
@@ -145,6 +145,10 @@ defmodule ReactiveProxy.Editing.Session do
       :lease_until,
       :joined_at,
       :note,
+      # The user whose assistant this client is (spec 057): set for a
+      # conversation key, so that user's own editor need not toast its
+      # changes while the sidebar already shows them.
+      :assistant_of,
       calls: []
     ]
   end
@@ -363,6 +367,7 @@ defmodule ReactiveProxy.Editing.Session do
         | actor: actor,
           name: display_name(actor),
           client_kind: if(ApiKey.from_actor(actor), do: :agent, else: :user),
+          assistant_of: assistant_of(actor),
           mode: mode,
           joined_at: DateTime.utc_now()
       }
@@ -791,7 +796,8 @@ defmodule ReactiveProxy.Editing.Session do
               at: now_iso(),
               rev: rev,
               client_id: client.id,
-              client_kind: client.client_kind
+              client_kind: client.client_kind,
+              assistant_of: client.assistant_of
             }
           ]}, entry}
 
@@ -1294,7 +1300,7 @@ defmodule ReactiveProxy.Editing.Session do
       |> Enum.sort_by(& &1.joined_at, DateTime)
       |> Enum.map(fn client ->
         client
-        |> Map.take([:id, :name, :client_kind, :mode, :focus, :field, :note])
+        |> Map.take([:id, :name, :client_kind, :mode, :focus, :field, :note, :assistant_of])
         |> Map.merge(%{typing: typing_wire(client.typing), remote: false})
       end)
 
@@ -1782,19 +1788,31 @@ defmodule ReactiveProxy.Editing.Session do
   defp saved_by(%{user: %{} = user}), do: display_name(user)
   defp saved_by(_version), do: "someone"
 
+  defp assistant_of(actor) do
+    case ApiKey.from_actor(actor) do
+      %{conversation_id: id} when is_binary(id) -> actor_id(actor)
+      _ -> nil
+    end
+  end
+
+  # The assistant's conversation key (spec 057) is named after its
+  # conversation id; the editor shows whose assistant it is instead.
   defp display_name(actor) do
     case ApiKey.from_actor(actor) do
+      %{conversation_id: id} when is_binary(id) ->
+        "Assistant for " <> person_name(actor)
+
       %{name: name} when is_binary(name) and name != "" ->
         name
 
       _ ->
-        case actor do
-          %{name: name} when is_binary(name) and name != "" -> name
-          %{email: email} when not is_nil(email) -> to_string(email)
-          _ -> "someone"
-        end
+        person_name(actor)
     end
   end
+
+  defp person_name(%{name: name}) when is_binary(name) and name != "", do: name
+  defp person_name(%{email: email}) when not is_nil(email), do: to_string(email)
+  defp person_name(_actor), do: "someone"
 
   defp actor_id(%{id: id}), do: id
   defp actor_id(_actor), do: nil

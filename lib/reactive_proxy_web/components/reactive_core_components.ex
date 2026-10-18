@@ -143,17 +143,25 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                 >
                   {@title}
                 </h2>
-                <button
-                  :if={@on_cancel}
-                  id={"#{@id}-close-x"}
-                  type="button"
-                  phx-click={@on_cancel}
-                  phx-target={@on_cancel_target}
-                  class="-mr-2 shrink-0 rounded p-2 text-gray-500 hover:opacity-60 dark:text-gray-400"
-                  aria-label="Close"
-                >
-                  <.icon name="hero-x-mark-solid" class="size-5" />
-                </button>
+                <div class="ml-auto flex shrink-0 items-center gap-1">
+                  <.modal_assistant_toggle id={@id} />
+                  <button
+                    :if={@on_cancel}
+                    id={"#{@id}-close-x"}
+                    type="button"
+                    phx-click={@on_cancel}
+                    phx-target={@on_cancel_target}
+                    class="-mr-2 shrink-0 rounded p-2 text-gray-500 hover:opacity-60 dark:text-gray-400"
+                    aria-label="Close"
+                  >
+                    <.icon name="hero-x-mark-solid" class="size-5" />
+                  </button>
+                </div>
+              </div>
+              <%!-- A modal without a heading row still offers the assistant,
+                   in the panel's top-right corner. --%>
+              <div :if={!(@has_title || @on_cancel)} class="absolute right-3 top-3 z-10">
+                <.modal_assistant_toggle id={@id} />
               </div>
               <div
                 id={"#{@id}-body"}
@@ -182,6 +190,30 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
         </div>
       </div>
     </div>
+    """
+  end
+
+  # The assistant sidebar's toggle (spec 057) inside every modal: the
+  # navbar's own toggle is under the modal's backdrop. A modal has no
+  # current user, so the button is always rendered and shown by CSS only
+  # where the navbar's toggle exists (`#assistant-toggle`, a super admin
+  # while the assistant is available; assets/css/app.css). It sends the
+  # navbar's event, untargeted, to the page's LiveView.
+  attr :id, :string, required: true
+
+  defp modal_assistant_toggle(assigns) do
+    ~H"""
+    <button
+      type="button"
+      id={"#{@id}-assistant-toggle"}
+      phx-click="assistant_toggle"
+      title="Assistant"
+      aria-label="Assistant"
+      class="modal-assistant-toggle hidden items-center gap-1.5 rounded-md border border-transparent bg-gray-100 px-2.5 py-1 text-xs text-gray-600 hover:bg-gray-200 hover:text-gray-900 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600 dark:hover:text-white"
+    >
+      <.icon name="hero-sparkles" class="w-3.5 h-3.5" />
+      <span class="hidden sm:inline">Assistant</span>
+    </button>
     """
   end
 

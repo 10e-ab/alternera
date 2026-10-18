@@ -107,11 +107,23 @@ defmodule ReactiveProxyWeb.Components.ReactiveModalLayoutTest do
     assert present?(doc, "#m-actions button[type=submit][form=m-form]")
   end
 
-  test "the title sits left of a close button that sends on_cancel" do
+  test "the title sits left of the assistant toggle and a close button that sends on_cancel" do
     doc = render_with_actions()
 
     assert present?(doc, "#m-panel #m-close-x[phx-click=close][aria-label=Close]")
-    assert present?(doc, "#m-panel h2#m-title + #m-close-x")
+    assert present?(doc, "#m-panel h2#m-title + div #m-assistant-toggle + #m-close-x")
+  end
+
+  test "every modal carries the assistant toggle, hidden unless the page offers the assistant" do
+    doc = render_with_actions()
+
+    # Shown by app.css only where the navbar's #assistant-toggle exists.
+    assert present?(
+             doc,
+             "#m-assistant-toggle.modal-assistant-toggle.hidden[phx-click=assistant_toggle]"
+           )
+
+    refute present?(doc, "#m-assistant-toggle[phx-target]")
   end
 
   test "the backdrop is light and translucent, and also cancels" do

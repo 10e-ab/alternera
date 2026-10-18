@@ -1064,6 +1064,13 @@ defmodule ReactiveProxy.Mcp do
     tool :import_apply, ReactiveProxy.Mcp.VersionTools, :import_apply do
       description "Apply an import from a file. Mode: create_only, update_existing, or overwrite_all."
     end
+
+    tool :assistant_permission, ReactiveProxy.Mcp.AssistantTools, :assistant_permission do
+      description """
+      The assistant's permission prompt: asks the user in the sidebar whether the
+      coding agent may run a tool. Only the assistant's own key may call it.
+      """
+    end
   end
 
   resources do
@@ -1080,5 +1087,6 @@ defmodule ReactiveProxy.Mcp do
     resource ReactiveProxy.Mcp.ObservatoryTools
     resource ReactiveProxy.Mcp.MetricsTools
     resource ReactiveProxy.Mcp.VersionTools
+    resource ReactiveProxy.Mcp.AssistantTools
   end
 end

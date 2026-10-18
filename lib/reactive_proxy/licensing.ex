@@ -83,6 +83,7 @@ defmodule ReactiveProxy.Licensing do
     configuration_plugin
     masking_access
     collaborative_editing
+    assistant
   )a
 
   # Features enabled by default even on the free tier. They keep their flag —
@@ -183,7 +184,9 @@ defmodule ReactiveProxy.Licensing do
     masking_access:
       "Lets a member or an API key below the administrator role be granted the right to see masked values as recorded, and lets a tenant keep searches from matching the values it masks.",
     collaborative_editing:
-      "Several users and agents editing one pipeline at the same time; without it, one editor and any number of watchers."
+      "Several users and agents editing one pipeline at the same time; without it, one editor and any number of watchers.",
+    assistant:
+      "The assistant sidebar: a super admin chats with the coding agent installed on the proxy's machine, which works through the proxy's own tools."
   }
 
   @doc "Every licensable feature, in declaration order."

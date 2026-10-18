@@ -1,13 +1,21 @@
 defmodule ReactiveProxyWeb.Admin.SystemTab do
   @moduledoc """
   The Admin panel's System tab: installation-wide settings that are not the
-  licence key. Today one card, **Email** — the SMTP relay outbound mail goes
-  through, over `ReactiveProxy.SystemSettings`.
+  licence key, over `ReactiveProxy.SystemSettings`. Two cards:
 
-  `AdminLive.mount/3` is the authorization boundary (super admin with the
-  `:super_admin_bypass` gate) and `AdminLive` only renders this component
-  with the `:multi_user` gate, which is also what
-  `SystemSettings.put_email/1` checks before writing.
+    * **Email** — the SMTP relay outbound mail goes through. Rendered only
+      with the `:multi_user` gate (`multi_user?` from `AdminLive`), which is
+      also what `SystemSettings.put_email/1` checks before writing.
+    * **Assistant** (spec 057, C2) — what detection found
+      (`ReactiveProxy.Assistant.Availability`), the installation switch and
+      the conversation retention, saved with `SystemSettings.put_assistant/1`.
+      Rendered whenever this tab is (`AdminLive` offers the tab for it alone
+      when the `:assistant` gate is licensed and an agent was found, C6). The
+      switch is disabled while no agent is found; a disabled checkbox and its
+      hidden twin submit nothing, so the stored value stays.
+
+  `AdminLive.mount/3` is the authorization boundary (a super admin; see its
+  moduledoc for the System-only admission).
 
   ## Form state
 
@@ -77,6 +85,7 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
 
   require Logger
 
+  alias ReactiveProxy.Assistant.Availability
   alias ReactiveProxy.Email
   alias ReactiveProxy.ErrorMessage
   alias ReactiveProxy.SystemSettings
@@ -134,16 +143,60 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
 
   @impl true
   def update(assigns, socket) do
-    socket = assign(socket, :current_user, assigns.current_user)
+    socket =
+      socket
+      |> assign(:current_user, assigns.current_user)
+      |> assign(:multi_user?, Map.get(assigns, :multi_user?, true))
 
     socket =
       if socket.assigns.initialized do
         socket
       else
-        socket |> assign(:initialized, true) |> load_saved()
+        socket
+        |> assign(:initialized, true)
+        |> load_saved()
+        |> load_assistant()
       end
 
     {:ok, socket}
+  end
+
+  @impl true
+  def handle_event("validate_assistant", %{"assistant" => params}, socket) do
+    {:noreply, assign_assistant_form(socket, params, assistant_errors(params))}
+  end
+
+  def handle_event("save_assistant", %{"assistant" => params}, socket) do
+    user_id = socket.assigns.current_user.id
+
+    case assistant_errors(params) do
+      errors when errors == %{} ->
+        case SystemSettings.put_assistant(put_assistant_params(params)) do
+          {:ok, _settings} ->
+            Logger.info("[Admin.SystemTab] assistant settings saved by #{user_id}")
+            {:noreply, socket |> load_assistant() |> notify_success("Assistant settings saved")}
+
+          {:error, error} ->
+            Logger.error(
+              "[Admin.SystemTab] assistant settings not saved for #{user_id}: #{inspect(error)}"
+            )
+
+            {:noreply,
+             socket
+             |> assign_assistant_form(params, %{})
+             |> notify_error("Assistant settings were not saved: " <> ErrorMessage.human(error))}
+        end
+
+      errors ->
+        Logger.warning(
+          "[Admin.SystemTab] assistant settings rejected for #{user_id}: #{inspect(errors)}"
+        )
+
+        {:noreply,
+         socket
+         |> assign_assistant_form(params, errors)
+         |> notify_error("Assistant settings were not saved — check the marked fields")}
+    end
   end
 
   @impl true
@@ -292,6 +345,76 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
      |> assign(:sending_test?, false)
      |> notify_error("Test email failed — see the server logs for details")}
   end
+
+  ## Assistant card
+
+  defp load_assistant(socket) do
+    saved = SystemSettings.assistant()
+
+    socket
+    |> assign(:assistant_saved, saved)
+    |> assign(:agent_found?, Availability.found?())
+    |> assign(:agent_executable, Availability.executable())
+    |> assign(:agent_version, leading_version(Availability.version()))
+    |> assign(:agent_reason, Availability.reason())
+    |> assign_assistant_form(
+      %{
+        "enabled" => to_string(saved.enabled),
+        "retention_days" => to_string(saved.retention_days)
+      },
+      %{}
+    )
+  end
+
+  defp assign_assistant_form(socket, params, errors) do
+    socket
+    |> assign(:assistant_form, to_form(params, as: :assistant))
+    |> assign(:assistant_errors, errors)
+  end
+
+  defp assistant_errors(params) do
+    case parse_retention(params["retention_days"]) do
+      {:ok, _days} -> %{}
+      :error -> %{retention_days: "must be a whole number of days from 1 to 3650"}
+    end
+  end
+
+  # A key left out keeps its stored value: the switch is disabled (and so
+  # absent) while no agent is found.
+  defp put_assistant_params(params) do
+    {:ok, days} = parse_retention(params["retention_days"])
+    base = %{retention_days: days}
+
+    case params["enabled"] do
+      value when value in ["true", "false"] -> Map.put(base, :enabled, value == "true")
+      _ -> base
+    end
+  end
+
+  defp parse_retention(value) when is_binary(value) do
+    case Integer.parse(String.trim(value)) do
+      {days, ""} when days in 1..3650 -> {:ok, days}
+      _ -> :error
+    end
+  end
+
+  defp parse_retention(_value), do: :error
+
+  # The agent's `--version` line also carries its product name; the card
+  # shows the version number alone.
+  defp leading_version(nil), do: nil
+
+  defp leading_version(line) do
+    case Regex.run(~r/\d+(?:\.\d+)+/, line) do
+      [version] -> version
+      _ -> nil
+    end
+  end
+
+  defp agent_reason_text(:not_on_path), do: "it is not on the proxy's PATH"
+  defp agent_reason_text(:not_executable), do: "the configured file is not executable"
+  defp agent_reason_text(:version_failed), do: "it did not report a version"
+  defp agent_reason_text(_reason), do: "it could not be checked"
 
   ## State
 

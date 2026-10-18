@@ -5565,7 +5565,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             phx-click="toggle_step_collapsed"
             phx-value-key={@node.key}
             phx-target={@ctx.myself}
-            class="min-w-0 flex-[1_1_auto] truncate rounded px-1 -mx-1 py-0.5 cursor-pointer select-none hover:bg-gray-100 dark:hover:bg-gray-700"
+            class="min-w-[4rem] flex-[1_1_auto] truncate rounded px-1 -mx-1 py-0.5 cursor-pointer select-none hover:bg-gray-100 dark:hover:bg-gray-700"
           >
             {@index + 1}. {@effective_id} · {node_name(@node)}
             <.outside_cue
@@ -5595,18 +5595,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             region={{:card, @node.key}}
             ctx={@ctx}
           />
+          <%!-- The two state pills keep one line and, in a crowded header,
+               shrink before the title (`shrink-[3]`, the title keeps 4rem)
+               and end in an ellipsis; the tooltip has the whole text. --%>
           <span
             :if={not @enabled?}
             id={"#{@dom}-disabled"}
-            class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+            title="Disabled"
+            class="inline-block min-w-[2rem] shrink-[3] truncate whitespace-nowrap px-1.5 py-0.5 rounded text-xs font-medium bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
           >
             Disabled
           </span>
           <span
             :if={@node.kind == :step and Map.get(@node, :on_error) == "continue"}
             id={"#{@dom}-continues"}
-            title="A failure of this step is recorded and the exchange goes on"
-            class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+            title="Goes on after a failure: a failure of this step is recorded and the exchange goes on"
+            class="inline-block min-w-[2rem] shrink-[3] truncate whitespace-nowrap px-1.5 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
           >
             Goes on after a failure
           </span>

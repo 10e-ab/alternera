@@ -69,6 +69,22 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   @default_tab "settings"
 
+  @doc """
+  What the assistant sidebar is told here (spec 057, FR-014): the tenant
+  this page administers, which may not be the one the tab works in, and its
+  tab. Read by `ReactiveProxyWeb.Live.Hooks.AssistantHook.page_context/1` at
+  send time.
+  """
+  def assistant_page_context(assigns) do
+    tenant_id =
+      case assigns[:tenant] do
+        %{id: id} -> id
+        _ -> nil
+      end
+
+    [page: :tenant_admin, tenant_id: tenant_id, tab: assigns[:active_tab]]
+  end
+
   @impl true
   def mount(%{"id" => tenant_id} = params, _session, socket) do
     current_user = socket.assigns.current_user

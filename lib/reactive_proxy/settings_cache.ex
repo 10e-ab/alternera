@@ -679,6 +679,7 @@ defmodule ReactiveProxy.SettingsCache do
       mask_query_params: tenant.mask_query_params || [],
       mask_body_patterns: tenant.mask_body_patterns || [],
       allow_filter_on_masked_data: tenant.allow_filter_on_masked_data || false,
+      assistant_data_access: tenant.assistant_data_access || :config_only,
       # Derived: the union of both mask lists, downcased once at cache-build
       # time. `DataMasker.sensitive_key?/2` checks membership per rendered
       # key, so it must not pay a list rebuild per call.

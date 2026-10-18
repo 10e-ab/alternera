@@ -1,0 +1,57 @@
+defmodule ReactiveProxy.Assistant.Paths do
+  @moduledoc """
+  Where the assistant's coding agent works and what it writes (spec 057):
+
+  * `scratch_dir/0` — the agent's working folder when the user set none:
+    `<assistant_dir>/scratch`, empty. With no folder the agent has no file
+    tools, so nothing is written there.
+  * `stdin_path/1` — one turn's prompt line, `<assistant_dir>/turns/<turn_id>.json`,
+    removed when the turn ends.
+  * `stderr_path/1` — the agent's stderr, appended per conversation to
+    `<log_dir>/assistant/<conversation_id>.stderr.log`.
+  * `mcp_url/0` — the proxy's own MCP endpoint as the agent on the same
+    machine reaches it: `http://127.0.0.1:<endpoint http port>/mcp`, or
+    `config :reactive_proxy, :assistant_mcp_url` when set.
+
+  `assistant_dir` is `storage_paths[:assistant_dir]` (`priv/assistant`,
+  `ASSISTANT_DIR` at runtime); `log_dir` the logger's (`logs`, `LOG_DIR`).
+  """
+
+  @doc "The agent's working folder when the user set none."
+  @spec scratch_dir() :: String.t()
+  def scratch_dir, do: Path.expand(Path.join(assistant_dir(), "scratch"))
+
+  @doc "The file one turn's prompt line is read from."
+  @spec stdin_path(String.t()) :: String.t()
+  def stdin_path(turn_id),
+    do: Path.expand(Path.join([assistant_dir(), "turns", turn_id <> ".json"]))
+
+  @doc "The file a conversation's agent stderr is appended to."
+  @spec stderr_path(String.t()) :: String.t()
+  def stderr_path(conversation_id),
+    do: Path.expand(Path.join([log_dir(), "assistant", conversation_id <> ".stderr.log"]))
+
+  @doc "The proxy's MCP endpoint as the local agent reaches it."
+  @spec mcp_url() :: String.t()
+  def mcp_url do
+    case Application.get_env(:reactive_proxy, :assistant_mcp_url) do
+      url when is_binary(url) ->
+        url
+
+      _ ->
+        case Keyword.get(ReactiveProxyWeb.Endpoint.config(:http) || [], :port) do
+          port when is_integer(port) -> "http://127.0.0.1:#{port}/mcp"
+          _ -> ReactiveProxyWeb.Endpoint.url() <> "/mcp"
+        end
+    end
+  end
+
+  defp assistant_dir do
+    (Application.get_env(:reactive_proxy, :storage_paths) || [])[:assistant_dir] ||
+      "priv/assistant"
+  end
+
+  defp log_dir do
+    Keyword.get(Application.get_env(:reactive_proxy, :log_rotation, []), :log_dir, "logs")
+  end
+end

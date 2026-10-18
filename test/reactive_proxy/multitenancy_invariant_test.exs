@@ -69,7 +69,13 @@ defmodule ReactiveProxy.MultitenancyInvariantTest do
     # fingerprint ("did ANOTHER tenant delete this certificate?") and must
     # survive its tenant. `tenant_id` records the deleting tenant. System-only
     # policies forbid every non-system read.
-    ReactiveProxy.SSL.ProxyClientCertificateTombstone
+    ReactiveProxy.SSL.ProxyClientCertificateTombstone,
+
+    # An assistant conversation (spec 057) belongs to a user, not a tenant:
+    # `tenant_id` is the tenant it works in NOW and changes when the user
+    # switches tenants mid-conversation, and the user's list of
+    # conversations spans tenants. Policies limit every read to the owner.
+    ReactiveProxy.Assistant.Conversation
   ]
 
   # Note: there is no `ReactiveProxy.RateLimiting` domain module (rate limiting
@@ -88,7 +94,8 @@ defmodule ReactiveProxy.MultitenancyInvariantTest do
     ReactiveProxy.Observatory,
     ReactiveProxy.Mcp,
     ReactiveProxy.Search,
-    ReactiveProxy.Editing
+    ReactiveProxy.Editing,
+    ReactiveProxy.Assistant
   ]
 
   test "every Ash resource with a tenant_id attribute uses attribute multitenancy on tenant_id" do

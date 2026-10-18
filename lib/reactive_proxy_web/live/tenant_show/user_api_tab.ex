@@ -556,7 +556,7 @@ defmodule ReactiveProxyWeb.TenantShow.UserApiTab do
 
     query =
       ApiKey
-      |> Ash.Query.filter(user_id == ^current_user.id)
+      |> Ash.Query.filter(user_id == ^current_user.id and is_nil(conversation_id))
       |> Ash.Query.load([:tenant, :default_tenant, :user])
       |> Ash.Query.sort(inserted_at: :desc)
 

@@ -13,6 +13,12 @@ defmodule ReactiveProxyWeb.Plugs.McpNormalizeInput do
   neither advertised nor callable. The flag is read at request time, not
   compile time.
 
+  After the feature gates comes the assistant's narrowing
+  (`ReactiveProxy.Assistant.ToolScope`): a conversation key loses the
+  tools its tenant's `assistant_data_access` level does not allow, and any
+  other key loses `assistant_permission`, which only the assistant calls.
+  `assistant_permission` is also gated on the `:assistant` licence.
+
   `DELETE /mcp` ends a session: its entry in `ReactiveProxy.Mcp.SessionStore`
   is removed once AshAi accepts the termination.
   """
@@ -22,7 +28,11 @@ defmodule ReactiveProxyWeb.Plugs.McpNormalizeInput do
   use Plug.Router, copy_opts_to_assign: :router_opts
 
   alias AshAi.Mcp.Server
+  alias ReactiveProxy.Accounts.ApiKey
+  alias ReactiveProxy.Assistant.ToolScope
+  alias ReactiveProxy.Licensing
   alias ReactiveProxy.Mcp.SessionStore
+  alias ReactiveProxy.Settings
 
   plug(Plug.Parsers,
     parsers: [:json],
@@ -36,9 +46,19 @@ defmodule ReactiveProxyWeb.Plugs.McpNormalizeInput do
   post "/" do
     session_id = get_mcp_session_id(conn)
     params = normalize_params(conn.params)
-    opts = Keyword.update(conn.assigns.router_opts, :tools, [], &available_tools/1)
+    key = ApiKey.from_actor(Ash.PlugHelpers.get_actor(conn))
+
+    opts =
+      Keyword.update(conn.assigns.router_opts, :tools, [], fn tools ->
+        tools |> available_tools() |> narrow_for_key(key)
+      end)
+
     log_refused_call(params, conn.assigns.router_opts[:tools])
-    Server.handle_post(conn, params, session_id, opts)
+    log_narrowed_call(params, opts[:tools], key)
+
+    conn
+    |> single_text_block_for_permission_answers(params)
+    |> Server.handle_post(params, session_id, opts)
   end
 
   get "/" do
@@ -108,9 +128,37 @@ defmodule ReactiveProxyWeb.Plugs.McpNormalizeInput do
   defp gates do
     [
       {"scenarios", ReactiveProxy.Features.scenarios_enabled?(), @scenario_tools},
-      {"observatory", ReactiveProxy.Features.observatory_enabled?(), @observatory_tools}
+      {"observatory", ReactiveProxy.Features.observatory_enabled?(), @observatory_tools},
+      {"assistant", Licensing.feature_enabled?(:assistant), [:assistant_permission]}
     ]
   end
+
+  # The assistant's narrowing, after the feature gates (ToolScope). The
+  # tenant's level is read per request, so a lowered level applies from the
+  # assistant's next tool call.
+  defp narrow_for_key(tools, key) when is_list(tools) do
+    if ToolScope.conversation_key?(key) do
+      ToolScope.narrow(tools, key, Settings.get_assistant_data_access(key.tenant_id))
+    else
+      ToolScope.narrow(tools, key, nil)
+    end
+  end
+
+  defp narrow_for_key(tools, _key), do: tools
+
+  defp log_narrowed_call(%{"method" => "tools/call", "params" => %{"name" => name}}, tools, key)
+       when is_binary(name) and is_list(tools) do
+    if ToolScope.conversation_key?(key) and not Enum.any?(tools, &(Atom.to_string(&1) == name)) do
+      Logger.warning(
+        "[McpNormalizeInput] Refused MCP tool #{name} for the assistant of conversation " <>
+          "#{key.conversation_id}: not allowed at the tenant's assistant data-access level"
+      )
+    end
+
+    :ok
+  end
+
+  defp log_narrowed_call(_params, _tools, _key), do: :ok
 
   defp hidden_tools do
     for {_feature, false, tools} <- gates(), tool <- tools, do: tool
@@ -137,6 +185,68 @@ defmodule ReactiveProxyWeb.Plugs.McpNormalizeInput do
       [session_id | _] -> session_id
       [] -> nil
     end
+  end
+
+  # The coding agent accepts a permission-prompt answer only as exactly one
+  # text block ("Expected a single text block param"); AshAi adds the map
+  # again as `structuredContent`, which makes the agent refuse the answer and
+  # fail the tool it asked about. Dropped from that one tool's response.
+  defp single_text_block_for_permission_answers(
+         conn,
+         %{"method" => "tools/call", "params" => %{"name" => "assistant_permission"}}
+       ) do
+    register_before_send(conn, fn conn ->
+      with body when body != nil <- conn.resp_body,
+           {:ok, %{"result" => %{"structuredContent" => _} = result} = response} <-
+             Jason.decode(IO.iodata_to_binary(body)) do
+        %{
+          conn
+          | resp_body:
+              Jason.encode!(%{response | "result" => Map.delete(result, "structuredContent")})
+        }
+      else
+        _other -> conn
+      end
+    end)
+  end
+
+  defp single_text_block_for_permission_answers(conn, _params), do: conn
+
+  # The coding agent calls its permission-prompt tool with a fixed shape of
+  # its own, `{tool_name, input, tool_use_id}` at the top level, where AshAi
+  # expects a generic action's arguments under `"input"`. Its `input` is the
+  # agent's tool input, not ours: it moves to `tool_input`. A call already
+  # in AshAi's shape (no top-level `tool_name`) passes through.
+  defp normalize_params(
+         %{
+           "method" => "tools/call",
+           "params" => %{
+             "name" => "assistant_permission",
+             "arguments" => %{"tool_name" => _} = args
+           }
+         } = msg
+       ) do
+    tool_input =
+      case args["input"] do
+        input when is_binary(input) ->
+          case Jason.decode(input) do
+            {:ok, decoded} when is_map(decoded) -> decoded
+            _ -> %{"raw" => input}
+          end
+
+        input ->
+          input
+      end
+
+    wrapped = %{
+      "input" => %{
+        "tool_name" => args["tool_name"],
+        "tool_input" => tool_input || %{},
+        "tool_use_id" => args["tool_use_id"]
+      }
+    }
+
+    put_in(msg, ["params", "arguments"], wrapped)
   end
 
   defp normalize_params(

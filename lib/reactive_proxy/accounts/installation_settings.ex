@@ -1,7 +1,8 @@
 defmodule ReactiveProxy.Accounts.InstallationSettings do
   @moduledoc """
-  Singleton row holding per-installation settings — the licence key and the
-  installation's outbound email (SMTP) configuration.
+  Singleton row holding per-installation settings — the licence key, the
+  installation's outbound email (SMTP) configuration, and the assistant's
+  installation switch and retention.
 
   There is exactly one row, `id: "installation"`. It exists so a single
   ReactiveProxy install (which may run several tenants) has one place to
@@ -50,6 +51,7 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
     define :set_license_key, args: [:license_key]
     define :clear_license_key
     define :set_email_settings
+    define :set_assistant_settings
   end
 
   # `:email_sender_address` and `:smtp_relay` are handed straight to an SMTP
@@ -129,6 +131,24 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
 
       change set_attribute(:id, "installation")
       change set_attribute(:license_key, nil)
+    end
+
+    create :set_assistant_settings do
+      description """
+      Upsert the assistant's installation switch and retention. Called only
+      from `ReactiveProxy.SystemSettings.put_assistant/1`. Its own
+      `upsert_fields` keep an upsert from clobbering the licence key or the
+      email columns, and the facade passes both values every time so neither
+      falls back to its default.
+      """
+
+      upsert? true
+      upsert_identity :primary_key
+      upsert_fields [:assistant_enabled, :assistant_retention_days]
+
+      accept [:assistant_enabled, :assistant_retention_days]
+
+      change set_attribute(:id, "installation")
     end
 
     create :set_email_settings do
@@ -439,6 +459,23 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
       public? false
 
       description "Vault(Cloak AES-GCM)-encrypted OAuth2 client secret. NEVER exposed via the API."
+    end
+
+    attribute :assistant_enabled, :boolean do
+      allow_nil? false
+      default true
+      public? true
+
+      description "Offer the assistant sidebar to super admins when a coding agent is found on this machine."
+    end
+
+    attribute :assistant_retention_days, :integer do
+      allow_nil? false
+      default 30
+      public? true
+      constraints min: 1, max: 3650
+
+      description "Conversations unused for this many days are removed, with their messages and key."
     end
 
     create_timestamp :inserted_at

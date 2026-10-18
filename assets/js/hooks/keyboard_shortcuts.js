@@ -9,6 +9,7 @@
  *   G A  → Admin (/admin, or /tenants/:id for tenant admins)
  *   G ,  → /settings
  *   G D  → /docs
+ *   G ?  → toggle the assistant sidebar (when its navbar button is shown)
  *   G 1–9 → switch to the Nth tab on the current page
  *
  * Initialised once from app.js via initKeyboardShortcuts().
@@ -87,6 +88,16 @@ export function initKeyboardShortcuts() {
         const tabs = [...document.querySelectorAll("[data-tab-item]")];
         const tab = tabs[parseInt(key, 10) - 1];
         if (tab) tab.click();
+        return;
+      }
+
+      // G + ? → the assistant toggle, when the layout renders it.
+      if (e.key === "?") {
+        const toggle = document.querySelector('header button[data-shortcut="G ?"]');
+        if (toggle) {
+          e.preventDefault();
+          toggle.click();
+        }
         return;
       }
 

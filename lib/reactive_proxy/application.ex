@@ -7,6 +7,7 @@ defmodule ReactiveProxy.Application do
   require Logger
 
   alias ReactiveProxy.Accounts.SigningSecretCheck
+  alias ReactiveProxy.Assistant.Availability
   alias ReactiveProxy.Logging.FileLogFormat
   alias ReactiveProxy.Mcp.SessionStore
   alias ReactiveProxy.Observatory.LiveOutput
@@ -49,6 +50,9 @@ defmodule ReactiveProxy.Application do
     # falling back to node()). Must run before anything that stamps rows with
     # it or scopes a sweep to it.
     ReactiveProxy.InstanceIdentity.init()
+
+    # Look for the assistant's coding agent once, at boot (spec 057, R10).
+    Availability.init()
 
     # Boot timestamp used to scope this instance's orphan cleanup: runs left
     # :running from before this boot are orphans; anything started after is
@@ -169,6 +173,10 @@ defmodule ReactiveProxy.Application do
       # to its tenant's pipeline writes) and the Repo (its draft row).
       {Registry, keys: :unique, name: ReactiveProxy.Editing.SessionRegistry},
       ReactiveProxy.Editing.SessionSupervisor,
+      # Assistant conversations (spec 057): one process per active
+      # conversation, owning its coding agent's turn.
+      {Registry, keys: :unique, name: ReactiveProxy.Assistant.ConversationRegistry},
+      ReactiveProxy.Assistant.ConversationSupervisor,
       # Task supervisor for background jobs (LiveView search/timeline queries,
       # async rule-compilation jobs from Pipelines.CompilationSupervisor)
       {Task.Supervisor, name: ReactiveProxy.TaskSupervisor},

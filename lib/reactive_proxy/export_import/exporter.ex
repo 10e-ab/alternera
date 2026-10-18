@@ -543,7 +543,8 @@ defmodule ReactiveProxy.ExportImport.Exporter do
       "mask_headers" => tenant.mask_headers || [],
       "mask_query_params" => tenant.mask_query_params || [],
       "mask_body_patterns" => tenant.mask_body_patterns || [],
-      "allow_filter_on_masked_data" => tenant.allow_filter_on_masked_data
+      "allow_filter_on_masked_data" => tenant.allow_filter_on_masked_data,
+      "assistant_data_access" => atom_to_string(tenant.assistant_data_access)
     }
   end
 

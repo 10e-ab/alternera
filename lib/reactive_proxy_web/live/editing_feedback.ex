@@ -8,7 +8,9 @@ defmodule ReactiveProxyWeb.EditingFeedback do
       `EditingFocus` hook, which rings the field (or the node's card) and
       labels it with who changed it for a few seconds.
     * An agent's changes also raise a toast through the page's
-      notification system (`"notification"`, the `Notification` hook),
+      notification system (`"notification"`, the `Notification` hook) —
+      except the page's user's own assistant while their assistant sidebar
+      is open (spec 057), which reports in the sidebar instead —
       one per agent: "mcp-test-055 changed the status code, the response
       body", with **Show**, which scrolls to the first of them. Changes
       that follow within `@merge_ms` join the same toast (it has an `id`
@@ -43,6 +45,7 @@ defmodule ReactiveProxyWeb.EditingFeedback do
 
   alias ReactiveProxy.Editing.Document
   alias ReactiveProxy.Editing.Fields
+  alias ReactiveProxyWeb.Live.Hooks.AssistantHook
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
 
   @merge_ms 6_000
@@ -67,7 +70,12 @@ defmodule ReactiveProxyWeb.EditingFeedback do
         |> Enum.uniq()
 
       name = List.last(entries).by || "Someone"
-      kind = List.last(entries)[:client_kind]
+
+      kind =
+        if own_assistant?(socket, List.last(entries)[:assistant_of]),
+          do: :own_assistant,
+          else: List.last(entries)[:client_kind]
+
       keys = setting_keys(entries, before)
 
       toast_places =
@@ -77,7 +85,7 @@ defmodule ReactiveProxyWeb.EditingFeedback do
         |> Enum.uniq()
 
       socket
-      |> flash(client_id, name, places, kind in [:agent, "agent"], keys)
+      |> flash(client_id, name, places, kind in [:agent, "agent", :own_assistant], keys)
       |> maybe_toast(client_id, name, kind, toast_places, doc)
     end)
   end
@@ -122,6 +130,7 @@ defmodule ReactiveProxyWeb.EditingFeedback do
     now =
       for %{client_kind: kind, note: note} = client <- clients,
           to_string(kind) == "agent" and is_binary(note) and note != "",
+          not own_assistant?(socket, Map.get(client, :assistant_of)),
           into: %{},
           do: {client.id, client}
 
@@ -279,6 +288,23 @@ defmodule ReactiveProxyWeb.EditingFeedback do
   end
 
   # ── an agent's changes ──────────────────────────────────────────────────
+
+  # The page's user's own assistant (spec 057) while their sidebar is open:
+  # the sidebar already says what it is doing, so its changes and notes
+  # raise no toast here (they still flash and stay marked). Any other
+  # agent's do, the same user's other agents and other people's
+  # assistants included.
+  defp own_assistant?(socket, assistant_of) when is_binary(assistant_of) do
+    case socket.assigns[:current_user] do
+      %{id: ^assistant_of, assistant_sidebar_open: true} = user ->
+        AssistantHook.offered?(user)
+
+      _ ->
+        false
+    end
+  end
+
+  defp own_assistant?(_socket, _assistant_of), do: false
 
   defp maybe_toast(socket, client_id, name, kind, places, doc)
        when kind in [:agent, "agent"] and places != [] do

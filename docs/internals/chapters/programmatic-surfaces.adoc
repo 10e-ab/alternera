@@ -245,7 +245,12 @@ the router forwards to, drops the seven scenario tools from it while
 tools while `Features.observatory_enabled?/0` is false, before handing the
 options to the MCP server. `tools/list` and `tools/call` both resolve
 through that list, so with a flag off its tools are neither listed nor
-callable; the flags are read on every request. `list_tests` leaves probes out of its
+callable; the flags are read on every request. After the flags,
+`Assistant.ToolScope.narrow/3` narrows the list for the authenticated key:
+the assistant's conversation key loses the secret-returning tools and, at
+its tenant's `assistant_data_access` level `:config_only`, every traffic
+tool; every other key loses `assistant_permission`, which is also gated on
+the `:assistant` licence (<<assistant>>). `list_tests` leaves probes out of its
 result while `Features.probes_enabled?/0` is false, whatever `type` it is
 asked for.
 

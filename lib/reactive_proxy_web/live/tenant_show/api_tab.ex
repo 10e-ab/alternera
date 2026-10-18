@@ -418,7 +418,7 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
     # Load tenant-scoped keys for this tenant
     tenant_scoped_keys =
       ApiKey
-      |> Ash.Query.filter(tenant_id == ^tenant.id)
+      |> Ash.Query.filter(tenant_id == ^tenant.id and is_nil(conversation_id))
       |> Ash.Query.load([:user, :tenant, :default_tenant])
       |> Ash.Query.sort(inserted_at: :desc)
       |> then(fn query ->
@@ -479,7 +479,8 @@ defmodule ReactiveProxyWeb.TenantShow.ApiTab do
       super_admin_query =
         ApiKey
         |> Ash.Query.filter(
-          is_nil(tenant_id) and role == :super_admin and user_id in ^member_user_ids
+          is_nil(tenant_id) and role == :super_admin and user_id in ^member_user_ids and
+            is_nil(conversation_id)
         )
         |> Ash.Query.load([:user, :tenant, :default_tenant])
         |> Ash.Query.sort(inserted_at: :desc)

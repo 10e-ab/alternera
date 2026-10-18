@@ -34,7 +34,8 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :redaction_enabled,
     :redact_headers,
     :redact_query_params,
-    :redact_body_patterns
+    :redact_body_patterns,
+    :assistant_data_access
   ]
 
   @recording_fields [
@@ -750,6 +751,14 @@ defmodule ReactiveProxy.Accounts.Tenant do
       description "Allow filtering/searching on masked headers and query parameters"
       default false
       public? true
+    end
+
+    attribute :assistant_data_access, :atom do
+      description "What the in-app assistant may read of this tenant's recorded traffic: config_only (pipelines, tests and settings only; no traffic tools), masked (traffic as a plain member sees it, masked values stay masked), unmasked (what the asking user may see). Default config_only."
+      default :config_only
+      allow_nil? false
+      public? true
+      constraints one_of: [:config_only, :masked, :unmasked]
     end
 
     attribute :ignored_hosts, {:array, :string} do

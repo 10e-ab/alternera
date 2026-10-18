@@ -1,0 +1,207 @@
+defmodule ReactiveProxyWeb.Live.Hooks.AssistantHook do
+  @moduledoc """
+  The LiveView side of the assistant sidebar (spec 057, R8,
+  contracts/sidebar-events.md). `ReactiveProxyWeb.LiveUserAuth` calls
+  `attach/1` on every authenticated mount; it does anything only for a super
+  admin while `ReactiveProxy.Assistant.Availability.enabled?/0` holds, so
+  every other user pays one pattern match — no subscription, no process, no
+  query.
+
+  For those it assigns the default `:assistant_page_context` (tenant and
+  page) and, on the connected mount, attaches two hooks to the LiveView:
+
+    * `:assistant_info` (`handle_info`) — the conversation's events,
+      `{:assistant, conversation_id, event}` from
+      `ReactiveProxy.Assistant.ConversationServer.topic/1`. Streamed text
+      becomes `push_event("assistant:append", %{turn, text})` for the
+      `AssistantTranscript` JS hook; an `:assistant` row also pushes
+      `"assistant:reset"` (the row replaces the streamed text); every event
+      but text is forwarded to `ReactiveProxyWeb.Components.AssistantSidebar`
+      with `send_update/3`.
+    * `:assistant_events` (`handle_event`) — the two events the LiveView
+      itself must answer: `"assistant_toggle"` (the navbar button: persists
+      `assistant_sidebar_open` and replaces `@current_user`, so the layout
+      re-renders open or closed) and `"assistant_send"` (the sidebar's form,
+      sent untargeted so the page context comes from this LiveView's assigns,
+      which a LiveComponent cannot read).
+
+  The conversation topic is subscribed by the sidebar through
+  `subscribe/1` when it shows a conversation — the sidebar chooses which one
+  — and `unsubscribe/1`d when it switches or closes; both run in the
+  LiveView process, so the messages land in the `:assistant_info` hook.
+
+  ## Page context
+
+  `page_context/1` builds the context sent with a message: the default
+  (tenant and the page, from the LiveView module), the tenant the tab is
+  viewing now, and, when the LiveView defines `assistant_page_context/1`
+  (taking its assigns, returning a keyword list of `PageContext` fields),
+  what it says is selected. Computed at send time, so a selection never has
+  to be kept in an assign.
+  """
+
+  import Phoenix.Component, only: [assign: 3]
+  import Phoenix.LiveView, only: [attach_hook: 4, connected?: 1, push_event: 3]
+
+  require Logger
+
+  alias ReactiveProxy.Assistant.Availability
+  alias ReactiveProxy.Assistant.ConversationServer
+  alias ReactiveProxy.Assistant.PageContext
+  alias ReactiveProxyWeb.Components.AssistantSidebar
+
+  @component_id "assistant-sidebar"
+
+  @doc "Whether the sidebar is offered to `user` now."
+  @spec offered?(term()) :: boolean()
+  def offered?(%{is_super_admin: true}), do: Availability.enabled?()
+  def offered?(_user), do: false
+
+  @doc "The sidebar component's DOM and `send_update` id."
+  def component_id, do: @component_id
+
+  @doc "Assigns the default page context and attaches the hooks; see the moduledoc."
+  @spec attach(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
+  def attach(socket) do
+    if offered?(socket.assigns[:current_user]) do
+      socket = assign(socket, :assistant_page_context, default_context(socket))
+
+      if connected?(socket) do
+        socket
+        |> attach_hook(:assistant_info, :handle_info, &handle_info/2)
+        |> attach_hook(:assistant_events, :handle_event, &handle_event/3)
+      else
+        socket
+      end
+    else
+      socket
+    end
+  end
+
+  @doc "Subscribes the calling LiveView to a conversation's events."
+  @spec subscribe(String.t()) :: :ok | {:error, term()}
+  def subscribe(conversation_id),
+    do: Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, ConversationServer.topic(conversation_id))
+
+  @doc "Unsubscribes the calling LiveView from a conversation's events."
+  @spec unsubscribe(String.t()) :: :ok
+  def unsubscribe(conversation_id),
+    do:
+      Phoenix.PubSub.unsubscribe(ReactiveProxy.PubSub, ConversationServer.topic(conversation_id))
+
+  @doc "The page context for a message sent from this LiveView; see the moduledoc."
+  @spec page_context(Phoenix.LiveView.Socket.t()) :: PageContext.t()
+  def page_context(socket) do
+    base = socket.assigns[:assistant_page_context] || default_context(socket)
+
+    selected =
+      if function_exported?(socket.view, :assistant_page_context, 1),
+        do: Map.new(socket.view.assistant_page_context(socket.assigns)),
+        else: %{}
+
+    base
+    |> Map.from_struct()
+    |> Map.put(:tenant_id, tenant_id(socket) || base.tenant_id)
+    |> Map.merge(selected)
+    |> PageContext.new()
+  end
+
+  defp default_context(socket),
+    do: PageContext.new(tenant_id: tenant_id(socket), page: page(socket.view))
+
+  defp tenant_id(socket) do
+    socket.assigns[:current_tenant_id] ||
+      case socket.assigns[:current_user] do
+        %{current_tenant_id: id} -> id
+        _ -> nil
+      end
+  end
+
+  # ReactiveProxyWeb.SearchLive -> :search, ReactiveProxyWeb.PipelinesLive.Index
+  # -> :pipelines. A finite set of modules, so the atoms are bounded.
+  defp page(view) when is_atom(view) do
+    case Module.split(view) do
+      ["ReactiveProxyWeb", name | _rest] ->
+        name |> String.replace_suffix("Live", "") |> Macro.underscore() |> String.to_atom()
+
+      _ ->
+        nil
+    end
+  end
+
+  defp page(_view), do: nil
+
+  # --- Hooks ---------------------------------------------------------------
+
+  defp handle_info({:assistant, _conversation_id, {:text, turn_id, chunk}}, socket) do
+    {:halt, push_event(socket, "assistant:append", %{turn: turn_id, text: chunk})}
+  end
+
+  defp handle_info({:assistant, conversation_id, event}, socket) do
+    socket =
+      case event do
+        {:message, turn_id, %{kind: :assistant}} ->
+          push_event(socket, "assistant:reset", %{turn: turn_id})
+
+        _ ->
+          socket
+      end
+
+    Phoenix.LiveView.send_update(AssistantSidebar,
+      id: @component_id,
+      assistant_event: {conversation_id, event}
+    )
+
+    {:halt, socket}
+  end
+
+  defp handle_info(_message, socket), do: {:cont, socket}
+
+  defp handle_event("assistant_toggle", _params, socket) do
+    {:halt, toggle(socket)}
+  end
+
+  defp handle_event("assistant_send", %{"assistant" => %{"text" => text}}, socket)
+       when is_binary(text) do
+    Phoenix.LiveView.send_update(AssistantSidebar,
+      id: @component_id,
+      action: {:send, text, page_context(socket)}
+    )
+
+    {:halt, socket}
+  end
+
+  defp handle_event("assistant_send", params, socket) do
+    Logger.warning("[Assistant] send without text ignored: #{inspect(Map.keys(params))}")
+    {:halt, socket}
+  end
+
+  defp handle_event(_event, _params, socket), do: {:cont, socket}
+
+  # The open flag is persisted through the user's own preferences action. A
+  # refused write (logged) still flips it for this page, so the button works.
+  defp toggle(socket) do
+    user = socket.assigns.current_user
+    open? = not user.assistant_sidebar_open
+
+    stored =
+      case Ash.update(user, %{assistant_sidebar_open: open?},
+             action: :update_assistant_preferences,
+             actor: user
+           ) do
+        {:ok, updated} ->
+          updated.assistant_sidebar_open
+
+        {:error, error} ->
+          Logger.warning(
+            "[Assistant] sidebar state of user #{user.id} not stored: #{inspect(error)}"
+          )
+
+          open?
+      end
+
+    # Only the flag: the socket's user carries the tab's tenant, which the
+    # stored record does not.
+    assign(socket, :current_user, %{user | assistant_sidebar_open: stored})
+  end
+end

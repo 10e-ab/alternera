@@ -1,6 +1,14 @@
 defmodule ReactiveProxy.Accounts.ApiKey do
   @moduledoc """
   API key resource for programmatic authentication.
+
+  A key with a `conversation_id` is a conversation key (spec 057): minted and
+  revoked only by `ReactiveProxy.Assistant.ConversationKey`, never listed or
+  managed through the UI, and read by the MCP endpoint to tell the assistant's
+  own key from a person's. `conversation_id` is deliberately not an input of
+  `:create` or `:update`: it is set only by the system-only
+  `:create_for_conversation`, because the permission tool trusts it to route
+  a request to a conversation.
   """
   use Ash.Resource,
     otp_app: :reactive_proxy,
@@ -15,6 +23,14 @@ defmodule ReactiveProxy.Accounts.ApiKey do
   postgres do
     table "api_keys"
     repo ReactiveProxy.Repo
+
+    references do
+      reference :conversation, on_delete: :delete
+    end
+
+    custom_indexes do
+      index [:conversation_id], all_tenants?: true
+    end
   end
 
   code_interface do
@@ -22,6 +38,8 @@ defmodule ReactiveProxy.Accounts.ApiKey do
     define :create
     define :update
     define :destroy
+    define :create_for_conversation
+    define :renew
   end
 
   actions do
@@ -65,6 +83,45 @@ defmodule ReactiveProxy.Accounts.ApiKey do
       end
     end
 
+    # A conversation key (spec 057), minted by `Assistant.ConversationKey`
+    # with no actor: the caller has already decided the role and tenant, so
+    # the user-facing role/tenant validations of `:create` do not apply.
+    create :create_for_conversation do
+      accept [:tenant_id, :expires_at, :name, :user_id, :role, :conversation_id]
+
+      change {AshAuthentication.Strategy.ApiKey.GenerateApiKey,
+              prefix: :apikey, hash: :api_key_hash}
+
+      validate fn changeset, _context ->
+        if is_nil(Ash.Changeset.get_attribute(changeset, :conversation_id)) do
+          {:error, field: :conversation_id, message: "is required"}
+        else
+          :ok
+        end
+      end
+    end
+
+    update :renew do
+      description "Move a conversation key's expiry (system only)."
+      require_atomic? false
+      accept [:expires_at]
+
+      validate fn changeset, _context ->
+        expires_at = Ash.Changeset.get_attribute(changeset, :expires_at)
+
+        if expires_at && DateTime.compare(expires_at, DateTime.utc_now()) == :lt do
+          {:error, field: :expires_at, message: "must be in the future"}
+        else
+          :ok
+        end
+      end
+    end
+
+    read :conversation_keys do
+      description "Every conversation key (system only)."
+      filter expr(not is_nil(conversation_id))
+    end
+
     update :update do
       primary? true
       require_atomic? false
@@ -93,11 +150,28 @@ defmodule ReactiveProxy.Accounts.ApiKey do
       authorize_if always()
     end
 
-    bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do
+    bypass actor_attribute_equals(:system, true) do
       authorize_if always()
     end
 
-    bypass actor_attribute_equals(:system, true) do
+    # Conversation keys are the system's alone. These sit ahead of the
+    # super-admin bypass so not even a licensed super admin can mint one for
+    # another user's conversation, stretch one's expiry or read one.
+    policy action([:create_for_conversation, :renew, :conversation_keys]) do
+      forbid_if always()
+    end
+
+    # Nor can anyone act on a conversation key as an ordinary key (FR-017):
+    # for a user, whatever their role, it is as if it did not exist.
+    policy [
+      actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.User),
+      action_type([:read, :update, :destroy])
+    ] do
+      forbid_if expr(not is_nil(conversation_id))
+      authorize_if always()
+    end
+
+    bypass {ReactiveProxy.Policies.SuperAdminCheck, []} do
       authorize_if always()
     end
 
@@ -112,11 +186,13 @@ defmodule ReactiveProxy.Accounts.ApiKey do
       authorize_if always()
     end
 
-    # Users can read/update/destroy their own API keys
+    # Users can read/update/destroy their own API keys, except the keys the
+    # assistant minted for its conversations (spec 057, FR-017).
     policy [
       actor_attribute_equals(:__struct__, ReactiveProxy.Accounts.User),
       action_type([:read, :update, :destroy])
     ] do
+      forbid_if expr(not is_nil(conversation_id))
       authorize_if expr(user_id == ^actor(:id))
     end
   end
@@ -196,6 +272,11 @@ defmodule ReactiveProxy.Accounts.ApiKey do
     belongs_to :default_tenant, ReactiveProxy.Accounts.Tenant do
       allow_nil? true
       public? true
+    end
+
+    belongs_to :conversation, ReactiveProxy.Assistant.Conversation do
+      allow_nil? true
+      public? false
     end
   end
 

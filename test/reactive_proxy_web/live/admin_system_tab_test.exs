@@ -73,7 +73,12 @@ defmodule ReactiveProxyWeb.AdminSystemTabTest do
   describe "the licensing gate" do
     test "without multi_user the tab is absent and ?admin_tab=system falls back to Tenants",
          %{conn: conn} do
-      Licensing.put_test_override(:features, %{super_admin_bypass: true, multi_user: false})
+      # The assistant's gate also offers the tab (C6, D5), so it is off here.
+      Licensing.put_test_override(:features, %{
+        super_admin_bypass: true,
+        multi_user: false,
+        assistant: false
+      })
 
       {:ok, view, _html} = live(conn, @system_path)
 
