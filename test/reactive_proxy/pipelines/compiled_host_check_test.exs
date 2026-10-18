@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Pipelines.CompiledHostCheckTest do
   # async: false — reads node-wide :pipelines_cache entries.
   use ReactiveProxy.DataCase, async: false
 
+  import ReactiveProxy.PipelineFactory
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Pipelines
@@ -149,6 +150,48 @@ defmodule ReactiveProxy.Pipelines.CompiledHostCheckTest do
 
     assert any.host_check("anything.example") == true
     assert none.host_check("anything.example") == false
+  end
+
+  # Compiled modules are stored as bytecode and loaded across releases, so
+  # an active one may predate `host_check/1`, or the host check altogether.
+  describe "a module compiled before host_check/1" do
+    test "answers through has_pipelines_for_host?/1, uncached", %{tenant: tenant} do
+      module =
+        legacy_module(tenant, "WithHostCheck", ~s"""
+        def has_pipelines_for_host?(host), do: host == "erp.local"
+        """)
+
+      mode = {:compiled, module, 1}
+
+      assert Pipelines.Evaluator.has_pipelines_for_host?(tenant.id, "erp.local", mode) ==
+               :has_pipelines
+
+      assert Pipelines.Evaluator.has_pipelines_for_host?(tenant.id, "other.local", mode) ==
+               :no_pipelines
+
+      assert host_verdicts(tenant) == []
+    end
+
+    test "without any host check falls back to the tenant's index", %{tenant: tenant} do
+      insert_pipeline(%{tenant_id: tenant.id, host_pattern: "erp.local", conditions: []})
+      Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
+
+      module = legacy_module(tenant, "WithoutHostCheck", "def semantics_version, do: 0")
+      mode = {:compiled, module, 1}
+
+      assert Pipelines.Evaluator.has_pipelines_for_host?(tenant.id, "erp.local", mode) ==
+               :has_pipelines
+
+      assert Pipelines.Evaluator.has_pipelines_for_host?(tenant.id, "other.local", mode) ==
+               :no_pipelines
+    end
+  end
+
+  defp legacy_module(tenant, suffix, body) do
+    name = Module.concat([__MODULE__, "Legacy#{suffix}#{System.unique_integer([:positive])}"])
+    [{^name, _bytecode}] = Code.compile_string("defmodule #{inspect(name)} do\n#{body}\nend")
+    on_exit(fn -> Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id) end)
+    name
   end
 
   test "has_pipelines_for_host?/3 answers from the module", %{tenant: tenant} do
