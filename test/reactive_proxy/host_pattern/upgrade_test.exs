@@ -117,8 +117,28 @@ defmodule ReactiveProxy.HostPattern.UpgradeTest do
       assert Upgrade.upgrade(nil, %{"0" => host("wildcard", "*.example.com")}) ==
                {:ok, "*.example.com", %{}}
 
-      assert Upgrade.upgrade(nil, [host("matches", "a.example.com:443")]) ==
-               {:ok, "a.example.com", [@port443]}
+      assert Upgrade.upgrade(nil, [host("matches", "^a\\.example\\.com$")]) ==
+               {:ok, "a.example.com", []}
+
+      # `*` matched every host, so it narrows nothing.
+      assert Upgrade.upgrade("a.com", [host("wildcard", "*")]) == {:ok, "a.com", []}
+    end
+
+    # A condition is lifted only as far as it matched, never widened: equals
+    # compared hosts literally, and a value with a port matched no host.
+    test "one that never matched a host is unconvertible, not widened" do
+      for condition <- [
+            host("equals", "*.example.com"),
+            host("equals", "^.*$"),
+            host("equals", "^a\\.example\\.com$"),
+            host("equals", "a.example.com:443"),
+            host("wildcard", "a.example.com:443"),
+            host("matches", "^.*$"),
+            host("wildcard", ".*")
+          ] do
+        assert {:unconvertible, reason} = Upgrade.upgrade("*", [condition]), inspect(condition)
+        assert reason =~ "never matched a host"
+      end
     end
 
     test "one naming the field's own host is dropped" do

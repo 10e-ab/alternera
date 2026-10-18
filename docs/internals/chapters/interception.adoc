@@ -2366,9 +2366,13 @@ refuses one when a write sets the conditions or enables the row.
 `HostPattern.Upgrade.upgrade/2` rewrites the old forms: a `:port` becomes
 a Port condition, a `^` regex spelling one host (optionally ending in
 `(:\d+)?`) becomes that host, `^.*$` and `.*` become any host, and an
-enabled `host` condition with `equals`, `wildcard` or `matches` naming
-one host moves into the Host field (or is dropped when it names the same
-host). Anything else is `{:unconvertible, reason}`.
+enabled `host` condition moves into the Host field (or is dropped when it
+names the same host) only as far as it matched: `equals` with an exact
+host without a port, `wildcard` or `matches` with an exact host or
+`*.suffix` without a port (`*` is dropped). One that never matched a host,
+such as `equals "*.example.com"` or a value with a port, is unconvertible,
+so its row is disabled rather than widened. Anything else is
+`{:unconvertible, reason}` too.
 `priv/repo/migrations/20261018100000_restrict_host_patterns.exs` ran it
 over every stored pipeline and test and disabled the unconvertible ones,
 with a `system` notification per row; the importer runs it on every

@@ -12,11 +12,16 @@ defmodule ReactiveProxy.HostPattern.Upgrade do
     * A regular expression that only spells one host (`^api\\.example\\.com$`,
       optionally ending in `(:\\d+)?`, which the port-less request host
       never needed) becomes that host. `^.*$` and `.*` become any host.
-    * An enabled `host` condition whose operator is `equals`, `wildcard` or
-      `matches` and whose value is a host the Host field accepts (after the
-      two rules above) moves into the Host field when the Host field is any
-      host, or is dropped when it names the same host. A disabled one is
-      dropped: it never took part in matching.
+    * An enabled `host` condition moves into the Host field when the Host
+      field is any host, or is dropped when it names the same host, but
+      only as far as it matched: `equals` with an exact host without a port
+      (it compared hosts literally), `wildcard` or `matches` with an exact
+      host or `*.suffix` without a port, or a regex spelling one host. A
+      `wildcard` of `*` matched every host and is dropped. A disabled one is
+      dropped: it never took part in matching. One that never matched a host
+      (`equals` with a glob, a regex or a port, `wildcard` with a port or a
+      regex spelling of any host) is unconvertible, so the row is disabled
+      rather than widened.
 
   Anything else cannot be said with the restricted Host field (a glob, a
   regular expression that matches more than one host, a host condition
@@ -152,12 +157,47 @@ defmodule ReactiveProxy.HostPattern.Upgrade do
         {:unconvertible,
          "a host condition with operator #{inspect(operator(condition))} (#{inspect(value)})"}
 
+      operator(condition) == "equals" ->
+        lift_equals(value, host, port)
+
       true ->
-        with {:ok, lifted, lifted_port} <- host_field(value) do
-          merge(host, port, lifted, lifted_port, value)
-        end
+        lift_wildcard(value, host, port)
     end
   end
+
+  # What each operator matched decides what may be lifted: a condition is
+  # never widened. `equals` compared normalised hosts literally
+  # (`Matching.Conditions`' `host_equal?`), and a value with a port never
+  # equalled the port-less request host: only an exact host without a port
+  # lifts.
+  defp lift_equals(value, host, port) do
+    case HostPattern.parse(String.trim(value)) do
+      {:ok, {:exact, exact, nil}} -> merge(host, port, exact, nil, value)
+      _other -> never_matched("equals", value)
+    end
+  end
+
+  # `wildcard` (`matches`) read the value with `HostPattern.parse/1`, but a
+  # value with a port never matched (the request port is unknown there), and
+  # any-host spellings other than `*` fell back to a literal glob that
+  # matched nothing. `*` matched every host, so it is dropped.
+  defp lift_wildcard(value, host, port) do
+    if String.trim(value) == "*" do
+      {:ok, host, port}
+    else
+      case host_field(value) do
+        {:ok, :any, _port} -> never_matched("wildcard", value)
+        {:ok, lifted, nil} -> merge(host, port, lifted, nil, value)
+        {:ok, _lifted, _port} -> never_matched("wildcard", value)
+        {:unconvertible, _reason} = refusal -> refusal
+      end
+    end
+  end
+
+  defp never_matched(operator, value),
+    do:
+      {:unconvertible,
+       "a host condition that never matched a host (#{operator} #{inspect(value)})"}
 
   defp merge(host, port, lifted, lifted_port, value) do
     cond do
