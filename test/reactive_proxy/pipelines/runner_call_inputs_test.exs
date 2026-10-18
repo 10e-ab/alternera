@@ -570,6 +570,40 @@ defmodule ReactiveProxy.Pipelines.RunnerCallInputsTest do
     end
   end
 
+  describe "the result marks stay on the call lists" do
+    # `with_call_results/1` marks the steps of `flow.call` as possible
+    # results (`result?`, a Request's `keep_body?`); the flow's own sides
+    # are prepared apart and must not carry them.
+    test "the flow's own request and response sides are not marked" do
+      prepared =
+        Runner.prepare(%{
+          before: [produce("first", "one")],
+          implementation: [
+            %{
+              "id" => "fetch",
+              "plugin" => "request",
+              "settings" => %{
+                "method" => "GET",
+                "url" => "https://backend.example/x",
+                "proxy_user_id" => @user,
+                "targets" => []
+              }
+            }
+          ],
+          after: [produce("last", "two")]
+        })
+
+      own = prepared.flow.request ++ prepared.flow.response
+      called = prepared.flow.call.request ++ prepared.flow.call.response
+
+      assert own != [] and called != []
+      refute Enum.any?(own, &Map.get(&1, :result?))
+      refute Enum.any?(own, &(Map.get(&1.opts, :keep_body?) == true))
+      assert Enum.all?(called, &(Map.get(&1, :result?) == true))
+      assert Enum.any?(called, &(&1.plugin == "request" and &1.opts.keep_body? == true))
+    end
+  end
+
   # ── case 7: the callee fails ───────────────────────────────────────────
 
   describe "case 7: the callee's failure is the Call step's" do
