@@ -42,8 +42,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   before when it fits: nothing for that one default row, `"target"` for
   one Result row elsewhere, and `"targets"` otherwise, the Result row
   explicit (a list of Output rows only discards the returned value, so
-  removing the Result row next to an Output row does that); with no rows
-  left the step is back to its default. Under the code, **Reads** says what the step
+  removing the Result row next to an Output row does that). Removing the
+  last row stores an empty `"targets"`: the step writes nothing and only
+  keeps what it returns and sets in `outputs`, for the steps after it
+  (`steps.<id>.body`, `steps.<id>.outputs.<name>`), and the list shows
+  that under **To**; **Add target** on it brings back the default Result
+  row (stored as nothing again). Under the code, **Reads** says what the step
   reads of the exchange (`Plugins.Script.Reads`), and so which bodies it
   holds. The side it works on is its section's (the pipeline editor hands
   it in `settings["direction"]`); there is no direction field. Under a
@@ -225,7 +229,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
 
   defp target_event("add_target", _params, socket) do
     settings = settings(socket.assigns.settings)
-    rows = TargetList.add(rows(settings), Script.outputs(), key_suggestions(settings))
+
+    # From an empty list, the first row is the default Result row: the step
+    # writes its body again.
+    rows =
+      case rows(settings) do
+        [] -> [default_row(settings["direction"])]
+        rows -> TargetList.add(rows, Script.outputs(), key_suggestions(settings))
+      end
+
     put_settings(socket, put_rows(settings, rows))
   end
 
@@ -420,8 +432,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
 
   defp settings(_settings), do: settings(%{})
 
-  # The To rows: the stored ones (a legacy `target` as one Result row), or,
-  # without any, the one Result row the plugin writes by default.
+  # The To rows: the stored ones (a legacy `target` as one Result row), an
+  # explicit empty list as none (the step keeps only), or, without either
+  # key, the one Result row the plugin writes by default.
+  defp rows(%{"targets" => []}), do: []
+
   defp rows(settings) do
     case TargetList.rows(settings, Script.outputs()) do
       [] -> [default_row(settings["direction"])]
@@ -433,16 +448,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
     do: %{"output" => "body", "to" => %{"in" => LocationPicker.default_body("target", side)}}
 
   # The rows stored in the shape the step had before when they fit one:
-  # nothing for the default Result row (or no row at all, which the plugin
-  # reads the same), a single `target` for one Result row elsewhere, the
-  # list otherwise.
+  # nothing for the default Result row, a single `target` for one Result
+  # row elsewhere, the list otherwise. No row at all is an explicit empty
+  # list, which the plugin reads as "write nothing": the step only keeps
+  # what it returned and set in `outputs`, for the steps after it.
   defp put_rows(settings, rows) do
     settings = Map.drop(settings, ["target", "targets"])
     default = default_row(settings["direction"])
 
     case rows do
       [] ->
-        settings
+        Map.put(settings, "targets", [])
 
       [^default] ->
         settings
@@ -658,6 +674,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
               target={@myself}
               input_class={@input_class}
               select_class={@select_class}
+              empty_note="Writes nothing: keeps what it returns and sets in outputs for the steps after it (steps.<id>.body, steps.<id>.outputs.<name>). Add target writes the body again."
             />
           </fieldset>
           <p

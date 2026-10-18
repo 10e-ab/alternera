@@ -166,7 +166,11 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
 
     unchanged = Keyword.get(opts, :unchanged, %{})
     errors = errors ++ id_errors(normalized, unchanged)
-    errors = if errors == [], do: stranded_errors(normalized), else: errors
+
+    errors =
+      if errors == [],
+        do: stranded_errors(normalized) ++ early_read_errors(normalized),
+        else: errors
 
     errors =
       if errors == [],
@@ -282,6 +286,66 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
          "phase: move the step before that one, or write the header with a Transform"}
     end
   end
+
+  # A head step runs before every body step of its side (`Runner`), so one
+  # that reads the output of an earlier step of that side's body phase
+  # would read it missing. A step that can follow such a step runs after it
+  # (`Plugin.follows?/1`: it writes only variables, or the response of an
+  # Implementation of own steps); any other is refused here, with what the
+  # runner's own preparation says about both steps' phases.
+  defp early_read_errors(normalized) when is_map(normalized) do
+    sections = Map.take(normalized, ~w(before implementation after))
+    prepared = Runner.prepare(sections)
+
+    needs =
+      for step <- Node.steps_in(prepared.flow.request ++ prepared.flow.response),
+          id = Map.get(step, :id),
+          is_binary(id),
+          into: %{},
+          do: {id, Map.get(step, :needs, [])}
+
+    sections
+    |> then(fn lists ->
+      Enum.flat_map(~w(before implementation after), &walk_order(&1, Map.get(lists, &1, [])))
+    end)
+    |> Enum.flat_map_reduce(MapSet.new(), fn
+      {:step, id, refs, section, label}, body_ids ->
+        errors =
+          case head_body(Map.get(needs, id, [])) do
+            nil ->
+              []
+
+            body ->
+              for ref <- Enum.uniq(refs), MapSet.member?(body_ids, {ref, body}) do
+                {String.to_existing_atom(section),
+                 "#{label}: reads the output of step #{ref}, which runs in the body phase, " <>
+                   "but this step runs on the head, before it, and would read nothing: a step " <>
+                   "that reads a body step's output may write only variables, or the response " <>
+                   "of an Implementation of own steps"}
+              end
+          end
+
+        body_ids =
+          Enum.reduce(Map.get(needs, id, []), body_ids, fn
+            phase, acc when phase in [:request_body, :response_body] ->
+              MapSet.put(acc, {id, phase})
+
+            _head, acc ->
+              acc
+          end)
+
+        {errors, body_ids}
+
+      _container, body_ids ->
+        {[], body_ids}
+    end)
+    |> elem(0)
+  end
+
+  # The body phase of a head step's side, nil for a step that is not one.
+  defp head_body([:request]), do: :request_body
+  defp head_body([:response]), do: :response_body
+  defp head_body(_needs), do: nil
 
   # A step output is read by a later step of the same pipeline: one
   # before it in the flow (Before, Implementation, After, depth first), or

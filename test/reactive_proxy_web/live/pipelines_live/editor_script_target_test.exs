@@ -5,7 +5,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptTargetTest do
   body and is saved without one; a legacy `target` loads as one Result
   row; an Output row's key is suggested from the names the source assigns
   in `outputs`, and a list with one is saved as `targets`, the Result row
-  explicit. Reads says what the script reads of the exchange.
+  explicit; removing the last row stores an empty list (the step writes
+  nothing and keeps what it returns), and Add target on it brings back the
+  default Result row. Reads says what the script reads of the exchange.
   """
 
   # async: false — the editor reads the body transformations setting from
@@ -93,6 +95,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptTargetTest do
 
     assert has_element?(view, "##{@card}-to-0[data-output='body']")
     refute has_element?(view, "##{@card}-to-1")
+    refute has_element?(view, "##{@card}-to-empty")
 
     assert has_element?(
              view,
@@ -195,6 +198,46 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorScriptTargetTest do
 
     assert has_element?(view, "##{@card}-to-0[data-output='outputs']")
     refute has_element?(view, "##{@card}-to-1")
+  end
+
+  # An empty To list is explicit: the step writes nothing and only keeps
+  # what it returns and sets in `outputs` for the steps after it; Add
+  # target on it brings back the default Result row, stored as no key.
+  test "removing the last row stores an empty list; Add target writes the body again",
+       ctx do
+    pipeline = pipeline(ctx, %{})
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+
+    view |> element("##{@card}-to-0-remove") |> render_click()
+
+    refute has_element?(view, "##{@card}-to-0")
+    assert view |> element("##{@card}-to-empty") |> render() =~ "Writes nothing"
+
+    save(view, pipeline)
+    settings = stored(ctx, pipeline)
+    assert settings["targets"] == []
+    refute Map.has_key?(settings, "target")
+
+    # Reloaded, the list is still empty, not the default Result row.
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    refute has_element?(view, "##{@card}-to-0")
+    assert has_element?(view, "##{@card}-to-empty")
+
+    view |> element("##{@card}-to-add") |> render_click()
+
+    assert has_element?(view, "##{@card}-to-0[data-output='body']")
+    refute has_element?(view, "##{@card}-to-1")
+    refute has_element?(view, "##{@card}-to-empty")
+
+    assert has_element?(
+             view,
+             "##{@card}-to-0-loc-target-in option[selected][value='response_body']"
+           )
+
+    save(view, pipeline)
+    settings = stored(ctx, pipeline)
+    refute Map.has_key?(settings, "targets")
+    refute Map.has_key?(settings, "target")
   end
 
   # The proxy lets a script's named value set the response status (a

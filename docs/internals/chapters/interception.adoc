@@ -1179,12 +1179,21 @@ section unless an earlier step of the section runs in the body phase; it
 then runs in the body phase, after that step. A phase-neutral step
 (`neutral?/1`, prepared with `neutral?: true`) keeps its head phase at
 the top level, even after a body step, so a later Rewrite still reads
-what it wrote, unless it also follows (`follows?/1`: Script, Request and
-Transform answer true for a neutral step that reads a step output,
-<<step-outputs>>): `prepare_loaded/6` places such a step as an
+what it wrote, unless it follows. `prepare_loaded/6` asks `follows?/1`
+of every step that is not any-phase, neutral or not: Transform answers
+true for a neutral step whose source is a step output; Script and
+Request for one that reads a step output (<<step-outputs>>) and is
+neutral, or, in an Implementation of own steps (prepared with
+`answer?: true`), needs only its request head (`requirements/1`, no
+body) and writes only variables and the response, which goes out only
+when the request side ends. `prepare_loaded/6` places such a step as an
 any-phase one (`any_phase_needs/5`), in the body phase after a body
-step, so it runs right after the step whose output it reads. Otherwise
-it moves only where the walk cannot reach it in the head:
+step, so it runs right after the step whose output it reads. A head
+step that reads the output of an earlier body step of its side and does
+not follow would run before that step and read nothing: `FlowCheck`
+(`early_read_errors/1`, from the runner's own `prepare/2` of the
+sections) refuses it at save. Otherwise a neutral step
+moves only where the walk cannot reach it in the head:
 a choice that waits, a catch or On error for a body-phase error, a
 called pipeline whose Call is first reached in the body phase. Without a
 held body it runs as an any-phase step does (`call_unheld/4`). A Call step counts as such
@@ -1411,8 +1420,9 @@ exchange (`t:building/0`, carried in `:pipeline_state` from the request
 head to the request body phase): its steps see it as the response
 (`with_building/2`), write it through response targets
 (`Location.allowed/3` admits them for `:answer`; a Script's default target
-writes there, a Request or a Call only through its rows: with none it
-keeps its outputs), and the last step that changed
+writes there, a Request, a Call or a Script with a To list only through
+its rows: with none it keeps its outputs, and
+`Runner.produces_response?/1` counts it alike), and the last step that changed
 it is recorded (`note_building/3`). When the request side ends,
 `building_answer/2` turns it into a `:respond` stop through
 `check_answer/1` (status 200 when none was written, the content type from
@@ -2134,7 +2144,9 @@ A step leaves what it produced in the exchange under its id, for the
 later steps of the same pipeline (`Pipelines.StepOutputs`). A plugin
 returns it as `values` in its extras, output name to value, beside its
 `writes`: Request `body`, `status`, `headers` (`written_and_values/2`),
-Script `body` (what it returned) and `outputs` (`put_values/3`), a
+Script `body` (what it returned) and `outputs` (`put_values/5`, also
+when it returned nil: a `{:skip, _}` with values becomes an applied step
+that leaves the body as it was), a
 Transform writing elsewhere `body`, Validate `valid` and `errors`. A body
 step that returns its new body without extras gets that body as its
 `body` output from the runner (`body_output/3`), so Map, an in-place
@@ -3718,7 +3730,14 @@ keyed `outputs` output; `Settings.init/1` parses a To list
 `target` always was, and the `outputs` rows (`opts.outputs`); a list of
 `outputs` rows only makes `target` nil, so the returned value is dropped
 and the step needs no body (`requirements/1`), and a record script with
-`outputs` rows is refused. `Reads.output_names/1` lists the
+`outputs` rows is refused. An empty list (`"targets": []`) makes
+`target` nil with no rows: the step writes nothing and only keeps what
+it returned and set in `outputs` as its step outputs, as a Request's or
+a Call's empty list does; only a step with neither `target` nor
+`targets` writes its own body by default (`default_target/2`, the
+response body in an Implementation of own steps). The `ScriptEditor`
+stores an emptied To list that way and shows the default as one Result
+row stored as no key. `Reads.output_names/1` lists the
 `outputs.<name> =` names a source assigns, for the editor's suggestions.
 
 A record script defines a top-level global `each`
@@ -4718,7 +4737,12 @@ before a matching rule changed would keep serving the old answers. Every
 generated module therefore exports `semantics_version/0`, the
 `ReactiveProxy.Matching.semantics_version/0` it was compiled under, and both
 status rows record that number in `semantics_version` on each successful
-compile. The number is 4 since the path `template` operator
+compile. The number is 6 since a step that reads a body step's output and
+writes the response of an Implementation of own steps is prepared for the
+body phase, and a Script's empty To list keeps its result instead of
+writing its body: a module of version 5 embeds both the old way. 5 was the
+restricted Host field, which a module of version 4 matches with globs,
+regexes and ports; 4 the path `template` operator
 (<<path-templates>>), which a module of version 3 reads as `equals`; 3
 was `match_definitions/0` (<<allowed-methods>>): a module of version 2
 has no such function, and one of version 1 also embeds prepared

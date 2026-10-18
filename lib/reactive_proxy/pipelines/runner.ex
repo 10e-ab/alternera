@@ -824,12 +824,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
   def side_direction(_side, _pivotless?), do: nil
 
   # The plugins whose step makes a response in an Implementation of own
-  # steps: one that answers (Respond, Fail), a Script, whose result goes to
-  # its own body, the response there, and a Request or a Call whose To rows
-  # write the response (`writes_response?/1`); without rows they only keep
-  # their outputs.
-  @producing ~w(respond fail script)
-  @row_producing ~w(request call)
+  # steps: one that answers (Respond, Fail), a Script that names no place,
+  # whose result goes to its own body, the response there, and a Request, a
+  # Call or a Script whose To rows write the response
+  # (`writes_response?/1`); without rows they only keep their outputs.
+  @producing ~w(respond fail)
+  @row_producing ~w(request call script)
 
   @doc """
   Whether a flow's nodes hold, at any depth, an enabled step that can make
@@ -854,6 +854,17 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp writes_response?(step) do
     settings = Map.get(step, "settings", Map.get(step, :settings)) || %{}
 
+    script_default_body?(step, settings) or response_rows?(settings)
+  end
+
+  # A Script with neither `target` nor `targets` writes its own body: in
+  # an Implementation of own steps, the response.
+  defp script_default_body?(step, settings) do
+    to_string(Map.get(step, "plugin", Map.get(step, :plugin))) == "script" and
+      not Map.has_key?(settings, "target") and not Map.has_key?(settings, "targets")
+  end
+
+  defp response_rows?(settings) do
     rows =
       case Map.get(settings, "target") do
         %{} = to -> [%{"to" => to} | List.wrap(Map.get(settings, "targets"))]
@@ -1157,7 +1168,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
           exported = Enum.filter(@phases, &function_exported?(module, &1, 3))
           any_phase? = optional_flag(module, :any_phase?, opts)
           neutral? = not any_phase? and optional_flag(module, :neutral?, opts)
-          follows? = neutral? and optional_flag(module, :follows?, opts)
+          follows? = not any_phase? and optional_flag(module, :follows?, opts)
 
           needs =
             module.requirements(opts)
@@ -1248,9 +1259,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # An any-phase step answers or fails where the walk reaches it. After a
   # step that needs the body it runs in the body phase, so it sees what the
   # body steps before it did; otherwise in the head phase. A step that
-  # follows (`follows?/1`: phase-neutral, and it reads a step output) is
-  # placed the same way, so it runs right after the body step before it and
-  # reads what that step left.
+  # follows (`follows?/1`: it reads a step output, reads no body, and writes
+  # only variables or the response its Implementation makes) is placed the
+  # same way, so it runs right after the body step before it and reads what
+  # that step left. A head step that reads a body step's output and cannot
+  # follow is refused when the pipeline is saved (`FlowCheck`).
   defp any_phase_needs(needs, false, _exported, _direction, _body_seen?), do: needs
 
   defp any_phase_needs(needs, true, exported, direction, body_seen?) do

@@ -134,20 +134,35 @@ defmodule ReactiveProxy.Plugins.Script do
 
   def neutral?(_opts), do: false
 
-  # A phase-neutral script that reads a step output runs after the body
-  # step before it (`ReactiveProxy.Plugin`'s `follows?/1`).
+  # A script that reads a step output runs after the body step before it
+  # (`ReactiveProxy.Plugin`'s `follows?/1`) when it reads no body and
+  # writes only variables, or, in an Implementation of own steps, the
+  # response it makes, which is sent only when the request side ends.
   @impl true
-  def follows?(%{source: source} = opts) when is_binary(source) do
-    neutral?(opts) and
-      (Map.get(reads(opts), :steps_unknown) == true or
-         Enum.any?(reads(opts).fields, &String.starts_with?(&1, "steps.")))
+  def follows?(%{source: source, direction: direction} = opts) when is_binary(source) do
+    reads_steps?(opts) and
+      (neutral?(opts) or
+         (requirements(opts) == [direction] and Map.get(opts, :answer?) == true and
+            answer_writes?(target(opts)) and
+            Enum.all?(Map.get(opts, :outputs) || [], &answer_writes?(Map.get(&1, :to)))))
   end
 
   def follows?(_opts), do: false
 
+  defp reads_steps?(opts) do
+    Map.get(reads(opts), :steps_unknown) == true or
+      Enum.any?(reads(opts).fields, &String.starts_with?(&1, "steps."))
+  end
+
   defp vars_only?(nil), do: true
   defp vars_only?(%{in: :vars}), do: true
   defp vars_only?(_location), do: false
+
+  defp answer_writes?(%{in: kind})
+       when kind in [:response_body, :response_status, :response_headers],
+       do: true
+
+  defp answer_writes?(location), do: vars_only?(location)
 
   # A Stream script (`each`, 046 3c) streams on its own body: the proxy
   # calls `each` per element as the array arrives (`stream_chunk/2`).
@@ -812,7 +827,7 @@ defmodule ReactiveProxy.Plugins.Script do
       ),
       Targets.schema_field(
         outputs(),
-        "The returned value goes to one place at most (a Result row; a list of outputs rows only discards it); any number of outputs rows, each a name the script sets in its global outputs table (outputs.order_id = 42). A record script (each) takes no outputs rows."
+        "The returned value goes to one place at most (a Result row; a list of outputs rows only discards it); an empty list writes nothing: the step only keeps what it returns and sets in outputs, for the steps after it (steps.<id>.body, steps.<id>.outputs.<name>); any number of outputs rows, each a name the script sets in its global outputs table (outputs.order_id = 42). A record script (each) takes no outputs rows."
       )
     ]
   end
@@ -873,7 +888,7 @@ defmodule ReactiveProxy.Plugins.Script do
     |> after_calls(calls, whole_body?, body)
     |> put_counts(counts)
     |> put_outputs(body, Map.get(opts, :outputs, []), values, elapsed)
-    |> put_values(returned(result), values)
+    |> put_values(returned(result), values, body, elapsed)
   end
 
   defp returned({:ok, value, _content_type}), do: value
@@ -883,7 +898,9 @@ defmodule ReactiveProxy.Plugins.Script do
   # step's `body` and `outputs` (`Pipelines.StepOutputs`), whatever its To
   # list takes of them. A script that only returned its new body leaves the
   # result as it is: the runner keeps the body it returns as the output.
-  defp put_values(result, returned, outputs) do
+  # One that returned nothing but set `outputs` leaves its target as it was
+  # and still hands them on, as `put_outputs/5` does for its rows' writes.
+  defp put_values(result, returned, outputs, body, elapsed) do
     values =
       %{}
       |> then(&if(is_nil(returned), do: &1, else: Map.put(&1, "body", returned)))
@@ -893,7 +910,8 @@ defmodule ReactiveProxy.Plugins.Script do
       _result when values == %{} ->
         result
 
-      {:ok, _body, _summary} when outputs == %{} ->
+      # It returned its new body: the runner keeps that as the output.
+      {:ok, new_body, _summary} when outputs == %{} and new_body === returned ->
         result
 
       {:ok, new_body, summary} ->
@@ -901,6 +919,9 @@ defmodule ReactiveProxy.Plugins.Script do
 
       {:ok, new_body, summary, extras} ->
         {:ok, new_body, summary, Map.put(extras, :values, values)}
+
+      {:skip, _reason} ->
+        {:ok, body, %{time_us: elapsed}, %{values: values}}
 
       other ->
         other

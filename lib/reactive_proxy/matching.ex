@@ -47,10 +47,14 @@ defmodule ReactiveProxy.Matching do
   operator (`Matching.PathTemplate`), which a module built under 3 reads
   as `equals`; 5, the restricted Host field: a pipeline's glob, regex or
   `:port` host matches nothing, the host slot is the reversed host with
-  `*.suffix` hosts and Port conditions proven in the head.
+  `*.suffix` hosts and Port conditions proven in the head; 6, step outputs
+  between phases: a Script or a Request that reads a body step's output
+  and writes the response of an Implementation of own steps is prepared
+  for the body phase, after that step, and a Script's empty To list keeps
+  its result instead of writing its body.
   """
   @spec semantics_version() :: pos_integer()
-  def semantics_version, do: 5
+  def semantics_version, do: 6
 
   @doc """
   The facts a compiled clause head may prove for `conditions` and a
