@@ -406,7 +406,24 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     components = generate_components_function(entries, cascade?)
     dispatch = generate_dispatch(groups, entries, needs_resume?)
 
-    api <> "\n" <> components <> "\n" <> dispatch
+    api <> "\n" <> components <> "\n" <> dispatch <> generate_pipeline_data(entries)
+  end
+
+  # Each pipeline's matched payload, written once. `do_match` and
+  # `try_pipeline` both return it, and inlining the literal in both put every
+  # pipeline's prepared sections into the stored source twice (a tenant of 43
+  # pipelines reached 953 KB, 92% of it those two copies). A local call
+  # returning a literal copies nothing.
+  defp generate_pipeline_data([]), do: ""
+
+  defp generate_pipeline_data(entries) do
+    clauses =
+      Enum.map_join(entries, "\n", fn {entry, index} ->
+        entry_comment(entry, index) <>
+          "defp pipeline_data(#{index}), do: #{code_literal(entry.data)}\n"
+      end)
+
+    "\n" <> clauses
   end
 
   defp generate_evaluate_api(true = _no_pipelines, _cascade?) do
@@ -677,14 +694,14 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       """
       defp do_match(#{pure_args(leader, ["request"])}) do
         if #{body_check_code(entry)} do
-          {#{index}, #{code_literal(entry.data)}}
+          {#{index}, pipeline_data(#{index})}
         end
       end
       """
     else
       """
       defp do_match(#{pure_args(leader, [])}) do
-        {#{index}, #{code_literal(entry.data)}}
+        {#{index}, pipeline_data(#{index})}
       end
       """
     end
@@ -715,7 +732,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   defp branch_code([{entry, index}], fallthrough_code) do
     """
       if #{body_check_code(entry)} do
-        {#{index}, #{code_literal(entry.data)}}
+        {#{index}, pipeline_data(#{index})}
       else
         #{fallthrough_code}
       end
@@ -726,7 +743,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     clauses =
       Enum.map_join(branches, "\n\n", fn {entry, index} ->
         check = if body_checks?(entry), do: body_check_code(entry), else: "true"
-        "    #{check} ->\n      {#{index}, #{code_literal(entry.data)}}"
+        "    #{check} ->\n      {#{index}, pipeline_data(#{index})}"
       end)
 
     # A group ends in an unconditional pipeline when one has no residual conditions
@@ -779,14 +796,14 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       """
       defp try_pipeline(#{index}, #{pure_args(entry, ["request"])}) do
         if #{body_check_code(entry)} do
-          {#{index}, #{code_literal(entry.data)}}
+          {#{index}, pipeline_data(#{index})}
         end
       end
       """
     else
       """
       defp try_pipeline(#{index}, #{pure_args(entry, [])}) do
-        {#{index}, #{code_literal(entry.data)}}
+        {#{index}, pipeline_data(#{index})}
       end
       """
     end

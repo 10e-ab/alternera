@@ -35,7 +35,8 @@ defmodule ReactiveProxy.Pipelines.Storage do
   - `version` - Version number (integer)
   - `module_name` - Compiled module name (atom)
   - `bytecode` - BEAM bytecode (binary)
-  - `source_code` - Optional source code (string)
+  - `source_code` - Optional source code (string); one longer than
+    `CompiledModule.max_source_length/0` is stored as nil, with a warning
   - `metadata` - Compilation metadata (map)
 
   ## Returns
@@ -57,7 +58,7 @@ defmodule ReactiveProxy.Pipelines.Storage do
       module_name: to_string(module_name),
       version: version,
       beam_bytecode: bytecode,
-      source_code: source_code,
+      source_code: storable_source(source_code, tenant_id, version),
       metadata: metadata
     }
 
@@ -77,6 +78,26 @@ defmodule ReactiveProxy.Pipelines.Storage do
         {:error, error}
     end
   end
+
+  # The source is only kept for the "download source" button, so a source
+  # over the column's cap must not fail the compile: the version is stored
+  # without it and the button says it is not available.
+  defp storable_source(source, tenant_id, version) when is_binary(source) do
+    length = String.length(source)
+
+    if length > CompiledModule.max_source_length() do
+      Logger.warning(
+        "Compiled source for tenant #{tenant_id} version #{version} is #{length} characters, " <>
+          "over the #{CompiledModule.max_source_length()} cap; storing the version without it"
+      )
+
+      nil
+    else
+      source
+    end
+  end
+
+  defp storable_source(source, _tenant_id, _version), do: source
 
   @doc """
   Retrieves bytecode for a specific tenant and version.
