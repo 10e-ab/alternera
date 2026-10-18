@@ -28,9 +28,9 @@ defmodule ReactiveProxy.Plugins.Call do
   condition. The callee's result, what its Return step names or else the
   default output of the last step that produced one, is this step's `body`
   output: kept for later steps that read it, and written where its
-  `targets` rows say. Among an Implementation's own steps a Call with no
-  rows writes its result as the response body, so an endpoint can be one
-  Call step. A JSON result (a map or a list) written as the whole response
+  `targets` rows say; with none it is only kept. Among an Implementation's
+  own steps a row to `response_body` makes the result the response, so an
+  endpoint can be one Call step. A JSON result (a map or a list) written as the whole response
   body makes the response `application/json`, unless its Content-Type
   already names JSON. Each call has fresh step outputs; the callee reads none of
   the caller's, and the caller none of the callee's.
@@ -53,10 +53,6 @@ defmodule ReactiveProxy.Plugins.Call do
   alias ReactiveProxy.Plugins.Location
 
   @keys ~w(pipeline_id pipeline_name inputs targets target direction)
-
-  # Among an Implementation's own steps, a Call with no rows writes its
-  # result as the response it makes.
-  @answer_rows [%{output: "body", key: nil, kind: :body, to: %{in: :response_body, path: nil}}]
 
   @impl true
   def outputs do
@@ -103,7 +99,6 @@ defmodule ReactiveProxy.Plugins.Call do
 
   defp targets(settings, access) do
     case Targets.parse(Map.take(settings, ["targets", "target"]), outputs(), access) do
-      {:ok, []} when access == :answer -> {:ok, @answer_rows}
       {:ok, rows} -> {:ok, rows}
       {:error, message} -> {:error, "targets: #{message}"}
     end
@@ -176,7 +171,7 @@ defmodule ReactiveProxy.Plugins.Call do
       },
       Targets.schema_field(
         outputs(),
-        "Among an Implementation's own steps, a Call without rows writes its result as the response body."
+        "Without rows the result is only kept; among an Implementation's own steps a row to `response_body` makes it the response."
       )
     ]
   end

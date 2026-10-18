@@ -7,8 +7,9 @@ defmodule ReactiveProxy.Integration.PipelineCallResultH1Test do
 
   Pipeline A (priority 10) wraps C (100) with an onion that appends its
   letter to the response header `x-back`. C's Implementation is one Call
-  step with no targets; the callee matches no request of its own (another
-  host) and returns `part <input.id>`.
+  step whose To row writes its result as the response body; the callee
+  matches no request of its own (another host) and returns
+  `part <input.id>`.
   """
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
@@ -98,7 +99,8 @@ defmodule ReactiveProxy.Integration.PipelineCallResultH1Test do
           "plugin" => "call",
           "settings" => %{
             "pipeline_id" => callee.id,
-            "inputs" => [%{"name" => "id", "value" => "AB-12"}]
+            "inputs" => [%{"name" => "id", "value" => "AB-12"}],
+            "targets" => [%{"output" => "body", "to" => %{"in" => "response_body"}}]
           }
         }
       ]

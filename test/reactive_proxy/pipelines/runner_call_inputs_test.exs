@@ -462,6 +462,20 @@ defmodule ReactiveProxy.Pipelines.RunnerCallInputsTest do
       request.pipeline_result
     end
 
+    # A Call whose result is the response: a To row to the response body.
+    defp as_response(call),
+      do:
+        put_in(call, ["settings", "targets"], [
+          %{"output" => "body", "to" => %{"in" => "response_body"}}
+        ])
+
+    test "with no To rows the result is only kept: the flow makes no response", %{tenant: t} do
+      cache(t, [stored(t, "part", %{implementation: [return_value("part AB-12")]})])
+
+      assert %{status: :error, error: %{type: "no_response"}} =
+               quiet(fn -> answer(caller(t, %{implementation: [call("get", "part")]})) end)
+    end
+
     test "a JSON result is the body, as application/json", %{tenant: t} do
       table = %{
         "id" => "canonical",
@@ -474,8 +488,7 @@ defmodule ReactiveProxy.Pipelines.RunnerCallInputsTest do
       }
 
       cache(t, [stored(t, "part", %{implementation: [table]})])
-      # `targets: []` among the Implementation's own steps: the response.
-      call = call("get", "part", [value("id", "AB-12")])
+      call = as_response(call("get", "part", [value("id", "AB-12")]))
       assert %{status: :respond, answer: answer} = answer(caller(t, %{implementation: [call]}))
 
       assert answer.status == 200
@@ -512,15 +525,17 @@ defmodule ReactiveProxy.Pipelines.RunnerCallInputsTest do
       cache(t, [stored(t, "part", %{implementation: [table]})])
 
       assert %{answer: %{content_type: "application/json"}} =
-               answer(caller(t, %{implementation: [text_type, call("get", "part")]}))
+               answer(caller(t, %{implementation: [text_type, as_response(call("get", "part"))]}))
 
       assert %{answer: %{content_type: "application/problem+json"}} =
-               answer(caller(t, %{implementation: [problem_type, call("get", "part")]}))
+               answer(
+                 caller(t, %{implementation: [problem_type, as_response(call("get", "part"))]})
+               )
     end
 
     test "a text result is the body, with no Content-Type of its own", %{tenant: t} do
       cache(t, [stored(t, "part", %{implementation: [return_value("part AB-12")]})])
-      call = call("get", "part")
+      call = as_response(call("get", "part"))
       assert %{status: :respond, answer: answer} = answer(caller(t, %{implementation: [call]}))
 
       assert answer.body == "part AB-12"

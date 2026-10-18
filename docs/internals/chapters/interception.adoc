@@ -1516,10 +1516,10 @@ body is read for the result), and `keep_values/3` puts such a step's
 filter. `call_result/5` makes the result the Call step's `body` value
 (`keep_values/3`, kept only when a later step reads it) and writes it
 where the step's To rows say (`Targets.writes/2`, through the head or
-body write path of the phase); among an Implementation's own steps a
-Call with no rows has the one row `body` to `response_body`
-(`Call.init/1` with the `answer` direction), so a pivotless flow whose
-only step is a Call answers with the callee's result. A map or list
+body write path of the phase); with no rows the result is only kept.
+Among an Implementation's own steps a row `body` to `response_body`
+writes the response being made (`building`), so a pivotless flow whose
+only step is such a Call answers with the callee's result. A map or list
 result written as the whole response body adds `Content-Type:
 application/json` (`json_type/3`: a head write in a head phase, the
 body's `content_type` in a body phase), unless the response's

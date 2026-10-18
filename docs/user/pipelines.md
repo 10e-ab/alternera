@@ -2638,10 +2638,16 @@ The **result** is what the called pipeline's
 its last step that produced one: a Request's body, a Script's or
 Transform's result. It is the Call step's `body`
 [output](#step-outputs), so later steps read it as `${steps.<id>.body}`,
-and its To rows (`targets`) write it where they say. Among an
-Implementation's own steps a Call step with no rows writes the result as
-the response body: an endpoint can be one Call step, and the After of
-the pipelines around it runs on that response. A result that is JSON (a
+and its To rows (`targets`) write it where they say; with no rows it is
+only kept. Among an Implementation's own steps a row to the response
+body makes the result the response:
+
+```json
+"targets": [{"output": "body", "to": {"in": "response_body"}}]
+```
+
+An endpoint can therefore be one Call step, and the After of the
+pipelines around it runs on that response. A result that is JSON (a
 Script's table, a Request's JSON body) written as the whole response
 body gives the response `Content-Type: application/json`, unless it
 already names a JSON type; a text result leaves the Content-Type as it

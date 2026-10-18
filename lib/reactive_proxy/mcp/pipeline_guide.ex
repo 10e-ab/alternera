@@ -201,10 +201,11 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     {"in": "input", "name": ...}, ${input.<name>}, an input condition and
     Lua's input; an input not passed is missing. The called pipeline's
     result, what its return step names or else the default output of its
-    last producing step, is this step's body output; among an
-    implementation's own steps a call with no rows writes it as the
-    response body, so an endpoint can be one call step; a JSON result
-    written as the whole response body makes it application/json. Each call has
+    last producing step, is this step's body output, only kept without To
+    rows; among an implementation's own steps the row {"output": "body",
+    "to": {"in": "response_body"}} makes it the response, so an endpoint
+    can be one call step; a JSON result written as the whole response body
+    makes it application/json. Each call has
     fresh step outputs; neither side reads the other's.
     A called step that reads no body and writes only variables runs in the
     first phase the Call runs in, so a shared pipeline of such steps works

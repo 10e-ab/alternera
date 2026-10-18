@@ -24,9 +24,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
 
   **To** (`targets`), the `TargetList` of the call's one output, `body`
   (the called pipeline's result, `Plugins.Call.outputs/0`): none by
-  default, and left out of the settings while there are none. Among an
-  Implementation's own steps a call without rows writes the result as the
-  response body.
+  default, and left out of the settings while there are none: the result
+  is then only kept, for later steps to read. Among an Implementation's own
+  steps a row to Response body makes it the response.
 
   Every change keeps the settings it does not touch.
 
@@ -244,10 +244,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
   defp side(_settings), do: "request"
 
   defp empty_targets_note("answer"),
-    do: "Nothing else is written: the result is the response this step makes."
+    do:
+      "The result is only kept, for later steps to read: add a Response body row to make it the response."
 
   defp empty_targets_note(_side),
-    do: "The result is not written anywhere: add a target to keep it."
+    do: "The result is only kept, for later steps to read: add a row to write it somewhere."
 
   # A field's text and placeholder: a `from` input shows its place.
   defp field(nil), do: {"", "(not passed)"}

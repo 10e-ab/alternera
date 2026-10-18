@@ -138,14 +138,8 @@ defmodule ReactiveProxy.Pipelines.SecretParts do
        when id in ["respond", "fail", "configuration", "return", "continue", "upstream"],
        do: []
 
-  # Its To rows; among an Implementation's own steps, without rows, the
-  # response body (`Plugins.Call`).
-  defp writes("call", settings, direction) do
-    case {row_parts(settings), direction} do
-      {[], "answer"} -> [:response_body]
-      {parts, _direction} -> Enum.uniq(parts)
-    end
-  end
+  # Its To rows (`Plugins.Call`).
+  defp writes("call", settings, _direction), do: Enum.uniq(row_parts(settings))
 
   defp writes("rewrite", _settings, "response"), do: [:response_headers]
 
