@@ -282,9 +282,46 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
         base_request(%{method: "PUT"})
       )
     end
+
+    # The compiled module answers the standard upper-case methods by a
+    # clause and upcases everything else, as the interpreted matcher does.
+    test "a request method outside the upper-case standard set" do
+      pipelines = [pipeline(%{"conditions" => [%{"type" => "method", "value" => "GET"}]})]
+
+      assert_parity(pipelines, [
+        {base_request(%{method: "get"}), :match},
+        {base_request(%{method: "Get"}), :match},
+        {base_request(%{method: :get}), :match},
+        {base_request(%{method: "PROPFIND"}), :no_match},
+        {base_request(%{method: nil}), :no_match}
+      ])
+
+      pipelines = [pipeline(%{"conditions" => [%{"type" => "method", "value" => "propfind"}]})]
+
+      assert_parity(pipelines, [
+        {base_request(%{method: "PROPFIND"}), :match},
+        {base_request(%{method: "propfind"}), :match},
+        {base_request(), :no_match}
+      ])
+    end
   end
 
   describe "path condition parity" do
+    test "any number of leading slashes, or none" do
+      pipelines = [
+        pipeline(%{
+          "conditions" => [%{"type" => "path", "operator" => "equals", "pattern" => "api/users"}]
+        })
+      ]
+
+      assert_parity(pipelines, [
+        {base_request(%{path: "api/users"}), :match},
+        {base_request(%{path: "///api/users"}), :match},
+        {base_request(%{path: nil}), :no_match},
+        {base_request(%{path: "/"}), :no_match}
+      ])
+    end
+
     test "equals normalizes leading slashes (pipelines-specific behavior)" do
       condition_parity(
         %{"type" => "path", "operator" => "equals", "pattern" => "api/users"},

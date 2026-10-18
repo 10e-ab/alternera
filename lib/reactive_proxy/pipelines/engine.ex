@@ -119,9 +119,14 @@ defmodule ReactiveProxy.Pipelines.Engine do
     host = request[:host]
     start_time = System.monotonic_time(:microsecond)
 
+    # The mode is resolved once, here: a compiled tenant's host check is the
+    # module's own function (no per-host ETS verdict), and the evaluation
+    # below is handed the same mode, so both agree on it.
+    mode = evaluation_mode(tenant_id, opts)
+    opts = Keyword.put(opts, :evaluation_mode, mode)
+
     # Fast path: check if ANY pipeline has a host_pattern that matches this host
-    # This is checked directly via ETS (concurrent read)
-    case Pipelines.Evaluator.has_pipelines_for_host?(tenant_id, host) do
+    case Pipelines.Evaluator.has_pipelines_for_host?(tenant_id, host, mode) do
       :no_pipelines ->
         # Fast path: no pipeline's host_pattern matches - skip evaluation entirely
         evaluation_time = System.monotonic_time(:microsecond) - start_time
@@ -256,13 +261,12 @@ defmodule ReactiveProxy.Pipelines.Engine do
     )
 
     # Only the interpreted path consumes this pipeline list — compiled evaluation
-    # matches against pipelines baked into the module. Resolving the mode first
-    # (an ETS read) lets compiled requests skip the fetch entirely, including
+    # matches against pipelines baked into the module. The mode `apply_pipelines/3`
+    # resolved lets compiled requests skip the fetch entirely, including
     # the DB read + compile_pipeline/1 pass on a cache miss. The mode is
-    # handed to `Pipelines.Evaluator.evaluate/4`, so the request resolves it
-    # once and the list and the evaluation agree on it.
-    mode = evaluation_mode(tenant_id, opts)
-    opts = Keyword.put(opts, :evaluation_mode, mode)
+    # handed on to `Pipelines.Evaluator.evaluate/4`, so the request resolves it
+    # once and the host check, the list and the evaluation agree on it.
+    mode = Keyword.fetch!(opts, :evaluation_mode)
 
     pipelines =
       if mode == :interpreted do

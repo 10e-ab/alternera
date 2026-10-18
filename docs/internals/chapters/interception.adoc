@@ -2349,7 +2349,9 @@ entries and broadcasts `{:variables_changed, tenant_id}` on
 ==== Evaluation
 
 `Pipelines.Engine.apply_pipelines/3` is called on the request's own
-process. Its fast path asks whether *any* pipeline's host pattern matches
+process. It resolves the tenant's evaluation mode once
+(`Evaluator.get_evaluation_mode/2`, honouring a version pin) and hands it
+to the host check and to the evaluation. Its fast path asks whether *any* pipeline's host pattern matches
 this host; most requests to most hosts end here without evaluating a
 single condition, and carry the evaluation mode `:no_host_pipelines`
 (exchange rows recorded earlier hold `:no_host_rules`, which the monitor
@@ -2358,7 +2360,8 @@ reads as the same). The fast path emits the same
 evaluation, with `evaluation_mode: :no_host_pipelines` in the metadata, so
 the pipelines stage-overhead series that `PerformanceMetrics` builds from
 `:stop` describes every request, not only those with candidate pipelines.
-`Pipelines.Evaluator.has_pipelines_for_host?/2` answers the question from
+For an interpreted tenant
+`Pipelines.Evaluator.has_pipelines_for_host?/3` answers the question from
 a `HostPattern.Index` built from the engine's cached pipeline list
 (`Pipelines.Engine.tenant_pipelines/1`, no database read of its own) and
 kept in `:pipelines_cache` under `{tenant_id, :host_has_pipelines, :index}`.
@@ -2378,9 +2381,17 @@ only glob and `^regex` patterns are a scan. A per-host verdict
 pattern-tier entries, since otherwise the lookup costs no more than
 reading the verdict would; it has no TTL, and the invalidations below drop
 the verdicts and the index together. A compiled tenant gets the answer
-from its module's `has_pipelines_for_host?/1`, which the compiler generates
-from the same tiers, and caches its per-host verdicts: it never reads the
-pipeline list on the request path, so it has no index. A tenant writes at
+from its module, which the compiler generates from the same tiers.
+`host_check/1` decides an exact or suffix host itself, in less time than
+the ETS lookup of a verdict takes, and nothing is written for it. A host
+only a glob or `^regex` pattern can decide comes back as `{:pattern,
+host}`, and that answer, which costs a `RegexCache` lookup and a match per
+pattern, is kept as a verdict under `{tenant_id, :host_has_pipelines,
+{module, host}}`: keyed by the module, so a later version never reads an
+earlier one's answer. A module compiled before `host_check/1` answers
+through `has_pipelines_for_host?/1` uncached, and one older still falls
+back to the index. A verdict written from the index is deleted again if
+the index is gone once it is in, whatever the tenant's mode. A tenant writes at
 most 10,000 verdicts between two invalidations
 (`Evaluator.max_host_verdicts/0`, a counter under `{tenant_id,
 :host_has_pipelines, :count}` that the same `select_delete` resets): a
@@ -4311,10 +4322,19 @@ generated as code rather than folded away. A clause whose delegated body
 check fails drops into a `resume/N` linear walk over the remaining
 pipelines, entered at an index computed at compile time.
 
-Each clause returns its pipeline's matched payload through
-`pipeline_data/1`, which holds it as a literal once per pipeline, so the
-`do_match` clause and the `try_pipeline` clause of the `resume` walk share
-one copy in the source instead of carrying one each. The payload is id,
+`match_slots/1` derives the slots once per request. The method and path
+slots come from two generated helpers, `method_slot/1` and `tpath_slot/1`,
+which answer the nine standard upper-case methods and leading slashes by a
+clause and fall back to `String.upcase/1` for anything else, the same
+answer `Matching` computes. The host slot is `HostPattern.normalize/1`,
+whose `split_host/1` returns a host that is already lowercase ASCII
+letters, digits, `-` and `.` with no trailing dot as it is, and trims,
+splits and downcases any other.
+
+Each clause answers with its pipeline's `{index, payload}`, one literal
+written once per pipeline as a `pipeline_match/1` clause that `do_match`
+and the `resume/N` walk's `try_pipeline` both call, so the source carries
+every prepared pipeline once and a match builds nothing. The payload holds id,
 name, tenant, priority, `body_conditions`, empty
 `directives` and `step_outcomes`, and the sections and On error already
 prepared by `Runner.prepare/2` at compile time (split at the pivot), plugin module, prepared options and
@@ -4355,7 +4375,7 @@ the compiled module is not.
 A generated pipeline module is named
 `ReactiveProxy.CompiledPipelines.Tenant<id>_v<N>`, the tenant id with its
 dashes removed, and exports `pipelines_metadata/0`, `match_definitions/0`,
-`record_execution?/0`, `has_pipelines_for_host?/1` and
+`record_execution?/0`, `has_pipelines_for_host?/1`, `host_check/1` and
 `evaluate_cascade/1`.
 
 `TestsCompiler` does the same for mocks and spies, with one module per
