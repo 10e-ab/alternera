@@ -12,6 +12,9 @@ defmodule ReactiveProxy.FakeModelApi do
       (its MCP name, without the `mcp__reactive_proxy__` prefix);
     * `{:tool_without_id, name, input}` — the same, OpenAI-compatible only,
       with no id on the call, as some servers send it;
+    * `{:tool_cut_off, name, partial_json}` — OpenAI-compatible only: a call
+      whose arguments stop at `partial_json`, the answer ended by
+      `finish_reason: "length"`;
     * `{:http, status, body}` — an error answer.
 
   It returns `%{url: base_url, requests: agent}`; `requests/1` lists the
@@ -179,6 +182,29 @@ defmodule ReactiveProxy.FakeModelApi do
         data(%{"choices" => [%{"delta" => %{}, "finish_reason" => "stop"}]}),
         "data: [DONE]\n\n"
       ]
+  end
+
+  defp events(:openai, {:tool_cut_off, name, partial_json}) do
+    [
+      data(%{
+        "choices" => [
+          %{
+            "delta" => %{
+              "tool_calls" => [
+                %{
+                  "index" => 0,
+                  "id" => "call_cut",
+                  "type" => "function",
+                  "function" => %{"name" => name, "arguments" => partial_json}
+                }
+              ]
+            }
+          }
+        ]
+      }),
+      data(%{"choices" => [%{"delta" => %{}, "finish_reason" => "length"}]}),
+      "data: [DONE]\n\n"
+    ]
   end
 
   defp events(:openai, {:tool_without_id, name, input}) do

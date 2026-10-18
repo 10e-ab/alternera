@@ -254,7 +254,10 @@ kind ran. A worker process runs the loop:
   because the proxy runs every call. A call whose input did not parse as a
   JSON object is answered with an error and not run.
 . The results go back to the model, until it answers without a call, or
-  after 100 answers, or it stops for length or declines.
+  after 100 answers, or it stops for length or declines. Calls in an
+  answer cut off at the length limit are answered "not run" and never run,
+  since their arguments may be incomplete; a call without a tool name is
+  answered with an error.
 
 The history is the provider's own message format, kept per agent session
 in `<assistant_dir>/history/<conversation_id>/<session_id>.json`, rewritten
@@ -277,7 +280,8 @@ request opts into server-side fallback (`fallbacks: "default"`, beta
 `Agent.OpenaiApi` posts to `<base_url>/chat/completions` with a bearer key,
 the tools as `function` tools, one `tool` message per result (an error
 prefixed `Error:`), and gives a call the server sent without an id one of
-its own (`call_<index>`). Both stream Server-Sent Events through
+its own (`call_<index>`), and stores arguments that did not parse as
+`{}`, which a strict server accepts. Both stream Server-Sent Events through
 `Agent.Sse`, which follows no redirect (the key must not reach another
 host); a non-2xx answer ends the turn with the provider's message, of
 which at most 4096 bytes are kept.

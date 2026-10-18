@@ -245,6 +245,33 @@ defmodule ReactiveProxy.Assistant.ApiBackendTest do
     assert result["tool_call_id"] == "call_0"
   end
 
+  test "OpenAI-compatible: a call cut off at the length limit is not run", ctx do
+    {conversation, server, fake} =
+      open(ctx, "openai_api", [
+        {:tool_cut_off, "list_pipelines", ~s({"input": {"filter)},
+        {:text, "Sorry."}
+      ])
+
+    :ok = ConversationServer.send_message(server, "list my pipelines", ctx.admin)
+    row = await_turn()
+    assert row.kind == :result
+    assert row.text =~ "cut off"
+
+    assert [tool] = Enum.filter(rows(conversation), &(&1.kind == :tool_call))
+    assert tool.is_error
+    assert tool.result_preview =~ "Not run"
+
+    # The stored call carries arguments a strict server accepts.
+    :ok = ConversationServer.send_message(server, "again", ctx.admin)
+    await_turn()
+    [_first, second] = FakeModelApi.requests(fake)
+
+    assert [_system, _user, %{"tool_calls" => [call]}, %{"role" => "tool"}, _again] =
+             second["messages"]
+
+    assert call["function"]["arguments"] == "{}"
+  end
+
   test "a provider error ends the turn with its message", ctx do
     {_conversation, server, _fake} =
       open(ctx, "anthropic_api", [

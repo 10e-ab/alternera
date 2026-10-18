@@ -246,6 +246,10 @@ defmodule ReactiveProxy.Assistant.Turn.Api do
             {:ok, "success", [], step}
 
           :max_tokens ->
+            # Calls in a cut-off answer are not run (their arguments may be
+            # incomplete); answering them keeps the history whole.
+            :ok = answer_unrun(turn, spec, messages, answer.tool_uses)
+
             {:ok, "error_during_execution",
              ["The answer was cut off at the model's length limit."], step}
 
@@ -263,6 +267,22 @@ defmodule ReactiveProxy.Assistant.Turn.Api do
 
   defp run_tool(_spec, _client, _names, %{input: nil} = use),
     do: tool_result(use, "The tool input was not a valid JSON object; call the tool again.", true)
+
+  defp answer_unrun(_turn, _spec, _messages, []), do: :ok
+
+  defp answer_unrun(turn, spec, messages, uses) do
+    results =
+      Enum.map(
+        uses,
+        &tool_result(&1, "Not run: the answer was cut off at the length limit.", true)
+      )
+
+    send(turn, {:worker, {:tool_results, results}})
+    save(spec, messages ++ spec.adapter.tool_results_messages(results), [])
+  end
+
+  defp run_tool(_spec, _client, _names, %{name: ""} = use),
+    do: tool_result(use, "The tool call had no tool name; call the tool again by its name.", true)
 
   defp run_tool(spec, client, names, use) do
     cond do

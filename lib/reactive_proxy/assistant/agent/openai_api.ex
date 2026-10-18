@@ -142,7 +142,9 @@ defmodule ReactiveProxy.Assistant.Agent.OpenaiApi do
     calls =
       acc.calls
       |> Enum.sort_by(fn {index, _call} -> index end)
-      |> Enum.map(fn {index, call} -> %{call | id: call.id || "call_#{index}"} end)
+      |> Enum.map(fn {index, call} ->
+        %{call | id: call.id || "call_#{index}"} |> Map.put(:input, parse_input(call.arguments))
+      end)
 
     message =
       %{"role" => "assistant", "content" => if(acc.text == "", do: nil, else: acc.text)}
@@ -159,7 +161,13 @@ defmodule ReactiveProxy.Assistant.Agent.OpenaiApi do
                 %{
                   "id" => call.id,
                   "type" => "function",
-                  "function" => %{"name" => call.name, "arguments" => call.arguments}
+                  # Arguments that did not parse go back as an empty object,
+                  # which a strict server accepts; the call is answered with
+                  # an error and never run.
+                  "function" => %{
+                    "name" => call.name,
+                    "arguments" => if(call.input, do: call.arguments, else: "{}")
+                  }
                 }
               end)
             )
@@ -169,7 +177,7 @@ defmodule ReactiveProxy.Assistant.Agent.OpenaiApi do
     %{
       messages: [message],
       text: acc.text,
-      tool_uses: Enum.map(calls, &%{id: &1.id, name: &1.name, input: parse_input(&1.arguments)}),
+      tool_uses: Enum.map(calls, &%{id: &1.id, name: &1.name, input: &1.input}),
       stop: stop(acc.finish, calls),
       usage: acc.usage
     }
@@ -188,9 +196,11 @@ defmodule ReactiveProxy.Assistant.Agent.OpenaiApi do
     end
   end
 
+  # Calls cut off at the length limit are not run: their arguments are
+  # likely incomplete, and the turn ends saying it was cut off.
+  defp stop("length", _calls), do: :max_tokens
   defp stop(_finish, [_ | _]), do: :tool_use
   defp stop("stop", []), do: :end_turn
-  defp stop("length", []), do: :max_tokens
   defp stop("content_filter", []), do: :refusal
   defp stop(_other, []), do: :end_turn
 
