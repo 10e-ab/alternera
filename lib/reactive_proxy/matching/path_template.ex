@@ -9,8 +9,10 @@ defmodule ReactiveProxy.Matching.PathTemplate do
     * Literal segments compare case-sensitively, as the request holds them.
     * One trailing slash, on the template or the path, is ignored.
     * A parameter's value is its segment percent-decoded (`URI.decode/1`:
-      `%2F` is `/`, `+` stays `+`). A segment with a malformed escape does
-      not match.
+      `%2F` is `/`, `+` stays `+`). A segment with a malformed escape, or
+      one that decodes to a control character (`%0D%0A`, `%00`; anything
+      below 0x20, and 0x7F), does not match: a value a step writes into a
+      header or a URL never carries one.
 
   `match/2`, which runs per request, parses a template once and caches the
   result in `:pipelines_cache` beside `ReactiveProxy.RegexCache`'s entries.
@@ -161,8 +163,11 @@ defmodule ReactiveProxy.Matching.PathTemplate do
 
   defp match_segments(_template, _segments, _params), do: :no_match
 
+  @control_bytes Enum.map(Enum.to_list(0..31) ++ [127], &<<&1>>)
+
   defp decode(segment) do
-    {:ok, URI.decode(segment)}
+    value = URI.decode(segment)
+    if :binary.match(value, @control_bytes) == :nomatch, do: {:ok, value}, else: :error
   rescue
     ArgumentError -> :error
   end

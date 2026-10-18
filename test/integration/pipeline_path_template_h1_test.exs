@@ -109,6 +109,28 @@ defmodule ReactiveProxy.Integration.PipelinePathTemplateH1Test do
     assert response.body == "upstream-ok"
   end
 
+  test "an encoded CR LF in the segment does not match, so no step sees it", ctx do
+    add(ctx, "echo", "/echo/{word}", [
+      %{
+        "id" => "answer",
+        "plugin" => "respond",
+        "settings" => %{
+          "status" => 200,
+          "body" => "x",
+          "headers" => [%{"name" => "X-Word", "value" => "${path.word}"}]
+        }
+      }
+    ])
+
+    assert {:ok, response} =
+             h1_request(ctx.http_port, "GET", "/echo/x%0d%0aSet-Cookie:%20a=b", [
+               {"Host", ctx.host}
+             ])
+
+    assert response.body == "upstream-ok"
+    refute header_value(response.headers, "set-cookie")
+  end
+
   test "a Request URL built from ${path.id} encodes the value again", ctx do
     add(ctx, "parts", "/parts/{id}", [
       %{

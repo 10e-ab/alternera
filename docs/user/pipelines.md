@@ -1065,7 +1065,9 @@ followed by letters, digits or `_`. It matches exactly one segment that
 is not empty; there is no parameter for the rest of the path. Literal
 segments are compared case-sensitively, and one trailing slash is
 ignored. A value is the segment percent-decoded: `%2F` reads as `/`,
-`%20` as a space, a `+` stays a `+`. The query is not part of the path.
+`%20` as a space, a `+` stays a `+`. A segment that decodes to a control
+character, such as `%0D%0A` or `%00`, does not match, so no value carries
+a line break into a header or a URL. The query is not part of the path.
 
 The steps read a value three ways:
 

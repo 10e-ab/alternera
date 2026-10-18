@@ -118,6 +118,14 @@ defmodule ReactiveProxy.Matching.TemplateOperatorTest do
       assert log =~ template
     end
 
+    test "a segment that decodes to a control character does not match" do
+      # Decoded, it would carry a line break or a NUL into a header or URL.
+      for path <- ["/a/x%0d%0aSet-Cookie:%20a=b", "/a/x%0Ay", "/a/x%00y", "/a/x%7Fy", "/a/x%09y"] do
+        refute matches?("/a/{id}", path), "#{path} matched"
+        assert Operators.template_match(path, "/a/{id}") == :no_match
+      end
+    end
+
     test "a negated template condition inverts the match" do
       negated = Map.put(condition("/a/{id}"), "negate", true)
       assert Matching.evaluate(negated, request("/b/1"))
