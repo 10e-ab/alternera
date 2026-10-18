@@ -80,6 +80,7 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
   @error_fields ~w(type message step_id status attempt outputs step request response cause)
   @var_name ~r/\A[A-Za-z_][A-Za-z0-9_]{0,63}\z/
   @legacy_keys ~w(on_receive on_send continue)
+  @legacy_atoms %{"on_receive" => :on_receive, "on_send" => :on_send, "continue" => :continue}
 
   @doc "The pipeline match types a branch or catch condition may use (no body types)."
   @spec match_types() :: [String.t()]
@@ -143,7 +144,7 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
 
     legacy_errors =
       for key <- @legacy_keys,
-          Map.has_key?(lists, key) or Map.has_key?(lists, String.to_atom(key)),
+          Map.has_key?(lists, key) or Map.has_key?(lists, Map.fetch!(@legacy_atoms, key)),
           do:
             {:implementation,
              "#{key} is gone: a pipeline's steps are in before, implementation and after (Continue and Upstream are steps in implementation)"}

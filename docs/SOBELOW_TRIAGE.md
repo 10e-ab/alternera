@@ -1,15 +1,17 @@
 # Sobelow Low-Threshold Triage
 
 **Date**: 2026-08-10 (baseline extended 2026-08-11; second pass 2026-09-26;
-third pass 2026-10-14)
+third pass 2026-10-14; fourth pass 2026-10-18)
 **Scope**: all 196 findings from the weekly low-threshold audit
 (`.github/workflows/sobelow-audit.yml`, scan of 2026-08-09, issue #62), then
 the 113 call sites added by 2026-09-26 (issue #87), then the 40 added by
-2026-10-14 (issue #203)
+2026-10-14 (issue #203), then the 29 added by 2026-10-18 (issue #307)
 **Outcome**: first pass 194 false positives and 2 genuine vulnerabilities;
 second pass 111 false positives and 2 genuine vulnerabilities, all four
 fixed — see "Genuine findings" and "Second pass (2026-09-26)". Third pass 40
-false positives — see "Third pass (2026-10-14)".
+false positives — see "Third pass (2026-10-14)". Fourth pass 29 false
+positives, four of them removed from the code — see "Fourth pass
+(2026-10-18)".
 
 This supersedes the 2026-02-14 scan snapshot (since deleted), whose "likely
 false positive" claims were never verified call-site by call-site.
@@ -331,3 +333,41 @@ or rewritten.
   from that directory with `File.ls!/1`; the endpoint provisioner's paths
   are its storage directory plus module-attribute file names; `SiteCache`
   removes the literal `ssl_certs_dir/reverse` directory.
+
+## Fourth pass (2026-10-18)
+
+Issue #307 listed 24 findings of the 2026-10-18 scan beyond the baseline;
+a scan of `main` the same day added 12 more from the assistant sidebar
+(spec 057). The audit prints every call site of a check, file and
+variable whose count grew, so 7 of the 36 lines were baselined sites
+printed beside the new ones; 29 were new. All were false positives.
+
+- **Removed from the code (4)** — `Pipelines.Flow` and
+  `Pipelines.FlowCheck` turned the legacy keys (`on_receive`, `on_send`,
+  `continue`, `on_error`) into atoms with `String.to_atom/1` to read a map
+  that may carry either key form. The keys were always literals; a
+  `@legacy_atoms` table now maps each to its atom, and `Map.fetch!/2`
+  raises on anything else.
+- **Partition SQL (5)** — new `partition_maintenance_worker.ex` call sites
+  of the shapes the first pass covers: `default_table` from
+  `Naming.default_partition/1`, and a staging table either named by
+  `staging_table_name/1` (`@staging_prefix`, a table type from
+  `@table_types`, a unique integer) or listed from `pg_class` and accepted
+  only when `staging_table_type/1` matches `\A<type>_\d+\z` for a known
+  type. Every data value is bound.
+- **Atoms (4)** — `ExchangeChanges` and `RewrittenBodyComponents` build
+  `:"#{side}_…"` field names; every caller passes the literal `:request`
+  or `:response` (`for side <- [:request, :response]`, the component's
+  `values: [:request, :response]` attr). `AssistantHook.page/1` makes an
+  atom from a `ReactiveProxyWeb.*` LiveView module name, a finite set.
+- **Request step bodies (5)** — `ContentCoding` writes the decoded body to
+  `"<path>.decoded-<unique integer>"` beside a `{:file, path, size}` handle
+  and removes it on failure; `Request.read_prefix/2` reads such a handle's
+  path. Handles are made only by `BodyTee` and `Proxy.BodySpool` (see
+  "Body handles" in the third pass).
+- **Assistant turn files (11)** — `Assistant.Paths` builds the scratch
+  directory, the turn's prompt and MCP config files and its stderr log
+  from the `:assistant_dir` and log-directory config plus a turn id from
+  `Ecto.UUID.generate/0` or the conversation's UUIDv7 primary key, with
+  literal suffixes. `Turn` creates, chmods, writes, reads and removes only
+  those paths.
