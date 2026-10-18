@@ -126,9 +126,12 @@ with `scripts/assistant_spike.sh`:
   pipelines, auth profiles and their tokens), which recorded traffic the
   agent reads could otherwise talk it into. The other writes stay
   pre-approved by decision: pipelines and their drafts, tests and
-  variables. Each shows as a card after it ran, a pipeline save is a new
-  version that can be restored, and at `:masked`/`:unmasked` a prompt
-  injected through recorded traffic could still steer them; that risk is
+  variables. Each shows as a card after it ran and a pipeline save is a new
+  version that can be restored, but a saved pipeline serves traffic at
+  once while the tenant runs interpreted (the default; with a compiled
+  version active it waits for a compile and the carded activation). At
+  `:masked`/`:unmasked` a prompt injected through recorded traffic could
+  therefore steer live traffic handling through them; that risk is
   accepted for the assistant's working speed. The permission tool must not itself need permission.
   Built-in tools and the user's other MCP servers still ask.
 * `--mcp-config <file>`: the turn writes it beside the prompt file

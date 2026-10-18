@@ -195,22 +195,47 @@ defmodule ReactiveProxyWeb.Plugs.McpNormalizeInput do
          conn,
          %{"method" => "tools/call", "params" => %{"name" => "assistant_permission"}}
        ) do
-    register_before_send(conn, fn conn ->
-      with body when body != nil <- conn.resp_body,
-           {:ok, %{"result" => %{"structuredContent" => _} = result} = response} <-
-             Jason.decode(IO.iodata_to_binary(body)) do
+    register_before_send(conn, fn
+      %{resp_body: nil} = conn ->
+        conn
+
+      conn ->
         %{
           conn
-          | resp_body:
-              Jason.encode!(%{response | "result" => Map.delete(result, "structuredContent")})
+          | resp_body: conn.resp_body |> IO.iodata_to_binary() |> without_structured_content()
         }
-      else
-        _other -> conn
-      end
     end)
   end
 
   defp single_text_block_for_permission_answers(conn, _params), do: conn
+
+  # A JSON body, or an event stream whose `data:` lines are JSON; anything
+  # else passes through.
+  defp without_structured_content(body) do
+    case Jason.decode(body) do
+      {:ok, response} ->
+        response |> drop_structured_content() |> Jason.encode!()
+
+      {:error, _not_json} ->
+        body
+        |> String.split("\n")
+        |> Enum.map_join("\n", fn
+          "data: " <> json = line ->
+            case Jason.decode(json) do
+              {:ok, response} -> "data: " <> Jason.encode!(drop_structured_content(response))
+              {:error, _} -> line
+            end
+
+          line ->
+            line
+        end)
+    end
+  end
+
+  defp drop_structured_content(%{"result" => %{} = result} = response),
+    do: %{response | "result" => Map.delete(result, "structuredContent")}
+
+  defp drop_structured_content(response), do: response
 
   # The coding agent calls its permission-prompt tool with a fixed shape of
   # its own, `{tool_name, input, tool_use_id}` at the top level, where AshAi
