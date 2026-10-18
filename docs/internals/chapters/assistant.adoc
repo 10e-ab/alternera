@@ -133,9 +133,13 @@ with `scripts/assistant_spike.sh`:
   (`run_scenario`, `run_pipeline_step`: the agent can set their target
   without a card, so they would otherwise reach internal hosts from the
   proxy's position), all of which recorded traffic the agent reads could
-  otherwise talk it into. The other writes stay pre-approved by decision:
-  edits inside a pipeline's draft (live only once saved), tests and
-  variables; each shows as a card after it ran. The permission tool must not itself need permission.
+  otherwise talk it into, and the test and variable writes
+  (`create_test`, `update_test`, `create_variable`, `update_variable`: an
+  enabled mock or spy answers real clients, a variable is read by live
+  pipelines and auth profiles). What stays pre-approved: the reads the
+  level allows, edits inside a pipeline's draft (live only once saved),
+  compiling, and the editing session's join, focus and leave; each shows
+  as a card after it ran. The permission tool must not itself need permission.
   Built-in tools and the user's other MCP servers still ask.
 * `--mcp-config <file>`: the turn writes it beside the prompt file
   (`<turn>.mcp.json`) in a folder it makes 0700, sets the file to 0600

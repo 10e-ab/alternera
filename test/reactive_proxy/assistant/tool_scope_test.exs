@@ -58,7 +58,11 @@ defmodule ReactiveProxy.Assistant.ToolScopeTest do
           :update_pipeline,
           :commit_editing_session,
           :run_scenario,
-          :run_pipeline_step
+          :run_pipeline_step,
+          :create_test,
+          :update_test,
+          :create_variable,
+          :update_variable
         ] do
       assert tool in ToolScope.needs_card()
     end

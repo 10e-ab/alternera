@@ -19,8 +19,8 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     `:config_only`; what they show is decided by `ReactiveProxy.MaskingAccess`.
   * `needs_card/0` — offered, but the agent asks the user first in the
     sidebar: every delete, every tenant settings update, the tools that
-    change trust or routing, every pipeline save, and the tools that send
-    a real request from the proxy.
+    change trust or routing, every pipeline save and test or variable
+    write, and the tools that send a real request from the proxy.
   * `never_for_assistant/0` — never offered: tools that return a secret or a
     bundle not checked for secrets, that would widen what the assistant may
     read, that change who may do what, or that act on the installation
@@ -282,7 +282,13 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     # answer goes back to the agent: the agent can set their target without
     # a card, so these ask before anything is sent.
     :run_scenario,
-    :run_pipeline_step
+    :run_pipeline_step,
+    # Live at once as well: an enabled mock or spy answers real clients, and
+    # a variable is read by live pipelines and auth profiles.
+    :create_test,
+    :update_test,
+    :create_variable,
+    :update_variable
   ]
 
   @pre_approved (@offered ++ @traffic_tools) -- @needs_card
@@ -299,8 +305,9 @@ defmodule ReactiveProxy.Assistant.ToolScope do
   Offered tools that still ask the user first, through the permission card:
   every delete, every update of the tenant's settings, the tools that
   change trust or routing (certificates and CAs, reverse sites, the active
-  compiled pipelines, auth profiles and their tokens), every pipeline save,
-  and the tools that send a real request from the proxy. A delete cannot be
+  compiled pipelines, auth profiles and their tokens), every pipeline,
+  test and variable write that takes effect on live traffic, and the tools
+  that send a real request from the proxy. A delete cannot be
   taken back; the others change how the tenant's traffic is handled or
   whom it trusts, or reach other hosts from the proxy's position on the
   network. Recorded traffic the agent reads could try to talk it into any
