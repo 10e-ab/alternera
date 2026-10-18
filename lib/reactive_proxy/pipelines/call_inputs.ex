@@ -259,11 +259,14 @@ defmodule ReactiveProxy.Pipelines.CallInputs do
 
   def settings_refs(_other), do: []
 
-  # A stored node has string keys, a node built in code atom keys.
+  # A stored node has string keys, a node built in code atom keys: the
+  # keys read here and their atoms.
+  @node_atoms %{"plugin" => :plugin, "settings" => :settings}
+
   defp node_get(node, key) do
     case Map.fetch(node, key) do
       {:ok, value} -> value
-      :error -> Map.get(node, String.to_existing_atom(key))
+      :error -> Map.get(node, Map.fetch!(@node_atoms, key))
     end
   end
 end
