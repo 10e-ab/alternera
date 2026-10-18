@@ -105,7 +105,7 @@ defmodule ReactiveProxy.Assistant.McpClient do
 
         {text, result["isError"] == true}
 
-      {:ok, %{"error" => %{"message" => message}}, _headers} ->
+      {:ok, %{"error" => %{"message" => message}}, _headers} when is_binary(message) ->
         Logger.warning("[Assistant] MCP tool #{name} refused: #{message}")
         {message, true}
 
