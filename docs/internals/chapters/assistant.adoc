@@ -157,7 +157,11 @@ with `scripts/assistant_spike.sh`:
 * `--tools ""` with no working folder (no built-in tools at all), else
   `--tools default` plus `--add-dir` per extra folder, with the folder as
   the working directory. With no folder the agent runs in
-  `<assistant_dir>/scratch`, empty.
+  `<assistant_dir>/scratch`, empty. `Turn` checks the folder is there
+  right before it opens the port and otherwise fails the turn
+  (`{:spawn_failed, {:no_working_dir, cwd}}`): a `cd` into a folder that
+  is gone makes the port program `erl_child_setup` exit, which takes the
+  whole VM down.
 * `--append-system-prompt` from `PageContext.system_prompt/2`: where the
   user is (tenant, page, selected ids — never rendered content), the
   tenant's data-access level, how to change a pipeline through its shared

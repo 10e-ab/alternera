@@ -37,7 +37,12 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
       Keyword.put(Application.get_env(:reactive_proxy, :storage_paths), :assistant_dir, dir)
     )
 
-    on_exit(fn -> File.rm_rf(dir) end)
+    # The servers' turns go first: one still starting would `cd` into the
+    # removed folder (`FakeAgent.stop_conversations/0`).
+    on_exit(fn ->
+      FakeAgent.stop_conversations()
+      File.rm_rf(dir)
+    end)
 
     tenant = create_tenant()
     admin = create_user(%{is_super_admin: true, name: "Ada", current_tenant_id: tenant.id})
@@ -79,13 +84,8 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
     {conversation, server}
   end
 
-  defp stop_servers do
-    for {_, pid, _, _} <-
-          DynamicSupervisor.which_children(ReactiveProxy.Assistant.ConversationSupervisor),
-        is_pid(pid) do
-      DynamicSupervisor.terminate_child(ReactiveProxy.Assistant.ConversationSupervisor, pid)
-    end
-  end
+  # The servers and their turns, which they do not stop for us.
+  defp stop_servers, do: FakeAgent.stop_conversations()
 
   defp send_message(view, text) do
     view |> form("#assistant-form", %{"assistant" => %{"text" => text}}) |> render_submit()
