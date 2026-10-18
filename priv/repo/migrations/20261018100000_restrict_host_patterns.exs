@@ -15,9 +15,11 @@ defmodule ReactiveProxy.Repo.Migrations.RestrictHostPatterns do
   stay disabled; enabling one again needs a host the field accepts
   (`Pipelines.Validations.HostPattern`, `Testing.Validations.HostPattern`).
 
-  Rows are read in chunks of 500 by id. `down` is a no-op: the rewritten
-  rows match the same requests, and the disabled ones are left for their
-  owners.
+  Rows are read in chunks of 500 by id and written with plain SQL, past
+  Ash, so no PaperTrail version records the rewrite: a row's history shows
+  its last saved host, and its next save records the rewritten one. `down`
+  is a no-op: the rewritten rows match the same requests, and the disabled
+  ones are left for their owners.
 
   Written by hand: a data migration.
   """
