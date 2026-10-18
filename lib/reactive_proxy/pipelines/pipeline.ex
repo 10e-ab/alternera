@@ -129,6 +129,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         :implementation,
         :after,
         :on_error,
+        :parameters,
         :deadline_ms,
         :body_max_bytes,
         :over_limit,
@@ -175,6 +176,10 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         only_when_valid? true
       end
 
+      change {ReactiveProxy.Pipelines.Changes.ValidateDeclarations, []} do
+        only_when_valid? true
+      end
+
       change {ReactiveProxy.Pipelines.Changes.ValidateTenantVars, []} do
         only_when_valid? true
       end
@@ -217,6 +222,10 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         only_when_valid? true
       end
 
+      change {ReactiveProxy.Pipelines.Changes.ValidateDeclarations, []} do
+        only_when_valid? true
+      end
+
       change {ReactiveProxy.Pipelines.Changes.ValidateTenantVars, []} do
         only_when_valid? true
       end
@@ -256,6 +265,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         :implementation,
         :after,
         :on_error,
+        :parameters,
         :deadline_ms,
         :body_max_bytes,
         :over_limit,
@@ -298,6 +308,10 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       end
 
       change {ReactiveProxy.Pipelines.Changes.ValidateSections, []} do
+        only_when_valid? true
+      end
+
+      change {ReactiveProxy.Pipelines.Changes.ValidateDeclarations, []} do
         only_when_valid? true
       end
 
@@ -387,6 +401,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       argument :implementation, {:array, :map}
       argument :after, {:array, :map}
       argument :on_error, {:array, :map}
+      argument :parameters, {:array, :map}
       argument :deadline_ms, :integer
       argument :body_max_bytes, :integer
       argument :over_limit, :string
@@ -683,6 +698,15 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       public? true
 
       description "Nodes run when an error no try caught reaches the pipeline, in the phase the error happened in; error.type, error.message, error.status and error.cause (the error an inner On error was handling when it failed itself) are readable. On error runs innermost first: one that finishes without answering passes the error to the next outer pipeline's, one that fails passes its own error. Usually ends in a Respond step; when none answers the exchange gets 502. An On error's answer gets the response sides of the pipelines outside it, never its own."
+    end
+
+    # The parameters a Call passes (`Pipelines.Declarations`, spec 059).
+    attribute :parameters, {:array, :map} do
+      allow_nil? false
+      default []
+      public? true
+
+      description ~s|The parameters a caller passes, like a function signature, in order: [{"name": a letter or _ first, then letters, digits and _ (at most 64), "required": true or false (default false), "type": "text" (default), "number", "boolean" or "json", "default": the value an omitted optional one gets (not on a required one; it must convert to the type), "description": text}], at most 32. Empty: nothing is declared, and a Call passes any input. Declared: a step may read only these inputs (save refuses another); a caller passing a name not declared is refused at save, one omitting a required one is warned about; at run time, before any step runs, an omitted optional one gets its default, each value is converted (number and boolean also take their text, json parses a text), and a missing required one, a value that does not convert or a name not declared fails the Call with input_error. Only an omitted input is missing: an empty text is a value.|
     end
 
     attribute :deadline_ms, :integer do

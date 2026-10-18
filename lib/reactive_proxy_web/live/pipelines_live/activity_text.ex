@@ -30,6 +30,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ActivityText do
     "set_meta" => "{by} set {raw_field}",
     "set_label" => "{by} set the label {target}",
     "remove_label" => "{by} removed the label {target}",
+    "set_parameters" => "{by} changed the parameters",
     "set_linked_exchange" => "{by} changed the linked exchange",
     "save" => "Saved by {by}",
     "take theirs" => "Taken from the stored pipeline by {by}",

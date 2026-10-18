@@ -115,6 +115,7 @@ defmodule ReactiveProxy.ExportImport.Exporter do
       "implementation" => with_call_names(Map.get(rule, :implementation) || [], names),
       "after" => with_call_names(Map.get(rule, :after) || [], names),
       "on_error" => with_call_names(Map.get(rule, :on_error) || [], names),
+      "parameters" => Map.get(rule, :parameters) || [],
       "deadline_ms" => Map.get(rule, :deadline_ms) || Pipelines.Runner.default_timeout_ms(),
       "body_max_bytes" => Map.get(rule, :body_max_bytes),
       "over_limit" => Map.get(rule, :over_limit) || "refuse",

@@ -79,9 +79,11 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       description """
       Get a specific pipeline by ID.
 
-      Returns the full pipeline details including conditions and steps, and
-      callers: the tenant's other pipelines that call it (id and name), which
-      keep it from being deleted; null when they could not be read.
+      Returns the full pipeline details including conditions, steps and
+      declared parameters, and callers: the tenant's other pipelines that
+      call it (id, name, and calls: each calling step's step_id and the
+      input names it passes, passes null for a Script's pipeline.call),
+      which keep it from being deleted; null when they could not be read.
       """
 
       argument :pipeline_id, :string do
@@ -106,14 +108,19 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
               {:error, "Pipeline not found"}
 
             {:ok, rule} ->
-              # Who calls it: a pipeline with callers cannot be deleted.
+              # Who calls it, from which steps and with what: a pipeline
+              # with callers cannot be deleted.
               callers =
-                case Callers.callers_of(rule) do
+                case Callers.call_sites(rule) do
                   {:ok, callers} -> callers
                   {:error, _logged} -> nil
                 end
 
-              {:ok, rule |> format_pipeline_full() |> Map.put(:callers, callers)}
+              {:ok,
+               rule
+               |> format_pipeline_full()
+               |> Map.delete(:warnings)
+               |> Map.put(:callers, callers)}
 
             {:error, error} ->
               ErrorLog.log("get pipeline", error)
@@ -176,6 +183,10 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         default []
       end
 
+      argument :parameters, {:array, :map} do
+        description ~s|The parameters a caller passes (a Call step's inputs, Lua pipeline.call), like a function signature, in order: [{"name", "required": true or false (default false), "type": "text" (default), "number", "boolean" or "json", "default": what an omitted optional one gets, "description"}], at most 32. Declared, a step may read only these inputs; a caller passing another name is refused at its save, one omitting a required one is warned about; at run time defaults are filled and values converted before any step runs, and a missing required one fails the Call with input_error. Omit or [] to declare nothing (any input is passed through)|
+      end
+
       argument :deadline_ms, :integer do
         description "The pipeline's budget of step time per exchange, 1..600000 ms (default 10000)"
       end
@@ -218,6 +229,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
             implementation: input.arguments[:implementation],
             after: input.arguments[:after],
             on_error: input.arguments[:on_error] || [],
+            parameters: input.arguments[:parameters],
             deadline_ms: input.arguments[:deadline_ms],
             body_max_bytes: input.arguments[:body_max_bytes],
             over_limit: input.arguments[:over_limit],
@@ -356,6 +368,10 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
 
       argument :on_error, {:array, :map} do
         description "Replacement On error nodes; omit to keep them"
+      end
+
+      argument :parameters, {:array, :map} do
+        description "Replacement parameters (the whole list, see create_pipeline); omit to keep them, [] to declare none"
       end
 
       argument :deadline_ms, :integer do
@@ -504,7 +520,9 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       section, node and message: section is before, implementation, after
       or on_error, node the node's id, or its path like before/2 when it
       has none), warnings (an implementation of own steps that cannot make
-      a response), before, implementation, after and on_error
+      a response; a Call that omits a parameter its pipeline requires; a
+      declared parameter no step reads, or a caller that passes what this
+      pipeline does not declare), before, implementation, after and on_error
       (as save would store them, every node with its id) and, when valid,
       streaming: per side
       (request, response) null when no step works on that body, true when
@@ -555,6 +573,10 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
 
       argument :on_error, {:array, :map} do
         description "On error nodes"
+      end
+
+      argument :parameters, {:array, :map} do
+        description "Declared parameters (see create_pipeline)"
       end
 
       argument :deadline_ms, :integer do
@@ -1289,13 +1311,17 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       implementation: rule.implementation,
       after: rule.after,
       on_error: rule.on_error,
+      parameters: rule.parameters,
       deadline_ms: rule.deadline_ms,
       body_max_bytes: rule.body_max_bytes,
       over_limit: rule.over_limit,
       labels: rule.labels,
       source_exchange_id: rule.source_exchange_id,
       inserted_at: rule.inserted_at,
-      updated_at: rule.updated_at
+      updated_at: rule.updated_at,
+      # What the save warned about (`Changes.ValidateDeclarations`); only a
+      # record a create or update returned carries them.
+      warnings: Ash.Resource.get_metadata(rule, :warnings) || []
     }
   end
 

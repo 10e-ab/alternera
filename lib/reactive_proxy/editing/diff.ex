@@ -44,6 +44,7 @@ defmodule ReactiveProxy.Editing.Diff do
     %{ops: [], refused: [], doc: current}
     |> meta(wanted)
     |> labels(wanted)
+    |> parameters(wanted)
     |> linked_exchange(wanted)
     |> conditions("match", current["conditions"] || [], wanted["conditions"] || [])
     |> removals(wanted)
@@ -80,6 +81,15 @@ defmodule ReactiveProxy.Editing.Diff do
   end
 
   defp labels(acc, _wanted), do: acc
+
+  # The declaration travels whole (`set_parameters`).
+  defp parameters(acc, %{"parameters" => wanted}) when is_list(wanted) do
+    if wanted == (acc.doc["parameters"] || []),
+      do: acc,
+      else: step(acc, %{"type" => "set_parameters", "parameters" => wanted})
+  end
+
+  defp parameters(acc, _wanted), do: acc
 
   defp linked_exchange(acc, wanted) do
     if Map.has_key?(wanted, "source_exchange_id") and

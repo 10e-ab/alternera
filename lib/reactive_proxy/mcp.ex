@@ -175,9 +175,10 @@ defmodule ReactiveProxy.Mcp do
       description """
       Get a specific pipeline by ID.
 
-      Returns the full pipeline details including conditions and steps, and
-      callers: the other pipelines that call it (id and name), which keep it
-      from being deleted.
+      Returns the full pipeline details including conditions, steps and
+      declared parameters, and callers: the other pipelines that call it
+      (id, name, and calls: each calling step's step_id and the input names
+      it passes), which keep it from being deleted.
       """
     end
 
@@ -209,7 +210,10 @@ defmodule ReactiveProxy.Mcp do
       agents have the pipeline's draft open the update is refused (the
       error starts with editing_session_open and names them): join with
       join_editing_session to work in the draft, or pass force: true to
-      save anyway, which marks the open drafts as diverged.
+      save anyway, which marks the open drafts as diverged. Returns the
+      pipeline with warnings: what the save warned about (a Call omitting a
+      required parameter, a declared parameter no step reads, a caller
+      passing what this pipeline does not declare).
       """
     end
 
@@ -234,7 +238,8 @@ defmodule ReactiveProxy.Mcp do
       description """
       Check a pipeline as create_pipeline (or, with pipeline_id,
       update_pipeline) would save it, without saving. Returns valid, errors
-      (field, section, node, message) and sections as save would store them.
+      (field, section, node, message), warnings and sections as save would
+      store them.
       """
     end
 

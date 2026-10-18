@@ -9,6 +9,11 @@ defmodule ReactiveProxy.Pipelines.CallInputs do
       [%{"name" => "item_number", "value" => "${path.id}"},
        %{"name" => "who", "from" => %{"in" => "request_headers", "name" => "X-User"}}]
 
+  A row may carry `"omit_empty": true` ("leave out when empty", spec 059
+  FR-010): a value that resolves or reads as `""` is then not passed, so a
+  callee's default applies. Without it an empty text is a value. A `from`
+  location that reads nothing is always left out.
+
   The callee reads them as the `input` location (`Plugins.Location`), as
   `${input.<name>}` in a template (`Proxy.HttpUtils`), as the `input`
   condition (`Pipelines.Matcher`) and as Lua's `input` table
@@ -32,9 +37,12 @@ defmodule ReactiveProxy.Pipelines.CallInputs do
   @name ~r/\A[A-Za-z_][A-Za-z0-9_]{0,63}\z/
   @template ~r/\$\{input\.([A-Za-z_][A-Za-z0-9_]{0,63})(?:\.([^}]*))?\}/
   @max_inputs 32
+  @row_keys ["name", "value", "from", "omit_empty"]
 
   @typedoc "A parsed input: its name and a template, or a location to read."
-  @type input :: %{name: String.t(), value: String.t()} | %{name: String.t(), from: Location.t()}
+  @type input ::
+          %{name: String.t(), value: String.t(), omit_empty: boolean()}
+          | %{name: String.t(), from: Location.t(), omit_empty: boolean()}
 
   @doc "Whether `name` is a valid input name (as a variable name is)."
   @spec name?(term()) :: boolean()
@@ -85,15 +93,17 @@ defmodule ReactiveProxy.Pipelines.CallInputs do
         {:error,
          "an input needs a name: a letter or _ first, then letters, digits and _ (at most 64)"}
 
-      Map.keys(input) -- ["name", "value", "from"] != [] ->
-        {:error,
-         "unknown key(s) #{Enum.join(Enum.sort(Map.keys(input) -- ["name", "value", "from"]), ", ")}"}
+      Map.keys(input) -- @row_keys != [] ->
+        {:error, "unknown key(s) #{Enum.join(Enum.sort(Map.keys(input) -- @row_keys), ", ")}"}
 
       Map.has_key?(input, "value") and Map.has_key?(input, "from") ->
         {:error, "#{name} takes a value or a from location, not both"}
 
+      not is_boolean(Map.get(input, "omit_empty", false)) ->
+        {:error, "omit_empty of #{name} is true or false"}
+
       is_binary(Map.get(input, "value")) ->
-        {:ok, %{name: name, value: Map.get(input, "value")}}
+        {:ok, %{name: name, value: Map.get(input, "value"), omit_empty: omit_empty?(input)}}
 
       Map.has_key?(input, "value") ->
         {:error, "the value of #{name} is text (a template)"}
@@ -101,7 +111,7 @@ defmodule ReactiveProxy.Pipelines.CallInputs do
       Map.has_key?(input, "from") ->
         with {:ok, location} <- Location.parse(Map.get(input, "from")),
              :ok <- Location.allowed(location, direction, :read) do
-          {:ok, %{name: name, from: location}}
+          {:ok, %{name: name, from: location, omit_empty: omit_empty?(input)}}
         else
           {:error, message} -> {:error, "#{name}: #{message}"}
         end
@@ -113,29 +123,37 @@ defmodule ReactiveProxy.Pipelines.CallInputs do
 
   defp parse_one(_other, _direction), do: {:error, "an input is an object with a name"}
 
+  defp omit_empty?(input), do: Map.get(input, "omit_empty") == true
+
   defp trimmed(text) when is_binary(text), do: String.trim(text)
   defp trimmed(other), do: other
 
   @doc """
   The inputs resolved against the caller's `view`: `{:ok, %{name =>
-  value}}`, a missing `from` left out, or `{:error, message}` when a
-  location cannot be read. A template that does not resolve raises
+  value}}`, a missing `from` left out, and an empty value left out of a
+  row marked `omit_empty`, or `{:error, message}` when a location cannot
+  be read. A template that does not resolve raises
   `Pipelines.UnresolvedVariableError`, as a step's own templates do.
   """
   @spec resolve([input()], Location.view()) :: {:ok, map()} | {:error, String.t()}
   def resolve(inputs, view) do
     Enum.reduce_while(inputs, {:ok, %{}}, fn
-      %{name: name, value: template}, {:ok, acc} ->
-        {:cont, {:ok, Map.put(acc, name, Template.resolve(template, view))}}
+      %{name: name, value: template} = input, {:ok, acc} ->
+        {:cont, {:ok, put_input(acc, input, name, Template.resolve(template, view))}}
 
-      %{name: name, from: location}, {:ok, acc} ->
+      %{name: name, from: location} = input, {:ok, acc} ->
         case Location.read(location, view) do
-          {:ok, value} -> {:cont, {:ok, Map.put(acc, name, value)}}
+          {:ok, value} -> {:cont, {:ok, put_input(acc, input, name, value)}}
           :missing -> {:cont, {:ok, acc}}
           {:error, reason} -> {:halt, {:error, "input #{name}: #{reason}"}}
         end
     end)
   end
+
+  defp put_input(acc, %{omit_empty: true}, _name, value) when value in ["", {:inline, ""}],
+    do: acc
+
+  defp put_input(acc, _input, name, value), do: Map.put(acc, name, value)
 
   @doc """
   `:ok` when every resolved input holds at most `max_bytes` (a string by
@@ -231,6 +249,52 @@ defmodule ReactiveProxy.Pipelines.CallInputs do
 
     (settings_refs(nodes) ++ scripts) |> Enum.uniq() |> Enum.sort()
   end
+
+  @doc """
+  The input names each node of `nodes` reads itself (a step's settings and
+  a Script's source; a container's branch and catch conditions, not what
+  it holds), as `{node, names}` for the nodes that read any, depth
+  first: what a save refusal names (spec 059 FR-004). `node` is the node's
+  id, or its path under `section` (`before/2`) when it has none.
+  """
+  @spec node_refs([map()], atom() | String.t()) :: [{String.t(), [String.t()]}]
+  def node_refs(nodes, section) when is_list(nodes) do
+    nodes
+    |> Node.walk(section, fn node, path -> {Node.id(node) || path, own_refs(node)} end)
+    |> Enum.reject(fn {_node, names} -> names == [] end)
+  end
+
+  def node_refs(_other, _section), do: []
+
+  defp own_refs(node) when is_map(node) do
+    names =
+      case Node.type(node) do
+        :step ->
+          script =
+            with "script" <- to_string(node_get(node, "plugin")),
+                 %{} = settings <- node_get(node, "settings"),
+                 source when is_binary(source) <- Map.get(settings, "source") do
+              source |> Reads.analyse() |> script_refs()
+            else
+              _other -> []
+            end
+
+          settings_refs(node_get(node, "settings")) ++ script
+
+        :choice ->
+          settings_refs(without_steps(Map.get(node, "branches") || Map.get(node, :branches)))
+
+        :try ->
+          settings_refs(without_steps(Map.get(node, "catches") || Map.get(node, :catches)))
+      end
+
+    names |> Enum.uniq() |> Enum.sort()
+  end
+
+  defp without_steps(list) when is_list(list),
+    do: Enum.map(list, &if(is_map(&1), do: Map.drop(&1, ["steps", :steps]), else: &1))
+
+  defp without_steps(_other), do: []
 
   @doc "The input names a Script's `Script.Reads` analysis reads."
   @spec script_refs(Reads.t()) :: [String.t()]

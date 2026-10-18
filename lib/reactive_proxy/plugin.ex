@@ -403,8 +403,8 @@ defmodule ReactiveProxy.Plugin do
 
     * `key` — the stored key.
     * `type` — `:enum` (one of `values`), `:integer` (within `range`,
-      inclusive), `:string`, `:map` (an object of names to values) or
-      `:list` (of `item`).
+      inclusive), `:string`, `:boolean`, `:map` (an object of names to
+      values) or `:list` (of `item`).
     * `required` — whether `init/1` refuses the settings without it.
     * `values` — the values an `:enum` takes.
     * `aliases` — other spellings an `:enum` accepts, each to the value it
@@ -416,7 +416,7 @@ defmodule ReactiveProxy.Plugin do
   """
   @type schema_field :: %{
           required(:key) => String.t(),
-          required(:type) => :enum | :integer | :string | :map | :list,
+          required(:type) => :enum | :integer | :string | :boolean | :map | :list,
           required(:required) => boolean(),
           required(:description) => String.t(),
           optional(:values) => [String.t()],

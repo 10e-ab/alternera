@@ -151,6 +151,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.CallInputs
   alias ReactiveProxy.Pipelines.CallTargets
+  alias ReactiveProxy.Pipelines.Declarations
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Matcher
   alias ReactiveProxy.Pipelines.Node
@@ -4978,12 +4979,24 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   # A callee runs its Before, own Implementation steps and After; its
-  # pivot, when it holds one, is skipped (`prepare/2`'s `call`).
+  # pivot, when it holds one, is skipped (`prepare/2`'s `call`). A callee
+  # that declares parameters gets them bound first (`Declarations.bind/3`:
+  # defaults, types, required, no undeclared name), so none of its steps
+  # runs on inputs it does not take.
   defp run_callee(step, callee, frame, depth, context) do
     # Each input holds at most what a variable may (`var_bytes/1`).
     with {:ok, inputs} <- callee_inputs(step, frame, context),
          :ok <- CallInputs.check_size(inputs, var_bytes(tenant_of(frame))),
-         {:ok, inputs} <- CallInputs.read_bodies(inputs) do
+         {:ok, inputs} <- CallInputs.read_bodies(inputs),
+         {:ok, inputs} <-
+           Declarations.bind(
+             Map.get(callee, :parameters),
+             inputs,
+             Map.get(callee, :name) || call_target(step)
+           ),
+         # Again on what binding made: a default and a converted value are
+         # held to the same cap.
+         :ok <- CallInputs.check_size(inputs, var_bytes(tenant_of(frame))) do
       run_callee_flow(step, callee, frame, depth, inputs)
     else
       {:error, message} ->

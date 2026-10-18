@@ -23,7 +23,10 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
   A call step must name a pipeline of the tenant that exists (enabled or
   not; a call to a disabled one fails with `not_found` when it runs). The
   pipeline's own id is allowed: recursion is bounded at run time
-  (`Pipelines.Runner.max_call_depth/0`).
+  (`Pipelines.Runner.max_call_depth/0`). When the called pipeline declares
+  parameters (`Pipelines.Declarations`), a name it does not declare is
+  refused and a required one the step does not pass is a warning; the
+  callee's own side of that is `Changes.ValidateDeclarations`.
 
   A Request step must name a proxy user of the tenant that is active and
   granted to pipelines (FR-045a); a grant removed later fails the step
@@ -45,6 +48,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Pipelines.Callers
   alias ReactiveProxy.Pipelines.CallInputs
+  alias ReactiveProxy.Pipelines.Declarations
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.FlowCheck
   alias ReactiveProxy.Pipelines.Node
@@ -216,8 +220,12 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
         {:ok, %{unknown?: true}} ->
           []
 
+        # A declaring pipeline's callers are checked against its
+        # declaration instead (`Changes.ValidateDeclarations`).
         {:ok, %{passed: passed}} ->
-          input_warning(Enum.reject(reads, &MapSet.member?(passed, &1)))
+          if declares?(changeset),
+            do: [],
+            else: input_warning(Enum.reject(reads, &MapSet.member?(passed, &1)))
 
         {:error, _error} ->
           []
@@ -226,6 +234,9 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
       []
     end
   end
+
+  defp declares?(changeset),
+    do: (Ash.Changeset.get_attribute(changeset, :parameters) || []) != []
 
   defp return_warning(false), do: []
 
@@ -251,8 +262,11 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
         "pipeline passes: it reads as missing"
     ]
 
-  # Every call names a pipeline of the tenant. An import writes its
-  # pipelines before every callee has landed and remaps the calls after
+  # Every call names a pipeline of the tenant. A call to a pipeline that
+  # declares parameters (`Pipelines.Declarations`, spec 059 FR-006) passes
+  # only declared names (else refused) and every required one (else a
+  # warning: the call fails at run time). An import writes its pipelines
+  # before every callee has landed and remaps the calls after
   # (`ExportImport.Importer.remap_calls/2`), so it is not checked there.
   defp check_calls(changeset, _normalized, true), do: changeset
 
@@ -271,7 +285,19 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
     else
       tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
       own_id = Ash.Changeset.get_attribute(changeset, :id)
-      known = known_pipeline_ids(tenant_id)
+
+      known =
+        tenant_id
+        |> known_pipelines()
+        |> then(fn known ->
+          if own_id,
+            do:
+              Map.put(known, to_string(own_id), %{
+                name: Ash.Changeset.get_attribute(changeset, :name),
+                parameters: Ash.Changeset.get_attribute(changeset, :parameters) || []
+              }),
+            else: known
+        end)
 
       Enum.reduce(targets, changeset, fn {name, step}, acc ->
         # Trimmed, as `Plugins.Call.init/1` trims it before the step runs.
@@ -281,15 +307,63 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
             other -> other
           end
 
-        if target == own_id or MapSet.member?(known, target) do
-          acc
-        else
-          Ash.Changeset.add_error(acc,
-            field: String.to_existing_atom(name),
-            message: "#{name} step #{step["id"]}: the called pipeline #{target} does not exist"
-          )
+        case Map.fetch(known, target) do
+          {:ok, callee} ->
+            check_call_parameters(acc, name, step, target, callee)
+
+          :error ->
+            Ash.Changeset.add_error(acc,
+              field: String.to_existing_atom(name),
+              message: "#{name} step #{step["id"]}: the called pipeline #{target} does not exist"
+            )
         end
       end)
+    end
+  end
+
+  defp check_call_parameters(changeset, _section, _step, _target, %{parameters: []}),
+    do: changeset
+
+  defp check_call_parameters(changeset, section, step, target, callee) do
+    declared = Declarations.names(callee.parameters)
+    callee_label = "#{callee.name} (#{target})"
+
+    passes =
+      for %{"name" => name} <- List.wrap(get_in(step, ["settings", "inputs"])),
+          is_binary(name),
+          do: String.trim(name)
+
+    changeset =
+      passes
+      |> Enum.reject(&(&1 in declared))
+      |> Enum.reduce(changeset, fn input, acc ->
+        Ash.Changeset.add_error(acc,
+          field: String.to_existing_atom(section),
+          message:
+            "#{section} step #{step["id"]}: #{callee_label} takes no parameter #{input} " <>
+              "(declared: #{Enum.join(declared, ", ")})"
+        )
+      end)
+
+    case Enum.reject(Declarations.required(callee.parameters), &(&1 in passes)) do
+      [] ->
+        changeset
+
+      missing ->
+        warnings =
+          Enum.map(
+            missing,
+            &("#{section} step #{step["id"]}: #{&1} is required by #{callee_label}, and this " <>
+                "Call does not pass it: the call fails with input_error")
+          )
+
+        Enum.each(warnings, &Logger.warning("Pipeline call: #{&1}"))
+
+        Ash.Changeset.put_context(
+          changeset,
+          @warnings_key,
+          Map.get(changeset.context, @warnings_key, []) ++ warnings
+        )
     end
   end
 
@@ -332,23 +406,26 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
     end
   end
 
-  defp known_pipeline_ids(nil), do: MapSet.new()
+  # The tenant's pipelines by id, with what a call is checked against.
+  defp known_pipelines(nil), do: %{}
 
-  defp known_pipeline_ids(tenant_id) do
+  defp known_pipelines(tenant_id) do
     ReactiveProxy.Pipelines.Pipeline
     |> Ash.Query.filter(tenant_id == ^tenant_id)
-    |> Ash.Query.select([:id])
+    |> Ash.Query.select([:id, :name, :parameters])
     |> Ash.read(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id, authorize?: false)
     |> case do
       {:ok, pipelines} ->
-        MapSet.new(pipelines, &to_string(&1.id))
+        Map.new(pipelines, fn pipeline ->
+          {to_string(pipeline.id), %{name: pipeline.name, parameters: pipeline.parameters || []}}
+        end)
 
       {:error, error} ->
         Logger.error(
           "Could not read the pipelines of tenant #{tenant_id} to check calls: #{inspect(error)}"
         )
 
-        MapSet.new()
+        %{}
     end
   end
 end
