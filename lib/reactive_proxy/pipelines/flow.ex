@@ -45,6 +45,14 @@ defmodule ReactiveProxy.Pipelines.Flow do
   @names Enum.map(@keys, &Atom.to_string/1)
   @pivot_plugins %{"continue" => :continue, "upstream" => :upstream}
   @legacy_keys ~w(on_receive on_send continue)
+  # The atom of each key the shape before the sections may carry; a literal
+  # table, so no key reaching these readers becomes an atom.
+  @legacy_atoms %{
+    "on_receive" => :on_receive,
+    "on_send" => :on_send,
+    "continue" => :continue,
+    "on_error" => :on_error
+  }
 
   @type side :: :request | :implementation | :response | :on_error
   @type pivot :: %{kind: :continue | :upstream, id: String.t() | nil, in_try: map() | nil}
@@ -316,7 +324,10 @@ defmodule ReactiveProxy.Pipelines.Flow do
   @spec legacy?(term()) :: boolean()
   def legacy?(map) when is_map(map) do
     not sectioned?(map) and
-      Enum.any?(@legacy_keys, &(Map.has_key?(map, &1) or Map.has_key?(map, String.to_atom(&1))))
+      Enum.any?(
+        @legacy_keys,
+        &(Map.has_key?(map, &1) or Map.has_key?(map, Map.fetch!(@legacy_atoms, &1)))
+      )
   end
 
   def legacy?(_other), do: false
@@ -375,7 +386,7 @@ defmodule ReactiveProxy.Pipelines.Flow do
     end
   end
 
-  defp legacy_get(map, key), do: Map.get(map, key, Map.get(map, String.to_atom(key)))
+  defp legacy_get(map, key), do: Map.get(map, key, Map.get(map, Map.fetch!(@legacy_atoms, key)))
 
   defp pivot_step(plugin, nodes) do
     taken = Node.ids(nodes)
@@ -420,7 +431,7 @@ defmodule ReactiveProxy.Pipelines.Flow do
       converted = from_legacy(changes, upstream?)
 
       changes
-      |> Map.drop(@legacy_keys ++ Enum.map(@legacy_keys, &String.to_atom/1))
+      |> Map.drop(@legacy_keys ++ Enum.map(@legacy_keys, &Map.fetch!(@legacy_atoms, &1)))
       |> Map.drop([:on_error])
       |> Map.merge(converted)
     else
