@@ -7,7 +7,9 @@ defmodule ReactiveProxy.Plugins.Template do
   error a catch or On error handles, `${steps.<id>.<output>}` from the
   view's step outputs (`Pipelines.StepOutputs`, with an optional key or
   path after it), and the request's `${method}`,
-  `${path}`, `${client_ip}`, `${request_id}` and `${timestamp}`, and
+  `${path}`, `${client_ip}`, `${request_id}` and `${timestamp}`, a value
+  of the pipeline's path template, `${path.<name>}` (`Pipelines.PathParams`),
+  and
   `${allowed_methods}` (`Pipelines.AllowedMethods`); and
   the tenant's variables, `{{NAME}}` and `{{secret.NAME}}`, from the view's
   `tenant_vars` (`Pipelines.TenantVars`), which the runner puts on the view

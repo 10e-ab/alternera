@@ -153,6 +153,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Matcher
   alias ReactiveProxy.Pipelines.Node
+  alias ReactiveProxy.Pipelines.PathParams
   alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Pipelines.Runner.Result
   alias ReactiveProxy.Pipelines.SavedStepOutputs
@@ -277,6 +278,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
   the call depth, the error a catch or On error handles, and `stop`, the
   outcome of a phase that ended the exchange's steps (an answer or an
   uncaught error, `Result.summary/2`), for the codec to act on.
+  `path_params` holds the values each applied pipeline's path template
+  matched, by pipeline id (`Pipelines.PathParams`).
 
   `answered_at` is the pipeline whose answer the exchange gives when a
   step, an Implementation of own steps or an On error answered on the
@@ -303,7 +306,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
           optional(:answered_at) => String.t() | nil,
           optional(:answered_own) => boolean(),
           optional(:building) => building() | nil,
-          optional(:steps) => %{StepOutputs.scope_key() => StepOutputs.scope()}
+          optional(:steps) => %{StepOutputs.scope_key() => StepOutputs.scope()},
+          optional(:path_params) => %{String.t() => %{String.t() => String.t()}}
         }
 
   @typedoc """
@@ -1469,7 +1473,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
       answered_at: nil,
       answered_own: false,
       building: nil,
-      steps: %{}
+      steps: %{},
+      path_params: %{}
     }
   end
 
@@ -1497,7 +1502,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
       answered_at: answered_at(Map.get(request, :pipeline_result)),
       answered_own: answered_own?(Map.get(request, :pipeline_result)),
       building: Map.get(state, :building),
-      steps: Map.get(state, :steps, %{})
+      steps: Map.get(state, :steps, %{}),
+      path_params: Map.get(state, :path_params, %{})
     }
   end
 
@@ -1697,6 +1703,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
         steps -> Map.put(state, :steps, steps)
       end
 
+    # Only an exchange whose pipelines matched path values carries them.
+    state =
+      case Map.get(frame.ex, :path_params) do
+        params when params in [nil, %{}] -> state
+        params -> Map.put(state, :path_params, params)
+      end
+
     Map.put(request, :pipeline_state, state)
   end
 
@@ -1724,11 +1737,38 @@ defmodule ReactiveProxy.Pipelines.Runner do
   """
   @spec cascade_step(map(), map()) :: {map(), map(), boolean()}
   def cascade_step(pipeline, request) do
-    result = run_request(pipeline, request)
+    result = run_request(pipeline, put_path_params(request, pipeline))
     applied = applied(pipeline, result)
     continue? = match?(%{kind: :continue}, pivot(pipeline)) and result.status == :cont
     {result.message, applied, continue?}
   end
+
+  # The values `pipeline`'s path template matched in the request path as
+  # it stands (after an earlier pipeline's Rewrite), kept in the runner's
+  # state by pipeline (`ex.path_params`) and put on the request as
+  # `:path_params` for its own steps: the previous pipeline's do not reach
+  # this one (`Pipelines.PathParams`).
+  defp put_path_params(request, pipeline) do
+    case PathParams.extract(pipeline, Map.get(request, :path)) do
+      params when params == %{} ->
+        Map.delete(request, :path_params)
+
+      params ->
+        state = Map.get(request, :pipeline_state) || %{}
+        all = state |> Map.get(:path_params, %{}) |> Map.put(pipeline_id(pipeline), params)
+
+        request
+        |> Map.put(:path_params, params)
+        |> Map.put(:pipeline_state, Map.put(state, :path_params, all))
+    end
+  end
+
+  # A message with `params` as its own path values; none is no key, so a
+  # request without a template looks as it did before path templates.
+  defp with_path_params(message, params) when params == %{},
+    do: Map.delete(message, :path_params)
+
+  defp with_path_params(message, params), do: Map.put(message, :path_params, params)
 
   @doc """
   Finishes the request-phase cascade on the last applied pipeline (the
@@ -3208,7 +3248,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       msg: nil,
       body: nil,
       content_type: nil,
-      ex: normalize_exchange(exchange),
+      ex: exchange |> normalize_exchange() |> own_path_params(pipeline),
       directives: %{},
       outcomes: [],
       scope: pipeline_id(pipeline) || "",
@@ -3216,6 +3256,45 @@ defmodule ReactiveProxy.Pipelines.Runner do
       deadline_ms: Map.get(pipeline, :deadline_ms) || @default_deadline_ms,
       handler?: false
     }
+  end
+
+  # The exchange's request as `pipeline`'s steps read it: carrying its own
+  # path values (`ex.path_params`), not the last applied pipeline's. The
+  # request phase's message is put the same way by `cascade_step/2`.
+  defp own_path_params(%{request: %{} = request} = ex, pipeline) do
+    params = Map.get(ex.path_params || %{}, pipeline_id(pipeline), %{})
+    %{ex | request: with_path_params(request, params)}
+  end
+
+  defp own_path_params(ex, _pipeline), do: ex
+
+  # A frame's own path values, and the frame with others in their place:
+  # on the request the request phase carries, and on the exchange's.
+  defp frame_path_params(%{phase: :request, msg: %{} = request}),
+    do: Map.get(request, :path_params, %{})
+
+  defp frame_path_params(%{ex: %{request: %{} = request}}),
+    do: Map.get(request, :path_params, %{})
+
+  defp frame_path_params(_frame), do: %{}
+
+  defp put_frame_path_params(frame, params) do
+    frame =
+      case frame do
+        %{phase: :request, msg: %{} = request} ->
+          %{frame | msg: with_path_params(request, params)}
+
+        frame ->
+          frame
+      end
+
+    case frame.ex do
+      %{request: %{} = request} ->
+        %{frame | ex: %{frame.ex | request: with_path_params(request, params)}}
+
+      _ex ->
+        frame
+    end
   end
 
   # `{status, value, frame}`: `:cont` (value nil), `:respond` (the answer)
@@ -4782,6 +4861,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp run_callee_flow(step, callee, frame, depth) do
     side = phase_side(frame.phase)
     {entry?, frame} = call_entry(step, side, frame)
+    # A callee was not matched: it reads no path values, its caller's
+    # included (decision D2); the caller's come back after it.
+    caller_params = frame_path_params(frame)
 
     sub =
       %{
@@ -4794,19 +4876,24 @@ defmodule ReactiveProxy.Pipelines.Runner do
           ex: %{frame.ex | call_depth: depth + 1}
       }
       |> Map.put(:call_entry?, entry?)
+      |> put_frame_path_params(%{})
 
     {status, value, sub} = walk(callee_nodes(callee, side), sub)
 
     calls = Enum.reverse(sub.outcomes)
 
-    frame = %{
-      frame
-      | msg: sub.msg,
-        body: sub.body,
-        content_type: sub.content_type,
-        directives: merge_directives([frame.directives, sub.directives]),
-        ex: %{sub.ex | call_depth: depth}
-    }
+    frame =
+      put_frame_path_params(
+        %{
+          frame
+          | msg: sub.msg,
+            body: sub.body,
+            content_type: sub.content_type,
+            directives: merge_directives([frame.directives, sub.directives]),
+            ex: %{sub.ex | call_depth: depth}
+        },
+        caller_params
+      )
 
     summary = %{pipeline_id: pipeline_id(callee), pipeline_name: Map.get(callee, :name)}
 

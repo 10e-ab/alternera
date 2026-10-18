@@ -279,7 +279,10 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   @doc """
   Resolves variable placeholders in strings with request data:
   `${client_ip}`, `${request_id}`, `${timestamp}`, `${method}` and
-  `${path}`; `${allowed_methods}`, the methods of the pipelines that
+  `${path}`; `${path.<name>}`, the value the pipeline's path template
+  matched for `{name}` (`data[:path_params]`, `Pipelines.PathParams`),
+  percent-decoded, nothing for a name it did not match;
+  `${allowed_methods}`, the methods of the pipelines that
   match the request but for their method condition, as an `Allow` header
   lists them (`"GET, POST"`, empty when none;
   `Pipelines.AllowedMethods`), computed only for a value that names it;
@@ -351,7 +354,23 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
     |> String.replace("${method}", fn _ -> request_fact(:method, data) end)
     |> String.replace("${path}", fn _ -> request_fact(:path, data) end)
     |> substitute_allowed_methods(data)
+    |> substitute_path_params(data[:path_params])
     |> substitute_step_outputs(data[:pipeline_steps])
+  end
+
+  @path_param ~r/\$\{path\.([A-Za-z_][A-Za-z0-9_]{0,63})\}/
+
+  # `${path.<name>}`: a value the pipeline's path template matched
+  # (`Pipelines.PathParams`, the request's `:path_params`), decoded;
+  # nothing for a name it did not match, as for a variable no step set.
+  defp substitute_path_params(value, params) do
+    if String.contains?(value, "${path.") do
+      Regex.replace(@path_param, value, fn _whole, name ->
+        Map.get(params || %{}, name) || ""
+      end)
+    else
+      value
+    end
   end
 
   # Computed only for a template that names it, and once however often it

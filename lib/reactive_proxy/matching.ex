@@ -43,10 +43,12 @@ defmodule ReactiveProxy.Matching do
   receive and On send, and decides whether the cascade goes on from the
   pivot instead of the `continue` flag; 3, `match_definitions/0`: a module
   names its pipelines' host patterns and conditions, which
-  `Pipelines.AllowedMethods` reads.
+  `Pipelines.AllowedMethods` reads; 4, the path condition's `template`
+  operator (`Matching.PathTemplate`), which a module built under 3 reads
+  as `equals`.
   """
   @spec semantics_version() :: pos_integer()
-  def semantics_version, do: 3
+  def semantics_version, do: 4
 
   @doc """
   The facts a compiled clause head may prove for `conditions` and a

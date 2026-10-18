@@ -46,6 +46,7 @@ defmodule ReactiveProxy.Matching.Conditions do
   | | | `regex` | unanchored regex |
   | | | `matches` | glob (`*`, anchored, case-insensitive), or a `^` regex — DIVERGENCE |
   | | | `wildcard` | glob, or `equals` — DIVERGENCE |
+  | | | `template` | `Matching.PathTemplate`: literal segments and `{name}` parameters, one non-empty segment each, case-sensitive, one trailing `/` ignored (spec 056) |
   | | | any other | as `equals` — DIVERGENCE |
   | `url` | `pattern` ‖ `value`, trimmed | `equals`, `equals_without_query` | normalised request URL equals the normalised pattern (query stripped from both for the second) |
   | | | `starts_with`, `contains`, `regex` | on the normalised URLs |
@@ -105,7 +106,7 @@ defmodule ReactiveProxy.Matching.Conditions do
   # the operator; only `equals` says what they do. A type not listed here
   # (the JSON and XML body types, the legacy aliases) is not checked.
   @operators %{
-    "path" => ~w(equals starts_with contains regex matches wildcard),
+    "path" => ~w(equals starts_with contains regex matches wildcard template),
     "url" => ~w(equals equals_without_query starts_with contains regex matches wildcard),
     "host" => ~w(equals wildcard matches starts_with contains regex),
     "header" => ~w(equals exists contains_key starts_with contains regex matches wildcard),
@@ -555,6 +556,9 @@ defmodule ReactiveProxy.Matching.Conditions do
     do: Operators.compare(path, pattern, "contains")
 
   defp path_matches?("regex", path, pattern), do: Operators.compare(path, pattern, "regex")
+
+  defp path_matches?("template", path, pattern),
+    do: match?({:ok, _params}, Operators.template_match(path, pattern))
 
   # DIVERGENCE: "matches". Tests: the glob (which escapes `^`). Pipelines: a
   # `^` pattern compiled as a regex, anything else the same glob. Pattern

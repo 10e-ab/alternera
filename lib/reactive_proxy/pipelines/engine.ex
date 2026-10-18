@@ -202,6 +202,8 @@ defmodule ReactiveProxy.Pipelines.Engine do
     # and the cascade's answer or failure.
     :pipeline_vars,
     :pipeline_state,
+    # The values the pipeline's path template matched (`Pipelines.PathParams`).
+    :path_params,
     :pipeline_result,
     # Which pipeline set evaluated the request (`Pipelines.AllowedMethods`).
     :pipeline_set

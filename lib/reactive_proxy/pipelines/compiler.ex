@@ -280,6 +280,17 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       step_outcomes: [],
       result: nil
     })
+    |> put_path_template(pipeline["conditions"])
+  end
+
+  # The template whose values the pipeline's steps read
+  # (`Pipelines.PathParams`): the module embeds no conditions. Only a
+  # pipeline with one carries the key.
+  defp put_path_template(runtime, conditions) do
+    case Pipelines.PathParams.template(conditions) do
+      nil -> runtime
+      template -> Map.put(runtime, :path_template, template)
+    end
   end
 
   defp body_conditions?(conditions) when is_list(conditions),

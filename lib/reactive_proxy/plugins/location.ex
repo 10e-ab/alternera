@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Plugins.Location do
       {"in": "response_body", "path": "$.user.id"}
       {"in": "vars", "name": "order_id"}
       {"in": "vars", "name": "order", "path": "items.0.sku"}
+      {"in": "path", "name": "id"}
 
   `parse/1` turns that into a `t:t/0`, plain data the compiler can embed.
 
@@ -44,6 +45,11 @@ defmodule ReactiveProxy.Plugins.Location do
 
           {"in": "steps", "id": "item", "output": "body", "path": "PartNo"}
           {"in": "steps", "id": "langs", "output": "headers", "key": "etag"}
+    * `path` — a parameter of the pipeline's path template, read only, by
+      `name`: the segment it matched, percent-decoded
+      (`Pipelines.PathParams`, the request's `:path_params`). A name the
+      template does not declare is refused at save; a pipeline without a
+      template has none, and reads it as missing.
 
   ## Directions
 
@@ -100,7 +106,8 @@ defmodule ReactiveProxy.Plugins.Location do
     :vars,
     :response_status,
     :error,
-    :steps
+    :steps,
+    :path
   ]
   @kind_names Enum.map(@kinds, &Atom.to_string/1)
   @bodies [:request_body, :response_body]
@@ -123,6 +130,7 @@ defmodule ReactiveProxy.Plugins.Location do
           | :response_status
           | :error
           | :steps
+          | :path
 
   @typedoc """
   A parsed location: `name` for a query parameter, a header or a variable,
@@ -145,6 +153,7 @@ defmodule ReactiveProxy.Plugins.Location do
               key: String.t() | nil,
               path: JsonPath.segments() | nil
             }
+          | %{in: :path, name: String.t()}
 
   @typedoc "What a step sees of its exchange; see the module doc."
   @type view :: %{
@@ -209,6 +218,21 @@ defmodule ReactiveProxy.Plugins.Location do
 
       {extra, _name} ->
         {:error, "error takes no #{Enum.join(Enum.sort(extra), ", ")}"}
+    end
+  end
+
+  def parse(%{"in" => "path"} = settings) do
+    case {Map.keys(settings) -- ["in", "name"], Map.get(settings, "name")} do
+      {[], name} when is_binary(name) ->
+        if Regex.match?(@var_name, name),
+          do: {:ok, %{in: :path, name: name}},
+          else: {:error, "#{inspect(name)} is not a path parameter name"}
+
+      {[], _name} ->
+        {:error, "path reads a parameter of the path template by name"}
+
+      {extra, _name} ->
+        {:error, "path takes no #{Enum.join(Enum.sort(extra), ", ")}"}
     end
   end
 
@@ -376,7 +400,8 @@ defmodule ReactiveProxy.Plugins.Location do
   or `:exchange` for a variable, the error and a step output.
   """
   @spec side(t()) :: :request | :response | :exchange
-  def side(%{in: kind}) when kind in [:query, :request_headers, :request_body], do: :request
+  def side(%{in: kind}) when kind in [:query, :request_headers, :request_body, :path],
+    do: :request
 
   def side(%{in: kind}) when kind in [:response_headers, :response_body, :response_status],
     do: :response
@@ -394,7 +419,7 @@ defmodule ReactiveProxy.Plugins.Location do
   """
   @spec allowed(t(), :request | :response | :answer, :read | :write) ::
           :ok | {:error, String.t()}
-  def allowed(%{in: kind} = location, _direction, :write) when kind in [:error, :steps],
+  def allowed(%{in: kind} = location, _direction, :write) when kind in [:error, :steps, :path],
     do: {:error, "the #{describe(location)} is read only"}
 
   def allowed(%{name: nil} = location, _direction, :write) do
@@ -481,6 +506,7 @@ defmodule ReactiveProxy.Plugins.Location do
     if below == "", do: base, else: "#{base} at #{below}"
   end
 
+  def describe(%{in: :path, name: name}), do: "path parameter #{name}"
   def describe(%{in: :request_body, path: nil}), do: "request body"
   def describe(%{in: :response_body, path: nil}), do: "response body"
 
@@ -500,7 +526,8 @@ defmodule ReactiveProxy.Plugins.Location do
       description:
         description <>
           " An object: `in`, one of #{Enum.map_join(@kind_names, ", ", &"`#{&1}`")}; " <>
-          "`name` for a query parameter, a header or a variable; for a body, " <>
+          "`name` for a query parameter, a header, a variable or a path parameter " <>
+          "(`path`, read only: a `{name}` of the pipeline's path template); for a body, " <>
           "an optional JSON `path` (the whole body without one); for a variable, " <>
           "an optional `path` inside it (a write into an unset variable creates it as an object); " <>
           "for `steps` (read only), an earlier step's `id` and `output`, and an optional `key` " <>
@@ -544,6 +571,19 @@ defmodule ReactiveProxy.Plugins.Location do
       error ->
         value = error |> error_map() |> Map.get(name)
         if is_nil(value), do: :missing, else: {:ok, value}
+    end
+  end
+
+  def read(%{in: :path, name: name}, view) do
+    case view.request do
+      nil ->
+        {:error, "the request is not available"}
+
+      request ->
+        case request |> Map.get(:path_params, %{}) |> Map.get(name) do
+          nil -> :missing
+          value -> {:ok, value}
+        end
     end
   end
 
@@ -709,7 +749,7 @@ defmodule ReactiveProxy.Plugins.Location do
   @spec write(t(), term(), view()) :: {:ok, view()} | {:error, String.t()}
   def write(_location, nil, _view), do: {:error, "no value to write"}
 
-  def write(%{in: kind} = location, _value, _view) when kind in [:error, :steps],
+  def write(%{in: kind} = location, _value, _view) when kind in [:error, :steps, :path],
     do: {:error, "the #{describe(location)} is read only"}
 
   def write(%{in: :response_status}, value, view) do

@@ -709,6 +709,7 @@ needs one, a name or a JSON path:
 | Response status | the response's status code, a number of 100 to 599 | `{"in": "response_status"}` |
 | Error | in a catch or On error, the error handled: `type`, `message`, `status`, `step_id` or `attempt`; read only | `{"in": "error", "name": "type"}` |
 | Step output | an earlier step's [output](#step-outputs), with an optional `key` or `path`; read only | `{"in": "steps", "id": "langs", "output": "headers", "key": "etag"}` |
+| Path parameter | a value of the pipeline's [path template](#path-templates), by name; read only | `{"in": "path", "name": "id"}` |
 
 A header or query parameter sent more than once reads as its values
 joined with `, `. All the query parameters, or all of a message's
@@ -972,7 +973,7 @@ The [editor](app:/pipelines/new) offers eleven condition types under
 
 | Condition        | What it compares                                                     |
 |------------------|----------------------------------------------------------------------|
-| Path Pattern     | The path, with **Equals**, **Starts with**, **Contains** or **Regex**. Equals and Starts with ignore leading slashes; Contains is a substring test; Regex matches anywhere in the path unless you anchor it. A regex that needs too much work on a value, here or in any other condition, counts as no match and is logged |
+| Path Pattern     | The path, with **Equals**, **Starts with**, **Contains**, **Regex** or **Template**. Equals and Starts with ignore leading slashes; Contains is a substring test; Regex matches anywhere in the path unless you anchor it. A regex that needs too much work on a value, here or in any other condition, counts as no match and is logged. A [template](#path-templates) names parts of the path for the steps to read |
 | Method           | One HTTP method (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS)       |
 | Protocol         | HTTP or HTTPS                                                        |
 | Request Headers  | A request header by name, compared case-insensitively (a trailing `*` matches a name prefix), with **Equals**, **Exists**, **Contains**, **Starts with**, **Matches regex** or **Wildcard** on its value |
@@ -1039,6 +1040,55 @@ holds for the condition on a mock or spy.
 
 Conditions see the request as earlier pipelines left it, so a pipeline
 with a Continue can feed one inside it.
+
+### Path templates
+
+A Path Pattern condition with the **Template** operator matches a path
+made of literal segments and named parameters, and hands the parameters
+to the pipeline's steps:
+
+```json
+{"type": "path", "operator": "template", "pattern": "/orders/{id}/lines/{line}"}
+```
+
+| Template | Path | Match | Values |
+|----------|------|-------|--------|
+| `/orders/{id}` | `/orders/AB-12` | yes | `id` is `AB-12` |
+| `/orders/{id}` | `/orders/AB-12/` | yes | `id` is `AB-12` |
+| `/orders/{id}` | `/orders/` | no | |
+| `/orders/{id}` | `/orders/a/b` | no | |
+| `/a/{id}/b/{n}` | `/a/x%2Fy/b/3` | yes | `id` is `x/y`, `n` is `3` |
+| `/Orders/{id}` | `/orders/1` | no | |
+
+A parameter is a whole segment, `{name}`, its name a letter or `_`
+followed by letters, digits or `_`. It matches exactly one segment that
+is not empty; there is no parameter for the rest of the path. Literal
+segments are compared case-sensitively, and one trailing slash is
+ignored. A value is the segment percent-decoded: `%2F` reads as `/`,
+`%20` as a space, a `+` stays a `+`. A segment that decodes to a control
+character, such as `%0D%0A` or `%00`, or to bytes that are not UTF-8,
+such as `%FF`, does not match, so no value carries a line break into a
+header or a URL. The query is not part of the path.
+
+The steps read a value three ways:
+
+- `${path.id}` in a template (a Respond body, a header, a Request URL):
+  `${path}` alone stays the whole request path;
+- the source **Path parameter** (`{"in": "path", "name": "id"}`), read
+  only;
+- `req.path_params.id` in a [script](#what-a-script-reads).
+
+A value written into a [Request URL](#the-request-plugin) is encoded
+again, `/` included, since it was one segment: `x/y` goes out as `x%2Fy`.
+A [Rewrite](#the-rewrite-and-transform-plugins) of the path writes it as
+it is, without encoding.
+
+A save is refused for a template the proxy cannot read (`/a/{}`,
+`/a/{1x}`, a name used twice, `/a//b`, `/a/x{id}`, an unclosed `{id`),
+for a second template condition in the same pipeline, and for a step
+that reads a parameter the template does not name. The values belong to
+the pipeline whose template matched: a pipeline inside it reads its own,
+and a pipeline it [calls](#the-call-pipeline-plugin) reads none.
 
 ### Answering 405 when the path takes another method
 
@@ -1203,7 +1253,8 @@ What each one does exactly:
   only changes a header that is already there, found case-insensitively,
   and stores it under the name you typed. Remove is case-insensitive.
   Add, Set and Modify values may use `${client_ip}`, `${request_id}`, `${timestamp}` (Unix
-  seconds), `${method}`, `${path}`,
+  seconds), `${method}`, `${path}`, `${path.<name>}` (a value of the
+  [path template](#path-templates)),
   [`${allowed_methods}`](#answering-405-when-the-path-takes-another-method)
   (on the request; it reads empty on the response) and `${var.<name>}`, an exchange
   [variable](#sources-targets-and-variables) an earlier step set (a JSON
@@ -1557,7 +1608,7 @@ globals:
 
 | Global | What it holds |
 |--------|---------------|
-| `req` | The request: `req.headers` (values by name, names in lower case; a header sent twice as its values joined with `, `), `req.query` (parameters by name, joined the same way), `req.body` and `req.content_type`; and what a template reads of it: `req.path` (`${path}`, without the query), `req.method` (`${method}`), `req.request_id` (`${request_id}`), `req.timestamp` (`${timestamp}`, Unix seconds, a number), `req.client_ip` (`${client_ip}`) and `req.allowed_methods` (a list, `${allowed_methods}`: see [Answering 405](#answering-405-when-the-path-takes-another-method)). On a response step, the request as it was forwarded |
+| `req` | The request: `req.headers` (values by name, names in lower case; a header sent twice as its values joined with `, `), `req.query` (parameters by name, joined the same way), `req.body` and `req.content_type`; and what a template reads of it: `req.path` (`${path}`, without the query), `req.method` (`${method}`), `req.request_id` (`${request_id}`), `req.timestamp` (`${timestamp}`, Unix seconds, a number), `req.client_ip` (`${client_ip}`), `req.path_params` (the values of the pipeline's [path template](#path-templates) by name, `${path.<name>}`; an empty table without one) and `req.allowed_methods` (a list, `${allowed_methods}`: see [Answering 405](#answering-405-when-the-path-takes-another-method)). On a response step, the request as it was forwarded |
 | `res` | On a response step, the response: `res.headers`, `res.body` and `res.content_type`. `nil` on a request step |
 | `vars` | The exchange's [variables](#sources-targets-and-variables), by name |
 | `steps` | The [outputs](#step-outputs) of the earlier steps of the pipeline, read only: `steps["item"].body` (a table when the body is JSON), `.status`, `.headers["etag"]`, `.outputs.ids`; `steps.ghost` is `nil` for a step that did not run, and writing to `steps` stops the script |
@@ -2383,8 +2434,8 @@ answer replaces; change or clear it. Templates resolve like
 a [Rewrite value](#the-rewrite-and-transform-plugins): `${var.<name>}`,
 `${error.<name>}`, `${error.outputs.<name>}`
 ([what a failed step selected](#statuses-errors-and-retries)),
-`${method}`, `${path}`, `${client_ip}`, `${request_id}`,
-`${timestamp}`,
+`${method}`, `${path}`, [`${path.<name>}`](#path-templates),
+`${client_ip}`, `${request_id}`, `${timestamp}`,
 [`${allowed_methods}`](#answering-405-when-the-path-takes-another-method).
 `Content-Length` and
 `Transfer-Encoding` are the proxy's and refused on save; a header value
@@ -2551,11 +2602,13 @@ response into the exchange:
 ```
 
 The URL's scheme, host and port are fixed in the step; its path and
-query may hold templates (`${var.lang}`, `${path}`) and
+query may hold templates (`${var.lang}`, `${path}`, `${path.id}`) and
 [tenant variables](#tenant-variables-and-secrets) (`{{VERSION}}`,
 `{{secret.API_KEY}}`), and so may header values. A template's value in the path or query is percent-encoded, all
 but `/`: a `#`, `?`, `&`, `=` or space in a variable is sent as data and
-cannot end the path or add a query parameter. A value with a `.` or
+cannot end the path or add a query parameter. A
+[path template](#path-templates) value (`${path.id}`) has its `/`
+encoded too. A value with a `.` or
 `..` segment (`../admin`) fails the step with `invalid_request`, so it
 cannot reach another path of the service. **From** (`source`) is the body sent, chosen like a Transform
 step's [From](#from-and-to); a value that is not text, a JSON object in

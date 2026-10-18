@@ -75,7 +75,10 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
        "key" => "optional: a header (any case) or a named output",
        "path" => "optional: a JSON dot path inside the output (`value.0.No`)"
      },
-     "What an earlier step of the same pipeline left (read only); a step that did not run reads as missing. Variables share a value between pipelines."}
+     "What an earlier step of the same pipeline left (read only); a step that did not run reads as missing. Variables share a value between pipelines."},
+    {"path", %{in: :path, name: "id"},
+     %{"name" => "a parameter the pipeline's path template names: {id} in /orders/{id}"},
+     "A parameter of the pipeline's path template, percent-decoded (read only)."}
   ]
 
   @doc "The plugins and the vocabulary: what `describe_pipelines` returns."

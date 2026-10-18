@@ -27,6 +27,11 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
   granted to pipelines (FR-045a); a grant removed later fails the step
   with `not_found` when it runs.
 
+  A step reading a path parameter (`${path.<name>}`, the location
+  `{"in": "path"}`) must name one the pipeline's template declares
+  (`FlowCheck.path_param_errors/2`); that is checked on a write that
+  changes the sections or the conditions.
+
   Only a write that changes a section or On error is checked, so a pipeline holding a
   step its plugin no longer accepts stays editable and can be disabled.
   """
@@ -70,7 +75,41 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
         end
       end)
 
-    if changed == %{}, do: changeset, else: validate(changeset, changed)
+    cond do
+      changed != %{} ->
+        validate(changeset, changed)
+
+      Ash.Changeset.changing_attribute?(changeset, :conditions) ->
+        check_path_params(changeset, %{})
+
+      true ->
+        changeset
+    end
+  end
+
+  # A step reading a path parameter needs the pipeline's template to name
+  # it (`FlowCheck.path_param_errors/2`). Checked when the write changes
+  # the sections or the conditions, against the lists as they will stand.
+  defp check_path_params(changeset, normalized) do
+    lists =
+      changeset
+      |> stored_sections()
+      |> Map.new(fn {section, nodes} -> {to_string(section), nodes} end)
+      |> Map.merge(Map.new(normalized, fn {section, nodes} -> {to_string(section), nodes} end))
+
+    conditions = Ash.Changeset.get_attribute(changeset, :conditions)
+
+    case FlowCheck.path_param_errors(lists, conditions) do
+      [] ->
+        changeset
+
+      errors ->
+        Logger.warning("Pipeline steps refused: #{Enum.map_join(errors, "; ", &elem(&1, 1))}")
+
+        Enum.reduce(errors, changeset, fn {section, message}, acc ->
+          Ash.Changeset.add_error(acc, field: section, message: message)
+        end)
+    end
   end
 
   defp validate(changeset, changed) do
@@ -97,6 +136,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
         changeset
         |> check_calls(normalized, import?)
         |> check_request_users(normalized, import?)
+        |> check_path_params(normalized)
 
       {:error, errors} ->
         Logger.warning("Pipeline steps refused: #{Enum.map_join(errors, "; ", &elem(&1, 1))}")

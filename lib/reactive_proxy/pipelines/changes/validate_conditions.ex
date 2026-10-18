@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateConditions do
   alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.Condition
+  alias ReactiveProxy.Pipelines.PathParams
 
   # Validates only what this changeset WRITES. `get_attribute/2` falls back to
   # the stored value, so an update that touches nothing but `enabled` re-ran
@@ -30,14 +31,24 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateConditions do
   end
 
   defp validate(changeset, conditions) do
-    case validate_conditions_format(conditions) do
-      :ok ->
-        changeset
-
+    with :ok <- validate_conditions_format(conditions),
+         :ok <- validate_one_template(conditions) do
+      changeset
+    else
       {:error, message} ->
         Ash.Changeset.add_error(changeset, field: :conditions, message: message)
     end
   end
+
+  # The values a pipeline reads come from one template (`${path.id}`,
+  # `Pipelines.PathParams`); two would each name their own.
+  defp validate_one_template(conditions) when is_list(conditions) do
+    if Enum.count(conditions, &PathParams.template_condition?/1) > 1,
+      do: {:error, "a pipeline takes one template condition, this one has several"},
+      else: :ok
+  end
+
+  defp validate_one_template(_conditions), do: :ok
 
   # A pipeline whose head can match every request reads the body of every
   # request with one, when the tenant matches on bodies at all

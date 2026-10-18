@@ -176,7 +176,9 @@ meaning, `ReactiveProxy.Matching`, which the interpreted engines and the
 compiled modules both call. `Matching.Conditions` holds one clause per
 condition type, `Matching.Operators` the string comparisons they share
 (`compare/3`, `wildcard?/2`, `glob?/2`, `paths_equal?/2`,
-`path_starts_with?/2`), `Matching.URL` the request URL a `url` condition
+`path_starts_with?/2`, `template_match/2`), `Matching.PathTemplate` the
+parser and matcher of path templates (<<path-templates>>), `Matching.URL`
+the request URL a `url` condition
 reads, and `Matching.Body` the three body types. An evaluation answers
 `{:match, details}` or `:no_match`; the details are what the tests
 editor's match badges and `Testing.TestMatcher` show. A user regex runs
@@ -209,7 +211,10 @@ host downcased, header names downcased, the URL normalised by
 hold, and a covered condition's fact is also sufficient, so compiled and
 interpreted evaluation agree by construction instead of through two
 implementations kept in step. A condition that is negated, disabled or
-carries `{{` in `value`, `pattern` or `expected_value` is never baked.
+carries `{{` in `value`, `pattern` or `expected_value` is never baked. A
+path `template` bakes `{:starts_with, prefix}`, the literal segments
+before its first parameter, and is never covered: the prefix is
+necessary, the template stays in the clause body.
 
 `Matching` is the union of the evaluator pipelines had and the one tests
 had. Where both accepted a condition and answered differently,
@@ -233,7 +238,8 @@ tests alike:
 * Path `equals` and `starts_with` compare raw, then with the leading `/`
   trimmed from both. Path `matches` is the glob (anchored, `*` any run,
   case-insensitive), or a regex when the pattern starts with `^`; path
-  `wildcard` is the glob or `equals`.
+  `wildcard` is the glob or `equals`. Path `template` matches per
+  segment (<<path-templates>>).
 * Host `equals` ignores case.
 * The `url` operator goes through `canonical_operator/2`, so `matches` is
   `wildcard`: the glob, or a `^` regex.
@@ -242,6 +248,57 @@ tests alike:
   a blank value asks whether the field is present, and `exists` asks only
   that, whatever the value.
 * `client_ip` `wildcard` is the glob, or equality.
+
+[[path-templates]]
+=== Path templates
+
+A path condition with the operator `template` and a pattern such as
+`/orders/{id}/lines/{line}` matches per segment (`Matching.PathTemplate`):
+a literal segment compares case-sensitively, a parameter takes one
+non-empty segment, one trailing `/` on either side is ignored, and there
+is no catch-all. The request-time matcher (`match/2`) parses a template
+once and caches the result in `:pipelines_cache` under
+`{:path_template, pattern}`, beside `RegexCache`'s entries; validation,
+the editor and the compiler parse without caching, since they see
+templates that may never be saved. A template that does not parse matches
+nothing; its failure is cached too and logged at warning level once.
+`Pipelines.Condition` refuses such a template on a write with the
+parser's message, `Changes.ValidateConditions` refuses a second template
+condition in one pipeline, and `Changes.ValidateSections` refuses a step
+that reads a parameter the template does not declare
+(`FlowCheck.path_param_errors/2`, which looks for `${path.<name>}` in a
+step's settings and the location `{"in": "path", "name": ...}`), on a
+write that changes the sections or the conditions.
+
+The matcher stays boolean. `Runner.cascade_step/2` extracts the values
+with the same parser, from the request path as it stands at that pass
+(after an earlier pipeline's Rewrite), percent-decoded with
+`URI.decode/1`, and keeps them per pipeline. A segment that decodes to a
+control character (below 0x20, or 0x7F), or to bytes that are not UTF-8,
+does not match, so a decoded `%0D%0A` never reaches a header or a URL a
+step writes, and every value can be written as JSON text (a variable, a
+recorded execution). The values live
+in the request's `pipeline_state.path_params` by pipeline id, which
+`Runner.exchange/1` reads into `ex.path_params`. While a pipeline's steps run, its own map
+rides on the request as `:path_params`, the way variables ride as
+`:pipeline_vars`; `new_frame/4` puts the pipeline's own map on the
+exchange's request for the response and body phases, and a pipeline
+without values carries no key. So the values of a pipeline do not reach
+the one inside it, and a callee (`run_callee_flow/4`) runs with none and
+gives the caller's back after it. `Engine` counts `:path_params` with the
+pipeline bookkeeping fields, not the wire form. A compiled module embeds
+no conditions, so the compiler puts the template on the runtime pipeline
+as `:path_template` (`Pipelines.PathParams.pipeline_template/1`).
+
+The values are read as `${path.<name>}` (`HttpUtils.resolve_variables/2`,
+after `${allowed_methods}` and before `${steps...}`; `${path}` stays the
+whole request path; a name with no value reads empty, as an unset
+variable does), as the read-only location kind
+`path` (`Plugins.Location`), and as Lua `req.path_params`
+(`Plugins.Script`). A Request step encodes a `${path.<name>}` value in
+its URL with `/` included, `x/y` as `x%2Fy`, since it was one segment;
+its other template values keep `/`. A Rewrite of the path writes the
+value unencoded.
 
 [[allowed-methods]]
 === The methods a path allows
@@ -4238,7 +4295,8 @@ come from `Matching.heads/3` (<<one-condition-evaluator>>), which encodes
 only facts that are provably equivalent to what `Matching` computes: an
 exact ASCII host pattern, or else a host `equals` condition, against a
 downcased host slot, an explicit port, path equality or prefix against a
-trimmed path, single-value methods, and header or query equality against a
+trimmed path (a path template's literal prefix included, never covered),
+single-value methods, and header or query equality against a
 stated value. Everything else, wildcard and regex hosts, `contains` and
 `regex` operators, client IP, proxy user, protocol and body conditions, any
 condition carrying `negate: true` (a head can prove that a slot has a
@@ -4487,9 +4545,10 @@ before a matching rule changed would keep serving the old answers. Every
 generated module therefore exports `semantics_version/0`, the
 `ReactiveProxy.Matching.semantics_version/0` it was compiled under, and both
 status rows record that number in `semantics_version` on each successful
-compile. The number is 3 since `match_definitions/0`
-(<<allowed-methods>>): a module of version 2 has no such
-function, and one of version 1 also embeds prepared
+compile. The number is 4 since the path `template` operator
+(<<path-templates>>), which a module of version 3 reads as `equals`; 3
+was `match_definitions/0` (<<allowed-methods>>): a module of version 2
+has no such function, and one of version 1 also embeds prepared
 `on_receive`/`on_send` lists and decides the cascade from the `continue`
 flag; both are refused. The number is shared with the tests modules, so
 a bump makes their tenants recompile mocks and spies too. After a module is loaded (or found loaded), `Pipelines.Evaluator`

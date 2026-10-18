@@ -123,8 +123,9 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
   end
 
   # The request facts a response value may name, from the request as
-  # forwarded; `${timestamp}` needs none.
-  @response_facts [:path, :method, :request_id, :client_ip]
+  # forwarded, and the pipeline's path values (`${path.<name>}`);
+  # `${timestamp}` needs none.
+  @response_facts [:path, :method, :request_id, :client_ip, :path_params]
 
   defp request_facts(request) when is_map(request), do: Map.take(request, @response_facts)
   defp request_facts(nil), do: %{}
