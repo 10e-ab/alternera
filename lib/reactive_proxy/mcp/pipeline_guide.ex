@@ -251,9 +251,10 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     most), "status" (the final status, to a variable or response_status)
     and "headers" (with "key" one header by name, to a variable or one
     header; without a key all of them as an object of lower-case names,
-    to a variable). No row: among implementation's own steps its status,
-    body and Content-Type are the response (no other header of the service's),
-    elsewhere the call is made and its response only kept. No two rows to
+    to a variable). No row: the call is made and its response only kept,
+    in every section; to answer with it among implementation's own steps,
+    rows write body to response_body, status to response_status and the
+    content-type header to a response header. No two rows to
     one variable or header. A gzip or deflate body is decoded first;
     another coding fails with unsupported_encoding. A single "target": <location> still works as one body row
     (never beside "targets"). A variable a headers row writes is redacted
@@ -377,8 +378,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     optionally as the only step of a try whose catches handle what fails
     behind it; or the pipeline's own nodes, which make the response: what
     they write to response_status, response_headers and response_body,
-    else a producing step's own output (a request step's status, body and
-    Content-Type, a script's result); nothing written fails with
+    else a script's own result; a request or call step makes the response
+    only through To rows to it; nothing written fails with
     no_response. A pivot stands nowhere else. A pipeline whose
     implementation is upstream or its own nodes ends the matched set.
     After runs on the response, whichever made it, inner pipelines' after

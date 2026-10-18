@@ -823,11 +823,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
   def side_direction(:response, _pivotless?), do: "response"
   def side_direction(_side, _pivotless?), do: nil
 
-  # The plugins whose step makes a response in an Implementation of own steps: one
-  # that answers (Respond, Fail), or one whose own output goes to the
-  # response there (a Request's status, body and Content-Type, a Script's
-  # result, a Call's result).
-  @producing ~w(respond fail request script call)
+  # The plugins whose step makes a response in an Implementation of own
+  # steps: one that answers (Respond, Fail), a Script, whose result goes to
+  # its own body, the response there, and a Request or a Call whose To rows
+  # write the response (`writes_response?/1`); without rows they only keep
+  # their outputs.
+  @producing ~w(respond fail script)
+  @row_producing ~w(request call)
 
   @doc """
   Whether a flow's nodes hold, at any depth, an enabled step that can make
@@ -840,9 +842,25 @@ defmodule ReactiveProxy.Pipelines.Runner do
     nodes
     |> Node.steps_in(skip_disabled: true)
     |> Enum.any?(fn step ->
+      plugin = to_string(Map.get(step, "plugin", Map.get(step, :plugin)))
+
       Step.enabled?(step) and
-        to_string(Map.get(step, "plugin", Map.get(step, :plugin))) in @producing
+        (plugin in @producing or (plugin in @row_producing and writes_response?(step)))
     end)
+  end
+
+  @response_kinds ~w(response_body response_status response_headers)
+
+  defp writes_response?(step) do
+    settings = Map.get(step, "settings", Map.get(step, :settings)) || %{}
+
+    rows =
+      case Map.get(settings, "target") do
+        %{} = to -> [%{"to" => to} | List.wrap(Map.get(settings, "targets"))]
+        _none -> List.wrap(Map.get(settings, "targets"))
+      end
+
+    Enum.any?(rows, &match?(%{"to" => %{"in" => kind}} when kind in @response_kinds, &1))
   end
 
   defp prepare_section(nodes, section, direction, identity) do

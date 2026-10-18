@@ -363,10 +363,11 @@ An Implementation of the pipeline's own steps is a plain service: its
 steps make the response and nothing is forwarded, not even on a site
 with an upstream, and no inner pipeline runs. The response is what its
 steps write to **Response body**, **Response status** and **Response
-headers**. A step that produces something writes it there by default: a
-[Request](#as-the-response) step its status, its body and its
-`Content-Type`, a [Script](#the-script-plugin) what it returns (with its
-content type). The status is `200` when no step set one. An
+headers**. A [Script](#the-script-plugin) writes what it returns there
+by default (with its content type). A [Request](#as-the-response) or a
+[Call pipeline](#inputs-and-the-result) step writes there only through
+its To rows: with none it keeps its outputs for the steps after it. The
+status is `200` when no step set one. An
 Implementation whose steps wrote nothing fails with `no_response`, which
 [On error](#on-error) can answer; the editor notes, and a save warns,
 when no step of the Implementation can make a response. The response is
@@ -2845,13 +2846,23 @@ the step's own headers give them is replaced. With **Never** a
 
 ### As the response
 
-Among the Implementation's [own steps](#an-implementation-of-its-own) a
-Request step with no To row writes its call's response as the response
-the pipeline makes: its
-status, its body and its `Content-Type`, and no other header of the
-service's (`Server`, `Alt-Svc` and the like belong to the service, not to
-your API). A To row decides where its output goes instead. Elsewhere a
-Request step with no To row makes its call and keeps nothing.
+A Request step with no To row makes its call and writes nothing, in
+every section: its body, status and headers are kept as its
+[outputs](#step-outputs) for the steps after it. A check whose answer
+only a later step reads (a health check, say) therefore needs no row.
+Among the Implementation's [own steps](#an-implementation-of-its-own),
+To rows make the call's response the response the pipeline makes:
+
+```json
+"targets": [
+  {"output": "body", "to": {"in": "response_body"}},
+  {"output": "status", "to": {"in": "response_status"}},
+  {"output": "headers", "key": "content-type", "to": {"in": "response_headers", "name": "Content-Type"}}
+]
+```
+
+Copy only the headers you mean to: `Server`, `Alt-Svc` and the like
+belong to the service, not to your API.
 
 A status outside **Success statuses** is still an `http_status` error, so
 the pipeline's [On error](#on-error) and those of the pipelines outside it

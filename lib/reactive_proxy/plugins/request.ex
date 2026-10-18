@@ -184,8 +184,7 @@ defmodule ReactiveProxy.Plugins.Request do
   def init(_settings), do: {:error, ["Request: settings are an object"]}
 
   # `answer` (an Implementation of own steps) runs as a request
-  # step whose rows may write the response its flow makes, and which writes
-  # it by default (`answer_rows/0`).
+  # step whose rows may write the response its flow makes.
   defp direction(settings) do
     case Map.get(settings, "direction") do
       "response" -> {:response, :response}
@@ -311,9 +310,9 @@ defmodule ReactiveProxy.Plugins.Request do
   # The To list (`Pipelines.Targets`), or the single target every step had
   # before it, which keeps its own messages. The response body to one place
   # at most, since a spooled body is consumed by the write. No row at all:
-  # the call's response is only kept (the step's outputs), except on the
-  # request side of an Implementation of own steps, where it is the response the
-  # flow makes (`answer_rows/0`).
+  # the call's response is only kept (the step's outputs), in every
+  # section. To make the response, rows name it: body to the response body,
+  # and the status and Content-Type where wanted.
   defp targets(settings, direction, access) do
     cond do
       Map.has_key?(settings, "targets") ->
@@ -324,35 +323,13 @@ defmodule ReactiveProxy.Plugins.Request do
           {:ok, [%{output: "body", key: nil, kind: :body, to: target}]}
         end
 
-      access == :answer ->
-        {:ok, answer_rows()}
-
       true ->
         {:ok, []}
     end
   end
 
-  # As the response an Implementation of own steps makes: the status, the body and
-  # its `Content-Type`; no other header of the backend's (`Server`,
-  # `Alt-Svc` and the rest are the backend's, not the API's).
-  defp answer_rows do
-    [
-      %{output: "body", key: nil, kind: :body, to: %{in: :response_body, path: nil}},
-      %{output: "status", key: nil, kind: :status, to: %{in: :response_status}},
-      %{
-        output: "headers",
-        key: "content-type",
-        kind: :headers,
-        to: elem(Location.parse(%{"in" => "response_headers", "name" => "content-type"}), 1)
-      }
-    ]
-  end
-
   defp parse_rows(settings, direction, access) do
     case Targets.parse(settings, outputs(), access) do
-      {:ok, []} when access == :answer ->
-        {:ok, answer_rows()}
-
       {:ok, []} ->
         {:ok, []}
 

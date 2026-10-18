@@ -1411,7 +1411,8 @@ exchange (`t:building/0`, carried in `:pipeline_state` from the request
 head to the request body phase): its steps see it as the response
 (`with_building/2`), write it through response targets
 (`Location.allowed/3` admits them for `:answer`; a Script's default target
-and a Request with no rows write there), and the last step that changed
+writes there, a Request or a Call only through its rows: with none it
+keeps its outputs), and the last step that changed
 it is recorded (`note_building/3`). When the request side ends,
 `building_answer/2` turns it into a `:respond` stop through
 `check_answer/1` (status 200 when none was written, the content type from
