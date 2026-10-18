@@ -6,6 +6,7 @@ defmodule ReactiveProxy.Pipelines.DeclarationsTest do
   """
   use ExUnit.Case, async: true
 
+  alias ReactiveProxy.Pipelines.CallInputs
   alias ReactiveProxy.Pipelines.Declarations
   alias ReactiveProxy.Plugins.Location
 
@@ -109,6 +110,18 @@ defmodule ReactiveProxy.Pipelines.DeclarationsTest do
       assert Declarations.convert([1], "json") == {:ok, [1]}
       assert Declarations.convert(nil, "json") == {:ok, nil}
       assert Declarations.convert("{oops", "json") == :error
+    end
+  end
+
+  describe "CallInputs.node_refs/2" do
+    test "names a node by its id, or by its path when it has none" do
+      read = fn id ->
+        step = %{"plugin" => "respond", "settings" => %{"body" => "${input.x}"}}
+        if id, do: Map.put(step, "id", id), else: step
+      end
+
+      assert CallInputs.node_refs([read.("answer"), read.(nil)], :before) ==
+               [{"answer", ["x"]}, {"before/1", ["x"]}]
     end
   end
 

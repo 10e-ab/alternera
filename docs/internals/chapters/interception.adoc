@@ -1554,7 +1554,7 @@ one that omits a required parameter is a warning. `ValidateDeclarations`,
 the change after it, checks the declaration (`Declarations.errors/1`,
 refused on the `parameters` field), stores it normalized, refuses a
 node of a declaring pipeline that reads an undeclared input
-(`CallInputs.node_refs/1`, a node's own settings, Script source and
+(`CallInputs.node_refs/2`, a node's own settings, Script source and
 branch or catch conditions), and warns about a declared parameter no
 step reads and, per calling step (`Callers.call_sites/1`), about one
 that omits a required parameter or passes an undeclared name. It runs

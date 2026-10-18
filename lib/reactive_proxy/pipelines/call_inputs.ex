@@ -253,17 +253,18 @@ defmodule ReactiveProxy.Pipelines.CallInputs do
   @doc """
   The input names each node of `nodes` reads itself (a step's settings and
   a Script's source; a container's branch and catch conditions, not what
-  it holds), as `{node_id, names}` for the nodes that read any, depth
-  first: what a save refusal names (spec 059 FR-004).
+  it holds), as `{node, names}` for the nodes that read any, depth
+  first: what a save refusal names (spec 059 FR-004). `node` is the node's
+  id, or its path under `section` (`before/2`) when it has none.
   """
-  @spec node_refs([map()]) :: [{String.t() | nil, [String.t()]}]
-  def node_refs(nodes) when is_list(nodes) do
+  @spec node_refs([map()], atom() | String.t()) :: [{String.t(), [String.t()]}]
+  def node_refs(nodes, section) when is_list(nodes) do
     nodes
-    |> Node.walk("", fn node, _path -> {Node.id(node), own_refs(node)} end)
-    |> Enum.reject(fn {_id, names} -> names == [] end)
+    |> Node.walk(section, fn node, path -> {Node.id(node) || path, own_refs(node)} end)
+    |> Enum.reject(fn {_node, names} -> names == [] end)
   end
 
-  def node_refs(_other), do: []
+  def node_refs(_other, _section), do: []
 
   defp own_refs(node) when is_map(node) do
     names =

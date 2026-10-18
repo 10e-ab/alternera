@@ -79,7 +79,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
 
     errors =
       for {section, nodes} <- lists,
-          {id, names} <- CallInputs.node_refs(nodes),
+          {id, names} <- CallInputs.node_refs(nodes, section),
           name <- names,
           name not in declared,
           do:
