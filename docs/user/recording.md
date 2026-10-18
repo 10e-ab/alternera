@@ -192,23 +192,28 @@ reads "No response was sent to the client" with the termination. The
 
 ### What happened to the upstream
 
-Each exchange also records what happened to the upstream, shown as a
-badge in the **Pipelines** column when a pipeline ran; with no pipeline
-the cell stays blank (a mock's answer shows in the **Test** column, a
-failed upstream in the status and termination). The expanded row says it in words
-where the cause is: what the network or the proxy did (the upstream
-answered, failed, or a refusal before the dial) under **Upstream** in
-the **Transport** group, and what a pipeline did under **Outcome** in the
+Each exchange also records what happened to the upstream. A failed or
+replaced upstream shows as a badge in the **Pipelines** column when a
+pipeline ran; with no pipeline the cell stays blank (a mock's answer
+shows in the **Test** column, a failed upstream in the status and
+termination). An upstream that was not called has no badge: a pipeline
+that answers on the request may have called other services with its
+Request steps, and on a reverse site with no upstream there is nothing
+to call. The expanded row says it in words where the cause is: what the
+network or the proxy did (the upstream answered, failed, or the proxy
+refused the request before contacting it) under **Upstream** in the
+**Transport** group, and what a pipeline did under **Outcome** in the
 **Pipelines** group, which names the pipeline and the step from its
-executions ("Not called: answered on the request by step answer-hello of
-Demo 01", "On error of Demo 05 answered the upstream failure (connection:
-…) with step answer-down"). A mock's answer is the **Test Execution**
+executions ("Answered on the request by step answer-hello of Demo 01.",
+"Step deny failed (blocked) and nothing answered, so the proxy answered
+502.", "On error of Demo 05 answered the upstream failure (connection:
+…) with step answer-down."). A mock's answer is the **Test Execution**
 group's, whose type says **Mock**.
 
 | Upstream        | Badge | Meaning |
 |-----------------|-------|---------|
 | **Called**      | none  | The upstream answered and its response went to the client |
-| **Not called**  | **Not called** | The exchange was answered without contacting the upstream: a pipeline's Respond or Fail on the request, a mock, or a refusal over capacity or policy |
+| **Not called**  | none  | The exchange was answered without contacting the upstream: a pipeline's Respond or Fail on the request, a mock, or a refusal over capacity or policy |
 | **Failed**      | **Upstream failed** | The upstream was unreachable, timed out, reset or closed; the termination says how. It stays **Failed** when a pipeline's On error answered in its place |
 | **Replaced**    | **Replaced** | The upstream answered and a pipeline replaced its response |
 
@@ -534,13 +539,17 @@ masked text says so instead of showing a diff.
 
 A pipeline's Request step sends its call through the proxy's forward
 side, so the call is recorded as an exchange of its own, linked to the
-exchange whose pipeline made it. The **Transport** group of an expanded
-exchange shows the link under **Pipeline calls**:
+exchange whose pipeline made it. An expanded exchange links the two:
 
-- on a call, **Called by** and the first eight characters of the
-  exchange that made it. It opens that exchange on its own, expanded,
-  through the **Exchange ID** filter; the other filters are cleared.
-- on an exchange whose pipeline made calls, **N calls**, counted when the
+- on a call, the **Called by pipeline** group on the right shows the
+  method and path of the exchange that made it (`GET
+  /translate-sapi/v1/translate/supported-languages`) and the first eight
+  characters of its id; when that exchange is no longer recorded, the
+  link says **Called by** and the id alone. It opens that exchange on its
+  own, expanded, through the **Exchange ID** filter; the other filters
+  are cleared.
+- on an exchange whose pipeline made calls, **N calls** on the **Calls**
+  line of the **Pipelines** group, under **Outcome**, counted when the
   row is expanded. It lists those calls under a **Calls of** chip above
   the table; the other filters are cleared, and the chip's **×** removes
   it again (**Clear Filters** does too).

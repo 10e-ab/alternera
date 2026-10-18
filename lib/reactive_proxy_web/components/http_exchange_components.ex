@@ -47,7 +47,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   # http_exchange_details/1 below enumerates the same names (macro components
   # forbid interpolation, so the selectors can't be generated from this list)
   # and must be kept in sync by hand.
-  @details_groups ~w(request response client transport test_execution req_content timing pipelines resp_content)
+  @details_groups ~w(request response client transport test_execution req_content timing pipelines called_by resp_content)
 
   # What an exchange's `pipeline_evaluation_time_us` covers, for the table
   # badge's tooltip and the expanded row's title. `Pipelines.Evaluator`
@@ -434,7 +434,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :call_links, :boolean,
     default: false,
     doc:
-      "Show the linked-calls links and the trace panel in expanded rows (`exchange_call_links/1`, `exchange_trace_panel/1`); the target must handle `show_parent_exchange`, `show_exchange_calls` and `open_trace_modal`."
+      "Show the linked-calls links and the trace panel in expanded rows (`called_by_pipeline/1`, `exchange_calls_line/1`, `exchange_trace_panel/1`); the target must handle `show_parent_exchange`, `show_exchange_calls` and `open_trace_modal`."
 
   attr :sort_field, :atom, default: :id
   attr :sort_direction, :atom, default: :desc
@@ -686,7 +686,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   attr :call_links, :boolean,
     default: false,
-    doc: "Render `exchange_call_links/1`, as `http_exchange_table/1`'s `call_links`"
+    doc:
+      "Render `called_by_pipeline/1` and `exchange_calls_line/1`, as `http_exchange_table/1`'s `call_links`"
 
   attr :target, :any,
     default: nil,
@@ -766,6 +767,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     [data-collapsed-groups~="req_content"] [data-details-group-content="req_content"],
     [data-collapsed-groups~="timing"] [data-details-group-content="timing"],
     [data-collapsed-groups~="pipelines"] [data-details-group-content="pipelines"],
+    [data-collapsed-groups~="called_by"] [data-details-group-content="called_by"],
     [data-collapsed-groups~="resp_content"] [data-details-group-content="resp_content"] {
       display: none;
     }
@@ -778,6 +780,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     [data-collapsed-groups~="req_content"] [data-details-group-chevron="req_content"],
     [data-collapsed-groups~="timing"] [data-details-group-chevron="timing"],
     [data-collapsed-groups~="pipelines"] [data-details-group-chevron="pipelines"],
+    [data-collapsed-groups~="called_by"] [data-details-group-chevron="called_by"],
     [data-collapsed-groups~="resp_content"] [data-details-group-chevron="resp_content"] {
       transform: rotate(-90deg);
     }</style>
@@ -977,7 +980,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 Upstream:
               </span>
               <div class="mt-1 flex flex-wrap items-center gap-2">
-                <.upstream_badge upstream={Map.get(@full_exchange, :upstream)} />
+                <.upstream_badge
+                  :if={upstream_pill?(Map.get(@full_exchange, :upstream))}
+                  upstream={Map.get(@full_exchange, :upstream)}
+                />
                 <span class="text-xs text-gray-500 dark:text-gray-300">
                   {transport_upstream_text(@full_exchange)}
                 </span>
@@ -1031,14 +1037,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               inbound_connection_id={Map.get(@full_exchange, :inbound_connection_id)}
               outbound_connection_id={Map.get(@full_exchange, :outbound_connection_id)}
               show_links={@page_actions}
-              target={@target}
-            />
-
-            <.exchange_call_links
-              :if={@call_links}
-              exchange_id={@full_exchange.id}
-              parent_exchange_id={Map.get(@full_exchange, :parent_exchange_id)}
-              call_count={Map.get(@full_exchange, :call_count, 0)}
               target={@target}
             />
 
@@ -1320,6 +1318,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
               toggle_event={@group_toggle_event}
               toggle_target={@group_toggle_target}
               collapsed={"pipelines" in @collapsed_groups}
+              call_links={@call_links}
+            />
+
+            <.called_by_pipeline
+              :if={@call_links && Map.get(@full_exchange, :parent_exchange_id)}
+              exchange={@full_exchange}
+              target={@target}
+              dom_id_prefix={@dom_id_prefix}
+              toggle_event={@group_toggle_event}
+              toggle_target={@group_toggle_target}
+              collapsed={"called_by" in @collapsed_groups}
             />
 
             <.details_subsection
@@ -1419,6 +1428,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
             toggle_event={@group_toggle_event}
             toggle_target={@group_toggle_target}
             collapsed={"pipelines" in @collapsed_groups}
+            call_links={@call_links}
+          />
+
+          <.called_by_pipeline
+            :if={!@response && @call_links && Map.get(@full_exchange, :parent_exchange_id)}
+            exchange={@full_exchange}
+            target={@target}
+            dom_id_prefix={@dom_id_prefix}
+            toggle_event={@group_toggle_event}
+            toggle_target={@group_toggle_target}
+            collapsed={"called_by" in @collapsed_groups}
           />
         </.details_section>
       </.details_grid>
@@ -1435,10 +1455,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :toggle_event, :string, default: nil
   attr :toggle_target, :any, default: nil
   attr :collapsed, :boolean, default: false
+  attr :call_links, :boolean, default: false
 
   # The collapsible Pipelines group of an expanded exchange: the pipelines
   # that applied (mode, request-head time, a Show link to the Pipeline Executions
-  # modal, each pipeline with its id and an Edit link), then what they
+  # modal, the outcome, the calls their Request steps made when `call_links`
+  # is set, each pipeline with its id and an Edit link), then what they
   # changed (`ExchangeChanges.changes/1`, with a plain sub-label: the group
   # header already names the section).
   # The changes are computed by the LiveView when it loads the expanded row
@@ -1453,6 +1475,12 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       |> assign(:show?, Map.get(exchange, :pipelines_applied, false) == true and info != [])
       |> assign(:pipelines_info, info)
       |> assign(:outcome, pipeline_outcome(exchange, info))
+      |> assign(
+        :outcome_upstream,
+        if(pipeline_upstream?(exchange), do: Map.get(exchange, :upstream))
+      )
+      |> assign(:on_error, Map.get(exchange, :on_error))
+      |> assign(:call_count, Map.get(exchange, :call_count, 0) || 0)
       |> assign(
         :mode,
         loaded_or_nil(exchange, :pipeline_evaluation_mode, &normalize_pipeline_mode/1)
@@ -1555,14 +1583,23 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         >
           <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Outcome:</span>
           <.upstream_badge
-            upstream={if pipeline_upstream?(@exchange), do: Map.get(@exchange, :upstream)}
-            on_error={Map.get(@exchange, :on_error)}
+            :if={outcome_pills?(%{upstream: @outcome_upstream, on_error: @on_error})}
+            upstream={@outcome_upstream}
+            on_error={@on_error}
           />
           <.outcome_sentence
             id={"#{@dom_id_prefix}exchange-pipeline-outcome-text-#{@exchange.id}"}
             segments={@outcome}
           />
         </div>
+        <%!-- The calls the pipelines' Request steps made, linked to the
+              table filtered to them. --%>
+        <.exchange_calls_line
+          :if={@call_links && @call_count > 0}
+          exchange_id={@exchange.id}
+          call_count={@call_count}
+          target={@target}
+        />
         <ul class="mt-1 space-y-2">
           <li
             :for={{pipeline_info, index} <- Enum.with_index(@pipelines_info)}
@@ -1652,6 +1689,21 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         heading={:plain}
         full_bodies={false}
       />
+    </.details_subsection>
+    <%!-- Calls recorded, but the row names no applied pipeline (a
+          deleted pipeline still lists, under its last name). The Calls
+          line still links to them, in a Pipelines group of its own;
+          exactly one of the two groups renders, so its ids stay unique. --%>
+    <.details_subsection
+      :if={!@show? && @call_links && @call_count > 0}
+      title="Pipelines"
+      id={"#{@dom_id_prefix}exchange-pipelines-section-#{@exchange.id}"}
+      toggle_event={@toggle_event}
+      toggle_target={@toggle_target}
+      group="pipelines"
+      collapsed={@collapsed}
+    >
+      <.exchange_calls_line exchange_id={@exchange.id} call_count={@call_count} target={@target} />
     </.details_subsection>
     """
   end
@@ -2838,7 +2890,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
       "not_called" ->
         if refused?(exchange),
-          do: "Not called: the proxy refused the request before contacting the upstream."
+          do: "The proxy refused the request before contacting the upstream."
 
       _other ->
         nil
@@ -2851,7 +2903,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   @doc """
   Whether a pipeline decided what happened to the upstream: it answered on
   the request (or failed it with nothing answering) or replaced the
-  upstream's response. Then the Pipelines group carries the upstream pill.
+  upstream's response. Then the Pipelines group's outcome sentence says so,
+  with the Replaced pill for a replaced response.
   """
   @spec pipeline_upstream?(map()) :: boolean()
   def pipeline_upstream?(exchange) do
@@ -2957,16 +3010,17 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         [{:text, "The upstream answered and "}] ++
           who(answered, names) ++ [{:text, " replaced its response."}]
 
+      # On error's own sentence (`on_error_outcome/3`) says what happened.
       Map.get(exchange, :on_error) in ["answered", "ran"] ->
-        [{:text, "Not called: "}]
+        []
 
       Map.get(exchange, :answered_by) == "pipeline" ->
-        [{:text, "Not called: answered on the request by "}] ++
+        [{:text, "Answered on the request by "}] ++
           who(answered, names) ++ [{:text, "."}]
 
       true ->
-        [{:text, "Not called: "}] ++
-          failure(stop) ++ [{:text, " and nothing answered, so the proxy answered 502."}]
+        capitalize_first(failure(stop)) ++
+          [{:text, " and nothing answered, so the proxy answered 502."}]
     end
   end
 
@@ -3048,6 +3102,13 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
     end
   end
 
+  # The segments with their first text capitalised, to open a sentence.
+  defp capitalize_first([{:text, text} | rest]), do: [{:text, upcase_first(text)} | rest]
+  defp capitalize_first(segments), do: segments
+
+  defp upcase_first(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
+  defp upcase_first(text), do: text
+
   # Summaries come back from jsonb with string keys.
   defp stop_value(nil, _key), do: nil
 
@@ -3058,7 +3119,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   @doc """
   Whether an exchange has an outcome pill to show (`upstream_badge/1`):
-  an upstream that was not simply called, or an On error that ran.
+  an upstream that failed or whose response a pipeline replaced, or an On
+  error that ran. An upstream that was not called has no pill: on an
+  answer-only site there is no upstream at all, and the Pipelines group's
+  outcome sentence says who answered.
   """
   @spec outcome_pills?(map()) :: boolean()
   def outcome_pills?(exchange), do: outcome_pill_count(exchange) > 0
@@ -3086,10 +3150,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   def pipelines_cell_compact?(exchange),
     do: Map.get(exchange, :pipelines_applied, false) == true and outcome_pill_count(exchange) == 2
 
+  @doc "Whether `upstream_badge/1` draws a pill for this `upstream` value."
+  @spec upstream_pill?(term()) :: boolean()
+  def upstream_pill?(upstream), do: upstream in ["failed", "replaced"]
+
   defp outcome_pill_count(exchange) do
     Enum.count(
       [
-        Map.get(exchange, :upstream) in ["not_called", "failed", "replaced"],
+        upstream_pill?(Map.get(exchange, :upstream)),
         Map.get(exchange, :on_error) in ["answered", "ran"]
       ],
       & &1
@@ -3098,9 +3166,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   @doc """
   Small badges for what is not the plain case: what happened to the
-  upstream (`http_exchanges.upstream`) when it was not simply called, and
-  whether a pipeline's On error ran (`on_error`). Nothing for an upstream
-  that answered with no On error. In the Pipelines column they sit under
+  upstream (`http_exchanges.upstream`) when it failed or a pipeline
+  replaced its response, and whether a pipeline's On error ran
+  (`on_error`). Nothing for an upstream that answered or was not called,
+  with no On error. In the Pipelines column they sit under
   the timing badge, which goes compact beside them. One span per value with
   its words and colours written out: they render in stream rows, where a
   computed class or an `<.icon>` would be re-sent for every row.
@@ -3130,15 +3199,6 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   defp outcome_pills(assigns) do
     ~H"""
-    <span
-      :if={@upstream == "not_called"}
-      id={@exchange_id && "upstream-#{@exchange_id}"}
-      data-upstream="not_called"
-      title="The upstream was not called: a pipeline, a mock or the proxy answered on the request"
-      class="inline-flex items-center px-1 py-0.5 rounded-full text-[10px] leading-tight font-medium whitespace-nowrap bg-teal-100 text-teal-800 dark:bg-teal-900 dark:text-teal-200"
-    >
-      Not called
-    </span>
     <span
       :if={@upstream == "failed"}
       id={@exchange_id && "upstream-#{@exchange_id}"}
@@ -3695,61 +3755,88 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   end
 
   @doc """
-  The links between an exchange and the calls its pipeline made: "Called by"
-  on a call a pipeline's Request step made (it carries `parent_exchange_id`),
-  opening that exchange; "N calls" on an exchange whose pipeline made calls,
-  filtering the table to them. `call_count` is read when the row is
-  expanded (`ReactiveProxy.Proxy.ExchangeCalls`), never per table row.
-  Renders nothing for an exchange that is neither.
+  The "Called by pipeline" group of a call a pipeline's Request step made
+  (it carries `parent_exchange_id`): one link that opens the exchange whose
+  pipeline made it, named by its method and path and the first eight
+  characters of its id. The method and path are read when the row is
+  expanded (`:parent_call`, `ReactiveProxy.Proxy.ExchangeCalls.parent_call/3`);
+  without them, a parent retention deleted or one that could not be read,
+  the link says "Called by" and the id.
   """
-  attr :exchange_id, :string, required: true
-  attr :parent_exchange_id, :string, default: nil
-  attr :call_count, :integer, default: 0
+  attr :exchange, :map, required: true
   attr :target, :any, default: nil
+  attr :dom_id_prefix, :string, default: ""
+  attr :toggle_event, :string, default: nil
+  attr :toggle_target, :any, default: nil
+  attr :collapsed, :boolean, default: false
 
-  def exchange_call_links(assigns) do
+  def called_by_pipeline(assigns) do
+    assigns =
+      assigns
+      |> assign(:parent_id, Map.get(assigns.exchange, :parent_exchange_id))
+      |> assign(:parent_call, Map.get(assigns.exchange, :parent_call))
+
     ~H"""
-    <div
-      :if={@parent_exchange_id || @call_count > 0}
-      id={"exchange-call-links-#{@exchange_id}"}
-      class="mt-4"
+    <.details_subsection
+      title="Called by pipeline"
+      id={"#{@dom_id_prefix}exchange-called-by-section-#{@exchange.id}"}
+      toggle_event={@toggle_event}
+      toggle_target={@toggle_target}
+      group="called_by"
+      collapsed={@collapsed}
     >
-      <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-        Pipeline calls
-      </h4>
-      <div :if={@parent_exchange_id} class="flex items-center gap-2">
+      <div id={"exchange-call-links-#{@exchange.id}"} class="flex items-center gap-2">
         <button
           type="button"
-          id={"exchange-called-by-#{@exchange_id}"}
+          id={"exchange-called-by-#{@exchange.id}"}
           data-no-expand
-          title={"Open exchange #{@parent_exchange_id}"}
+          title={"Open exchange #{@parent_id}"}
           phx-click="show_parent_exchange"
-          phx-value-id={@parent_exchange_id}
+          phx-value-id={@parent_id}
           phx-target={@target}
-          class="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
+          class="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline text-left break-all"
         >
           <%!-- A literal span rather than <.icon>: this renders inside a
                 stream row, where a static class is shared across the diff. --%>
-          <span class="hero-arrow-uturn-left w-3 h-3" /> Called by
-          <code class="font-mono">{String.slice(@parent_exchange_id, 0, 8)}</code>
+          <span class="hero-arrow-uturn-left w-3 h-3 shrink-0" />
+          <span :if={@parent_call}>{@parent_call.method} {@parent_call.path}</span>
+          <span :if={!@parent_call}>Called by</span>
+          <code class="font-mono">{String.slice(@parent_id, 0, 8)}</code>
         </button>
       </div>
-      <div :if={@call_count > 0} class="flex items-center gap-2">
-        <button
-          type="button"
-          id={"exchange-calls-#{@exchange_id}"}
-          data-no-expand
-          title="Show the calls this exchange's pipeline made"
-          phx-click="show_exchange_calls"
-          phx-value-id={@exchange_id}
-          phx-target={@target}
-          class="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
-        >
-          <%!-- A literal span rather than <.icon>, as above. --%>
-          <span class="hero-arrow-top-right-on-square w-3 h-3" />
-          {@call_count} {if @call_count == 1, do: "call", else: "calls"}
-        </button>
-      </div>
+    </.details_subsection>
+    """
+  end
+
+  @doc """
+  The Pipelines group's Calls line: "N calls" on an exchange whose pipeline
+  made calls, filtering the table to them. `call_count` is read when the
+  row is expanded (`ReactiveProxy.Proxy.ExchangeCalls`), never per table
+  row.
+  """
+  attr :exchange_id, :string, required: true
+  attr :call_count, :integer, required: true
+  attr :target, :any, default: nil
+
+  def exchange_calls_line(assigns) do
+    ~H"""
+    <div id={"exchange-calls-line-#{@exchange_id}"} class="mt-1 flex flex-wrap items-center gap-2">
+      <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Calls:</span>
+      <button
+        type="button"
+        id={"exchange-calls-#{@exchange_id}"}
+        data-no-expand
+        title="Show the calls this exchange's pipeline made"
+        phx-click="show_exchange_calls"
+        phx-value-id={@exchange_id}
+        phx-target={@target}
+        class="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
+      >
+        <%!-- A literal span rather than <.icon>: this renders inside a
+              stream row, where a static class is shared across the diff. --%>
+        <span class="hero-arrow-top-right-on-square w-3 h-3" />
+        {@call_count} {if @call_count == 1, do: "call", else: "calls"}
+      </button>
     </div>
     """
   end

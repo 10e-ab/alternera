@@ -7,14 +7,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
   "not_called", "failed", "replaced"); `on_error` whether a pipeline's On
   error ran ("answered", "ran"). Each has a filter that narrows loaded rows
   and live rows and survives in the URL, like `termination`. The Pipelines
-  column badges every value but "called"; the expanded row says it in
-  words.
+  column badges "failed" and "replaced", never "called" or "not_called"
+  (an answer-only site has no upstream to call); the expanded row says it
+  in words.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
   import ReactiveProxy.ListFixtures, only: [create_http_exchange: 2]
+  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
 
   alias ReactiveProxyWeb.Components.HttpExchangeComponents
 
@@ -60,7 +62,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
       legacy: create_http_exchange(tenant, %{url: "https://up.example.test/legacy"})
     }
 
-    {:ok, conn: log_in_user(conn, user), rows: rows}
+    {:ok, tenant: tenant, conn: log_in_user(conn, user), rows: rows}
   end
 
   defp row(id), do: "[data-row-id='#{id}']"
@@ -245,17 +247,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
 
     defp text(doc, selector), do: doc |> LazyHTML.query(selector) |> LazyHTML.text()
 
-    test "every upstream value but called has its badge" do
-      assert badge("not_called", nil) |> text("#upstream-e1[data-upstream='not_called']") =~
-               "Not called"
-
+    test "a failed or replaced upstream has its badge" do
       assert badge("failed", nil) |> text("#upstream-e1[data-upstream='failed']") =~
                "Upstream failed"
 
       assert badge("replaced", nil) |> text("#upstream-e1[data-upstream='replaced']") =~
                "Replaced"
 
-      for upstream <- ["called", nil, "elsewhere"] do
+      for upstream <- ["called", "not_called", nil, "elsewhere"] do
         assert badge(upstream, nil) |> LazyHTML.query("[data-upstream]") |> Enum.count() == 0
       end
     end
@@ -265,8 +264,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
       assert text(doc, "#upstream-e1") =~ "Upstream failed"
       assert text(doc, "#on-error-e1[data-on-error='ran']") =~ "On error ran"
 
-      assert badge("not_called", "answered") |> text("#on-error-e1[data-on-error='answered']") =~
-               "On error"
+      doc = badge("not_called", "answered")
+      assert text(doc, "#on-error-e1[data-on-error='answered']") =~ "On error"
+      assert doc |> LazyHTML.query("[data-upstream]") |> Enum.count() == 0
 
       assert badge("called", nil) |> LazyHTML.query("[data-on-error]") |> Enum.count() == 0
     end
@@ -277,6 +277,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
       assert has_element?(view, "#upstream-#{rows.failed_ran.id}", "Upstream failed")
       assert has_element?(view, "#on-error-#{rows.failed_ran.id}", "On error ran")
       refute has_element?(view, "#upstream-#{rows.called.id}")
+      refute has_element?(view, "#upstream-#{rows.not_called.id}")
       refute has_element?(view, "#upstream-#{rows.legacy.id}")
     end
 
@@ -321,13 +322,26 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
 
       single =
         broadcast_exchange(view, "https://live.example.test/single", %{
-          upstream: "not_called",
+          upstream: "replaced",
           pipelines_applied: true,
           pipeline_evaluation_mode: :interpreted
         })
 
-      assert has_element?(view, "#upstream-#{single.id}", "Not called")
+      assert has_element?(view, "#upstream-#{single.id}", "Replaced")
       refute has_element?(view, "#pipelines-badge-#{single.id}.text-\\[10px\\]")
+
+      # Answered on the request: no upstream pill, the timing badge alone.
+      answered =
+        broadcast_exchange(view, "https://live.example.test/answered", %{
+          upstream: "not_called",
+          answered_by: "pipeline",
+          pipelines_applied: true,
+          pipeline_evaluation_mode: :interpreted
+        })
+
+      assert has_element?(view, "#pipelines-badge-#{answered.id}")
+      refute has_element?(view, "#pipelines-badge-#{answered.id}.text-\\[10px\\]")
+      refute has_element?(view, "#upstream-#{answered.id}")
 
       assert has_element?(view, "#pipelines-badge-#{plain.id}")
       refute has_element?(view, "#pipelines-badge-#{plain.id}.text-\\[10px\\]")
@@ -347,7 +361,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
       assert HttpExchangeComponents.transport_upstream_text(%{
                upstream: "not_called",
                termination: :proxy_refused
-             }) =~ "the proxy refused the request"
+             }) == "The proxy refused the request before contacting the upstream."
 
       # A pipeline's answer, a replaced response and a mock are told elsewhere.
       for exchange <- [
@@ -358,6 +372,59 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
           ] do
         assert HttpExchangeComponents.transport_upstream_text(exchange) == nil
       end
+    end
+
+    test "Transport has no Upstream line for an upstream a pipeline left uncalled",
+         %{conn: conn, tenant: tenant, rows: rows} do
+      refused =
+        create_http_exchange(tenant, %{
+          url: "https://up.example.test/refused",
+          upstream: "not_called",
+          termination: :proxy_refused
+        })
+
+      {:ok, view, _html} = live(conn, "/monitor")
+
+      for exchange <- [rows.not_called, refused] do
+        view
+        |> element("[data-row-id='#{exchange.id}'] .main-row-content")
+        |> render_click()
+      end
+
+      assert has_element?(view, "#exchange-termination-#{rows.not_called.id}")
+      refute has_element?(view, "#exchange-upstream-#{rows.not_called.id}")
+
+      assert has_element?(
+               view,
+               "#exchange-upstream-#{refused.id}",
+               "The proxy refused the request before contacting the upstream."
+             )
+
+      refute has_element?(view, "#exchange-upstream-#{refused.id} [data-upstream]")
+    end
+
+    test "the expanded Pipelines group says who answered, with no upstream pill",
+         %{conn: conn, tenant: tenant} do
+      pipeline = insert_pipeline(%{tenant_id: tenant.id, name: "Answer only"})
+
+      exchange =
+        create_http_exchange(tenant, %{
+          url: "https://up.example.test/answer-only",
+          upstream: "not_called",
+          answered_by: "pipeline",
+          applied_pipeline_ids: [pipeline.id]
+        })
+
+      {:ok, view, _html} = live(conn, "/monitor")
+
+      view
+      |> element("[data-row-id='#{exchange.id}'] .main-row-content")
+      |> render_click()
+
+      outcome = "#exchange-pipeline-outcome-#{exchange.id}"
+      assert has_element?(view, outcome, "Answered on the request by")
+      refute has_element?(view, "#{outcome} [data-upstream]")
+      refute has_element?(view, "#upstream-#{exchange.id}")
     end
 
     test "Pipelines names the pipeline and the step" do
@@ -371,7 +438,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
       }
 
       assert HttpExchangeComponents.pipeline_outcome_text(answered, info) ==
-               "Not called: answered on the request by step answer-hello of Demo 01."
+               "Answered on the request by step answer-hello of Demo 01."
 
       on_error = %{
         upstream: "failed",
@@ -407,8 +474,32 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabUpstreamTest do
       }
 
       assert HttpExchangeComponents.pipeline_outcome_text(fail_closed, info) ==
-               "Not called: step deny failed (blocked) and nothing answered, " <>
+               "Step deny failed (blocked) and nothing answered, " <>
                  "so the proxy answered 502."
+
+      # Without the error's step the failure still opens the sentence.
+      assert HttpExchangeComponents.pipeline_outcome_text(
+               %{upstream: "not_called", pipelines_applied: true},
+               info
+             ) == "A step failed and nothing answered, so the proxy answered 502."
+
+      # On error answering on the request is its own sentence, with nothing
+      # in front of it.
+      on_error_on_request = %{
+        upstream: "not_called",
+        on_error: "answered",
+        answered_by: "pipeline",
+        pipelines_applied: true,
+        pipeline_stop: %{
+          "answered_by" => %{"pipeline_id" => "p5", "step_id" => "answer-denied"},
+          "handled_by" => "p5",
+          "error" => %{"type" => "blocked", "step_id" => "deny"}
+        }
+      }
+
+      assert HttpExchangeComponents.pipeline_outcome_text(on_error_on_request, info) ==
+               "On error of Demo 05 answered the error from step deny (blocked) " <>
+                 "with step answer-denied."
 
       replaced = %{
         upstream: "replaced",

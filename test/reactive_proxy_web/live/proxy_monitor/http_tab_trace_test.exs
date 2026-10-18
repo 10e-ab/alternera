@@ -24,6 +24,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
   import ReactiveProxy.ListFixtures, only: [create_http_exchange: 2]
+  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
 
   alias ReactiveProxy.Proxy.TraceContext
   alias ReactiveProxy.ScopedEnv
@@ -229,11 +230,42 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
     end
 
     test "keeps the call links working beside it", ctx do
+      # A call whose own pipeline made a call: its Called by pipeline group
+      # and the Calls line in its Pipelines group. A trace of their own, so the
+      # setup's trace keeps its four members.
+      pipeline = insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Billing"})
+      top = create_http_exchange(ctx.tenant, %{url: "https://trace.example.test/top"})
+
+      middle =
+        create_http_exchange(ctx.tenant, %{
+          url: "https://billing.example.test/middle",
+          applied_pipeline_ids: [pipeline.id],
+          parent_exchange_id: top.id,
+          trace_id: top.id
+        })
+
+      create_http_exchange(ctx.tenant, %{
+        url: "https://ledger.example.test/bottom",
+        parent_exchange_id: middle.id,
+        trace_id: top.id
+      })
+
       {:ok, view, _html} = live(ctx.conn, "/monitor")
 
-      toggle_row(view, ctx.child.id)
-      assert has_element?(view, "#exchange-called-by-#{ctx.child.id}")
-      assert has_element?(view, "#exchange-calls-#{ctx.child.id}", "1 call")
+      toggle_row(view, middle.id)
+      assert has_element?(view, "#exchange-trace-#{middle.id}")
+
+      assert has_element?(
+               view,
+               "#exchange-called-by-section-#{middle.id}-content #exchange-called-by-#{middle.id}",
+               "GET /top"
+             )
+
+      assert has_element?(
+               view,
+               "#exchange-applied-pipelines-#{middle.id} #exchange-calls-#{middle.id}",
+               "1 call"
+             )
     end
 
     test "an exchange alone in a trace of its own id gets no trace panel", ctx do

@@ -66,6 +66,57 @@ defmodule ReactiveProxy.Proxy.ExchangeCalls do
     end
   end
 
+  @doc """
+  The exchange that made call `call_exchange_id` (its `parent_exchange_id`),
+  as `%{method: method, path: path}` for the call's "Called by pipeline"
+  link: the URL's path without scheme, host or query string.
+
+  The parent is older than its call, so the call's id is the upper id bound
+  that lets the read prune partitions. Nil, logged, when the parent cannot
+  be read: retention deleted it, or the read failed.
+  """
+  @spec parent_call(binary(), binary(), binary()) :: %{method: String.t(), path: String.t()} | nil
+  def parent_call(tenant_id, call_exchange_id, parent_exchange_id)
+      when is_binary(tenant_id) and is_binary(call_exchange_id) and
+             is_binary(parent_exchange_id) do
+    HttpExchange
+    |> Ash.Query.filter(
+      tenant_id == ^tenant_id and id == ^parent_exchange_id and id <= ^call_exchange_id
+    )
+    |> Ash.Query.select([:id, :method, :url])
+    |> Ash.read_one(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id)
+    |> case do
+      {:ok, %{method: method, url: url}} ->
+        %{method: to_string(method), path: url_path(url)}
+
+      {:ok, nil} ->
+        Logger.warning(
+          "The exchange #{parent_exchange_id} that made call #{call_exchange_id} of tenant " <>
+            "#{tenant_id} is not recorded (retention may have deleted it)"
+        )
+
+        nil
+
+      {:error, error} ->
+        Logger.warning(
+          "Could not read the exchange #{parent_exchange_id} that made call " <>
+            "#{call_exchange_id} of tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        nil
+    end
+  end
+
+  # A URL's path, without scheme, host or query string; "/" when it has none.
+  defp url_path(url) when is_binary(url) do
+    case URI.parse(url).path do
+      path when is_binary(path) and path != "" -> path
+      _none -> "/"
+    end
+  end
+
+  defp url_path(_url), do: "/"
+
   @doc "`count_calls/2` for one exchange: the number of calls it made."
   @spec count_calls_of(binary(), binary()) :: non_neg_integer()
   def count_calls_of(tenant_id, parent_exchange_id) do

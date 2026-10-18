@@ -2856,6 +2856,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
          loaded_exchange
          |> Map.put(:expanded, true)
          |> put_call_count(tenant_id)
+         |> put_parent_call(tenant_id)
          |> put_trace(tenant_id)}
 
       {:error, error} ->
@@ -2911,6 +2912,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     do: Map.put(exchange, :call_count, ExchangeCalls.count_calls_of(tenant_id, exchange.id))
 
   defp put_call_count(exchange, _tenant_id), do: Map.put(exchange, :call_count, 0)
+
+  # The exchange whose pipeline made this call, for the "Called by pipeline"
+  # group: its method and path, read with the call count when the row is
+  # expanded, never per table row. Nil when the exchange is not a call, or
+  # the parent cannot be read (`ExchangeCalls.parent_call/3` logs why); the
+  # link then names the parent by its id alone.
+  defp put_parent_call(%{parent_exchange_id: parent_id} = exchange, tenant_id)
+       when is_binary(parent_id) and is_binary(tenant_id),
+       do:
+         Map.put(
+           exchange,
+           :parent_call,
+           ExchangeCalls.parent_call(tenant_id, exchange.id, parent_id)
+         )
+
+  defp put_parent_call(exchange, _tenant_id), do: Map.put(exchange, :parent_call, nil)
 
   # The "Trace" chip's label: the trace's first 8 hex digits, whichever of
   # the three accepted forms the filter holds; an invalid value as typed.
@@ -3686,6 +3703,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
           loaded_exchange_with_user
           |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange_with_user))
           |> put_call_count(tenant_id)
+          |> put_parent_call(tenant_id)
           |> put_trace(tenant_id)
           |> ExchangePipelineChanges.put(current_user, tenant_id)
 

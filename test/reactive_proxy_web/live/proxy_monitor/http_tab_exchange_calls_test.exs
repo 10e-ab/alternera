@@ -5,15 +5,21 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
   A call a pipeline's Request step made is recorded with
   `parent_exchange_id` set to the exchange whose pipeline made it. The tab
   filters on it (`parent_exchange_id` in the URL, shown as a removable
-  "Calls of" chip), an expanded call links back to its parent ("Called by"),
-  and an expanded parent links to its calls ("N calls"), counted when the
-  row is expanded.
+  "Calls of" chip), an expanded call links back to its parent (the "Called
+  by pipeline" group, naming the parent by its method and path),
+  and an expanded parent links to its calls ("N calls", the Calls line of
+  its Pipelines group, under the outcome), counted when the row is
+  expanded.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
+  import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
   import ReactiveProxy.ListFixtures, only: [create_http_exchange: 2]
+  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
+
+  alias ReactiveProxy.Proxy.ExchangeCalls
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -28,7 +34,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
 
     # Created in order: exchange ids are UUIDv7, so the calls are newer than
     # their parent, as recorded calls always are.
-    parent = create_http_exchange(tenant, %{url: "https://calls.example.test/parent"})
+    # The calls are made by a pipeline's Request steps: the parent applied
+    # one, and its Pipelines group carries the Calls line.
+    pipeline = insert_pipeline(%{tenant_id: tenant.id, name: "Caller"})
+
+    parent =
+      create_http_exchange(tenant, %{
+        url: "https://calls.example.test/parent",
+        applied_pipeline_ids: [pipeline.id]
+      })
+
     plain = create_http_exchange(tenant, %{url: "https://calls.example.test/plain"})
 
     call_1 =
@@ -44,7 +59,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
       })
 
     {:ok,
-     conn: log_in_user(conn, user), parent: parent, plain: plain, call_1: call_1, call_2: call_2}
+     tenant: tenant,
+     conn: log_in_user(conn, user),
+     parent: parent,
+     plain: plain,
+     call_1: call_1,
+     call_2: call_2}
   end
 
   defp row(id), do: "[data-row-id='#{id}']"
@@ -141,8 +161,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
 
       toggle_row(view, ctx.parent.id)
-      assert has_element?(view, "#exchange-calls-#{ctx.parent.id}", "2 calls")
+
+      calls_line =
+        "#exchange-applied-pipelines-#{ctx.parent.id} #exchange-calls-line-#{ctx.parent.id}"
+
+      assert has_element?(view, calls_line, "Calls:")
+      assert has_element?(view, "#{calls_line} #exchange-calls-#{ctx.parent.id}", "2 calls")
       refute has_element?(view, "#exchange-called-by-#{ctx.parent.id}")
+      refute has_element?(view, "#exchange-call-links-#{ctx.parent.id}")
 
       view |> element("#exchange-calls-#{ctx.parent.id}") |> render_click()
 
@@ -156,9 +182,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
 
       toggle_row(view, ctx.call_1.id)
-      assert has_element?(view, "#exchange-called-by-#{ctx.call_1.id}", "Called by")
-      assert has_element?(view, "#exchange-called-by-#{ctx.call_1.id}", short(ctx.parent.id))
+
+      link =
+        "#exchange-called-by-section-#{ctx.call_1.id}-content #exchange-called-by-#{ctx.call_1.id}"
+
+      assert has_element?(view, link, "GET /parent")
+      assert has_element?(view, "#{link} code", short(ctx.parent.id))
+      refute has_element?(view, link, "Called by")
       refute has_element?(view, "#exchange-calls-#{ctx.call_1.id}")
+      refute has_element?(view, "#exchange-calls-line-#{ctx.call_1.id}")
 
       view |> element("#exchange-called-by-#{ctx.call_1.id}") |> render_click()
 
@@ -168,12 +200,90 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
       assert has_element?(view, "#id-filter[value='#{ctx.parent.id}']")
     end
 
+    test "calls of an exchange that names no pipeline still link from a Pipelines group",
+         ctx do
+      lone = create_http_exchange(ctx.tenant, %{url: "https://calls.example.test/lone"})
+
+      create_http_exchange(ctx.tenant, %{
+        url: "https://b.example.test/x",
+        parent_exchange_id: lone.id
+      })
+
+      {:ok, view, _html} = live(ctx.conn, "/monitor")
+
+      toggle_row(view, lone.id)
+
+      calls_line =
+        "#exchange-pipelines-section-#{lone.id}-content #exchange-calls-line-#{lone.id}"
+
+      assert has_element?(view, "#{calls_line} #exchange-calls-#{lone.id}", "1 call")
+      refute has_element?(view, "#exchange-applied-pipelines-#{lone.id}")
+    end
+
+    test "a call whose parent is gone names it by its id alone", ctx do
+      # Older than the call, as a parent is, but never recorded: retention
+      # deleted it.
+      gone_id = Uniq.UUID.uuid7()
+
+      orphan =
+        create_http_exchange(ctx.tenant, %{
+          url: "https://billing.example.test/orphan?page=2",
+          parent_exchange_id: gone_id
+        })
+
+      # The suite logs at :none; the warning is what this asserts on.
+      Logger.put_module_level(ExchangeCalls, :warning)
+      on_exit(fn -> Logger.delete_module_level(ExchangeCalls) end)
+
+      {:ok, view, _html} = live(ctx.conn, "/monitor")
+
+      log = capture_log(fn -> toggle_row(view, orphan.id) end)
+      assert log =~ "#{gone_id} that made call #{orphan.id}"
+
+      link = "#exchange-called-by-#{orphan.id}"
+      assert has_element?(view, link, "Called by")
+      assert has_element?(view, "#{link} code", short(gone_id))
+    end
+
     test "an exchange that is neither shows no call links", ctx do
       {:ok, view, _html} = live(ctx.conn, "/monitor")
 
       toggle_row(view, ctx.plain.id)
       assert has_element?(view, row(ctx.plain.id) <> "[data-expanded]")
       refute has_element?(view, "#exchange-call-links-#{ctx.plain.id}")
+      refute has_element?(view, "#exchange-calls-line-#{ctx.plain.id}")
+    end
+  end
+
+  describe "ExchangeCalls.parent_call/3" do
+    test "reads the parent's method and path, without host or query", ctx do
+      parent =
+        create_http_exchange(ctx.tenant, %{
+          method: "POST",
+          url: "https://sapi.example.test/translate-sapi/v1/translate?key=secret"
+        })
+
+      call = create_http_exchange(ctx.tenant, %{parent_exchange_id: parent.id})
+
+      assert ExchangeCalls.parent_call(ctx.tenant.id, call.id, parent.id) ==
+               %{method: "POST", path: "/translate-sapi/v1/translate"}
+    end
+
+    test "is nil, logged, for a parent that is not recorded", ctx do
+      # The suite logs at :none; the warning is what this asserts on.
+      Logger.put_module_level(ExchangeCalls, :warning)
+      on_exit(fn -> Logger.delete_module_level(ExchangeCalls) end)
+
+      log =
+        capture_log(fn ->
+          assert ExchangeCalls.parent_call(
+                   ctx.tenant.id,
+                   ctx.call_1.id,
+                   Uniq.UUID.uuid7()
+                 ) == nil
+        end)
+
+      assert log =~ "is not recorded"
     end
   end
 
