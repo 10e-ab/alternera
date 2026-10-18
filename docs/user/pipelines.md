@@ -2621,7 +2621,9 @@ pipeline before the call. The called pipeline reads an input as the
 source `{"in": "input", "name": "item_number"}`, as `${input.item_number}`
 in a template (`${input.item_number.<path>}` inside a JSON value), as an
 `input` condition in a choice or catch, and as `input.item_number` in a
-script. An input the Call step did not pass reads as missing. A called
+script. An input holds at most what a variable may; a larger value, or
+a source that cannot be read, fails the Call step with `input_error`.
+An input the Call step did not pass reads as missing. A called
 pipeline sees only the inputs its own caller passed, never those of the
 pipeline that called its caller. That includes [path
 parameters](#path-templates): a called pipeline reads none of its

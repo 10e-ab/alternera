@@ -136,6 +136,31 @@ defmodule ReactiveProxy.Pipelines.CallInputs do
   end
 
   @doc """
+  `:ok` when every resolved input holds at most `max_bytes` (a string by
+  its bytes, any other value as JSON, as a variable is measured), else
+  `{:error, message}` naming the first that holds more: a `from` location
+  can read a whole body, which a callee must not get unbounded.
+  """
+  @spec check_size(map(), pos_integer()) :: :ok | {:error, String.t()}
+  def check_size(inputs, max_bytes) do
+    Enum.find_value(inputs, :ok, fn {name, value} ->
+      bytes = size(value)
+
+      if bytes > max_bytes,
+        do: {:error, "input #{name} would hold #{bytes} bytes, over #{max_bytes}"}
+    end)
+  end
+
+  defp size(value) when is_binary(value), do: byte_size(value)
+
+  defp size(value) do
+    case Jason.encode(value) do
+      {:ok, json} -> byte_size(json)
+      {:error, _reason} -> value |> :erlang.term_to_binary() |> byte_size()
+    end
+  end
+
+  @doc """
   An input's value at `segments` inside it, as a variable is read:
   `{:ok, value}` or `:error` when it was not passed or the path leads
   nowhere.
@@ -201,5 +226,11 @@ defmodule ReactiveProxy.Pipelines.CallInputs do
 
   def settings_refs(_other), do: []
 
-  defp node_get(node, key), do: Map.get(node, key, Map.get(node, String.to_existing_atom(key)))
+  # A stored node has string keys, a node built in code atom keys.
+  defp node_get(node, key) do
+    case Map.fetch(node, key) do
+      {:ok, value} -> value
+      :error -> Map.get(node, String.to_existing_atom(key))
+    end
+  end
 end

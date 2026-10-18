@@ -20,6 +20,8 @@ defmodule ReactiveProxy.Pipelines.RunnerCallInputsTest do
   import ExUnit.CaptureLog
 
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Plugins.Location
+  alias ReactiveProxy.Settings
 
   defmodule StubCall do
     @moduledoc false
@@ -261,6 +263,31 @@ defmodule ReactiveProxy.Pipelines.RunnerCallInputsTest do
       assert request.headers["X-Item"] == "AB-12"
       assert request.headers["X-Callee-Path"] in [nil, ""]
       assert request.headers["X-Caller-Path"] == "AB-12"
+    end
+  end
+
+  describe "an input's size" do
+    test "a value over the variable cap fails the Call step with input_error", %{tenant: t} do
+      cache(t, [stored(t, "part", %{implementation: [copy("c", input("blob"), "X-Blob")]})])
+
+      # The cap is the tenant's body inspection size, at least 64 KiB.
+      cap = max(Settings.get_body_inspect_max_bytes(t), Location.max_var_bytes())
+
+      big = String.duplicate("x", cap + 1)
+      request = %{@request | headers: %{"X-Big" => big}}
+
+      p =
+        caller(t, %{
+          before: [
+            call("get", "part", [from("blob", %{"in" => "request_headers", "name" => "X-Big"})])
+          ]
+        })
+
+      result = quiet(fn -> Runner.run_request(p, request) end)
+
+      assert result.status == :error
+      assert result.error.type == "input_error"
+      assert result.error.message =~ "input blob"
     end
   end
 

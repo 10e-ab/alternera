@@ -4952,10 +4952,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # A callee runs its Before, own Implementation steps and After; its
   # pivot, when it holds one, is skipped (`prepare/2`'s `call`).
   defp run_callee(step, callee, frame, depth, context) do
-    case callee_inputs(step, frame, context) do
-      {:ok, inputs} ->
-        run_callee_flow(step, callee, frame, depth, inputs)
-
+    # Each input holds at most what a variable may (`var_bytes/1`).
+    with {:ok, inputs} <- callee_inputs(step, frame, context),
+         :ok <- CallInputs.check_size(inputs, var_bytes(tenant_of(frame))) do
+      run_callee_flow(step, callee, frame, depth, inputs)
+    else
       {:error, message} ->
         {:failed, step_error(step, frame, "input_error", message), frame}
     end
