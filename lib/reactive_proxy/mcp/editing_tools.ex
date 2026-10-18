@@ -2,7 +2,20 @@ defmodule ReactiveProxy.Mcp.EditingTools do
   @moduledoc """
   MCP tools that put an agent in a pipeline's or a test's shared editing draft
   (`ReactiveProxy.Editing.Session`) as a lease client: join, read what the
-  others did, apply operations, save, leave.
+  others did, apply operations, preview, save, leave.
+
+  ## Previewing a draft
+
+  `preview_editing_draft` runs `Pipelines.ApiActions.preview/3` on the
+  joined pipeline draft as it stands (`Editing.Document.to_stored/1`, every
+  field the draft's own), against `exchange_id`, else the stored
+  pipeline's linked exchange, else the draft's: what `preview_pipeline`
+  answers for a stored pipeline, masked for the caller.
+  `preview_editing_draft_outcomes` runs the same preview with
+  `outcomes_only: true`: whether it matched and what each step did,
+  without a value from the exchange. The assistant's conversation key gets
+  the first only when the tenant lets it read traffic, the second always
+  (`Assistant.ToolScope`). A test draft has no preview here.
 
   ## The token
 
@@ -21,10 +34,12 @@ defmodule ReactiveProxy.Mcp.EditingTools do
 
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
+  alias ReactiveProxy.Editing.Document
   alias ReactiveProxy.Editing.Kind
   alias ReactiveProxy.Editing.Session
   alias ReactiveProxy.Editing.Sessions
   alias ReactiveProxy.Mcp.ErrorLog
+  alias ReactiveProxy.Pipelines.ApiActions
 
   @body_fields ~w(request_text_body request_binary_body response_text_body response_binary_body)
   @body_cut 64 * 1024
@@ -192,6 +207,34 @@ defmodule ReactiveProxy.Mcp.EditingTools do
         end)
       end
     end
+
+    action :preview_editing_draft, :map do
+      description "Preview a joined pipeline draft against a recorded exchange."
+
+      argument :token, :string, allow_nil?: false, description: "From join_editing_session"
+
+      argument :exchange_id, :uuid,
+        description: "The recorded exchange to run against (default: the linked exchange)"
+
+      run fn input, context ->
+        preview_draft(context, input.arguments, "preview editing draft", [])
+      end
+    end
+
+    action :preview_editing_draft_outcomes, :map do
+      description "What each step of a joined pipeline draft does, without recorded values."
+
+      argument :token, :string, allow_nil?: false, description: "From join_editing_session"
+
+      argument :exchange_id, :uuid,
+        description: "The recorded exchange to run against (default: the linked exchange)"
+
+      run fn input, context ->
+        preview_draft(context, input.arguments, "preview editing draft outcomes",
+          outcomes_only: true
+        )
+      end
+    end
   end
 
   policies do
@@ -208,11 +251,46 @@ defmodule ReactiveProxy.Mcp.EditingTools do
              :apply_editing_ops,
              :commit_editing_session,
              :leave_editing_session,
-             :focus_editing_session
+             :focus_editing_session,
+             :preview_editing_draft,
+             :preview_editing_draft_outcomes
            ]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole,
                     roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
+  end
+
+  # ── preview ─────────────────────────────────────────────────────────────
+
+  # The draft is read from its session; the preview runs outside the
+  # session call, so a slow preview is not taken for a session that is gone.
+  defp preview_draft(context, arguments, operation, opts) do
+    with {:ok, snapshot} <-
+           with_session(context, arguments.token, operation, fn pid, _client_id ->
+             {:ok, Session.snapshot(pid)}
+           end),
+         :ok <- pipeline_draft(snapshot, operation) do
+      draft = Document.to_stored(snapshot.document)
+
+      {pipeline_id, exchange_id} =
+        case snapshot.document_id do
+          "new:" <> _ -> {nil, arguments[:exchange_id] || draft[:source_exchange_id]}
+          id -> {id, arguments[:exchange_id]}
+        end
+
+      ApiActions.preview(
+        %{pipeline_id: pipeline_id, exchange_id: exchange_id},
+        context,
+        Keyword.put(opts, :draft, draft)
+      )
+    end
+  end
+
+  defp pipeline_draft(%{kind: :pipeline}, _operation), do: :ok
+
+  defp pipeline_draft(%{kind: kind}, operation) do
+    ErrorLog.log(operation, {:not_a_pipeline_draft, kind})
+    {:error, "not_a_pipeline: only a pipeline draft has a preview"}
   end
 
   # ── join ────────────────────────────────────────────────────────────────

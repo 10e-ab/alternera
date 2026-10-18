@@ -285,7 +285,12 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     5. get_editing_changes (token, since_rev) returns what changed after
        since_rev: call it before each decision; every call keeps you in
        the draft for five minutes.
-    6. commit_editing_session saves the draft (refused as base_moved when
+    6. Before saving, preview_editing_draft (token, exchange_id optional:
+       the linked exchange by default) runs the draft as it stands against
+       a recorded exchange and shows what it does, as preview_pipeline
+       does for a saved pipeline; preview_editing_draft_outcomes shows only
+       the match and each step's outcome, without recorded values.
+    7. commit_editing_session saves the draft (refused as base_moved when
        the saved pipeline changed outside the draft: get the changes,
        decide, and commit again or tell the people). Then
        leave_editing_session.

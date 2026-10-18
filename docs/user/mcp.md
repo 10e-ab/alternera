@@ -140,7 +140,8 @@ no tenant, so its tools fail with their missing-tenant error. The same capabilit
 surfaces are compared under
 [what each role may do](members-and-proxy-users.md#what-each-role-may-do).
 
-The traffic and test tools, and `preview_pipeline`, return
+The traffic and test tools, `preview_pipeline` and
+`preview_editing_draft`, return
 [masked](recording.md#masking) values masked unless the key acts as
 `tenant_admin`.
 
@@ -192,7 +193,13 @@ its changes as they happen, under the name of its API key:
 4. `get_editing_changes` returns what changed since a revision; call it
    before each decision. A call every five minutes keeps the assistant in
    the draft; after that it leaves.
-5. `commit_editing_session` saves the draft as a new version, under the
+5. `preview_editing_draft` runs the draft as it stands against a
+   recorded exchange (the pipeline's linked one unless you name
+   another), as `preview_pipeline` does for a saved pipeline, so you see
+   what your changes do before saving. `preview_editing_draft_outcomes`
+   answers only whether it matched and what each step did, with no value
+   from the exchange.
+6. `commit_editing_session` saves the draft as a new version, under the
    API key's user; `leave_editing_session` leaves.
 
 Nothing is locked: when the assistant and a person change the same field,

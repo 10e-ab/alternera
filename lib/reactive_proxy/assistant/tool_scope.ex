@@ -55,6 +55,7 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     :create_test_from_exchange,
     # Runs a pipeline against a recorded exchange and returns what it saw.
     :preview_pipeline,
+    :preview_editing_draft,
     # Calls the real upstream and returns its answer, which may echo a
     # credential back.
     :run_pipeline_step,
@@ -129,6 +130,9 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     :focus_editing_session,
     :commit_editing_session,
     :leave_editing_session,
+    # A draft's preview without a recorded value: the match, each step's
+    # outcome and error type, how each phase stopped.
+    :preview_editing_draft_outcomes,
     :list_pipeline_versions,
     :list_test_versions,
     :list_settings_versions,

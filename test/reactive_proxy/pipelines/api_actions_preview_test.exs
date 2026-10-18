@@ -184,6 +184,50 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPreviewTest do
     assert Enum.any?(outcomes, &(&1[:outcome] == "branched"))
   end
 
+  test "outcomes_only: the match and each step's outcome, no recorded value",
+       %{exchange: exchange, context: context} do
+    args = %{
+      exchange_id: exchange.id,
+      host_pattern: "preview.example.test",
+      before: [Map.put(@header, "id", "add")],
+      implementation: [@upstream]
+    }
+
+    assert {:ok, result} = ApiActions.preview(args, context, outcomes_only: true)
+
+    assert result.match == %{matched?: true, host?: true, conditions: []}
+    assert [%{id: "add", plugin: "rewrite", outcome: "applied"} = step] = result.request.outcomes
+    refute Map.has_key?(step, :summary)
+    refute Map.has_key?(step, :error)
+    assert result.request.changed.headers_added == ["X-Added"]
+    assert result.request.changed.headers_removed == []
+    assert result.exchange == %{id: exchange.id}
+
+    # Nothing from the exchange: no head, no body, no URL.
+    encoded = Jason.encode!(result)
+    refute encoded =~ "orders/7"
+    refute encoded =~ "qty"
+    refute encoded =~ "application/json"
+    refute Map.has_key?(result.request, :before)
+    refute Map.has_key?(result.request, :after)
+  end
+
+  test "draft: its fields replace the stored pipeline's, a cleared one included",
+       %{tenant: tenant, exchange: exchange, context: context} do
+    pipeline = create_pipeline(tenant, %{before: [@header], implementation: [@upstream]})
+    draft = %{host_pattern: "preview.example.test", before: nil, implementation: [@upstream]}
+
+    assert {:ok, result} =
+             ApiActions.preview(
+               %{pipeline_id: pipeline.id, exchange_id: exchange.id, before: [@header]},
+               context,
+               draft: draft
+             )
+
+    assert result.request_outcomes == []
+    refute Map.has_key?(result.request.after.headers, "X-Added")
+  end
+
   describe "Preview.external/1" do
     test "a skipped body, an error and a binary body become plain data" do
       error = Error.new("failed", "no", step_id: "fail-1")

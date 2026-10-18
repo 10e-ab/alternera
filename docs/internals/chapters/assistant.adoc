@@ -215,15 +215,17 @@ reads the tenant's `assistant_data_access` for it (<<recording>>):
 |===
 | `assistant_data_access` | Tools | Masking
 
-| `:config_only` (default) | no traffic tools | (no traffic to mask)
+| `:config_only` (default) | no traffic tools; `preview_editing_draft_outcomes` | (no traffic to mask)
 | `:masked` | traffic tools offered | always masked
 | `:unmasked` | traffic tools offered | as for the user and the key's role
 |===
 
 For a conversation key `ToolScope` is an allowlist, since the agent's proxy
 tools run without a permission card: every MCP tool is in exactly one of
-`offered/0` (configuration work at the user's role), `traffic_tools/0`
-(offered at `:masked` and `:unmasked`) and `never_for_assistant/0`, and a
+`offered/0` (configuration work at the user's role, with
+`preview_editing_draft_outcomes`, a draft's preview that shows no
+recorded value), `traffic_tools/0` (offered at `:masked` and
+`:unmasked`, `preview_editing_draft` among them) and `never_for_assistant/0`, and a
 tool in none is not offered at all; `tool_scope_test.exs` fails until a
 new tool is classified, and a source scan fails for a tool that puts a
 minted secret into its result without being in the never list. Never
