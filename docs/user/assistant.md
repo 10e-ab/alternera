@@ -108,6 +108,11 @@ and, for an edit, the change. **Allow** lets that one action run; **Deny**
 refuses it and the agent continues without it. A card that is not answered
 within ten minutes is denied, and says so.
 
+A command or file tool you allow runs as the proxy's operating-system
+user: it can read what that user can read, its home folder included, and
+it sees the machine's proxy settings, including any user name and password
+written into a proxy address. Read the card's command before you allow it.
+
 Most of the proxy's own tools ask nothing first: at your role, the agent
 may create and change pipelines, tests, variables and auth profiles as you
 could through the API, and each call shows as a card in the conversation
