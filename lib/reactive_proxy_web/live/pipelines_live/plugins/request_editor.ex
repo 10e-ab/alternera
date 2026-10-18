@@ -124,6 +124,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
      |> assign_new(:editing_in, fn -> nil end)
      |> assign_new(:json_paths, fn -> %{} end)
      |> assign_new(:name_hints, fn -> %{} end)
+     |> assign_new(:steps_before, fn -> [] end)
      |> assign_new(:played_header_names, fn -> [] end)
      |> assign_new(:granted_proxy_users, fn -> [] end)
      |> assign_new(:statuses_text, fn -> nil end)
@@ -378,6 +379,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
 
   defp side(_settings), do: "request"
 
+  # What a Request with no To row does: among an Implementation's own steps
+  # its response is the one the flow makes; elsewhere it only keeps its
+  # outputs for the steps after it (`Pipelines.StepOutputs`).
+  defp empty_targets_note("answer"),
+    do: "No target: the call's status, body and Content-Type are the response this flow makes."
+
+  defp empty_targets_note(_side),
+    do:
+      "No target: nothing is written, and the call's body, status and headers are kept " <>
+        "for the steps after it to read (Step output)."
+
   # The URL as typed, checked as the plugin checks it: nil while it is
   # still only a scheme.
   defp url_error(url) when url in [nil, "", "http://", "https://"], do: nil
@@ -584,6 +596,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
               hints={@location_hints}
               target={@myself}
               input_class={@input_class}
+              steps_before={@steps_before}
             />
           </LocationPicker.grid>
         </div>
@@ -599,6 +612,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
           target={@myself}
           input_class={@input_class}
           select_class={@select_class}
+          empty_note={empty_targets_note(@side)}
         />
 
         <div>

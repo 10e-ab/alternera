@@ -1,7 +1,9 @@
 defmodule ReactiveProxy.Pipelines.StepVars do
   @moduledoc """
   The variables a step leaves (`vars` on its outcome, `Pipelines.Runner`)
-  as they are recorded and as they are shown.
+  as they are recorded and as they are shown, and its outputs (`outputs`,
+  `Pipelines.StepOutputs`), cut like variables (`cut/1`) and recorded with
+  their `headers` output redacted as headers.
 
   A variable is named like a header and treated like one: the tenant's
   header redaction (`ReactiveProxy.DataRedactor`) applies to its name when
@@ -77,6 +79,7 @@ defmodule ReactiveProxy.Pipelines.StepVars do
     entry =
       entry
       |> redact_vars(tenant_id, marks)
+      |> redact_outputs(tenant_id)
       |> redact_error(tenant_id, marks)
       |> redact_calls(tenant_id, marks)
       |> redact_summary_urls(tenant_id)
@@ -87,7 +90,10 @@ defmodule ReactiveProxy.Pipelines.StepVars do
           Map.put(
             acc,
             phase,
-            phase_entry |> redact_vars(tenant_id, marks) |> redact_calls(tenant_id, marks)
+            phase_entry
+            |> redact_vars(tenant_id, marks)
+            |> redact_outputs(tenant_id)
+            |> redact_calls(tenant_id, marks)
           )
 
         _ ->
@@ -107,6 +113,39 @@ defmodule ReactiveProxy.Pipelines.StepVars do
     do: %{entry | vars: redact_vars_map(vars, tenant_id, marks)}
 
   defp redact_vars(entry, _tenant_id, _marks), do: entry
+
+  # A step's outputs (`Pipelines.StepOutputs`): its `headers` are headers,
+  # each redacted by its own name, and its `body` is a body, redacted by the
+  # tenant's body patterns as the exchange's own is (a cut one in its head);
+  # the other outputs are values, not headers, whatever they are called.
+  defp redact_outputs(%{outputs: %{} = outputs} = entry, tenant_id) do
+    outputs =
+      outputs
+      |> update_present_value("headers", &redact_output_headers(&1, tenant_id))
+      |> update_present_value("body", &redact_output_body(&1, tenant_id))
+
+    %{entry | outputs: outputs}
+  end
+
+  defp redact_outputs(entry, _tenant_id), do: entry
+
+  defp update_present_value(map, key, fun) do
+    case Map.fetch(map, key) do
+      {:ok, value} when not is_nil(value) -> Map.put(map, key, fun.(value))
+      _absent -> map
+    end
+  end
+
+  defp redact_output_headers(%{} = headers, tenant_id),
+    do: DataRedactor.redact_headers(headers, tenant_id)
+
+  defp redact_output_headers(headers, _tenant_id), do: headers
+
+  defp redact_output_body(body, tenant_id) do
+    if cut?(body),
+      do: Map.put(body, "head", DataRedactor.redact_body(body["head"], tenant_id)),
+      else: redact_error_body(body, tenant_id)
+  end
 
   # What a failed step's To rows selected (`Runner.Error`'s `outputs`) is
   # keyed like the variables they would have written, and redacted alike.

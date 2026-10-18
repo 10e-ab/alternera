@@ -23,7 +23,10 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   repeated header's values joined with ", "), `body` (a Lua string, nil
   when the body is not held), `content_type` (or nil) and, for `req`,
   `query` (parameters by name, repeated ones joined); and `vars`, the
-  exchange's variables as JSON values. Luerl strings are Erlang binaries,
+  exchange's variables as JSON values; and `steps`, the outputs the
+  earlier steps of the pipeline left (`Pipelines.StepOutputs`), read only:
+  `steps["id"].body`, `.status`, `.headers[name]`, `.outputs[name]`, nil
+  for a step that did not run. Luerl strings are Erlang binaries,
   so a body's bytes go through unchanged, and it is never decoded for the
   script: JSON is the script's own business, through `json.decode` and
   `json.encode`, and XML through the `xml` table. A script changes none of
@@ -196,6 +199,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
           required(:mode) => :string | :value,
           optional(:own) => :req | :res,
           optional(:error) => map() | nil,
+          optional(:steps) => map(),
           optional(:call) => %{pid: pid(), ref: reference()} | nil,
           optional(:tenant_vars) => TenantVars.scope() | nil,
           optional(:allow_secret?) => boolean(),
@@ -362,6 +366,8 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
     {:ok, st} = :luerl.set_table_keys(["res"], res, st)
     {vars, st} = to_lua(json_object(env.vars), st, markers)
     {:ok, st} = :luerl.set_table_keys(["vars"], vars, st)
+    {steps, st} = steps_table(Map.get(env, :steps) || %{}, st, markers)
+    {:ok, st} = :luerl.set_table_keys(["steps"], steps, st)
 
     # The error a catch or On error handles; `error` is Lua's own function.
     {err, st} =
@@ -387,6 +393,34 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
 
     st
   end
+
+  # `steps`: the outputs the earlier steps of the pipeline left
+  # (`Pipelines.StepOutputs`), by step id, each step's outputs by name.
+  # Read only, at the top and in each step's entry: each is an empty table
+  # whose metatable reads from the data and refuses a write.
+  defp steps_table(steps, st, markers) do
+    {entries, st} =
+      Enum.map_reduce(steps, st, fn {id, values}, st ->
+        {data, st} = to_lua(json_object(values), st, markers)
+        {entry, st} = read_only(data, st)
+        {{id, entry}, st}
+      end)
+
+    {data, st} = :luerl_heap.alloc_table(entries, st)
+    read_only(data, st)
+  end
+
+  defp read_only(data, st) do
+    {refuse, st} = :luerl.encode(&__MODULE__.lua_read_only/2, st)
+    {mt, st} = :luerl_heap.alloc_table([{"__index", data}, {"__newindex", refuse}], st)
+    {table, st} = :luerl_heap.alloc_table([], st)
+    {table, :luerl_heap.set_metatable(table, mt, st)}
+  end
+
+  @doc false
+  # A write to `steps` or a step's entry in it.
+  def lua_read_only(_args, st),
+    do: lua_error("steps is read only: it holds what the earlier steps left", st)
 
   @typedoc """
   A record script's state between batches (`setup_records/3`): `tail`

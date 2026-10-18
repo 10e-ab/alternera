@@ -515,6 +515,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRequestTest do
       view |> element("##{@card}-to-1-remove") |> render_click()
       refute has_element?(view, "##{@card}-to-1")
     end
+
+    test "with no row, the step says its outputs are kept for the steps after it", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_step(view, "request")
+
+      if has_element?(view, "##{@card}-to-0"),
+        do: view |> element("##{@card}-to-0-remove") |> render_click()
+
+      assert has_element?(view, "##{@card}-to-empty", "kept for the steps after it")
+    end
   end
 
   test "the preview says what the step would call and as whom, and sends nothing", %{

@@ -1,6 +1,6 @@
-defmodule ReactiveProxy.Pipelines.StepOutputRedactionTest do
+defmodule ReactiveProxy.Pipelines.SavedStepOutputRedactionTest do
   @moduledoc """
-  A kept output's copy is redacted for its tenant (`StepOutputs.entry/2`),
+  A kept output's copy is redacted for its tenant (`SavedStepOutputs.entry/2`),
   so the request a stale output is compared with is redacted the same way:
   a redacted header or query value never reads as changed in the "what
   differs" list, for the upstream call and for a step's call alike.
@@ -13,7 +13,7 @@ defmodule ReactiveProxy.Pipelines.StepOutputRedactionTest do
   alias ReactiveProxy.PipelineFactory
   alias ReactiveProxy.Pipelines.Preview
   alias ReactiveProxy.Pipelines.PreviewUpstream
-  alias ReactiveProxy.Pipelines.StepOutputs
+  alias ReactiveProxy.Pipelines.SavedStepOutputs
 
   defmodule StubSender do
     @moduledoc false
@@ -87,7 +87,7 @@ defmodule ReactiveProxy.Pipelines.StepOutputRedactionTest do
     tenant: tenant
   } do
     called = run(pipeline(tenant, []), exchange(tenant), play: PreviewUpstream.key())
-    entry = StepOutputs.entry(called.played.played, %{tenant_id: tenant.id, source: "run"})
+    entry = SavedStepOutputs.entry(called.played.played, %{tenant_id: tenant.id, source: "run"})
 
     assert ["authorization", _] =
              Enum.find(entry["record"]["request"]["headers"], &(hd(&1) == "authorization"))
@@ -121,7 +121,7 @@ defmodule ReactiveProxy.Pipelines.StepOutputRedactionTest do
       ]
     }
 
-    entry = StepOutputs.entry(played, %{tenant_id: tenant.id})
+    entry = SavedStepOutputs.entry(played, %{tenant_id: tenant.id})
     assert entry["writes_kept"]
 
     [auth_var, result_var, auth_header, sig, body, at_path] =
@@ -148,7 +148,7 @@ defmodule ReactiveProxy.Pipelines.StepOutputRedactionTest do
       }
     }
 
-    entry = StepOutputs.entry(played, %{tenant_id: tenant.id})
+    entry = SavedStepOutputs.entry(played, %{tenant_id: tenant.id})
     [call] = entry["summary"]["calls"]
 
     refute call["url"] =~ "s3cret"
@@ -165,12 +165,12 @@ defmodule ReactiveProxy.Pipelines.StepOutputRedactionTest do
     }
 
     assert [[_location, "[REDACTED]"]] =
-             StepOutputs.entry(played, %{tenant_id: tenant.id})["writes"]
+             SavedStepOutputs.entry(played, %{tenant_id: tenant.id})["writes"]
   end
 
   test "redacting a copy adds no keys the message did not have", %{tenant: tenant} do
     record = %{"response" => %{"status" => 204}}
-    assert StepOutputs.redact_record(record, tenant.id) == record
+    assert SavedStepOutputs.redact_record(record, tenant.id) == record
   end
 
   test "a binary request body that changed is named as the change", %{tenant: tenant} do
@@ -184,7 +184,7 @@ defmodule ReactiveProxy.Pipelines.StepOutputRedactionTest do
     end
 
     called = run(pipeline(tenant, []), upstream.(<<0xFF, 1, 2>>), play: PreviewUpstream.key())
-    entry = StepOutputs.entry(called.played.played, %{tenant_id: tenant.id, source: "run"})
+    entry = SavedStepOutputs.entry(called.played.played, %{tenant_id: tenant.id, source: "run"})
 
     later =
       run(
@@ -197,16 +197,18 @@ defmodule ReactiveProxy.Pipelines.StepOutputRedactionTest do
   end
 
   test "the fingerprint is keyed" do
-    assert "hmac-sha256:" <> _ = StepOutputs.fingerprint(["GET"])
+    assert "hmac-sha256:" <> _ = SavedStepOutputs.fingerprint(["GET"])
   end
 
   test "the fingerprint depends on the values and their boundaries only" do
-    assert StepOutputs.fingerprint(["GET", "u", [{"a", "1"}], nil]) ==
-             StepOutputs.fingerprint(["GET", "u", [{"a", "1"}], nil])
+    assert SavedStepOutputs.fingerprint(["GET", "u", [{"a", "1"}], nil]) ==
+             SavedStepOutputs.fingerprint(["GET", "u", [{"a", "1"}], nil])
 
-    refute StepOutputs.fingerprint(["ab", "c"]) == StepOutputs.fingerprint(["a", "bc"])
-    refute StepOutputs.fingerprint([nil]) == StepOutputs.fingerprint([""])
-    refute StepOutputs.fingerprint([[{"a", "b"}]]) == StepOutputs.fingerprint([[{"ab", ""}]])
+    refute SavedStepOutputs.fingerprint(["ab", "c"]) == SavedStepOutputs.fingerprint(["a", "bc"])
+    refute SavedStepOutputs.fingerprint([nil]) == SavedStepOutputs.fingerprint([""])
+
+    refute SavedStepOutputs.fingerprint([[{"a", "b"}]]) ==
+             SavedStepOutputs.fingerprint([[{"ab", ""}]])
   end
 
   test "a body kept as base64 is redacted by its bytes", %{tenant: tenant} do
@@ -222,7 +224,7 @@ defmodule ReactiveProxy.Pipelines.StepOutputRedactionTest do
     }
 
     %{"response" => %{"body" => %{"base64" => kept}}} =
-      StepOutputs.redact_record(record, tenant.id)
+      SavedStepOutputs.redact_record(record, tenant.id)
 
     decoded = Base.decode64!(kept)
 
@@ -240,7 +242,7 @@ defmodule ReactiveProxy.Pipelines.StepOutputRedactionTest do
     }
 
     shown =
-      StepOutputs.shown(
+      SavedStepOutputs.shown(
         entry,
         %{
           fingerprint: "sha256:new",
@@ -259,7 +261,7 @@ defmodule ReactiveProxy.Pipelines.StepOutputRedactionTest do
 
     test "a variable a header row wrote is kept redacted as that header", %{tenant: tenant} do
       entry =
-        StepOutputs.entry(
+        SavedStepOutputs.entry(
           played(
             [
               {%{in: :vars, name: "auth_var"}, "Bearer t0ken"},
@@ -286,7 +288,7 @@ defmodule ReactiveProxy.Pipelines.StepOutputRedactionTest do
       big = String.duplicate("y", 70_000)
 
       entry =
-        StepOutputs.entry(
+        SavedStepOutputs.entry(
           played(
             [{%{in: :vars, name: "body"}, big}, {%{in: :vars, name: "status"}, 200}],
             %{}
@@ -297,8 +299,8 @@ defmodule ReactiveProxy.Pipelines.StepOutputRedactionTest do
       refute entry["writes_kept"]
       assert entry["writes_partial"]
       assert entry["writes"] == [[%{"in" => "vars", "name" => "status"}, 200]]
-      assert {:ok, [{%{in: :vars, name: "status"}, 200}]} = StepOutputs.writes(entry)
-      assert StepOutputs.shown(entry, %{}).writes_partial?
+      assert {:ok, [{%{in: :vars, name: "status"}, 200}]} = SavedStepOutputs.writes(entry)
+      assert SavedStepOutputs.shown(entry, %{}).writes_partial?
     end
   end
 end

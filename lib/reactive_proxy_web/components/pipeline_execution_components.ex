@@ -1727,7 +1727,9 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   (`vars` on its entries, `Pipelines.StepVars`): masked under
   `vars_scope` when one is given (the tenant id, as the executions views
   mask everything), or as they come when the caller masked them already
-  (the editor's preview, `Pipelines.Preview.mask/2`).
+  (the editor's preview, `Pipelines.Preview.mask/2`). Its outputs
+  (`outputs` on its entries, `Pipelines.StepOutputs`) are shown the same
+  way, the `headers` output's entries masked each as its header.
 
   The entries are the nodes of the pipeline's tree in walk order: each is
   indented by its depth (`path`, `Pipelines.Node`), a step of On error is
@@ -1741,7 +1743,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   A step whose plugin reaches outside the proxy (`side_effect?/0`,
   `Pipelines.Catalogue.side_effect?/1`) carries a muted globe beside its
   plugin's name. In the editor's preview such a step may have a saved
-  output (`saved_output` in its summary, `Pipelines.StepOutputs.shown/2`),
+  output (`saved_output` in its summary, `Pipelines.SavedStepOutputs.shown/2`),
   which is never listed as a summary entry, nor is the call's
   `fingerprint`; the caller renders it in `step_controls`, a slot rendered
   under each such row that has a step id (`controls_for` narrows it to
@@ -1984,6 +1986,41 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             <pre class="mt-1 font-mono text-xs text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-2 max-h-96 overflow-auto whitespace-pre-wrap break-all">{var.fold.pretty}</pre>
           </details>
         </div>
+        <%!-- The values the step left for the later steps of its pipeline
+             (`Pipelines.StepOutputs`), shown and folded as the variables
+             are: no icon, so nothing here trips the stream carve-out. --%>
+        <div
+          :if={row.outputs != []}
+          id={"#{@id}-#{row.position}-outputs"}
+          class="mt-1 ml-4 text-xs"
+        >
+          <span class="text-gray-600 dark:text-gray-300">Outputs</span>
+          <span
+            :for={output <- row.outputs}
+            :if={output.fold == nil}
+            data-output={output.name}
+            class="ml-1 font-mono text-gray-600 dark:text-gray-300 break-all"
+          >
+            {output.name} = {output.text}
+          </span>
+          <details
+            :for={output <- row.outputs}
+            :if={output.fold}
+            data-output={output.name}
+            data-output-kind={output.fold.kind}
+            phx-mounted={JS.ignore_attributes(["open"])}
+            class="mt-1"
+          >
+            <summary class="cursor-pointer select-none font-mono text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
+              {output.name}
+              <span class="ml-1 px-1 py-0.5 rounded font-sans font-medium bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300">
+                {output.fold.kind}
+              </span>
+              <span class="ml-1 font-sans text-gray-500 dark:text-gray-400">{output.fold.size}</span>
+            </summary>
+            <pre class="mt-1 font-mono text-xs text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-2 max-h-96 overflow-auto whitespace-pre-wrap break-all">{output.fold.pretty}</pre>
+          </details>
+        </div>
         <div
           :if={row.response}
           id={"#{@id}-#{row.position}-response"}
@@ -2108,7 +2145,8 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       skipped: List.wrap(detail(step, :skipped_entries)),
       response: response,
       bodies: bodies,
-      vars: step |> shown_vars(assigns.vars_scope, marks) |> Enum.map(&folded_var/1)
+      vars: step |> shown_vars(assigns.vars_scope, marks) |> Enum.map(&folded_var/1),
+      outputs: step |> shown_outputs(assigns.vars_scope) |> Enum.map(&folded_var/1)
     }
   end
 
@@ -2154,7 +2192,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
   @doc """
   What a step that reaches outside uses in the editor's preview, from its
-  `saved_output` (`Pipelines.StepOutputs.shown/2`, nil for none): `"dry"`
+  `saved_output` (`Pipelines.SavedStepOutputs.shown/2`, nil for none): `"dry"`
   (no output: its dry run writes nothing), `"dropped"` (the output's writes
   were too large to keep), `"partial"` (some of its writes were, the rest
   are used), `"stale"` (the call it resolves now differs),
@@ -2250,7 +2288,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     end
   end
 
-  # A saved output a dry-run step wrote (`Pipelines.StepOutputs.shown/2`),
+  # A saved output a dry-run step wrote (`Pipelines.SavedStepOutputs.shown/2`),
   # from the head's summary or a body phase's.
   defp saved_output(summaries) do
     Enum.find_value(summaries, fn
@@ -2339,6 +2377,33 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       vars ->
         tenant_id = if is_binary(scope), do: scope
         vars |> StepVars.shown(tenant_id, scope, marks) |> Enum.sort()
+    end
+  end
+
+  # The step's outputs (`Pipelines.StepOutputs`) after its last phase that
+  # left them, sorted by name, as text: each a value, masked under `scope`
+  # as a variable is (`StepVars.shown/4`), and the `headers` output's
+  # entries each as the header it is.
+  defp shown_outputs(step, scope) do
+    outputs =
+      [step | Enum.map([:request_body, :response, :response_body], &detail(step, &1))]
+      |> Enum.filter(&is_map/1)
+      |> Enum.map(&detail(&1, :outputs))
+      |> Enum.filter(&(is_map(&1) and map_size(&1) > 0))
+      |> List.last()
+
+    marks = %{"headers" => "*"}
+
+    case outputs do
+      nil ->
+        []
+
+      outputs when scope == nil ->
+        outputs |> StepVars.shown(nil, :unmasked, marks) |> Enum.sort()
+
+      outputs ->
+        tenant_id = if is_binary(scope), do: scope
+        outputs |> StepVars.shown(tenant_id, scope, marks) |> Enum.sort()
     end
   end
 

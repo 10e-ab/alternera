@@ -73,7 +73,9 @@ defmodule ReactiveProxy.Plugins.ValidateTest do
   describe "the body phase" do
     test "a matching body passes, unchanged" do
       body = ~s({"texts": ["a", "b"]})
-      assert {:ok, ^body, %{validated: true}} = Validate.request_body(body, init!(), %{})
+
+      assert {:ok, ^body, %{validated: true}, %{values: %{"valid" => true, "errors" => []}}} =
+               Validate.request_body(body, init!(), %{})
     end
 
     test "a body that does not match fails validation, naming where and never the value" do

@@ -40,8 +40,9 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
       select's `proxy_user_condition[<key>]`);
     * `update_condition_operator` (a select named `operator_<key>`);
     * `update_condition_field` (an input named `condition[<key>][<field>]`,
-      `_target` naming it: the fields of the `var` (with its `path`), `response_status`,
-      `response_header` and `error` types);
+      `_target` naming it: the fields of the `var` (with its `path`), `step`
+      (`id`, `output`, `key`, `path`), `response_status`, `response_header`
+      and `error` types);
     * `toggle_condition` (`key`), with `enabled_toggle?`;
     * `remove_condition` (`key`).
 
@@ -91,6 +92,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
 
   @node_types [
     {"Variable", "var"},
+    {"Step Output", "step"},
     {"Response Status", "response_status"},
     {"Response Header", "response_header"},
     {"Error", "error"}
@@ -111,6 +113,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
     {"Equals", "equals"},
     {"Not equals", "not_equals"},
     {"Exists", "exists"},
+    {"Not empty", "not_empty"},
     {"Contains", "contains"},
     {"Regex", "regex"}
   ]
@@ -280,6 +283,9 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
   def default_condition("var", _name_key),
     do: %{"type" => "var", "name" => "", "operator" => "equals", "value" => ""}
 
+  def default_condition("step", _name_key),
+    do: %{"type" => "step", "id" => "", "output" => "", "operator" => "equals", "value" => ""}
+
   def default_condition("response_status", _name_key),
     do: %{"type" => "response_status", "operator" => "class", "value" => "5xx"}
 
@@ -363,6 +369,11 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
   attr :errors, :map, default: %{}
   attr :editing_field, :string, default: nil
 
+  attr :steps_before, :list,
+    default: [],
+    doc:
+      "the earlier steps a `step` condition may read, `%{id, outputs}` (`EditorTree.steps_before/2`)"
+
   slot :status, doc: "rendered beside a row's type with `{key, condition}`"
   slot :presence, doc: "rendered over a row with `{key, condition}`, with `editing_field`"
 
@@ -380,7 +391,8 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         name_suggestions: assigns.name_suggestions,
         errors: assigns.errors,
         target: assigns.target,
-        proxy_user_options: assigns.proxy_user_options
+        proxy_user_options: assigns.proxy_user_options,
+        steps_before: assigns.steps_before
       })
 
     ~H"""
@@ -456,6 +468,9 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
     do: [{"phx-keyup", "update_condition"}, {"phx-debounce", "300"}]
 
   defp text_event_attrs(_blur), do: [{"phx-blur", "update_condition"}]
+
+  # Operators that compare with no value: the value field is hidden.
+  defp valueless?(operator), do: operator in ["exists", "not_empty"]
 
   # The operator a select shows: the stored one as `Matching` reads it, else
   # the type's default.
@@ -805,7 +820,105 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         default="equals"
       />
       <.field_input
-        :if={Map.get(@condition, "operator", "equals") != "exists"}
+        :if={not valueless?(Map.get(@condition, "operator", "equals"))}
+        key={@key}
+        field="value"
+        condition={@condition}
+        opts={@opts}
+        label="Value"
+        placeholder="value"
+      />
+    </div>
+    """
+  end
+
+  # An earlier step's output (`Pipelines.StepOutputs`): the step and the
+  # output picked from `steps_before`, a key for an output that takes one
+  # (a header, a named output), a path inside it, then as a variable.
+  defp fields(%{condition: %{"type" => "step"}} = assigns) do
+    steps = assigns.opts.steps_before
+    id = to_text(Map.get(assigns.condition, "id"))
+    output = to_text(Map.get(assigns.condition, "output"))
+    outputs = Enum.find_value(steps, [], &(&1.id == id && &1.outputs))
+    meta = Enum.find(outputs, &(&1.name == output))
+
+    assigns =
+      assign(assigns,
+        operators: @var_operators,
+        step_options:
+          choices(
+            Enum.map(steps, &{&1.id, &1.id}),
+            id,
+            "Pick a step",
+            "not a step before this one"
+          ),
+        output_options:
+          choices(
+            Enum.map(outputs, &{&1.label, &1.name}),
+            output,
+            "Pick an output",
+            "not an output of this step"
+          ),
+        keyed?: if(meta, do: meta.keyed?, else: is_binary(Map.get(assigns.condition, "key"))),
+        key_label: if(output == "headers", do: "Header name", else: "Output name"),
+        no_steps?: steps == [] and id == ""
+      )
+
+    ~H"""
+    <p
+      :if={@no_steps?}
+      id={"#{@opts.prefix}#{@key}-no-steps"}
+      class="mb-2 text-xs text-gray-500 dark:text-gray-300"
+    >
+      No step before this one leaves an output to read.
+    </p>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <.field_select
+        key={@key}
+        field="id"
+        condition={@condition}
+        opts={@opts}
+        label="Step"
+        options={@step_options}
+        default=""
+      />
+      <.field_select
+        key={@key}
+        field="output"
+        condition={@condition}
+        opts={@opts}
+        label="Output"
+        options={@output_options}
+        default=""
+      />
+      <.field_input
+        :if={@keyed?}
+        key={@key}
+        field="key"
+        condition={@condition}
+        opts={@opts}
+        label={@key_label}
+        placeholder={if @key_label == "Header name", do: "e.g. etag", else: "name"}
+      />
+      <.field_input
+        key={@key}
+        field="path"
+        condition={@condition}
+        opts={@opts}
+        label="Path inside it"
+        placeholder="path, e.g. items.0.sku (optional)"
+      />
+      <.field_select
+        key={@key}
+        field="operator"
+        condition={@condition}
+        opts={@opts}
+        label="Operator"
+        options={@operators}
+        default="equals"
+      />
+      <.field_input
+        :if={not valueless?(Map.get(@condition, "operator", "equals"))}
         key={@key}
         field="value"
         condition={@condition}
@@ -866,7 +979,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         default="equals"
       />
       <.field_input
-        :if={Map.get(@condition, "operator", "equals") != "exists"}
+        :if={not valueless?(Map.get(@condition, "operator", "equals"))}
         key={@key}
         field="value"
         condition={@condition}
@@ -923,7 +1036,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         default="equals"
       />
       <.field_input
-        :if={Map.get(@condition, "operator", "equals") != "exists"}
+        :if={not valueless?(Map.get(@condition, "operator", "equals"))}
         key={@key}
         field="value"
         condition={@condition}
@@ -1082,6 +1195,16 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
       </option>
     </select>
     """
+  end
+
+  # A select's options with what is stored: a placeholder while nothing
+  # is picked, the stored value marked when it is not one of them.
+  defp choices(options, "", placeholder, _unoffered), do: [{placeholder, ""} | options]
+
+  defp choices(options, stored, _placeholder, unoffered) do
+    if Enum.any?(options, &(elem(&1, 1) == stored)),
+      do: options,
+      else: options ++ [{"#{stored} (#{unoffered})", stored}]
   end
 
   defp to_text(nil), do: ""

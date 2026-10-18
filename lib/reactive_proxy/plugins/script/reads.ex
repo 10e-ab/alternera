@@ -19,16 +19,31 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
   needed and did not get. A script that does not parse is `unknown` too
   (`init/1` refuses it anyway).
 
+  `steps.<id>.<output>` and `steps["<id>"].<output>` (`Plugins.Script`'s
+  read-only `steps` table, `Pipelines.StepOutputs`) are recorded as
+  `"steps.<id>.<output>"`, and `steps.<id>` used whole as `"steps.<id>"`
+  (any output of it), so the runner keeps only the outputs later steps
+  read. `steps` reached in a way the walk cannot follow (`steps[k]`,
+  `local s = steps`, `steps` passed to a function) and the indirect names
+  set `steps_unknown`: the script may read any step's output. It does not
+  make the result `unknown`: reading a step output reads no body.
+
   The result is plain data, part of the step's prepared settings: the
   compiler embeds it, and no request parses anything.
   """
 
   @typedoc """
   The fields of `req` and `res` the script names (`"req.body"`,
-  `"res.headers"`), and `"vars"` when it uses the variables, sorted, and
-  whether it reaches them in a way the walk cannot follow.
+  `"res.headers"`), `"vars"` when it uses the variables and the step
+  outputs it reads (`"steps.<id>.<output>"`), sorted; whether it reaches
+  `req` or `res` in a way the walk cannot follow (`unknown`), and
+  `steps_unknown: true`, present only then, when it so reaches `steps`.
   """
-  @type t :: %{fields: [String.t()], unknown: boolean()}
+  @type t :: %{
+          required(:fields) => [String.t()],
+          required(:unknown) => boolean(),
+          optional(:steps_unknown) => true
+        }
 
   @bases ["req", "res"]
   @indirect ~w(_G _ENV rawget rawset rawequal load loadstring dofile require getfenv setfenv debug)
@@ -48,8 +63,10 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
   def analyse(source) do
     case parse(source) do
       {:ok, chunk} ->
-        {fields, unknown} = walk(chunk, {MapSet.new(), false})
-        %{fields: fields |> MapSet.to_list() |> Enum.sort(), unknown: unknown}
+        {fields, unknown, steps_unknown} = walk(chunk, {MapSet.new(), false, false})
+
+        result = %{fields: fields |> MapSet.to_list() |> Enum.sort(), unknown: unknown}
+        if steps_unknown, do: Map.put(result, :steps_unknown, true), else: result
 
       :error ->
         %{fields: [], unknown: true}
@@ -260,10 +277,26 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
     walk_suffix(suffix, acc)
   end
 
+  # `steps.id.output…` / `steps["id"].output…`: the step and the output.
+  defp walk({:., _line, {:NAME, _name_line, "steps"}, suffix}, acc) do
+    acc =
+      case {first_field(suffix), second_field(suffix)} do
+        {{:ok, id}, {:ok, output}} -> record(acc, "steps.#{id}.#{output}")
+        {{:ok, id}, _whole_or_computed} -> record(acc, "steps.#{id}")
+        {:error, _second} -> steps_unknown(acc)
+      end
+
+    walk_suffix(suffix, acc)
+  end
+
   defp walk({:., _line, prefix, suffix}, acc), do: walk_suffix(suffix, walk(prefix, acc))
 
-  defp walk({:NAME, _line, name}, acc) when name in @bases or name in @indirect,
-    do: unknown(acc)
+  defp walk({:NAME, _line, name}, acc) when name in @bases, do: unknown(acc)
+
+  defp walk({:NAME, _line, name}, acc) when name in @indirect,
+    do: acc |> unknown() |> steps_unknown()
+
+  defp walk({:NAME, _line, "steps"}, acc), do: steps_unknown(acc)
 
   defp walk({:NAME, _line, "vars"}, acc), do: record(acc, "vars")
 
@@ -287,6 +320,11 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
   defp first_field({:key_field, _line, {:LITERALSTRING, _l, field}}), do: {:ok, field}
   defp first_field(_other), do: :error
 
-  defp record({fields, unknown}, field), do: {MapSet.put(fields, field), unknown}
-  defp unknown({fields, _unknown}), do: {fields, true}
+  # The field after the first of a chain: `:none` when there is none.
+  defp second_field({:., _line, _first, rest}), do: first_field(rest)
+  defp second_field(_single), do: :none
+
+  defp record({fields, unknown, steps}, field), do: {MapSet.put(fields, field), unknown, steps}
+  defp unknown({fields, _unknown, steps}), do: {fields, true, steps}
+  defp steps_unknown({fields, unknown, _steps}), do: {fields, unknown, true}
 end

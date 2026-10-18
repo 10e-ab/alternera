@@ -3,14 +3,14 @@ defmodule ReactiveProxy.Plugins.RequestRunTest do
   A Request step in the editor's preview: the fingerprint of the call it
   resolves, the one step a preview runs for real (`run_step_id`), the record
   such a call returns, the saved output a dry run writes
-  (`Pipelines.StepOutputs`), and a call live traffic recorded replayed.
+  (`Pipelines.SavedStepOutputs`), and a call live traffic recorded replayed.
 
   async: false — the forward side is stubbed through the application env.
   """
   use ExUnit.Case, async: false
 
   alias ReactiveProxy.Pipelines.Runner
-  alias ReactiveProxy.Pipelines.StepOutputs
+  alias ReactiveProxy.Pipelines.SavedStepOutputs
   alias ReactiveProxy.Plugins.Request
   alias ReactiveProxy.Plugins.Transform
 
@@ -178,13 +178,13 @@ defmodule ReactiveProxy.Plugins.RequestRunTest do
                Request.fingerprint(call_with(""))
     end
 
-    test "StepOutputs hashes a handle part as its bytes, and the other parts as before",
+    test "SavedStepOutputs hashes a handle part as its bytes, and the other parts as before",
          %{dir: dir} do
       path = Path.join(dir, "part")
       File.write!(path, "body bytes")
 
-      assert StepOutputs.fingerprint(["a", {:file, path, 10}, nil]) ==
-               StepOutputs.fingerprint(["a", "body bytes", nil])
+      assert SavedStepOutputs.fingerprint(["a", {:file, path, 10}, nil]) ==
+               SavedStepOutputs.fingerprint(["a", "body bytes", nil])
     end
 
     # The file holds the client's body as it came: a stamp-like token in it
@@ -251,7 +251,7 @@ defmodule ReactiveProxy.Plugins.RequestRunTest do
     # Computed before the HMAC was fed part by part: a saved output's
     # fingerprint must not change under it.
     test "the other parts hash as they always have" do
-      assert StepOutputs.fingerprint(["POST", nil, [{"accept", "a/b"}], "x"]) ==
+      assert SavedStepOutputs.fingerprint(["POST", nil, [{"accept", "a/b"}], "x"]) ==
                "hmac-sha256:5fccfea463ed0469242398cfab9d11876c66c25f4756c97c009cc3829bddd5d7"
     end
   end
@@ -315,7 +315,7 @@ defmodule ReactiveProxy.Plugins.RequestRunTest do
         |> get_in([:summary, :played])
 
       played
-      |> StepOutputs.entry(%{tenant_id: nil, source: "run"})
+      |> SavedStepOutputs.entry(%{tenant_id: nil, source: "run"})
       |> Map.merge(overrides)
     end
 
@@ -394,6 +394,68 @@ defmodule ReactiveProxy.Plugins.RequestRunTest do
       refute outcome(result, "a").summary.saved_output.writes_kept?
     end
 
+    # Decision 2A (spec 056 S2): the replay fills the step's outputs too, so
+    # a Script after a Request with no target reads them in a preview.
+    test "a dry run fills the step's outputs from it, for the steps after it" do
+      entry = saved()
+      flush_calls()
+
+      reader = %{
+        "plugin" => "script",
+        "id" => "read",
+        "settings" => %{
+          "source" => ~s|return steps.a.body.text .. "/" .. steps.a.status|,
+          "target" => %{"in" => "vars", "name" => "read"}
+        }
+      }
+
+      result =
+        run([step("a", settings(%{"targets" => []}) |> Map.delete("target")), reader], %{
+          dry_run?: true,
+          step_outputs: %{"a" => entry}
+        })
+
+      refute_received {:called, _}
+      assert var(result, "read") == "hej/200"
+
+      # A record whose body was cut gives no body output, and says so.
+      cut = put_in(entry, ["record", "response", "body", "truncated"], true)
+
+      result =
+        run([step("a", settings(%{"targets" => []}) |> Map.delete("target")), reader], %{
+          dry_run?: true,
+          step_outputs: %{"a" => cut}
+        })
+
+      assert outcome(result, "a").summary.saved_output.body_output == false
+      assert %{outcome: :failed} = outcome(result, "read")
+    end
+
+    test "a saved response's repeated header reads as a live one does, joined" do
+      entry =
+        saved()
+        |> update_in(["record", "response", "headers"], fn headers ->
+          headers ++ [["Set-Cookie", "a=1"], ["set-cookie", "b=2"], ["broken"]]
+        end)
+
+      reader = %{
+        "plugin" => "script",
+        "id" => "read",
+        "settings" => %{
+          "source" => ~s|return steps.a.headers["set-cookie"]|,
+          "target" => %{"in" => "vars", "name" => "cookies"}
+        }
+      }
+
+      result =
+        run([step("a", settings(%{"targets" => []}) |> Map.delete("target")), reader], %{
+          dry_run?: true,
+          step_outputs: %{"a" => entry}
+        })
+
+      assert var(result, "cookies") == "a=1, b=2"
+    end
+
     test "live traffic ignores saved outputs" do
       entry = saved()
       flush_calls()
@@ -411,7 +473,7 @@ defmodule ReactiveProxy.Plugins.RequestRunTest do
         |> outcome("a")
         |> get_in([:summary, :played])
 
-      entry = StepOutputs.entry(played, %{tenant_id: nil})
+      entry = SavedStepOutputs.entry(played, %{tenant_id: nil})
       refute entry["writes_kept"]
       assert entry["writes"] == nil
       assert entry["writes_bytes"] > 64 * 1024

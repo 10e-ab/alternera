@@ -313,7 +313,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
 
     # (`:drop_step_output`, not `:forget_step_output`: that is the generic
     # action below, which calls this one.)
-    # Saving and dropping a played step's output (`Pipelines.StepOutputs`).
+    # Saving and dropping a played step's output (`Pipelines.SavedStepOutputs`).
     # Neither is an edit of the definition: no validation, no cache
     # clearing (the compiled pipelines do not hold outputs, so nothing is
     # recompiled), no version (`ignore_actions` above). Same write policy
@@ -749,7 +749,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       public? false
     end
 
-    # The outputs of the pipeline's played steps (`Pipelines.StepOutputs`),
+    # The outputs of the pipeline's played steps (`Pipelines.SavedStepOutputs`),
     # keyed by step id: what a step that reaches outside wrote when it ran
     # for real, which a later preview feeds to the steps after it. A cache
     # of real calls, not part of the definition: not in versions, not

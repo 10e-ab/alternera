@@ -7,6 +7,7 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   require Logger
 
   alias ReactiveProxy.Pipelines.AllowedMethods
+  alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Plugins.JsonPath
 
@@ -299,7 +300,12 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   On error was handling when it failed itself, each with an optional path
   inside it
   (`${error.response.body.error.message}`), read as a variable with a
-  path is. A value without `${` or `{{` is returned as it
+  path is; and `${steps.<id>.<output>}`, an earlier step's output in the
+  scope `data[:pipeline_steps]` holds (`Pipelines.StepOutputs`), with an
+  optional key or JSON path after it
+  (`${steps.langs.headers.etag}`, `${steps.part.body.value.0.No}`), read
+  as a variable is; substituted last, so no other placeholder's value is
+  read as one. A value without `${` or `{{` is returned as it
   came: most rewritten header values are literals, and the replacement
   passes cost more than the rest of a header rewrite together.
 
@@ -345,6 +351,7 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
     |> String.replace("${method}", fn _ -> request_fact(:method, data) end)
     |> String.replace("${path}", fn _ -> request_fact(:path, data) end)
     |> substitute_allowed_methods(data)
+    |> substitute_step_outputs(data[:pipeline_steps])
   end
 
   # Computed only for a template that names it, and once however often it
@@ -353,6 +360,25 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
     if String.contains?(value, "${allowed_methods}") do
       methods = data |> AllowedMethods.for_request() |> AllowedMethods.header_value()
       String.replace(value, "${allowed_methods}", methods)
+    else
+      value
+    end
+  end
+
+  @step_output StepOutputs.template()
+
+  # An earlier step's output (`Pipelines.StepOutputs`), read as a variable
+  # is: a string as it is, any other value as JSON, nothing when missing.
+  defp substitute_step_outputs(value, steps) do
+    if String.contains?(value, "${steps.") do
+      Regex.replace(@step_output, value, fn _whole, id, output, rest ->
+        case StepOutputs.fetch(steps, {id, output}, JsonPath.segments(rest)) do
+          {:ok, nil} -> ""
+          {:ok, text} when is_binary(text) -> text
+          {:ok, other} -> Jason.encode!(other)
+          :error -> ""
+        end
+      end)
     else
       value
     end

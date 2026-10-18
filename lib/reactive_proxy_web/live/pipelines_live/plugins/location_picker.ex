@@ -24,8 +24,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   status, one of them, takes no name. Changing the
   kind clears the field. A field reports alone (its own `phx-change`), so
   its kind is the one stored.
+
+  A source may also name an earlier step's output (`{"in": "steps", "id":
+  …, "output": …}`, `Pipelines.StepOutputs`): the steps before this one
+  (`steps_before`, from `EditorTree.steps_before/2`) each give an option
+  per output of their plugin (`outputs/0`), in a "Step output" group of the
+  kind select, valued `steps:<id>:<output>`. An output that takes a key
+  (`keyed?`: a header, a named output) shows a key field
+  (`<prefix>-loc-<role>-key`) and a path field under it, as a variable
+  does; any other output an optional JSON path in the address field.
+  A target never offers them: step outputs are read only.
   """
   use ReactiveProxyWeb, :html
+
+  alias ReactiveProxy.Plugins.Location
 
   @kinds [
     {"query", "Query parameter"},
@@ -75,32 +87,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
     with true <- String.starts_with?(name, "#{prefix}-loc-"),
          [role, part] <-
            name |> String.replace_prefix("#{prefix}-loc-", "") |> String.split("-", parts: 2),
-         true <- role in ["source", "target"] and part in ["in", "address", "path"] do
-      # A field's own change event carries the field alone: the kind is
-      # then the one stored.
-      kind =
-        case Map.get(params, "#{prefix}-loc-#{role}-in") do
-          kind when is_binary(kind) and kind != "" -> kind
-          _absent -> stored_kind(settings, role, side)
-        end
+         true <- role in ["source", "target"] and part in ["in", "address", "path", "key"] do
+      kind = changed_kind(params, prefix, settings, role, side)
 
       # A field reports alone: the other field of a variable source keeps
       # what is stored.
       stored = Map.get(settings, role) || %{}
 
-      {address, path} =
-        case part do
-          "in" ->
-            {"", ""}
+      field = fn part -> Map.get(params, "#{prefix}-loc-#{role}-#{part}", "") end
 
-          "address" ->
-            {Map.get(params, "#{prefix}-loc-#{role}-address", ""), stored_path(stored)}
+      case step_kind(kind) do
+        {:ok, id, output} ->
+          {:ok, put_step(settings, role, id, output, step_fields(part, field, stored))}
 
-          "path" ->
-            {Map.get(stored, "name", ""), Map.get(params, "#{prefix}-loc-#{role}-path", "")}
-        end
-
-      {:ok, put(settings, role, kind, address, path, side)}
+        :error ->
+          {address, path} = place_fields(part, field, stored)
+          {:ok, put(settings, role, kind, address, path, side)}
+      end
     else
       _ -> :error
     end
@@ -108,15 +111,91 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
 
   def changed(_params, _prefix, _settings, _side), do: :error
 
+  # A field's own change event carries the field alone: the kind is then
+  # the one stored.
+  defp changed_kind(params, prefix, settings, role, side) do
+    case Map.get(params, "#{prefix}-loc-#{role}-in") do
+      kind when is_binary(kind) and kind != "" -> kind
+      _absent -> stored_kind(settings, role, side)
+    end
+  end
+
+  defp place_fields("in", _field, _stored), do: {"", ""}
+  defp place_fields("address", field, stored), do: {field.("address"), stored_path(stored)}
+  defp place_fields("path", field, stored), do: {Map.get(stored, "name", ""), field.("path")}
+  defp place_fields("key", field, stored), do: {field.("key"), stored_path(stored)}
+
   defp stored_kind(settings, role, side) do
     case Map.get(settings, role) do
-      %{"in" => kind} when is_binary(kind) -> kind
-      _ -> default_body(role, side)
+      %{"in" => "steps", "id" => id, "output" => output}
+      when is_binary(id) and is_binary(output) ->
+        step_kind(id, output)
+
+      %{"in" => kind} when is_binary(kind) ->
+        kind
+
+      _ ->
+        default_body(role, side)
     end
   end
 
   defp stored_path(%{"in" => "vars", "path" => path}) when is_binary(path), do: path
   defp stored_path(_stored), do: ""
+
+  @doc """
+  The kind select's value for step `id`'s `output`: `steps:<id>:<output>`
+  (a step id never holds a colon, `Pipelines.Step`).
+  """
+  @spec step_kind(String.t(), String.t()) :: String.t()
+  def step_kind(id, output), do: "steps:#{id}:#{output}"
+
+  @doc "`{:ok, id, output}` for a `step_kind/2` value, else `:error`."
+  @spec step_kind(String.t()) :: {:ok, String.t(), String.t()} | :error
+  def step_kind("steps:" <> rest) do
+    case String.split(rest, ":", parts: 2) do
+      [id, output] when id != "" and output != "" -> {:ok, id, output}
+      _ -> :error
+    end
+  end
+
+  def step_kind(_kind), do: :error
+
+  # A step output's key and path after a field's change: the kind select
+  # clears both; a keyed output's key field (`-key`) keeps the stored path
+  # and its path field (`-path`) the stored key; any other output's path is
+  # the address field.
+  defp step_fields("in", _field, _stored), do: {"", ""}
+  defp step_fields("address", field, _stored), do: {"", field.("address")}
+
+  defp step_fields("key", field, stored),
+    do: {field.("key"), stored_step_field(stored, "path")}
+
+  defp step_fields("path", field, stored),
+    do: {stored_step_field(stored, "key"), field.("path")}
+
+  defp stored_step_field(%{"in" => "steps"} = stored, name) do
+    case Map.get(stored, name) do
+      text when is_binary(text) -> text
+      _ -> ""
+    end
+  end
+
+  defp stored_step_field(_stored, _name), do: ""
+
+  # The id, the output and the key go through `Location.to_settings/1`;
+  # the path is kept as typed (trimmed), as a variable's is, so a field
+  # being typed into is not rewritten under the cursor.
+  defp put_step(settings, role, id, output, {key, path}) do
+    key = String.trim(key)
+    path = String.trim(path)
+
+    location =
+      %{in: :steps, id: id, output: output, key: if(key == "", do: nil, else: key), path: nil}
+      |> Location.to_settings()
+      |> then(&if(path == "", do: &1, else: Map.put(&1, "path", path)))
+
+    Map.put(settings, role, location)
+  end
 
   defp put(settings, role, kind, address, path, side) do
     location =
@@ -244,6 +323,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   defp kind_icon(kind) when kind in @bodies, do: "hero-document-text"
   defp kind_icon("vars"), do: "hero-variable"
   defp kind_icon("response_status"), do: "hero-hashtag"
+  defp kind_icon("steps:" <> _rest), do: "hero-arrow-down-on-square"
   defp kind_icon(_kind), do: "hero-question-mark-circle"
 
   @doc """
@@ -286,6 +366,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
     default: true,
     doc: "whether a body takes a JSON path (Transform) or is always whole (Script)"
 
+  attr :steps_before, :list,
+    default: [],
+    doc:
+      "the earlier steps a source may read, `%{id, outputs}` with the plugin's `outputs/0` (`EditorTree.steps_before/2`)"
+
   @doc "One role's picker: its label, the symbol of its kind, the kind select and the field."
   def picker(assigns) do
     location =
@@ -294,19 +379,109 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
         _ -> %{"in" => default_body(assigns.role, assigns.side)}
       end
 
-    kind = location["in"]
+    case step_location(location) do
+      {:ok, step} -> step_picker(assigns, location, step)
+      :error -> place_picker(assigns, location)
+    end
+  end
+
+  # A stored step output, read through `Location.parse/1`: its id, output
+  # and key. `:error` for any other location.
+  defp step_location(%{"in" => "steps"} = location) do
+    case Location.parse(location) do
+      {:ok, %{in: :steps} = parsed} ->
+        {:ok, %{id: parsed.id, output: parsed.output, key: parsed.key}}
+
+      {:error, _reason} ->
+        {:ok,
+         %{
+           id: to_string(location["id"]),
+           output: to_string(location["output"]),
+           key: location["key"]
+         }}
+    end
+  end
+
+  defp step_location(_location), do: :error
+
+  # The options of the "Step output" group: one per earlier step and output
+  # of its plugin. None for a target (read only).
+  defp step_options("source", steps_before) do
+    for %{id: id, outputs: outputs} <- steps_before, output <- outputs do
+      {step_kind(id, output.name), "#{id} · #{output.label}"}
+    end
+  end
+
+  defp step_options(_role, _steps_before), do: []
+
+  defp step_output(steps_before, id, output) do
+    Enum.find_value(steps_before, fn
+      %{id: ^id, outputs: outputs} -> Enum.find(outputs, &(&1.name == output))
+      _ -> nil
+    end)
+  end
+
+  defp step_picker(assigns, location, step) do
+    meta = step_output(assigns.steps_before, step.id, step.output)
+    keyed? = if meta, do: meta.keyed?, else: is_binary(step.key)
+    kinds = assigns.kinds || kinds(assigns.role, assigns.side)
+    step_options = step_options(assigns.role, assigns.steps_before)
+    kind = step_kind(step.id, step.output)
 
     assigns =
       assign(assigns,
         kind: kind,
+        body?: false,
+        kinds: kinds,
+        step_options: step_options,
+        offered?: Enum.any?(step_options, &(elem(&1, 0) == kind)),
+        unoffered_label:
+          if(assigns.role == "source",
+            do: "#{step.id} · output #{step.output} (not a step before this one)",
+            else: "#{step.id} · output #{step.output} (read only: not a target)"
+          ),
+        named?: not match?(%{kind: :status}, meta),
+        address_field: if(keyed?, do: "key", else: "address"),
+        address: if(keyed?, do: step.key || "", else: Map.get(location, "path", "")),
+        var_path?: keyed?,
+        var_path: Map.get(location, "path", ""),
+        path_label: "path inside it",
+        suggestions: nil,
+        placeholder: step_placeholder(step.output, keyed?)
+      )
+
+    render_picker(assigns)
+  end
+
+  defp step_placeholder("headers", true), do: "Header name"
+  defp step_placeholder(_output, true), do: "Output name"
+  defp step_placeholder(_output, false), do: "JSON path (empty: the whole value)"
+
+  defp place_picker(assigns, location) do
+    kind = location["in"]
+    kinds = assigns.kinds || kinds(assigns.role, assigns.side)
+    step_options = step_options(assigns.role, assigns.steps_before)
+
+    assigns =
+      assign(assigns,
+        kind: kind,
+        kinds: kinds,
+        step_options: step_options,
+        offered?: kind in Enum.map(kinds, &elem(&1, 0)),
+        unoffered_label:
+          "#{kind} " <>
+            if(assigns.kinds != nil,
+              do: "(does not fit here)",
+              else: "(not allowed on the #{assigns.side})"
+            ),
+        address_field: "address",
+        path_label: "path inside the variable",
         body?: kind in @bodies,
         address:
           if(kind in @bodies,
             do: Map.get(location, "path", ""),
             else: Map.get(location, "name", "")
           ),
-        kinds: assigns.kinds || kinds(assigns.role, assigns.side),
-        custom_kinds?: assigns.kinds != nil,
         named?: kind != "response_status",
         var_path?: kind == "vars",
         var_path: Map.get(location, "path", ""),
@@ -314,6 +489,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
         placeholder: placeholder(kind, assigns.role)
       )
 
+    render_picker(assigns)
+  end
+
+  defp render_picker(assigns) do
     ~H"""
     <%!-- `contents`: the label, the symbol, the select and the field are
          cells of the grid around the pickers (`grid/1`), so the rows line up. --%>
@@ -341,11 +520,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
         <option :for={{value, label} <- @kinds} value={value} selected={value == @kind}>
           {label}
         </option>
-        <option :if={@kind not in Enum.map(@kinds, &elem(&1, 0))} value={@kind} selected>
-          {@kind} {if(@custom_kinds?,
-            do: "(does not fit here)",
-            else: "(not allowed on the #{@side})"
-          )}
+        <optgroup :if={@step_options != []} label="Step output">
+          <option :for={{value, label} <- @step_options} value={value} selected={value == @kind}>
+            {label}
+          </option>
+        </optgroup>
+        <option :if={not @offered?} value={@kind} selected>
+          {@unoffered_label}
         </option>
       </select>
       <span :if={@body? and not @paths} class="text-xs text-gray-500 dark:text-gray-300">
@@ -357,8 +538,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
       <div :if={@named? and (not @body? or @paths)} class="relative min-w-0">
         <input
           type="text"
-          id={"#{@prefix}-loc-#{@role}-address"}
-          name={"#{@prefix}-loc-#{@role}-address"}
+          id={"#{@prefix}-loc-#{@role}-#{@address_field}"}
+          name={"#{@prefix}-loc-#{@role}-#{@address_field}"}
           value={@address}
           phx-change={@event}
           phx-debounce="300"
@@ -389,7 +570,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
           phx-debounce="300"
           phx-target={@target}
           autocomplete="off"
-          aria-label={"#{@label}: path inside the variable"}
+          aria-label={"#{@label}: #{@path_label}"}
           placeholder="path inside it, e.g. items.0 (optional)"
           class={[@input_class, "font-mono mt-1"]}
         />

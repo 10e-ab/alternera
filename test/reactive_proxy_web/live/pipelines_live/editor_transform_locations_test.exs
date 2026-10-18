@@ -195,7 +195,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTransformLocationsTest do
 
     # A step in After, on the response side.
     card = "pipeline-step-after-0"
-    assert length(kind_options(view, "source", card)) == 6
+
+    {outputs, places} =
+      view |> kind_options("source", card) |> Enum.split_with(&String.starts_with?(&1, "steps:"))
+
+    assert length(places) == 6
+    # The pivot before it leaves its outputs to read (`Pipelines.StepOutputs`).
+    assert outputs != []
     assert kind_options(view, "target", card) == ~w(response_headers response_body vars)
   end
 end

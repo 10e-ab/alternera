@@ -419,13 +419,14 @@ one from **Add condition...**.
 The steps after the choice run either way. Branch conditions are the
 pipeline's [conditions](#conditions) without the body ones (read a body
 value into a variable with a body step and branch on the variable),
-plus four of their own. A **Request
+plus five of their own. A **Request
 Headers** condition reads the request's headers on either side and in
 On error too; to branch on what came back, use **Response Header**.
 
 | Condition | Holds when | Example |
 |-----------|-----------|---------|
-| Variable | a [variable](#sources-targets-and-variables), or with a **Path** a value inside it, `equals`, `not_equals`, `contains` or matches (`regex`) a value, or `exists`; one that is not text is compared as its JSON | `{"type": "var", "name": "order", "path": "customer.tier", "operator": "equals", "value": "gold"}` |
+| Variable | a [variable](#sources-targets-and-variables), or with a **Path** a value inside it, `equals`, `not_equals`, `contains` or matches (`regex`) a value, `exists`, or is there and `not_empty` (not `""`, `[]` or `{}`); one that is not text is compared as its JSON | `{"type": "var", "name": "order", "path": "customer.tier", "operator": "equals", "value": "gold"}` |
+| Step output | an earlier step's [output](#step-outputs), with a **Key** (a header, a named output) or a **Path** inside it, with the operators of a variable; a step that did not run is absent | `{"type": "step", "id": "tech-class", "output": "body", "path": "value", "operator": "not_empty"}` |
 | Response status | in After, in a catch of the try around the pivot, or in On error: the status `equals` one, is `in_list` (`"400, 404"`), in a `class` (`"5xx"`) or a `range` (`"500-599"`) | `{"type": "response_status", "operator": "class", "value": "5xx"}` |
 | Response header | in After, in a catch of the try around the pivot, or in On error: a response header, named in any case, `equals`, `not_equals`, `contains` or matches (`regex`) a value, or `exists`; a header sent more than once is its values joined with `, ` | `{"type": "response_header", "name": "content-type", "operator": "contains", "value": "xml"}` |
 | Error | in a catch or On error: the error's `type`, `message`, `status`, `step_id` or `attempt`, or with `outputs` and a `key` a value the failed step's To rows selected ([Request](#statuses-errors-and-retries)), or `step`, `request` or `response` with an optional `path` inside it ([the error's details](#the-errors-details)), with the operators of a variable | `{"type": "error", "name": "response", "path": "status", "operator": "equals", "value": "429"}` |
@@ -707,6 +708,7 @@ needs one, a name or a JSON path:
 | Variable | a variable of the exchange, by name, with an optional `path` inside it | `{"in": "vars", "name": "order", "path": "items"}` |
 | Response status | the response's status code, a number of 100 to 599 | `{"in": "response_status"}` |
 | Error | in a catch or On error, the error handled: `type`, `message`, `status`, `step_id` or `attempt`; read only | `{"in": "error", "name": "type"}` |
+| Step output | an earlier step's [output](#step-outputs), with an optional `key` or `path`; read only | `{"in": "steps", "id": "langs", "output": "headers", "key": "etag"}` |
 
 A header or query parameter sent more than once reads as its values
 joined with `, `. All the query parameters, or all of a message's
@@ -783,6 +785,55 @@ tenant's header [masking](recording.md#masking) and
 to its name. The [preview](#previewing-against-the-recorded-exchange)
 and the [executions](#step-outcomes) list, under a step that wrote, the
 variables as they stood after it.
+
+### Step outputs
+
+Every step leaves what it produced under its [id](#step-ids), for the
+steps after it in the same pipeline to read, without a variable:
+
+| Step | Outputs |
+|------|---------|
+| Request | `body` (JSON when it is, else the text), `status`, `headers` (names in lower case) |
+| Script | `body`, what it returned, and `outputs`, the values it set in its `outputs` table |
+| Transform, Map | `body`, the result |
+| Validate | `valid` and `errors` |
+| Continue, Upstream | `status` and `headers` of the response that came back |
+
+A later step reads one as a From, **Step output** in the picker
+(`{"in": "steps", "id": "item", "output": "body", "path":
+"PartNo"}`; `key` names a header or a named output), in a template as
+`${steps.<id>.<output>}` or `${steps.<id>.<output>.<key or path>}`
+(`${steps.tech-class.body.value.0.TechnicalSpecNo}`; a value that is not
+text is written as JSON, a missing one as nothing, and each value in a
+Request's URL is percent-encoded), in a **Step output** condition of a
+choice or a catch, and in a script as
+[`steps`](#what-a-script-reads). A [Request](#the-request-plugin) step
+with no row in its To list only keeps its outputs, so the step after it
+can read the body it got.
+
+A step reads only the steps before it: those earlier in Before, then
+Implementation, then After, a step inside an earlier choice branch
+included, and On error reads them all. A step in a branch that did not
+run, or that failed, reads as absent. Saving a step that names a later
+step, itself, or a step this pipeline does not have is refused, naming
+both. Step outputs stay in their pipeline, and in the call they run in:
+another pipeline, or a called one, never sees them. To share a value
+between pipelines, write it to a variable.
+
+A step's `body` and `outputs` are kept only when a later step reads
+them, so a large response body nobody reads costs nothing; `status`,
+`headers`, `valid` and `errors` always are. Each output is held up to
+the variable limit (the tenant's **Body inspection cap**, at least 64
+KiB): a step whose output is larger fails with `step_output_too_large`.
+The [executions](#step-outcomes) record a step's outputs under it as they
+record its variables, cut at 64 KiB, with a `headers` output redacted
+and masked by each header's name and a `body` output redacted by the
+tenant's body patterns, as the exchange's own body is.
+
+A step that reads no body, writes only variables and reads a step
+output runs right after the step before it, even when that one runs on
+the body: a Request whose From is a script's output that read
+`req.body` sends its call after the script, not on the head before it.
 
 ### Tenant variables and secrets [pro]
 
@@ -1501,7 +1552,7 @@ of the editor with the keyboard, press **Esc** and then **Tab**.
 
 The step's **Direction** says when it runs, as for a Transform step: on
 the **Request**, where it reads the request and the variables, or on the
-**Response**, where it reads the response too. A script gets three
+**Response**, where it reads the response too. A script gets these
 globals:
 
 | Global | What it holds |
@@ -1509,6 +1560,7 @@ globals:
 | `req` | The request: `req.headers` (values by name, names in lower case; a header sent twice as its values joined with `, `), `req.query` (parameters by name, joined the same way), `req.body` and `req.content_type`; and what a template reads of it: `req.path` (`${path}`, without the query), `req.method` (`${method}`), `req.request_id` (`${request_id}`), `req.timestamp` (`${timestamp}`, Unix seconds, a number), `req.client_ip` (`${client_ip}`) and `req.allowed_methods` (a list, `${allowed_methods}`: see [Answering 405](#answering-405-when-the-path-takes-another-method)). On a response step, the request as it was forwarded |
 | `res` | On a response step, the response: `res.headers`, `res.body` and `res.content_type`. `nil` on a request step |
 | `vars` | The exchange's [variables](#sources-targets-and-variables), by name |
+| `steps` | The [outputs](#step-outputs) of the earlier steps of the pipeline, read only: `steps["item"].body` (a table when the body is JSON), `.status`, `.headers["etag"]`, `.outputs.ids`; `steps.ghost` is `nil` for a step that did not run, and writing to `steps` stops the script |
 | `tenant.var("NAME")`, `tenant.secret("NAME")` | The tenant's [variables](#tenant-variables-and-secrets): a plain one's value, and a secret one's reference text `{{secret.NAME}}`, which the proxy resolves where it sends a request; a name it does not define, or one of the other kind, stops the script and fails the step with `unresolved_variable` |
 
 A body is a Lua string: its bytes as they are, whatever the content type
@@ -1539,7 +1591,10 @@ does not hold or delay the request. A response script that names
 uses `req` or `res` in a way that cannot be followed (`local r = req`,
 `req[name]`) the step holds every body its section allows. Under the
 code, **Reads** says what the step reads: `req.headers, res.body`, or
-"anything" for one that cannot be followed. `req.body` is `nil` when the
+"anything" for one that cannot be followed. The step outputs it names
+(`steps.langs.body`, `steps["langs"].status`) are read the same way, so
+only those are kept; `steps[name]` with a computed name keeps every
+step's outputs, and holds no body. `req.body` is `nil` when the
 body is not held.
 
 ### What a script writes
@@ -3184,7 +3239,11 @@ parent. Every other step still runs dry.
 
 What the step wrote is then kept on the pipeline, and every later
 preview writes it in place of the step's dry run, so the steps after it
-can be previewed. It is kept as the [recording](recording.md) would store
+can be previewed. Its [outputs](#step-outputs) come back too, from the
+response the call got: a Script after a Request with no To row reads
+`steps["id"].body` in the preview as on live traffic. A response body
+that was cut at 64 KB or is not text gives no `body` output, and the
+step's row says so. It is kept as the [recording](recording.md) would store
 it: a variable, header or query parameter whose name the tenant redacts
 is kept as the redaction marker, and so is a part of a body the tenant's
 body patterns match, so a later preview sees the marker there. Kept
@@ -3448,7 +3507,9 @@ a template. These are what the pipeline counts on other pipelines to
 set. A name that nothing sets is marked **not set anywhere**: no step of
 this pipeline writes it, no step of the tenant's other pipelines does,
 and the previewed exchange did not record it. A name built while the
-script runs (`vars[k]`) is not found.
+script runs (`vars[k]`) is not found. Beside it, **Reads step outputs**
+lists the [step outputs](#step-outputs) the steps read, as `id.output`,
+and **any step** when a script picks the step while it runs.
 
 Below the header, **Id & description** opens the node's id and
 description fields; they are closed until you open them, and open on

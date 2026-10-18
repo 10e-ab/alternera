@@ -156,7 +156,7 @@ defmodule ReactiveProxy.Plugin do
   runner reads without knowing what the step does:
 
     * its summary carries `:fingerprint`, a string naming the resolved
-      call (`"hmac-sha256:" <> hex`, `Pipelines.StepOutputs.fingerprint/1`), in the dry run and in the real run alike
+      call (`"hmac-sha256:" <> hex`, `Pipelines.SavedStepOutputs.fingerprint/1`), in the dry run and in the real run alike
       and computed from the same values, so a saved output whose call no
       longer resolves the same is marked stale. A dry run may add `:call`,
       `%{method, url}`, which the preview compares with the saved call's
@@ -201,6 +201,23 @@ defmodule ReactiveProxy.Plugin do
   (`Location.allowed/3`): any refused or failing write fails the step and
   undoes its whole result. A `nil` value writes nothing. Variables are the
   exchange's: set in one phase, they are in every later step's view.
+
+  A step also returns what it produced as `values` in its extras, output
+  name to value (`%{"body" => …, "status" => 200, "headers" => %{…}}`), its
+  outputs whether or not a To row takes them. The runner keeps them in the
+  exchange under the step's id (`Pipelines.StepOutputs`), for the later
+  steps of the same pipeline to read: the view's `:steps` (the current
+  pipeline's outputs, by step id), `{"in": "steps"}` locations,
+  `${steps.<id>.<output>}` templates and `step` conditions. It keeps a
+  `body` and `outputs` only when a later step reads them, and fails the
+  step with `step_output_too_large` when one is over the variable cap.
+
+  `follows?/1` (optional, false when absent) says a step's settings read
+  and write only exchange-level data (step outputs, variables, the
+  heads a body phase may read) and never its own body: placed after a body
+  step it runs in the body phase, right after it, so it sees what that step
+  produced (`Pipelines.Runner`'s phase rule). Without it a head step runs
+  in the head phase, before every body step of its side.
 
   A response step that reads the request body says so with the optional
   `keeps_request_body?/1`: the forwarder then keeps the request body, as
@@ -325,7 +342,8 @@ defmodule ReactiveProxy.Plugin do
   @type extras :: %{
           optional(:directives) => directives(),
           optional(:summary) => map(),
-          optional(:writes) => writes()
+          optional(:writes) => writes(),
+          optional(:values) => %{String.t() => term()}
         }
 
   @typedoc "An answer a step gives the exchange (`{:respond, answer, extras}`)."
@@ -357,7 +375,8 @@ defmodule ReactiveProxy.Plugin do
   @typedoc "What a body phase may change besides the body."
   @type body_extras :: %{
           optional(:content_type) => String.t() | nil,
-          optional(:writes) => writes()
+          optional(:writes) => writes(),
+          optional(:values) => %{String.t() => term()}
         }
 
   @type body_result ::
@@ -453,6 +472,7 @@ defmodule ReactiveProxy.Plugin do
   @callback keeps_request_body?(opts()) :: boolean()
   @callback any_phase?(opts()) :: boolean()
   @callback neutral?(opts()) :: boolean()
+  @callback follows?(opts()) :: boolean()
   @callback stoppable?(opts()) :: boolean()
   @callback calls(opts()) :: [String.t()]
   @callback sides() :: [:request | :response | :on_error | :pivot]
@@ -483,6 +503,7 @@ defmodule ReactiveProxy.Plugin do
                       keeps_request_body?: 1,
                       any_phase?: 1,
                       neutral?: 1,
+                      follows?: 1,
                       stoppable?: 1,
                       calls: 1,
                       run_in_task?: 1,

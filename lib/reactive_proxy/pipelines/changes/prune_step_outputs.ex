@@ -21,7 +21,7 @@ defmodule ReactiveProxy.Pipelines.Changes.PruneStepOutputs do
 
   alias ReactiveProxy.Pipelines.Changes.UpdateStepOutput
   alias ReactiveProxy.Pipelines.Node
-  alias ReactiveProxy.Pipelines.StepOutputs
+  alias ReactiveProxy.Pipelines.SavedStepOutputs
 
   @sections [:before, :implementation, :after, :on_error]
 
@@ -38,7 +38,7 @@ defmodule ReactiveProxy.Pipelines.Changes.PruneStepOutputs do
     case UpdateStepOutput.current(changeset) do
       {:ok, outputs} when map_size(outputs) > 0 ->
         ids = step_ids(changeset)
-        pruned = StepOutputs.prune(outputs, ids)
+        pruned = SavedStepOutputs.prune(outputs, ids)
 
         if map_size(pruned) == map_size(outputs),
           do: changeset,

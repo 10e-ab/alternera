@@ -68,10 +68,12 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Pipelines.Step
+  alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Plugins
+  alias ReactiveProxy.Plugins.Script.Reads
 
   @match_types ~w(path method header headers query protocol port client_ip proxy_user url boolean)
-  @var_operators ~w(equals not_equals exists contains regex)
+  @var_operators ~w(equals not_equals exists not_empty contains regex)
   @status_operators ~w(equals in_list class range)
   @error_fields ~w(type message step_id status attempt outputs step request response cause)
   @var_name ~r/\A[A-Za-z_][A-Za-z0-9_]{0,63}\z/
@@ -162,6 +164,11 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
     unchanged = Keyword.get(opts, :unchanged, %{})
     errors = errors ++ id_errors(normalized, unchanged)
     errors = if errors == [], do: stranded_errors(normalized), else: errors
+
+    errors =
+      if errors == [],
+        do: step_ref_errors(Map.merge(stringify_keys(unchanged), normalized)),
+        else: errors
 
     case errors do
       [] ->
@@ -272,6 +279,104 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
          "phase: move the step before that one, or write the header with a Transform"}
     end
   end
+
+  # A step output is read by a later step of the same pipeline: one
+  # before it in the flow (Before, Implementation, After, depth first), or
+  # any step of the flow from On error, which runs after the flow failed
+  # (`Pipelines.StepOutputs`). A script that reaches `steps` by a computed
+  # name cannot be checked here: it reads missing at run time.
+  defp step_ref_errors(lists) do
+    flow =
+      Enum.flat_map(~w(before implementation after)a, &walk_order("#{&1}", Flow.get(lists, &1)))
+
+    flow_ids = for {:step, id, _refs, _section, _label} <- flow, id, into: MapSet.new(), do: id
+    on_error = walk_order("on_error", Flow.get(lists, :on_error))
+
+    {errors, _seen} = Enum.flat_map_reduce(flow, MapSet.new(), &ref_errors(&1, &2, flow_ids))
+    {on_error_errors, _seen} = Enum.flat_map_reduce(on_error, flow_ids, &ref_errors(&1, &2, nil))
+
+    errors ++ on_error_errors
+  end
+
+  defp ref_errors({kind, id, refs, section, label}, seen, flow_ids) do
+    errors =
+      for ref <- Enum.uniq(refs), not MapSet.member?(seen, ref) do
+        {String.to_existing_atom(section),
+         "#{label}: reads the output of step #{ref}, " <> ref_reason(ref, id, flow_ids)}
+      end
+
+    seen = if kind == :step and id, do: MapSet.put(seen, id), else: seen
+    {errors, seen}
+  end
+
+  defp ref_reason(id, id, _flow_ids), do: "its own: a step reads only the steps before it"
+
+  defp ref_reason(ref, _id, flow_ids) do
+    if flow_ids && MapSet.member?(flow_ids, ref),
+      do: "which comes after it: a step reads only the steps before it",
+      else:
+        "which is not a step of this pipeline (step outputs stay in their pipeline; " <>
+          "share a value with another pipeline through a variable)"
+  end
+
+  # The nodes of a list depth first, each with the step ids it reads: a
+  # step's settings and script, a container's own conditions.
+  defp walk_order(section, nodes) do
+    nodes
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {node, index} ->
+      walk_node(section, node, Node.child_path(section, nil, index))
+    end)
+  end
+
+  defp walk_node(section, node, path) when is_map(node) do
+    node = stringify(node)
+    label = "#{section} step #{Node.id(node) || path}"
+
+    case Map.get(node, "type") do
+      type when type in ["choice", "try"] ->
+        conditions =
+          Enum.flat_map(List.wrap(node["branches"]) ++ List.wrap(node["catches"]), fn part ->
+            if is_map(part), do: List.wrap(Map.get(part, "when")), else: []
+          end)
+
+        children =
+          (List.wrap(node["branches"]) ++ [%{"steps" => node["otherwise"]}])
+          |> Enum.concat([%{"steps" => node["steps"]}])
+          |> Enum.concat(List.wrap(node["catches"]))
+          |> Enum.flat_map(fn part ->
+            if is_map(part), do: List.wrap(Map.get(part, "steps")), else: []
+          end)
+
+        [{:container, Node.id(node), ref_ids(conditions), section, label}] ++
+          Enum.flat_map(children, &walk_node(section, &1, path))
+
+      _step ->
+        [
+          {:step, Node.id(node), ref_ids(node["settings"]) ++ script_ref_ids(node), section,
+           label}
+        ]
+    end
+  end
+
+  defp walk_node(_section, _node, _path), do: []
+
+  defp ref_ids(term), do: term |> StepOutputs.settings_refs() |> Enum.map(&elem(&1, 0))
+
+  defp script_ref_ids(%{"plugin" => "script", "settings" => %{"source" => source}})
+       when is_binary(source) do
+    case source |> Reads.analyse() |> StepOutputs.script_refs() do
+      {:ok, pairs} -> Enum.map(pairs, &elem(&1, 0))
+      :unknown -> []
+    end
+  end
+
+  defp script_ref_ids(_node), do: []
+
+  defp stringify_keys(map) when is_map(map),
+    do: Map.new(map, fn {key, value} -> {to_string(key), value} end)
+
+  defp stringify_keys(_other), do: %{}
 
   defp fetch(map, key) do
     case Map.fetch(map, key) do
@@ -636,6 +741,9 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
       type == "var" ->
         var_condition_error(condition)
 
+      type == "step" ->
+        step_condition_error(condition)
+
       type == "response_status" ->
         status_condition_error(condition, side)
 
@@ -666,6 +774,42 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
       not (is_nil(condition["path"]) or is_binary(condition["path"])) ->
         "the path of a variable condition is text, like items.0.sku"
 
+      operator not in @var_operators ->
+        "operator #{inspect(operator)} is not one of #{Enum.join(@var_operators, ", ")}"
+
+      operator == "regex" and regex_error(condition["value"]) ->
+        regex_error(condition["value"])
+
+      true ->
+        nil
+    end
+  end
+
+  defp step_condition_error(condition) do
+    cond do
+      not named?(condition["id"]) ->
+        "a step output condition needs the step's id"
+
+      not named?(condition["output"]) ->
+        "a step output condition needs the output's name (body, status, headers, …)"
+
+      not (is_nil(condition["key"]) or is_binary(condition["key"])) ->
+        "the key of a step output condition is text"
+
+      not (is_nil(condition["path"]) or is_binary(condition["path"])) ->
+        "the path of a step output condition is text, like value.0.No"
+
+      true ->
+        var_operator_error(condition)
+    end
+  end
+
+  defp named?(value), do: is_binary(value) and String.trim(value) != ""
+
+  defp var_operator_error(condition) do
+    operator = Map.get(condition, "operator", "equals")
+
+    cond do
       operator not in @var_operators ->
         "operator #{inspect(operator)} is not one of #{Enum.join(@var_operators, ", ")}"
 
