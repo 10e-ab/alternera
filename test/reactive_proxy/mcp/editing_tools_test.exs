@@ -476,6 +476,111 @@ defmodule ReactiveProxy.Mcp.EditingToolsTest do
 
   defp names(session), do: Enum.map(session["clients"], & &1["name"])
 
+  describe "preview_editing_draft" do
+    setup do
+      ctx = setup_session()
+
+      exchange =
+        ReactiveProxy.Proxy.HttpExchange
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: ctx.tenant.id,
+          method: "GET",
+          url: "https://api.example.com/orders/secret-order-id",
+          status_code: 200,
+          request_headers: %{"accept" => "application/json"},
+          response_headers: %{"content-type" => "application/json"},
+          client_ip: "127.0.0.1",
+          requested_at: DateTime.utc_now()
+        })
+        |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+
+      Map.put(ctx, :exchange, exchange)
+    end
+
+    # The agent changes the step's header value in the draft, unsaved.
+    defp draft_change!(ctx) do
+      %{"token" => token} = join!(ctx)
+      settings = rewrite("tag", "from-draft")["settings"]
+      op = %{"type" => "set_settings", "id" => "tag", "settings" => settings}
+
+      {:ok, %{"results" => ["applied"]}} =
+        call(
+          :apply_editing_ops,
+          %{token: token, ops: [op], base_rev: 0},
+          agent(ctx.bob),
+          ctx.tenant
+        )
+
+      token
+    end
+
+    test "runs the draft as it stands, not the saved pipeline", ctx do
+      token = draft_change!(ctx)
+
+      assert {:ok, result} =
+               call(
+                 :preview_editing_draft,
+                 %{token: token, exchange_id: ctx.exchange.id},
+                 agent(ctx.bob),
+                 ctx.tenant
+               )
+
+      assert result.match.matched? == true
+      assert result.request.after.headers["x-tag"] == "from-draft"
+      assert result.exchange == %{id: ctx.exchange.id}
+    end
+
+    test "outcomes: what each step did, without a value from the exchange", ctx do
+      token = draft_change!(ctx)
+
+      assert {:ok, result} =
+               call(
+                 :preview_editing_draft_outcomes,
+                 %{token: token, exchange_id: ctx.exchange.id},
+                 agent(ctx.bob),
+                 ctx.tenant
+               )
+
+      assert [%{id: "tag", outcome: "applied"}] = result.request.outcomes
+      assert result.request.changed.headers_added == ["x-tag"]
+      refute Jason.encode!(result) =~ "secret-order-id"
+      refute Jason.encode!(result) =~ "from-draft"
+    end
+
+    test "a new pipeline's draft with no exchange to run against says what to pass", ctx do
+      %{"token" => token, "document" => document} = join!(ctx, nil, %{document_id: nil})
+      on_exit(fn -> stop_new(ctx.tenant.id, document) end)
+
+      warnings(fn ->
+        assert {:error, message} =
+                 call(
+                   :preview_editing_draft_outcomes,
+                   %{token: token},
+                   agent(ctx.bob),
+                   ctx.tenant
+                 )
+
+        assert message =~ "exchange"
+      end)
+    end
+
+    test "a token that is not the caller's is gone", ctx do
+      token = draft_change!(ctx)
+
+      warnings(fn ->
+        assert {:error, message} =
+                 call(
+                   :preview_editing_draft,
+                   %{token: token, exchange_id: ctx.exchange.id},
+                   agent(ctx.ada),
+                   ctx.tenant
+                 )
+
+        assert message =~ "editing_session_gone"
+      end)
+    end
+  end
+
   defp with_key_id(actor, id),
     do: %{actor | __metadata__: update_in(actor.__metadata__, [:api_key], &Map.put(&1, :id, id))}
 

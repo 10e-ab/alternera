@@ -80,20 +80,53 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   linked exchange, else the pipeline's copy of it once it is no longer
   stored. The result carries `exchange`: its id, and `copy_at` when the
   copy was used.
-  """
-  @spec preview(map(), map()) :: {:ok, map()} | {:error, term()}
-  def preview(arguments, context) do
-    actor = Map.get(context, :actor)
 
-    with :ok <- check_body_limit(arguments),
+  Options:
+
+    * `:draft` — the fields of a shared draft (`Editing.Document.to_stored/1`),
+      which replace the stored pipeline's wholesale, a field the draft
+      cleared included; the fields among the arguments are then ignored.
+    * `:outcomes_only` — answer only what the pipeline's configuration
+      decided, no recorded value (`outcomes_only/2`): whether it matched,
+      each step's outcome, how each phase stopped, which header names
+      changed and whether a body did.
+  """
+  @spec preview(map(), map(), keyword()) :: {:ok, map()} | {:error, term()}
+  def preview(arguments, context, opts \\ []) do
+    actor = Map.get(context, :actor)
+    draft = Keyword.get(opts, :draft)
+
+    with :ok <- check_body_limit(draft || arguments),
          {:ok, tenant_id} <- tenant(context),
          {:ok, stored} <-
            stored_with_copies(Map.get(arguments, :pipeline_id), tenant_id, context),
          {:ok, exchange, source} <-
            preview_exchange(Map.get(arguments, :exchange_id), stored, actor, tenant_id) do
-      pipeline = preview_pipeline(stored, arguments, tenant_id)
-      run_preview(pipeline, exchange, source, actor, tenant_id)
+      pipeline =
+        case draft do
+          nil -> preview_pipeline(stored, arguments, tenant_id)
+          draft -> stored |> preview_pipeline(%{}, tenant_id) |> Map.merge(draft_fields(draft))
+        end
+
+      if Keyword.get(opts, :outcomes_only, false),
+        do: run_outcomes(pipeline, exchange, source),
+        else: run_preview(pipeline, exchange, source, actor, tenant_id)
     end
+  end
+
+  defp draft_fields(draft) do
+    draft
+    |> Map.take(@preview_fields)
+    |> Map.new(fn
+      {key, nil} when key in [:conditions, :before, :implementation, :after, :on_error] ->
+        {key, []}
+
+      {key, nil} when key == :host_pattern ->
+        {key, ""}
+
+      entry ->
+        entry
+    end)
   end
 
   # The preview holds a body by the limit it is given as live traffic would
@@ -850,6 +883,120 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
         {:error, NotFound.exception(resource: HttpExchange, primary_key: id)}
     end
   end
+
+  # A raise is a failed request, not a crashed caller. Its message may
+  # quote a recorded value, so the caller gets a fixed text and the log
+  # keeps the detail.
+  defp run_outcomes(pipeline, exchange, source) do
+    {:ok, pipeline |> Preview.run(exchange) |> outcomes_only(source)}
+  rescue
+    error ->
+      Logger.error(
+        "Pipeline outcomes preview failed for exchange #{source.id}: " <>
+          Exception.format(:error, error, __STACKTRACE__)
+      )
+
+      {:error, "The preview failed; the server log has the details"}
+  end
+
+  # What a preview shows that the pipeline's configuration decided, with no
+  # value from the recorded exchange: no head, no body, no step summary or
+  # error text (either may quote a value), no variables. What is left is
+  # the match, each step's id, plugin and outcome (with the error's type
+  # from `Runner.Error`'s fixed list), how each phase stopped, the names of
+  # the headers that changed, were added or removed, and whether a body
+  # changed. A header name is not masked anywhere, so it is kept, though a
+  # step that names a header after a recorded value would show that value.
+  defp outcomes_only(result, source) do
+    %{
+      exchange: source,
+      match: %{
+        matched?: result.match.matched?,
+        host?: result.match.host?,
+        conditions: Enum.map(result.match.conditions, &%{holds?: &1.holds?})
+      },
+      request: %{
+        outcomes: Enum.map(result.request_outcomes, &step_outcome/1),
+        stop: stop_outline(Map.get(result, :request_stop)),
+        changed: change_outline(result.request)
+      },
+      response: response_outline(result.response),
+      bodies:
+        Map.new(Map.get(result, :bodies) || %{}, fn {side, body} -> {side, body_outline(body)} end)
+    }
+    |> Preview.external()
+  end
+
+  defp response_outline(nil), do: nil
+
+  defp response_outline(response) do
+    %{
+      outcomes: Enum.map(Map.get(response, :outcomes, []), &step_outcome/1),
+      stop: stop_outline(Map.get(response, :stop)),
+      changed: change_outline(response)
+    }
+  end
+
+  # What changed on a head, by name: the flags the preview sets, and the
+  # header names a step set, added or removed (`changed` alone lists only
+  # those present on both sides).
+  defp change_outline(%{before: before, after: after_view} = view) do
+    before_names = header_names(before)
+    after_names = header_names(after_view)
+
+    view
+    |> Map.get(:changed, %{})
+    |> Map.merge(%{
+      headers_added: after_names -- before_names,
+      headers_removed: before_names -- after_names
+    })
+  end
+
+  defp change_outline(view), do: Map.get(view, :changed)
+
+  defp header_names(%{headers: headers}) when is_map(headers),
+    do: headers |> Map.keys() |> Enum.sort()
+
+  defp header_names(_head), do: []
+
+  defp body_outline(nil), do: nil
+  defp body_outline({:skipped, reason}), do: %{skipped: to_string(reason)}
+
+  defp body_outline(%{unheld: reason} = body),
+    do: %{
+      unheld: reason,
+      outcomes: Enum.map(body.outcomes, &step_outcome/1),
+      stop: stop_outline(body.stop)
+    }
+
+  defp body_outline(body) do
+    %{
+      outcomes: Enum.map(Map.get(body, :outcomes, []), &step_outcome/1),
+      stop: stop_outline(Map.get(body, :stop)),
+      changed?: Map.get(body, :changed?)
+    }
+  end
+
+  @outcome_keys [:id, :path, :plugin, :outcome, :section, :phase, :error_type, :branch]
+
+  defp step_outcome(outcome), do: Map.take(outcome, @outcome_keys)
+
+  defp stop_outline(nil), do: nil
+
+  defp stop_outline(stop) do
+    %{
+      status: Map.get(stop, :status),
+      answer_status: stop |> Map.get(:answer) |> status_of(),
+      error_type: stop |> Map.get(:error) |> type_of(),
+      fail_closed_type: Map.get(stop, :fail_closed_type)
+    }
+  end
+
+  defp status_of(%{status: status}) when is_integer(status), do: status
+  defp status_of(_answer), do: nil
+
+  defp type_of(%{type: type}), do: type
+  defp type_of(_error), do: nil
 
   # A preview that raises is a failed request, not a crashed caller.
   defp run_preview(pipeline, exchange, source, actor, tenant_id) do

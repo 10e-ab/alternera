@@ -94,10 +94,10 @@ repositories"). Do them right after the visibility flip.
   and the spike's findings: `specs/057-assistant-sidebar/` (git-ignored,
   this machine only; DECISIONS D1–D6) and
   `docs/internals/chapters/assistant.adoc`.
-- [ ] Still open from `tasks.md`: the "draft changed — review in the editor"
-  notice in the sidebar (T035), a fake-agent fixture that edits a draft
-  through the editing tools (T036), the opt-in live system test against
-  the real agent (T044), the final pass over the spec's contracts (T046).
+- [ ] Still open from `tasks.md`: a fake-agent fixture that edits a draft
+  through the editing tools (T036) and the final pass over the spec's
+  contracts (T046). The live system test against the real agent (T044)
+  is dropped (Johan, 2026-10-18).
 - [ ] Not tried in the browser yet: **Deny** on a permission card, and a
   tenant at "Traffic, masked" / "Traffic, unmasked".
 - [ ] Analyse letting the agent control the UI. Johan wants all of these
@@ -109,17 +109,6 @@ repositories"). Do them right after the visibility flip.
   carries out, as with the permission card), which actions need the
   user's confirmation, and how each stays inside the tenant's data-access
   level and the user's role.
-- [ ] Give MCP the pipeline preview the editor shows. `preview_pipeline`
-  previews a stored pipeline, or fields passed in, against a recorded
-  exchange; it cannot preview the shared draft an agent edits through
-  `join_editing_session`/`apply_editing_ops`, so the agent cannot see
-  what its change does before saving. Add a draft preview (by the draft's
-  token or document id) for every MCP client, the assistant included. The
-  preview reads a recorded exchange, so the assistant's key only gets it
-  when the tenant's `assistant_data_access` allows traffic (it is in
-  `Assistant.ToolScope`'s traffic list); decide whether a preview that
-  shows only step outcomes, no recorded values, may be offered at
-  `config_only`.
 
 ## Code Quality & Refactoring
 - [ ] Upstream the `test_server` dispatch-timeout patch and drop the fork.

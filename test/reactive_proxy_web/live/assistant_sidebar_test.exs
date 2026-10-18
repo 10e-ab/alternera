@@ -117,6 +117,20 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
     end
   end
 
+  defp refute_eventually(view, selector, tries \\ 100) do
+    cond do
+      not has_element?(view, selector) ->
+        true
+
+      tries == 0 ->
+        flunk("#{selector} did not go away")
+
+      true ->
+        Process.sleep(50)
+        refute_eventually(view, selector, tries - 1)
+    end
+  end
+
   describe "who sees it" do
     test "a super admin sees the toggle and the panel element", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/search")
@@ -171,6 +185,44 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
       eventually(view, "#assistant-transcript [data-kind='assistant']", "Hello")
       eventually(view, "#assistant-transcript [data-kind='result'][data-outcome='success']")
       refute has_element?(view, "#assistant-working")
+    end
+
+    test "a draft the agent changed shows a notice that links to the editor", ctx do
+      pipeline =
+        ReactiveProxy.PipelineFactory.insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Orders"})
+
+      {_conversation, server} =
+        conversation_with_server(ctx, "simple_text", sleep_before_result: 30)
+
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      send_message(view, "edit it")
+      assert_receive {:assistant, _, {:turn_started, _, _}}, 5_000
+
+      # The agent's apply_editing_ops and its result, as the turn reports them.
+      %{turn: %{pid: turn}} = :sys.get_state(server)
+      token = Base.url_encode64("#{ctx.tenant.id}|pipeline|#{pipeline.id}|mcp:t", padding: false)
+
+      use = %{
+        id: "toolu_1",
+        name: "mcp__reactive_proxy__apply_editing_ops",
+        input: %{"input" => %{"token" => token}}
+      }
+
+      send(server, {:turn_event, turn, {:assistant, %{text: "", tool_uses: [use]}}})
+      result = %{tool_use_id: "toolu_1", content: "{}", is_error: false}
+      send(server, {:turn_event, turn, {:tool_results, [result]}})
+
+      notice = "#assistant-draft-pipeline-#{pipeline.id}"
+      eventually(view, notice, "Orders")
+
+      assert has_element?(
+               view,
+               "#{notice}-open[href='/pipelines/#{pipeline.id}/edit']"
+             )
+
+      view |> element("#{notice}-dismiss") |> render_click()
+      assert_receive {:assistant, _, {:drafts_changed, []}}
+      refute_eventually(view, notice)
     end
 
     test "a second message mid-turn shows the wait notice", ctx do

@@ -2792,7 +2792,7 @@ so, and the result is `%{unheld: reason, outcomes, stop}`, whose stop
 answers the request as a head step's would. A body over a refusing
 pipeline's limit goes through `BodyRewrite.refused/5`, so the preview
 shows the `body_too_large` failure and the 413 or 502 (or the On error
-answer) traffic gets. `ApiActions.preview/2` refuses an `over_limit`
+answer) traffic gets. `ApiActions.preview/3` refuses an `over_limit`
 other than `refuse` or `bypass` and a `body_max_bytes` outside the
 attribute's range, since `hold_cap/3` reads anything but `"bypass"` as a
 refusal. The body of an answer the request side
@@ -2980,7 +2980,7 @@ never as refused. `claim_hold/2` and the bridge's spy cap read
 A `body_max_bytes` above `Defaults.in_memory_hold_max_bytes/0` must
 refuse: `Pipelines.Validations.BypassBodyLimit` refuses
 `over_limit: "bypass"` with it (an error on `:over_limit`, both values
-read as they will be after the write), and `ApiActions.preview/2` refuses
+read as they will be after the write), and `ApiActions.preview/3` refuses
 the same pair. A bypass sends on what was read of the body before it
 crossed the hold, and four holds read that prefix back into memory to
 send it ahead of the rest: the H1 chunked request (pushed back into
@@ -4184,10 +4184,20 @@ SQL and the Elixir builder on one exchange.
 
 `Pipelines.Preview.run/3` is the editor's preview against that exchange
 or the pipeline's last match, and the `preview` action's and the MCP
-`preview_pipeline` tool's (`Pipelines.ApiActions.preview/2`, which loads
+`preview_pipeline` tool's (`Pipelines.ApiActions.preview/3`, which loads
 the exchange with `Preview.load_exchange/3` as the editor does, falls back
 to the pipeline's copy of a deleted linked exchange, and hands the masked
-result to `Preview.external/1`). It takes the pipeline as the editor holds it, unsaved, prepares its steps
+result to `Preview.external/1`). The MCP tools `preview_editing_draft` and
+`preview_editing_draft_outcomes` run the same function on a shared draft
+(`:draft`, the draft's fields replacing the stored pipeline's, a field
+it cleared included); the second passes `:outcomes_only`, which keeps the
+match, each step's id, plugin, outcome and error type, each phase's stop
+(status, answer status, error type), the header names that changed, were
+added or removed, and whether a body changed, and leaves out every value
+the exchange holds, step summaries and error messages included; a preview
+that raises answers a fixed text and logs the detail. Header names are
+not masked anywhere and stay, so a step that names a header after a
+recorded value shows that value there. It takes the pipeline as the editor holds it, unsaved, prepares its steps
 with `Runner.prepare/2` and runs them with the code live traffic uses,
 without sending or recording anything:
 

@@ -132,8 +132,10 @@ defmodule ReactiveProxy.Assistant.PageContext do
         if(opts[:user_name], do: ", working with #{opts[:user_name]}.", else: "."),
       "The proxy's tools are the mcp__reactive_proxy__* tools; they act at the user's role in the tenant above.",
       "To change a pipeline, join its draft with join_editing_session (document_id = the pipeline id), " <>
-        "apply operations with apply_editing_ops, and save with commit_editing_session when the change is " <>
-        "complete. People may be in the same draft; tell the user what you changed and what you saved.",
+        "apply operations with apply_editing_ops, check what the draft does with preview_editing_draft " <>
+        "(or preview_editing_draft_outcomes when you may not read traffic), and save with " <>
+        "commit_editing_session when the change is complete. People may be in the same draft; tell the " <>
+        "user what you changed and what you saved.",
       data_access,
       files
     ]

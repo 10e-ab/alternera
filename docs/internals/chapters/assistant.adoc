@@ -215,15 +215,17 @@ reads the tenant's `assistant_data_access` for it (<<recording>>):
 |===
 | `assistant_data_access` | Tools | Masking
 
-| `:config_only` (default) | no traffic tools | (no traffic to mask)
+| `:config_only` (default) | no traffic tools; `preview_editing_draft_outcomes` | (no traffic to mask)
 | `:masked` | traffic tools offered | always masked
 | `:unmasked` | traffic tools offered | as for the user and the key's role
 |===
 
 For a conversation key `ToolScope` is an allowlist, since the agent's proxy
 tools run without a permission card: every MCP tool is in exactly one of
-`offered/0` (configuration work at the user's role), `traffic_tools/0`
-(offered at `:masked` and `:unmasked`) and `never_for_assistant/0`, and a
+`offered/0` (configuration work at the user's role, with
+`preview_editing_draft_outcomes`, a draft's preview that shows no
+recorded value), `traffic_tools/0` (offered at `:masked` and
+`:unmasked`, `preview_editing_draft` among them) and `never_for_assistant/0`, and a
 tool in none is not offered at all; `tool_scope_test.exs` fails until a
 new tool is classified, and a source scan fails for a tool that puts a
 minted secret into its result without being in the never list. Never
@@ -314,7 +316,26 @@ evenly. Below `lg` the sidebar lies over the dialog. The toast region
 (`#toast-region`, built in `app.js`) is `z-[70]`, over both.
 
 A sidebar that mounts mid-turn renders the rows and catches up from
-`attach/2`, which returns the streamed text so far and the open card.
+`attach/2`, which returns the streamed text so far, the open card and the
+drafts to review.
+
+The drafts to review are how the sidebar says that a draft has changes
+nobody has saved. The conversation's server reads them off the agent's
+own tool calls rather than off the editing session, which tells only its
+joined clients and has no PubSub topic of its own: when a tool call to
+`apply_editing_ops` succeeds, `Mcp.EditingTools.token_document/1` reads
+the draft's kind and document id from the call's token, and the server
+adds that draft (with the document's name, read once) to its list and
+broadcasts `{:drafts_changed, drafts}`. A successful
+`commit_editing_session` on the same draft takes it off, as do the
+notice's dismiss button (`ConversationServer.dismiss_draft/3`) and a
+tenant switch. The component renders one notice per draft above the
+input, with a link to `/pipelines/:id/edit` or `/tests/:id/edit`; a draft
+of a document not saved yet (`"new:<uuid>"`) has no editor page and gets
+no link. The list lives in the server process only: a server that stops
+forgets it, while the draft itself stays in its `Editing.Draft` row. A
+save made in the editor rather than by the agent leaves the notice until
+it is dismissed.
 Navigating keeps the conversation's server running, so an answer continues
 on the next page. This is a per-conversation PubSub topic rather than
 `StreamBuffer`, which fans one stream out to many views and drops under

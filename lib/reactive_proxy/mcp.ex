@@ -361,6 +361,34 @@ defmodule ReactiveProxy.Mcp do
       """
     end
 
+    tool :preview_editing_draft, ReactiveProxy.Mcp.EditingTools, :preview_editing_draft do
+      description """
+      Run a joined pipeline draft, as it stands now, against a recorded
+      exchange without sending anything: what preview_pipeline answers for
+      a stored pipeline (match, request and response before and after,
+      each phase's outcomes and stop, bodies, exchange), masked for you.
+      Use it to see what your changes do before you save. exchange_id
+      defaults to the pipeline's linked exchange (the draft's, for a new
+      pipeline). Only pipeline drafts; join first.
+      """
+    end
+
+    tool :preview_editing_draft_outcomes,
+         ReactiveProxy.Mcp.EditingTools,
+         :preview_editing_draft_outcomes do
+      description """
+      Run a joined pipeline draft against a recorded exchange, as
+      preview_editing_draft does, and return only what the pipeline's
+      configuration decided, no value from the exchange: match (matched,
+      host, whether each condition holds), and per phase each step's id,
+      plugin, outcome (applied, skipped, failed, responded, ...) and
+      error_type, how the phase stopped (answer status, error type), the
+      names of the headers that changed, and per body whether it changed
+      or why it was skipped. Error messages are left out, since they may
+      quote recorded values.
+      """
+    end
+
     tool :match_test_pipelines, ReactiveProxy.Mcp.PipelinesTools, :match_test_pipelines do
       description """
       Run a request (method, url, headers) through the tenant's enabled

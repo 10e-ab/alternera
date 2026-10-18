@@ -78,7 +78,7 @@ card:
 
 | Setting               | What the agent reads                                                      |
 |-----------------------|---------------------------------------------------------------------------|
-| **Configuration only** | pipelines, tests, settings and variables; no recorded traffic at all (the default) |
+| **Configuration only** | pipelines, tests, settings and variables, and what a pipeline draft's steps do to a recorded exchange without its values; no recorded traffic at all (the default) |
 | **Traffic, masked**    | recorded traffic as a member without unmasked access sees it: masked values stay masked |
 | **Traffic, unmasked**  | recorded traffic as you may see it                                        |
 
@@ -140,9 +140,18 @@ this list.
 The agent changes a pipeline the way a second editor does: it joins the
 pipeline's shared draft, makes its changes there, and saves when it is
 done, at your role. People who have the pipeline open in the editor see
-its changes arrive, under the name "Assistant for" followed by yours. The
-editor's draft panel is where you review what it did; the agent says in
-the sidebar what it saved. While your sidebar is open, the editor does
+its changes arrive, under the name "Assistant for" followed by yours.
+Nothing it changes in a draft reaches traffic until the draft is saved.
+Before it saves, the agent can run the draft against a recorded exchange
+as the editor's preview does; at **Configuration only** it sees only
+whether the pipeline matched and what each step did, not the exchange's
+values.
+Once it has changed a draft, the sidebar shows a notice naming the
+pipeline, with **Review in the editor**, which opens it; the editor's
+draft panel is where you review what it did. The notice goes away when the
+agent saves the draft, or when you dismiss it; a draft of a pipeline that
+does not exist yet has no editor to open until it is saved. The agent says
+in the sidebar what it saved. While your sidebar is open, the editor does
 not pop up a notification for each change your own assistant makes, since
 the sidebar already shows them; the changed fields still light up and stay
 marked. Other agents' changes, and other people's assistants', still
