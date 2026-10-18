@@ -17,6 +17,8 @@ defmodule ReactiveProxy.Assistant.Turn do
     - `{:mcp_failed, server, status}` — our MCP server did not connect;
       the agent is killed at once, since it would run without the proxy's
       tools and its permission tool;
+    - `{:permission_mode, mode}` — the agent's init line reports a mode that
+      does not ask (it ignored `--permission-mode manual`); killed at once;
     - `:unknown_session` — `--resume` named a session the agent no longer
       has;
     - `{:no_result, exit_status, stderr_tail}` — the agent exited without
@@ -57,6 +59,9 @@ defmodule ReactiveProxy.Assistant.Turn do
   @batch_ms 150
   @ceiling_ms 30 * 60_000
   @grace_ms 5_000
+  # The permission modes the agent may run in: `--permission-mode manual`
+  # reports itself as "default" on the init line (spike, 2.1.302).
+  @asking_modes ["default", "manual"]
   # How long the agent may take to exit after its result line before its
   # process group is ended (a child it started can hold stdout open, and the
   # Port reports the exit only once stdout closes).
@@ -142,8 +147,10 @@ defmodule ReactiveProxy.Assistant.Turn do
     state = Enum.reduce(lines, %{state | buffer: rest}, &handle_line/2)
 
     case {state.outcome, state.stopping} do
-      {{:error, {:mcp_failed, _, _}}, nil} ->
-        # The agent would run without our tools: end it now.
+      # The agent would run without our tools, or run tools without asking:
+      # end it now.
+      {{:error, reason}, nil}
+      when elem(reason, 0) in [:mcp_failed, :permission_mode] ->
         kill_tree(state, "TERM")
         Process.send_after(self(), {:escalate, "KILL"}, state.grace_ms)
         {:noreply, %{state | stopping: :killed}}
@@ -280,6 +287,16 @@ defmodule ReactiveProxy.Assistant.Turn do
       {:mcp_failed, server, status} = event ->
         Logger.error("Assistant #{state.label}: MCP server #{server} is #{status} in the agent")
         %{state | outcome: {:error, event}}
+
+      {:init, %{permission_mode: mode}} = event when mode not in @asking_modes ->
+        # The CLI ignored --permission-mode manual (a renamed value, a new
+        # version): it would run tools without asking. Stop before it acts.
+        Logger.error(
+          "Assistant #{state.label}: the agent runs in permission mode #{inspect(mode)}, not one that asks; stopping it"
+        )
+
+        send(state.owner, {:turn_event, self(), event})
+        %{state | outcome: {:error, {:permission_mode, mode}}}
 
       {:result, result} = event ->
         state = flush_text(state)

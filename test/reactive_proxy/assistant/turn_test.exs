@@ -88,6 +88,13 @@ defmodule ReactiveProxy.Assistant.TurnTest do
     assert outcome == {:error, {:mcp_failed, "reactive_proxy", "failed"}}
   end
 
+  test "an agent that runs in a mode that does not ask is stopped at once", %{dir: dir} do
+    {events, outcome} = collect(start_turn(dir, "auto_mode", sleep_before_result: 30))
+
+    assert outcome == {:error, {:permission_mode, "auto"}}
+    refute Enum.any?(events, &match?({:result, _}, &1))
+  end
+
   test "no result line: the exit status and the stderr tail", %{dir: dir} do
     File.mkdir_p!(Path.join(dir, "logs"))
     File.write!(Path.join(dir, "logs/conversation.stderr.log"), "an earlier turn's line\n")

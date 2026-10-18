@@ -8,8 +8,9 @@ defmodule ReactiveProxy.FakeAgent do
   Fixtures: `simple_text`, `tool_call`, `permission_roundtrip`,
   `mcp_failed`, `no_result_exit_1`, `unknown_session`, `partial_text`
   (the start of `simple_text`: text streams, no message line, no result)
-  and `delete_call` (`tool_call` with the call made to `delete_pipeline`,
-  a tool that needs a card).
+  `delete_call` (`tool_call` with the call made to `delete_pipeline`, a
+  tool that needs a card) and `auto_mode` (`simple_text` from an agent
+  whose init line reports permission mode "auto").
   """
 
   @dir Path.expand("fake_agent", __DIR__)

@@ -114,7 +114,10 @@ with `scripts/assistant_spike.sh`:
   it. When the agent reports the session unknown, the id is cleared and a
   `:system` row says the next message starts afresh.
 * `--permission-mode manual`, always: the machine's own settings may
-  default to a mode that approves by itself.
+  default to a mode that approves by itself. The init line reports the
+  mode the agent actually runs in (`manual` shows as `default`); any other
+  mode, as from a CLI that ignored the flag, kills the turn at once
+  (`{:permission_mode, mode}`).
 * `--permission-prompt-tool mcp__reactive_proxy__assistant_permission`
   and `--allowedTools` listing, comma-separated, the permission tool and
   every proxy tool in `ToolScope.pre_approved/0` (`Agent.Claude.allowed_tools/0`).

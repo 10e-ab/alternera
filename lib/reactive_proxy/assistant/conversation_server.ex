@@ -601,6 +601,10 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   defp result_text(%{result: %{errors: [_ | _] = errors}}), do: Enum.join(errors, "\n")
   defp result_text(_info), do: nil
 
+  defp error_text({:permission_mode, mode}),
+    do:
+      "The agent started in permission mode #{inspect(mode)}, which does not ask before it acts, so the turn was stopped."
+
   defp error_text({:mcp_failed, _server, status}),
     do: "The agent could not reach the proxy's tools (#{status}), so the turn was stopped."
 
