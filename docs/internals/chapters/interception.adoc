@@ -274,8 +274,10 @@ The matcher stays boolean. `Runner.cascade_step/2` extracts the values
 with the same parser, from the request path as it stands at that pass
 (after an earlier pipeline's Rewrite), percent-decoded with
 `URI.decode/1`, and keeps them per pipeline. A segment that decodes to a
-control character (below 0x20, or 0x7F) does not match, so a decoded
-`%0D%0A` never reaches a header or a URL a step writes. The values live
+control character (below 0x20, or 0x7F), or to bytes that are not UTF-8,
+does not match, so a decoded `%0D%0A` never reaches a header or a URL a
+step writes, and every value can be written as JSON text (a variable, a
+recorded execution). The values live
 in the request's `pipeline_state.path_params` by pipeline id, which
 `Runner.exchange/1` reads into `ex.path_params`. While a pipeline's steps run, its own map
 rides on the request as `:path_params`, the way variables ride as

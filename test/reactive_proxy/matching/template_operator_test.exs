@@ -126,6 +126,15 @@ defmodule ReactiveProxy.Matching.TemplateOperatorTest do
       end
     end
 
+    test "a segment that does not decode to UTF-8 does not match" do
+      # A variable or a recorded execution holds the value as JSON text.
+      for path <- ["/a/x%FFy", "/a/%C3", "/a/%E2%82"] do
+        refute matches?("/a/{id}", path), "#{path} matched"
+      end
+
+      assert Operators.template_match("/a/%E2%82%AC", "/a/{id}") == {:ok, %{"id" => "€"}}
+    end
+
     test "a negated template condition inverts the match" do
       negated = Map.put(condition("/a/{id}"), "negate", true)
       assert Matching.evaluate(negated, request("/b/1"))
