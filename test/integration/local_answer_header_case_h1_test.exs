@@ -142,16 +142,22 @@ defmodule ReactiveProxy.Integration.LocalAnswerHeaderCaseH1Test do
 
     response = get(ctx, "/mocked")
     names = names(response)
+    {_status_line, headers} = parse_h1_head(response.raw)
 
     assert response.status == 200
     assert response.body == "mocked"
     assert "X-Mock-Origin" in names
     assert "Content-Type" in names
-    # The proxy's own framing and Connection, once each.
-    assert Enum.count(names, &(String.downcase(&1) == "content-length")) == 1
-    assert Enum.count(names, &(String.downcase(&1) == "connection")) == 1
-    refute response.raw =~ "999"
-    refute response.raw =~ "upgrade"
+    # The proxy's own framing and Connection, once each, never the mock's
+    # values. Compare the header values, not the raw response: other headers
+    # (a timestamp's microseconds) can contain "999".
+    assert [{_, "6"}] =
+             Enum.filter(headers, fn {n, _} -> String.downcase(n) == "content-length" end)
+
+    assert [{_, connection}] =
+             Enum.filter(headers, fn {n, _} -> String.downcase(n) == "connection" end)
+
+    refute connection =~ ~r/upgrade/i
     assert upstream_connection_count(ctx.upstream) == 0
   end
 end
