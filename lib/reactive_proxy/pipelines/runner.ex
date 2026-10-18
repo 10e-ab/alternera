@@ -5201,6 +5201,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
     # Each call of the script's is a call of its own: fresh step outputs
     # (`call_seq` in the callee's scope), the script's inputs as values.
+    # `outs` gains at least one entry per call, the call's own outcome (a
+    # failed one its nested outcomes too), so the number never repeats
+    # within the step.
     calling =
       step
       |> Map.put(:opts, %{pipeline_id: target, input_values: inputs, targets: []})

@@ -483,6 +483,41 @@ defmodule ReactiveProxy.Pipelines.RunnerCallInputsTest do
       assert answer.content_type == "application/json"
     end
 
+    test "a JSON result replaces a Content-Type that is not JSON", %{tenant: t} do
+      table = %{
+        "id" => "canonical",
+        "plugin" => "script",
+        "settings" => %{
+          "language" => "lua",
+          "source" => ~s|return {ok = true}|,
+          "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "unused"}}]
+        }
+      }
+
+      text_type = %{
+        "id" => "text-type",
+        "plugin" => "script",
+        "settings" => %{
+          "language" => "lua",
+          "source" => ~s|return "text/plain"|,
+          "targets" => [
+            %{"output" => "body", "to" => %{"in" => "response_headers", "name" => "Content-Type"}}
+          ]
+        }
+      }
+
+      problem_type =
+        put_in(text_type, ["settings", "source"], ~s|return "application/problem+json"|)
+
+      cache(t, [stored(t, "part", %{implementation: [table]})])
+
+      assert %{answer: %{content_type: "application/json"}} =
+               answer(caller(t, %{implementation: [text_type, call("get", "part")]}))
+
+      assert %{answer: %{content_type: "application/problem+json"}} =
+               answer(caller(t, %{implementation: [problem_type, call("get", "part")]}))
+    end
+
     test "a text result is the body, with no Content-Type of its own", %{tenant: t} do
       cache(t, [stored(t, "part", %{implementation: [return_value("part AB-12")]})])
       call = call("get", "part")
