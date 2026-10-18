@@ -108,6 +108,15 @@ and, for an edit, the change. **Allow** lets that one action run; **Deny**
 refuses it and the agent continues without it. A card that is not answered
 within ten minutes is denied, and says so.
 
+The proxy's own tools ask nothing first. At your role, the agent may
+change pipelines, tests, settings, variables, reverse sites and
+certificates as you could through the API; each call shows as a card in
+the conversation once it has run. Whatever your role, it may not change
+the tenant's masking settings (the data-access level among them), import
+settings, or change members, roles, user accounts or tenants, and it is
+never given the tools listed under
+[What the agent may read](#what-the-agent-may-read).
+
 ## Changing pipelines
 
 The agent changes a pipeline the way a second editor does: it joins the
