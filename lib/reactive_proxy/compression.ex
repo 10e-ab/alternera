@@ -411,6 +411,11 @@ defmodule ReactiveProxy.Compression do
   Bytes after the end of the stream are an error too, with one exception:
   a gzip body followed only by zero bytes decodes as if the zeros were not
   there, as GNU gzip reads it.
+
+  A `deflate` body is read as the zlib format or as raw deflate, chosen by
+  its first two bytes (`streaming_decompress_init/1`). A raw body can start
+  with two bytes that pass as a zlib header, so a body that fails as the
+  one it was taken for is decoded again, whole, as the other.
   """
   @spec decompress_capped(binary(), encoding(), pos_integer()) :: decompress_result()
   def decompress_capped(data, encoding, max_bytes)
@@ -426,6 +431,7 @@ defmodule ReactiveProxy.Compression do
         data
         |> capped_decode(normalized, max_bytes)
         |> retry_without_zero_padding(data, normalized, max_bytes)
+        |> retry_other_deflate(data, normalized, max_bytes)
         |> report_unfinished(data, normalized)
     end
   end
@@ -433,24 +439,60 @@ defmodule ReactiveProxy.Compression do
   # `{:unfinished, reason, decoded_bytes}` is a stream that failed at finish;
   # `report_unfinished/3` logs it once, whatever the retries did.
   defp capped_decode(data, encoding, max_bytes) do
-    with {:ok, stream} <- streaming_decompress_init(encoding) do
-      case streaming_decompress_chunk_capped(stream, data, max_bytes) do
-        {:ok, decompressed, stream} ->
-          case streaming_decompress_finish(stream) do
-            :ok -> {:ok, decompressed}
-            {:error, reason} -> {:unfinished, reason, byte_size(decompressed)}
-          end
+    with {:ok, stream} <- streaming_decompress_init(encoding),
+         do: capped_run(stream, data, max_bytes)
+  end
 
-        {:capped, _prefix, stream} ->
-          _ = streaming_decompress_finish(stream)
-          {:error, :decompressed_too_large}
+  defp capped_run(stream, data, max_bytes) do
+    case streaming_decompress_chunk_capped(stream, data, max_bytes) do
+      {:ok, decompressed, stream} ->
+        case streaming_decompress_finish(stream) do
+          :ok -> {:ok, decompressed}
+          {:error, reason} -> {:unfinished, reason, byte_size(decompressed)}
+        end
 
-        {:error, reason} ->
-          _ = streaming_decompress_finish(stream)
-          {:error, reason}
-      end
+      {:capped, _prefix, stream} ->
+        _ = streaming_decompress_finish(stream)
+        {:error, :decompressed_too_large}
+
+      {:error, reason} ->
+        _ = streaming_decompress_finish(stream)
+        {:error, reason}
     end
   end
+
+  # A deflate body that failed as the format its first two bytes named is
+  # decoded again as the other: raw deflate can start with two bytes that
+  # pass as a zlib header. Only failures pay for it, capped like the first;
+  # when the other fails too, the first failure is the one reported.
+  defp retry_other_deflate({:ok, _} = ok, _data, _encoding, _max_bytes), do: ok
+
+  defp retry_other_deflate({:error, :decompressed_too_large} = too_large, _, _, _),
+    do: too_large
+
+  defp retry_other_deflate(failure, data, "deflate", max_bytes) do
+    window = if zlib_header?(data), do: -15, else: 15
+    z = :zlib.open()
+    :zlib.inflateInit(z, window, :error)
+
+    case capped_run({:deflate, z}, data, max_bytes) do
+      {:ok, decompressed} ->
+        Logger.debug(
+          "[Compression] deflate body of #{byte_size(data)} B decoded as " <>
+            "#{if window == 15, do: "zlib", else: "raw deflate"} after failing as the other"
+        )
+
+        {:ok, decompressed}
+
+      {:error, :decompressed_too_large} = too_large ->
+        too_large
+
+      _failed ->
+        failure
+    end
+  end
+
+  defp retry_other_deflate(failure, _data, _encoding, _max_bytes), do: failure
 
   # Zero bytes after the last gzip member are padding, not data: tape
   # writers and bsdtar writing to a pipe pad to a block size, and GNU gzip,
@@ -548,13 +590,24 @@ defmodule ReactiveProxy.Compression do
     {:ok, {:gzip, z}}
   end
 
-  # deflate: a zlib stream is one stream (RFC 1950), so `:error` refuses any
-  # byte after it rather than drop it.
+  # deflate: HTTP's `deflate` is the zlib format (RFC 1950), but some
+  # servers send raw deflate (RFC 1951) under that name. The first two bytes
+  # tell them apart, so the window is chosen once they have arrived
+  # (`{:deflate_head, z, buffered}` until then). Either is one stream, so
+  # `:error` refuses any byte after it rather than drop it.
   defp init_deflate_decompress_stream do
-    z = :zlib.open()
-    :zlib.inflateInit(z, 15, :error)
-    {:ok, {:deflate, z}}
+    {:ok, {:deflate_head, :zlib.open(), <<>>}}
   end
+
+  defp start_deflate(z, head),
+    do: :zlib.inflateInit(z, if(zlib_header?(head), do: 15, else: -15), :error)
+
+  # A zlib header (RFC 1950 §2.2): method 8, and the two bytes a multiple
+  # of 31.
+  defp zlib_header?(<<cmf, flg, _rest::binary>>),
+    do: Bitwise.band(cmf, 0x0F) == 8 and rem(cmf * 256 + flg, 31) == 0
+
+  defp zlib_header?(_data), do: false
 
   defp init_brotli_decompress_stream do
     {:ok, {:brotli, :brotli_decoder.new()}}
@@ -577,6 +630,17 @@ defmodule ReactiveProxy.Compression do
   @spec streaming_decompress_chunk(term(), binary()) :: {:ok, binary(), term()} | {:error, term()}
   def streaming_decompress_chunk({:identity, nil}, data) do
     {:ok, data, {:identity, nil}}
+  end
+
+  def streaming_decompress_chunk({:deflate_head, z, buffered}, data) do
+    case buffered <> data do
+      head when byte_size(head) < 2 ->
+        {:ok, <<>>, {:deflate_head, z, head}}
+
+      head ->
+        start_deflate(z, head)
+        streaming_decompress_chunk({:deflate, z}, head)
+    end
   end
 
   def streaming_decompress_chunk({encoding, z}, data) when encoding in [:gzip, :deflate] do
@@ -815,6 +879,12 @@ defmodule ReactiveProxy.Compression do
   @spec streaming_decompress_finish(term()) :: :ok | {:error, term()}
   def streaming_decompress_finish({:identity, nil}) do
     :ok
+  end
+
+  # A deflate stream that never got its first two bytes has no end either.
+  def streaming_decompress_finish({:deflate_head, z, _buffered}) do
+    :zlib.close(z)
+    {:error, :incomplete_stream}
   end
 
   # `inflateEnd/1` raises `data_error` when no end of stream was found.

@@ -412,6 +412,66 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstreamTest do
       assert reason =~ "does not decode as gzip"
     end
 
+    # An entry kept before called responses were decoded: the body as the
+    # upstream coded it (zlib deflate), with no "decoded_from".
+    test "an entry kept still coded is decoded for the body steps" do
+      coded =
+        "eJxkjr0OgjAUhd/lzpXcFqqF1cHJjb1BvJom0JrSMmh4J5/BJ7MYf+N6fr5zLtA1wYS4J6hkmeVClQw6Z49PjasMVyKXKwZHsuRT2NlgetL9ABVmKDhHxKIQEgulhGIQQ6vd4TBQ0AO1zu7nIIO5dHY2MWGzreEj6Ga38zSaB/rtUkfjU5k/MGij92SDjtaERLw8+iluBqeWyFPF2EB+bLokvobTCvWn+Xb0pEWfrNt1DdMb9wUSKJYLjgvOa55Xhfwhloj/rDKT03QHAAD//wMAkANmug=="
+
+      json = :zlib.uncompress(Base.decode64!(coded))
+
+      entry = %{
+        "record" => %{
+          "response" => %{
+            "status" => 200,
+            "headers" => [
+              ["content-type", "application/json; charset=utf-8"],
+              ["transfer-encoding", "chunked"],
+              ["content-encoding", "deflate"]
+            ],
+            "body" => %{"size" => 214, "base64" => coded, "truncated" => false},
+            "exchange_id" => nil
+          }
+        }
+      }
+
+      assert %{body: {:ok, ^json}} = PreviewUpstream.saved_response(entry)
+
+      remove =
+        PipelineFactory.side_steps("response", [
+          %{"type" => "body", "action" => "json_remove", "field" => "timezone_abbreviation"}
+        ])
+
+      result =
+        run(
+          Map.merge(
+            pipeline([]),
+            Map.merge(PipelineFactory.sections_from(remove), %{
+              step_outputs: %{PreviewUpstream.key() => entry}
+            })
+          ),
+          exchange()
+        )
+
+      assert %{before: ^json, after: after_steps} = result.bodies.response
+      refute Map.has_key?(Jason.decode!(after_steps), "timezone_abbreviation")
+    end
+
+    test "an entry kept still coded that does not decode is reported" do
+      entry = %{
+        "record" => %{
+          "response" => %{
+            "status" => 200,
+            "headers" => [["content-encoding", "deflate"]],
+            "body" => %{"text" => "not deflate at all", "truncated" => false}
+          }
+        }
+      }
+
+      assert %{body: {:error, reason}} = PreviewUpstream.saved_response(entry)
+      assert reason =~ "does not decode as deflate"
+    end
+
     test "decoded_body/2 leaves an uncoded body as it is" do
       assert PreviewUpstream.decoded_body([{"content-type", "text/plain"}], "plain") ==
                {:ok, "plain"}

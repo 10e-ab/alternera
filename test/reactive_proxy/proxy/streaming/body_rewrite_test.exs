@@ -21,6 +21,23 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
     if execution_data, do: [Map.put(pipeline, :execution_data, execution_data)], else: [pipeline]
   end
 
+  # One applied pipeline whose Transform step runs on the response body.
+  defp response_pipelines(transformations) do
+    [
+      Map.merge(
+        %{id: Ecto.UUID.generate()},
+        Runner.prepare(%{
+          on_send: [
+            %{
+              "plugin" => "transform",
+              "settings" => %{"direction" => "response", "actions" => transformations}
+            }
+          ]
+        })
+      )
+    ]
+  end
+
   # Execution data as the engine builds it after the request phase: one
   # `summary.steps` entry per node, keyed by its path (format 2).
   defp execution_data(step_count) do
@@ -151,6 +168,64 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
     test "with the tenant's hold, the reasons name the cap as before" do
       hold = %{cap: 5, over_limit: :bypass, source: :tenant}
       assert {:skip, "body over the cap"} = rewrite("123456", nil, hold, @append)
+    end
+
+    # A deflate response as an upstream sent it: zlib-wrapped (RFC 1950),
+    # its last block after a sync flush, then the Adler-32.
+    @deflate_json Base.decode64!(
+                    "eJxkjr0OgjAUhd/lzpXcFqqF1cHJjb1BvJom0JrSMmh4J5/BJ7MYf+N6fr5zLtA1wYS4J6hkmeVClQw6Z49PjasMVyKXKwZHsuRT2NlgetL9ABVmKDhHxKIQEgulhGIQQ6vd4TBQ0AO1zu7nIIO5dHY2MWGzreEj6Ga38zSaB/rtUkfjU5k/MGij92SDjtaERLw8+iluBqeWyFPF2EB+bLokvobTCvWn+Xb0pEWfrNt1DdMb9wUSKJYLjgvOa55Xhfwhloj/rDKT03QHAAD//wMAkANmug=="
+                  )
+
+    @remove_abbreviation [%{"action" => "json_remove", "field" => "timezone_abbreviation"}]
+
+    defp raw_deflate(data) do
+      z = :zlib.open()
+      :ok = :zlib.deflateInit(z, :default, :deflated, -15, 8, :default)
+      raw = IO.iodata_to_binary(:zlib.deflate(z, data, :finish))
+      :zlib.close(z)
+      raw
+    end
+
+    test "a JSON step sees a zlib deflate response decoded, and it goes back as deflate" do
+      assert {:ok, rewritten, decoded, [[%{outcome: :applied}]], nil} =
+               BodyRewrite.rewrite(
+                 @deflate_json,
+                 "deflate",
+                 10_000,
+                 response_pipelines(@remove_abbreviation),
+                 :response
+               )
+
+      refute Map.has_key?(Jason.decode!(decoded), "timezone_abbreviation")
+      assert %{"timezone" => "GMT"} = Jason.decode!(decoded)
+      assert :zlib.uncompress(rewritten) == decoded
+    end
+
+    test "a JSON step sees a raw deflate response decoded, and it goes back as deflate" do
+      json = :zlib.uncompress(@deflate_json)
+
+      assert {:ok, rewritten, decoded, [[%{outcome: :applied}]], nil} =
+               BodyRewrite.rewrite(
+                 raw_deflate(json),
+                 "deflate",
+                 10_000,
+                 response_pipelines(@remove_abbreviation),
+                 :response
+               )
+
+      refute Map.has_key?(Jason.decode!(decoded), "timezone_abbreviation")
+      assert Compression.decompress_capped(rewritten, "deflate", 10_000) == {:ok, decoded}
+    end
+
+    test "a deflate body that does not decode is skipped with the reason" do
+      assert {:skip, "body cannot be decoded" <> _} =
+               BodyRewrite.rewrite(
+                 "not deflate at all",
+                 "deflate",
+                 10_000,
+                 response_pipelines(@remove_abbreviation),
+                 :response
+               )
     end
 
     test "is skipped for a truncated stream" do
