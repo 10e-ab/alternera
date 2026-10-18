@@ -212,6 +212,7 @@ defmodule ReactiveProxy.Assistant.TurnTest do
       assert_receive {:turn_event, ^turn, {:init, _}}, 5_000
       assert %{mode: mode} = File.stat!(path)
       assert Bitwise.band(mode, 0o777) == 0o600
+      assert Bitwise.band(File.stat!(Path.dirname(path)).mode, 0o777) == 0o700
       assert File.read!(path) =~ "rp_secret_key"
 
       {_events, {:done, _}} = collect(turn)

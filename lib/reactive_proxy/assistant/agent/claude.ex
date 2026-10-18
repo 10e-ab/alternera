@@ -26,8 +26,8 @@ defmodule ReactiveProxy.Assistant.Agent.Claude do
     not need permission. Built-in tools (writes, commands) and the user's
     other MCP servers still ask, through the sidebar card.
   * **The key never appears in the command line.** `--mcp-config` names a
-    file, written with mode 0600 like the prompt file and removed when the
-    turn ends, so another local user cannot read the conversation key from
+    file in a 0700 folder, set to 0600 before the key is written (as the
+    prompt file is) and removed when the turn ends, so another local user cannot read the conversation key from
     the process list. The key itself lives for the conversation, not the
     turn: a day, renewed while the conversation is used, and revoked when
     it is deleted, swept or moved to another tenant

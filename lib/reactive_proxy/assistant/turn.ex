@@ -192,17 +192,40 @@ defmodule ReactiveProxy.Assistant.Turn do
 
   @impl true
   def terminate(_reason, state) do
-    Enum.each(state.spec.files, fn {path, _content} -> File.rm(path) end)
+    Enum.each(state.spec.files, fn {path, _content} -> remove_private(path, state.label) end)
     :ok
   end
 
+  # A leftover MCP config file would hold a live key: a failure to remove
+  # one is logged (a file already gone is not a failure).
+  defp remove_private(path, label) do
+    case File.rm(path) do
+      :ok ->
+        :ok
+
+      {:error, :enoent} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error(
+          "Assistant #{label}: could not remove the turn file #{path}: #{inspect(reason)}"
+        )
+    end
+  end
+
   # The turn's files (the prompt line, the MCP config with the conversation
-  # key): created empty with mode 0600 before anything is written into them,
-  # so no other local user can read the key, even for a moment.
+  # key). Their folder is made 0700 first, so no other local user can open
+  # a file in it at any moment; each file is created fresh (a stale one is
+  # removed, so no old owner or mode carries over) and set to 0600 before
+  # its content is written.
   defp write_private(files) do
     Enum.reduce_while(files, :ok, fn {path, content}, :ok ->
-      with :ok <- File.mkdir_p(Path.dirname(path)),
-           :ok <- File.write(path, ""),
+      dir = Path.dirname(path)
+
+      with :ok <- File.mkdir_p(dir),
+           :ok <- File.chmod(dir, 0o700),
+           :ok <- remove_stale(path),
+           :ok <- File.write(path, "", [:exclusive]),
            :ok <- File.chmod(path, 0o600),
            :ok <- File.write(path, content) do
         {:cont, :ok}
@@ -210,6 +233,14 @@ defmodule ReactiveProxy.Assistant.Turn do
         {:error, reason} -> {:halt, {:error, {path, reason}}}
       end
     end)
+  end
+
+  defp remove_stale(path) do
+    case File.rm(path) do
+      :ok -> :ok
+      {:error, :enoent} -> :ok
+      {:error, _reason} = error -> error
+    end
   end
 
   defp open_port(spec) do

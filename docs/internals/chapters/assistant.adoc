@@ -121,9 +121,10 @@ with `scripts/assistant_spike.sh`:
   the permission tool must not itself need permission. Built-in tools and
   the user's other MCP servers still ask.
 * `--mcp-config <file>`: the turn writes it beside the prompt file
-  (`<turn>.mcp.json`), created with mode 0600 before the key is written and
-  removed when the turn ends, so the conversation key never appears in the
-  process list. It holds one HTTP server named `reactive_proxy` at
+  (`<turn>.mcp.json`) in a folder it makes 0700, sets the file to 0600
+  before the key is written, and removes it when the turn ends (a failed
+  removal is logged), so the conversation key never appears in the process
+  list or in a file another user can open. It holds one HTTP server named `reactive_proxy` at
   `Paths.mcp_url/0` (`http://127.0.0.1:<endpoint port>/mcp`), the key as a
   bearer header and `"timeout": 660000`. The CLI aborts an HTTP MCP request
   after `max(timeout, MCP_TOOL_TIMEOUT, 60 s)`, so without the entry's own
