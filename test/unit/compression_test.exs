@@ -453,6 +453,88 @@ defmodule ReactiveProxy.CompressionTest do
     end
   end
 
+  describe "deflate, zlib-wrapped or raw" do
+    # A deflate body as a server sent it: the zlib format (RFC 1950), its
+    # last block after a sync flush, then the Adler-32.
+    @zlib_body Base.decode64!(
+                 "eJxkjr0OgjAUhd/lzpXcFqqF1cHJjb1BvJom0JrSMmh4J5/BJ7MYf+N6fr5zLtA1wYS4J6hkmeVClQw6Z49PjasMVyKXKwZHsuRT2NlgetL9ABVmKDhHxKIQEgulhGIQQ6vd4TBQ0AO1zu7nIIO5dHY2MWGzreEj6Ga38zSaB/rtUkfjU5k/MGij92SDjtaERLw8+iluBqeWyFPF2EB+bLokvobTCvWn+Xb0pEWfrNt1DdMb9wUSKJYLjgvOa55Xhfwhloj/rDKT03QHAAD//wMAkANmug=="
+               )
+
+    defp raw_deflate(data) do
+      z = :zlib.open()
+      :ok = :zlib.deflateInit(z, :default, :deflated, -15, 8, :default)
+      raw = IO.iodata_to_binary(:zlib.deflate(z, data, :finish))
+      :zlib.close(z)
+      raw
+    end
+
+    test "a zlib body with a sync flush before its last block decodes" do
+      assert {:ok, json} = Compression.decompress_capped(@zlib_body, "deflate", 10_000)
+      assert %{"timezone_abbreviation" => "GMT"} = Jason.decode!(json)
+    end
+
+    test "raw deflate (RFC 1951) sent as deflate decodes too, in pieces of every size" do
+      data = String.duplicate("raw deflate body ", 20)
+      raw = raw_deflate(data)
+
+      assert {:ok, ^data} = Compression.decompress_capped(raw, "deflate", 10_000)
+
+      for piece <- 1..byte_size(raw) do
+        assert {:ok, ^data} = stream_decode(raw, "deflate", piece), "#{piece}-byte pieces"
+      end
+    end
+
+    test "a raw body whose first two bytes pass as a zlib header decodes as raw" do
+      # A non-final stored block whose padding bits make the first byte 0x08
+      # and whose length (29) makes the pair a valid zlib header, then an
+      # empty final stored block.
+      data = String.duplicate("a", 29)
+      nlen = Bitwise.bxor(29, 0xFFFF)
+
+      raw =
+        <<0x08, 29::little-16, nlen::little-16>> <>
+          data <> <<0x01, 0::little-16, 0xFFFF::little-16>>
+
+      # The streaming decoder takes it for zlib and fails ...
+      assert {:error, _reason} = stream_decode(raw, "deflate", byte_size(raw))
+      # ... the whole-body decode tries raw deflate after that.
+      assert Compression.decompress_capped(raw, "deflate", 10_000) == {:ok, data}
+    end
+
+    test "the retry as the other format keeps the cap" do
+      # The same body: its 29 bytes decoded on the retry are over a cap of 10.
+      nlen = Bitwise.bxor(29, 0xFFFF)
+
+      raw =
+        <<0x08, 29::little-16, nlen::little-16>> <>
+          String.duplicate("a", 29) <> <<0x01, 0::little-16, 0xFFFF::little-16>>
+
+      assert {:error, :decompressed_too_large} = Compression.decompress_capped(raw, "deflate", 10)
+    end
+
+    test "a raw deflate body cut short is incomplete, as a zlib one is" do
+      raw = raw_deflate(String.duplicate("x", 100))
+
+      assert {:error, :incomplete_stream} =
+               Compression.decompress_capped(
+                 binary_part(raw, 0, byte_size(raw) - 1),
+                 "deflate",
+                 10_000
+               )
+    end
+
+    test "a stream that ended before its first two bytes is incomplete" do
+      {:ok, stream} = Compression.streaming_decompress_init("deflate")
+      {:ok, "", stream} = Compression.streaming_decompress_chunk(stream, <<0x78>>)
+      assert {:error, :incomplete_stream} = Compression.streaming_decompress_finish(stream)
+    end
+
+    test "bytes that are neither zlib nor raw deflate are refused" do
+      assert {:error, _reason} =
+               Compression.decompress_capped("not deflate at all", "deflate", 10_000)
+    end
+  end
+
   describe "streaming_decompress_init" do
     test "streaming_decompress_init returns a context for zstd" do
       assert {:ok, {:zstd, _ctx}} = Compression.streaming_decompress_init("zstd")

@@ -1865,7 +1865,23 @@ moves it to the file). An unknown or stacked coding, a stream that does
 not decode or is cut short, and one that inflates past the bound are
 logged and kept as `%{"undecoded" => reason}`, which `saved_response/2`
 answers as `{:error, reason}`: the response side runs without a body,
-as live traffic forwards such a body unrewritten.
+as live traffic forwards such a body unrewritten. An entry kept before
+called responses were decoded holds the body as the upstream coded it,
+with a coded `Content-Encoding` and no `"decoded_from"`;
+`saved_response/2` runs such a body through `decoded_body/2` when it
+reads it, so the response side never sees coded bytes.
+
+`Compression` reads `deflate` as the zlib format (RFC 1950) that HTTP
+names, and as raw deflate (RFC 1951), which some servers send under
+that name: the deflate stream waits for its first two bytes and picks
+the zlib window when they are a valid zlib header, the raw one
+otherwise. Every decoder that goes through `Compression` (the body
+phase, the recorder, the preview) takes both. Raw deflate can start with
+two bytes that pass as a zlib header, so `decompress_capped/3` decodes a
+body that failed as the format it was taken for again, whole, as the
+other, within the same cap; when that fails too, the first failure is
+reported. The chunk-by-chunk decoders cannot go back over input they
+have fed, and have no such retry.
 
 `Preview.run/3` also answers `cut_bodies`: the sides whose body the
 recording kept only in part (`RecordedBody`'s `:truncated`), each with

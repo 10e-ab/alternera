@@ -3428,7 +3428,9 @@ answer, use the recording again or delete the pipeline. A body over
 answer (`gzip`, `deflate`, `br` or `zstd`) is decoded first, as live
 traffic decodes a body for the body steps: the steps and **Show body**
 see the decoded body, and the headers show the `Content-Encoding` the
-upstream sent. An answer in another coding, in several, or one that does
+upstream sent. `deflate` is taken both zlib-wrapped and raw, since
+servers send either. An answer saved before decoding was added is
+decoded when a preview reads it. An answer in another coding, in several, or one that does
 not decode is reported as not previewed, with the reason. Call upstream
 now works on a pipeline you have not saved yet, such as one you are
 creating from an exchange: the editor holds the answer while you edit,

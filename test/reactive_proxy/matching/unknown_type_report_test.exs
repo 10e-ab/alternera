@@ -28,7 +28,9 @@ defmodule ReactiveProxy.Matching.UnknownTypeReportTest do
     second = capture_log(fn -> refute Matching.evaluate(condition, %{method: "GET"}) end)
 
     assert first =~ type
-    assert second == ""
+    # capture_log takes every process's log, and a shared buffer may log
+    # in the same moment: only the report itself must not come again.
+    refute second =~ type
   end
 
   test "a known type missing its value is not reported as unknown" do

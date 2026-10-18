@@ -387,7 +387,23 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstreamTest do
                kept["record"]["response"]["body"]
 
       assert size == byte_size(json)
-      assert File.read!(PreviewUpstream.body_file(@tenant, id)) == json
+      file = PreviewUpstream.body_file(@tenant, id)
+      assert File.read!(file) == json
+
+      # Named decoded, it is read as it is, not decoded again.
+      assert %{body: {:ok, ^json}} = PreviewUpstream.saved_response(kept, file)
+
+      # A file holding the body still coded, with no "decoded_from", is
+      # decoded when it is read.
+      coded = :zlib.gzip(json)
+      File.write!(file, coded)
+
+      legacy =
+        update_in(kept, ["record", "response", "body"], fn body ->
+          body |> Map.delete("decoded_from") |> Map.put("size", byte_size(coded))
+        end)
+
+      assert %{body: {:ok, ^json}} = PreviewUpstream.saved_response(legacy, file)
     end
 
     test "a coding the proxy does not decode is reported and nothing is kept of it" do
@@ -410,6 +426,66 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstreamTest do
       {result, _entry} = call_and_keep()
       assert %{unavailable: reason} = result.passed.response
       assert reason =~ "does not decode as gzip"
+    end
+
+    # An entry kept before called responses were decoded: the body as the
+    # upstream coded it (zlib deflate), with no "decoded_from".
+    test "an entry kept still coded is decoded for the body steps" do
+      coded =
+        "eJxkjr0OgjAUhd/lzpXcFqqF1cHJjb1BvJom0JrSMmh4J5/BJ7MYf+N6fr5zLtA1wYS4J6hkmeVClQw6Z49PjasMVyKXKwZHsuRT2NlgetL9ABVmKDhHxKIQEgulhGIQQ6vd4TBQ0AO1zu7nIIO5dHY2MWGzreEj6Ga38zSaB/rtUkfjU5k/MGij92SDjtaERLw8+iluBqeWyFPF2EB+bLokvobTCvWn+Xb0pEWfrNt1DdMb9wUSKJYLjgvOa55Xhfwhloj/rDKT03QHAAD//wMAkANmug=="
+
+      json = :zlib.uncompress(Base.decode64!(coded))
+
+      entry = %{
+        "record" => %{
+          "response" => %{
+            "status" => 200,
+            "headers" => [
+              ["content-type", "application/json; charset=utf-8"],
+              ["transfer-encoding", "chunked"],
+              ["content-encoding", "deflate"]
+            ],
+            "body" => %{"size" => 214, "base64" => coded, "truncated" => false},
+            "exchange_id" => nil
+          }
+        }
+      }
+
+      assert %{body: {:ok, ^json}} = PreviewUpstream.saved_response(entry)
+
+      remove =
+        PipelineFactory.side_steps("response", [
+          %{"type" => "body", "action" => "json_remove", "field" => "timezone_abbreviation"}
+        ])
+
+      result =
+        run(
+          Map.merge(
+            pipeline([]),
+            Map.merge(PipelineFactory.sections_from(remove), %{
+              step_outputs: %{PreviewUpstream.key() => entry}
+            })
+          ),
+          exchange()
+        )
+
+      assert %{before: ^json, after: after_steps} = result.bodies.response
+      refute Map.has_key?(Jason.decode!(after_steps), "timezone_abbreviation")
+    end
+
+    test "an entry kept still coded that does not decode is reported" do
+      entry = %{
+        "record" => %{
+          "response" => %{
+            "status" => 200,
+            "headers" => [["content-encoding", "deflate"]],
+            "body" => %{"text" => "not deflate at all", "truncated" => false}
+          }
+        }
+      }
+
+      assert %{body: {:error, reason}} = PreviewUpstream.saved_response(entry)
+      assert reason =~ "does not decode as deflate"
     end
 
     test "decoded_body/2 leaves an uncoded body as it is" do

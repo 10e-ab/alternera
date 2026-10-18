@@ -57,7 +57,9 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
   cannot be decoded (an unknown coding, several, a broken or truncated
   stream, one that inflates past the bound) is not kept: the entry says
   why (`"undecoded"`), and the response side runs without a body, as on
-  traffic.
+  traffic. An entry kept before bodies were decoded has a coded
+  `Content-Encoding` and no `"decoded_from"`; `saved_response/2` decodes
+  its body when it is read.
   """
 
   require Logger
@@ -413,16 +415,16 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
              "call the upstream again to keep it whole"}
 
         %{"file" => true} = kept ->
-          read_kept_body(kept, file)
+          kept |> read_kept_body(file) |> kept_bytes(kept, headers)
 
         %{"undecoded" => reason} when is_binary(reason) ->
           {:error, reason}
 
-        %{"text" => text} ->
-          {:ok, text}
+        %{"text" => text} = kept ->
+          kept_bytes({:ok, text}, kept, headers)
 
-        %{"base64" => data} ->
-          decode_saved_body(data)
+        %{"base64" => data} = kept ->
+          kept_bytes(decode_saved_body(data), kept, headers)
 
         _none ->
           {:ok, <<>>}
@@ -432,6 +434,15 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
   end
 
   def saved_response(_entry, _file), do: nil
+
+  # An entry kept before called responses were decoded (aa29c7002, the
+  # 2026-10-12 change) holds the body as the upstream coded it, with no
+  # `"decoded_from"`: it is decoded here, as a call made now would be, so
+  # the response side never runs on coded bytes.
+  defp kept_bytes({:ok, bytes}, kept, headers) when not is_map_key(kept, "decoded_from"),
+    do: decoded_body(headers, bytes)
+
+  defp kept_bytes(body, _kept, _headers), do: body
 
   @doc """
   Where pipeline `pipeline_id` keeps its called response's body when it is
