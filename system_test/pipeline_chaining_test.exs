@@ -16,13 +16,14 @@ defmodule ReactiveProxy.SystemTest.PipelineChainingTest do
     1. A pipeline that does not match is skipped and the chain goes on to
        the next; the exchange records the applied pipelines in order and
        each applied pipeline writes its own execution row.
-    2. On send runs for every applied pipeline, in the chain's order.
+    2. After runs for every applied pipeline, inner to outer: the last
+       pipeline's first.
     3. A variable set in one pipeline is read by the next, in On receive
        and in On send.
     4. A Respond in a `continue` pipeline ends the chain: nothing later
        runs and nothing is forwarded.
-    5. An answer in an earlier pipeline's On send ends the response phase:
-       the later pipelines' On send does not run.
+    5. An answer in an outer pipeline's After replaces the response the
+       inner pipelines' After made: what they added is gone.
     6. A pipeline without `continue` ends the chain even when later
        pipelines match.
     7. The exchange's `pipeline_time` sums every pipeline in the chain:
@@ -66,7 +67,8 @@ defmodule ReactiveProxy.SystemTest.PipelineChainingTest do
       on_receive: [Map.put(H.set_header("X-Chain-C", "1"), "id", "skip-c")]
     })
 
-    # 2. On send of a then b; b's write to the shared header is the last.
+    # 2. After runs inner to outer: b's first, then a's, so a's write to the
+    # shared header is the last.
     H.create_pipeline!(ctx, "send a", "/ch-send", %{
       priority: 1,
       continue: true,
@@ -104,7 +106,7 @@ defmodule ReactiveProxy.SystemTest.PipelineChainingTest do
       on_send: [H.set_header("X-Answer-B-Send", "1")]
     })
 
-    # 5. a answers in On send; b's On send never runs.
+    # 5. b's After runs first, then a's answer replaces its response.
     H.create_pipeline!(ctx, "send answer a", "/ch-send-answer", %{
       priority: 1,
       continue: true,
@@ -178,13 +180,13 @@ defmodule ReactiveProxy.SystemTest.PipelineChainingTest do
     H.assert_outcome(c_row, "skip-c", "applied")
   end
 
-  test "2. On send runs for every applied pipeline, in order", ctx do
+  test "2. After runs for every applied pipeline, inner to outer", ctx do
     response = PipelineMatrix.send!(ctx, path: "/ch-send/echo")
 
     assert response.status == 200, "#{ctx.label}: #{response.status} #{inspect(response.error)}"
     assert PipelineClient.header(response, "x-send-a") == "1"
     assert PipelineClient.header(response, "x-send-b") == "1"
-    assert PipelineClient.header(response, "x-send-last") == "b"
+    assert PipelineClient.header(response, "x-send-last") == "a"
   end
 
   test "3. a variable set in one pipeline is read by the next", ctx do
@@ -207,7 +209,7 @@ defmodule ReactiveProxy.SystemTest.PipelineChainingTest do
     assert length(exchange.applied_pipeline_ids) == 1
   end
 
-  test "5. an answer in an earlier On send ends the response phase", ctx do
+  test "5. an answer in an outer After replaces what the inner After made", ctx do
     response = PipelineMatrix.send!(ctx, path: "/ch-send-answer/echo")
 
     assert response.status == 503, "#{ctx.label}: #{response.status} #{inspect(response.error)}"

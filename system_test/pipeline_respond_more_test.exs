@@ -87,7 +87,8 @@ defmodule ReactiveProxy.SystemTest.PipelineRespondMoreTest do
       enabled: true,
       host_pattern: ctx.host_pattern,
       tenant_id: ctx.tenant.id,
-      on_receive: [H.respond(200, big)]
+      before: [H.respond(200, big)],
+      implementation: [H.upstream_step()]
     }
 
     {:ok, %{status: status, body: body}} =

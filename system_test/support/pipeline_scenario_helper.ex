@@ -82,8 +82,10 @@ defmodule ReactiveProxy.SystemTest.PipelineScenarioHelper do
   Creates a pipeline named `"<prefix> <name>"` for the context's host
   (`ctx.host_pattern`; `localhost` unless a `PipelineMatrix` reverse row
   set the site's host), matching paths that start with `path_prefix`, with
-  `sections` (`on_receive`, `on_send`, `on_error`, `deadline_ms`,
-  `continue`, `priority`, `body_max_bytes`, `over_limit`). Returns its id.
+  `sections` (`before`, `implementation`, `after`, `on_error`,
+  `deadline_ms`, `priority`, `body_max_bytes`, `over_limit`; the old
+  `on_receive`, `on_send` and `continue` are converted with
+  `SystemTestHelper.with_sections/1`). Returns its id.
   """
   def create_pipeline!(ctx, name, path_prefix, sections) do
     conditions =
@@ -101,7 +103,7 @@ defmodule ReactiveProxy.SystemTest.PipelineScenarioHelper do
           tenant_id: ctx.tenant.id,
           conditions: conditions
         },
-        sections
+        SystemTestHelper.with_sections(sections)
       )
 
     url = "#{api_base()}/tenants/#{ctx.tenant.id}/pipelines"
@@ -168,6 +170,12 @@ defmodule ReactiveProxy.SystemTest.PipelineScenarioHelper do
 
   @doc "A Call step running the pipeline `pipeline_id`."
   def call(pipeline_id), do: %{"plugin" => "call", "settings" => %{"pipeline_id" => pipeline_id}}
+
+  @doc "An Upstream step: the site's upstream answers, the matched set ends (the old `continue: false`)."
+  def upstream_step, do: %{"plugin" => "upstream", "settings" => %{}}
+
+  @doc "A Continue step: the next matched pipeline, then the upstream (the old `continue: true`)."
+  def continue_step, do: %{"plugin" => "continue", "settings" => %{}}
 
   @doc "A Request step."
   def request(settings), do: %{"plugin" => "request", "settings" => settings}

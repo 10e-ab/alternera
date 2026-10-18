@@ -50,7 +50,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCallTest do
     })
 
     loop = H.create_pipeline!(ctx, "loop", "/call-loop", %{on_error: [H.respond(508, "${error.type}")]})
-    update!(ctx, loop, %{on_receive: [H.call(loop)]})
+    update!(ctx, loop, %{before: [H.call(loop)]})
 
     {:ok, Map.put(ctx, :tax, tax)}
   end

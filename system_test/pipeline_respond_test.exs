@@ -37,9 +37,12 @@ defmodule ReactiveProxy.SystemTest.PipelineRespondTest do
       on_receive: [H.respond(200, ~s({"status":"UP"}), %{"content_type" => "application/json"})]
     })
 
+    # A Respond in Before skips its own pipeline's After; one in an
+    # Implementation of its own does not.
     H.create_pipeline!(ctx, "answer then tag", "/respond-tag", %{
-      on_receive: [H.respond(200, "answered")],
-      on_send: [H.set_header("X-Tagged", "yes")]
+      before: [],
+      implementation: [H.respond(200, "answered")],
+      after: [H.set_header("X-Tagged", "yes")]
     })
 
     H.create_pipeline!(ctx, "replace", "/respond-replace", %{on_send: [H.respond(503, "replaced")]})
@@ -59,7 +62,7 @@ defmodule ReactiveProxy.SystemTest.PipelineRespondTest do
     assert exchange.status_code == 200
   end
 
-  test "2. On send runs on a request-phase answer", ctx do
+  test "2. After runs on the answer of an Implementation of its own", ctx do
     response = PipelineMatrix.send!(ctx, path: "/respond-tag")
 
     assert response.status == 200, "#{ctx.label}: #{response.status} #{inspect(response.error)}"

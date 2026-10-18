@@ -76,16 +76,9 @@ defmodule ReactiveProxy.SystemTest.PipelineUpstreamFailureTest do
   test "2. without On error the proxy answers as before", ctx do
     response = PipelineMatrix.send!(ctx.dead, path: "/upfail-plain/x")
 
-    if ctx.door == :reverse and ctx.protocol == :http2 do
-      # Pins D-7 (spec 047): the reverse door's HTTP/2 path resets the
-      # stream (INTERNAL_ERROR) on a refused upstream instead of answering
-      # the proxy's 502, the same way it does for an unsendable secret.
-      # Flip when D-7 is fixed.
-      assert match?(%{reason: {:server_closed_request, :internal_error}}, response.error),
-             "#{ctx.label}: #{inspect(response.status)} #{inspect(response.error)}"
-    else
-      assert response.status == 502, "#{ctx.label}: #{response.status} #{inspect(response.error)}"
-    end
+    # D-7 (spec 047, fixed by PR #257): the reverse door over HTTP/2
+    # answers the 502 too, rather than resetting the stream.
+    assert response.status == 502, "#{ctx.label}: #{response.status} #{inspect(response.error)}"
   end
 end
 

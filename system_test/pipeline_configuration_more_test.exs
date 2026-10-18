@@ -66,13 +66,14 @@ defmodule ReactiveProxy.SystemTest.PipelineConfigurationMoreTest do
     assert elapsed < 2_500, "the first pipeline's 1 s timeout should hold, took #{elapsed} ms"
   end
 
-  test "2. a Configuration step is refused in On send", ctx do
+  test "2. a Configuration step is refused in After", ctx do
     attrs = %{
       name: "#{ctx.prefix} on send #{System.unique_integer([:positive])}",
       enabled: true,
       host_pattern: ctx.host_pattern,
       tenant_id: ctx.tenant.id,
-      on_send: [H.configuration(%{"timeout_ms" => 1_000})]
+      implementation: [H.upstream_step()],
+      after: [H.configuration(%{"timeout_ms" => 1_000})]
     }
 
     {:ok, %{status: status, body: body}} =
@@ -82,7 +83,7 @@ defmodule ReactiveProxy.SystemTest.PipelineConfigurationMoreTest do
         retry: false
       )
 
-    assert status in [400, 422], "a Configuration step in On send was accepted: #{status} #{inspect(body)}"
+    assert status in [400, 422], "a Configuration step in After was accepted: #{status} #{inspect(body)}"
   end
 
   # Where a request for `port` goes in this row: the forward door aims at

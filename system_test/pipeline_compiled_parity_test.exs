@@ -38,6 +38,12 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
   @phoenix_base_url "http://localhost:#{System.get_env("PHOENIX_PORT", "4000")}/api"
   @name_prefix "Test: Parity"
 
+  # Implementation when a pipeline names none: the site's upstream answers
+  # and the matched set ends (what an omitted `continue` meant before the
+  # sections). `@continue_step` goes on to the next matched pipeline.
+  @upstream_step %{"plugin" => "upstream", "settings" => %{}}
+  @continue_step %{"plugin" => "continue", "settings" => %{}}
+
   # Values that differ per request by design, never by evaluation mode.
   @volatile_headers ~w(x-test-request-id x-request-id date proxy-authorization traceparent tracestate)
 
@@ -99,7 +105,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
     ids =
       create_pipelines!(tenant.id, api_key, [
         pipeline("headers", "/parity-headers",
-          on_receive: [
+          before: [
             rewrite([
               %{
                 "type" => "headers",
@@ -136,7 +142,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
     ids =
       create_pipelines!(tenant.id, api_key, [
         pipeline("path and query", "/parity-path",
-          on_receive: [
+          before: [
             rewrite([
               %{"type" => "query", "add" => %{"added" => "yes"}, "remove" => ["drop"]},
               %{"type" => "rewrite", "new_path" => "/parity-path-dest"}
@@ -172,7 +178,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
     ids =
       create_pipelines!(tenant.id, api_key, [
         pipeline("host", "/parity-host",
-          on_receive: [
+          before: [
             rewrite([
               %{"type" => "rewrite_host", "target_host" => "localhost:#{ts_port}"}
             ])
@@ -200,7 +206,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
     ids =
       create_pipelines!(tenant.id, api_key, [
         pipeline("url", "/parity-url",
-          on_receive: [
+          before: [
             rewrite([%{"type" => "rewrite_url", "target_url" => target}])
           ]
         )
@@ -226,7 +232,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
     ids =
       create_pipelines!(tenant.id, api_key, [
         pipeline("response headers", "/parity-resp-headers",
-          on_send: [
+          after: [
             rewrite([
               %{
                 "type" => "headers",
@@ -285,7 +291,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
     ids =
       create_pipelines!(tenant.id, api_key, [
         pipeline("response json_set", "/parity-json",
-          on_send: [
+          after: [
             %{
               "plugin" => "transform",
               "settings" => %{
@@ -326,9 +332,9 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
           enabled: true,
           host_pattern: "^localhost.*$",
           priority: 1,
-          continue: true,
+          implementation: [@continue_step],
           conditions: [path_cond],
-          on_receive: [
+          before: [
             rewrite([%{"type" => "headers", "add" => %{"X-Cascade-Stage" => "one"}}])
           ]
         },
@@ -337,7 +343,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
           enabled: true,
           host_pattern: "^localhost.*$",
           priority: 2,
-          continue: true,
+          implementation: [@continue_step],
           conditions: [
             path_cond,
             %{
@@ -347,7 +353,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
               "value" => "one"
             }
           ],
-          on_receive: [
+          before: [
             rewrite([%{"type" => "headers", "add" => %{"X-Cascade-Second" => "two"}}])
           ]
         },
@@ -356,7 +362,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
           enabled: true,
           host_pattern: "^localhost.*$",
           priority: 3,
-          continue: true,
+          implementation: [@continue_step],
           conditions: [
             path_cond,
             %{
@@ -366,7 +372,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
               "value" => "three"
             }
           ],
-          on_receive: [
+          before: [
             rewrite([%{"type" => "headers", "add" => %{"X-Cascade-Third" => "three"}}])
           ]
         }
@@ -400,7 +406,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
     [pid] =
       create_pipelines!(tenant.id, api_key, [
         pipeline("no match", "/parity-nomatch-never",
-          on_receive: [
+          before: [
             rewrite([%{"type" => "headers", "add" => %{"X-Parity-Nomatch" => "applied"}}])
           ]
         )
@@ -429,7 +435,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
   } do
     attrs =
       pipeline("configuration", "/parity-config",
-        on_receive: [
+        before: [
           %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 5_000}},
           rewrite([%{"type" => "headers", "add" => %{"X-Parity-Config" => "yes"}}])
         ]
@@ -488,7 +494,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
         # section holding only disabled steps asks for no phase and records
         # nothing.
         pipeline("disabled steps", "/parity-disabled",
-          on_receive: [
+          before: [
             [%{"type" => "headers", "add" => %{"X-Parity-Disabled" => "ran"}}]
             |> rewrite()
             |> Map.put("id", "off-request")
@@ -497,7 +503,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
             |> rewrite()
             |> Map.put("id", "on-request")
           ],
-          on_send: [
+          after: [
             [%{"type" => "headers", "set" => %{"X-Parity-Disabled-Resp" => "ran"}}]
             |> rewrite()
             |> Map.put("id", "off-response")
@@ -533,6 +539,8 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
     assert outcomes.(i_steps) == [
              {"off-request", "disabled"},
              {"on-request", "applied"},
+             # The Upstream step `create_pipeline/3` puts in Implementation.
+             {"upstream-1", "applied"},
              {"off-response", "disabled"},
              {"on-response", "applied"}
            ],
@@ -573,7 +581,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
     ids =
       create_pipelines!(tenant.id, api_key, [
         pipeline("sources and targets", "/parity-locations",
-          on_receive: [
+          before: [
             %{
               "plugin" => "transform",
               "settings" => %{
@@ -590,7 +598,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
               }
             }
           ],
-          on_send: [
+          after: [
             %{
               "plugin" => "transform",
               "settings" => %{
@@ -819,7 +827,7 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
 
   # ── pipelines ──────────────────────────────────────────────────────────
 
-  # `sections`: `on_receive:`, `on_send:` (and `on_error:`) node lists.
+  # `sections`: `before:`, `after:` (and `on_error:`) node lists.
   defp pipeline(name, path_prefix, sections) do
     Map.merge(
       %{
@@ -873,7 +881,13 @@ defmodule ReactiveProxy.SystemTest.PipelineCompiledParityTest do
 
     body =
       Jason.encode!(%{
-        data: %{type: "pipeline", attributes: Map.put(attrs, :tenant_id, tenant_id)}
+        data: %{
+          type: "pipeline",
+          attributes:
+            attrs
+            |> Map.put_new(:implementation, [@upstream_step])
+            |> Map.put(:tenant_id, tenant_id)
+        }
       })
 
     case Req.post(url, body: body, headers: auth_headers(api_key), retry: false) do

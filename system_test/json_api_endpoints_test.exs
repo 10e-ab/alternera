@@ -239,8 +239,9 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
             priority: 999,
             enabled: false,
             conditions: [],
-            on_receive: [],
-            on_send: [],
+            before: [],
+            implementation: [%{"plugin" => "upstream", "settings" => %{}}],
+            after: [],
             on_error: []
           }
         }
