@@ -415,7 +415,7 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstream do
              "call the upstream again to keep it whole"}
 
         %{"file" => true} = kept ->
-          read_kept_body(kept, file)
+          kept |> read_kept_body(file) |> kept_bytes(kept, headers)
 
         %{"undecoded" => reason} when is_binary(reason) ->
           {:error, reason}

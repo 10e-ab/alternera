@@ -387,7 +387,23 @@ defmodule ReactiveProxy.Pipelines.PreviewUpstreamTest do
                kept["record"]["response"]["body"]
 
       assert size == byte_size(json)
-      assert File.read!(PreviewUpstream.body_file(@tenant, id)) == json
+      file = PreviewUpstream.body_file(@tenant, id)
+      assert File.read!(file) == json
+
+      # Named decoded, it is read as it is, not decoded again.
+      assert %{body: {:ok, ^json}} = PreviewUpstream.saved_response(kept, file)
+
+      # A file holding the body still coded, with no "decoded_from", is
+      # decoded when it is read.
+      coded = :zlib.gzip(json)
+      File.write!(file, coded)
+
+      legacy =
+        update_in(kept, ["record", "response", "body"], fn body ->
+          body |> Map.delete("decoded_from") |> Map.put("size", byte_size(coded))
+        end)
+
+      assert %{body: {:ok, ^json}} = PreviewUpstream.saved_response(legacy, file)
     end
 
     test "a coding the proxy does not decode is reported and nothing is kept of it" do
