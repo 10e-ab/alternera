@@ -44,7 +44,11 @@ defmodule ReactiveProxy.Assistant.Agent.Claude do
     environment reaches the agent but what it needs to find its login and
     the network; in particular no `ANTHROPIC_API_KEY`,
     `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN`, which would switch
-    the agent from the user's own sign-in to a key.
+    the agent from the user's own sign-in to a key. The proxy variables
+    (`HTTPS_PROXY` and friends) and the CA-file variables are kept so the
+    agent reaches its provider through the same network path the machine
+    uses; a proxy URL with credentials in it therefore reaches the agent,
+    and any command the user approves in a card.
   * **stderr goes to a file** (`2>>`), so it never interleaves with the
     JSON on stdout; the turn reads its tail when the agent fails.
   """

@@ -146,7 +146,9 @@ proxy's own environment but `PATH`, `HOME`, `USER`, `LANG`, `LC_*`,
 the CA-file variables is unset in the child. That keeps
 `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN`
 from switching the agent off the user's own sign-in, and the proxy's own
-secrets from reaching it.
+secrets from reaching it. The proxy and CA-file variables are kept so the
+agent uses the machine's network path; a proxy URL carrying credentials
+therefore reaches the agent, and any command approved in a card.
 
 `Turn` turns each line into an event (`Turn.Parser`): the `init` line
 (our server must be `connected`, otherwise the agent is killed at once and
