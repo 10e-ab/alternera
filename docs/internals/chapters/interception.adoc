@@ -2366,8 +2366,8 @@ refuses one when a write sets the conditions or enables the row.
 `HostPattern.Upgrade.upgrade/2` rewrites the old forms: a `:port` becomes
 a Port condition, a `^` regex spelling one host (optionally ending in
 `(:\d+)?`) becomes that host, `^.*$` and `.*` become any host, and an
-enabled `host` condition moves into the Host field (or is dropped when it
-names the same host) only as far as it matched: `equals` with an exact
+enabled `host` condition moves into the Host field (or narrows it to the
+inner host when one nests in the other) only as far as it matched: `equals` with an exact
 host without a port, `wildcard` or `matches` with an exact host or
 `*.suffix` without a port (`*` is dropped). One that never matched a host,
 such as `equals "*.example.com"` or a value with a port, is unconvertible,

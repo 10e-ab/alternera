@@ -141,6 +141,20 @@ defmodule ReactiveProxy.HostPattern.UpgradeTest do
       end
     end
 
+    test "one nested in the field's host, or holding it, narrows the field to the inner one" do
+      assert Upgrade.upgrade("*.example.com", [host("equals", "a.example.com")]) ==
+               {:ok, "a.example.com", []}
+
+      assert Upgrade.upgrade("a.example.com", [host("wildcard", "*.example.com")]) ==
+               {:ok, "a.example.com", []}
+
+      assert Upgrade.upgrade("*.example.com", [host("wildcard", "*.eu.example.com")]) ==
+               {:ok, "*.eu.example.com", []}
+
+      assert {:unconvertible, _reason} =
+               Upgrade.upgrade("*.example.com", [host("equals", "example.com")])
+    end
+
     test "one naming the field's own host is dropped" do
       assert Upgrade.upgrade("api.example.com", [host("equals", "API.example.com")]) ==
                {:ok, "api.example.com", []}

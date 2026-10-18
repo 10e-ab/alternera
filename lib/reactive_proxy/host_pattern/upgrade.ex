@@ -13,7 +13,8 @@ defmodule ReactiveProxy.HostPattern.Upgrade do
       optionally ending in `(:\\d+)?`, which the port-less request host
       never needed) becomes that host. `^.*$` and `.*` become any host.
     * An enabled `host` condition moves into the Host field when the Host
-      field is any host, or is dropped when it names the same host, but
+      field is any host, or narrows it when one host nests in the other
+      (`a.example.com` inside `*.example.com`), but
       only as far as it matched: `equals` with an exact host without a port
       (it compared hosts literally), `wildcard` or `matches` with an exact
       host or `*.suffix` without a port, or a regex spelling one host. A
@@ -204,12 +205,25 @@ defmodule ReactiveProxy.HostPattern.Upgrade do
       lifted == :any and lifted_port == nil -> {:ok, host, port}
       port != nil and lifted_port != nil and port != lifted_port -> two_hosts(value)
       host == :any -> {:ok, lifted, port || lifted_port}
-      lifted == :any or same_host?(host, lifted) -> {:ok, host, port || lifted_port}
+      lifted == :any -> {:ok, host, port || lifted_port}
+      narrower = narrower(host, lifted) -> {:ok, narrower, port || lifted_port}
       true -> two_hosts(value)
     end
   end
 
-  defp same_host?(a, b), do: HostPattern.parse(a) == HostPattern.parse(b)
+  # Both must hold, so one inside the other is the narrower one: the same
+  # host, an exact host below a `*.suffix`, or a deeper suffix. Hosts that
+  # do not nest are two hosts.
+  defp narrower(a, b) do
+    case {HostPattern.parse(a), HostPattern.parse(b)} do
+      {same, same} -> a
+      {{:ok, {:suffix, suffix, _}}, {:ok, {_tier, inner, _}}} -> if below?(inner, suffix), do: b
+      {{:ok, {_tier, inner, _}}, {:ok, {:suffix, suffix, _}}} -> if below?(inner, suffix), do: a
+      _otherwise -> nil
+    end
+  end
+
+  defp below?(host, suffix), do: String.ends_with?(host, "." <> suffix)
 
   defp two_hosts(value),
     do:
