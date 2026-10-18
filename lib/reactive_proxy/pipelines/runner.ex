@@ -4979,7 +4979,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp run_callee(step, callee, frame, depth, context) do
     # Each input holds at most what a variable may (`var_bytes/1`).
     with {:ok, inputs} <- callee_inputs(step, frame, context),
-         :ok <- CallInputs.check_size(inputs, var_bytes(tenant_of(frame))) do
+         :ok <- CallInputs.check_size(inputs, var_bytes(tenant_of(frame))),
+         {:ok, inputs} <- CallInputs.read_bodies(inputs) do
       run_callee_flow(step, callee, frame, depth, inputs)
     else
       {:error, message} ->

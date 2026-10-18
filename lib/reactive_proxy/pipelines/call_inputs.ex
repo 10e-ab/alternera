@@ -20,6 +20,8 @@ defmodule ReactiveProxy.Pipelines.CallInputs do
   and the save warning for an input no caller passes.
   """
 
+  require Logger
+
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Plugins.JsonPath
@@ -152,12 +154,43 @@ defmodule ReactiveProxy.Pipelines.CallInputs do
   end
 
   defp size(value) when is_binary(value), do: byte_size(value)
+  # A body a `from` location read as a handle (`Pipelines.Body`), by its
+  # length: nothing is read to measure it.
+  defp size({:inline, body}) when is_binary(body), do: byte_size(body)
+  defp size({:file, _path, bytes}) when is_integer(bytes), do: bytes
 
   defp size(value) do
     case Jason.encode(value) do
       {:ok, json} -> byte_size(json)
       {:error, _reason} -> value |> :erlang.term_to_binary() |> byte_size()
     end
+  end
+
+  @doc """
+  The inputs with every body handle a `from` location gave read into its
+  bytes, for the callee to read as a value: `{:ok, inputs}`, or
+  `{:error, message}` when a spooled body cannot be read (logged). Run
+  after `check_size/2`, which bounds what is read.
+  """
+  @spec read_bodies(map()) :: {:ok, map()} | {:error, String.t()}
+  def read_bodies(inputs) do
+    Enum.reduce_while(inputs, {:ok, %{}}, fn
+      {name, {:inline, body}}, {:ok, acc} when is_binary(body) ->
+        {:cont, {:ok, Map.put(acc, name, body)}}
+
+      {name, {:file, path, _bytes}}, {:ok, acc} ->
+        case File.read(path) do
+          {:ok, body} ->
+            {:cont, {:ok, Map.put(acc, name, body)}}
+
+          {:error, reason} ->
+            Logger.error("Reading input #{name} from #{path} failed: #{inspect(reason)}")
+            {:halt, {:error, "input #{name}: the body could not be read"}}
+        end
+
+      {name, value}, {:ok, acc} ->
+        {:cont, {:ok, Map.put(acc, name, value)}}
+    end)
   end
 
   @doc """

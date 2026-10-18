@@ -51,6 +51,26 @@ defmodule ReactiveProxy.Pipelines.RunnerBodyHandleTest do
     def describe(_settings), do: "body probe"
   end
 
+  defmodule InputProbe do
+    use ReactiveProxy.Plugin,
+      id: "input_probe",
+      name: "Input probe",
+      description: "Tells the test the inputs its call passed.",
+      feature: nil
+
+    def init(settings), do: {:ok, settings}
+    def requirements(_opts), do: [:request_body]
+    def exchange?(_opts), do: true
+
+    def request_body(body, %{test: pid}, context) do
+      send(pid, {:input, Map.get(Map.get(context, :view, %{}), :input)})
+      {:ok, body, %{}}
+    end
+
+    def editor, do: __MODULE__
+    def describe(_settings), do: "input probe"
+  end
+
   defmodule Hog do
     use ReactiveProxy.Plugin,
       id: "body_handle_hog",
@@ -350,6 +370,76 @@ defmodule ReactiveProxy.Pipelines.RunnerBodyHandleTest do
 
       assert result.status == :error
       assert result.error.type == "step_output_too_large"
+    end
+  end
+
+  # A `from` input that reads a spooled body: measured by its length,
+  # read only within the variable cap.
+  describe "a spooled body as a call's input" do
+    setup do
+      tenant = "tenant-#{System.unique_integer([:positive])}"
+      on_exit(fn -> :ets.delete(:pipelines_cache, {tenant, :pipelines}) end)
+
+      step = %{
+        plugin: "input_probe",
+        id: "probe",
+        path: "implementation/0",
+        module: InputProbe,
+        feature: nil,
+        opts: %{test: self()},
+        error: nil,
+        needs: [:request_body],
+        exchange?: true
+      }
+
+      callee = %{
+        id: "callee",
+        name: "callee",
+        tenant_id: tenant,
+        flow: %{request: [], pivot: nil, response: [], call: %{request: [step], response: []}},
+        on_error: %{request: [], response: []}
+      }
+
+      :ets.insert(:pipelines_cache, {{tenant, :pipelines}, [callee]})
+      {:ok, tenant: tenant}
+    end
+
+    defp body_caller(tenant) do
+      {:ok, from} = Location.parse(%{"in" => "request_body"})
+
+      call = %{
+        plugin: "call",
+        id: "get",
+        path: "on_receive/0",
+        module: ReactiveProxy.Plugins.Call,
+        feature: nil,
+        opts: %{pipeline_id: "callee", inputs: [%{name: "doc", from: from}], targets: []},
+        error: nil,
+        needs: [:request_body],
+        call?: true,
+        exchange?: true
+      }
+
+      pipeline(%{id: "caller", name: "caller", tenant_id: tenant, on_receive: [call]})
+    end
+
+    test "within the cap the callee reads the body's bytes", %{dir: dir, tenant: t} do
+      body = file_body(dir, @large)
+      result = Runner.run_body([body_caller(t)], :request_body, body)
+
+      assert result.status == :cont
+      assert_received {:input, %{"doc" => @large}}
+    end
+
+    test "over the cap the Call step fails with input_error, nothing read", %{dir: dir, tenant: t} do
+      cap = max(Settings.get_body_inspect_max_bytes(t), Location.max_var_bytes())
+      body = file_body(dir, :binary.copy("x", cap + 1))
+
+      {result, _log} = with_log(fn -> Runner.run_body([body_caller(t)], :request_body, body) end)
+
+      assert result.status == :error
+      assert result.error.type == "input_error"
+      refute_received {:input, _}
     end
   end
 end
