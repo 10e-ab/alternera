@@ -220,7 +220,7 @@ defmodule ReactiveProxy.Pipelines.CallInputs do
 
   def settings_refs(text) when is_binary(text) do
     if String.contains?(text, "${input."),
-      do: @template |> Regex.scan(text, capture: :all_but_first) |> Enum.map(&hd/1),
+      do: Regex.scan(@template, text, capture: :all_but_first) |> Enum.map(&hd/1),
       else: []
   end
 

@@ -409,8 +409,7 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
 
       {true, true} ->
         # Split on the inputs and substitute the steps in the text between.
-        @input
-        |> Regex.split(value, include_captures: true)
+        Regex.split(@input, value, include_captures: true)
         |> Enum.map_join(fn part ->
           if Regex.match?(@input, part),
             do: substitute_inputs(part, inputs),
