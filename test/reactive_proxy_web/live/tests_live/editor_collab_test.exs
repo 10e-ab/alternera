@@ -404,6 +404,9 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
     render_click(a, "close_editor")
     assert_receive {:DOWN, ^ref, :process, _pid, _reason}, 2_000
     settle(ctx)
+    # The first editor's leaving reaches the watcher's view after the call
+    # that caused it returns.
+    await_element(b, "#editing-start-editing")
 
     b |> element("#editing-start-editing") |> render_click()
     refute has_element?(b, "#editing-watching")

@@ -250,7 +250,20 @@ defmodule ReactiveProxy.Assistant.Turn do
     end
   end
 
-  defp open_port(spec) do
+  # A working folder that is not there makes the port program
+  # (`erl_child_setup`) exit when it cannot `cd`, which takes the whole VM
+  # down: the turn fails instead, before the port is opened. The folder can
+  # go between the owner's `mkdir_p` and here (this process opens the port
+  # on its own, after `init/1`).
+  defp open_port(%{cwd: cwd} = spec) when is_binary(cwd) do
+    if File.dir?(cwd),
+      do: open_port_in(spec),
+      else: {:error, {:no_working_dir, cwd}}
+  end
+
+  defp open_port(spec), do: open_port_in(spec)
+
+  defp open_port_in(spec) do
     port =
       Port.open({:spawn_executable, spec.executable}, [
         :binary,

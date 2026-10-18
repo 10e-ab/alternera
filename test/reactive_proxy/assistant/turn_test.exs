@@ -128,6 +128,20 @@ defmodule ReactiveProxy.Assistant.TurnTest do
     assert {_events, {:error, :ceiling}} = collect(turn)
   end
 
+  # A `cd` into a folder that is not there would make the port program
+  # exit and the VM with it: the turn fails before opening the port.
+  test "a working folder that is gone fails the turn, and the VM stays up", %{dir: dir} do
+    gone = Path.join(dir, "gone")
+
+    {_events, {:error, reason}} =
+      ExUnit.CaptureLog.with_log(fn ->
+        collect(start_turn(dir, "simple_text", input: %{cwd: gone}))
+      end)
+      |> elem(0)
+
+    assert reason == {:spawn_failed, {:no_working_dir, gone}}
+  end
+
   test "the owner going away kills the agent", %{dir: dir} do
     test = self()
 

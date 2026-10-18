@@ -48,4 +48,41 @@ defmodule ReactiveProxy.FakeAgent do
     |> Enum.reject(fn {_key, value} -> is_nil(value) end)
     |> Enum.map(fn {key, value} -> {String.to_charlist(key), String.to_charlist(value)} end)
   end
+
+  @doc """
+  Stops every conversation server and waits for the turn each was running
+  to exit. Call it before removing the assistant folder a test set: a turn
+  is not linked to its server and may open its agent's port after the
+  server is gone, and a `cd` into a removed folder takes the VM down.
+  """
+  @spec stop_conversations() :: :ok
+  def stop_conversations do
+    supervisor = ReactiveProxy.Assistant.ConversationSupervisor
+
+    for {_id, server, _type, _modules} <- DynamicSupervisor.which_children(supervisor),
+        is_pid(server) do
+      turn =
+        try do
+          case :sys.get_state(server) do
+            %{turn: %{pid: pid}} when is_pid(pid) -> pid
+            _no_turn -> nil
+          end
+        catch
+          :exit, _gone -> nil
+        end
+
+      ref = turn && Process.monitor(turn)
+      DynamicSupervisor.terminate_child(supervisor, server)
+
+      if ref do
+        receive do
+          {:DOWN, ^ref, :process, _pid, _reason} -> :ok
+        after
+          10_000 -> :ok
+        end
+      end
+    end
+
+    :ok
+  end
 end

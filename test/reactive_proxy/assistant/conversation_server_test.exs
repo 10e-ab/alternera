@@ -40,7 +40,12 @@ defmodule ReactiveProxy.Assistant.ConversationServerTest do
       Keyword.put(Application.get_env(:reactive_proxy, :storage_paths), :assistant_dir, dir)
     )
 
-    on_exit(fn -> File.rm_rf(dir) end)
+    # The servers' turns go first: one still starting would `cd` into the
+    # removed folder (`FakeAgent.stop_conversations/0`).
+    on_exit(fn ->
+      FakeAgent.stop_conversations()
+      File.rm_rf(dir)
+    end)
 
     tenant = create_tenant()
     admin = create_user(%{is_super_admin: true, name: "Ada"})
@@ -78,14 +83,8 @@ defmodule ReactiveProxy.Assistant.ConversationServerTest do
         )
       )
 
-    on_exit(fn ->
-      if Process.alive?(server),
-        do:
-          DynamicSupervisor.terminate_child(
-            ReactiveProxy.Assistant.ConversationSupervisor,
-            server
-          )
-    end)
+    # The server and its turn, which it does not stop for us.
+    on_exit(fn -> FakeAgent.stop_conversations() end)
 
     server
   end
