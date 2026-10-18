@@ -4311,7 +4311,10 @@ generated as code rather than folded away. A clause whose delegated body
 check fails drops into a `resume/N` linear walk over the remaining
 pipelines, entered at an index computed at compile time.
 
-Each clause carries its pipeline's matched payload as a literal: id,
+Each clause returns its pipeline's matched payload through
+`pipeline_data/1`, which holds it as a literal once per pipeline, so the
+`do_match` clause and the `try_pipeline` clause of the `resume` walk share
+one copy in the source instead of carrying one each. The payload is id,
 name, tenant, priority, `body_conditions`, empty
 `directives` and `step_outcomes`, and the sections and On error already
 prepared by `Runner.prepare/2` at compile time (split at the pivot), plugin module, prepared options and
@@ -4512,7 +4515,11 @@ The pipeline around both compilers is the same shape:
   database as a versioned `CompiledModule`, as the system actor: the
   bytecode is loaded and run by the node, so `:create` on `CompiledModule`
   and `CompiledTestModule` admits no tenant role and neither resource has
-  an update action. It also tracks a
+  an update action. The source is only there for the download on the
+  pipelines and tests pages, and both resources cap it at 1,000,000 characters;
+  `Storage.store_bytecode/6` stores a longer pipelines source as nil with a
+  warning, so the version is stored and activated without it; a tests
+  source over the cap still fails `TestsStorage`'s store. It also tracks a
   `CompilationStatus`. Each tenant can hold many versions with one active
   per type; clearing the active version means "interpret".
 . `Runtime` (or `TestsRuntime`) loads bytecode with `:code.load_binary/3`,

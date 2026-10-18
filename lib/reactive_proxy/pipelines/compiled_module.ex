@@ -15,6 +15,15 @@ defmodule ReactiveProxy.Pipelines.CompiledModule do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshJsonApi.Resource]
 
+  # Characters, as `string_length` counts them.
+  @max_source_length 1_000_000
+
+  @doc """
+  The longest `source_code` a row accepts. `Storage.store_bytecode/6` stores
+  a longer source as nil rather than fail the compile over it.
+  """
+  def max_source_length, do: @max_source_length
+
   postgres do
     table "compiled_pipeline_modules"
     repo ReactiveProxy.Repo
@@ -132,8 +141,7 @@ defmodule ReactiveProxy.Pipelines.CompiledModule do
     # Note: present() not needed - attributes have allow_nil? false
     validate string_length(:module_name, min: 1, max: 255)
     validate numericality(:version, greater_than: 0)
-    # 1MB limit for source code
-    validate string_length(:source_code, max: 1_000_000)
+    validate string_length(:source_code, max: @max_source_length)
   end
 
   # CRITICAL: without this block, `Ash.read(..., tenant: tenant_id)` would
