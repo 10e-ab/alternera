@@ -11,8 +11,8 @@ defmodule ReactiveProxy.Pipelines.Declarations do
 
   A name follows the input name rule (`Pipelines.CallInputs.name?/1`);
   `type` is `text` (the default), `number`, `boolean` or `json`; a
-  `default` only on an optional parameter, and it must convert to the
-  type. At most 32 parameters, as a Call passes at most 32 inputs.
+  `default` only on an optional parameter; it must convert to the type
+  and hold at most what a variable may (`Location.max_var_bytes/0`). At most 32 parameters, as a Call passes at most 32 inputs.
 
   An empty list declares nothing: the pipeline takes any input, as in
   spec 056 S4. A declaring pipeline is bound with `bind/3` before any of
@@ -28,6 +28,7 @@ defmodule ReactiveProxy.Pipelines.Declarations do
   """
 
   alias ReactiveProxy.Pipelines.CallInputs
+  alias ReactiveProxy.Plugins.Location
 
   @max 32
   @types ~w(text number boolean json)
@@ -123,7 +124,10 @@ defmodule ReactiveProxy.Pipelines.Declarations do
         "a required parameter has no default: a default makes it optional"
 
       type in @types and convert(get(entry, "default"), type) == :error ->
-        "the default #{inspect(get(entry, "default"))} is not a #{type}"
+        "the default #{shown(get(entry, "default"))} is not a #{type}"
+
+      json_size(get(entry, "default")) > Location.max_var_bytes() ->
+        "the default holds more than #{Location.max_var_bytes()} bytes"
 
       true ->
         nil
@@ -271,6 +275,17 @@ defmodule ReactiveProxy.Pipelines.Declarations do
       {:ok, json} when byte_size(json) > 60 -> binary_part(json, 0, 60) <> "…"
       {:ok, json} -> json
       {:error, _reason} -> inspect(value, limit: 5)
+    end
+  end
+
+  # A default by its bytes, a text as it is, any other value as JSON (as a
+  # variable is measured).
+  defp json_size(value) when is_binary(value), do: byte_size(value)
+
+  defp json_size(value) do
+    case Jason.encode(value) do
+      {:ok, json} -> byte_size(json)
+      {:error, _reason} -> 0
     end
   end
 

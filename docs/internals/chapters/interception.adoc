@@ -1494,7 +1494,9 @@ pipeline map) has them bound next (`Declarations.bind/3` in
 `run_callee/5`): an undeclared name, a missing required one or a value
 that does not convert to its type (`Declarations.convert/2`) fails the
 Call step with `input_error` before the callee's frame exists, and an
-omitted optional one gets its default. `pipeline.call` goes through the
+omitted optional one gets its default. The bound inputs are measured
+against the cap again, so a default or a converted value is held to it
+too (the save refuses a default over `Location.max_var_bytes/0`). `pipeline.call` goes through the
 same function, so a script's table is bound the same way. Each phase
 the Call runs in resolves its inputs afresh from the caller's view and
 binds those, so a value is converted once. The callee frame's exchange

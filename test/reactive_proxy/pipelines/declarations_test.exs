@@ -7,6 +7,7 @@ defmodule ReactiveProxy.Pipelines.DeclarationsTest do
   use ExUnit.Case, async: true
 
   alias ReactiveProxy.Pipelines.Declarations
+  alias ReactiveProxy.Plugins.Location
 
   @greeting [
     %{"name" => "name", "required" => true, "description" => "the name to greet"},
@@ -48,6 +49,12 @@ defmodule ReactiveProxy.Pipelines.DeclarationsTest do
 
       assert message =~ "default"
       assert message =~ "number"
+    end
+
+    test "a default over the variable cap is refused" do
+      big = String.duplicate("x", Location.max_var_bytes() + 1)
+      assert [message] = Declarations.errors([%{"name" => "a", "default" => big}])
+      assert message =~ "more than"
     end
 
     test "at most 32" do

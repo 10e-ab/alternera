@@ -2697,8 +2697,10 @@ value is converted to it before the pipeline runs:
 | json | any value; a text is parsed | a text that does not parse |
 
 A pipeline declares at most 32 parameters. A required one has no default
-(a default makes it optional), and a default must convert to its type;
-saving either is refused. A pipeline with no parameters declares
+(a default makes it optional), and a default must convert to its type
+and hold at most 64 KiB; saving any other is refused. A default or a
+converted value holds at most what a variable may, as a passed input
+does. A pipeline with no parameters declares
 nothing and takes any input, as described above.
 
 When a pipeline declares its parameters:

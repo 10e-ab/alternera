@@ -16,6 +16,8 @@ defmodule ReactiveProxy.Pipelines.RunnerCallParametersTest do
   import ExUnit.CaptureLog
 
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Plugins.Location
+  alias ReactiveProxy.Settings
 
   @request %{method: "GET", host: "h", url: "http://h/", path: "/", headers: %{}}
 
@@ -235,6 +237,30 @@ defmodule ReactiveProxy.Pipelines.RunnerCallParametersTest do
       result = quiet(fn -> Runner.run_request(p, @request) end)
       assert result.error.type == "input_error"
       assert result.error.message =~ "n must be a number for count"
+    end
+  end
+
+  describe "the variable cap" do
+    test "holds for a value binding made: a default over it fails with input_error", %{
+      tenant: t
+    } do
+      cap =
+        max(
+          Settings.get_body_inspect_max_bytes(t),
+          Location.max_var_bytes()
+        )
+
+      # Stored past the save's check, as an older or imported row could be.
+      big = [%{"name" => "blob", "default" => String.duplicate("x", cap + 1)}]
+      cache(t, [greeting(t, big)])
+
+      result =
+        quiet(fn ->
+          Runner.run_request(caller(t, %{before: [call("greet", "greeting", [])]}), @request)
+        end)
+
+      assert result.error.type == "input_error"
+      assert result.error.message =~ "input blob"
     end
   end
 

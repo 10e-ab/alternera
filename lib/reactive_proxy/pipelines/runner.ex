@@ -4993,7 +4993,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
              Map.get(callee, :parameters),
              inputs,
              Map.get(callee, :name) || call_target(step)
-           ) do
+           ),
+         # Again on what binding made: a default and a converted value are
+         # held to the same cap.
+         :ok <- CallInputs.check_size(inputs, var_bytes(tenant_of(frame))) do
       run_callee_flow(step, callee, frame, depth, inputs)
     else
       {:error, message} ->
