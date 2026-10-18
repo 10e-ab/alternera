@@ -117,7 +117,7 @@ defmodule ReactiveProxy.Proxy.Streaming.ValidateUnheldBodyTest do
       %{
         tenant_id: tenant.id,
         name: "validates",
-        host_pattern: "^127\\.0\\.0\\.1.*$",
+        host_pattern: "127.0.0.1",
         enabled: true
       }
       |> Map.put(section, [step])

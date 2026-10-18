@@ -27,7 +27,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1UpstreamOutcomeRecordingTest do
         %{
           tenant_id: tenant.id,
           name: "upstream outcome",
-          host_pattern: "^127\\.0\\.0\\.1.*$",
+          host_pattern: "127.0.0.1",
           enabled: true
         },
         sections

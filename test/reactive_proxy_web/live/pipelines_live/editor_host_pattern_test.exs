@@ -2,8 +2,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorHostPatternTest do
   @moduledoc """
   The editor's host field: "Any host" is an explicit choice stored as `*`
   and never shown as the literal, and the field says what the pattern's
-  `HostPattern` tier means (a suffix never matches its apex, a pattern is
-  checked on every request).
+  `HostPattern` tier means (a suffix never matches its apex) or why it is
+  refused (a glob, a regular expression or a port).
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
@@ -102,36 +102,34 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorHostPatternTest do
              "Matches every host below example.com, not example.com itself."
            )
 
-    assert has_element?(
-             view,
-             "#pipeline-host-help",
-             "*.x matches every host below x, not x itself"
-           )
-
-    refute has_element?(view, "#pipeline-host-pattern-tag")
+    assert has_element?(view, "#pipeline-host-help", "Match a port with a Port condition.")
+    refute has_element?(view, "#pipeline-host-invalid")
   end
 
-  test "a pattern-tier value is tagged as checked on every request",
+  test "a glob, a regular expression or a port is flagged and refused on save",
        %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline!(tenant, "api.example.com")
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-    refute has_element?(view, "#pipeline-host-pattern-tag")
+    refute has_element?(view, "#pipeline-host-invalid")
 
-    for value <- ["api-*.example.com", "^api\\d+\\.example\\.com$"] do
+    for {value, refusal} <- [
+          {"api-*.example.com", "globs and regular expressions are not supported"},
+          {"^api\\d+\\.example\\.com$", "globs and regular expressions are not supported"},
+          {"api.example.com:8443", "match the port with a Port condition"}
+        ] do
       change_host(view, value)
-      assert has_element?(view, "#pipeline-host-pattern-tag", "pattern"), value
+      assert has_element?(view, "#pipeline-host-invalid", refusal), value
 
-      assert has_element?(
-               view,
-               "#pipeline-host-pattern-note",
-               "Not indexed: checked on every request"
-             ),
-             value
+      view
+      |> element("#pipeline-editor-form")
+      |> render_submit(%{"pipeline" => %{"host_pattern" => value}})
+
+      assert stored(pipeline).host_pattern == "api.example.com", value
     end
 
     change_host(view, "api.example.com")
-    refute has_element?(view, "#pipeline-host-pattern-tag")
+    refute has_element?(view, "#pipeline-host-invalid")
     refute has_element?(view, "#pipeline-host-suffix-note")
   end
 
@@ -140,7 +138,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorHostPatternTest do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
     change_host(view, "**.example.com")
-    assert has_element?(view, "#pipeline-host-invalid", "Not a host pattern")
+    assert has_element?(view, "#pipeline-host-invalid", "is not a host pattern")
 
     view
     |> element("#pipeline-editor-form")

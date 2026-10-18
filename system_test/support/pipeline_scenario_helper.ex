@@ -98,7 +98,7 @@ defmodule ReactiveProxy.SystemTest.PipelineScenarioHelper do
         %{
           name: "#{ctx.prefix} #{name}",
           enabled: true,
-          host_pattern: Map.get(ctx, :host_pattern, "^localhost.*$"),
+          host_pattern: Map.get(ctx, :host_pattern, "localhost"),
           priority: 1,
           tenant_id: ctx.tenant.id,
           conditions: conditions

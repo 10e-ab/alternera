@@ -25,11 +25,13 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   @body_condition_types ~w(request_body request_body_json request_body_xml)
 
   @doc """
-  Parses a pipeline's host pattern with `ReactiveProxy.HostPattern` (see
-  its moduledoc for the grammar: exact host, `*.suffix`, glob or `^regex`
-  pattern, any host, each with an optional `:port`), memoised per pattern
-  text in `:pipelines_cache`. A pattern that does not parse is logged once
-  when it is first met and matches nothing.
+  Parses a pipeline's host pattern with `ReactiveProxy.HostPattern`,
+  memoised per pattern text in `:pipelines_cache`. A pipeline's host is any
+  host, an exact host or `*.suffix`, without a port
+  (`HostPattern.validate_match_host/1`); a glob, a regular expression or a
+  `:port` is `{:error, :unsupported}`, like a pattern that does not parse:
+  logged once when it is first met, and it matches nothing. Stored rows
+  were rewritten or disabled by `Repo.Migrations.RestrictHostPatterns`.
   """
   @spec parse_host_pattern(String.t() | nil) :: {:ok, HostPattern.parsed()} | {:error, atom()}
   def parse_host_pattern(pattern) when is_binary(pattern) do
@@ -40,11 +42,11 @@ defmodule ReactiveProxy.Pipelines.Matcher do
         result
 
       [] ->
-        result = HostPattern.parse(pattern)
+        result = pattern |> HostPattern.parse() |> supported()
 
         with {:error, reason} <- result do
           Logger.warning(
-            "Pipeline host pattern #{inspect(pattern)} does not parse (#{reason}); " <>
+            "Pipeline host pattern #{inspect(pattern)} is not usable (#{reason}); " <>
               "it matches no host"
           )
         end
@@ -55,6 +57,10 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   end
 
   def parse_host_pattern(_pattern), do: {:error, :syntax}
+
+  defp supported({:ok, {:pattern, _regex, _port}}), do: {:error, :unsupported}
+  defp supported({:ok, {_tier, _host, port}}) when port != nil, do: {:error, :unsupported}
+  defp supported(result), do: result
 
   @doc """
   The regex a host pattern's host part matches, ignoring any `:port`:

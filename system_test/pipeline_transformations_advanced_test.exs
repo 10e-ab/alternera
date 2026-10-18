@@ -241,7 +241,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           %{
             name: "Test: Mode parity - header add",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [
               %{"type" => "headers", "add" => %{"X-Mode-Test" => "added-value"}}
@@ -308,7 +308,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           %{
             name: "Test: Mode parity - header remove",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [
               %{"type" => "headers", "remove" => ["X-Should-Remove"]}
@@ -378,7 +378,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           %{
             name: "Test: Mode parity - header modify",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [
               %{"type" => "headers", "modify" => %{"X-Modify-Header" => "new-value"}}
@@ -450,7 +450,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           %{
             name: "Test: Mode parity - path prefix",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [
               %{"type" => "path", "action" => "prefix", "value" => "/v2"}
@@ -515,7 +515,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           %{
             name: "Test: Mode parity - path strip",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [
               %{"type" => "path", "action" => "strip_prefix", "value" => "/api/v1"}
@@ -579,7 +579,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           %{
             name: "Test: Mode parity - query add",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [
               %{"type" => "query", "add" => %{"injected" => "true"}}
@@ -650,7 +650,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           %{
             name: "Test: Mode parity - response header",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             response_transformations: [
               %{"type" => "headers", "add" => %{"X-Processed-By" => "proxy"}}
@@ -739,7 +739,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           %{
             name: "Test: Chained transformations",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [
               %{"type" => "headers", "add" => %{"X-Step-1" => "first"}},
@@ -841,7 +841,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           %{
             name: "Test: Priority low (executes first)",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             continue: true,
             request_transformations: [
@@ -857,7 +857,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           %{
             name: "Test: Priority high (executes second)",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 10,
             continue: false,
             request_transformations: [
@@ -926,7 +926,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           %{
             name: "Test: Stop cascade",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             continue: false,
             request_transformations: [
@@ -942,7 +942,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           %{
             name: "Test: Should be skipped",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 10,
             request_transformations: [
               %{"type" => "headers", "add" => %{"X-Second" => "should-not-appear"}}
@@ -1011,7 +1011,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           %{
             name: "Test: Method condition",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             conditions: [
               %{"type" => "method", "value" => "POST"}
@@ -1122,7 +1122,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           %{
             name: "Test: Path condition",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             conditions: [
               %{"type" => "path", "operator" => "starts_with", "pattern" => "/api/"}
@@ -1234,7 +1234,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsAdvancedTest do
           %{
             name: "Test: Mode verification",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [
               %{"type" => "headers", "add" => %{"X-Test" => "value"}}

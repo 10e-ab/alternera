@@ -95,7 +95,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderPipelineRequestShapeTest 
       insert_pipeline(%{
         tenant_id: tenant.id,
         name: "request shape",
-        host_pattern: "127.0.0.1:#{upstream_port}",
+        host_pattern: "127.0.0.1",
+        conditions: [%{"type" => "port", "operator" => "equals", "value" => upstream_port}],
         enabled: true,
         priority: 10,
         request_transformations: [marker]

@@ -376,7 +376,7 @@ defmodule ReactiveProxy.SystemTest.MultitenancyTest do
           %{
             name: "Test: Tenant 1 Only Pipeline",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             request_transformations: [
               %{"type" => "headers", "add" => %{"X-Tenant1-Pipeline" => "applied"}}

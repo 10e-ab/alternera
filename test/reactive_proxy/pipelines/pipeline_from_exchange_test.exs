@@ -28,12 +28,14 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchangeTest do
   test "matches the recorded request's host, method and path" do
     {:ok, pipeline} = PipelineFromExchange.seed(exchange(%{}), @tenant)
 
-    assert pipeline.host_pattern == "api.example.com:8443"
+    assert pipeline.host_pattern == "api.example.com"
     assert pipeline.name == "POST api.example.com/orders/42"
 
+    # The Host field takes no port: the non-default port is a Port condition.
     assert pipeline.conditions == [
              %{"type" => "method", "value" => "POST"},
-             %{"type" => "path", "pattern" => "/orders/42", "operator" => "equals"}
+             %{"type" => "path", "pattern" => "/orders/42", "operator" => "equals"},
+             %{"type" => "port", "operator" => "equals", "value" => 8443}
            ]
 
     # No reverse site matches the host, so the exchange came in by the
@@ -58,6 +60,7 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchangeTest do
     assert Matcher.matches?(match, request)
     refute Matcher.matches?(match, %{request | method: "GET"})
     refute Matcher.matches?(match, %{request | path: "/orders/43"})
+    refute Matcher.matches?(match, %{request | port: 443})
   end
 
   test "an exchange a pipeline rewrote seeds from the request the client sent" do
@@ -77,30 +80,40 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchangeTest do
         @tenant
       )
 
-    assert pipeline.host_pattern == "api.example.com:8443"
+    assert pipeline.host_pattern == "api.example.com"
     assert pipeline.name == "POST api.example.com/orders/42"
 
+    # The Host field takes no port: the non-default port is a Port condition.
     assert pipeline.conditions == [
              %{"type" => "method", "value" => "POST"},
-             %{"type" => "path", "pattern" => "/orders/42", "operator" => "equals"}
+             %{"type" => "path", "pattern" => "/orders/42", "operator" => "equals"},
+             %{"type" => "port", "operator" => "equals", "value" => 8443}
            ]
   end
 
-  test "the host pattern names the port only when it is not the scheme's default" do
-    for {url, host} <- [
-          {"https://api.example.com/x", "api.example.com"},
-          {"https://api.example.com:443/x", "api.example.com"},
-          {"http://api.example.com:80/x", "api.example.com"},
-          {"http://api.example.com:443/x", "api.example.com:443"},
-          {"http://localhost:8082/x", "localhost:8082"},
-          {"http://[::1]:8080/x", "[::1]:8080"}
+  test "a port that is not the scheme's default becomes a Port condition" do
+    for {url, host, port} <- [
+          {"https://api.example.com/x", "api.example.com", nil},
+          {"https://api.example.com:443/x", "api.example.com", nil},
+          {"http://api.example.com:80/x", "api.example.com", nil},
+          {"http://api.example.com:443/x", "api.example.com", 443},
+          {"http://localhost:8082/x", "localhost", 8082},
+          {"http://[::1]:8080/x", "::1", 8080}
         ] do
       {:ok, pipeline} = PipelineFromExchange.seed(exchange(%{url: url}), @tenant)
       assert pipeline.host_pattern == host, url
+      assert HostPattern.validate_match_host(pipeline.host_pattern) == :ok, url
+
+      port_conditions = Enum.filter(pipeline.conditions, &(&1["type"] == "port"))
+
+      expected =
+        if port, do: [%{"type" => "port", "operator" => "equals", "value" => port}], else: []
+
+      assert port_conditions == expected, url
 
       # It matches the request it was made from.
-      %URI{host: request_host, port: port} = URI.parse(url)
-      assert HostPattern.match?(pipeline.host_pattern, request_host, port), url
+      %URI{host: request_host, port: request_port} = URI.parse(url)
+      assert HostPattern.match?(pipeline.host_pattern, request_host, request_port), url
     end
   end
 
@@ -109,7 +122,7 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchangeTest do
       {:ok, pipeline} =
         PipelineFromExchange.seed(exchange(%{original_request: original}), @tenant)
 
-      assert pipeline.host_pattern == "api.example.com:8443"
+      assert pipeline.host_pattern == "api.example.com"
       assert pipeline.name == "POST api.example.com/orders/42"
     end
   end
@@ -121,7 +134,7 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchangeTest do
         @tenant
       )
 
-    assert pipeline.host_pattern == "api.example.com:8443"
+    assert pipeline.host_pattern == "api.example.com"
     assert pipeline.name == "POST api.example.com/orders/42"
   end
 

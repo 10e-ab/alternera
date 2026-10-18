@@ -1,15 +1,12 @@
 defmodule ReactiveProxy.Testing.Validations.HostPattern do
   @moduledoc """
-  Refuses a test `host_pattern` that `ReactiveProxy.HostPattern` cannot
-  parse, so a malformed pattern is caught when it is written instead of
-  matching no host at request time.
+  Refuses a test `host_pattern` that is not an exact host or `*.suffix`
+  (any host is stored as `nil`), so a malformed or unsupported pattern is
+  caught when it is written (`ReactiveProxy.HostPattern.validate_match_host/1`).
+  Globs, regular expressions and a `:port` are refused: the port is
+  matched by a Port condition.
 
-  Every tier is accepted: an exact host, `*.suffix`, a glob or `^regex`
-  pattern, each with an optional `:port` (any host is stored as `nil`).
-  The pattern tier is allowed so a wildcard `host` condition can be lifted
-  into the column as it is.
-
-  Checked only when the write changes `host_pattern`: a test stored before
+  Checked when the write changes `host_pattern`, or enables the row: a test stored before
   this check existed can still be disabled, renamed or re-prioritised.
   """
   use Ash.Resource.Validation
@@ -20,20 +17,30 @@ defmodule ReactiveProxy.Testing.Validations.HostPattern do
 
   @impl true
   def validate(changeset, _opts, _context) do
-    with {:ok, pattern} when is_binary(pattern) <-
-           Ash.Changeset.fetch_change(changeset, :host_pattern),
-         {:error, reason} <- HostPattern.validate(pattern) do
+    with {:ok, pattern} when is_binary(pattern) <- pattern_to_check(changeset),
+         {:error, reason} <- HostPattern.validate_match_host(pattern) do
       Logger.warning("Refused test host pattern #{inspect(pattern)}: #{reason}")
-      {:error, field: :host_pattern, message: message(pattern)}
+      {:error, field: :host_pattern, message: HostPattern.match_host_message(pattern, reason)}
     else
       _ -> :ok
     end
   end
 
-  defp message(pattern) do
-    "#{inspect(pattern)} is not a host pattern: use a host (api.example.com), " <>
-      "*.example.com for every host below example.com, a glob such as " <>
-      "api-*.example.com or a regular expression starting with ^, each " <>
-      "optionally followed by :port; leave it empty for any host"
+  # The pattern this write sets, else the stored one when the write enables
+  # the row: a row the restriction disabled (`HostPattern.Upgrade` could not
+  # rewrite its host) is enabled again only with a host the field accepts.
+  defp pattern_to_check(changeset) do
+    case Ash.Changeset.fetch_change(changeset, :host_pattern) do
+      {:ok, pattern} -> {:ok, pattern}
+      :error -> if enabling?(changeset), do: {:ok, stored(changeset)}, else: :skip
+    end
   end
+
+  defp enabling?(changeset) do
+    changeset.action_type == :update and
+      Ash.Changeset.fetch_change(changeset, :enabled) == {:ok, true} and
+      changeset.data.enabled != true
+  end
+
+  defp stored(changeset), do: Ash.Changeset.get_attribute(changeset, :host_pattern)
 end

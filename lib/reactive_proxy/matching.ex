@@ -45,10 +45,12 @@ defmodule ReactiveProxy.Matching do
   names its pipelines' host patterns and conditions, which
   `Pipelines.AllowedMethods` reads; 4, the path condition's `template`
   operator (`Matching.PathTemplate`), which a module built under 3 reads
-  as `equals`.
+  as `equals`; 5, the restricted Host field: a pipeline's glob, regex or
+  `:port` host matches nothing, the host slot is the reversed host with
+  `*.suffix` hosts and Port conditions proven in the head.
   """
   @spec semantics_version() :: pos_integer()
-  def semantics_version, do: 4
+  def semantics_version, do: 5
 
   @doc """
   The facts a compiled clause head may prove for `conditions` and a

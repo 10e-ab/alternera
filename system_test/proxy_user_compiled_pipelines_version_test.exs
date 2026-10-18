@@ -102,7 +102,7 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
           %{
             name: "Test: Default version (interpreted)",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             request_transformations: [
               %{"type" => "headers", "add" => %{"X-Pipeline-Version-Test" => "interpreted-default"}}
@@ -149,7 +149,7 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
           %{
             name: "Test: Default version (compiled)",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             request_transformations: [
               %{"type" => "headers", "add" => %{"X-Pipeline-Version-Test" => "compiled-default"}}
@@ -208,7 +208,7 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
           %{
             name: "Test: Force interpreted",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             request_transformations: [
               %{"type" => "headers", "add" => %{"X-Force-Interpreted" => "yes"}}
@@ -263,7 +263,7 @@ defmodule ReactiveProxy.SystemTest.ProxyUserCompiledPipelinesVersionTest do
           %{
             name: "Test: Specific version v1",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             request_transformations: [
               %{"type" => "headers", "add" => %{"X-Version-Header" => "v1-value"}}

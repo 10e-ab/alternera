@@ -848,15 +848,12 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
   pattern-tier pipelines (a glob or a `^regex`), whose answer took a regex
   scan.
 
-  In compiled mode the compiled module answers. Its `host_check/1` decides
-  an exact or suffix host itself, in less time than an ETS lookup of a
-  per-host verdict takes, and nothing is cached for it. A host only a glob
-  or `^regex` pattern can decide (`{:pattern, host}`) is answered from a
-  per-host verdict `{tenant_id, :host_has_pipelines, {module, host}}`,
-  written from `has_pipelines_for_host?/1` on a miss: keyed by the module,
-  so a later version never reads an earlier one's answer. A module compiled
-  before `host_check/1` existed answers through `has_pipelines_for_host?/1`
-  uncached, and one older still falls back to the index.
+  In compiled mode the compiled module's `has_pipelines_for_host?/1`
+  answers on every request and nothing is cached: the restricted Host
+  field leaves only exact, `*.suffix` and any-host patterns, which the
+  module compares in less time than an ETS lookup of a per-host verdict
+  takes, without reading a shared table. A module without the function
+  (compiled before it existed) falls back to the index.
 
   `mode` is the tenant's evaluation mode (`get_evaluation_mode/2`), which
   the caller has already resolved; `has_pipelines_for_host?/2` resolves it.
@@ -868,16 +865,9 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
 
   def has_pipelines_for_host?(tenant_id, host, {:compiled, module_name, _version})
       when is_binary(host) do
-    cond do
-      function_exported?(module_name, :host_check, 1) ->
-        compiled_host_verdict(tenant_id, module_name, host)
-
-      function_exported?(module_name, :has_pipelines_for_host?, 1) ->
-        host_verdict(module_name.has_pipelines_for_host?(host))
-
-      true ->
-        cached_host_verdict(tenant_id, host)
-    end
+    if function_exported?(module_name, :has_pipelines_for_host?, 1),
+      do: host_verdict(module_name.has_pipelines_for_host?(host)),
+      else: cached_host_verdict(tenant_id, host)
   end
 
   def has_pipelines_for_host?(tenant_id, host, _mode) when is_binary(host),
@@ -887,29 +877,6 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
 
   defp host_verdict(true), do: :has_pipelines
   defp host_verdict(false), do: :no_pipelines
-
-  defp compiled_host_verdict(tenant_id, module_name, host) do
-    case module_name.host_check(host) do
-      {:pattern, normalized} ->
-        cache_key = {tenant_id, :host_has_pipelines, {module_name, normalized}}
-
-        case :ets.lookup(:pipelines_cache, cache_key) do
-          [{^cache_key, result}] ->
-            host_verdict(result)
-
-          [] ->
-            result = module_name.has_pipelines_for_host?(normalized)
-
-            if claim_host_verdict_slot(tenant_id),
-              do: :ets.insert(:pipelines_cache, {cache_key, result})
-
-            host_verdict(result)
-        end
-
-      decided ->
-        host_verdict(decided)
-    end
-  end
 
   defp cached_host_verdict(tenant_id, host) do
     host = HostPattern.normalize(host) || host

@@ -29,6 +29,7 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchange do
   require Logger
 
   alias ReactiveProxy.HostPattern
+  alias ReactiveProxy.HostPattern.Upgrade
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.SiteUpstream
@@ -49,15 +50,19 @@ defmodule ReactiveProxy.Pipelines.PipelineFromExchange do
         method = method |> to_string() |> String.upcase()
         host_pattern = HostPattern.exact_for_url(url)
 
+        # The Host field takes no port: a port other than the scheme's
+        # default becomes a Port condition (`HostPattern.Upgrade`).
+        {:ok, field_host, conditions} = Upgrade.upgrade(host_pattern, conditions(method, path))
+
         {:ok,
          %Pipeline{
            tenant_id: tenant_id,
            source_exchange_id: Map.get(exchange, :id),
            name: name(method, host, path),
-           host_pattern: host_pattern,
+           host_pattern: field_host,
            priority: 100,
            enabled: true,
-           conditions: conditions(method, path),
+           conditions: conditions,
            before: [],
            implementation: Flow.default_implementation(site(exchange, tenant_id, host_pattern)),
            after: [],

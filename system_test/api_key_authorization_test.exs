@@ -114,7 +114,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
               type: "pipeline",
               attributes: %{
                 name: "Unauthorized Pipeline",
-                host_pattern: "^unauthorized\\.example\\.com$",
+                host_pattern: "unauthorized.example.com",
                 enabled: false,
                 tenant_id: tenant2.id
               }
@@ -405,7 +405,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
               type: "pipeline",
               attributes: %{
                 name: "CRUD Auth Test Pipeline #{:rand.uniform(10000)}",
-                host_pattern: "^crud-auth-test\\.example\\.com$",
+                host_pattern: "crud-auth-test.example.com",
                 enabled: false,
                 priority: 999,
                 tenant_id: tenant1.id
@@ -469,7 +469,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthorizationTest do
               type: "pipeline",
               attributes: %{
                 name: "Unauthorized CRUD Test",
-                host_pattern: "^unauthorized\\.example\\.com$",
+                host_pattern: "unauthorized.example.com",
                 enabled: false,
                 tenant_id: tenant2.id
               }

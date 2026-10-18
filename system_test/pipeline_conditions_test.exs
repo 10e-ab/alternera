@@ -89,7 +89,7 @@ defmodule ReactiveProxy.SystemTest.PipelineConditionsTest do
           %{
             name: "Test: Path equals",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             conditions: [
               %{"type" => "path", "operator" => "equals", "pattern" => "/api/users"}
@@ -138,7 +138,7 @@ defmodule ReactiveProxy.SystemTest.PipelineConditionsTest do
           %{
             name: "Test: Path starts_with",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             conditions: [
               %{"type" => "path", "operator" => "starts_with", "pattern" => "/api/"}
@@ -187,7 +187,7 @@ defmodule ReactiveProxy.SystemTest.PipelineConditionsTest do
           %{
             name: "Test: Path contains",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             conditions: [
               %{"type" => "path", "operator" => "contains", "pattern" => "admin"}
@@ -238,7 +238,7 @@ defmodule ReactiveProxy.SystemTest.PipelineConditionsTest do
           %{
             name: "Test: Path regex",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             conditions: [
               %{"type" => "path", "operator" => "regex", "pattern" => "^/api/v[0-9]+/.*"}
@@ -305,7 +305,7 @@ defmodule ReactiveProxy.SystemTest.PipelineConditionsTest do
           %{
             name: "Test: Method POST",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             conditions: [
               %{"type" => "method", "operator" => "equals", "value" => "POST"}
@@ -365,7 +365,7 @@ defmodule ReactiveProxy.SystemTest.PipelineConditionsTest do
           %{
             name: "Test: Method DELETE",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             conditions: [
               %{"type" => "method", "operator" => "equals", "value" => "DELETE"}
@@ -430,7 +430,7 @@ defmodule ReactiveProxy.SystemTest.PipelineConditionsTest do
           %{
             name: "Test: Combined conditions",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             conditions: [
               %{"type" => "method", "operator" => "equals", "value" => "POST"},
@@ -515,7 +515,7 @@ defmodule ReactiveProxy.SystemTest.PipelineConditionsTest do
           %{
             name: "Test: Compiled path equals",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             conditions: [
               %{"type" => "path", "operator" => "equals", "pattern" => "/api/compiled"}
@@ -565,7 +565,7 @@ defmodule ReactiveProxy.SystemTest.PipelineConditionsTest do
           %{
             name: "Test: Compiled starts_with",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             conditions: [
               %{"type" => "path", "operator" => "starts_with", "pattern" => "/v2/"}
@@ -617,7 +617,7 @@ defmodule ReactiveProxy.SystemTest.PipelineConditionsTest do
           %{
             name: "Test: Compiled method",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             conditions: [
               %{"type" => "method", "operator" => "equals", "value" => "PUT"}
@@ -680,7 +680,7 @@ defmodule ReactiveProxy.SystemTest.PipelineConditionsTest do
           %{
             name: "Test: Compiled combined",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             conditions: [
               %{"type" => "method", "operator" => "equals", "value" => "PATCH"},
@@ -761,7 +761,7 @@ defmodule ReactiveProxy.SystemTest.PipelineConditionsTest do
           %{
             name: "Test: Compiled cascade 1",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             continue: true,
             request_transformations: [
@@ -777,7 +777,7 @@ defmodule ReactiveProxy.SystemTest.PipelineConditionsTest do
           %{
             name: "Test: Compiled cascade 2",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 2,
             continue: false,
             request_transformations: [

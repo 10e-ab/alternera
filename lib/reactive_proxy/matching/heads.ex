@@ -23,7 +23,9 @@ defmodule ReactiveProxy.Matching.Heads do
       implies a trimmed prefix).
     * `host` — the request host, `HostPattern.normalize/1`d (downcased,
       trailing dot and brackets stripped; `""` when there is none).
-    * `port` — the request port.
+    * `port` — the request port (`HttpUtils.extract_port_from_request/1`,
+      which reads `:port` first). A host pattern's `:port`, else the first
+      bakeable port condition, fills it.
     * `header` — the normalised headers (downcased names).
     * `query` — the parsed query parameters.
     * `url` — the normalised request URL (`Matching.URL`), with or without
@@ -62,7 +64,7 @@ defmodule ReactiveProxy.Matching.Heads do
             | {:starts_with, String.t()}
             | {:prefilter_equals, String.t()}
             | {:prefilter_starts_with, String.t()},
-          host: :any | {:exact, String.t()} | {:prefilter, String.t()},
+          host: :any | {:exact, String.t()} | {:suffix, String.t()} | {:prefilter, String.t()},
           port: :any | {:exact, integer()},
           header: [{String.t(), String.t()}],
           query: [{String.t(), String.t()}],
@@ -82,6 +84,10 @@ defmodule ReactiveProxy.Matching.Heads do
 
   Options: `:slots` — the slots the caller renders (default: all). A slot
   not listed is never filled and its conditions are never covered.
+  `:suffix_hosts` — the caller can render a `*.suffix` host pattern
+  (`{:suffix, suffix}`: every host ending in `"." <> suffix`, never the
+  suffix itself), so it is proven in the head; otherwise it is left to the
+  clause body. Default false.
 
   `host_pattern` is read with `ReactiveProxy.HostPattern.parse/1`.
   `host_proven?` says whether the head alone proves it: true for no
@@ -103,7 +109,8 @@ defmodule ReactiveProxy.Matching.Heads do
         []
       end
 
-    {pattern_host, pattern_port, host_proven?} = host_pattern_head(host_pattern, slots)
+    {pattern_host, pattern_port, host_proven?} =
+      host_pattern_head(host_pattern, slots, Keyword.get(opts, :suffix_hosts, false))
 
     {method, method_covered} = if :method in slots, do: method_head(indexed), else: {:any, []}
     {path, path_covered} = if :path in slots, do: path_head(indexed), else: {:any, []}
@@ -112,6 +119,11 @@ defmodule ReactiveProxy.Matching.Heads do
       if :host in slots and pattern_host == :any,
         do: host_condition_head(indexed),
         else: {pattern_host, []}
+
+    {port, port_covered} =
+      if :port in slots and pattern_port == :any,
+        do: port_condition_head(indexed),
+        else: {pattern_port, []}
 
     {header, header_covered} =
       if :header in slots, do: map_equals_head(indexed, :header), else: {[], []}
@@ -126,7 +138,7 @@ defmodule ReactiveProxy.Matching.Heads do
       method: method,
       path: path,
       host: host,
-      port: pattern_port,
+      port: port,
       header: header,
       query: query,
       url: url,
@@ -134,7 +146,8 @@ defmodule ReactiveProxy.Matching.Heads do
       covered:
         MapSet.new(
           method_covered ++
-            path_covered ++ host_covered ++ header_covered ++ query_covered ++ url_covered
+            path_covered ++
+            host_covered ++ port_covered ++ header_covered ++ query_covered ++ url_covered
         )
     }
   end
@@ -174,14 +187,16 @@ defmodule ReactiveProxy.Matching.Heads do
   # (`Pipelines.Matcher.host_matches?/2`) reads. An exact host is already
   # normalised (downcased, trailing dot stripped, IPv6 canonical), the form
   # of the `HostPattern.normalize/1`d host slot, so the head literal proves
-  # it — with its `:port` on the port slot. `*.suffix` and pattern-tier
-  # hosts are left to the clause body (`Pipelines.Matcher.compiled_host_matches?/2`).
+  # it — with its `:port` on the port slot. A `*.suffix` is proven as
+  # `{:suffix, suffix}` when the caller renders one (`:suffix_hosts`);
+  # otherwise it, and every pattern-tier host, is left to the clause body
+  # (`Pipelines.Matcher.compiled_host_matches?/2`).
   # A pattern that does not parse matches no host in the interpreted
   # matcher; the head leaves it unproven, so the clause body's host check
   # answers false (the pipelines compiler drops such an entry outright).
-  defp host_pattern_head(nil, _slots), do: {:any, :any, true}
+  defp host_pattern_head(nil, _slots, _suffix?), do: {:any, :any, true}
 
-  defp host_pattern_head(pattern, slots) when is_binary(pattern) do
+  defp host_pattern_head(pattern, slots, suffix?) when is_binary(pattern) do
     case HostPattern.parse(pattern) do
       {:ok, :any} ->
         {:any, :any, true}
@@ -189,6 +204,11 @@ defmodule ReactiveProxy.Matching.Heads do
       {:ok, {:exact, host, port}} ->
         if :host in slots and (port == nil or :port in slots),
           do: {{:exact, host}, port_head(port), true},
+          else: {:any, :any, false}
+
+      {:ok, {:suffix, suffix, port}} when suffix? ->
+        if :host in slots and (port == nil or :port in slots),
+          do: {{:suffix, suffix}, port_head(port), true},
           else: {:any, :any, false}
 
       {:ok, {tier, _value, _port}} when tier in [:suffix, :pattern] ->
@@ -199,7 +219,7 @@ defmodule ReactiveProxy.Matching.Heads do
     end
   end
 
-  defp host_pattern_head(_pattern, _slots), do: {:any, :any, false}
+  defp host_pattern_head(_pattern, _slots, _suffix?), do: {:any, :any, false}
 
   defp port_head(nil), do: :any
   defp port_head(port) when is_integer(port), do: {:exact, port}
@@ -270,6 +290,33 @@ defmodule ReactiveProxy.Matching.Heads do
       end
     end)
   end
+
+  # -- port condition ---------------------------------------------------------
+
+  # A port condition compares its `value` with the request port whatever
+  # its operator (`Conditions` reads `equals` only): an integer, or a string
+  # that is all digits, is that port, so the port slot literal proves it.
+  defp port_condition_head(indexed) do
+    indexed
+    |> of_type(["port"])
+    |> Enum.find_value({:any, []}, fn {condition, index} ->
+      case port_value(Map.get(condition, "value")) do
+        nil -> nil
+        port -> {{:exact, port}, [index]}
+      end
+    end)
+  end
+
+  defp port_value(port) when is_integer(port), do: port
+
+  defp port_value(port) when is_binary(port) do
+    case Integer.parse(port) do
+      {value, ""} -> value
+      _ -> nil
+    end
+  end
+
+  defp port_value(_port), do: nil
 
   # -- header / query ---------------------------------------------------------
 

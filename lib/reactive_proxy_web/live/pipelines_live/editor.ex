@@ -4519,9 +4519,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     |> Ecto.Changeset.cast(params, Map.keys(types))
     |> Ecto.Changeset.validate_required([:name, :host_pattern, :priority])
     |> Ecto.Changeset.validate_change(:host_pattern, fn :host_pattern, pattern ->
-      case HostPattern.validate(pattern) do
+      case HostPattern.validate_match_host(pattern) do
         :ok -> []
-        {:error, _reason} -> [host_pattern: "is not a host pattern"]
+        {:error, reason} -> [host_pattern: HostPattern.match_host_message(pattern, reason)]
       end
     end)
     |> Ecto.Changeset.validate_number(:priority, greater_than: 0, less_than_or_equal_to: 1000)

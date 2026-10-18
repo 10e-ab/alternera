@@ -43,18 +43,24 @@ defmodule ReactiveProxy.Telemetry.BodyMatchPassTwoTelemetryTest do
     {:ok, tenant: tenant}
   end
 
-  defp create_mock(tenant, name, conditions) do
+  defp create_mock(tenant, name, conditions, attrs \\ %{}) do
     Test
-    |> Ash.Changeset.for_create(:create, %{
-      tenant_id: tenant.id,
-      name: name,
-      type: :mock,
-      enabled: true,
-      priority: 100,
-      conditions: conditions,
-      status_code: 200,
-      response_text_body: "mocked"
-    })
+    |> Ash.Changeset.for_create(
+      :create,
+      Map.merge(
+        %{
+          tenant_id: tenant.id,
+          name: name,
+          type: :mock,
+          enabled: true,
+          priority: 100,
+          conditions: conditions,
+          status_code: 200,
+          response_text_body: "mocked"
+        },
+        attrs
+      )
+    )
     |> Ash.create!(authorize?: false, tenant: tenant.id)
 
     :ok = TestMatcher.invalidate_test_list_cache(tenant.id)
@@ -128,14 +134,19 @@ defmodule ReactiveProxy.Telemetry.BodyMatchPassTwoTelemetryTest do
   end
 
   test "a host no test names answers :no_host_tests", %{tenant: tenant} do
-    create_mock(tenant, "other host", %{
-      "1" => %{
-        "type" => "host",
-        "pattern" => "elsewhere.test",
-        "operator" => "equals",
-        "enabled" => true
-      }
-    })
+    create_mock(
+      tenant,
+      "other host",
+      %{
+        "1" => %{
+          "type" => "path",
+          "pattern" => "/orders",
+          "operator" => "equals",
+          "enabled" => true
+        }
+      },
+      %{host_pattern: "elsewhere.test"}
+    )
 
     assert {:head, _request, {:error, _miss}, _lookup_us, :no_host_tests} =
              BodyMatch.decide(request(tenant, "/orders"), tenant.id, false)

@@ -526,7 +526,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       end
 
       argument :host_pattern, :string do
-        description "The host pattern (glob or regex)"
+        description "The host: an exact host (api.example.com), *.example.com for every host below example.com, or * for any host; no port (use a port condition)"
       end
 
       argument :priority, :integer do

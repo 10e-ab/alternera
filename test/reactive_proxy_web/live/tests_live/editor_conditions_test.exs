@@ -204,14 +204,19 @@ defmodule ReactiveProxyWeb.TestsLive.EditorConditionsTest do
       refute has_element?(view, "#condition-0-value")
     end
 
+    # Host conditions are refused on write; one the host-pattern migration
+    # could not convert stays stored (on a disabled test), so it is written
+    # past the resource here.
     test "a stored host condition still renders, and matches reads as wildcard", ctx do
-      mock =
-        create_test(ctx.tenant, %{
-          conditions: %{
-            "0" => %{"type" => "host", "operator" => "matches", "pattern" => "*.example.com"},
-            "1" => %{"type" => "method", "value" => "GET"}
-          }
-        })
+      mock = create_test(ctx.tenant, %{})
+
+      ReactiveProxy.Repo.query!("UPDATE tests SET conditions = $1 WHERE id = $2", [
+        %{
+          "0" => %{"type" => "host", "operator" => "matches", "pattern" => "*.example.com"},
+          "1" => %{"type" => "method", "value" => "GET"}
+        },
+        Ecto.UUID.dump!(mock.id)
+      ])
 
       {:ok, view, _html} = live(ctx.conn, "/tests/#{mock.id}/edit")
 
@@ -288,6 +293,22 @@ defmodule ReactiveProxyWeb.TestsLive.EditorConditionsTest do
       save(view)
 
       assert stored(ctx.tenant, mock).host_pattern == nil
+    end
+
+    # The field explains its own refusal; the session's check of the same
+    # value is not listed a second time under it.
+    test "a refused host is explained once, under the field", ctx do
+      mock = create_test(ctx.tenant, %{})
+      {:ok, view, _html} = live(ctx.conn, "/tests/#{mock.id}/edit")
+
+      view |> element("#test-host-specific") |> render_click()
+
+      view
+      |> form("#test-editor-form", %{"test" => %{"host_pattern" => "localhost:8082"}})
+      |> render_change()
+
+      assert has_element?(view, "#test-host-invalid", "names a port")
+      refute has_element?(view, "#test-host-session-errors", "names a port")
     end
 
     test "body-only conditions save when the host is exact", ctx do

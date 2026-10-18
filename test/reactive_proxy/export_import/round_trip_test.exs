@@ -358,7 +358,7 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
           user,
           ReactiveProxy.PipelineFactory.with_steps(%{
             name: "RT Pipeline",
-            host_pattern: "^api\\.example\\.com$",
+            host_pattern: "api.example.com",
             priority: 25,
             conditions: conditions,
             request_transformations: [
@@ -380,7 +380,7 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
       imported = Enum.find(pipelines, &(&1.name == "RT Pipeline"))
 
       assert imported != nil
-      assert imported.host_pattern == "^api\\.example\\.com$"
+      assert imported.host_pattern == "api.example.com"
       assert imported.priority == 25
       assert imported.conditions == conditions
       assert imported.before == original.before
@@ -648,7 +648,7 @@ defmodule ReactiveProxy.ExportImport.RoundTripTest do
     defaults = %{
       tenant_id: tenant.id,
       name: "Pipeline #{System.unique_integer([:positive])}",
-      host_pattern: "^example\\.com$",
+      host_pattern: "example.com",
       priority: 100,
       enabled: true
     }

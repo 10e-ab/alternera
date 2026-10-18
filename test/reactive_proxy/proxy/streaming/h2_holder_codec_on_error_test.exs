@@ -103,7 +103,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOnErrorTest do
     |> Ash.Changeset.for_create(:create, %{
       tenant_id: tenant.id,
       name: "answers upstream failures",
-      host_pattern: "^127\\.0\\.0\\.1.*$",
+      host_pattern: "127.0.0.1",
       enabled: true,
       # The Implementation calls the upstream; its failures reach On error.
       implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
@@ -256,7 +256,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOnErrorTest do
       |> Ash.Changeset.for_create(:create, %{
         tenant_id: tenant.id,
         name: "literal status",
-        host_pattern: "^127\\.0\\.0\\.1.*$",
+        host_pattern: "127.0.0.1",
         enabled: true,
         implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
         on_error: [
@@ -414,7 +414,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOnErrorTest do
           %{
             tenant_id: tenant.id,
             name: "upstream outcome",
-            host_pattern: "^127\\.0\\.0\\.1.*$",
+            host_pattern: "127.0.0.1",
             enabled: true
           },
           sections

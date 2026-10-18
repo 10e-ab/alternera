@@ -235,7 +235,7 @@ defmodule ReactiveProxy.SystemTest.JsonApiEndpointsTest do
           attributes: %{
             tenant_id: tenant.id,
             name: "system-test-pipeline-#{System.unique_integer([:positive])}",
-            host_pattern: "^.*system-test-host\\.local.*$",
+            host_pattern: "system-test-host.local",
             priority: 999,
             enabled: false,
             conditions: [],

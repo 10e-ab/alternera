@@ -166,7 +166,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderPipelineRewriteMockTest d
       insert_pipeline(%{
         tenant_id: tenant.id,
         name: "app.test -> dead local port",
-        host_pattern: "app.test:8443",
+        host_pattern: "app.test",
+        conditions: [%{"type" => "port", "operator" => "equals", "value" => 8443}],
         enabled: true,
         priority: 10,
         request_transformations: [
@@ -241,7 +242,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderPipelineRewriteMockTest d
       insert_pipeline(%{
         tenant_id: tenant.id,
         name: "app.test -> dead port + /upstream prefix",
-        host_pattern: "app.test:8443",
+        host_pattern: "app.test",
+        conditions: [%{"type" => "port", "operator" => "equals", "value" => 8443}],
         enabled: true,
         priority: 10,
         request_transformations: [

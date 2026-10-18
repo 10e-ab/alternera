@@ -25,7 +25,7 @@ defmodule ReactiveProxy.PaperTrail.PipelineVersioningTest do
       assert version.version_action_name == :create
       assert version.user_id == user.id
       assert version.changes["name"] == pipeline.name
-      assert version.changes["host_pattern"] == "^example\\.com$"
+      assert version.changes["host_pattern"] == "example.com"
     end
   end
 
@@ -113,7 +113,7 @@ defmodule ReactiveProxy.PaperTrail.PipelineVersioningTest do
       %{
         tenant_id: tenant.id,
         name: "Pipeline #{System.unique_integer([:positive])}",
-        host_pattern: "^example\\.com$",
+        host_pattern: "example.com",
         priority: 100,
         enabled: true
       },

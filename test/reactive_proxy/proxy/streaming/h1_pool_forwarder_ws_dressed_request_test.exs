@@ -134,11 +134,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderWsDressedRequestTest do
     end
   end
 
-  defp rule!(tenant, host_pattern, transformations) do
+  # The port is matched by a Port condition; the Host field names the host alone.
+  defp rule!(tenant, host, port, transformations) do
     insert_pipeline(%{
       tenant_id: tenant.id,
       name: "ws dressed",
-      host_pattern: host_pattern,
+      host_pattern: host,
+      conditions: [%{"type" => "port", "operator" => "equals", "value" => port}],
       enabled: true,
       priority: 10,
       request_transformations: transformations
@@ -152,7 +154,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderWsDressedRequestTest do
     tenant = create_tenant()
     upstream_port = start_capturing_upstream()
 
-    rule!(tenant, "127.0.0.1:#{upstream_port}", [
+    rule!(tenant, "127.0.0.1", upstream_port, [
       %{"type" => "headers", "add" => %{"X-Rule" => "applied"}}
     ])
 
@@ -168,7 +170,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderWsDressedRequestTest do
     tenant = create_tenant()
     upstream_port = start_capturing_upstream()
 
-    rule!(tenant, "app.test:8443", [
+    rule!(tenant, "app.test", 8443, [
       %{"type" => "rewrite_host", "target_host" => "127.0.0.1:#{upstream_port}"}
     ])
 
@@ -235,7 +237,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarderWsDressedRequestTest do
     tenant = create_tenant()
     upstream_port = start_capturing_upstream()
 
-    rule!(tenant, "127.0.0.1:#{upstream_port}", [
+    rule!(tenant, "127.0.0.1", upstream_port, [
       %{"type" => "headers", "add" => %{"X-Rule" => "applied"}}
     ])
 

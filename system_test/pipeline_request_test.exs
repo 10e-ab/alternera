@@ -190,7 +190,7 @@ defmodule ReactiveProxy.SystemTest.PipelineRequestTest do
     # The step's call goes out on the forward side to localhost, whatever
     # door the client used: the credential pipeline matches there, on the
     # proxy user the step calls as.
-    H.create_pipeline!(%{ctx | host_pattern: "^localhost.*$"}, "credentials #{path(ctx, "k")}", "/keyed", %{
+    H.create_pipeline!(%{ctx | host_pattern: "localhost"}, "credentials #{path(ctx, "k")}", "/keyed", %{
       conditions: [
         %{"type" => "path", "operator" => "starts_with", "pattern" => "/keyed"},
         %{"type" => "proxy_user", "value" => ctx.caller.id}

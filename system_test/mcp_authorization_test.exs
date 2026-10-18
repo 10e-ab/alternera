@@ -198,7 +198,7 @@ defmodule ReactiveProxy.SystemTest.McpAuthorizationTest do
                arguments: %{
                  input: %{
                    name: "MCP Auth Test Pipeline",
-                   host_pattern: "^mcp-auth-test\\.example\\.com$",
+                   host_pattern: "mcp-auth-test.example.com",
                    enabled: false
                  }
                }

@@ -206,7 +206,7 @@ defmodule ReactiveProxy.SystemTest.PipelinesTest do
           %{
             name: "Test: Match localhost",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [
               %{"type" => "headers", "add" => %{"X-Matched-Host" => "true"}}
@@ -250,7 +250,7 @@ defmodule ReactiveProxy.SystemTest.PipelinesTest do
           %{
             name: "Test: Match example.com only",
             enabled: true,
-            host_pattern: "^example\\.com$",
+            host_pattern: "example.com",
             priority: 1,
             request_transformations: [
               %{"type" => "headers", "add" => %{"X-Matched" => "true"}}
@@ -296,7 +296,7 @@ defmodule ReactiveProxy.SystemTest.PipelinesTest do
           %{
             name: "Test: Match exact path",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             conditions: [
               %{"type" => "path", "operator" => "equals", "pattern" => "/api/users"}
@@ -366,7 +366,7 @@ defmodule ReactiveProxy.SystemTest.PipelinesTest do
           %{
             name: "Test: Match POST only",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             conditions: [
               %{"type" => "method", "operator" => "equals", "value" => "POST"}
@@ -443,7 +443,7 @@ defmodule ReactiveProxy.SystemTest.PipelinesTest do
           %{
             name: "Test: Add headers",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             request_transformations: [
               %{
@@ -500,7 +500,7 @@ defmodule ReactiveProxy.SystemTest.PipelinesTest do
           %{
             name: "Test: Remove headers",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             request_transformations: [
               %{
@@ -566,7 +566,7 @@ defmodule ReactiveProxy.SystemTest.PipelinesTest do
           %{
             name: "Test: Add response headers",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             response_transformations: [
               %{
@@ -616,7 +616,7 @@ defmodule ReactiveProxy.SystemTest.PipelinesTest do
           %{
             name: "Test: Remove response headers",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             response_transformations: [
               %{
@@ -676,7 +676,7 @@ defmodule ReactiveProxy.SystemTest.PipelinesTest do
           %{
             name: "Test: Disabled pipeline",
             enabled: false,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             request_transformations: [
               %{"type" => "headers", "add" => %{"X-Should-Not-Apply" => "true"}}
@@ -721,7 +721,7 @@ defmodule ReactiveProxy.SystemTest.PipelinesTest do
           %{
             name: "Test: Low priority",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 2,
             request_transformations: [
               %{"type" => "headers", "add" => %{"X-Pipeline" => "low"}}
@@ -736,7 +736,7 @@ defmodule ReactiveProxy.SystemTest.PipelinesTest do
           %{
             name: "Test: High priority",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             request_transformations: [
               %{"type" => "headers", "add" => %{"X-Pipeline" => "high"}}
@@ -782,7 +782,7 @@ defmodule ReactiveProxy.SystemTest.PipelinesTest do
           %{
             name: "Test: First pipeline",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 1,
             continue: true,
             request_transformations: [
@@ -798,7 +798,7 @@ defmodule ReactiveProxy.SystemTest.PipelinesTest do
           %{
             name: "Test: Second pipeline",
             enabled: true,
-            host_pattern: "^.*$",
+            host_pattern: "*",
             priority: 2,
             request_transformations: [
               %{"type" => "headers", "add" => %{"X-Second" => "applied"}}

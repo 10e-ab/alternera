@@ -780,6 +780,7 @@ defmodule ReactiveProxy.Testing.Test do
     validate fn changeset, _context -> validate_body_file_paths(changeset) end
 
     validate {ReactiveProxy.Testing.Validations.HostPattern, []}
+    validate ReactiveProxy.Matching.Validations.NoHostConditions
 
     validate {ReactiveProxy.Testing.Validations.BodyConditionNeedsOtherCondition, []}
   end
@@ -972,10 +973,9 @@ defmodule ReactiveProxy.Testing.Test do
       constraints max_length: 255
 
       description "The host this test answers for (nil = any host): an exact host " <>
-                    "(api.example.com), *.example.com for every host below example.com, " <>
-                    "or a pattern (a glob such as api-*.example.com, or a regular " <>
-                    "expression starting with ^), each optionally followed by :port. " <>
-                    "Checked before the conditions; ReactiveProxy.HostPattern is the grammar."
+                    "(api.example.com) or *.example.com for every host below example.com, " <>
+                    "without a port (match one with a port condition). Checked before the " <>
+                    "conditions; ReactiveProxy.HostPattern.validate_match_host/1 is the rule."
     end
 
     attribute :conditions, :map do

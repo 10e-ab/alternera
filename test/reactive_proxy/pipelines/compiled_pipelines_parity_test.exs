@@ -193,18 +193,32 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
       ])
     end
 
-    test "regex pattern" do
+    # A regex is not a pipeline host (refused on write); a stored one
+    # matches nothing in either mode.
+    test "a regex pattern never matches" do
       pipelines = [pipeline(%{"host_pattern" => "^api\\..*"})]
 
       assert_parity(pipelines, [
         {base_request(%{host: "api.example.com", headers: %{"host" => "api.example.com"}}),
-         :match},
+         :no_match},
         {base_request(), :no_match}
       ])
     end
 
-    test "pattern with explicit port also checks the request port" do
+    # The port is a Port condition; a stored `host:port` matches nothing.
+    test "a port-qualified pattern never matches" do
       pipelines = [pipeline(%{"host_pattern" => "example.com:8443"})]
+
+      assert_parity(pipelines, [
+        {base_request(%{port: 8443}), :no_match},
+        {base_request(), :no_match}
+      ])
+    end
+
+    test "a Port condition beside the host checks the request port" do
+      pipelines = [
+        pipeline(%{"host_pattern" => "example.com", "conditions" => [port_condition(8443)]})
+      ]
 
       assert_parity(pipelines, [
         {base_request(%{port: 8443}), :match},
@@ -238,8 +252,10 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
       ])
     end
 
-    test "a trailing-dot request host matches a port-qualified pattern on that port" do
-      pipelines = [pipeline(%{"host_pattern" => "api.example.com:8443"})]
+    test "a trailing-dot request host matches a host with a Port condition on that port" do
+      pipelines = [
+        pipeline(%{"host_pattern" => "api.example.com", "conditions" => [port_condition(8443)]})
+      ]
 
       assert_parity(pipelines, [
         {trailing_dot_request(%{port: 8443}), :match},
@@ -252,6 +268,8 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
       assert_parity(pipelines, [{base_request(), :no_match}])
     end
   end
+
+  defp port_condition(port), do: %{"type" => "port", "operator" => "equals", "value" => port}
 
   defp trailing_dot_request(overrides \\ %{}) do
     base_request(
@@ -1133,8 +1151,9 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
         pipeline(%{
           "name" => "new url",
           "priority" => 20,
-          "host_pattern" => "other.example.net:8080",
+          "host_pattern" => "other.example.net",
           "conditions" => [
+            port_condition(8080),
             %{"type" => "path", "operator" => "equals", "pattern" => "/v9/x"},
             %{"type" => "query", "operator" => "equals", "name" => "z", "value" => "1"}
           ]
@@ -1230,9 +1249,9 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
 
     # The host check reads patterns with `HostPattern.parse/1`, as the
     # interpreted matcher and its index do: suffix any depth, never the
-    # apex, a port ignored, a malformed pattern left out.
+    # apex, a malformed pattern left out.
     test "agrees with the interpreted index tier by tier" do
-      patterns = ["api.example.com:8443", "*.svc.example.com", "*.local:443", "api-*.ms.com"]
+      patterns = ["api.example.com", "*.svc.example.com", "*.local", "api.ms.com"]
 
       {:ok, result} =
         Pipelines.Compiler.compile_pipelines(
@@ -1257,6 +1276,23 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
         assert result.module_name.has_pipelines_for_host?(host) ==
                  Index.any_for?(index, host),
                host
+      end
+    end
+
+    # A glob, a regex or a `:port` matches nothing (`Matcher.parse_host_pattern/1`),
+    # so it names no host either.
+    test "an unsupported pattern names no host" do
+      patterns = ["api.example.com:8443", "*.local:443", "api-*.ms.com"]
+
+      {:ok, result} =
+        Pipelines.Compiler.compile_pipelines(
+          Ecto.UUID.generate(),
+          Enum.map(patterns, &pipeline(%{"host_pattern" => &1})),
+          version: 1
+        )
+
+      for host <- ["api.example.com", "erp.local", "api-1.ms.com"] do
+        refute result.module_name.has_pipelines_for_host?(host), host
       end
     end
 

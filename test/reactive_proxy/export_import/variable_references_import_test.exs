@@ -42,7 +42,7 @@ defmodule ReactiveProxy.ExportImport.VariableReferencesImportTest do
         PipelineFactory.to_flow(%{
           tenant_id: source.id,
           name: "Uses variables",
-          host_pattern: "^api\\.example\\.com$",
+          host_pattern: "api.example.com",
           on_receive: [header_step("Bearer {{secret.TOKEN}} {{ENV}}"), @plain_step]
         })
       )

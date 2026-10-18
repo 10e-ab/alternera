@@ -254,7 +254,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
               type: "pipeline",
               attributes: %{
                 name: "API Auth Test Pipeline #{:rand.uniform(10000)}",
-                host_pattern: "^test-api-auth\\.example\\.com$",
+                host_pattern: "test-api-auth.example.com",
                 enabled: false,
                 priority: 999,
                 tenant_id: tenant.id
@@ -300,7 +300,7 @@ defmodule ReactiveProxy.SystemTest.ApiKeyAuthenticationTest do
               type: "pipeline",
               attributes: %{
                 name: "Unauthorized Pipeline",
-                host_pattern: "^unauthorized\\.example\\.com$",
+                host_pattern: "unauthorized.example.com",
                 enabled: false,
                 tenant_id: tenant.id
               }

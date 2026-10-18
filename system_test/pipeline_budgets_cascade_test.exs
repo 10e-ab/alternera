@@ -105,7 +105,7 @@ defmodule ReactiveProxy.SystemTest.PipelineBudgetsCascadeTest do
     case ReverseSite.start(ctx, "bc-dead-#{ctx.mode}-#{ctx.protocol}", upstream) do
       {:ok, site} ->
         ExUnit.Callbacks.on_exit(fn -> ReverseSite.stop(site) end)
-        %{ctx | site: site, host_pattern: "^" <> Regex.escape(site.host) <> "(:\\d+)?$"}
+        %{ctx | site: site, host_pattern: site.host}
 
       {:skip, reason} ->
         raise "the dead-upstream reverse site could not be created: #{reason}"

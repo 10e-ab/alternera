@@ -174,7 +174,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           %{
             name: "Test: Add header",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [
               %{"type" => "headers", "add" => %{"X-Custom-Header" => "custom-value"}}
@@ -214,7 +214,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           %{
             name: "Test: Remove header",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [
               %{"type" => "headers", "remove" => ["X-Remove-Me"]}
@@ -257,7 +257,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           %{
             name: "Test: Modify header",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [
               %{"type" => "headers", "modify" => %{"X-Modify-Me" => "modified-value"}}
@@ -302,7 +302,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           %{
             name: "Test: Add query param",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [
               %{"type" => "query", "add" => %{"added_param" => "added_value"}}
@@ -343,7 +343,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           %{
             name: "Test: Remove query param",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [
               %{"type" => "query", "remove" => ["remove_me"]}
@@ -386,7 +386,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           %{
             name: "Test: Modify query param",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [
               %{"type" => "query", "modify" => %{"modify_me" => "new_value"}}
@@ -431,7 +431,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           %{
             name: "Test: Path prefix",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [
               %{"type" => "path", "action" => "prefix", "value" => "/api/v1"}
@@ -471,7 +471,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           %{
             name: "Test: Strip path prefix",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [
               %{"type" => "path", "action" => "strip_prefix", "value" => "/api/v1"}
@@ -511,7 +511,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           %{
             name: "Test: Rewrite path",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [
               %{"type" => "path", "action" => "rewrite", "value" => "/new-destination"}
@@ -552,7 +552,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           %{
             name: "Test: Rewrite URL",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [%{"type" => "rewrite_url", "target_url" => target}]
           },
@@ -596,7 +596,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           %{
             name: "Test: Legacy rewrite",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [
               %{"type" => "rewrite", "new_path" => "/legacy-destination"}
@@ -637,7 +637,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           %{
             name: "Test: Add response header",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             response_transformations: [
               %{"type" => "headers", "add" => %{"X-Added-By-Proxy" => "true"}}
@@ -688,7 +688,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           %{
             name: "Test: Remove response header",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             response_transformations: [
               %{"type" => "headers", "remove" => ["X-Server-Internal"]}
@@ -745,7 +745,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           %{
             name: "Test: Multiple transformations",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [
               %{"type" => "headers", "add" => %{"X-First" => "1"}},
@@ -792,7 +792,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           %{
             name: "Test: Request and response transformations",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [
               %{"type" => "headers", "add" => %{"X-Request-Transform" => "applied"}}
@@ -852,7 +852,7 @@ defmodule ReactiveProxy.SystemTest.PipelineTransformationsTest do
           %{
             name: "Test: Recording transformations",
             enabled: true,
-            host_pattern: "^localhost.*$",
+            host_pattern: "localhost",
             priority: 1,
             request_transformations: [
               %{"type" => "headers", "add" => %{"X-Transformed" => "yes"}}

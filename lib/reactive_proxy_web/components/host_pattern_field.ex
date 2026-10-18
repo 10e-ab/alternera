@@ -9,8 +9,8 @@ defmodule ReactiveProxyWeb.Components.HostPatternField do
   buttons send `set_host_mode` with `mode` `"any"` or `"pattern"` to
   `target`. Every DOM id starts with `id_prefix`: `<prefix>-field`,
   `<prefix>-any`, `<prefix>-specific`, `<prefix>-any-note`,
-  `<prefix>-any-tag`, `<prefix>-suffix-note`, `<prefix>-pattern-note`,
-  `<prefix>-pattern-tag`, `<prefix>-invalid`, `<prefix>-help`.
+  `<prefix>-any-tag`, `<prefix>-suffix-note`, `<prefix>-invalid`,
+  `<prefix>-help`.
   """
   use Phoenix.Component
 
@@ -27,22 +27,39 @@ defmodule ReactiveProxyWeb.Components.HostPatternField do
 
   def any_host_pattern?(_value), do: false
 
-  @doc "What a typed host pattern is: `:empty`, `:exact`, `{:suffix, suffix}`, `:pattern` or `:invalid`."
-  @spec kind(term()) :: :empty | :exact | {:suffix, String.t()} | :pattern | :invalid
+  @doc """
+  What a typed host pattern is: `:empty`, `:exact`, `{:suffix, suffix}`,
+  or `{:invalid, message}` for one `HostPattern.validate_match_host/1`
+  refuses (a glob, a regular expression, a `:port`, bad syntax).
+  """
+  @spec kind(term()) :: :empty | :exact | {:suffix, String.t()} | {:invalid, String.t()}
   def kind(value) when is_binary(value) do
-    if String.trim(value) == "" do
-      :empty
-    else
+    with false <- String.trim(value) == "",
+         :ok <- HostPattern.validate_match_host(value) do
       case HostPattern.parse(value) do
-        {:ok, {:suffix, suffix, _port}} -> {:suffix, suffix}
-        {:ok, {:pattern, _regex, _port}} -> :pattern
-        {:ok, _exact} -> :exact
-        {:error, _reason} -> :invalid
+        {:ok, {:suffix, suffix, nil}} -> {:suffix, suffix}
+        {:ok, _exact_or_any} -> :exact
       end
+    else
+      true -> :empty
+      {:error, reason} -> {:invalid, HostPattern.match_host_message(value, reason)}
     end
   end
 
   def kind(_value), do: :empty
+
+  @doc """
+  The refusal the field shows under a typed value, or nil. An editor that
+  lists its own errors for the field leaves this one out, so it is not
+  shown twice.
+  """
+  @spec invalid_message(term()) :: String.t() | nil
+  def invalid_message(value) do
+    case kind(value) do
+      {:invalid, message} -> message
+      _valid_or_empty -> nil
+    end
+  end
 
   attr :id_prefix, :string, required: true
   attr :input_id, :string, required: true
@@ -137,33 +154,23 @@ defmodule ReactiveProxyWeb.Components.HostPatternField do
           required={@required}
           aria-describedby={"#{@id_prefix}-help"}
           class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-          placeholder="api.example.com, *.example.com or localhost:8082"
+          placeholder="api.example.com or *.example.com"
         />
         <%= case @kind do %>
           <% {:suffix, suffix} -> %>
             <p id={"#{@id_prefix}-suffix-note"} class="mt-1 text-xs text-gray-600 dark:text-gray-400">
               Matches every host below {suffix}, not {suffix} itself.
             </p>
-          <% :pattern -> %>
-            <p id={"#{@id_prefix}-pattern-note"} class="mt-1 text-xs text-gray-600 dark:text-gray-400">
-              <span
-                id={"#{@id_prefix}-pattern-tag"}
-                class="inline-flex items-center px-1.5 py-0.5 mr-1 rounded text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
-              >
-                pattern
-              </span>
-              Not indexed: checked on every request.
-            </p>
-          <% :invalid -> %>
+          <% {:invalid, message} -> %>
             <p id={"#{@id_prefix}-invalid"} class="mt-1 text-xs text-red-600 dark:text-red-400">
-              Not a host pattern.
+              {message}
             </p>
           <% _exact_or_empty -> %>
         <% end %>
         <p id={"#{@id_prefix}-help"} class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-          A host (api.example.com), *.example.com, a glob (api-*.example.com) or a
-          regular expression starting with ^, optionally with :port.
-          *.x matches every host below x, not x itself.
+          A host (api.example.com) or *.example.com, which matches every host
+          below example.com, not example.com itself. Match a port with a Port
+          condition.
         </p>
       <% end %>
     </div>

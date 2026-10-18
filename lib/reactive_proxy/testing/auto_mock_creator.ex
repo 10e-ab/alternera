@@ -25,6 +25,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
   require Ash.Query
 
   alias ReactiveProxy.HostPattern
+  alias ReactiveProxy.HostPattern.Upgrade
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.RegexCache
@@ -1293,6 +1294,11 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
         conditions
       end
 
+    # The Host field takes no port: a port other than the scheme's default
+    # becomes a Port condition (`HostPattern.Upgrade`).
+    {:ok, field_host, conditions} =
+      Upgrade.upgrade(HostPattern.exact_for_url(exchange.url), conditions)
+
     # The client spells the header however it likes, so write back under the key
     # already there — a plain `Map.put/3` of the canonical name leaves the stored
     # request carrying the same header under two spellings.
@@ -1314,7 +1320,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
       enabled: true,
       type: type,
       priority: 100,
-      host_pattern: HostPattern.exact_for_url(exchange.url),
+      host_pattern: if(field_host == :any, do: nil, else: field_host),
       labels: labels,
       conditions: conditions,
       request_headers: request_headers,

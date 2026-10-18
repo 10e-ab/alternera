@@ -88,7 +88,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
     |> Ash.Changeset.for_create(:create, %{
       tenant_id: tenant.id,
       name: "answers upstream failures",
-      host_pattern: "^127\\.0\\.0\\.1.*$",
+      host_pattern: "127.0.0.1",
       enabled: true,
       # The Implementation calls the upstream; its failures reach On error.
       implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
@@ -252,7 +252,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
     |> Ash.Changeset.for_create(:create, %{
       tenant_id: tenant.id,
       name: "adds a response header",
-      host_pattern: "^127\\.0\\.0\\.1.*$",
+      host_pattern: "127.0.0.1",
       enabled: true,
       implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
       after: [

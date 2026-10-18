@@ -320,6 +320,62 @@ defmodule ReactiveProxy.HostPattern do
   defp port_ok?(nil), do: true
   defp port_ok?(port), do: is_integer(port) and port in 1..65_535
 
+  @match_host_tiers [:any, :exact, :suffix]
+
+  @doc """
+  Validates the Host field of a pipeline or a test: any host (`*`, or
+  empty), an exact host, or `*.suffix`. A glob or a regular expression is
+  `{:error, :tier}`, and so are the regex spellings of any host (`^.*$`,
+  `.*`); a `:port` on any of them is `{:error, :port}`, since the request
+  port is matched by a Port condition. `{:error, :syntax}` is what
+  `parse/1` refuses.
+
+      iex> ReactiveProxy.HostPattern.validate_match_host("*.example.com")
+      :ok
+
+      iex> ReactiveProxy.HostPattern.validate_match_host("api.example.com:8443")
+      {:error, :port}
+
+      iex> ReactiveProxy.HostPattern.validate_match_host("^api\\\\.example\\\\.com$")
+      {:error, :tier}
+  """
+  @spec validate_match_host(String.t() | nil) :: :ok | {:error, :syntax | :tier | :port}
+  def validate_match_host(nil), do: :ok
+
+  def validate_match_host(pattern) when is_binary(pattern) do
+    text = String.trim(pattern)
+
+    case parse(text) do
+      {:ok, :any} when text in ["", "*"] -> :ok
+      {:ok, :any} -> {:error, :tier}
+      {:ok, {_tier, _value, port}} when port != nil -> {:error, :port}
+      {:ok, parsed} -> if tier(parsed) in @match_host_tiers, do: :ok, else: {:error, :tier}
+      {:error, :syntax} -> {:error, :syntax}
+    end
+  end
+
+  def validate_match_host(_pattern), do: {:error, :syntax}
+
+  @doc """
+  What to tell the user about a Host field `validate_match_host/1` refused.
+  """
+  @spec match_host_message(String.t(), :syntax | :tier | :port) :: String.t()
+  def match_host_message(pattern, :port) do
+    "#{inspect(pattern)} names a port: write the host alone and match the port " <>
+      "with a Port condition"
+  end
+
+  def match_host_message(pattern, :tier) do
+    "#{inspect(pattern)} is not a host pattern: globs and regular expressions are " <>
+      "not supported; use a host (api.example.com), *.example.com for every host " <>
+      "below example.com, or * for any host"
+  end
+
+  def match_host_message(pattern, :syntax) do
+    "#{inspect(pattern)} is not a host pattern: use a host (api.example.com), " <>
+      "*.example.com for every host below example.com, or * for any host"
+  end
+
   @doc "The tier of a parsed pattern."
   @spec tier(parsed()) :: tier()
   def tier(:any), do: :any
@@ -408,6 +464,19 @@ defmodule ReactiveProxy.HostPattern do
   defp bracket_ipv6(host) do
     if String.contains?(host, ":"), do: "[#{host}]", else: host
   end
+
+  @doc """
+  `host` with its bytes in reverse order, the form a compiled pipelines
+  module matches hosts in: an exact host is a literal and a `*.suffix` a
+  binary prefix (`"moc.elpmaxe."` followed by at least one byte), which
+  Elixir can pattern match where it cannot match a suffix.
+
+      iex> ReactiveProxy.HostPattern.reverse("api.example.com")
+      "moc.elpmaxe.ipa"
+  """
+  @spec reverse(String.t()) :: String.t()
+  def reverse(host) when is_binary(host),
+    do: host |> :binary.bin_to_list() |> :lists.reverse() |> :erlang.list_to_binary()
 
   # ── normalize / match ────────────────────────────────────────────────
 
