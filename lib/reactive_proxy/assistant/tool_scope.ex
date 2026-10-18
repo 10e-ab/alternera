@@ -4,8 +4,9 @@ defmodule ReactiveProxy.Assistant.ToolScope do
   (spec 057, D1 and FR-020).
 
   `ReactiveProxyWeb.Plugs.McpNormalizeInput` calls `narrow/3` for every MCP
-  request after its feature gates. Any other key only loses
-  `assistant_permission`. A conversation key (an `Accounts.ApiKey` with
+  request after its feature gates. Any other key only loses the assistant's
+  own tools (`own_tools/0`: `assistant_permission` and
+  `propose_form_values`). A conversation key (an `Accounts.ApiKey` with
   `conversation_id`) gets an allowlist, because the agent's proxy tools run
   without a permission card:
 
@@ -107,8 +108,15 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     :switch_tenant
   ]
 
+  # The assistant's own tools: the permission prompt, and the form proposal
+  # (spec 058), which writes nothing and fills a form only on the user's
+  # click. Never offered to any other key.
+  @own_tools [:assistant_permission, :propose_form_values]
+
   # Configuration work at the user's role, offered at every level.
   @offered [
+    # Prepares a settings form for the user to check and save (spec 058).
+    :propose_form_values,
     # Pipelines, drafts and their versions
     :list_pipelines,
     :get_pipeline,
@@ -332,12 +340,15 @@ defmodule ReactiveProxy.Assistant.ToolScope do
   @spec offered() :: [atom()]
   def offered, do: @offered
 
+  @doc "The assistant's own tools, which no other key is offered."
+  @spec own_tools() :: [atom()]
+  def own_tools, do: @own_tools
+
   @doc """
   Narrows `tools` for the authenticated `key` at the tenant's assistant
   data-access `level`. A conversation key keeps only `offered/0`, the
   traffic tools when the level allows traffic, and `assistant_permission`;
-  any other key only loses `assistant_permission`, the assistant's own
-  protocol tool.
+  any other key only loses the assistant's own tools (`own_tools/0`).
   """
   @spec narrow([atom()], struct() | nil, :config_only | :masked | :unmasked) :: [atom()]
   def narrow(tools, %{conversation_id: id}, level) when is_binary(id) and is_list(tools) do
@@ -351,7 +362,7 @@ defmodule ReactiveProxy.Assistant.ToolScope do
   end
 
   def narrow(tools, _key, _level) when is_list(tools),
-    do: List.delete(tools, :assistant_permission)
+    do: tools -- @own_tools
 
   @doc "Whether `key` is a conversation key."
   @spec conversation_key?(struct() | nil) :: boolean()

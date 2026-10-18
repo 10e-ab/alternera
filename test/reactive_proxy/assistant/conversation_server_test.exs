@@ -312,4 +312,87 @@ defmodule ReactiveProxy.Assistant.ConversationServerTest do
     assert :permission in kinds
     assert [%{outcome: :allowed}] = Enum.filter(rows(ctx.conversation), &(&1.kind == :permission))
   end
+
+  test "a form proposal end to end: the agent proposes, the server keeps it for its user, once",
+       ctx do
+    server = open(ctx, "propose_form")
+    :ok = ConversationServer.send_message(server, "lower the rate limit", ctx.admin)
+    assert %{kind: :result, outcome: :success} = await_turn()
+
+    rows = rows(ctx.conversation)
+
+    assert [tool] = Enum.filter(rows, &(&1.kind == :tool_call))
+    assert tool.tool_name == "mcp__reactive_proxy__propose_form_values"
+    assert tool.is_error == false, tool.result_preview
+    assert tool.result_preview =~ "rate_limit_http_per_second"
+    assert tool.result_preview =~ "assistant_data_access"
+
+    assert [proposal] = Enum.filter(rows, &(&1.kind == :proposal))
+    assert proposal.tool_name == "tenant_settings.rate_limits"
+    assert proposal.result_preview == "Rate limiting"
+    assert proposal.text =~ "rate_limit_http_per_second: "
+    assert proposal.text =~ "→ 50"
+    refute proposal.text =~ "assistant_data_access"
+
+    assert {:ok, {conversation_id, proposal_id}} =
+             ConversationServer.parse_fill_param(proposal.input_summary)
+
+    assert conversation_id == ctx.conversation.id
+
+    other = create_user(%{is_super_admin: true})
+
+    assert {:error, :not_owner} =
+             ConversationServer.take_proposal(
+               conversation_id,
+               proposal_id,
+               other.id,
+               ctx.tenant.id
+             )
+
+    assert {:error, :other_tenant} =
+             ConversationServer.take_proposal(
+               conversation_id,
+               proposal_id,
+               ctx.admin.id,
+               Ecto.UUID.generate()
+             )
+
+    assert {:ok, %{section: "rate_limits", values: %{rate_limit_http_per_second: 50}}} =
+             ConversationServer.take_proposal(
+               conversation_id,
+               proposal_id,
+               ctx.admin.id,
+               ctx.tenant.id
+             )
+
+    proposal_row_id = proposal.id
+    assert_receive {:assistant, _, {:message_updated, _, %{id: ^proposal_row_id} = opened}}, 5_000
+    assert opened.outcome == :opened
+    assert [%{outcome: :opened}] = Enum.filter(rows(ctx.conversation), &(&1.kind == :proposal))
+
+    assert {:error, :not_found} =
+             ConversationServer.take_proposal(
+               conversation_id,
+               proposal_id,
+               ctx.admin.id,
+               ctx.tenant.id
+             )
+
+    # Nothing was written.
+    tenant = Ash.get!(ReactiveProxy.Accounts.Tenant, ctx.tenant.id, authorize?: false)
+    refute tenant.rate_limit_http_per_second == 50
+  end
+
+  test "a proposal of a stopped conversation is gone", ctx do
+    assert {:error, :not_found} =
+             ConversationServer.take_proposal(
+               ctx.conversation.id,
+               "abcdefghijkl",
+               ctx.admin.id,
+               ctx.tenant.id
+             )
+
+    assert :error = ConversationServer.parse_fill_param("not-a-param")
+    assert :error = ConversationServer.parse_fill_param(nil)
+  end
 end

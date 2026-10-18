@@ -31,6 +31,7 @@ sidebar.
 | `Assistant.ToolScope` | Which MCP tools that key may use.
 | `Assistant.Permissions`, `Mcp.AssistantTools` | The permission card and the MCP tool the agent calls to ask for one.
 | `Assistant.PageContext` | Where the user is (ids only) and the system prompt built from it.
+| `Assistant.UiForms`, `ReactiveProxyWeb.Assistant.AppLinks` | The settings forms the agent may prepare for the user, and the `app:` links it may write.
 | `Assistant.Paths` | The scratch folder, the prompt files, the stderr files, the MCP URL.
 |===
 
@@ -239,7 +240,10 @@ would widen what the key may read (`update_tenant_masking`, the imports),
 that change who may do what (memberships, roles, accounts, tenants), that
 act on the installation rather than the tenant (the user directory, the
 tenant list, the Observatory's runs), `trigger_data_cleanup`, and
-`switch_tenant`. Behind
+`switch_tenant`. The assistant's own two tools, `assistant_permission` and
+`propose_form_values` (`ToolScope.own_tools/0`), are taken from every other
+key; the second is in `offered/0` and pre-approved, since it writes
+nothing. Behind
 that, `Assistant.Validations.NotByAssistant` on the tenant's `update` and
 `update_masking` refuses any change to the masking group made with a
 conversation key; it is a validation rather than a policy because the
@@ -271,6 +275,90 @@ the JSON the CLI expects, `{"behavior":"allow","updatedInput":…}` or
 card while one is open, a server that is gone, a turn that ended) is a
 deny. The request process blocks for as long as the card is open, which the
 660 s server timeout above allows.
+
+=== Links and proposals
+
+The agent does not move the page: it points, and the user clicks. Two
+mechanisms, neither of which makes a turn wait on a browser.
+
+*Links.* The agent writes markdown links whose target is an `app:` path,
+as the user guide does; the system prompt lists the forms it may use. The
+sidebar renders an `:assistant` row as markdown
+(`ReactiveProxyWeb.Assistant.Markdown`): `EarmarkParser`, as the user guide
+uses, cut down to an allowlist of tags (paragraphs, emphasis, lists, code,
+quotes, tables; headings become bold paragraphs) with every attribute
+dropped, then serialised by `UserDocs.Html`, which escapes all text and
+attribute values. Raw HTML in the answer, which the parser passes through
+verbatim, is shown as text; an image is shown as its markdown, so nothing
+is fetched. A link `AppLinks.agent_link/2` accepts becomes an in-app link
+(`data-phx-link="redirect"`, as the guide's `app:` links); every other
+link, external URLs included, stays the markdown the agent wrote. The
+streamed text of a turn in progress stays plain until the row arrives. A link is accepted when its path
+resolves in the router to one of the screens in `@agent_params` (the
+monitor, search, the pipelines and tests lists and editors, and the
+conversation's own tenant page, `{tenant}` resolving to it), its tab
+parameter names a tab of that page, and every other parameter is one that
+page reads (`id`, `http_expanded`, `exchange_id`, `search_expanded`,
+`pipelines_row_expanded`, `tests_row_expanded`, `step`, `group`) with an
+id-like value. On the monitor and Search four list filters are allowed too,
+each value checked by its own rule (`AppLinks.value_ok?/2`): `url`,
+printable text of at most 200 characters; `status`, codes or classes
+joined by `|` as `QueryBuilder.apply_status_filter/2` reads them;
+`methods[]`, an HTTP method name, repeated once per method (both pages read
+that form, and Search drops a comma-separated string); and `time_range`, a
+value of `FilterHelpers.time_range_options/0` but `custom`, which needs
+dates. Header, body and query-parameter filters stay out: their values
+are patterns over recorded content. A host, a fragment, a repeated
+parameter other than `methods[]`, Admin, the user's
+own settings, the Observatory or another tenant's page leave it as text.
+The path is rebuilt from the parsed parts. The route-and-tab table is
+shared with `user_docs_app_links_test.exs`, which checks the guide's own
+`app:` links; the tab ids are read at compile time from each page's
+`<:tab id="…">` literals. Two parameters exist for these links:
+`?step=<step id>` on the pipeline editor (the step's stored id; node keys
+are made fresh on every load) and `?group=<section>` on the tenant's
+Configuration tab, which scrolls to that card (`SettingsTab.card_id/1`).
+Both act on the connected render only and are then patched out of the
+URL, so a reload does not jump again.
+
+*Proposals.* `propose_form_values(form, fields)` prepares a change to one
+of the tenant's settings forms, named `tenant_settings.<section>` after
+the Configuration tab's sections. `UiForms.prepare/4` checks it against
+the tenant as it is: each field must be an input of that form and
+fillable, and its value must cast to the attribute's Ash type within its
+constraints; the rest is refused with a reason in the answer. Which fields
+are fillable is derived, not listed: each belongs to a group of
+`Tenant.settings_field_groups/0`, whose tool (`update_tenant_<group>`)
+must be offered at the tenant's level and not in the never list. The
+user's Save runs as the user, outside `ToolScope` and
+`Validations.NotByAssistant`, so this is what keeps a fill from reaching
+what the agent's own tools cannot: the masking group's tool is never
+offered, so the mask and redaction lists and `assistant_data_access` are
+never fillable. A tool in `needs_card/0` is fillable, the user's Save
+standing in for the card.
+
+`ConversationServer.propose/2` stores the checked proposal in the
+server's state (at most 20, the oldest dropped; a tenant switch clears
+them), writes a `:proposal` row (`tool_name` the form, `result_preview`
+its label, `text` one `field: old → new` line per field,
+`input_summary` the link's parameter) and answers at once. The card links
+to `/tenants/<id>?tenants_tab=settings&assistant_fill=<conversation
+id>.<proposal id>`; the values never enter a URL. On the connected render
+`TenantShowLive.handle_params/3` calls `ConversationServer.take_proposal/4`,
+which hands the proposal out once, to the conversation's user, for the
+conversation's tenant, and sets the row's outcome to `:opened` (the
+`Message` `:mark_opened` action, broadcast as `{:message_updated, …}`), so
+the card shows "Opened in the form" instead of its link; anything else (taken, dropped, a stopped server,
+another user) is a notice on the page and nothing more. The settings tab
+then opens the section as its Edit button would, builds the form's
+values with the section's own `build_section_form_data/3` from the
+tenant with the proposal's values put in, and shows a notice listing the
+changes with **Discard the assistant's changes**, which puts back what the
+form held before. The fields it set carry `assistant-filled`, set with
+LiveView's `execJS` so the class survives the server's patches
+(`assistant:mark_filled` in `app.js`), until the user types in them,
+saves, cancels or opens another section. Nothing is written until the
+form's own Save.
 
 === The sidebar
 

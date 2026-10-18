@@ -137,9 +137,48 @@ defmodule ReactiveProxy.Assistant.PageContext do
         "commit_editing_session when the change is complete. People may be in the same draft; tell the " <>
         "user what you changed and what you saved.",
       data_access,
+      links(opts[:data_access]),
+      "To change one of the tenant's settings so the user sees it in the settings form, call " <>
+        "propose_form_values: the sidebar shows the change with a button that opens the form " <>
+        "filled in, and the user saves it. Prefer it over the update_tenant_* tools when the " <>
+        "user asked you to prepare or suggest a setting.",
       files
     ]
     |> Enum.reject(&is_nil/1)
     |> Enum.join("\n")
+  end
+
+  # The `app:` links the sidebar turns into live links (spec 058, R3,
+  # `ReactiveProxyWeb.Assistant.AppLinks`). The traffic screens only where
+  # the agent may read traffic: it has no ids to link to otherwise.
+  defp links(data_access) do
+    traffic =
+      if data_access in [:masked, :unmasked],
+        do: [
+          "an exchange [text](app:/search?search_type=http&exchange_id=<id>&search_expanded=<id>)",
+          "the live monitor [text](app:/monitor?monitor_tab=http)",
+          "a filtered list of exchanges, on Search or the monitor, " <>
+            "[text](app:/search?search_type=http&url=/orders&status=5xx&time_range=10080&methods[]=POST): " <>
+            "url is text the URL contains, status codes or classes joined by | (500, 4xx|5xx), " <>
+            "methods[] repeated per method, time_range in minutes (60, 1440, 10080, 43200) " <>
+            "or today, week, month"
+        ],
+        else: []
+
+    forms =
+      traffic ++
+        [
+          "a pipeline in the editor [text](app:/pipelines/<pipeline id>/edit), " <>
+            "on one step [text](app:/pipelines/<pipeline id>/edit?step=<step id>)",
+          "a test [text](app:/tests/<test id>/edit)",
+          "a settings group [text](app:/tenants/{tenant}?tenants_tab=settings&group=<group>), " <>
+            "the groups: basic, masking, redaction, proxy, file_storage, rate_limits, pool_tuning, " <>
+            "storage_tuning, monitor, tree_views, testing"
+        ]
+
+    "When you talk about something the user can open, link to it with a markdown link whose " <>
+      "target starts with app: — the sidebar makes it a link that opens that screen: " <>
+      Enum.join(forms, "; ") <>
+      ". Write ids in full. Other links, and app: links to any other screen, show as plain text."
   end
 end

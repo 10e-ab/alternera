@@ -70,6 +70,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   (`toggle_part_collapsed`, `:collapsed` on the part, never saved), the
   row then summing up its conditions and steps.
 
+  `reveal_step` (`{id, ref}`, from the page's `?step=<step id>` param;
+  the editor's node key is taken too) unfolds that node, every container and branch or catch around
+  it and its section, and pushes `pipeline_scroll_to_node` with
+  `flash: true`, once per ref and for this user only: the editing focus
+  does not move. An id the tree does not hold is logged and changes
+  nothing.
+
   A choice holds branches, each with an optional Id and Description of
   its own behind an "Id & description" toggle (`set_branch_id`,
   `set_branch_description`; the id is a slug, unique within the choice,
@@ -573,7 +580,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
      |> assign(:read_only_access, Map.get(assigns, :read_only, socket.assigns.read_only_access))
      |> put_read_only()
      |> assign_preview_target()
-     |> refresh_preview()}
+     |> refresh_preview()
+     |> maybe_reveal_step()}
   end
 
   def update(%{pipeline: given} = assigns, socket) do
@@ -613,6 +621,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign(:linked_exchange_id, Map.get(pipeline, :source_exchange_id))
       |> assign(:exchange_id_input, "")
       |> assign_new(:preview_choice, fn -> nil end)
+      |> assign_new(:reveal_step, fn -> nil end)
+      |> assign_new(:revealed_step, fn -> nil end)
       |> assign_new(:running, fn -> nil end)
       |> assign_new(:preview_running, fn -> false end)
       |> assign_new(:preview_stale, fn -> false end)
@@ -672,8 +682,88 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> join_session()
       |> put_read_only()
       |> refresh_preview()
+      |> maybe_reveal_step()
 
     {:ok, socket}
+  end
+
+  # `reveal_step` (`{id, ref}`, the page's `?step=` param, a step id or
+  # a node key, `reveal_target/2`): the node, the containers and
+  # branches or catches around it and its section unfold, and the
+  # browser brings its card into view with a flash. For this user only:
+  # the folding is the page's own state and the editing focus does not
+  # move, so nobody else in the draft sees anything. Each ref is acted on
+  # once; later renders hand the same one back. An id no node has
+  # changes nothing and is logged.
+  defp maybe_reveal_step(
+         %{assigns: %{reveal_step: {id, _ref} = request, revealed_step: revealed}} = socket
+       )
+       when request != revealed do
+    socket = assign(socket, :revealed_step, request)
+    sections = socket.assigns.sections
+
+    case reveal_target(sections, id) do
+      {node, list_key} ->
+        socket
+        |> assign(:sections, unfold_path(sections, node.key, list_key))
+        |> unfold_section(EditorTree.section_of_list(sections, list_key))
+        |> push_event("pipeline_scroll_to_node", %{key: node.key, flash: true})
+
+      nil ->
+        Logger.warning(
+          "PipelinesLive.Editor: no step #{inspect(id)} to bring into view " <>
+            "in pipeline #{inspect(socket.assigns.pipeline.id)}"
+        )
+
+        socket
+    end
+  end
+
+  defp maybe_reveal_step(socket), do: socket
+
+  # The node a link names: by its step id (the id the pipeline stores,
+  # unique in it, the one a link can know), else by the editor's own node
+  # key, which lives only as long as this editor.
+  defp reveal_target(sections, id) do
+    walked = EditorTree.walk(sections)
+
+    found =
+      Enum.find(walked, fn {node, _list, _index} -> Map.get(node, :step_id) == id end) ||
+        Enum.find(walked, fn {node, _list, _index} -> node.key == id end)
+
+    case found do
+      {node, list_key, _index} -> {node, list_key}
+      nil -> nil
+    end
+  end
+
+  # The node `key`, in `list_key`, unfolded with every container and
+  # branch or catch it lies in.
+  defp unfold_path(sections, key, list_key) do
+    unfold = &Map.put(&1, :collapsed, false)
+
+    sections
+    |> enclosing(list_key, [{:node, key}])
+    |> Enum.reduce(sections, fn
+      {:node, node_key}, acc -> EditorTree.update_node(acc, node_key, unfold)
+      {:part, part_key}, acc -> EditorTree.update_part(acc, part_key, unfold)
+    end)
+  end
+
+  defp enclosing(sections, list_key, acc) do
+    owner =
+      Enum.find(EditorTree.walk(sections), fn {node, _list, _index} ->
+        Enum.any?(EditorTree.child_lists(node), &(elem(&1, 0) == list_key))
+      end)
+
+    case owner do
+      nil ->
+        acc
+
+      {node, owner_list, _index} ->
+        acc = if EditorTree.part?(sections, list_key), do: [{:part, list_key} | acc], else: acc
+        enclosing(sections, owner_list, [{:node, node.key} | acc])
+    end
   end
 
   # A change to the tree: the save's errors were about the tree as it was.

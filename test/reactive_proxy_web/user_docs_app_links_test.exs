@@ -8,36 +8,16 @@ defmodule ReactiveProxyWeb.UserDocsAppLinksTest do
   page accepts, the way `UserDocs.Help` checks help topics at compile time.
   A renamed route, a renamed tab or a link to a surface the guide
   deliberately leaves out (`UserDocs.Coverage.undocumented/0`) fails here.
+  The route-and-tab table is `ReactiveProxyWeb.Assistant.AppLinks`, which
+  also checks the links the assistant writes.
   """
   use ExUnit.Case, async: true
 
+  alias ReactiveProxyWeb.Assistant.AppLinks
   alias ReactiveProxyWeb.UserDocs
   alias ReactiveProxyWeb.UserDocs.{Builder, Coverage}
 
-  @web "lib/reactive_proxy_web/live/"
-  @router ReactiveProxyWeb.Router
   @tenant_id Ecto.UUID.generate()
-
-  # The query parameter(s) that select a tab on each LiveView, and where
-  # their ids come from: the `<:tab id="…">` literals of the page's template
-  # (as the coverage test reads them), `SettingsLive.tabs/0`, or the two
-  # modes `SearchLive` reads from `search_tab`. A page with more than one
-  # selector (Search: the traffic type strip and the Simple/Advanced mode)
-  # lists them all; a link may carry any of them.
-  @tab_params %{
-    ReactiveProxyWeb.ProxyMonitorLive =>
-      {"monitor_tab", {:template, "proxy_monitor_live.html.heex"}},
-    ReactiveProxyWeb.AdminLive => {"admin_tab", {:template, "admin_live.html.heex"}},
-    ReactiveProxyWeb.TenantShowLive => {"tenants_tab", {:template, "tenant_show_live.html.heex"}},
-    ReactiveProxyWeb.TestsLive => {"tests_tab", {:template, "tests_live.html.heex"}},
-    ReactiveProxyWeb.PipelinesLive.Index =>
-      {"pipelines_tab", {:template, "pipelines_live/index.html.heex"}},
-    ReactiveProxyWeb.SettingsLive => {"settings_tab", {:settings, nil}},
-    ReactiveProxyWeb.SearchLive => [
-      {"search_tab", {:ids, ~w(simple advanced)}},
-      {"search_type", {:template, "search_live.html.heex"}}
-    ]
-  }
 
   # The app links of a compiled page, as the builder emits them.
   defp app_links(page) do
@@ -45,77 +25,32 @@ defmodule ReactiveProxyWeb.UserDocsAppLinksTest do
         do: String.replace(href, "&amp;", "&")
   end
 
-  defp tab_ids({:template, template}) do
-    source = File.read!(@web <> template)
-    for [_, id] <- Regex.scan(~r/<:tab\b[^>]*?\bid="([a-z_]+)"/s, source), do: id
-  end
-
-  defp tab_ids({:settings, _}), do: Enum.map(ReactiveProxyWeb.SettingsLive.tabs(), & &1.id)
-  defp tab_ids({:ids, ids}), do: ids
-
   defp undocumented_pages, do: for({{:page, module}, _} <- Coverage.undocumented(), do: module)
 
   defp undocumented_tabs do
     for {{:tab, bar, id}, _} <- Coverage.undocumented(), do: {Path.basename(bar), id}
   end
 
-  # Everything wrong with one app link, as messages; [] when it is fine.
+  # Everything wrong with one app link, as messages; [] when it is fine. The
+  # route and tab table is `AppLinks`, shared with the assistant's links; the
+  # guide links to screens only, so no parameter beyond a tab's is allowed.
   defp problems(href) do
-    uri = URI.parse(href)
-    path = String.replace(uri.path || "", Builder.tenant_placeholder(), @tenant_id)
-    query = if uri.query, do: URI.query_decoder(uri.query) |> Enum.to_list(), else: []
-
-    case Phoenix.Router.route_info(@router, "GET", path, "localhost") do
-      %{phoenix_live_view: live} when is_tuple(live) ->
-        module = elem(live, 0)
-
+    case AppLinks.resolve(href, tenant_id: @tenant_id) do
+      {:ok, %{module: module, query: query}} ->
         if module in undocumented_pages(),
-          do: ["#{path} is #{inspect(module)}, which the guide deliberately leaves out"],
-          else: query_problems(module, query)
+          do: ["#{href} is #{inspect(module)}, which the guide deliberately leaves out"],
+          else: AppLinks.query_problems(module, query) ++ undocumented_tab_problems(module, query)
 
-      %{} ->
-        ["#{path} is not a LiveView route"]
-
-      :error ->
-        ["#{path} is not a route"]
+      {:error, message} ->
+        [message]
     end
   end
 
-  defp query_problems(module, query) do
-    case Map.fetch(@tab_params, module) do
-      {:ok, selectors} ->
-        selectors = List.wrap(selectors)
-        params = Enum.map(selectors, fn {param, _source} -> param end)
-
-        Enum.flat_map(query, fn {key, value} ->
-          case List.keyfind(selectors, key, 0) do
-            {^key, source} ->
-              ids = tab_ids(source)
-              bar = template_basename(source)
-
-              cond do
-                value not in ids ->
-                  ["#{inspect(module)} has no tab #{inspect(value)} (has #{inspect(ids)})"]
-
-                {bar, value} in undocumented_tabs() ->
-                  ["tab #{inspect(value)} of #{inspect(module)} is deliberately undocumented"]
-
-                true ->
-                  []
-              end
-
-            nil ->
-              ["#{inspect(module)} selects its tab with #{Enum.join(params, " or ")}, not #{key}"]
-          end
-        end)
-
-      :error ->
-        for {key, _} <- query, do: "#{inspect(module)} takes no #{key} parameter from a link"
-    end
+  defp undocumented_tab_problems(module, query) do
+    for {bar, value} <- AppLinks.tab_selections(module, query),
+        {bar, value} in undocumented_tabs(),
+        do: "tab #{inspect(value)} of #{inspect(module)} is deliberately undocumented"
   end
-
-  defp template_basename({:template, template}), do: Path.basename(template)
-  defp template_basename(_), do: nil
 
   test "the checker accepts a real screen and rejects a wrong path, tab or parameter" do
     assert problems("/monitor?monitor_tab=http") == []

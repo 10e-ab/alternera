@@ -146,6 +146,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       |> assign(:editor_close_warning, false)
       |> assign(:editor_watching, false)
       |> assign(:editor_preview, nil)
+      |> assign(:editor_reveal_step, nil)
       |> assign(:show_test, false)
       |> assign(:compilation_status, nil)
       |> assign(:available_versions, [])
@@ -209,7 +210,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   end
 
   @impl true
-  def handle_params(params, _url, socket) do
+  def handle_params(params, url, socket) do
     # Check for tenant change from URL param (per-tab tenant support)
     socket = maybe_handle_tenant_change(socket, params)
 
@@ -284,8 +285,51 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     socket =
       socket
       |> apply_action(socket.assigns.live_action, params)
+      |> reveal_step_param(params, url)
 
     {:noreply, socket}
+  end
+
+  # `?step=<step id>` on the editor (a link the assistant writes, spec 058
+  # R2; the step's stored id, a node key works too within one load): the
+  # editor brings that step into view for this user once, and the param
+  # leaves the URL (`replace`, every other param kept) so a reload does
+  # not jump again. The request carries a unique ref because the patch
+  # runs `handle_params` again before the editor renders: the assign has
+  # to survive that pass, and the editor acts on each ref once. A
+  # disconnected render leaves the URL alone (a patch there would turn
+  # into a redirect); the connected mount handles the param.
+  defp reveal_step_param(
+         %{redirected: nil, assigns: %{live_action: :edit, show_editor: true}} = socket,
+         %{"step" => step},
+         url
+       ) do
+    if connected?(socket) do
+      socket =
+        if is_binary(step) and Regex.match?(~r/\A[\w:.\-]{1,80}\z/, step) do
+          assign(socket, :editor_reveal_step, {step, System.unique_integer([:positive])})
+        else
+          Logger.warning(
+            "PipelinesLive ignored step=#{inspect(step)} on pipeline " <>
+              "#{inspect(socket.assigns.selected_pipeline.id)}: not a step id"
+          )
+
+          socket
+        end
+
+      push_patch(socket, to: url_without_query_param(url, "step"), replace: true)
+    else
+      socket
+    end
+  end
+
+  defp reveal_step_param(socket, _params, _url), do: socket
+
+  defp url_without_query_param(url, key) do
+    %URI{path: path, query: query} = URI.parse(url)
+    rest = query |> to_string() |> URI.decode_query() |> Map.delete(key)
+
+    if rest == %{}, do: path, else: path <> "?" <> URI.encode_query(rest)
   end
 
   # Apply a `paused_at` URL-param change: update StreamBuffer delivery and inform
@@ -487,6 +531,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
     socket
     |> assign(:editor_preview, editor_preview_param(params))
+    |> assign(:editor_reveal_step, nil)
     |> assign(
       :page_title,
       if(socket.assigns.can_write_pipelines, do: "Edit Pipeline", else: "View Pipeline")
@@ -527,6 +572,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
     socket
     |> assign(:editor_preview, nil)
+    |> assign(:editor_reveal_step, nil)
     |> assign(:page_title, "New Pipeline")
     |> assign(:selected_pipeline, pipeline)
     |> assign(:editor_watching, false)
@@ -547,6 +593,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     |> assign(:page_title, "Pipelines")
     |> assign(:selected_pipeline, nil)
     |> assign(:show_editor, false)
+    |> assign(:editor_reveal_step, nil)
     |> assign(:editor_dirty, false)
     |> assign(:editor_close_warning, false)
     |> assign(:return_to, nil)
@@ -4559,12 +4606,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   # Build current URI to preserve query params from other pages
   defp build_pipelines_uri(params) do
     # Filter out params that are used for routing (like "id" for edit action)
-    # and keep other params like filters from other pages; `preview` belongs
-    # to the open editor, not to the list the editor returns to.
+    # and keep other params like filters from other pages; `preview` and
+    # `step` belong to the open editor, not to the list the editor returns to.
     # Note: Exclude lists and maps as URI.encode_query doesn't support them
     query_params =
       params
-      |> Map.drop(["id", "preview"])
+      |> Map.drop(["id", "preview", "step"])
       |> Enum.filter(fn
         {_key, value} when is_map(value) -> false
         {_key, list} when is_list(list) -> false

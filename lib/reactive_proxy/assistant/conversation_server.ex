@@ -55,6 +55,19 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   `dismiss_draft/3` and a tenant switch. The list is held by this process
   only and goes with it; the draft itself stays in the session.
 
+  ## Form proposals (spec 058, R4)
+
+  `propose/2` stores a form fill the agent prepared with
+  `propose_form_values` (checked by `ReactiveProxy.Assistant.UiForms`),
+  writes a `:proposal` row and returns at once: the agent's turn never
+  waits on a browser. The row's card links to the form with
+  `assistant_fill=<fill_param/2>`; when the user follows it, the page calls
+  `take_proposal/4`, which hands the proposal out once, to the
+  conversation's user, for the conversation's tenant, and marks its row
+  `outcome: :opened` (broadcast as `{:message_updated, …}`). Proposals live in
+  this process only (at most 20, oldest dropped) and go with it, as a
+  tenant switch does; a link to one that is gone says so on the page.
+
   ## Permission cards
 
   `ask_permission/3` is called from the agent's MCP request
@@ -72,6 +85,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   alias ReactiveProxy.Assistant.Availability
   alias ReactiveProxy.Assistant.Conversation
   alias ReactiveProxy.Assistant.ConversationKey
+  alias ReactiveProxy.Assistant.Conversations
   alias ReactiveProxy.Assistant.Message
   alias ReactiveProxy.Assistant.PageContext
   alias ReactiveProxy.Assistant.Paths
@@ -83,6 +97,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   alias ReactiveProxy.SystemActor
 
   @idle_ms 10 * 60_000
+  @max_proposals 20
   @preview_chars 2048
   @title_length 120
 
@@ -142,6 +157,49 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   def answer_permission(server, req_id, decision, user_id),
     do: GenServer.call(server, {:answer_permission, req_id, decision, user_id})
 
+  @doc """
+  Stores a checked form proposal (`UiForms.prepare/4`), writes its
+  `:proposal` row and returns the proposal's id.
+  """
+  @spec propose(pid(), map()) :: {:ok, String.t()} | {:error, term()}
+  def propose(server, prepared), do: GenServer.call(server, {:propose, prepared})
+
+  @doc """
+  Hands out a proposal once: to the conversation's user, for the tenant the
+  conversation works in. `{:error, :not_found}` when the conversation's
+  server is not running or the proposal was taken, dropped or never made.
+  """
+  @spec take_proposal(String.t(), String.t(), String.t(), String.t()) ::
+          {:ok, map()} | {:error, :not_found | :not_owner | :other_tenant}
+  def take_proposal(conversation_id, proposal_id, user_id, tenant_id) do
+    case Conversations.lookup(conversation_id) do
+      nil -> {:error, :not_found}
+      server -> GenServer.call(server, {:take_proposal, proposal_id, user_id, tenant_id})
+    end
+  catch
+    :exit, reason ->
+      Logger.warning(
+        "Assistant proposal #{proposal_id} of conversation #{conversation_id} not taken: #{inspect(reason)}"
+      )
+
+      {:error, :not_found}
+  end
+
+  @doc "The `assistant_fill` parameter a proposal's link carries."
+  @spec fill_param(String.t(), String.t()) :: String.t()
+  def fill_param(conversation_id, proposal_id), do: conversation_id <> "." <> proposal_id
+
+  @doc "`{conversation_id, proposal_id}` from an `assistant_fill` parameter, or `:error`."
+  @spec parse_fill_param(term()) :: {:ok, {String.t(), String.t()}} | :error
+  def parse_fill_param(param) when is_binary(param) do
+    case Regex.run(~r/\A([0-9a-f\-]{36})\.([A-Za-z0-9_\-]{8,32})\z/, param) do
+      [_, conversation_id, proposal_id] -> {:ok, {conversation_id, proposal_id}}
+      nil -> :error
+    end
+  end
+
+  def parse_fill_param(_param), do: :error
+
   @doc false
   # The conversation as the server holds it, for tests.
   def conversation(server), do: GenServer.call(server, :conversation)
@@ -165,6 +223,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
         turn: nil,
         pending: nil,
         drafts: %{},
+        proposals: %{},
         sidebars: %{},
         idle_timer: nil,
         idle_ms: Keyword.get(opts, :idle_ms, @idle_ms),
@@ -318,6 +377,69 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
     do: {:reply, {:error, :unknown_request}, state}
 
   def handle_call(:conversation, _from, state), do: {:reply, state.conversation, state}
+
+  def handle_call({:propose, prepared}, _from, state) do
+    proposal_id = Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
+    turn_id = state.turn && state.turn.id
+
+    proposal =
+      prepared
+      |> Map.take([:form, :section, :label, :values, :changes])
+      |> Map.merge(%{
+        id: proposal_id,
+        tenant_id: state.conversation.tenant_id,
+        at: System.monotonic_time()
+      })
+
+    row =
+      append(state, %{
+        turn_id: turn_id,
+        kind: :proposal,
+        tool_name: prepared.form,
+        input_summary: fill_param(state.conversation.id, proposal_id),
+        result_preview: truncate(prepared.label),
+        text: Enum.map_join(prepared.changes, "\n", &"#{&1.field}: #{&1.old} → #{&1.new}")
+      })
+
+    case row do
+      nil ->
+        {:reply, {:error, :not_stored}, state}
+
+      row ->
+        proposal = Map.put(proposal, :message_id, row.id)
+
+        Logger.info(
+          "Assistant conversation #{state.conversation.id}: proposal for #{prepared.form} " <>
+            "(#{length(prepared.changes)} fields)"
+        )
+
+        broadcast(state, {:message, turn_id, row})
+        {:reply, {:ok, proposal_id}, put_proposal(state, proposal)}
+    end
+  end
+
+  def handle_call({:take_proposal, _proposal_id, user_id, _tenant_id}, _from, state)
+      when user_id != state.conversation.user_id do
+    Logger.warning(
+      "Assistant conversation #{state.conversation.id}: proposal asked for by user #{user_id}, not its owner"
+    )
+
+    {:reply, {:error, :not_owner}, state}
+  end
+
+  def handle_call({:take_proposal, proposal_id, _user_id, tenant_id}, _from, state) do
+    case Map.pop(state.proposals, proposal_id) do
+      {nil, _proposals} ->
+        {:reply, {:error, :not_found}, state}
+
+      {%{tenant_id: ^tenant_id} = proposal, proposals} ->
+        mark_opened(state, proposal)
+        {:reply, {:ok, proposal}, %{state | proposals: proposals}}
+
+      {_other_tenant, _proposals} ->
+        {:reply, {:error, :other_tenant}, state}
+    end
+  end
 
   @impl true
   def handle_cast({:detach, pid}, state), do: {:noreply, drop_sidebar(state, pid)}
@@ -831,7 +953,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
            Conversation.switch_tenant(state.conversation, %{tenant_id: tenant_id},
              actor: SystemActor.new()
            ),
-         state = %{state | conversation: conversation, key: nil, plaintext: nil},
+         state = %{state | conversation: conversation, key: nil, plaintext: nil, proposals: %{}},
          {:ok, state} <- mint_key(state) do
       state = clear_drafts(state)
       row = append(state, %{kind: :system, text: "Now working in tenant #{tenant.name}."})
@@ -910,6 +1032,38 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
         broadcast(state, {:drafts_changed, draft_list(state)})
         state
     end
+  end
+
+  # The card shows "Opened" instead of its button once the proposal was
+  # handed out. A row that cannot be updated is logged; the proposal is
+  # still gone, and its link says so.
+  defp mark_opened(state, %{message_id: message_id}) do
+    with {:ok, row} <- Ash.get(Message, message_id, actor: SystemActor.new()),
+         {:ok, row} <- Message.mark_opened(row, actor: SystemActor.new()) do
+      broadcast(state, {:message_updated, row.turn_id, row})
+    else
+      {:error, error} ->
+        Logger.error(
+          "Assistant conversation #{state.conversation.id}: proposal row #{message_id} " <>
+            "not marked opened: #{inspect(error)}"
+        )
+    end
+  end
+
+  # Oldest dropped beyond @max_proposals: an agent that proposes in a loop
+  # cannot grow the process.
+  defp put_proposal(state, proposal) do
+    proposals = Map.put(state.proposals, proposal.id, proposal)
+
+    proposals =
+      if map_size(proposals) > @max_proposals do
+        {oldest, _} = Enum.min_by(proposals, fn {_id, p} -> p.at end)
+        Map.delete(proposals, oldest)
+      else
+        proposals
+      end
+
+    %{state | proposals: proposals}
   end
 
   defp clear_drafts(%{drafts: drafts} = state) when drafts == %{}, do: state

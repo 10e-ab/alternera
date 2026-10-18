@@ -16,8 +16,8 @@ defmodule ReactiveProxyWeb.Plugs.McpNormalizeInput do
   After the feature gates comes the assistant's narrowing
   (`ReactiveProxy.Assistant.ToolScope`): a conversation key loses the
   tools its tenant's `assistant_data_access` level does not allow, and any
-  other key loses `assistant_permission`, which only the assistant calls.
-  `assistant_permission` is also gated on the `:assistant` licence.
+  other key loses `assistant_permission` and `propose_form_values`, which
+  only the assistant calls. Both are also gated on the `:assistant` licence.
 
   `DELETE /mcp` ends a session: its entry in `ReactiveProxy.Mcp.SessionStore`
   is removed once AshAi accepts the termination.
@@ -129,7 +129,8 @@ defmodule ReactiveProxyWeb.Plugs.McpNormalizeInput do
     [
       {"scenarios", ReactiveProxy.Features.scenarios_enabled?(), @scenario_tools},
       {"observatory", ReactiveProxy.Features.observatory_enabled?(), @observatory_tools},
-      {"assistant", Licensing.feature_enabled?(:assistant), [:assistant_permission]}
+      {"assistant", Licensing.feature_enabled?(:assistant),
+       [:assistant_permission, :propose_form_values]}
     ]
   end
 

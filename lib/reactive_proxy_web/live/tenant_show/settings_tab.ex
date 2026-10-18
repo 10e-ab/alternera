@@ -2,6 +2,19 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   @moduledoc """
   LiveComponent for managing tenant settings in the tenant page.
   Handles basic info, data masking, redaction, proxy settings, file storage, and rate limits.
+
+  ## The assistant's fills (spec 058, R4)
+
+  The tenant page passes `assistant_fill`, a proposal the user opened from
+  the assistant's sidebar (`ReactiveProxy.Assistant.UiForms`), and
+  `scroll_to`, a `?group=` card to bring into view. Each carries a `ref`
+  and acts once. A fill opens the section's form as the Edit button would,
+  builds the form's values with the section's own builder from the tenant
+  with the proposal's values put in, marks the fields it set
+  (`assistant:mark_filled`, answered in `app.js`), and shows a notice with
+  each change and a **Discard** button that puts back what the form held
+  before. The form's own Save is the confirmation; nothing is written by
+  the fill. Save, Cancel or editing another section ends it.
   """
 
   use ReactiveProxyWeb, :live_component
@@ -21,6 +34,10 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
 
   # Valid section names for settings - prevents atom table exhaustion from user input
   @valid_sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning storage_tuning monitor testing)a
+
+  # Every card with an Edit button, by the section it opens.
+  @sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning
+               storage_tuning monitor tree_views testing)
 
   @rate_limit_fields [
     :rate_limit_enabled,
@@ -97,12 +114,27 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       |> assign(:form_data, %{})
       |> assign(:error, nil)
       |> assign(:defaults, all_defaults)
+      |> assign(:assistant_filled, nil)
+      |> assign(:assistant_refs, MapSet.new())
 
     {:ok, socket}
   end
 
+  @doc "The sections with an Edit button, as `?group=` names them."
+  @spec sections() :: [String.t()]
+  def sections, do: @sections
+
+  @doc "The DOM id of a section's card."
+  @spec card_id(String.t()) :: String.t()
+  def card_id("rate_limits"), do: "rate-limits-card"
+  def card_id(section), do: "settings-card-" <> String.replace(section, "_", "-")
+
+  @doc "The DOM id of a section's edit form."
+  @spec form_id(String.t()) :: String.t()
+  def form_id(section), do: "edit-" <> String.replace(section, "_", "-") <> "-form"
+
   @impl true
-  def update(%{id: id, tenant: tenant, current_user: current_user} = _assigns, socket) do
+  def update(%{id: id, tenant: tenant, current_user: current_user} = assigns, socket) do
     socket =
       socket
       |> assign(:id, id)
@@ -111,8 +143,74 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       |> assign(:lapsed_gates, lapsed_gates(tenant))
       |> assign(:masking_access, masking_access?())
       |> assign_mask_pattern_problems(tenant)
+      |> once(assigns[:scroll_to], &scroll_to_card/2)
+      |> once(assigns[:assistant_fill], &apply_assistant_fill/2)
 
     {:ok, socket}
+  end
+
+  # The tenant page re-renders this component for every tenant update with
+  # the same assigns; each `ref` acts the first time only.
+  defp once(socket, nil, _fun), do: socket
+
+  defp once(socket, value, fun) do
+    ref = ref_of(value)
+
+    if MapSet.member?(socket.assigns.assistant_refs, ref) do
+      socket
+    else
+      socket
+      |> update(:assistant_refs, &MapSet.put(&1, ref))
+      |> fun.(value)
+    end
+  end
+
+  defp ref_of({_section, ref}), do: {:scroll, ref}
+  defp ref_of(%{ref: ref}), do: {:fill, ref}
+
+  defp scroll_to_card(socket, {section, _ref}),
+    do: push_event(socket, "assistant:scroll_to", %{id: card_id(section)})
+
+  defp apply_assistant_fill(socket, %{section: section} = fill) do
+    tenant = socket.assigns.tenant
+    defaults = socket.assigns.defaults
+
+    if pro_only_section?(section) and not section_feature_enabled?(section) do
+      Logger.warning(
+        "[SettingsTab] assistant fill of #{section} refused for tenant #{tenant.id}: not licensed"
+      )
+
+      notify_parent({:error, "The assistant's change is to a section licensing does not cover"})
+      socket
+    else
+      before = build_section_form_data(section, tenant, defaults)
+      filled = build_section_form_data(section, struct(tenant, fill.values), defaults)
+      fields = fill.values |> Map.keys() |> Enum.map(&Atom.to_string/1)
+
+      socket
+      |> assign(:editing_section, section)
+      |> assign(:form_data, Map.merge(before, Map.take(filled, fields)))
+      |> assign(:error, nil)
+      |> assign(:assistant_filled, %{
+        section: section,
+        label: fill.label,
+        fields: fields,
+        before: Map.take(before, fields),
+        changes: fill.changes
+      })
+      |> push_event("assistant:mark_filled", %{form: form_id(section), names: fields})
+      |> push_event("assistant:scroll_to", %{id: form_id(section)})
+    end
+  end
+
+  defp end_assistant_fill(%{assigns: %{assistant_filled: nil}} = socket), do: socket
+
+  defp end_assistant_fill(socket) do
+    form = form_id(socket.assigns.assistant_filled.section)
+
+    socket
+    |> assign(:assistant_filled, nil)
+    |> push_event("assistant:clear_filled", %{form: form})
   end
 
   # Body patterns saved before the syntax check existed may not keep masked
@@ -140,6 +238,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
 
       socket =
         socket
+        |> end_assistant_fill()
         |> assign(:editing_section, section)
         |> assign(:form_data, form_data)
         |> assign(:error, nil)
@@ -152,11 +251,27 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   def handle_event("cancel_edit", _params, socket) do
     socket =
       socket
+      |> end_assistant_fill()
       |> assign(:editing_section, nil)
       |> assign(:form_data, %{})
       |> assign(:error, nil)
 
     {:noreply, socket}
+  end
+
+  # Puts back what the form held before the assistant's fill, for the fields
+  # it set; what the user typed elsewhere stays.
+  def handle_event("discard_assistant_fill", _params, socket) do
+    case socket.assigns.assistant_filled do
+      nil ->
+        {:noreply, socket}
+
+      %{before: before} ->
+        {:noreply,
+         socket
+         |> update(:form_data, &Map.merge(&1, before))
+         |> end_assistant_fill()}
+    end
   end
 
   def handle_event("update_form", %{"form" => form_params}, socket) do
@@ -925,6 +1040,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
 
     socket =
       socket
+      |> end_assistant_fill()
       |> assign(:editing_section, nil)
       |> assign(:form_data, %{})
       |> assign(:error, nil)

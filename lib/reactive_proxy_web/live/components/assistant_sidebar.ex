@@ -54,6 +54,7 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
   alias ReactiveProxy.Assistant.ConversationServer
   alias ReactiveProxy.Assistant.Message
   alias ReactiveProxy.Assistant.Permissions
+  alias ReactiveProxyWeb.Assistant.Markdown
   alias ReactiveProxyWeb.Live.Hooks.AssistantHook
 
   @proxy_tool_prefix "mcp__reactive_proxy__"
@@ -573,7 +574,7 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
           </p>
 
           <%= for row <- @messages, show_row?(row, @pending) do %>
-            <.transcript_row row={row} />
+            <.transcript_row row={row} tenant_id={@conversation && @conversation.tenant_id} />
           <% end %>
 
           <div
@@ -656,6 +657,7 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
   defp show_row?(_row, _pending), do: true
 
   attr :row, Message, required: true
+  attr :tenant_id, :string, default: nil
 
   defp transcript_row(%{row: %{kind: :user}} = assigns) do
     ~H"""
@@ -667,14 +669,18 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
     """
   end
 
+  # The agent's answer as markdown (`Assistant.Markdown`): an allowlist of
+  # tags, everything escaped, and its `app:` links live where
+  # `AppLinks.agent_link/2` accepts them for the conversation's tenant
+  # (spec 058, R3); any other link stays as the text the agent wrote.
   defp transcript_row(%{row: %{kind: :assistant}} = assigns) do
     ~H"""
     <div
       id={"assistant-msg-#{@row.id}"}
       data-kind="assistant"
-      class="whitespace-pre-wrap text-gray-900 dark:text-gray-100"
+      class="assistant-markdown text-gray-900 dark:text-gray-100"
     >
-      {@row.text}
+      {Markdown.to_html(@row.text, @tenant_id)}
     </div>
     """
   end
@@ -729,6 +735,48 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
         <span :if={@row.input_summary} class="font-mono">{@row.input_summary}</span>
         — {permission_outcome(@row.outcome)}
       </span>
+    </div>
+    """
+  end
+
+  # A form the agent prepared (spec 058, R4): each change old → new, and a
+  # link that opens the form filled in on the tenant's Configuration tab.
+  # The link carries only the proposal's id; the page fetches the values
+  # from the conversation's server, once.
+  defp transcript_row(%{row: %{kind: :proposal}} = assigns) do
+    ~H"""
+    <div
+      id={"assistant-msg-#{@row.id}"}
+      data-kind="proposal"
+      class="rounded-md border border-gray-200 dark:border-gray-700 border-l-4 border-l-violet-500 bg-white dark:bg-gray-900/60 px-3 py-2 text-xs"
+    >
+      <div class="flex items-center gap-1.5 font-medium text-gray-800 dark:text-gray-200">
+        <.icon name="hero-pencil-square" class="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
+        <span>Prepared: {@row.result_preview || @row.tool_name}</span>
+      </div>
+      <ul class="mt-1 space-y-0.5 font-mono text-gray-700 dark:text-gray-300">
+        <li :for={line <- String.split(@row.text || "", "\n", trim: true)}>{line}</li>
+      </ul>
+      <p
+        :if={@row.outcome == :opened}
+        id={"assistant-proposal-opened-#{@row.id}"}
+        class="mt-2 inline-flex items-center gap-1 text-gray-600 dark:text-gray-400"
+      >
+        <.icon name="hero-check" class="w-3 h-3" /> Opened in the form
+      </p>
+      <.link
+        :if={@tenant_id && @row.input_summary && @row.outcome != :opened}
+        id={"assistant-proposal-open-#{@row.id}"}
+        navigate={
+          ~p"/tenants/#{@tenant_id}?#{[tenants_tab: "settings", assistant_fill: @row.input_summary]}"
+        }
+        class="mt-2 inline-flex items-center gap-1 font-medium text-blue-700 dark:text-blue-400 hover:underline"
+      >
+        Open the form with these values <.icon name="hero-arrow-right" class="w-3 h-3" />
+      </.link>
+      <p :if={@row.outcome != :opened} class="mt-1 text-gray-500 dark:text-gray-400">
+        Nothing is saved until you save the form.
+      </p>
     </div>
     """
   end

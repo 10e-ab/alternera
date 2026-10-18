@@ -419,9 +419,10 @@ defmodule ReactiveProxyWeb.Router do
         :export_all,
         :import_validate,
         :import_apply,
-        # The assistant's permission prompt (spec 057); McpNormalizeInput
-        # offers it to conversation keys only.
-        :assistant_permission
+        # The assistant's permission prompt (spec 057) and form proposal
+        # (spec 058); McpNormalizeInput offers them to conversation keys only.
+        :assistant_permission,
+        :propose_form_values
       ],
       protocol_version_statement: "2024-11-05",
       otp_app: :reactive_proxy

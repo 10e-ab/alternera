@@ -16,13 +16,26 @@ defmodule ReactiveProxy.Mcp.AssistantTools do
   `%{"behavior" => "allow", "updatedInput" => input}` or
   `%{"behavior" => "deny", "message" => why}`. Every failure on our side
   is a deny, so the agent never runs a tool nobody approved.
+
+  `propose_form_values` (spec 058, R4) prepares a change to one of the
+  tenant's settings forms for the user to check and save. It is checked by
+  `ReactiveProxy.Assistant.UiForms`, stored by the conversation's server as
+  a `:proposal` row with a link that opens the form filled in, and answered
+  at once: nothing is written and nothing waits for the browser. Like
+  `assistant_permission` it is for conversation keys only and gated on
+  `:assistant`.
   """
 
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
   alias ReactiveProxy.Accounts.ApiKey
+  alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Assistant.Conversations
+  alias ReactiveProxy.Assistant.ConversationServer
   alias ReactiveProxy.Assistant.Permissions
+  alias ReactiveProxy.Assistant.UiForms
   alias ReactiveProxy.Mcp.ErrorLog
+  alias ReactiveProxy.Settings
 
   require Logger
 
@@ -65,6 +78,44 @@ defmodule ReactiveProxy.Mcp.AssistantTools do
         end
       end
     end
+
+    action :propose_form_values, :map do
+      description """
+      Prepares a change to one of the tenant's settings forms for the user to
+      check and save. Nothing is saved: the sidebar shows the change, old to
+      new per field, with a button that opens the form filled in; the user
+      saves it with the form's own Save. Use it instead of the update_tenant_*
+      tools when the user should see the change in the form. Fields the
+      assistant may not fill are refused in the answer.
+      """
+
+      argument :form, :string,
+        allow_nil?: false,
+        description:
+          "The form: tenant_settings.basic, tenant_settings.proxy, " <>
+            "tenant_settings.rate_limits, tenant_settings.pool_tuning, " <>
+            "tenant_settings.storage_tuning, tenant_settings.monitor, " <>
+            "tenant_settings.tree_views or tenant_settings.file_storage."
+
+      argument :fields, :map,
+        allow_nil?: false,
+        description:
+          "The values to put in the form, by setting name as get_tenant_settings names " <>
+            "them, e.g. {\"rate_limit_http_per_second\": 50}."
+
+      run fn input, context ->
+        case ApiKey.from_actor(context.actor) do
+          %{conversation_id: conversation_id, tenant_id: tenant_id}
+          when is_binary(conversation_id) ->
+            propose(conversation_id, tenant_id, input.arguments.form, input.arguments.fields)
+
+          _other ->
+            message = "propose_form_values is only for the assistant's own key"
+            ErrorLog.log("propose_form_values", message)
+            {:error, message}
+        end
+      end
+    end
   end
 
   policies do
@@ -72,9 +123,54 @@ defmodule ReactiveProxy.Mcp.AssistantTools do
       authorize_if always()
     end
 
-    policy action(:assistant_permission) do
+    policy action([:assistant_permission, :propose_form_values]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole,
                     roles: [:tenant_admin, :test_admin, :log_viewer]}
+    end
+  end
+
+  # The proposal is checked against the tenant as it is now, read for the
+  # key's own tenant (the key is pinned to it), and stored by the
+  # conversation's running server: a call outside a turn finds none.
+  defp propose(conversation_id, tenant_id, form, fields) do
+    with {:ok, tenant} <- Ash.get(Tenant, tenant_id, tenant: tenant_id, authorize?: false),
+         level = Settings.get_assistant_data_access(tenant_id),
+         {:ok, prepared} <- UiForms.prepare(form, fields || %{}, tenant, level),
+         server when is_pid(server) <- Conversations.lookup(conversation_id),
+         {:ok, _proposal_id} <- ConversationServer.propose(server, prepared) do
+      {:ok,
+       %{
+         "proposed" => Enum.map(prepared.changes, & &1.field),
+         "refused" => Map.new(prepared.refused),
+         "note" =>
+           "The sidebar shows the change with a button that opens the " <>
+             "#{prepared.label} form filled in. Nothing is saved until the user saves the form."
+       }}
+    else
+      {:error, :not_stored} ->
+        Logger.error(
+          "Assistant proposal for conversation #{conversation_id} failed: its row was not stored"
+        )
+
+        {:error, "The proposal could not be stored."}
+
+      {:error, reason} when is_binary(reason) ->
+        Logger.warning("Assistant proposal for #{inspect(form)} refused: #{reason}")
+        {:error, reason}
+
+      nil ->
+        Logger.error(
+          "Assistant proposal for conversation #{conversation_id}: its server is not running"
+        )
+
+        {:error, "The assistant's conversation is not running; nothing was proposed."}
+
+      {:error, reason} ->
+        Logger.error(
+          "Assistant proposal for conversation #{conversation_id} failed: #{inspect(reason)}"
+        )
+
+        {:error, "The proposal could not be stored."}
     end
   end
 

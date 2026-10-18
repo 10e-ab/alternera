@@ -4374,6 +4374,21 @@ lists them in the panel's Inputs block, and lets the viewer type over an
 unmasked one for the session; `PreviewInputs.parse/2` reads a typed value
 back as text when the recorded one was a string, as JSON otherwise.
 
+The `step=<step id>` URL parameter on `/pipelines/:id/edit` brings one
+step into view for the viewer who opened the link. `PipelinesLive.Index`
+takes a value of 1 to 80 word characters, `:`, `.` or `-`, hands the
+editor `reveal_step` (`{id, ref}`, a unique ref) and patches the
+parameter out of the URL with `replace: true`, every other parameter
+kept, so a reload does not jump again; the disconnected render leaves it
+for the connected mount. The editor acts on each ref once. It looks the
+node up by its step id (the stored `id`, the one a link can know), then by
+its editor node key, which lives only as long as the editor; it unfolds
+the node, every container and branch or catch around it and its section,
+and pushes `pipeline_scroll_to_node` with `flash: true`. The folding is
+the page's own state and the editing focus does not move, so the draft's
+other clients see nothing. A value no node has, or one that is not
+id-shaped, is logged as a warning and changes nothing.
+
 The editor (`PipelinesLive.Editor`, `PipelinesLive.PreviewPanel`) runs
 the preview against the linked exchange or the last match, whichever the
 selector names (the `preview=source|last` URL parameter, which

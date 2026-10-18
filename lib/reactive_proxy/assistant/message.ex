@@ -2,8 +2,10 @@ defmodule ReactiveProxy.Assistant.Message do
   @moduledoc """
   One row per event of a conversation's transcript (spec 057): what the user
   said, what the assistant said, a tool call and its result, a permission
-  card and its answer, the end of a turn, an error, a notice. Ordered by
-  `seq` within the conversation.
+  card and its answer, a form proposal (spec 058: `tool_name` is the form,
+  `result_preview` its label, `text` one `field: old → new` line per field,
+  `input_summary` the link's `assistant_fill` value), the end of a turn, an
+  error, a notice. Ordered by `seq` within the conversation.
 
   Written only by the conversation's server (the system actor); a user may
   read the rows of their own conversations. Tool results are stored exactly as
@@ -31,6 +33,7 @@ defmodule ReactiveProxy.Assistant.Message do
     define :append
     define :finish_tool
     define :resolve_permission
+    define :mark_opened
     define :for_conversation, args: [:id]
   end
 
@@ -72,6 +75,12 @@ defmodule ReactiveProxy.Assistant.Message do
       accept [:outcome, :result_preview]
     end
 
+    update :mark_opened do
+      description "Record that the user opened a form proposal (spec 058): it opens once."
+      require_atomic? false
+      change set_attribute(:outcome, :opened)
+    end
+
     read :for_conversation do
       description "A conversation's rows in transcript order."
       argument :id, :uuid, allow_nil?: false
@@ -108,9 +117,19 @@ defmodule ReactiveProxy.Assistant.Message do
     attribute :kind, :atom do
       allow_nil? false
       public? true
-      constraints one_of: [:user, :assistant, :tool_call, :permission, :result, :error, :system]
 
-      description "What the row is: a user or assistant message, a tool call, a permission card, a turn result, an error or a notice."
+      constraints one_of: [
+                    :user,
+                    :assistant,
+                    :tool_call,
+                    :permission,
+                    :proposal,
+                    :result,
+                    :error,
+                    :system
+                  ]
+
+      description "What the row is: a user or assistant message, a tool call, a permission card, a form proposal, a turn result, an error or a notice."
     end
 
     attribute :text, :string do
@@ -173,10 +192,11 @@ defmodule ReactiveProxy.Assistant.Message do
                     :error_max_turns,
                     :error_during_execution,
                     :stopped,
-                    :no_result
+                    :no_result,
+                    :opened
                   ]
 
-      description "A permission row's state, or how a turn ended."
+      description "A permission row's state, a form proposal the user opened, or how a turn ended."
     end
 
     attribute :stats, :map do
