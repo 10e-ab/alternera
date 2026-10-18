@@ -1191,7 +1191,7 @@ any-phase one (`any_phase_needs/5`), in the body phase after a body
 step, so it runs right after the step whose output it reads. A head
 step that reads the output of an earlier body step of its side and does
 not follow would run before that step and read nothing: `FlowCheck`
-(`early_read_errors/1`, from the runner's own `prepare/2` of the
+(`early_read_errors/2`, from the runner's own `prepare/2` of the
 sections) refuses it at save. Otherwise a neutral step
 moves only where the walk cannot reach it in the head:
 a choice that waits, a catch or On error for a body-phase error, a

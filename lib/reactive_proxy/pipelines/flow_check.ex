@@ -169,7 +169,7 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
 
     errors =
       if errors == [],
-        do: stranded_errors(normalized) ++ early_read_errors(normalized),
+        do: phase_errors(normalized),
         else: errors
 
     errors =
@@ -270,13 +270,17 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
 
   defp warnings(_normalized), do: []
 
-  # A choice after a body step waits for the body (`Runner`): a step in it
-  # that only runs on the head would never run. The runner's own
-  # preparation says which (`stranded`), so the save and the walk agree.
-  defp stranded_errors(normalized) when is_map(normalized) do
+  # The errors of where steps run, from one preparation of the sections by
+  # the runner itself, so the save and the walk agree.
+  defp phase_errors(normalized) when is_map(normalized) do
     sections = Map.take(normalized, ~w(before implementation after))
     prepared = Runner.prepare(sections)
+    stranded_errors(prepared) ++ early_read_errors(sections, prepared)
+  end
 
+  # A choice after a body step waits for the body (`Runner`): a step in it
+  # that only runs on the head would never run (`stranded`).
+  defp stranded_errors(prepared) do
     for step <- Node.steps_in(prepared.flow.request ++ prepared.flow.response),
         Map.has_key?(step, :stranded),
         section = step.path |> String.split("/") |> hd() do
@@ -293,10 +297,7 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
   # (`Plugin.follows?/1`: it writes only variables, or the response of an
   # Implementation of own steps); any other is refused here, with what the
   # runner's own preparation says about both steps' phases.
-  defp early_read_errors(normalized) when is_map(normalized) do
-    sections = Map.take(normalized, ~w(before implementation after))
-    prepared = Runner.prepare(sections)
-
+  defp early_read_errors(sections, prepared) do
     needs =
       for step <- Node.steps_in(prepared.flow.request ++ prepared.flow.response),
           id = Map.get(step, :id),
