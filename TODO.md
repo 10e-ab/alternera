@@ -100,14 +100,26 @@ repositories"). Do them right after the visibility flip.
   the real agent (T044), the final pass over the spec's contracts (T046).
 - [ ] Not tried in the browser yet: **Deny** on a permission card, and a
   tenant at "Traffic, masked" / "Traffic, unmasked".
-- [ ] Analyse whether the agent should be able to control the UI: open a
-  page, select an exchange or a step, open the pipeline editor, scroll to
-  what it talks about, fill a form for the user to confirm. Today it only
-  reads where the user is (`PageContext`, ids only) and acts through MCP
-  tools. Questions: which actions are worth it, how the agent asks for one
-  (an MCP tool the sidebar's LiveView carries out, like the permission
-  card), what needs the user's confirmation, and how it stays inside the
-  tenant's data-access level and the user's role.
+- [ ] Analyse letting the agent control the UI. Johan wants all of these
+  (2026-10-18): open a page, select an exchange or a step, open the
+  pipeline editor, scroll to what it talks about, and fill in a form for
+  the user to confirm. Today it only reads where the user is
+  (`PageContext`, ids only) and acts through MCP tools. To work out: how
+  the agent asks for an action (likely an MCP tool the sidebar's LiveView
+  carries out, as with the permission card), which actions need the
+  user's confirmation, and how each stays inside the tenant's data-access
+  level and the user's role.
+- [ ] Give MCP the pipeline preview the editor shows. `preview_pipeline`
+  previews a stored pipeline, or fields passed in, against a recorded
+  exchange; it cannot preview the shared draft an agent edits through
+  `join_editing_session`/`apply_editing_ops`, so the agent cannot see
+  what its change does before saving. Add a draft preview (by the draft's
+  token or document id) for every MCP client, the assistant included. The
+  preview reads a recorded exchange, so the assistant's key only gets it
+  when the tenant's `assistant_data_access` allows traffic (it is in
+  `Assistant.ToolScope`'s traffic list); decide whether a preview that
+  shows only step outcomes, no recorded values, may be offered at
+  `config_only`.
 
 ## Code Quality & Refactoring
 - [ ] Upstream the `test_server` dispatch-timeout patch and drop the fork.
