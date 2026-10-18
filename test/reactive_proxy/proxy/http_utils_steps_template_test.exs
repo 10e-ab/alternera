@@ -147,4 +147,16 @@ defmodule ReactiveProxy.Proxy.HttpUtilsStepsTemplateTest do
     assert_received {:called, %{url: url}}
     assert url == "https://backend.example/items/a%20b/c%26d?q=a%20b/c%26d"
   end
+
+  # Spec 056 S4: `${input.<name>}` beside `${steps.…}` is substituted in
+  # the same pass, so neither's value is read as the other's placeholder.
+  test "an input and a step output in one template; neither value is read as a placeholder" do
+    view =
+      Location.empty_view()
+      |> Map.put(:steps, %{"s" => %{"body" => "${input.x}"}})
+      |> Map.put(:input, %{"x" => "${steps.s.body}", "n" => 2})
+
+    assert Template.resolve("a ${input.x} b ${steps.s.body} c ${input.n}", view) ==
+             "a ${steps.s.body} b ${input.x} c 2"
+  end
 end

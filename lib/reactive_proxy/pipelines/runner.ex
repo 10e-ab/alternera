@@ -451,7 +451,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # last that produces a value, the call's result (`run_callee/4`): each
   # keeps its default output on the frame (`result?`), and a Request keeps
   # its body to give it (`keep_body?`). The flow's own sides are not
-  # touched: outside a call nothing reads a result.
+  # touched: outside a call nothing reads a result. This is safe because
+  # `prepare_sections/2` prepares the `call` lists on their own; were they
+  # ever to share prepared nodes with `request` or `response`, the marks
+  # would reach those too.
   defp with_call_results(%{flow: %{call: %{} = call} = flow} = prepared) do
     nodes = &Enum.map(&1, fn node -> as_result(node) end)
     call = call |> update_present(:request, nodes) |> update_present(:response, nodes)
