@@ -93,6 +93,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
   @node_types [
     {"Variable", "var"},
     {"Step Output", "step"},
+    {"Input", "input"},
     {"Response Status", "response_status"},
     {"Response Header", "response_header"},
     {"Error", "error"}
@@ -286,6 +287,9 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
 
   def default_condition("step", _name_key),
     do: %{"type" => "step", "id" => "", "output" => "", "operator" => "equals", "value" => ""}
+
+  def default_condition("input", _name_key),
+    do: %{"type" => "input", "name" => "", "operator" => "equals", "value" => ""}
 
   def default_condition("response_status", _name_key),
     do: %{"type" => "response_status", "operator" => "class", "value" => "5xx"}
@@ -794,6 +798,51 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         aria_label="Expected value"
         placeholder="Expected value (leave empty to check existence)"
         class="font-mono"
+      />
+    </div>
+    """
+  end
+
+  # An input of the call the pipeline runs in (`Pipelines.CallInputs`):
+  # read as a variable is.
+  defp fields(%{condition: %{"type" => "input"}} = assigns) do
+    assigns = assign(assigns, :operators, @var_operators)
+
+    ~H"""
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <.field_input
+        key={@key}
+        field="name"
+        condition={@condition}
+        opts={@opts}
+        label="Input"
+        placeholder="name"
+      />
+      <.field_input
+        key={@key}
+        field="path"
+        condition={@condition}
+        opts={@opts}
+        label="Path inside the input"
+        placeholder="path, e.g. items.0.sku (optional)"
+      />
+      <.field_select
+        key={@key}
+        field="operator"
+        condition={@condition}
+        opts={@opts}
+        label="Operator"
+        options={@operators}
+        default="equals"
+      />
+      <.field_input
+        :if={not valueless?(Map.get(@condition, "operator", "equals"))}
+        key={@key}
+        field="value"
+        condition={@condition}
+        opts={@opts}
+        label="Value"
+        placeholder="value"
       />
     </div>
     """

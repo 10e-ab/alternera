@@ -202,6 +202,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
           optional(:own) => :req | :res,
           optional(:error) => map() | nil,
           optional(:steps) => map(),
+          optional(:input) => map(),
           optional(:call) => %{pid: pid(), ref: reference()} | nil,
           optional(:tenant_vars) => TenantVars.scope() | nil,
           optional(:allow_secret?) => boolean(),
@@ -370,6 +371,10 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
     {:ok, st} = :luerl.set_table_keys(["vars"], vars, st)
     {steps, st} = steps_table(Map.get(env, :steps) || %{}, st, markers)
     {:ok, st} = :luerl.set_table_keys(["steps"], steps, st)
+    # `input`: the inputs of the call the pipeline runs in
+    # (`Pipelines.CallInputs`), empty outside one.
+    {input, st} = to_lua(json_object(Map.get(env, :input) || %{}), st, markers)
+    {:ok, st} = :luerl.set_table_keys(["input"], input, st)
 
     # The error a catch or On error handles; `error` is Lua's own function.
     {err, st} =
@@ -1369,30 +1374,72 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   ## Helpers, called by Luerl with the arguments and the state
 
   @doc false
-  # `pipeline.call(name)`: asks the process running the step to run the
-  # pipeline (`Script.Sandbox`) and waits for it; `req`, `res` and `vars`
-  # are then what the call left. Returns true; a failure is raised with
-  # the called pipeline's message.
-  def lua_pipeline_call([name | _rest], st) when is_binary(name) do
-    case :luerl.get_private(@pipeline_call, st) do
-      %{pid: pid, ref: ref} ->
-        send(pid, {:call_pipeline, ref, self(), name})
+  # `pipeline.call(name[, inputs])`: asks the process running the step to
+  # run the pipeline with `inputs` (a table, its `input`) (`Script.Sandbox`)
+  # and waits for it; `req`, `res` and `vars` are then what the call left.
+  # Returns the callee's result, or true when it has none; a failure is
+  # raised with the called pipeline's message.
+  def lua_pipeline_call([name | rest], st) when is_binary(name) do
+    markers = :luerl.get_private(@markers, st)
 
-        receive do
-          {^ref, :call_reply, {:ok, env}} ->
-            {[true], put_messages(env, st, :luerl.get_private(@markers, st))}
+    with {:ok, inputs} <- call_inputs(rest, st, markers),
+         %{pid: pid, ref: ref} <- :luerl.get_private(@pipeline_call, st) do
+      send(pid, {:call_pipeline, ref, self(), {name, inputs}})
 
-          {^ref, :call_reply, {:error, message}} ->
-            lua_error("pipeline.call(#{inspect(name)}): #{message}", st)
-        end
+      receive do
+        {^ref, :call_reply, {:ok, env}} ->
+          st = put_messages(env, st, markers)
 
-      nil ->
-        lua_error("pipeline.call is not available in this step", st)
+          case Map.get(env, :result) do
+            nil ->
+              {[true], st}
+
+            result ->
+              {value, st} = to_lua(result, st, markers)
+              {[value], st}
+          end
+
+        {^ref, :call_reply, {:error, message}} ->
+          lua_error("pipeline.call(#{inspect(name)}): #{message}", st)
+      end
+    else
+      {:error, message} -> lua_error("pipeline.call(#{inspect(name)}): #{message}", st)
+      nil -> lua_error("pipeline.call is not available in this step", st)
     end
   end
 
   def lua_pipeline_call(_args, st),
     do: lua_error("pipeline.call: expects the name of a pipeline", st)
+
+  # The inputs a script passes: a table of name to JSON value, or none.
+  defp call_inputs([], _st, _markers), do: {:ok, %{}}
+  defp call_inputs([nil | _rest], _st, _markers), do: {:ok, %{}}
+
+  defp call_inputs([{:tref, _index} = table | _rest], st, markers) do
+    case from_lua(table, st, markers, Limits.cap(st) || 1_048_576) do
+      %OrderedObject{values: values} ->
+        {:ok, Map.new(values, fn {k, v} -> {k, plain_json(v)} end)}
+
+      [] ->
+        {:ok, %{}}
+
+      _list ->
+        {:error, "the inputs are a table of names to values, not a list"}
+    end
+  rescue
+    error in ArgumentError -> {:error, "the inputs: #{Exception.message(error)}"}
+  catch
+    {:too_large, _bytes} -> {:error, "the inputs are too large"}
+  end
+
+  defp call_inputs([_other | _rest], _st, _markers),
+    do: {:error, "the inputs are a table of names to values"}
+
+  defp plain_json(%OrderedObject{values: values}),
+    do: Map.new(values, fn {k, v} -> {k, plain_json(v)} end)
+
+  defp plain_json(list) when is_list(list), do: Enum.map(list, &plain_json/1)
+  defp plain_json(value), do: value
 
   @doc false
   # `tenant.var(name)`: a plain tenant variable (`Pipelines.TenantVars`).

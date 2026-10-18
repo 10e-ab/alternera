@@ -81,7 +81,9 @@ defmodule ReactiveProxy.Plugin do
   header_vars:}` also hands the error what the step's To rows selected
   from the result that failed (`error.outputs`,
   `Pipelines.Targets.selected/2`) and the marks of those a header row
-  selected; a failed step still writes nothing.
+  selected; a failed step still writes nothing. A phase may end the walk
+  with a value, `{:return, value}` (`Plugins.Return`): the result of the
+  call the pipeline runs in, or the end of its side outside one.
 
   `ReactiveProxy.Pipelines.Runner` is the only caller of the phases. It
   catches around each call, so a plugin may raise, throw or exit: that is
@@ -371,6 +373,7 @@ defmodule ReactiveProxy.Plugin do
           | {:cont, map(), extras()}
           | {:skip, atom() | String.t()}
           | {:respond, answer(), extras()}
+          | {:return, term()}
           | failure()
   @typedoc "What a body phase may change besides the body."
   @type body_extras :: %{
@@ -384,6 +387,7 @@ defmodule ReactiveProxy.Plugin do
           | {:ok, binary(), map(), body_extras()}
           | {:skip, atom() | String.t()}
           | {:respond, answer(), map()}
+          | {:return, term()}
           | failure()
 
   @type metadata :: %{

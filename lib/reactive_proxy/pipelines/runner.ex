@@ -149,6 +149,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Pipelines.Body
+  alias ReactiveProxy.Pipelines.CallInputs
   alias ReactiveProxy.Pipelines.CallTargets
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Matcher
@@ -443,7 +444,48 @@ defmodule ReactiveProxy.Pipelines.Runner do
       }
     }
     |> with_step_reads(step_refs(lists))
+    |> with_call_results()
   end
+
+  # The steps of the sections a call runs (`flow.call`) may each be the
+  # last that produces a value, the call's result (`run_callee/4`): each
+  # keeps its default output on the frame (`result?`), and a Request keeps
+  # its body to give it (`keep_body?`). The flow's own sides are not
+  # touched: outside a call nothing reads a result. This is safe because
+  # `prepare_sections/2` prepares the `call` lists on their own; were they
+  # ever to share prepared nodes with `request` or `response`, the marks
+  # would reach those too.
+  defp with_call_results(%{flow: %{call: %{} = call} = flow} = prepared) do
+    nodes = &Enum.map(&1, fn node -> as_result(node) end)
+    call = call |> update_present(:request, nodes) |> update_present(:response, nodes)
+    %{prepared | flow: %{flow | call: call}}
+  end
+
+  defp with_call_results(prepared), do: prepared
+
+  defp as_result(%{type: :choice} = node) do
+    %{
+      node
+      | branches:
+          Enum.map(node.branches, &%{&1 | steps: Enum.map(&1.steps, fn n -> as_result(n) end)}),
+        otherwise: Enum.map(node.otherwise, &as_result/1)
+    }
+  end
+
+  defp as_result(%{type: :try} = node) do
+    %{
+      node
+      | steps: Enum.map(node.steps, &as_result/1),
+        catches:
+          Enum.map(node.catches, &%{&1 | steps: Enum.map(&1.steps, fn n -> as_result(n) end)})
+    }
+  end
+
+  defp as_result(%{plugin: "request", opts: %{} = opts} = step),
+    do: %{step | opts: Map.put(opts, :keep_body?, true)} |> Map.put(:result?, true)
+
+  defp as_result(%{plugin: _plugin} = step), do: Map.put(step, :result?, true)
+  defp as_result(other), do: other
 
   # ── step outputs ───────────────────────────────────────────────────────
 
@@ -569,6 +611,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp scope_outputs(frame),
     do: frame.ex |> Map.get(:steps, %{}) |> Map.get(scope_key(frame), %{})
 
+  # What a step's view reads of its scope: the step outputs and the inputs
+  # of the call the frame runs in (`Pipelines.CallInputs`).
+  defp put_scope(view, frame),
+    do: view |> Map.put(:steps, scope_outputs(frame)) |> Map.put(:input, call_input(frame))
+
+  defp call_input(frame), do: Map.get(frame.ex, :input)
+
   defp put_scope_outputs(ex, key, step_id, values) do
     steps = Map.get(ex, :steps) || %{}
     scope = steps |> Map.get(key, %{}) |> Map.put(step_id, values)
@@ -582,6 +631,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # was kept (`outputs`).
   defp keep_values({:applied, frame, out}, step, %{values: %{} = values})
        when map_size(values) > 0 do
+    frame = note_last_value(frame, step, values)
+
     # Sized before anything is read: a body handle (`Pipelines.Body`) by its
     # length, so a spooled body over the cap is refused without being read.
     kept = StepOutputs.kept(values, Map.get(step, :reads_of))
@@ -605,6 +656,19 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp keep_values(result, _step, _extras), do: result
 
+  # The result of a called pipeline is the default output (`body`) of the
+  # last step that produced one (`run_callee/4`): kept on the frame of a
+  # step of a callee's flow (`result?`, `with_call_results/1`). A body
+  # handle stays a handle, unread: `call_result/5` reads it only where a
+  # value is needed, and only within the cap.
+  defp note_last_value(frame, %{result?: true}, %{"body" => {:inline, body}}),
+    do: Map.put(frame, :last_value, body)
+
+  defp note_last_value(frame, %{result?: true}, %{"body" => body}),
+    do: Map.put(frame, :last_value, body)
+
+  defp note_last_value(frame, _step, _values), do: frame
+
   # A body step's `body` output is the body it returned, unless it gave its
   # own (a Script or a Transform writing elsewhere): taken only when a later
   # step reads it.
@@ -612,7 +676,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
     values = Map.get(extras, :values) || %{}
 
     if not Map.has_key?(values, "body") and
-         StepOutputs.reads?(Map.get(step, :reads_of), "body") and
+         (StepOutputs.reads?(Map.get(step, :reads_of), "body") or Map.get(step, :result?) == true) and
          step.plugin != "request",
        do: Map.put(extras, :values, Map.put(values, "body", new_body)),
        else: extras
@@ -759,11 +823,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
   def side_direction(:response, _pivotless?), do: "response"
   def side_direction(_side, _pivotless?), do: nil
 
-  # The plugins whose step makes a response in an Implementation of own steps: one
-  # that answers (Respond, Fail), or one whose own output goes to the
-  # response there (a Request's status, body and Content-Type, a Script's
-  # result, a Call's result).
-  @producing ~w(respond fail request script call)
+  # The plugins whose step makes a response in an Implementation of own
+  # steps: one that answers (Respond, Fail), a Script, whose result goes to
+  # its own body, the response there, and a Request or a Call whose To rows
+  # write the response (`writes_response?/1`); without rows they only keep
+  # their outputs.
+  @producing ~w(respond fail script)
+  @row_producing ~w(request call)
 
   @doc """
   Whether a flow's nodes hold, at any depth, an enabled step that can make
@@ -776,9 +842,25 @@ defmodule ReactiveProxy.Pipelines.Runner do
     nodes
     |> Node.steps_in(skip_disabled: true)
     |> Enum.any?(fn step ->
+      plugin = to_string(Map.get(step, "plugin", Map.get(step, :plugin)))
+
       Step.enabled?(step) and
-        to_string(Map.get(step, "plugin", Map.get(step, :plugin))) in @producing
+        (plugin in @producing or (plugin in @row_producing and writes_response?(step)))
     end)
+  end
+
+  @response_kinds ~w(response_body response_status response_headers)
+
+  defp writes_response?(step) do
+    settings = Map.get(step, "settings", Map.get(step, :settings)) || %{}
+
+    rows =
+      case Map.get(settings, "target") do
+        %{} = to -> [%{"to" => to} | List.wrap(Map.get(settings, "targets"))]
+        _none -> List.wrap(Map.get(settings, "targets"))
+      end
+
+    Enum.any?(rows, &match?(%{"to" => %{"in" => kind}} when kind in @response_kinds, &1))
   end
 
   defp prepare_section(nodes, section, direction, identity) do
@@ -3254,7 +3336,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
       scope: pipeline_id(pipeline) || "",
       budget_key: pipeline_id(pipeline),
       deadline_ms: Map.get(pipeline, :deadline_ms) || @default_deadline_ms,
-      handler?: false
+      handler?: false,
+      last_value: nil
     }
   end
 
@@ -3297,20 +3380,33 @@ defmodule ReactiveProxy.Pipelines.Runner do
     end
   end
 
-  # `{status, value, frame}`: `:cont` (value nil), `:respond` (the answer)
-  # or `:error` (the `Error`).
-  defp walk([], frame), do: {:cont, nil, frame}
+  # A section's walk: `{status, value, frame}`, `:cont` (value nil),
+  # `:respond` (the answer) or `:error` (the `Error`). A Return step ends
+  # the walk as its end does (`walk_nodes/2`'s `:return`): only a call
+  # takes its value (`run_callee/4`).
+  defp walk(nodes, frame) do
+    case walk_nodes(nodes, frame) do
+      {:return, _value, frame} -> {:cont, nil, frame}
+      other -> other
+    end
+  end
 
-  defp walk([node | rest], frame) do
+  # `walk/2`'s statuses, and `{:return, value, frame}` from a Return step,
+  # which stops every walk around it up to the section's.
+  defp walk_nodes([], frame), do: {:cont, nil, frame}
+
+  defp walk_nodes([node | rest], frame) do
     case visit(node, frame) do
-      {:cont, frame} -> walk(rest, frame)
+      {:cont, frame} -> walk_nodes(rest, frame)
       {:respond, answer, frame} -> {:respond, answer, frame}
+      {:return, value, frame} -> {:return, value, frame}
       {:error, error, frame} -> {:error, error, frame}
     end
   end
 
   defp walk_result({:cont, _value, frame}), do: {:cont, frame}
   defp walk_result({:respond, answer, frame}), do: {:respond, answer, frame}
+  defp walk_result({:return, value, frame}), do: {:return, value, frame}
   defp walk_result({:error, error, frame}), do: {:error, error, frame}
 
   defp visit(%{type: :choice} = node, frame), do: visit_choice(node, frame)
@@ -3331,6 +3427,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
        do: {:cont, frame}
 
   defp visit_choice(node, frame) do
+    # `fresh_scope/2` clears a call's decisions by this key's shape.
     key = {frame.scope, node.id || node.path}
 
     {branch, frame} =
@@ -3351,7 +3448,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         nil -> []
       end
 
-    list |> walk(frame) |> walk_result()
+    list |> walk_nodes(frame) |> walk_result()
   end
 
   defp branch_label(index) when is_integer(index), do: index
@@ -3390,6 +3487,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       response: response,
       vars: frame_vars(frame),
       steps: scope_outputs(frame),
+      input: call_input(frame),
       error: frame.ex.error
     }
   end
@@ -3398,7 +3496,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
     do: {:cont, record_container(frame, node, :disabled, %{})}
 
   defp visit_try(node, frame) do
-    case walk(node.steps, frame) do
+    case walk_nodes(node.steps, frame) do
       {:error, error, frame} -> catch_error(node, error, frame)
       other -> walk_result(other)
     end
@@ -3426,13 +3524,16 @@ defmodule ReactiveProxy.Pipelines.Runner do
         saved = {frame.ex.error, frame.handler?}
         handling = %{frame | ex: %{frame.ex | error: error}, handler?: true}
 
-        case walk(handler.steps, handling) do
+        case walk_nodes(handler.steps, handling) do
           {:cont, _value, frame} ->
             frame = restore(frame, saved)
             if handler.then == :propagate, do: {:error, error, frame}, else: {:cont, frame}
 
           {:respond, answer, frame} ->
             {:respond, answer, restore(frame, saved)}
+
+          {:return, value, frame} ->
+            {:return, value, restore(frame, saved)}
 
           {:error, own_error, frame} ->
             {:error, own_error, restore(frame, saved)}
@@ -3651,6 +3752,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp charge_outcome({:respond, answer, frame, out}, us),
     do: {:respond, answer, charge(frame, us), Map.put(out, :time_us, us)}
 
+  defp charge_outcome({:return, value, frame, out}, us),
+    do: {:return, value, charge(frame, us), Map.put(out, :time_us, us)}
+
   defp charge_outcome({:failed, error, frame}, us), do: {:failed, error, charge(frame, us)}
 
   # A step that ran past its time has its result discarded: `timeout` when
@@ -3683,6 +3787,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp settle({:respond, answer, frame, out}, _step, _frame0, _budget_bound?, _us),
     do: {:respond, answer, record(frame, out)}
+
+  defp settle({:return, value, frame, out}, _step, _frame0, _budget_bound?, _us),
+    do: {:return, value, record(frame, out)}
 
   defp settle({:failed, %Error{type: "timeout"} = error, _frame}, step, frame, true, us),
     do: fail_step(step, frame, %{error | type: "deadline"}, us)
@@ -4119,6 +4226,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
       {:respond, answer, %{} = extras} ->
         responded(step, frame, answer, extras)
 
+      {:return, value} ->
+        returned(step, frame, value)
+
       {:error, type, message} ->
         {:failed, plugin_error(step, frame, type, message, nil), frame}
 
@@ -4134,6 +4244,17 @@ defmodule ReactiveProxy.Pipelines.Runner do
     kind, reason ->
       {:failed, step_error(step, frame, "crashed", caught_message(kind, reason, __STACKTRACE__)),
        frame}
+  end
+
+  # A Return step (`Plugins.Return`): the walk stops with its value, the
+  # result of the call the pipeline runs in (`run_callee/4`). A spooled
+  # body stays a handle, unread: `call_result/5` reads it only where a row
+  # needs the value, within the cap (`read_result/3`), as any result.
+  defp returned(step, frame, value) do
+    value = with {:inline, body} <- value, do: body
+
+    {:return, value, %{frame | last_value: value},
+     outcome(step, frame, :applied, %{returned: true}, nil)}
   end
 
   defp applied_head(step, frame, new_message, extras) do
@@ -4189,7 +4310,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         vars: Map.get(request, :pipeline_vars) || %{}
     }
     |> Map.put(:error, frame.ex.error)
-    |> Map.put(:steps, scope_outputs(frame))
+    |> put_scope(frame)
     |> with_building(frame)
   end
 
@@ -4202,7 +4323,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         vars: frame.ex.vars
     }
     |> Map.put(:error, frame.ex.error)
-    |> Map.put(:steps, scope_outputs(frame))
+    |> put_scope(frame)
   end
 
   defp from_head_view(%{phase: :request} = frame, view),
@@ -4292,7 +4413,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         vars: frame.ex.vars
     }
     |> Map.put(:error, frame.ex.error)
-    |> Map.put(:steps, scope_outputs(frame))
+    |> put_scope(frame)
     |> with_building(frame)
   end
 
@@ -4306,7 +4427,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         vars: frame.ex.vars
     }
     |> Map.put(:error, frame.ex.error)
-    |> Map.put(:steps, scope_outputs(frame))
+    |> put_scope(frame)
   end
 
   # An Implementation of own steps sees the response it is
@@ -4596,6 +4717,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
       {:respond, answer, %{} = extras} ->
         responded(step, frame, answer, extras)
 
+      {:return, value} ->
+        returned(step, frame, value)
+
       {:error, type, message} ->
         {:failed, plugin_error(step, frame, type, message, nil), frame}
 
@@ -4782,7 +4906,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   # A call step runs the callee's section for the current side on the
   # current message and exchange, one level deeper, on the caller's budget.
-  defp call_pipeline(step, _context, frame) do
+  defp call_pipeline(step, context, frame) do
     depth = Map.get(frame.ex, :call_depth, 0)
     callee_id = call_target(step)
 
@@ -4797,7 +4921,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
     else
       case CallTargets.fetch(tenant_of(frame), callee_id) do
         {:ok, callee} ->
-          run_callee(step, callee, frame, depth)
+          run_callee(step, callee, frame, depth, context)
 
         :error ->
           {:failed,
@@ -4815,6 +4939,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # the exchange: the callee's phase-neutral steps run then, and only then.
   # Kept with the choices' decisions, which outlive a phase.
   defp call_entry(step, section, frame) do
+    # `fresh_scope/2` clears a call's entries by this key's shape.
     key = "call-entry:#{section}:#{frame.scope}>#{Map.get(step, :path)}"
 
     case Map.fetch(frame.ex.decisions, key) do
@@ -4854,11 +4979,43 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   # A callee runs its Before, own Implementation steps and After; its
   # pivot, when it holds one, is skipped (`prepare/2`'s `call`).
-  defp run_callee(step, callee, frame, depth), do: run_callee_flow(step, callee, frame, depth)
+  defp run_callee(step, callee, frame, depth, context) do
+    # Each input holds at most what a variable may (`var_bytes/1`).
+    with {:ok, inputs} <- callee_inputs(step, frame, context),
+         :ok <- CallInputs.check_size(inputs, var_bytes(tenant_of(frame))),
+         {:ok, inputs} <- CallInputs.read_bodies(inputs) do
+      run_callee_flow(step, callee, frame, depth, inputs)
+    else
+      {:error, message} ->
+        {:failed, step_error(step, frame, "input_error", message), frame}
+    end
+  end
+
+  # The inputs the call passes (`Pipelines.CallInputs`), resolved in the
+  # caller: a script's `pipeline.call` gives them as values
+  # (`input_values`), a Call step as templates and locations.
+  defp callee_inputs(%{opts: %{input_values: %{} = values}}, _frame, _context),
+    do: {:ok, values}
+
+  defp callee_inputs(%{opts: %{inputs: [_ | _] = inputs}}, frame, context) do
+    view =
+      if head_phase?(frame),
+        do: head_view(frame, frame.msg),
+        else: body_view(frame, frame.body || {:inline, <<>>})
+
+    CallInputs.resolve(inputs, put_view_vars(view, context))
+  rescue
+    error in UnresolvedVariableError -> {:error, Exception.message(error)}
+  end
+
+  defp callee_inputs(_step, _frame, _context), do: {:ok, %{}}
 
   # The callee's sections run as a sub-flow of the caller's side, in the
-  # direction of that side (`prepare/2`'s `call`).
-  defp run_callee_flow(step, callee, frame, depth) do
+  # direction of that side (`prepare/2`'s `call`), with the inputs and a
+  # scope of their own: its step outputs are not the caller's, and the
+  # caller's inputs are there again after. Its result (`call_result/5`) is
+  # the Return step's value, or else what its last producing step made.
+  defp run_callee_flow(step, callee, frame, depth, inputs) do
     side = phase_side(frame.phase)
     {entry?, frame} = call_entry(step, side, frame)
     # A callee was not matched: it reads no path values, its caller's
@@ -4871,14 +5028,16 @@ defmodule ReactiveProxy.Pipelines.Runner do
         | pipeline: callee,
           section: :flow,
           outcomes: [],
-          scope: "#{frame.scope}>#{Map.get(step, :path)}",
+          scope: "#{frame.scope}>#{Map.get(step, :path)}#{Map.get(step, :call_seq)}",
           handler?: false,
-          ex: %{frame.ex | call_depth: depth + 1}
+          last_value: nil,
+          ex: frame.ex |> Map.put(:call_depth, depth + 1) |> Map.put(:input, inputs)
       }
       |> Map.put(:call_entry?, entry?)
       |> put_frame_path_params(%{})
+      |> fresh_scope(entry?)
 
-    {status, value, sub} = walk(callee_nodes(callee, side), sub)
+    {status, value, sub} = walk_nodes(callee_nodes(callee, side), sub)
 
     calls = Enum.reverse(sub.outcomes)
 
@@ -4890,7 +5049,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
             body: sub.body,
             content_type: sub.content_type,
             directives: merge_directives([frame.directives, sub.directives]),
-            ex: %{sub.ex | call_depth: depth}
+            ex: sub.ex |> Map.put(:call_depth, depth) |> Map.put(:input, call_input(frame))
         },
         caller_params
       )
@@ -4899,7 +5058,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
     case status do
       :cont ->
-        {:applied, frame, outcome(step, frame, :called, summary, nil) |> Map.put(:calls, calls)}
+        call_result(step, frame, sub.last_value, summary, calls)
+
+      :return ->
+        call_result(step, frame, value, summary, calls)
 
       :respond ->
         {:respond, value, frame,
@@ -4920,17 +5082,198 @@ defmodule ReactiveProxy.Pipelines.Runner do
     end
   end
 
+  # A call starts afresh: in the first phase its Call step runs in on its
+  # side (`call_entry/3`), what an earlier run of the same step left under
+  # the callee's scope, and the scopes of the calls it makes, goes: step
+  # outputs, choice decisions and call entries. In a later phase of the
+  # same call they are kept: the callee's body steps read what its head
+  # steps made, and its choices stay decided.
+  defp fresh_scope(sub, true = _entry?) do
+    scope = sub.scope
+    within? = &(&1 == scope or String.starts_with?(&1, scope <> ">"))
+
+    steps =
+      (Map.get(sub.ex, :steps) || %{})
+      |> Map.reject(fn {{_pipeline_id, call_scope}, _outputs} -> within?.(call_scope) end)
+
+    decisions =
+      Map.reject(sub.ex.decisions, fn
+        {{decision_scope, _node}, _branch} when is_binary(decision_scope) ->
+          within?.(decision_scope)
+
+        {"call-entry:" <> rest, _phase} ->
+          rest |> String.split(":", parts: 2) |> List.last() |> String.starts_with?(scope <> ">")
+
+        # The only scoped keys are a choice's (`visit_choice/2`) and a
+        # call's entry (`call_entry/3`); a new kind of decision keyed by
+        # scope must be added above, or a call keeps it from an earlier run.
+        _other ->
+          false
+      end)
+
+    %{sub | ex: %{Map.put(sub.ex, :steps, steps) | decisions: decisions}}
+  end
+
+  defp fresh_scope(sub, false = _entry?), do: sub
+
+  # The call's result is the Call step's `body` output (kept for the steps
+  # that read it, `keep_values/3`), written where its To rows say; among an
+  # Implementation's own steps, without rows, as the response body
+  # (`Plugins.Call`). No result writes nothing.
+  defp call_result(step, frame, result, summary, calls) do
+    # The result is the frame's last value too: a script's `pipeline.call`
+    # reads it there (`lua_call/4`).
+    frame = %{frame | last_value: result}
+
+    called = fn {:applied, frame, out} ->
+      {:applied, frame, %{out | outcome: :called} |> Map.put(:calls, calls)}
+    end
+
+    if is_nil(result) do
+      {:applied, frame, outcome(step, frame, :called, summary, nil) |> Map.put(:calls, calls)}
+    else
+      case result_for_rows(result, call_rows(step), step, frame) do
+        {:ok, result} -> write_call_result(step, frame, result, summary, called)
+        {:error, error} -> {:failed, error, frame}
+      end
+    end
+  end
+
+  defp write_call_result(step, frame, result, summary, called) do
+    values = %{"body" => result}
+    writes = Targets.writes(call_rows(step), values)
+    json_type = json_type(writes, result, frame)
+
+    written =
+      if head_phase?(frame),
+        do:
+          applied_head_writes(step, frame, frame.msg, %{
+            writes: writes ++ json_type_write(json_type),
+            summary: summary
+          }),
+        else:
+          applied_body_writes(
+            step,
+            frame,
+            frame.body || {:inline, <<>>},
+            summary,
+            if(json_type,
+              do: %{writes: writes, content_type: json_type},
+              else: %{writes: writes}
+            )
+          )
+
+    case keep_values(written, step, %{values: values}) do
+      {:applied, _frame, _out} = applied -> called.(applied)
+      {:failed, error, frame} -> {:failed, error, frame}
+    end
+  end
+
+  # A result the callee left as a spooled body (`Pipelines.Body`): a
+  # whole-body row takes the handle as it is; a row that needs the value
+  # (a variable, a header, a JSON path) reads it, within the variable cap.
+  defp result_for_rows({:file, _path, _size} = body, rows, step, frame) do
+    if Enum.all?(
+         rows,
+         &match?(%{to: %{in: kind, path: nil}} when kind in [:request_body, :response_body], &1)
+       ),
+       do: {:ok, body},
+       else: read_result(body, step, frame)
+  end
+
+  defp result_for_rows(result, _rows, _step, _frame), do: {:ok, result}
+
+  # A spooled result read into memory: at most the variable cap
+  # (`var_bytes/1`), as a step output is (`StepOutputs.check_size/3`).
+  defp read_result({:file, path, size} = body, step, frame) do
+    cap = var_bytes(tenant_of(frame))
+
+    if size > cap do
+      {:error,
+       step_error(
+         step,
+         frame,
+         "step_output_too_large",
+         "the called pipeline's result would hold #{size} bytes, over #{cap}"
+       )}
+    else
+      case File.read(path) do
+        {:ok, text} ->
+          {:ok, text}
+
+        {:error, reason} ->
+          Logger.error(
+            "Reading the spooled call result #{inspect(body)} failed: #{inspect(reason)}"
+          )
+
+          {:error,
+           step_error(
+             step,
+             frame,
+             "unavailable",
+             "the called pipeline's result could not be read"
+           )}
+      end
+    end
+  end
+
+  defp read_result(value, _step, _frame), do: {:ok, value}
+
+  defp call_rows(%{opts: %{targets: rows}}) when is_list(rows), do: rows
+  defp call_rows(_step), do: []
+
+  @content_type_header elem(
+                         Location.parse(%{"in" => "response_headers", "name" => "Content-Type"}),
+                         1
+                       )
+
+  # A JSON result (a map or a list) written as the whole response body
+  # makes it `application/json`, unless the response already says it is
+  # JSON of some kind (`application/problem+json`, a charset).
+  defp json_type(writes, result, frame) when is_map(result) or is_list(result) do
+    whole_body? = Enum.any?(writes, &match?({%{in: :response_body, path: nil}, _value}, &1))
+
+    if whole_body? and not json_content_type?(current_content_type(frame)),
+      do: "application/json"
+  end
+
+  defp json_type(_writes, _result, _frame), do: nil
+
+  defp json_type_write(nil), do: []
+  defp json_type_write(type), do: [{@content_type_header, type}]
+
+  defp json_content_type?(type) when is_binary(type),
+    do: String.contains?(String.downcase(type), "json")
+
+  defp json_content_type?(_none), do: false
+
+  # The response's Content-Type as the walk stands: the response being made
+  # in a request phase, the response's own after it.
+  defp current_content_type(frame) do
+    view =
+      if head_phase?(frame),
+        do: head_view(frame, frame.msg),
+        else: body_view(frame, frame.body || {:inline, <<>>})
+
+    case view.response && Location.read(@content_type_header, view) do
+      {:ok, type} -> type
+      _none -> if head_phase?(frame), do: nil, else: frame.content_type
+    end
+  end
+
   # ── pipeline.call from a script ────────────────────────────────────────
 
   # What a step's context offers for `pipeline.call` (`Plugins.Script`):
-  # `run.(target, state, time_left_ms)` runs pipeline `target` (an id or a
-  # name of the tenant) as a call step would, on the frame the step started
+  # `run.({target, inputs}, state, time_left_ms)` runs pipeline `target`
+  # (an id or a name of the tenant) with `inputs` (a map) as a call step
+  # would, on the frame the step started
   # with plus what earlier calls wrote (`state`), within the step's time
   # left (the callee's steps see no more budget than that), and returns
   # `{reply, state}`; the
-  # reply is `{:ok, %{view: view, current: current}}` (the exchange view
-  # after the call and the phase's message or body, plus, in a body phase,
-  # `content_type`, the body's as the callee left it) or `{:error, type,
+  # reply is `{:ok, %{view: view, current: current, result: result}}` (the
+  # exchange view after the call, the phase's message or body, the callee's
+  # result or nil, plus, in a body phase, `content_type`, the body's as the
+  # callee left it) or `{:error, type,
   # message}`. The plugin hands the final state back as `:calls_state` in
   # its result's extras, and the step goes on from that frame.
   defp call_handler(%{call?: true}, _frame), do: nil
@@ -4942,9 +5285,19 @@ defmodule ReactiveProxy.Pipelines.Runner do
     }
   end
 
-  defp lua_call(step, target, %{frame: frame} = state, time_left_ms) do
+  defp lua_call(step, {target, inputs}, %{frame: frame} = state, time_left_ms) do
     started = System.monotonic_time(:microsecond)
-    calling = Map.put(step, :opts, %{pipeline_id: target})
+
+    # Each call of the script's is a call of its own: fresh step outputs
+    # (`call_seq` in the callee's scope), the script's inputs as values.
+    # `outs` gains at least one entry per call, the call's own outcome (a
+    # failed one its nested outcomes too), so the number never repeats
+    # within the step.
+    calling =
+      step
+      |> Map.put(:opts, %{pipeline_id: target, input_values: inputs, targets: []})
+      |> Map.put(:call_seq, "#call-#{length(state.outs) + 1}")
+
     budget = budget_left(frame)
     cap = min(budget, time_left_ms * 1000)
 
@@ -4958,11 +5311,19 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
     case result do
       {:applied, sub, out} ->
-        sub = %{sub | outcomes: frame.outcomes}
-        {{:ok, call_view(sub)}, %{state | frame: sub, outs: [out | state.outs]}}
+        case read_result(sub.last_value, step, sub) do
+          {:ok, value} ->
+            reply = sub |> call_view() |> Map.put(:result, value)
+            sub = %{sub | outcomes: frame.outcomes, last_value: frame.last_value}
+            {{:ok, reply}, %{state | frame: sub, outs: [out | state.outs]}}
+
+          {:error, error} ->
+            sub = %{sub | outcomes: frame.outcomes, last_value: frame.last_value}
+            {{:error, error.type, error.message}, %{state | frame: sub, outs: [out | state.outs]}}
+        end
 
       {:respond, _answer, sub, out} ->
-        sub = %{sub | outcomes: frame.outcomes}
+        sub = %{sub | outcomes: frame.outcomes, last_value: frame.last_value}
 
         {{:error, "invalid_result",
           "pipeline #{inspect(target)} answered the request; a script's pipeline.call " <>
@@ -4970,7 +5331,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
       {:failed, error, sub} ->
         outs = Enum.reverse(sub.outcomes) ++ state.outs
-        sub = %{sub | outcomes: frame.outcomes}
+        sub = %{sub | outcomes: frame.outcomes, last_value: frame.last_value}
         type = call_failure_type(error.type, cap < budget)
         {{:error, type, error.message}, %{state | frame: sub, outs: outs}}
     end
@@ -5066,7 +5427,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       else
         case CallTargets.fetch(tenant_id, target) do
           {:ok, callee} ->
-            run_callee(step, callee, frame, depth)
+            run_callee(step, callee, frame, depth, %{})
 
           :error ->
             {:failed,

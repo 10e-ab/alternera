@@ -12,19 +12,48 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
   stored call to a pipeline the list does not have (deleted, or not
   readable) is shown as its id, and save refuses it.
 
+  **Inputs** (`inputs`, spec 056 S4): once a pipeline is chosen, one text
+  field per input it reads (`<prefix>-input-<name>`, the names the
+  pipeline editor computed with `Pipelines.CallInputs.refs/1` when it read
+  the list). A value typed there is stored as `%{"name" => name, "value"
+  => text}`, a template resolved in this exchange; an empty one removes
+  the input. An input stored with `from` (a place, set through the API)
+  shows that place as the field's placeholder and is kept until a value
+  replaces it. A stored input the pipeline no longer reads is shown too,
+  marked, so it can be cleared.
+
+  **To** (`targets`), the `TargetList` of the call's one output, `body`
+  (the called pipeline's result, `Plugins.Call.outputs/0`): none by
+  default, and left out of the settings while there are none: the result
+  is then only kept, for later steps to read. Among an Implementation's own
+  steps a row to Response body makes it the response.
+
+  Every change keeps the settings it does not touch.
+
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
-  `settings`, `errors`, `read_only`, `pipelines` (`%{id, name}` of the
-  tenant's other pipelines), `pipeline_id` (this pipeline's, nil when new),
-  `calls_back` (the ids of the pipelines that call this one back) and
-  `notify`. The choice goes to the pipeline editor with
+  `settings` (with the step's side in `direction`), `errors`, `read_only`,
+  `pipelines` (`%{id, name, inputs}` of the tenant's other pipelines),
+  `pipeline_id` (this pipeline's, nil when new), `calls_back` (the ids of
+  the pipelines that call this one back), `json_paths`, `name_hints` and
+  `notify`. The pipeline and the inputs report through `change`, the To
+  list through `targets`, `add_target` and `remove_target`. The settings
+  go to the pipeline editor with
   `PipelinesLive.Editor.notify_step_settings_changed/2`.
   """
   use ReactiveProxyWeb, :live_component
   require Logger
 
+  alias ReactiveProxy.Pipelines.CallInputs
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Plugins.Call
+  alias ReactiveProxy.Plugins.Location
   alias ReactiveProxyWeb.PipelinesLive.Editor
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker
+  alias ReactiveProxyWeb.PipelinesLive.Plugins.TargetList
+
+  @input_class "w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+  @select_class "px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
 
   @impl true
   def update(assigns, socket) do
@@ -37,6 +66,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
      |> assign_new(:pipelines, fn -> [] end)
      |> assign_new(:pipeline_id, fn -> nil end)
      |> assign_new(:calls_back, fn -> MapSet.new() end)
+     |> assign_new(:json_paths, fn -> %{} end)
+     |> assign_new(:name_hints, fn -> %{} end)
      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
   end
 
@@ -50,21 +81,53 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
   end
 
   def handle_event("change", params, socket) do
-    name = "#{socket.assigns.prefix}-pipeline"
+    %{prefix: prefix, settings: raw} = socket.assigns
+    pipeline = "#{prefix}-pipeline"
+    settings = settings(raw)
 
-    case Map.get(params, name) do
-      id when is_binary(id) ->
-        settings = if id == "", do: %{}, else: %{"pipeline_id" => id}
+    case {Map.get(params, "_target"), Map.get(params, pipeline)} do
+      # The select; a change event without `_target` is the select's too.
+      {target, id} when is_binary(id) and target in [nil, [pipeline]] ->
+        put_settings(socket, put_pipeline(settings, String.trim(id)))
 
-        if settings == current(socket.assigns.settings) do
-          {:noreply, socket}
-        else
-          Editor.notify_step_settings_changed(socket.assigns, settings)
-          {:noreply, assign(socket, :settings, settings)}
-        end
+      {[name], _id} when is_map_key(params, name) ->
+        input_change(socket, settings, name, Map.fetch!(params, name))
 
-      _ ->
+      _other ->
         Logger.warning("CallEditor ignored a change: #{inspect(Map.keys(params))}")
+        {:noreply, socket}
+    end
+  end
+
+  # A To row's output or location.
+  def handle_event("targets", params, socket) do
+    %{prefix: prefix, settings: raw} = socket.assigns
+    settings = settings(raw)
+
+    case TargetList.changed(params, prefix, rows(settings), side(settings), Call.outputs()) do
+      {:ok, rows} ->
+        put_settings(socket, put_rows(settings, rows))
+
+      :error ->
+        Logger.warning("CallEditor ignored a To row change: #{inspect(Map.keys(params))}")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("add_target", _params, socket) do
+    settings = settings(socket.assigns.settings)
+    put_settings(socket, put_rows(settings, TargetList.add(rows(settings), Call.outputs())))
+  end
+
+  def handle_event("remove_target", %{"row" => row}, socket) do
+    settings = settings(socket.assigns.settings)
+
+    case TargetList.remove(rows(settings), row) do
+      {:ok, rows} ->
+        put_settings(socket, put_rows(settings, rows))
+
+      :error ->
+        Logger.warning("CallEditor ignored remove_target #{inspect(row)}")
         {:noreply, socket}
     end
   end
@@ -74,19 +137,145 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
     {:noreply, socket}
   end
 
-  defp current(settings) when is_map(settings) do
-    case Map.get(settings, "pipeline_id", Map.get(settings, :pipeline_id)) do
-      id when is_binary(id) and id != "" -> %{"pipeline_id" => id}
-      _ -> %{}
+  # An input's field: only one the editor shows (the callee reads it, or
+  # it is stored).
+  defp input_change(socket, settings, field, value) when is_binary(value) do
+    name = String.replace_prefix(field, "#{socket.assigns.prefix}-input-", "")
+
+    if name != field and name in input_names(settings, socket.assigns.pipelines) do
+      put_settings(socket, put_input(settings, name, value))
+    else
+      Logger.warning("CallEditor ignored a change of #{field}")
+      {:noreply, socket}
     end
   end
 
-  defp current(_settings), do: %{}
+  defp input_change(socket, _settings, field, value) do
+    Logger.warning("CallEditor ignored a change of #{field} to #{inspect(value)}")
+    {:noreply, socket}
+  end
+
+  # The pipeline editor hears of a change only when the settings changed.
+  defp put_settings(socket, settings) do
+    if settings == settings(socket.assigns.settings) do
+      {:noreply, socket}
+    else
+      Editor.notify_step_settings_changed(socket.assigns, settings)
+      {:noreply, assign(socket, :settings, settings)}
+    end
+  end
+
+  defp put_pipeline(settings, ""), do: Map.delete(settings, "pipeline_id")
+  defp put_pipeline(settings, id), do: Map.put(settings, "pipeline_id", id)
+
+  # A value replaces the input of that name where it stands (a `from` one
+  # too), or is added at the end; an empty value removes it.
+  defp put_input(settings, name, value) do
+    inputs = inputs(settings)
+
+    inputs =
+      cond do
+        String.trim(value) == "" ->
+          Enum.reject(inputs, &(&1["name"] == name))
+
+        Enum.any?(inputs, &(&1["name"] == name)) ->
+          Enum.map(inputs, fn
+            %{"name" => ^name} -> %{"name" => name, "value" => value}
+            input -> input
+          end)
+
+        true ->
+          inputs ++ [%{"name" => name, "value" => value}]
+      end
+
+    if inputs == [], do: Map.delete(settings, "inputs"), else: Map.put(settings, "inputs", inputs)
+  end
+
+  # Every stored setting, string keys: a change keeps what it does not
+  # touch. `targets` only when it has rows.
+  defp settings(settings) when is_map(settings) do
+    settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
+    put_rows(settings, TargetList.rows(settings, Call.outputs()))
+  end
+
+  defp settings(_settings), do: %{}
+
+  defp selected(settings) do
+    case Map.get(settings, "pipeline_id") do
+      id when is_binary(id) and id != "" -> id
+      _ -> nil
+    end
+  end
+
+  defp inputs(%{"inputs" => inputs}) when is_list(inputs), do: Enum.filter(inputs, &is_map/1)
+  defp inputs(_settings), do: []
+
+  # The names the chosen pipeline reads (computed when the pipeline editor
+  # read the list).
+  defp callee_inputs(settings, pipelines) do
+    id = selected(settings)
+
+    case id && Enum.find(pipelines, &(&1.id == id)) do
+      %{} = pipeline -> Map.get(pipeline, :inputs, [])
+      _ -> []
+    end
+  end
+
+  # The fields shown: the callee's inputs, then the stored ones it does
+  # not read.
+  defp input_names(settings, pipelines) do
+    stored =
+      settings
+      |> inputs()
+      |> Enum.map(& &1["name"])
+      |> Enum.filter(&CallInputs.name?/1)
+
+    Enum.uniq(callee_inputs(settings, pipelines) ++ stored)
+  end
+
+  defp rows(settings), do: TargetList.rows(settings, Call.outputs())
+
+  defp put_rows(settings, []), do: Map.delete(settings, "targets")
+  defp put_rows(settings, rows), do: Map.put(settings, "targets", rows)
+
+  defp side(%{"direction" => "response"}), do: "response"
+  # The own Implementation steps, which may write the response.
+  defp side(%{"direction" => "answer"}), do: "answer"
+  defp side(_settings), do: "request"
+
+  defp empty_targets_note("answer"),
+    do:
+      "The result is only kept, for later steps to read: add a Response body row to make it the response."
+
+  defp empty_targets_note(_side),
+    do: "The result is only kept, for later steps to read: add a row to write it somewhere."
+
+  # A field's text and placeholder: a `from` input shows its place.
+  defp field(nil), do: {"", "(not passed)"}
+  defp field(%{"value" => value}) when is_binary(value), do: {value, "(not passed)"}
+
+  defp field(%{"from" => from}) do
+    case Location.parse(from) do
+      {:ok, location} -> {"", "Read from the #{Location.describe(location)}"}
+      {:error, _message} -> {"", "Read from a place"}
+    end
+  end
+
+  defp field(_input), do: {"", "(not passed)"}
 
   @impl true
   def render(assigns) do
-    selected = Map.get(current(assigns.settings), "pipeline_id")
+    settings = settings(assigns.settings)
+    selected = selected(settings)
     known? = Enum.any?(assigns.pipelines, &(&1.id == selected))
+    reads = callee_inputs(settings, assigns.pipelines)
+    stored = Map.new(inputs(settings), &{&1["name"], &1})
+
+    fields =
+      for name <- input_names(settings, assigns.pipelines) do
+        {value, placeholder} = field(Map.get(stored, name))
+        %{name: name, value: value, placeholder: placeholder, read?: name in reads}
+      end
 
     cycle? =
       is_binary(selected) and
@@ -97,7 +286,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
         selected: selected,
         known?: known?,
         cycle?: cycle?,
-        max_depth: Runner.max_call_depth()
+        max_depth: Runner.max_call_depth(),
+        fields: fields,
+        rows: rows(settings),
+        side: side(settings),
+        outputs: Call.outputs(),
+        location_hints:
+          LocationPicker.hints(assigns.name_hints || %{}, assigns.json_paths || %{}),
+        input_class: @input_class,
+        select_class: @select_class
       )
 
     ~H"""
@@ -105,7 +302,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
       <Editor.section_toggle id={@id} editing={@editing_in}>Configuration</Editor.section_toggle>
       <div id={"#{@id}-content"} class="mt-2 space-y-2 group-data-[collapsed]/code:hidden">
         <p class="text-xs text-gray-500 dark:text-gray-300">
-          Runs the chosen pipeline's steps on this exchange, on the side this step stands on. A called pipeline holds no Continue or Upstream step. Its host pattern, conditions and priority do not apply to the call; its failures are this step's.
+          Runs the chosen pipeline's steps on this exchange, on the side this step stands on. A called pipeline may hold a Continue or Upstream step; the call skips it. Its host pattern, conditions and priority do not apply to the call; its failures are this step's.
         </p>
         <div>
           <label
@@ -163,8 +360,71 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
             Calls back into this pipeline, directly or through the pipelines it calls. Cycles are allowed; a request that keeps looping fails with depth_exceeded once calls nest {@max_depth} deep.
           </span>
         </p>
+        <div :if={@selected} id={"#{@prefix}-inputs"} class="space-y-1.5">
+          <span class="block text-xs font-medium text-gray-700 dark:text-gray-300">Inputs</span>
+          <p
+            :if={@fields == []}
+            id={"#{@prefix}-inputs-empty"}
+            class="text-xs text-gray-500 dark:text-gray-300"
+          >
+            The pipeline reads no input.
+          </p>
+          <div
+            :for={field <- @fields}
+            id={"#{@prefix}-input-#{field.name}-row"}
+            class="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-x-2 items-center"
+          >
+            <label
+              for={"#{@prefix}-input-#{field.name}"}
+              class="text-xs font-mono text-gray-700 dark:text-gray-300 truncate"
+            >
+              {field.name}
+            </label>
+            <div>
+              <input
+                type="text"
+                id={"#{@prefix}-input-#{field.name}"}
+                name={"#{@prefix}-input-#{field.name}"}
+                value={field.value}
+                placeholder={field.placeholder}
+                autocomplete="off"
+                spellcheck="false"
+                phx-change="change"
+                phx-debounce="300"
+                phx-target={@myself}
+                class={[@input_class, "font-mono"]}
+              />
+              <p
+                :if={not field.read?}
+                id={"#{@prefix}-input-#{field.name}-unread"}
+                class="mt-0.5 text-xs text-amber-700 dark:text-amber-300"
+              >
+                The pipeline does not read this input: clear it to drop it.
+              </p>
+            </div>
+          </div>
+          <p class="text-xs text-gray-500 dark:text-gray-300">
+            Values are templates resolved in this exchange, such as <code class="font-mono">{template_example()}</code>; the called pipeline reads them as <code class="font-mono">{input_example()}</code>. An empty value is not passed.
+          </p>
+        </div>
+
+        <TargetList.list
+          prefix={@prefix}
+          rows={@rows}
+          outputs={@outputs}
+          side={@side}
+          errors={@errors}
+          hints={@location_hints}
+          target={@myself}
+          input_class={@input_class}
+          select_class={@select_class}
+          empty_note={empty_targets_note(@side)}
+        />
       </div>
     </div>
     """
   end
+
+  defp template_example, do: "${path}"
+  defp input_example, do: "${input.<name>}"
 end

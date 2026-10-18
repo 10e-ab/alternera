@@ -2,7 +2,9 @@ defmodule ReactiveProxy.Plugins.Call do
   @moduledoc """
   Runs another pipeline of the tenant on the current exchange.
 
-      %{"pipeline_id" => "0192…"}
+      %{"pipeline_id" => "0192…",
+        "inputs" => [%{"name" => "item_number", "value" => "${path.id}"}],
+        "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "part"}}]}
 
   The runner runs the call itself (`Pipelines.Runner`): the called
   pipeline's Before, own Implementation steps and After, in that order
@@ -20,6 +22,19 @@ defmodule ReactiveProxy.Plugins.Call do
   `not_found`; calls nest at most `Runner.max_call_depth/0` deep, a deeper
   one fails with `depth_exceeded`. Cycles are allowed.
 
+  `inputs` (`Pipelines.CallInputs`) are resolved in the caller before the
+  callee runs, each a `value` template or a `from` location; the callee
+  reads them as the `input` location, `${input.<name>}` and the `input`
+  condition. The callee's result, what its Return step names or else the
+  default output of the last step that produced one, is this step's `body`
+  output: kept for later steps that read it, and written where its
+  `targets` rows say; with none it is only kept. Among an Implementation's
+  own steps a row to `response_body` makes the result the response, so an
+  endpoint can be one Call step. A JSON result (a map or a list) written as the whole response
+  body makes the response `application/json`, unless its Content-Type
+  already names JSON. Each call has fresh step outputs; the callee reads none of
+  the caller's, and the caller none of the callee's.
+
   The id is kept, so renaming the callee does not break the call; exports
   carry the callee's name next to it and imports remap it
   (`ExportImport`). Deleting a pipeline another one calls is refused.
@@ -27,27 +42,67 @@ defmodule ReactiveProxy.Plugins.Call do
 
   use ReactiveProxy.Plugin,
     id: "call",
+    directional: true,
     name: "Call pipeline",
     description:
       "Runs another pipeline's Before, own Implementation steps and After (its Continue or Upstream is skipped) on the current exchange, in the current phase; its failures are this step's.",
     feature: nil
 
+  alias ReactiveProxy.Pipelines.CallInputs
+  alias ReactiveProxy.Pipelines.Targets
+  alias ReactiveProxy.Plugins.Location
+
+  @keys ~w(pipeline_id pipeline_name inputs targets target direction)
+
+  @impl true
+  def outputs do
+    [
+      %{
+        name: "body",
+        label: "Result",
+        description:
+          "What the called pipeline's Return step names, or else what its last producing step made",
+        kind: :body,
+        keyed?: false,
+        default?: true
+      }
+    ]
+  end
+
   @impl true
   def init(%{"pipeline_id" => id} = settings) when is_binary(id) do
-    case {String.trim(id), Map.keys(settings) -- ["pipeline_id", "pipeline_name"]} do
-      {"", _keys} ->
+    access = access(Map.get(settings, "direction"))
+
+    with {:id, id} when id != "" <- {:id, String.trim(id)},
+         [] <- Map.keys(settings) -- @keys,
+         {:ok, inputs} <- CallInputs.parse(Map.get(settings, "inputs"), access),
+         {:ok, targets} <- targets(settings, access) do
+      {:ok, %{pipeline_id: id, inputs: inputs, targets: targets}}
+    else
+      {:id, ""} ->
         {:error, ["a call names the pipeline it runs (pipeline_id)"]}
 
-      {id, []} ->
-        {:ok, %{pipeline_id: id}}
-
-      {_id, unknown} ->
+      [_ | _] = unknown ->
         {:error, ["unknown Call setting(s): #{Enum.join(Enum.sort(unknown), ", ")}"]}
+
+      {:error, message} ->
+        {:error, [message]}
     end
   end
 
   def init(%{} = _settings), do: {:error, ["a call names the pipeline it runs (pipeline_id)"]}
   def init(_settings), do: {:error, ["Call settings must be an object"]}
+
+  defp access("response"), do: :response
+  defp access("answer"), do: :answer
+  defp access(_request), do: :request
+
+  defp targets(settings, access) do
+    case Targets.parse(Map.take(settings, ["targets", "target"]), outputs(), access) do
+      {:ok, rows} -> {:ok, rows}
+      {:error, message} -> {:error, "targets: #{message}"}
+    end
+  end
 
   # Every phase: the callee's steps decide what runs; the runner asks the
   # callee whether a phase is needed (`Runner.needs_phase?/2`).
@@ -85,7 +140,39 @@ defmodule ReactiveProxy.Plugins.Call do
         type: :string,
         required: true,
         description: "The id of the pipeline to run (a pipeline of the same tenant)."
-      }
+      },
+      %{
+        key: "inputs",
+        type: :list,
+        required: false,
+        description:
+          "The inputs the called pipeline reads (`input`, `${input.<name>}`): each an object with a `name` and either a `value` (a template, resolved here) or `from` (a location of this exchange).",
+        item: %{
+          fields: [
+            %{
+              key: "name",
+              type: :string,
+              required: true,
+              description: "The input's name: a letter or _ first, then letters, digits and _."
+            },
+            %{
+              key: "value",
+              type: :string,
+              required: false,
+              description: "A template resolved in this pipeline, instead of `from`."
+            },
+            Location.schema_field(
+              "from",
+              "A place of this exchange read, instead of `value`.",
+              false
+            )
+          ]
+        }
+      },
+      Targets.schema_field(
+        outputs(),
+        "Without rows the result is only kept; among an Implementation's own steps a row to `response_body` makes it the response."
+      )
     ]
   end
 

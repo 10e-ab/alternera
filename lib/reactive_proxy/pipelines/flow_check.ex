@@ -61,6 +61,7 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
 
   require Logger
 
+  alias ReactiveProxy.Pipelines.CallInputs
   alias ReactiveProxy.Pipelines.Condition
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Matcher
@@ -780,6 +781,9 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
       type == "step" ->
         step_condition_error(condition)
 
+      type == "input" ->
+        input_condition_error(condition)
+
       type == "response_status" ->
         status_condition_error(condition, side)
 
@@ -819,6 +823,12 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
       true ->
         nil
     end
+  end
+
+  defp input_condition_error(condition) do
+    if CallInputs.name?(condition["name"]),
+      do: var_condition_error(Map.put(condition, "name", "input")),
+      else: "an input condition needs the input's name"
   end
 
   defp step_condition_error(condition) do

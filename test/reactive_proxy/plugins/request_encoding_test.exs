@@ -138,12 +138,24 @@ defmodule ReactiveProxy.Plugins.RequestEncodingTest do
     assert_received {:result, %{status: :error, error: %{type: "unsupported_encoding"}}}
   end
 
-  test "as the last producing step of a pivotless flow: the decoded body, no Content-Encoding" do
+  test "as a pivotless flow's response: the decoded body, no Content-Encoding" do
     backend("gzip", :zlib.gzip(@json))
+
+    answer_rows = [
+      %{"output" => "body", "to" => %{"in" => "response_body"}},
+      %{"output" => "status", "to" => %{"in" => "response_status"}},
+      %{
+        "output" => "headers",
+        "key" => "content-type",
+        "to" => %{"in" => "response_headers", "name" => "Content-Type"}
+      }
+    ]
 
     pipeline =
       %{id: "p", name: "p", tenant_id: "t"}
-      |> Map.merge(Runner.prepare(%{flow: [step([])]}, %{tenant_id: "t", pipeline_id: "p"}))
+      |> Map.merge(
+        Runner.prepare(%{flow: [step(answer_rows)]}, %{tenant_id: "t", pipeline_id: "p"})
+      )
 
     {next, applied, false} = Runner.cascade_step(pipeline, @request)
     {request, _applied} = Runner.finish_cascade(next, [applied])

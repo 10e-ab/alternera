@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   require Logger
   alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Matching
+  alias ReactiveProxy.Pipelines.CallInputs
   alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Plugins.JsonPath
@@ -189,7 +190,7 @@ defmodule ReactiveProxy.Pipelines.Matcher do
     end
   end
 
-  @node_condition_types ~w(var step response_status response_header error)
+  @node_condition_types ~w(var step input response_status response_header error)
 
   # What each head condition type reads and the operators its clause
   # below tells apart; any other operator is read as `equals`. Kept here,
@@ -278,8 +279,9 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   Whether every condition of a `choice` branch or a `try` catch holds
   (`Pipelines.Runner`). `subject` holds what they read: `:request`,
   `:response` (nil before the response), `:vars`, `:steps` (the current
-  scope's step outputs, `Pipelines.StepOutputs`) and `:error` (nil outside
-  a catch or On error). An empty list holds.
+  scope's step outputs, `Pipelines.StepOutputs`), `:input` (the inputs of
+  the call the pipeline runs in, `Pipelines.CallInputs`) and `:error` (nil
+  outside a catch or On error). An empty list holds.
 
   The pipeline match's types read the request as `matches?/2` does; a body
   condition never holds here (they are refused at save: a branch reads
@@ -295,6 +297,10 @@ defmodule ReactiveProxy.Pipelines.Matcher do
       `output`, an optional `key` (a header, a named output) or `path`
       inside it, then `operator` and `value` as for `var`; a step that did
       not run is absent;
+    * `input` — an input of the call the pipeline runs in
+      (`Pipelines.CallInputs`): `name`, an optional `path` inside it, then
+      `operator` and `value` as for `var`; an input not passed, and every
+      input outside a call, is absent;
     * `response_status` — `operator` (`equals`, `in_list`, `class` like
       `"5xx"`, `range` like `"500-599"`), `value`; never holds without a
       response;
@@ -352,6 +358,17 @@ defmodule ReactiveProxy.Pipelines.Matcher do
         Map.get(subject, :steps),
         {Map.get(condition, "id"), Map.get(condition, "output")},
         segments
+      )
+
+    compare_value(condition, found)
+  end
+
+  defp evaluate_node_condition(%{"type" => "input"} = condition, subject) do
+    found =
+      CallInputs.fetch(
+        Map.get(subject, :input),
+        Map.get(condition, "name"),
+        JsonPath.segments(Map.get(condition, "path"))
       )
 
     compare_value(condition, found)

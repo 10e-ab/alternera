@@ -6,7 +6,8 @@ defmodule ReactiveProxy.Plugins.Template do
   `${var.<name>}` from the view's variables (`${var.<name>.<path>}` a value inside one), `${error.<name>}` from the
   error a catch or On error handles, `${steps.<id>.<output>}` from the
   view's step outputs (`Pipelines.StepOutputs`, with an optional key or
-  path after it), and the request's `${method}`,
+  path after it), `${input.<name>}` from the inputs of the call the
+  pipeline runs in (`Pipelines.CallInputs`), and the request's `${method}`,
   `${path}`, `${client_ip}`, `${request_id}` and `${timestamp}`, a value
   of the pipeline's path template, `${path.<name>}` (`Pipelines.PathParams`),
   and
@@ -32,6 +33,7 @@ defmodule ReactiveProxy.Plugins.Template do
       |> Map.put(:pipeline_vars, Map.get(view, :vars) || %{})
       |> Map.put(:pipeline_error, Map.get(view, :error))
       |> Map.put(:pipeline_steps, Map.get(view, :steps))
+      |> Map.put(:pipeline_input, Map.get(view, :input))
       |> Map.put(:tenant_vars, Map.get(view, :tenant_vars))
       |> Map.put(:allow_secret?, Keyword.get(opts, :allow_secret?, true))
 

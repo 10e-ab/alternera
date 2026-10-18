@@ -379,11 +379,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
 
   defp side(_settings), do: "request"
 
-  # What a Request with no To row does: among an Implementation's own steps
-  # its response is the one the flow makes; elsewhere it only keeps its
-  # outputs for the steps after it (`Pipelines.StepOutputs`).
+  # What a Request with no To row does, in every section: it only keeps its
+  # outputs for the steps after it (`Pipelines.StepOutputs`). Among an
+  # Implementation's own steps rows to the response make it the response.
   defp empty_targets_note("answer"),
-    do: "No target: the call's status, body and Content-Type are the response this flow makes."
+    do:
+      "No target: nothing is written, and the call's body, status and headers are kept " <>
+        "for the steps after it to read (Step output). To answer with the call, add rows " <>
+        "to Response body, Response status and a Content-Type Response header."
 
   defp empty_targets_note(_side),
     do:

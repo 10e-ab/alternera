@@ -1411,7 +1411,8 @@ exchange (`t:building/0`, carried in `:pipeline_state` from the request
 head to the request body phase): its steps see it as the response
 (`with_building/2`), write it through response targets
 (`Location.allowed/3` admits them for `:answer`; a Script's default target
-and a Request with no rows write there), and the last step that changed
+writes there, a Request or a Call only through its rows: with none it
+keeps its outputs), and the last step that changed
 it is recorded (`note_building/3`). When the request side ends,
 `building_answer/2` turns it into a `:respond` stop through
 `check_answer/1` (status 200 when none was written, the content type from
@@ -1477,16 +1478,78 @@ phase the Call step runs in on its side of the exchange
 in the body phase (inside a choice that waits) runs it there. The
 callee's match, pivot, On error and deadline do not apply. A missing or disabled callee fails with `not_found`.
 
-Lua's `pipeline.call(name)` goes through the same function. The runner
+A Call step's `inputs` (`Pipelines.CallInputs`, parsed by `Call.init/1`,
+each a `value` template or a `from` location the caller's side may read)
+are resolved before the walk, against the caller's view, before the
+callee's frame drops the caller's path values, so `${path.id}` and
+`{"in": "path"}` read the caller's (`callee_inputs/3`; an unreadable
+location, a template that does not resolve, or a value over the
+variable cap, `var_bytes/1`, as `CallInputs.check_size/2` measures it,
+a spooled body by its length, fails the step with `input_error`; a body
+within it is then read, `CallInputs.read_bodies/1`), and the callee frame's
+exchange gets them as `ex.input`. Every view (`put_scope/2`) and the
+choice and catch subject carry `ex.input` as `input`, which the `input`
+location (`Location.read/2`, read only), `${input.<name>[.<path>]}`
+(`HttpUtils`, from `data[:pipeline_input]`, in the same last pass as
+`${steps.…}` so neither's value is read as the other's placeholder), the
+`input` node condition (`Matcher`) and a Script's `input` global
+(`Script.Lua`, an empty table outside a call) read. After the walk the
+caller's own `ex.input` is put back, so a callee never sees the inputs of
+its caller's caller. The callee's scope is `"<caller scope>><Call step
+path>"` (plus `"#call-<n>"` for the n-th `pipeline.call` of one script
+step). In the call's entry phase (`call_entry/3`) `fresh_scope/2` drops
+what an earlier run of the same step left under that scope and the scopes
+below it (step outputs, choice decisions, call entries), so each call
+starts with no step outputs; a later phase of the same call keeps them,
+so the callee's body steps read what its head steps made.
+
+The callee is walked with `walk_nodes/2`, which passes on a status
+`walk/2` turns into the end of the section: `{:return, value, frame}`,
+from a Return step (`Plugins.Return`, any-phase, `{:return, value}` from
+each callback; `returned/3`), which stops every container around it. A
+Return in a pipeline that is not being called therefore ends its side's
+walk: in Before the pivot still runs, among an Implementation's own steps
+`building` holds what the steps before it wrote. The call's result is the
+Return's value or, without one, `frame.last_value`: the `body` value of
+the last step that produced one. `with_call_results/1` marks every step
+of the `call` lists `result?` (and gives a Request `keep_body?`, so its
+body is read for the result), and `keep_values/3` puts such a step's
+`body` value on the frame (`note_last_value/3`) before the `reads_of`
+filter; a spooled body stays a handle, unread. `call_result/5` hands a
+handle as it is to whole-body rows, and reads it for any other row, or
+for a script's `pipeline.call`, only within the variable cap
+(`read_result/3`: `step_output_too_large` over it, `unavailable` when the
+file cannot be read). `call_result/5` makes the result the Call step's `body` value
+(`keep_values/3`, kept only when a later step reads it) and writes it
+where the step's To rows say (`Targets.writes/2`, through the head or
+body write path of the phase); with no rows the result is only kept.
+Among an Implementation's own steps a row `body` to `response_body`
+writes the response being made (`building`), so a pivotless flow whose
+only step is such a Call answers with the callee's result. A map or list
+result written as the whole response body adds `Content-Type:
+application/json` (`json_type/3`: a head write in a head phase, the
+body's `content_type` in a body phase), unless the response's
+Content-Type already contains `json`. A callee that
+answers (a Respond) still answers the exchange. `ValidateSections` warns
+about a Return in a pipeline no other calls, and about an input the
+callee reads (`CallInputs.refs/1`) that no Call step calling it passes
+(`Callers.passed_inputs/1`; a script caller passes a table it cannot
+read, so then it says nothing). A module compiled before these settings
+existed holds Call options without `inputs` and `targets`, which run as
+none.
+
+Lua's `pipeline.call(name[, inputs])` goes through the same function. The runner
 gives every step's context a `call_pipeline` handler (`call_handler/2`):
 a state, the frame the step started with, and a function that runs a
 call on it within a time cap. `Script.Sandbox.run_with_calls/5` puts the
 asking process and a reference in the Lua environment; the worker sends
-`{:call_pipeline, ref, worker, name}` and waits; the asking process,
-blocked in its receive for the result, runs the handler (refusing once
-the step's wall clock is spent, and capping the callee's budget at the
-step's time left), replies `{ref, :call_reply, {:ok, env}}` with the
-`req`, `res` and `vars` the script reads from then on, or
+`{:call_pipeline, ref, worker, {name, inputs}}` (the inputs table read as
+JSON, `input_values` in the calling step's options) and waits; the
+asking process, blocked in its receive for the result, runs the handler
+(refusing once the step's wall clock is spent, and capping the callee's
+budget at the step's time left), replies `{ref, :call_reply, {:ok, env}}`
+with the `req`, `res` and `vars` the script reads from then on and the
+call's `result`, which `pipeline.call` returns (`true` when it is nil), or
 `{:error, message}`, which `Script.Lua` raises in the script. The script
 returns its handler state as `:calls_state` in the result's extras, and
 the runner continues from that frame, the step's own write applied on

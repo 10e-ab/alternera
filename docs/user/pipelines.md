@@ -86,7 +86,8 @@ changes nothing.
 | Configuration | `configuration` | Replaces the tenant's retry policy, read timeout, upstream protocol, spool threshold, large-body recording, recording or response decompression, or adds to its redaction, for the requests the pipeline matches | `configuration_plugin` |
 | Respond       | `respond`       | Answers the request with a status, headers and a body of its own; the upstream is not asked, or its response is replaced | none |
 | Fail          | `fail`          | Stops its side with an error of the type and message you give, for a try or On error to handle | none |
-| Call pipeline | `call`          | Runs another pipeline's Before, own Implementation steps and After on the current exchange | none |
+| Call pipeline | `call`          | Runs another pipeline's Before, own Implementation steps and After on the current exchange, with inputs, and gives its result | none |
+| Return        | `return`        | Ends a called pipeline's steps with the result its Call step gets | none |
 | Continue      | `continue`      | An Implementation: the next matched pipeline runs, then the upstream; After runs on the response that comes back | none |
 | Upstream      | `upstream`      | An Implementation that calls the site's upstream now, skipping inner pipelines; After runs on its response | none |
 
@@ -362,10 +363,11 @@ An Implementation of the pipeline's own steps is a plain service: its
 steps make the response and nothing is forwarded, not even on a site
 with an upstream, and no inner pipeline runs. The response is what its
 steps write to **Response body**, **Response status** and **Response
-headers**. A step that produces something writes it there by default: a
-[Request](#as-the-response) step its status, its body and its
-`Content-Type`, a [Script](#the-script-plugin) what it returns (with its
-content type). The status is `200` when no step set one. An
+headers**. A [Script](#the-script-plugin) writes what it returns there
+by default (with its content type). A [Request](#as-the-response) or a
+[Call pipeline](#inputs-and-the-result) step writes there only through
+its To rows: with none it keeps its outputs for the steps after it. The
+status is `200` when no step set one. An
 Implementation whose steps wrote nothing fails with `no_response`, which
 [On error](#on-error) can answer; the editor notes, and a save warns,
 when no step of the Implementation can make a response. The response is
@@ -419,7 +421,7 @@ one from **Add condition...**.
 The steps after the choice run either way. Branch conditions are the
 pipeline's [conditions](#conditions) without the body ones (read a body
 value into a variable with a body step and branch on the variable),
-plus five of their own. A **Request
+plus six of their own. A **Request
 Headers** condition reads the request's headers on either side and in
 On error too; to branch on what came back, use **Response Header**.
 
@@ -427,6 +429,7 @@ On error too; to branch on what came back, use **Response Header**.
 |-----------|-----------|---------|
 | Variable | a [variable](#sources-targets-and-variables), or with a **Path** a value inside it, `equals`, `not_equals`, `contains` or matches (`regex`) a value, `exists`, or is there and `not_empty` (not `""`, `[]` or `{}`); one that is not text is compared as its JSON | `{"type": "var", "name": "order", "path": "customer.tier", "operator": "equals", "value": "gold"}` |
 | Step output | an earlier step's [output](#step-outputs), with a **Key** (a header, a named output) or a **Path** inside it, with the operators of a variable; a step that did not run is absent | `{"type": "step", "id": "tech-class", "output": "body", "path": "value", "operator": "not_empty"}` |
+| Input | in a called pipeline, an [input](#inputs-and-the-result) its Call step passed, with an optional **Path** inside it, with the operators of a variable; an input not passed is absent | `{"type": "input", "name": "skip_package_parts", "operator": "equals", "value": "true"}` |
 | Response status | in After, in a catch of the try around the pivot, or in On error: the status `equals` one, is `in_list` (`"400, 404"`), in a `class` (`"5xx"`) or a `range` (`"500-599"`) | `{"type": "response_status", "operator": "class", "value": "5xx"}` |
 | Response header | in After, in a catch of the try around the pivot, or in On error: a response header, named in any case, `equals`, `not_equals`, `contains` or matches (`regex`) a value, or `exists`; a header sent more than once is its values joined with `, ` | `{"type": "response_header", "name": "content-type", "operator": "contains", "value": "xml"}` |
 | Error | in a catch or On error: the error's `type`, `message`, `status`, `step_id` or `attempt`, or with `outputs` and a `key` a value the failed step's To rows selected ([Request](#statuses-errors-and-retries)), or `step`, `request` or `response` with an optional `path` inside it ([the error's details](#the-errors-details)), with the operators of a variable | `{"type": "error", "name": "response", "path": "status", "operator": "equals", "value": "429"}` |
@@ -710,6 +713,7 @@ needs one, a name or a JSON path:
 | Error | in a catch or On error, the error handled: `type`, `message`, `status`, `step_id` or `attempt`; read only | `{"in": "error", "name": "type"}` |
 | Step output | an earlier step's [output](#step-outputs), with an optional `key` or `path`; read only | `{"in": "steps", "id": "langs", "output": "headers", "key": "etag"}` |
 | Path parameter | a value of the pipeline's [path template](#path-templates), by name; read only | `{"in": "path", "name": "id"}` |
+| Input | in a called pipeline, an [input](#inputs-and-the-result) its Call step passed, with an optional `path`; read only, missing when not passed | `{"in": "input", "name": "item_number"}` |
 
 A header or query parameter sent more than once reads as its values
 joined with `, `. All the query parameters, or all of a message's
@@ -1091,7 +1095,8 @@ A save is refused for a template the proxy cannot read (`/a/{}`,
 for a second template condition in the same pipeline, and for a step
 that reads a parameter the template does not name. The values belong to
 the pipeline whose template matched: a pipeline inside it reads its own,
-and a pipeline it [calls](#the-call-pipeline-plugin) reads none.
+and a pipeline it [calls](#the-call-pipeline-plugin) reads none; the
+caller passes a value on as an [input](#inputs-and-the-result).
 
 ### Answering 405 when the path takes another method
 
@@ -2181,7 +2186,21 @@ pipeline.call("tax")
 return req.headers["x-tax"]
 ```
 
-It returns `true`. A failure of the called pipeline is raised as a Lua
+A table as the second argument passes inputs, which the called pipeline
+reads as [its inputs](#inputs-and-the-result), and the call returns the
+called pipeline's result (a table when it is JSON):
+
+```lua
+local part = pipeline.call("get item", {item_number = req.path_params.id})
+return part.PartNo
+```
+
+A called pipeline with no result returns `true`, so `if
+pipeline.call("tax") then … end` works either way. In a called pipeline
+a script reads its inputs from the global `input` (`input.item_number`,
+`nil` when the caller did not pass it; empty outside a call).
+
+A failure of the called pipeline is raised as a Lua
 error naming the pipeline and its message; a script that does not catch
 it with `pcall` fails with the called pipeline's error type. The call
 counts against the step's time, and one made after it is spent is
@@ -2584,6 +2603,84 @@ not, so deleting the pipeline is not refused for it. The MCP tool
 `get_pipeline` and the API's `callers` field list a pipeline's callers
 before a delete is tried ([Using MCP](mcp.md#building-a-pipeline-from-a-program)).
 
+### Inputs and the result
+
+A Call step can pass **inputs** and gets the called pipeline's
+**result** back:
+
+```json
+{"plugin": "call", "settings": {
+  "pipeline_id": "0192f0c4-…",
+  "inputs": [{"name": "item_number", "value": "${path.id}"},
+             {"name": "who", "from": {"in": "request_headers", "name": "X-User"}}],
+  "targets": [{"output": "body", "to": {"in": "vars", "name": "part"}}]}}
+```
+
+Each input has a name and either a `value`, a template, or `from`, a
+[source](#sources-targets-and-variables); both are read in the calling
+pipeline before the call. The called pipeline reads an input as the
+source `{"in": "input", "name": "item_number"}`, as `${input.item_number}`
+in a template (`${input.item_number.<path>}` inside a JSON value), as an
+`input` condition in a choice or catch, and as `input.item_number` in a
+script. An input holds at most what a variable may; a larger value, or
+a source that cannot be read, fails the Call step with `input_error`.
+An input the Call step did not pass reads as missing. A called
+pipeline sees only the inputs its own caller passed, never those of the
+pipeline that called its caller. That includes [path
+parameters](#path-templates): a called pipeline reads none of its
+caller's, so the caller passes one on as an input (`"value":
+"${path.id}"`).
+
+In the editor, once a pipeline is chosen, the Call step lists the inputs
+that pipeline reads, one field each, for a template.
+
+The **result** is what the called pipeline's
+[Return](#the-return-plugin) step names or, without one, the output of
+its last step that produced one: a Request's body, a Script's or
+Transform's result. It is the Call step's `body`
+[output](#step-outputs), so later steps read it as `${steps.<id>.body}`,
+and its To rows (`targets`) write it where they say; with no rows it is
+only kept. Among an Implementation's own steps a row to the response
+body makes the result the response:
+
+```json
+"targets": [{"output": "body", "to": {"in": "response_body"}}]
+```
+
+An endpoint can therefore be one Call step, and the After of the
+pipelines around it runs on that response. A result that is JSON (a
+Script's table, a Request's JSON body) written as the whole response
+body gives the response `Content-Type: application/json`, unless it
+already names a JSON type; a text result leaves the Content-Type as it
+is.
+
+Each call starts with no step outputs: the called pipeline does not see
+the caller's, nor those of an earlier call to it, and the caller does not
+see the called pipeline's. The save of a called pipeline warns about an
+input that no Call step calling it passes.
+
+## The Return plugin
+
+A **Return** step ends a called pipeline's steps with a result:
+
+```json
+{"plugin": "return", "settings": {"from": {"in": "steps", "id": "canonical", "output": "body"}}}
+{"plugin": "return", "settings": {"value": "part ${input.item_number}"}}
+```
+
+`from` reads a [source](#sources-targets-and-variables), `value` is a
+template; a step has one of the two. The value is the result of the
+[Call pipeline](#inputs-and-the-result) step that ran the pipeline, and
+no step after the Return runs: not the rest of its section, nor the
+sections after it.
+
+In a pipeline that no other pipeline calls, a Return only ends the steps
+of its side: in Before the Continue or Upstream still runs, and among an
+Implementation's own steps the response is what the steps before it
+wrote (nothing written fails with `no_response`). Its value is not used
+there, and saving such a pipeline warns about it; use
+[Respond](#the-respond-plugin) to answer.
+
 ## The Request plugin
 
 A **Request** step calls an HTTP or HTTPS service and writes its
@@ -2749,13 +2846,23 @@ the step's own headers give them is replaced. With **Never** a
 
 ### As the response
 
-Among the Implementation's [own steps](#an-implementation-of-its-own) a
-Request step with no To row writes its call's response as the response
-the pipeline makes: its
-status, its body and its `Content-Type`, and no other header of the
-service's (`Server`, `Alt-Svc` and the like belong to the service, not to
-your API). A To row decides where its output goes instead. Elsewhere a
-Request step with no To row makes its call and keeps nothing.
+A Request step with no To row makes its call and writes nothing, in
+every section: its body, status and headers are kept as its
+[outputs](#step-outputs) for the steps after it. A check whose answer
+only a later step reads (a health check, say) therefore needs no row.
+Among the Implementation's [own steps](#an-implementation-of-its-own),
+To rows make the call's response the response the pipeline makes:
+
+```json
+"targets": [
+  {"output": "body", "to": {"in": "response_body"}},
+  {"output": "status", "to": {"in": "response_status"}},
+  {"output": "headers", "key": "content-type", "to": {"in": "response_headers", "name": "Content-Type"}}
+]
+```
+
+Copy only the headers you mean to: `Server`, `Alt-Svc` and the like
+belong to the service, not to your API.
 
 A status outside **Success statuses** is still an `http_status` error, so
 the pipeline's [On error](#on-error) and those of the pipelines outside it

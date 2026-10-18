@@ -78,7 +78,13 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
      "What an earlier step of the same pipeline left (read only); a step that did not run reads as missing. Variables share a value between pipelines."},
     {"path", %{in: :path, name: "id"},
      %{"name" => "a parameter the pipeline's path template names: {id} in /orders/{id}"},
-     "A parameter of the pipeline's path template, percent-decoded (read only)."}
+     "A parameter of the pipeline's path template, percent-decoded (read only)."},
+    {"input", %{in: :input, name: "i"},
+     %{
+       "name" => "the input: letters, digits and _, at most 64, not starting with a digit",
+       "path" => "optional: a JSON dot path inside it"
+     },
+     "An input the Call step that runs this pipeline passed (read only); missing when not passed and outside a call."}
   ]
 
   @doc "The plugins and the vocabulary: what `describe_pipelines` returns."
@@ -288,6 +294,19 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
         "path" =>
           "optional: a JSON path inside the output, like value.0.No (text is read as JSON first)",
         "value" => "compared as text; a JSON value as its JSON"
+      },
+      sides: ["request", "response", "on_error"]
+    }
+  end
+
+  defp node_condition("input") do
+    %{
+      type: "input",
+      operators: FlowCheck.var_operators(),
+      keys: %{
+        "name" => "an input of the call the pipeline runs in",
+        "path" => "optional: a JSON path inside the input",
+        "value" => "compared as text; a JSON value as its JSON; absent when not passed"
       },
       sides: ["request", "response", "on_error"]
     }

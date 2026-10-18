@@ -138,6 +138,12 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
       description:
         "Pipeline calls, or Request steps' calls back into the proxy, nested deeper than the cap."
     },
+    %{
+      type: "input_error",
+      source: "step",
+      description:
+        "A Call step's input could not be read, its template did not resolve, or its value is over the variable cap."
+    },
     %{type: "failed", source: "step", description: "A Fail step's default type."},
     %{
       type: "validation",

@@ -486,14 +486,33 @@ defmodule ReactiveProxy.Pipelines.RunnerFlowTest do
 
   # ── case 10 ────────────────────────────────────────────────────────────
 
-  describe "case 10: a Request as the last producing step" do
+  # The rows that make a Request's call the response: its body, its status
+  # and its Content-Type, no other header of the backend's.
+  @answer_rows [
+    %{"output" => "body", "to" => %{"in" => "response_body"}},
+    %{"output" => "status", "to" => %{"in" => "response_status"}},
+    %{
+      "output" => "headers",
+      "key" => "content-type",
+      "to" => %{"in" => "response_headers", "name" => "Content-Type"}
+    }
+  ]
+
+  describe "case 10: a Request whose To rows make the response" do
+    test "with no To rows it only keeps its outputs: the flow makes no response" do
+      c = pipeline("C", 100, %{flow: [request_step("google", %{"targets" => []})]})
+      {request, _applied} = quiet(fn -> cascade([c]) end)
+
+      assert %{status: :error, error: %{type: "no_response"}} = request.pipeline_result
+    end
+
     test "its status, body and Content-Type are the response, no other backend header" do
       Agent.update(StubCall, fn _ ->
         {200, [{"content-type", "application/json"}, {"server", "gws"}, {"alt-svc", "h3"}],
          ~s({"ok":true})}
       end)
 
-      c = pipeline("C", 100, %{flow: [request_step("google")]})
+      c = pipeline("C", 100, %{flow: [request_step("google", %{"targets" => @answer_rows})]})
       {request, _applied} = cascade([c])
 
       assert %{status: :respond, answer: answer, pipeline_id: "C", step_id: "google"} =
@@ -529,7 +548,12 @@ defmodule ReactiveProxy.Pipelines.RunnerFlowTest do
 
       c =
         pipeline("C", 100, %{
-          flow: [request_step("google", %{"success_statuses" => ["100-599"]})]
+          flow: [
+            request_step("google", %{
+              "success_statuses" => ["100-599"],
+              "targets" => @answer_rows
+            })
+          ]
         })
 
       {request, _applied} = cascade([c])
