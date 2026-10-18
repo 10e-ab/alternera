@@ -124,8 +124,11 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     JSON: "@attr", "#text", repeated names as arrays).
     Limits: the step's timeout_ms and a memory cap per call; a script
     stopped by either, or that errors, fails the step (script_error or
-    timeout). pipeline.call("<name>") runs another pipeline on the
-    exchange and returns true; its failure raises; in Lua the handled
+    timeout). pipeline.call("<name>", {name = value, ...}) runs another
+    pipeline on the exchange with those inputs and returns its result (a
+    table when it is JSON), or true when it has none; its failure raises.
+    In a called pipeline the global input holds its inputs (input.<name>,
+    nil when not passed). In Lua the handled
     error is err (error is Lua's function). tenant.var("NAME") and
     tenant.secret("NAME") read the tenant's variables: a plain one's
     value, a secret one's reference text, stamped with the exchange's
@@ -187,14 +190,34 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     settings: {"type": "<slug>" (default failed), "message": "<template>", "status": 404}
     """,
     "call" => """
-    settings: {"pipeline_id": "<id>"}. Runs the called pipeline's before,
-    implementation's own steps and after, in that order, on the exchange,
-    on this step's side (a continue or upstream in its implementation is
-    skipped); its failures are this step's.
+    settings: {"pipeline_id": "<id>",
+               "inputs": [{"name": "item_number", "value": "<template>"} |
+                          {"name": "who", "from": <location>}],
+               "targets": [<To rows of output body>]}. Runs the called
+    pipeline's before, implementation's own steps and after, in that order,
+    on the exchange, on this step's side (a continue or upstream in its
+    implementation is skipped); its failures are this step's. The inputs
+    are resolved here, before the call; the called pipeline reads them as
+    {"in": "input", "name": ...}, ${input.<name>}, an input condition and
+    Lua's input; an input not passed is missing. The called pipeline's
+    result, what its return step names or else the default output of its
+    last producing step, is this step's body output; among an
+    implementation's own steps a call with no rows writes it as the
+    response body, so an endpoint can be one call step; a JSON result
+    written as the whole response body makes it application/json. Each call has
+    fresh step outputs; neither side reads the other's.
     A called step that reads no body and writes only variables runs in the
     first phase the Call runs in, so a shared pipeline of such steps works
     from a head step and from a choice that waits for the body alike.
     A pipeline another calls cannot be deleted.
+    """,
+    "return" => """
+    settings: {"from": <location>} or {"value": "<template>"}, one of the
+    two. Ends a called pipeline's flow: its value is the result of the
+    call step that ran it, and no later step runs. In a pipeline no other
+    calls it only ends the steps of its side (in before the pivot still
+    runs; among implementation's own steps the response is what was
+    written) and the save warns.
     """,
     "validate" => """
     settings: {"schema": {...}}. Checks the side's body against a JSON
@@ -377,6 +400,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     {"type": "var", "name": "kind", "path": "<optional dot path inside it>", "operator": "#{ops(FlowCheck.var_operators())}", "value": "x"},
     {"type": "step", "id": "<an earlier step's id>", "output": "body", "key" | "path": "<optional>", "operator": ..., "value": ...}
     (an earlier step's output, see Step outputs; a step that did not run is absent),
+    {"type": "input", "name": "<input>", "path": "<optional>", "operator": ..., "value": ...}
+    (an input of the call the pipeline runs in; absent when not passed or outside a call),
     {"type": "response_status", "operator": "#{ops(FlowCheck.status_operators())}", "value": "5xx"},
     {"type": "response_header", "name": "content-type", "operator": "#{ops(FlowCheck.var_operators())}", "value": "xml"}
     (on the response side and in On error only; a header condition reads the request) and
@@ -531,7 +556,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     between pipelines. A value over the variable cap fails its step with
     step_output_too_large. A step that reads no body, writes only
     variables and reads a step output runs right after the body step
-    before it, in the body phase.
+    before it, in the body phase. A call step's body output is the called
+    pipeline's result; the called pipeline's own step outputs stay in it.
 
     #### Plugins
     #{plugins()}

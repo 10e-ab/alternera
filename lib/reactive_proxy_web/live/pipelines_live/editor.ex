@@ -120,9 +120,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   (`Runner.side_direction/2`: `request` in Before, `answer` for the own
   Implementation steps, `response` in After; On error: the request) and drops it
   again from what the editor sends back.
-  `pipelines` lists the tenant's other pipelines (`%{id, name}`) and
-  `calls_back` the ids of those that call this one back, directly or
-  through others (the Call editor notes the cycle).
+  `pipelines` lists the tenant's other pipelines (`%{id, name, inputs}`,
+  `inputs` the names each reads) and `calls_back` the ids of those that
+  call this one back, directly or through others (the Call editor notes
+  the cycle).
 
   A step editor reports a change with `notify_step_settings_changed/2`,
   which hands this editor `{:step_settings_changed, key, settings}` through
@@ -298,6 +299,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.ApiActions
   alias ReactiveProxy.Pipelines.BodySample
+  alias ReactiveProxy.Pipelines.CallInputs
   alias ReactiveProxy.Pipelines.Catalogue
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.JsonPaths
@@ -1578,8 +1580,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     Map.new(Flow.keys(), &{Atom.to_string(&1), Flow.get(pipeline, &1)})
   end
 
-  # The tenant's other pipelines a Call step may name, `%{id, name, calls}`,
-  # read once, when the editor connects.
+  # The tenant's other pipelines a Call step may name, `%{id, name, calls,
+  # inputs}` (`inputs`: the names each reads, `CallInputs.refs/1`, for the
+  # Call editor's fields), read once, when the editor connects.
   defp assign_call_targets(socket) do
     cond do
       Map.has_key?(socket.assigns, :call_targets) ->
@@ -1605,7 +1608,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         pipelines
         |> Enum.reject(&(&1.id == own_id))
         |> Enum.map(fn pipeline ->
-          %{id: pipeline.id, name: pipeline.name, calls: stored_calls(pipeline)}
+          %{
+            id: pipeline.id,
+            name: pipeline.name,
+            calls: stored_calls(pipeline),
+            inputs: CallInputs.refs(pipeline)
+          }
         end)
 
       {:error, error} ->
@@ -2054,6 +2062,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   defp initial_settings("respond", _section), do: %{"status" => 200}
+  defp initial_settings("return", _section), do: %{"value" => ""}
   defp initial_settings("validate", _section), do: %{"schema" => %{"type" => "object"}}
   defp initial_settings(_id, _section), do: %{}
 
@@ -4959,7 +4968,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       body_transformations?: Settings.body_transformations_enabled?(assigns.tenant_id),
       available: Plugins.available(),
       proxy_user_options: assigns.proxy_user_options,
-      call_targets: Enum.map(assigns.call_targets, &Map.take(&1, [:id, :name])),
+      call_targets: Enum.map(assigns.call_targets, &Map.take(&1, [:id, :name, :inputs])),
       calls_back: calls_back(assigns.call_targets, assigns.pipeline_id),
       granted_proxy_users: assigns.granted_proxy_users,
       pipeline_id: assigns.pipeline_id,

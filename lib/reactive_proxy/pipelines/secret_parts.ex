@@ -47,7 +47,7 @@ defmodule ReactiveProxy.Pipelines.SecretParts do
   # The plugins this module has a rule for. A plugin missing here writes
   # every part (fail-safe), and `SecretPartsTest` fails until someone
   # decides its parts.
-  @known ~w(rewrite transform script map validate request respond fail configuration call continue upstream)
+  @known ~w(rewrite transform script map validate request respond fail configuration call return continue upstream)
 
   @doc "The plugin ids this module has a rule of their own for."
   @spec known_plugins() :: [String.t()]
@@ -96,8 +96,12 @@ defmodule ReactiveProxy.Pipelines.SecretParts do
   # ── secret ─────────────────────────────────────────────────────────────
 
   defp secret(id, _settings, _direction, _refs, _writes)
-       when id in ["respond", "fail", "request", "continue", "upstream"],
+       when id in ["respond", "fail", "request", "return", "continue", "upstream"],
        do: []
+
+  # The callee's result may hold what its steps stamped: every part the
+  # Call writes it to.
+  defp secret("call", _settings, _direction, _refs, writes), do: writes
 
   defp secret("rewrite", _settings, "response", _refs, _writes), do: []
 
@@ -131,8 +135,17 @@ defmodule ReactiveProxy.Pipelines.SecretParts do
   # ── writes ─────────────────────────────────────────────────────────────
 
   defp writes(id, _settings, _direction)
-       when id in ["respond", "fail", "configuration", "call", "continue", "upstream"],
+       when id in ["respond", "fail", "configuration", "return", "continue", "upstream"],
        do: []
+
+  # Its To rows; among an Implementation's own steps, without rows, the
+  # response body (`Plugins.Call`).
+  defp writes("call", settings, direction) do
+    case {row_parts(settings), direction} do
+      {[], "answer"} -> [:response_body]
+      {parts, _direction} -> Enum.uniq(parts)
+    end
+  end
 
   defp writes("rewrite", _settings, "response"), do: [:response_headers]
 

@@ -31,20 +31,66 @@ defmodule ReactiveProxy.Pipelines.Callers do
   that kept them from being read (logged).
   """
   @spec callers_of(map()) :: {:ok, [caller()]} | {:error, term()}
-  def callers_of(%{id: id, tenant_id: tenant_id} = pipeline) do
-    targets = [to_string(id) | List.wrap(Map.get(pipeline, :name))]
+  def callers_of(pipeline) do
+    targets = targets(pipeline)
 
+    with {:ok, pipelines} <- others(pipeline) do
+      {:ok,
+       pipelines
+       |> Enum.filter(&calls?(&1, targets))
+       |> Enum.map(&%{id: to_string(&1.id), name: &1.name})
+       |> Enum.sort_by(& &1.name)}
+    end
+  end
+
+  @doc """
+  The inputs the tenant's other pipelines pass when they call `pipeline`
+  (`Pipelines.CallInputs`): `{:ok, %{callers: n, passed: names,
+  unknown?: boolean}}`, `unknown?` true when a script calls it (a script
+  passes a table the save cannot read), or the read's error (logged). A
+  pipeline not saved yet (no id) has no callers.
+  """
+  @spec passed_inputs(map()) ::
+          {:ok, %{callers: non_neg_integer(), passed: MapSet.t(), unknown?: boolean()}}
+          | {:error, term()}
+  def passed_inputs(%{id: nil}), do: {:ok, %{callers: 0, passed: MapSet.new(), unknown?: false}}
+
+  def passed_inputs(pipeline) do
+    targets = targets(pipeline)
+
+    with {:ok, pipelines} <- others(pipeline) do
+      steps =
+        pipelines
+        |> Enum.flat_map(&(Flow.keys() |> Enum.flat_map(fn key -> Flow.get(&1, key) end)))
+        |> Node.steps_in()
+        |> Enum.filter(&calls_step?(&1, targets))
+
+      passed =
+        for %{"plugin" => "call"} = step <- steps,
+            %{"name" => name} <- List.wrap(get_in(step, ["settings", "inputs"])),
+            is_binary(name),
+            into: MapSet.new(),
+            do: String.trim(name)
+
+      {:ok,
+       %{
+         callers: Enum.count(pipelines, &calls?(&1, targets)),
+         passed: passed,
+         unknown?: Enum.any?(steps, &(&1["plugin"] == "script"))
+       }}
+    end
+  end
+
+  defp targets(%{id: id} = pipeline), do: [to_string(id) | List.wrap(Map.get(pipeline, :name))]
+
+  defp others(%{id: id, tenant_id: tenant_id}) do
     Pipeline
     |> Ash.Query.filter(tenant_id == ^tenant_id and id != ^id)
     |> Ash.Query.select([:id, :name | Flow.keys()])
     |> Ash.read(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id, authorize?: false)
     |> case do
       {:ok, pipelines} ->
-        {:ok,
-         pipelines
-         |> Enum.filter(&calls?(&1, targets))
-         |> Enum.map(&%{id: to_string(&1.id), name: &1.name})
-         |> Enum.sort_by(& &1.name)}
+        {:ok, pipelines}
 
       {:error, error} ->
         Logger.error(

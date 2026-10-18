@@ -803,7 +803,7 @@ defmodule ReactiveProxy.Plugins.Script do
         type: :string,
         required: false,
         description:
-          "The script, at most #{div(Settings.max_source_bytes(), 1024)} KiB; it must compile. It reads `req`, the request, and in After `res`, the response: each has `headers` (lower-case names), `body` (a string, nil when not held) and `content_type`, and `req` has `query` and the request facts a template reads: `path` (`${path}`, no query, after any earlier Rewrite), `method`, `request_id`, `timestamp` (Unix seconds, a number) and `client_ip`; assigning to any of these changes nothing; `vars` holds the exchange's variables, and in a catch or On error `err` the error it handles; it may set named values in its global `outputs` table (`outputs.order_id = 42`) for `targets` outputs rows. It returns what goes to `target`: a string for a body, a header or a query parameter, any JSON value for a variable; nil leaves it unchanged, anything else fails the step. A body target is the whole body, never a path in it. For a body target, a second return value, a string, replaces the Content-Type header (`return json.encode(v), \"application/json\"`); without one the header stays, unless the body is exactly what `json.encode` or `xml.encode` returned: it then becomes application/json or application/xml, when the header is not already of that kind; for any other target it is ignored. The bodies the step holds follow from what its text reads. JSON goes through `json.decode(req.body)` and `json.encode(value)`, XML through `xml.decode(res.body)` (an element tree of name, attrs and children; a DOCTYPE is refused) and `xml.encode(tree)`, with `xml.find`, `xml.findall`, `xml.text`, `xml.attr`, `xml.element` and `xml.totable`. `pipeline.call(\"<name>\")` runs another pipeline of the tenant on the exchange and returns true; its failure is the step's. Each call has the step's timeout (default 10 s) and a memory limit; an error or a limit fails the step. Without a source the step does nothing."
+          "The script, at most #{div(Settings.max_source_bytes(), 1024)} KiB; it must compile. It reads `req`, the request, and in After `res`, the response: each has `headers` (lower-case names), `body` (a string, nil when not held) and `content_type`, and `req` has `query` and the request facts a template reads: `path` (`${path}`, no query, after any earlier Rewrite), `method`, `request_id`, `timestamp` (Unix seconds, a number) and `client_ip`; assigning to any of these changes nothing; `vars` holds the exchange's variables, and in a catch or On error `err` the error it handles; it may set named values in its global `outputs` table (`outputs.order_id = 42`) for `targets` outputs rows. It returns what goes to `target`: a string for a body, a header or a query parameter, any JSON value for a variable; nil leaves it unchanged, anything else fails the step. A body target is the whole body, never a path in it. For a body target, a second return value, a string, replaces the Content-Type header (`return json.encode(v), \"application/json\"`); without one the header stays, unless the body is exactly what `json.encode` or `xml.encode` returned: it then becomes application/json or application/xml, when the header is not already of that kind; for any other target it is ignored. The bodies the step holds follow from what its text reads. JSON goes through `json.decode(req.body)` and `json.encode(value)`, XML through `xml.decode(res.body)` (an element tree of name, attrs and children; a DOCTYPE is refused) and `xml.encode(tree)`, with `xml.find`, `xml.findall`, `xml.text`, `xml.attr`, `xml.element` and `xml.totable`. `pipeline.call(\"<name>\", inputs)` runs another pipeline of the tenant on the exchange, with `inputs` (an optional table) as its `input`, and returns its result (what its Return step names, or what its last producing step made), or true when it has none; its failure is the step's. In a called pipeline the global `input` holds the inputs its caller passed. Each call has the step's timeout (default 10 s) and a memory limit; an error or a limit fails the step. Without a source the step does nothing."
       },
       Location.schema_field(
         "target",
@@ -1065,8 +1065,10 @@ defmodule ReactiveProxy.Plugins.Script do
             body = if is_map(current), do: nil, else: current
             env = env(body, opts, called_context(context, reply), mode)
 
-            {{:ok, Map.take(env, [:req, :res, :vars])},
-             %{acc | inner: inner, called?: true, current: current, error: nil}}
+            env =
+              env |> Map.take([:req, :res, :vars]) |> Map.put(:result, Map.get(reply, :result))
+
+            {{:ok, env}, %{acc | inner: inner, called?: true, current: current, error: nil}}
 
           {{:error, type, message}, inner} ->
             {{:error, message}, %{acc | inner: inner, called?: true, error: {type, message}}}
@@ -1171,6 +1173,7 @@ defmodule ReactiveProxy.Plugins.Script do
       own: own_key(direction),
       vars: (view && view.vars) || %{},
       steps: (view && Map.get(view, :steps)) || %{},
+      input: (view && Map.get(view, :input)) || %{},
       mode: mode,
       error: error_table(Map.get(context, :error)),
       # `tenant.var` / `tenant.secret`; the latter gives the reference text.

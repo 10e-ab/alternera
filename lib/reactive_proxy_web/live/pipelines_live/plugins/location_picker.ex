@@ -270,7 +270,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   @spec role_of_error(String.t()) :: String.t() | nil
   def role_of_error(message) when is_binary(message) do
     cond do
-      String.starts_with?(message, ["Transform source:", "Script source:", "Request: source:"]) ->
+      String.starts_with?(message, [
+        "Transform source:",
+        "Script source:",
+        "Request: source:",
+        "Return from:"
+      ]) ->
         "source"
 
       String.starts_with?(message, [
@@ -303,7 +308,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   defp shown_error(message) do
     case String.split(
            message,
-           ~r/^(?:(?:Transform|Script)(?: source| target)?|Request: (?:source|target)): /,
+           ~r/^(?:(?:Transform|Script)(?: source| target)?|Request: (?:source|target)|Return from): /,
            parts: 2
          ) do
       ["", <<first::utf8, rest::binary>>] -> String.upcase(<<first::utf8>>) <> rest

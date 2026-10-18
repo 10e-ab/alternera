@@ -10,7 +10,9 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
   the database it is given here: whether the pipeline's host reaches a
   site with an upstream (`Pipelines.SiteUpstream`, read only when the
   Implementation is an Upstream step). The warnings an accepted write
-  carries (an Implementation that cannot produce a response) are logged
+  carries (an Implementation that cannot produce a response; a Return in
+  a pipeline no other calls; an input no caller passes, read with
+  `Pipelines.Callers`) are logged
   and put in the changeset's context
   (`warnings_key/0`) for `validate` to report.
 
@@ -41,6 +43,8 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
   require Ash.Query
 
   alias ReactiveProxy.Accounts.ProxyUser
+  alias ReactiveProxy.Pipelines.Callers
+  alias ReactiveProxy.Pipelines.CallInputs
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.FlowCheck
   alias ReactiveProxy.Pipelines.Node
@@ -121,6 +125,13 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
 
     case FlowCheck.check_with_warnings(changed, stored, opts) do
       {:ok, normalized, warnings} ->
+        lists =
+          stored
+          |> Map.new(fn {key, nodes} -> {to_string(key), nodes} end)
+          |> Map.merge(normalized)
+
+        warnings = warnings ++ call_warnings(changeset, lists, import?)
+
         Enum.each(
           warnings,
           &Logger.warning("Pipeline #{Ash.Changeset.get_attribute(changeset, :name)}: #{&1}")
@@ -173,6 +184,72 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
   end
 
   defp stored_sections(_changeset), do: %{}
+
+  # A called pipeline's Return and inputs only mean something when another
+  # pipeline calls it (`Pipelines.Callers`): Return in a pipeline no other
+  # calls only ends the side's steps, and an input no caller passes reads
+  # as missing. An import is not checked: its callers land after it.
+  defp call_warnings(_changeset, _lists, true), do: []
+
+  defp call_warnings(changeset, lists, _import?) do
+    returns? =
+      lists
+      |> Map.values()
+      |> Enum.filter(&is_list/1)
+      |> Enum.concat()
+      |> Node.steps_in()
+      |> Enum.any?(&(&1["plugin"] == "return"))
+
+    reads = CallInputs.refs(lists)
+
+    if returns? or reads != [] do
+      pipeline = %{
+        id: Ash.Changeset.get_attribute(changeset, :id),
+        name: Ash.Changeset.get_attribute(changeset, :name),
+        tenant_id: Ash.Changeset.get_attribute(changeset, :tenant_id)
+      }
+
+      case Callers.passed_inputs(pipeline) do
+        {:ok, %{callers: 0}} ->
+          return_warning(returns?) ++ uncalled_input_warning(reads)
+
+        {:ok, %{unknown?: true}} ->
+          []
+
+        {:ok, %{passed: passed}} ->
+          input_warning(Enum.reject(reads, &MapSet.member?(passed, &1)))
+
+        {:error, _error} ->
+          []
+      end
+    else
+      []
+    end
+  end
+
+  defp return_warning(false), do: []
+
+  defp return_warning(true),
+    do: [
+      "Return ends a called pipeline's flow and gives its caller a result, and no pipeline " <>
+        "calls this one: here it only ends the steps of its side (use Respond to answer)"
+    ]
+
+  defp uncalled_input_warning([]), do: []
+
+  defp uncalled_input_warning(names),
+    do: [
+      "the steps read input #{Enum.join(names, ", ")}, and no pipeline calls this one: " <>
+        "an input reads as missing outside a call"
+    ]
+
+  defp input_warning([]), do: []
+
+  defp input_warning(names),
+    do: [
+      "the steps read input #{Enum.join(names, ", ")}, which no Call step that calls this " <>
+        "pipeline passes: it reads as missing"
+    ]
 
   # Every call names a pipeline of the tenant. An import writes its
   # pipelines before every callee has landed and remaps the calls after

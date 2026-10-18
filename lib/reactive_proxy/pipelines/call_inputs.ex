@@ -1,0 +1,205 @@
+defmodule ReactiveProxy.Pipelines.CallInputs do
+  @moduledoc """
+  The inputs a Call step passes to the pipeline it runs (spec 056 S4,
+  FR-060 to FR-061), and where a called pipeline reads them.
+
+  A Call step stores them as a list, each named, with a `value` template
+  or a `from` location resolved in the caller before the callee runs:
+
+      [%{"name" => "item_number", "value" => "${path.id}"},
+       %{"name" => "who", "from" => %{"in" => "request_headers", "name" => "X-User"}}]
+
+  The callee reads them as the `input` location (`Plugins.Location`), as
+  `${input.<name>}` in a template (`Proxy.HttpUtils`), as the `input`
+  condition (`Pipelines.Matcher`) and as Lua's `input` table
+  (`Plugins.Script`). An input not passed reads as missing. A callee does
+  not see its caller's inputs, and the caller's are there again after the
+  call (`Pipelines.Runner`).
+
+  `refs/1` finds the names a pipeline reads, for the Call editor's fields
+  and the save warning for an input no caller passes.
+  """
+
+  alias ReactiveProxy.Pipelines.Flow
+  alias ReactiveProxy.Pipelines.Node
+  alias ReactiveProxy.Plugins.JsonPath
+  alias ReactiveProxy.Plugins.Location
+  alias ReactiveProxy.Plugins.Script.Reads
+  alias ReactiveProxy.Plugins.Template
+
+  @name ~r/\A[A-Za-z_][A-Za-z0-9_]{0,63}\z/
+  @template ~r/\$\{input\.([A-Za-z_][A-Za-z0-9_]{0,63})(?:\.([^}]*))?\}/
+  @max_inputs 32
+
+  @typedoc "A parsed input: its name and a template, or a location to read."
+  @type input :: %{name: String.t(), value: String.t()} | %{name: String.t(), from: Location.t()}
+
+  @doc "Whether `name` is a valid input name (as a variable name is)."
+  @spec name?(term()) :: boolean()
+  def name?(name), do: is_binary(name) and Regex.match?(@name, name)
+
+  @doc "The template that reads an input, for `Proxy.HttpUtils`."
+  @spec template() :: Regex.t()
+  def template, do: @template
+
+  @doc """
+  Parses a Call step's stored `inputs` (nil is none): `{:ok, inputs}` or
+  `{:error, message}`. A `from` location must be one a step of `direction`
+  may read (`Location.allowed/3`).
+  """
+  @spec parse(term(), :request | :response | :answer) :: {:ok, [input()]} | {:error, String.t()}
+  def parse(nil, _direction), do: {:ok, []}
+
+  def parse(inputs, direction) when is_list(inputs) and length(inputs) <= @max_inputs do
+    inputs
+    |> Enum.with_index(1)
+    |> Enum.reduce_while({:ok, []}, fn {input, index}, {:ok, acc} ->
+      case parse_one(input, direction) do
+        {:ok, parsed} ->
+          if Enum.any?(acc, &(&1.name == parsed.name)),
+            do: {:halt, {:error, "input #{index}: #{parsed.name} is passed twice"}},
+            else: {:cont, {:ok, [parsed | acc]}}
+
+        {:error, message} ->
+          {:halt, {:error, "input #{index}: #{message}"}}
+      end
+    end)
+    |> case do
+      {:ok, parsed} -> {:ok, Enum.reverse(parsed)}
+      error -> error
+    end
+  end
+
+  def parse(inputs, _direction) when is_list(inputs),
+    do: {:error, "a call passes at most #{@max_inputs} inputs"}
+
+  def parse(_other, _direction), do: {:error, "inputs must be a list"}
+
+  defp parse_one(%{} = input, direction) do
+    name = input |> Map.get("name") |> trimmed()
+
+    cond do
+      not name?(name) ->
+        {:error,
+         "an input needs a name: a letter or _ first, then letters, digits and _ (at most 64)"}
+
+      Map.keys(input) -- ["name", "value", "from"] != [] ->
+        {:error,
+         "unknown key(s) #{Enum.join(Enum.sort(Map.keys(input) -- ["name", "value", "from"]), ", ")}"}
+
+      Map.has_key?(input, "value") and Map.has_key?(input, "from") ->
+        {:error, "#{name} takes a value or a from location, not both"}
+
+      is_binary(Map.get(input, "value")) ->
+        {:ok, %{name: name, value: Map.get(input, "value")}}
+
+      Map.has_key?(input, "value") ->
+        {:error, "the value of #{name} is text (a template)"}
+
+      Map.has_key?(input, "from") ->
+        with {:ok, location} <- Location.parse(Map.get(input, "from")),
+             :ok <- Location.allowed(location, direction, :read) do
+          {:ok, %{name: name, from: location}}
+        else
+          {:error, message} -> {:error, "#{name}: #{message}"}
+        end
+
+      true ->
+        {:error, "#{name} needs a value or a from location"}
+    end
+  end
+
+  defp parse_one(_other, _direction), do: {:error, "an input is an object with a name"}
+
+  defp trimmed(text) when is_binary(text), do: String.trim(text)
+  defp trimmed(other), do: other
+
+  @doc """
+  The inputs resolved against the caller's `view`: `{:ok, %{name =>
+  value}}`, a missing `from` left out, or `{:error, message}` when a
+  location cannot be read. A template that does not resolve raises
+  `Pipelines.UnresolvedVariableError`, as a step's own templates do.
+  """
+  @spec resolve([input()], Location.view()) :: {:ok, map()} | {:error, String.t()}
+  def resolve(inputs, view) do
+    Enum.reduce_while(inputs, {:ok, %{}}, fn
+      %{name: name, value: template}, {:ok, acc} ->
+        {:cont, {:ok, Map.put(acc, name, Template.resolve(template, view))}}
+
+      %{name: name, from: location}, {:ok, acc} ->
+        case Location.read(location, view) do
+          {:ok, value} -> {:cont, {:ok, Map.put(acc, name, value)}}
+          :missing -> {:cont, {:ok, acc}}
+          {:error, reason} -> {:halt, {:error, "input #{name}: #{reason}"}}
+        end
+    end)
+  end
+
+  @doc """
+  An input's value at `segments` inside it, as a variable is read:
+  `{:ok, value}` or `:error` when it was not passed or the path leads
+  nowhere.
+  """
+  @spec fetch(map() | nil, String.t(), JsonPath.segments()) :: {:ok, term()} | :error
+  def fetch(inputs, name, segments) when is_map(inputs) do
+    with {:ok, value} <- Map.fetch(inputs, name) do
+      JsonPath.dig(value, segments)
+    end
+  end
+
+  def fetch(_inputs, _name, _segments), do: :error
+
+  @doc """
+  The input names a pipeline's stored lists read, sorted: `input`
+  locations, `${input.<name>}` templates and `input` conditions at any
+  depth, and a Script's `input.<name>` (`Script.Reads`).
+  """
+  @spec refs(map()) :: [String.t()]
+  def refs(lists) when is_map(lists) do
+    nodes = Enum.flat_map(Flow.keys(), &Flow.get(lists, &1))
+
+    scripts =
+      nodes
+      |> Node.steps_in()
+      |> Enum.flat_map(fn step ->
+        with "script" <- to_string(node_get(step, "plugin")),
+             %{} = settings <- node_get(step, "settings"),
+             source when is_binary(source) <- Map.get(settings, "source") do
+          source |> Reads.analyse() |> script_refs()
+        else
+          _other -> []
+        end
+      end)
+
+    (settings_refs(nodes) ++ scripts) |> Enum.uniq() |> Enum.sort()
+  end
+
+  @doc "The input names a Script's `Script.Reads` analysis reads."
+  @spec script_refs(Reads.t()) :: [String.t()]
+  def script_refs(%{fields: fields}) do
+    for "input." <> name <- fields, do: name
+  end
+
+  @doc "The input names `term` (stored settings, nodes or a string) reads."
+  @spec settings_refs(term()) :: [String.t()]
+  def settings_refs(%{"in" => "input", "name" => name} = location) when is_binary(name),
+    do: [String.trim(name) | settings_refs(Map.drop(location, ["in", "name"]))]
+
+  def settings_refs(%{"type" => "input", "name" => name} = condition) when is_binary(name),
+    do: [String.trim(name) | settings_refs(Map.drop(condition, ["type", "name"]))]
+
+  def settings_refs(%{} = map) when not is_struct(map),
+    do: Enum.flat_map(map, fn {_key, value} -> settings_refs(value) end)
+
+  def settings_refs(list) when is_list(list), do: Enum.flat_map(list, &settings_refs/1)
+
+  def settings_refs(text) when is_binary(text) do
+    if String.contains?(text, "${input."),
+      do: @template |> Regex.scan(text, capture: :all_but_first) |> Enum.map(&hd/1),
+      else: []
+  end
+
+  def settings_refs(_other), do: []
+
+  defp node_get(node, key), do: Map.get(node, key, Map.get(node, String.to_existing_atom(key)))
+end

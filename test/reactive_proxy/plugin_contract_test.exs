@@ -36,6 +36,9 @@ defmodule ReactiveProxy.PluginContractTest do
   # of what the error carries.
   defp stops?({:respond, %{status: status}, %{}}) when status in 100..599, do: true
 
+  # A Return ends the walk with a value (`Plugins.Return`).
+  defp stops?({:return, _value}), do: true
+
   defp stops?({:error, type, message})
        when (is_atom(type) or is_binary(type)) and is_binary(message),
        do: true
@@ -61,10 +64,12 @@ defmodule ReactiveProxy.PluginContractTest do
   @bare_settings [%{}, %{"direction" => "request"}, %{"direction" => "response"}]
 
   # A plugin that needs one setting to mean anything gets it here, by
-  # plugin id: a Call names the pipeline it runs, a Validate its schema, a
-  # Request what it calls, as whom and where the answer goes.
+  # plugin id: a Call names the pipeline it runs, a Return its value, a
+  # Validate its schema, a Request what it calls, as whom and where the
+  # answer goes.
   @fixtures %{
     "call" => [%{"pipeline_id" => "00000000-0000-0000-0000-000000000002"}],
+    "return" => [%{"value" => "x"}, %{"direction" => "response", "value" => "x"}],
     "validate" => [
       %{"direction" => "request", "schema" => %{"type" => "object"}},
       %{"direction" => "response", "schema" => %{"type" => "object"}}

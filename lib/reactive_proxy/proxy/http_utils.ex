@@ -7,6 +7,7 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   require Logger
 
   alias ReactiveProxy.Pipelines.AllowedMethods
+  alias ReactiveProxy.Pipelines.CallInputs
   alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Plugins.JsonPath
@@ -307,7 +308,10 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   scope `data[:pipeline_steps]` holds (`Pipelines.StepOutputs`), with an
   optional key or JSON path after it
   (`${steps.langs.headers.etag}`, `${steps.part.body.value.0.No}`), read
-  as a variable is; substituted last, so no other placeholder's value is
+  as a variable is; and `${input.<name>}`, an input of the call the
+  pipeline runs in, from `data[:pipeline_input]` (`Pipelines.CallInputs`),
+  with an optional path after it, read the same way; these two
+  substituted last, so no other placeholder's value is
   read as one. A value without `${` or `{{` is returned as it
   came: most rewritten header values are literals, and the replacement
   passes cost more than the rest of a header rewrite together.
@@ -355,7 +359,7 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
     |> String.replace("${path}", fn _ -> request_fact(:path, data) end)
     |> substitute_allowed_methods(data)
     |> substitute_path_params(data[:path_params])
-    |> substitute_step_outputs(data[:pipeline_steps])
+    |> substitute_outputs_and_inputs(data[:pipeline_steps], data[:pipeline_input])
   end
 
   @path_param ~r/\$\{path\.([A-Za-z_][A-Za-z0-9_]{0,63})\}/
@@ -386,22 +390,51 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
 
   @step_output StepOutputs.template()
 
-  # An earlier step's output (`Pipelines.StepOutputs`), read as a variable
+  @input CallInputs.template()
+
+  # An earlier step's output (`Pipelines.StepOutputs`) and an input of the
+  # call the pipeline runs in (`Pipelines.CallInputs`), read as a variable
   # is: a string as it is, any other value as JSON, nothing when missing.
-  defp substitute_step_outputs(value, steps) do
-    if String.contains?(value, "${steps.") do
-      Regex.replace(@step_output, value, fn _whole, id, output, rest ->
-        case StepOutputs.fetch(steps, {id, output}, JsonPath.segments(rest)) do
-          {:ok, nil} -> ""
-          {:ok, text} when is_binary(text) -> text
-          {:ok, other} -> Jason.encode!(other)
-          :error -> ""
-        end
-      end)
-    else
-      value
+  # Both in one pass, so neither's value is read as the other's template.
+  defp substitute_outputs_and_inputs(value, steps, inputs) do
+    case {String.contains?(value, "${steps."), String.contains?(value, "${input.")} do
+      {false, false} ->
+        value
+
+      {true, false} ->
+        substitute_step_outputs(value, steps)
+
+      {false, true} ->
+        substitute_inputs(value, inputs)
+
+      {true, true} ->
+        # Split on the inputs and substitute the steps in the text between.
+        @input
+        |> Regex.split(value, include_captures: true)
+        |> Enum.map_join(fn part ->
+          if Regex.match?(@input, part),
+            do: substitute_inputs(part, inputs),
+            else: substitute_step_outputs(part, steps)
+        end)
     end
   end
+
+  defp substitute_step_outputs(value, steps) do
+    Regex.replace(@step_output, value, fn _whole, id, output, rest ->
+      StepOutputs.fetch(steps, {id, output}, JsonPath.segments(rest)) |> as_text()
+    end)
+  end
+
+  defp substitute_inputs(value, inputs) do
+    Regex.replace(@input, value, fn _whole, name, rest ->
+      CallInputs.fetch(inputs, name, JsonPath.segments(rest)) |> as_text()
+    end)
+  end
+
+  defp as_text({:ok, nil}), do: ""
+  defp as_text({:ok, text}) when is_binary(text), do: text
+  defp as_text({:ok, other}), do: Jason.encode!(other)
+  defp as_text(:error), do: ""
 
   @request_facts [:path, :method, :request_id, :timestamp, :client_ip]
 
