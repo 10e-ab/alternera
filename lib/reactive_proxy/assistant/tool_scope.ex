@@ -216,6 +216,40 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     :list_observatory_schedules
   ]
 
+  # Offered, but asked first through the permission card. An explicit list,
+  # not a name match: tool_scope_test.exs fails for a new delete-like or
+  # settings tool that is not on it.
+  @needs_card [
+    # Deletes
+    :delete_pipeline,
+    :delete_test,
+    :delete_scenario,
+    :delete_variable,
+    :delete_auth_profile,
+    :delete_proxy_user,
+    :delete_tenant_certificate,
+    :delete_proxy_client_cert,
+    :delete_upstream_ca_cert,
+    :delete_upstream_client_cert,
+    :delete_reverse_site,
+    :delete_server_certificate,
+    # Tenant settings
+    :update_tenant_basic,
+    :update_tenant_connection_quota,
+    :update_tenant_monitor,
+    :update_tenant_pool,
+    :update_tenant_protocol,
+    :update_tenant_rate_limits,
+    :update_tenant_recording,
+    :update_tenant_retention,
+    :update_tenant_reverse_proxy,
+    :update_tenant_storage,
+    :update_tenant_testing,
+    :update_tenant_tree_views
+  ]
+
+  @pre_approved (@offered ++ @traffic_tools) -- @needs_card
+
   @doc "Tools that read recorded traffic or make a live upstream call."
   @spec traffic_tools() :: [atom()]
   def traffic_tools, do: @traffic_tools
@@ -233,16 +267,11 @@ defmodule ReactiveProxy.Assistant.ToolScope do
   (`ReactiveProxy.Assistant.Agent.Claude`).
   """
   @spec needs_card() :: [atom()]
-  def needs_card do
-    Enum.filter(@offered ++ @traffic_tools, fn tool ->
-      name = Atom.to_string(tool)
-      String.starts_with?(name, "delete_") or String.starts_with?(name, "update_tenant_")
-    end)
-  end
+  def needs_card, do: @needs_card
 
   @doc "The offered and traffic tools that run without a card."
   @spec pre_approved() :: [atom()]
-  def pre_approved, do: (@offered ++ @traffic_tools) -- needs_card()
+  def pre_approved, do: @pre_approved
 
   @doc "Configuration tools offered to the assistant at every level."
   @spec offered() :: [atom()]

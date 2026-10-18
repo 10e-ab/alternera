@@ -28,17 +28,23 @@ defmodule ReactiveProxy.Assistant.ToolScopeTest do
              "(until then a conversation key does not get them): #{inspect(unclassified)}"
   end
 
-  test "every delete and every tenant settings update needs a card; the rest is pre-approved" do
+  # Names that delete, purge or change tenant settings: such a tool, once
+  # offered, must be on the explicit card list.
+  @card_pattern ~r/^(delete|remove|purge|destroy|drop|wipe|clear|reset)_|^update_tenant_/
+
+  test "every offered delete-like or tenant settings tool needs a card; the rest is pre-approved" do
     offered = ToolScope.offered() ++ ToolScope.traffic_tools()
 
-    for tool <- offered, name = Atom.to_string(tool) do
-      if String.starts_with?(name, "delete_") or String.starts_with?(name, "update_tenant_") do
-        assert tool in ToolScope.needs_card(), "#{tool} should ask first"
+    for tool <- offered do
+      if Regex.match?(@card_pattern, Atom.to_string(tool)) do
+        assert tool in ToolScope.needs_card(), "#{tool} should ask first: add it to @needs_card"
         refute tool in ToolScope.pre_approved()
       else
-        assert tool in ToolScope.pre_approved(), "#{tool} should run without a card"
+        assert tool in ToolScope.pre_approved() or tool in ToolScope.needs_card()
       end
     end
+
+    assert ToolScope.needs_card() -- offered == [], "every card tool is an offered tool"
 
     assert :delete_pipeline in ToolScope.needs_card()
     assert :update_tenant_basic in ToolScope.needs_card()
