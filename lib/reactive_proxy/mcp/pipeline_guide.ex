@@ -192,14 +192,23 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     "call" => """
     settings: {"pipeline_id": "<id>",
                "inputs": [{"name": "item_number", "value": "<template>"} |
-                          {"name": "who", "from": <location>}],
+                          {"name": "who", "from": <location>}
+                          (either with "omit_empty": true to pass nothing
+                          when the value is empty text, so the called
+                          pipeline's default applies)],
                "targets": [<To rows of output body>]}. Runs the called
     pipeline's before, implementation's own steps and after, in that order,
     on the exchange, on this step's side (a continue or upstream in its
     implementation is skipped); its failures are this step's. The inputs
     are resolved here, before the call; the called pipeline reads them as
     {"in": "input", "name": ...}, ${input.<name>}, an input condition and
-    Lua's input; an input not passed is missing. The called pipeline's
+    Lua's input; an input not passed is missing. A pipeline that declares
+    parameters (its "parameters" field) takes only those names: passing
+    another is refused when the caller is saved, omitting a required one is
+    a warning there, and at run time, before any of its steps runs, an
+    omitted optional one gets its default, values are converted to their
+    type, and a missing required one, a value that does not convert or an
+    undeclared name fails the call with input_error. The called pipeline's
     result, what its return step names or else the default output of its
     last producing step, is this step's body output, only kept without To
     rows; among an implementation's own steps the row {"output": "body",
@@ -346,6 +355,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
       condition; remove_condition: id; set_condition: id, field, value
     - set_meta: field (#{Enum.join(Document.meta_fields(), ", ")}), value
     - set_label: key, value; remove_label: key
+    - set_parameters: parameters (the whole declaration, as in the
+      pipeline format's parameters)
     - set_linked_exchange: exchange_id (or null)
 
     Example: add a Script step at the end of Before and set a step's

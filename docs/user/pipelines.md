@@ -2198,7 +2198,12 @@ return part.PartNo
 A called pipeline with no result returns `true`, so `if
 pipeline.call("tax") then … end` works either way. In a called pipeline
 a script reads its inputs from the global `input` (`input.item_number`,
-`nil` when the caller did not pass it; empty outside a call).
+`nil` when the caller did not pass it; empty outside a call). A called
+pipeline that [declares its parameters](#declared-parameters) checks the
+table as it does a Call step's inputs: defaults filled, values
+converted, and a missing required one or a name it does not declare
+raised as an `input_error`. The table is checked only when the call
+runs; a save cannot read it.
 
 A failure of the called pipeline is raised as a Lua
 error naming the pipeline and its message; a script that does not catch
@@ -2632,7 +2637,9 @@ caller's, so the caller passes one on as an input (`"value":
 "${path.id}"`).
 
 In the editor, once a pipeline is chosen, the Call step lists the inputs
-that pipeline reads, one field each, for a template.
+that pipeline reads, one field each, for a template; for a pipeline that
+[declares its parameters](#declared-parameters), the parameters it
+declares, the required ones first.
 
 The **result** is what the called pipeline's
 [Return](#the-return-plugin) step names or, without one, the output of
@@ -2656,8 +2663,78 @@ is.
 
 Each call starts with no step outputs: the called pipeline does not see
 the caller's, nor those of an earlier call to it, and the caller does not
-see the called pipeline's. The save of a called pipeline warns about an
-input that no Call step calling it passes.
+see the called pipeline's. The save of a called pipeline that declares
+nothing warns about an input that no Call step calling it passes.
+
+A Script with no To rows writes its side's whole body, so it waits for
+that body, and a request with none (a `GET`) never runs it. A Script
+meant to give a called pipeline its result needs a To row, to a variable
+for one: it then runs on the head, and what it returns is still the
+pipeline's result.
+
+### Declared parameters
+
+A pipeline can say what it takes, the way a function signature does:
+its **parameters** (`parameters`), each with a name, required or
+optional, a type, a default for an optional one and a description.
+
+```json
+"parameters": [
+  {"name": "name", "required": true, "description": "the name to greet"},
+  {"name": "lang", "default": "en", "description": "sv, de or en"},
+  {"name": "limit", "type": "number", "default": 10}
+]
+```
+
+The type is `text` (the default), `number`, `boolean` or `json`. A
+value is converted to it before the pipeline runs:
+
+| Type | Takes | Fails on |
+|------|-------|----------|
+| text | any value; one that is not text becomes its JSON text | nothing |
+| number | a number, or a text that reads as one (`"20"`) | anything else |
+| boolean | `true`, `false` or their text | anything else |
+| json | any value; a text is parsed | a text that does not parse |
+
+A pipeline declares at most 32 parameters. A required one has no default
+(a default makes it optional), and a default must convert to its type;
+saving either is refused. A pipeline with no parameters declares
+nothing and takes any input, as described above.
+
+When a pipeline declares its parameters:
+
+- **Before any of its steps runs**, each call is checked. An omitted
+  optional parameter gets its default, each value is converted, and a
+  missing required one, a value that does not convert or a name it does
+  not declare fails the Call step with `input_error`, naming the
+  parameter and the pipeline. A Try around the Call catches it, as any
+  failure of the call. The same holds for
+  [`pipeline.call`](#calling-another-pipeline-from-a-script) in a script.
+- **Only an omitted input is missing.** An empty text is a value and
+  replaces the default. To give a default its turn when the value is
+  empty, as with `?lang=`, tick **Leave out when empty** on the Call's
+  input (`"omit_empty": true`): an empty value then passes nothing. A
+  `from` source that reads nothing is always left out.
+- **Its save** refuses a step that reads an input it does not declare,
+  so `${input.nmae}` is caught when it is written, and warns about a
+  parameter no step reads and about the Call steps of other pipelines
+  that omit a required parameter or pass one it does not declare.
+- **A caller's save** refuses a Call step that passes a name the
+  pipeline does not declare, and warns about one that omits a required
+  parameter. Neither save waits on the other: a pipeline can make a
+  parameter required before its callers pass it, and the warnings say
+  which calls still fail. A script's `pipeline.call` table is checked
+  only when it runs. An import is not checked against callers, which land
+  after it.
+
+In the editor, the **Parameters** panel, below Labels, holds the
+declaration, one row per parameter (the default is hidden while a row is
+required); **Declare from the steps** adds every input the steps read as
+an optional text parameter, and a line names the inputs the steps read
+that are not declared yet. A Call step's input gets its **Leave out when
+empty** box once it has a value. The MCP tools take and return
+`parameters` as well, and `get_pipeline` lists each caller's Call steps
+and what they pass.
 
 ## The Return plugin
 

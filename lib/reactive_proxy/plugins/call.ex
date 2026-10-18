@@ -146,7 +146,7 @@ defmodule ReactiveProxy.Plugins.Call do
         type: :list,
         required: false,
         description:
-          "The inputs the called pipeline reads (`input`, `${input.<name>}`): each an object with a `name` and either a `value` (a template, resolved here) or `from` (a location of this exchange).",
+          "The inputs the called pipeline reads (`input`, `${input.<name>}`): each an object with a `name` and either a `value` (a template, resolved here) or `from` (a location of this exchange). When the called pipeline declares parameters, only those names may be passed, and a required one must be.",
         item: %{
           fields: [
             %{
@@ -165,7 +165,14 @@ defmodule ReactiveProxy.Plugins.Call do
               "from",
               "A place of this exchange read, instead of `value`.",
               false
-            )
+            ),
+            %{
+              key: "omit_empty",
+              type: :boolean,
+              required: false,
+              description:
+                "Leave out when empty: true passes nothing when the value is empty text, so the called pipeline's default applies (default false: an empty text is a value)."
+            }
           ]
         }
       },

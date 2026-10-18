@@ -81,6 +81,55 @@ defmodule ReactiveProxy.Pipelines.Callers do
     end
   end
 
+  @typedoc """
+  A step that calls the pipeline: its id and the input names it passes, nil
+  for a Script (`pipeline.call` passes a table the save cannot read).
+  """
+  @type call_site :: %{step_id: String.t() | nil, passes: [String.t()] | nil}
+
+  @doc """
+  The tenant's other pipelines that call `pipeline`, each with the steps
+  that do and what each passes (`call_site/0`), sorted by name: what the
+  callee's save warns about against its declared parameters (spec 059
+  FR-005) and what `get_pipeline` shows. A pipeline not saved yet (no id)
+  has none.
+  """
+  @spec call_sites(map()) ::
+          {:ok, [%{id: String.t(), name: String.t(), calls: [call_site()]}]} | {:error, term()}
+  def call_sites(%{id: nil}), do: {:ok, []}
+
+  def call_sites(pipeline) do
+    targets = targets(pipeline)
+
+    with {:ok, pipelines} <- others(pipeline) do
+      {:ok,
+       pipelines
+       |> Enum.map(fn other ->
+         calls =
+           Flow.keys()
+           |> Enum.flat_map(&Flow.get(other, &1))
+           |> Node.steps_in()
+           |> Enum.filter(&calls_step?(&1, targets))
+           |> Enum.map(&call_site/1)
+
+         %{id: to_string(other.id), name: other.name, calls: calls}
+       end)
+       |> Enum.reject(&(&1.calls == []))
+       |> Enum.sort_by(& &1.name)}
+    end
+  end
+
+  defp call_site(%{"plugin" => "call"} = step) do
+    passes =
+      for %{"name" => name} <- List.wrap(get_in(step, ["settings", "inputs"])),
+          is_binary(name),
+          do: String.trim(name)
+
+    %{step_id: step["id"], passes: passes}
+  end
+
+  defp call_site(step), do: %{step_id: step["id"], passes: nil}
+
   defp targets(%{id: id} = pipeline), do: [to_string(id) | List.wrap(Map.get(pipeline, :name))]
 
   defp others(%{id: id, tenant_id: tenant_id}) do

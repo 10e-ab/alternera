@@ -7,6 +7,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   containers (`Pipelines.Node`) under a heading with a one-line note and
   its own **Add step...** picker (`add_step[<section>]`).
 
+  ## Parameters
+
+  The **Parameters** panel (`#pipeline-parameters`, spec 059 FR-008)
+  edits the pipeline's `parameters` (`Pipelines.Declarations`): one row
+  per parameter (`pipeline-parameter-<index>-<field>`: name, type,
+  required, default, description; a required one has no default field),
+  **Add** and a row's remove. **Declare from the steps** adds every input
+  the steps read (`CallInputs.refs/1`) that is not declared, as an
+  optional text parameter. While the declaration is not empty, a line
+  names the inputs the steps read that it lacks
+  (`#pipeline-parameters-undeclared`); save refuses those. A save refusal
+  on `parameters` is shown under the panel too
+  (`#pipeline-parameters-errors`). The rows are one editing field,
+  `{"meta", "parameters"}`, sent to the session whole (`set_parameters`).
+
   ## The sections
 
   Before runs on the request (request targets only), After on the
@@ -127,8 +142,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   (`Runner.side_direction/2`: `request` in Before, `answer` for the own
   Implementation steps, `response` in After; On error: the request) and drops it
   again from what the editor sends back.
-  `pipelines` lists the tenant's other pipelines (`%{id, name, inputs}`,
-  `inputs` the names each reads) and `calls_back` the ids of those that
+  `pipelines` lists the tenant's other pipelines (`%{id, name, inputs,
+  parameters}`, `inputs` the names each reads, `parameters` its
+  declaration) and `calls_back` the ids of those that
   call this one back, directly or through others (the Call editor notes
   the cycle).
 
@@ -224,7 +240,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   (`ApiActions.keep_upstream_output/3`, a failure logged without undoing
   the create).
 
-  Save writes `before`, `implementation`, `after`, `on_error` and `deadline_ms`,
+  Save writes `before`, `implementation`, `after`, `on_error`, `parameters` and `deadline_ms`,
   building the update from the pipeline as the page handed it in
   (`given_pipeline`), not from `@pipeline`: label and condition edits are
   made on `@pipeline` in place, and a changeset whose data already holds
@@ -308,6 +324,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Pipelines.BodySample
   alias ReactiveProxy.Pipelines.CallInputs
   alias ReactiveProxy.Pipelines.Catalogue
+  alias ReactiveProxy.Pipelines.Declarations
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.JsonPaths
   alias ReactiveProxy.Pipelines.Node
@@ -587,11 +604,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   def update(%{pipeline: given} = assigns, socket) do
     pipeline = given
 
-    pipeline = %{
-      pipeline
-      | conditions: list_to_map_for_ui(pipeline.conditions),
-        labels: pipeline.labels || %{}
-    }
+    pipeline =
+      %{
+        pipeline
+        | conditions: list_to_map_for_ui(pipeline.conditions),
+          labels: pipeline.labels || %{}
+      }
+      |> Map.put(:parameters, parameter_rows(Map.get(pipeline, :parameters)))
 
     changeset = build_changeset(pipeline)
     socket_tenant_id = assigns[:tenant_id] || socket.assigns[:tenant_id]
@@ -608,6 +627,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign(:form, to_form(changeset))
       |> assign(:form_params, %{})
       |> assign(:form_error, nil)
+      |> assign(:parameter_errors, [])
       |> assign(:condition_types, ConditionEditor.match_types())
       |> assign_new(:proxy_user_options, fn ->
         ProxyUserCondition.options(assigns[:tenant_id], assigns[:current_user])
@@ -888,7 +908,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     given
     |> Map.take(
       Enum.map(Document.meta_fields(), &String.to_existing_atom/1) ++
-        [:conditions, :labels, :source_exchange_id | Flow.keys()]
+        [:conditions, :labels, :parameters, :source_exchange_id | Flow.keys()]
     )
     |> Map.reject(fn {_field, value} -> is_nil(value) end)
   end
@@ -935,6 +955,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> Map.merge(meta)
       |> Map.put(:conditions, match_conditions(doc["conditions"], current.conditions))
       |> Map.put(:labels, doc["labels"] || %{})
+      |> Map.put(:parameters, parameter_rows(doc["parameters"]))
 
     socket
     |> assign(:pipeline, pipeline)
@@ -1000,6 +1021,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         sections: sections,
         match_conditions: conditions,
         labels: socket.assigns.pipeline.labels,
+        parameters: stored_parameters(Map.get(socket.assigns.pipeline, :parameters)),
         meta: form_meta(socket),
         linked_exchange_id: socket.assigns.linked_exchange_id,
         strip: &strip_direction/2
@@ -1671,8 +1693,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   # The tenant's other pipelines a Call step may name, `%{id, name, calls,
-  # inputs}` (`inputs`: the names each reads, `CallInputs.refs/1`, for the
-  # Call editor's fields), read once, when the editor connects.
+  # inputs, parameters}` (`inputs`: the names each reads, `CallInputs.refs/1`,
+  # `parameters`: its declaration, `Pipelines.Declarations`, for the Call
+  # editor's fields), read once, when the editor connects.
   defp assign_call_targets(socket) do
     cond do
       Map.has_key?(socket.assigns, :call_targets) ->
@@ -1690,7 +1713,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     own_id = assigns.pipeline.id
 
     Pipelines.Pipeline
-    |> Ash.Query.select([:id, :name | Flow.keys()])
+    |> Ash.Query.select([:id, :name, :parameters | Flow.keys()])
     |> Ash.Query.sort(name: :asc)
     |> Ash.read(actor: user, tenant: tenant_id)
     |> case do
@@ -1702,7 +1725,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             id: pipeline.id,
             name: pipeline.name,
             calls: stored_calls(pipeline),
-            inputs: CallInputs.refs(pipeline)
+            inputs: CallInputs.refs(pipeline),
+            parameters: pipeline.parameters || []
           }
         end)
 
@@ -2596,6 +2620,58 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     {:noreply, assign(socket, :pipeline, updated_pipeline)}
   end
 
+  # ── declared parameters (spec 059 FR-008) ──────────────────────────────
+
+  defp editor_event("add_parameter", _params, socket) do
+    rows = Map.get(socket.assigns.pipeline, :parameters) || []
+
+    if length(rows) >= Declarations.max() do
+      Logger.warning(
+        "PipelinesLive.Editor ignored add_parameter: #{Declarations.max()} declared already"
+      )
+
+      {:noreply, socket}
+    else
+      {:noreply, put_parameters(socket, rows ++ [new_parameter("")])}
+    end
+  end
+
+  defp editor_event("remove_parameter", %{"index" => index}, socket) do
+    rows = Map.get(socket.assigns.pipeline, :parameters) || []
+
+    case parameter_index(index, rows) do
+      {:ok, at} ->
+        {:noreply, put_parameters(socket, List.delete_at(rows, at))}
+
+      :error ->
+        Logger.warning("PipelinesLive.Editor ignored remove_parameter #{inspect(index)}")
+        {:noreply, socket}
+    end
+  end
+
+  # "Declare from the steps": every input the steps read and the
+  # declaration lacks, as an optional text parameter, to be completed.
+  defp editor_event("declare_parameters", _params, socket) do
+    rows = Map.get(socket.assigns.pipeline, :parameters) || []
+    added = Enum.map(undeclared_reads(socket.assigns.sections, rows), &new_parameter/1)
+    rows = Enum.take(rows ++ added, Declarations.max())
+    {:noreply, put_parameters(socket, rows)}
+  end
+
+  defp editor_event("parameter_change", %{"parameters" => submitted}, socket)
+       when is_map(submitted) do
+    pipeline = socket.assigns.pipeline
+    {:noreply, put_parameters(socket, put_submitted_parameters(pipeline, submitted).parameters)}
+  end
+
+  defp editor_event("parameter_change", params, socket) do
+    Logger.warning(
+      "PipelinesLive.Editor ignored a parameter change: #{inspect(Map.keys(params))}"
+    )
+
+    {:noreply, socket}
+  end
+
   defp editor_event("validate", %{"pipeline" => pipeline_params} = params, socket) do
     # Merge the current conditions with params
     pipeline = socket.assigns.pipeline
@@ -2686,7 +2762,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     # user's role changed.
     case PipelineWriteAccess.check(socket.assigns.current_user, socket.assigns.tenant_id) do
       :granted ->
-        pipeline = socket.assigns.pipeline
+        # A parameter typed just before Save may not have arrived as its
+        # own change yet; the submitted form carries it.
+        pipeline =
+          put_submitted_parameters(socket.assigns.pipeline, Map.get(params, "parameters"))
+
+        socket = assign(socket, :pipeline, pipeline)
 
         # A step id, description or timeout typed just before Save may not
         # have arrived as its own change yet; the submitted form carries it.
@@ -2707,6 +2788,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           |> Map.put("conditions", pipeline.conditions)
           |> Map.put("sections", stored)
           |> Map.put("labels", pipeline.labels || %{})
+          |> Map.put("parameters", stored_parameters(Map.get(pipeline, :parameters)))
 
         socket = assign(socket, :sections, sections)
 
@@ -4051,6 +4133,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           after: Map.get(sections, "after", []),
           on_error: Map.get(sections, "on_error", []),
           labels: params["labels"] || %{},
+          parameters: params["parameters"] || [],
           # The Linked Exchange box (a seed from an exchange starts
           # linked to it), never from the form.
           source_exchange_id: socket.assigns.linked_exchange_id
@@ -4095,6 +4178,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       after: Map.get(sections, "after", []),
       on_error: Map.get(sections, "on_error", []),
       labels: params["labels"] || %{},
+      parameters: params["parameters"] || [],
       # The Linked Exchange box; `ValidateSourceExchange` checks a new link.
       source_exchange_id: socket.assigns.linked_exchange_id
     }
@@ -4516,6 +4600,149 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # A refused save: a message that names a node ("<section> step <id or
   # path>: …", `Pipelines.FlowCheck`) goes to that node, everything
   # else to the message above the form.
+  # The declared parameters as the panel edits them: the stored form
+  # (`Declarations`), string keys, a default only where one is set.
+  defp parameter_rows(parameters) when is_list(parameters) do
+    for %{} = row <- parameters do
+      row = Map.new(row, fn {key, value} -> {to_string(key), value} end)
+
+      base = %{
+        "name" => to_string(Map.get(row, "name") || ""),
+        "required" => Map.get(row, "required") == true,
+        "type" => Map.get(row, "type") || "text",
+        "description" => to_string(Map.get(row, "description") || "")
+      }
+
+      if Map.has_key?(row, "default"),
+        do: Map.put(base, "default", Map.get(row, "default")),
+        else: base
+    end
+  end
+
+  defp parameter_rows(_parameters), do: []
+
+  defp new_parameter(name),
+    do: %{"name" => name, "required" => false, "type" => "text", "description" => ""}
+
+  # The rows as they are saved: a required parameter has no default.
+  defp stored_parameters(rows) when is_list(rows) do
+    Enum.map(rows, fn
+      %{"required" => true} = row -> Map.delete(row, "default")
+      row -> row
+    end)
+  end
+
+  defp stored_parameters(_rows), do: []
+
+  defp put_parameters(socket, rows) do
+    socket
+    |> assign(:pipeline, Map.put(socket.assigns.pipeline, :parameters, rows))
+    |> assign(:parameter_errors, [])
+  end
+
+  defp parameter_index(index, rows) do
+    case Integer.parse(to_string(index)) do
+      {at, ""} when at >= 0 and at < length(rows) -> {:ok, at}
+      _other -> :error
+    end
+  end
+
+  # The fields the panel posts (`parameters[<index>][<field>]`), on top of
+  # the rows: a change event carries one field, the submitted form all.
+  defp put_submitted_parameters(pipeline, submitted) when is_map(submitted) do
+    rows = Map.get(pipeline, :parameters) || []
+
+    rows =
+      Enum.reduce(submitted, rows, fn {index, fields}, rows ->
+        case {parameter_index(index, rows), fields} do
+          {{:ok, at}, %{} = fields} ->
+            List.update_at(rows, at, &put_parameter_fields(&1, fields))
+
+          _other ->
+            Logger.warning(
+              "PipelinesLive.Editor ignored parameter fields #{inspect(index)}: " <>
+                "#{length(rows)} parameter(s) declared"
+            )
+
+            rows
+        end
+      end)
+
+    Map.put(pipeline, :parameters, rows)
+  end
+
+  defp put_submitted_parameters(pipeline, _submitted), do: pipeline
+
+  # `required` before `default`: a required row takes no new default.
+  defp put_parameter_fields(row, fields) do
+    ~w(name type required default description)
+    |> Enum.filter(&Map.has_key?(fields, &1))
+    |> Enum.reduce(row, fn field, row -> put_parameter_field(row, field, fields[field]) end)
+  end
+
+  defp put_parameter_field(row, "name", value) when is_binary(value),
+    do: Map.put(row, "name", value)
+
+  defp put_parameter_field(row, "type", value) when is_binary(value) do
+    if value in Declarations.types() do
+      Map.put(row, "type", value)
+    else
+      Logger.warning("PipelinesLive.Editor ignored parameter type #{inspect(value)}")
+      row
+    end
+  end
+
+  # A required row keeps the default it had, hidden, so unticking
+  # Required gives it back; it is left out when saved
+  # (`stored_parameters/1`).
+  defp put_parameter_field(row, "required", value),
+    do: Map.put(row, "required", checkbox(value) == "true")
+
+  defp put_parameter_field(%{"required" => true} = row, "default", _value), do: row
+
+  defp put_parameter_field(row, "default", value) when is_binary(value) do
+    if String.trim(value) == "",
+      do: Map.delete(row, "default"),
+      else: Map.put(row, "default", value)
+  end
+
+  defp put_parameter_field(row, "description", value) when is_binary(value),
+    do: Map.put(row, "description", value)
+
+  defp put_parameter_field(row, field, value) do
+    Logger.warning(
+      "PipelinesLive.Editor ignored parameter field #{field} = #{inspect(value, limit: 5)}"
+    )
+
+    row
+  end
+
+  # The inputs the steps read (`CallInputs.refs/1`) the declaration does
+  # not name, in the steps' order.
+  defp undeclared_reads(sections, rows) do
+    declared = rows |> Declarations.names() |> Enum.reject(&(&1 in [nil, ""]))
+    sections |> stored_sections() |> CallInputs.refs() |> Enum.reject(&(&1 in declared))
+  end
+
+  # A default as the panel's text field shows it.
+  defp default_text(%{"default" => value}) when is_binary(value), do: value
+
+  defp default_text(%{"default" => value}) do
+    case Jason.encode(value) do
+      {:ok, json} ->
+        json
+
+      {:error, reason} ->
+        Logger.warning(
+          "PipelinesLive.Editor: a parameter default is not JSON: #{inspect(reason)}"
+        )
+
+        inspect(value)
+    end
+  end
+
+  defp default_text(_row), do: ""
+
   defp assign_save_error(socket, %Ash.Error.Invalid{errors: errors}) do
     info = node_info(socket.assigns.sections, previous_sections(socket.assigns))
 
@@ -4534,14 +4761,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         true -> nil
       end
 
+    parameter_errors =
+      for %{field: :parameters, message: message} when is_binary(message) <- errors,
+          do: message
+
     socket
     |> assign(:step_errors, step_errors)
     |> assign(:form_error, form_error)
+    |> assign(:parameter_errors, parameter_errors)
   end
 
   defp assign_save_error(socket, error) do
     socket
     |> assign(:step_errors, %{})
+    |> assign(:parameter_errors, [])
     |> assign(:form_error, format_error(error))
   end
 
@@ -4560,6 +4793,178 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   defp node_error(_error, _info), do: nil
+
+  # The Parameters panel (spec 059 FR-008): the parameters a Call passes,
+  # one row each, `parameters[<index>][<field>]`, each field its own change
+  # (`parameter_change`). One editing field, `{"meta", "parameters"}`: the
+  # rows travel to the session as one `set_parameters`.
+  attr :parameters, :list, required: true
+  attr :undeclared, :list, required: true
+  attr :errors, :list, required: true
+  attr :read_only, :boolean, required: true
+  attr :collab, :any, required: true
+  attr :myself, :any, required: true
+
+  defp parameters_panel(assigns) do
+    assigns =
+      assign(assigns,
+        types: Declarations.types(),
+        full?: length(assigns.parameters) >= Declarations.max()
+      )
+
+    ~H"""
+    <div
+      id="pipeline-parameters"
+      data-editing-node="meta"
+      data-editing-field="parameters"
+      class="relative border-t border-gray-200 dark:border-gray-700 pt-4"
+    >
+      <div class="flex items-center justify-between gap-2 mb-1">
+        <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Parameters</h4>
+        <div :if={not @read_only} class="flex items-center gap-2">
+          <button
+            type="button"
+            id="pipeline-parameters-declare"
+            phx-click="declare_parameters"
+            phx-target={@myself}
+            disabled={@undeclared == [] or @full?}
+            class="text-xs text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            Declare from the steps
+          </button>
+          <button
+            type="button"
+            id="pipeline-parameters-add"
+            phx-click="add_parameter"
+            phx-target={@myself}
+            disabled={@full?}
+            class="inline-flex items-center px-3 py-1 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
+          </button>
+        </div>
+      </div>
+      <EditingPresence.in_field collab={@collab} node="meta" field="parameters" />
+      <p class="mb-2 text-xs text-gray-500 dark:text-gray-300">
+        What a Call step passes this pipeline, like a function's arguments. Once one is declared, the steps may read only the declared inputs, an omitted optional one gets its default, and each value is converted to its type.
+      </p>
+      <p
+        :if={@parameters == []}
+        id="pipeline-parameters-empty"
+        class="text-xs text-gray-500 dark:text-gray-300"
+      >
+        None declared: a Call passes any input.
+      </p>
+      <div class="space-y-2">
+        <div
+          :for={{row, index} <- Enum.with_index(@parameters)}
+          id={"pipeline-parameter-#{index}-row"}
+          class="p-2 space-y-1.5 bg-gray-50 dark:bg-gray-800 rounded"
+        >
+          <div class="flex items-center gap-2">
+            <input
+              type="text"
+              id={"pipeline-parameter-#{index}-name"}
+              name={"parameters[#{index}][name]"}
+              value={row["name"]}
+              placeholder="name"
+              aria-label="Parameter name"
+              autocomplete="off"
+              spellcheck="false"
+              phx-change="parameter_change"
+              phx-debounce="300"
+              phx-target={@myself}
+              class="flex-1 min-w-0 px-2 py-1 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            />
+            <select
+              id={"pipeline-parameter-#{index}-type"}
+              name={"parameters[#{index}][type]"}
+              aria-label="Parameter type"
+              phx-change="parameter_change"
+              phx-target={@myself}
+              class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            >
+              {Phoenix.HTML.Form.options_for_select(@types, row["type"] || "text")}
+            </select>
+            <label class="inline-flex items-center gap-1 text-xs text-gray-700 dark:text-gray-300">
+              <input type="hidden" name={"parameters[#{index}][required]"} value="false" />
+              <input
+                type="checkbox"
+                id={"pipeline-parameter-#{index}-required"}
+                name={"parameters[#{index}][required]"}
+                value="true"
+                checked={row["required"] == true}
+                phx-change="parameter_change"
+                phx-target={@myself}
+                class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+              /> Required
+            </label>
+            <button
+              :if={not @read_only}
+              type="button"
+              id={"pipeline-parameter-#{index}-remove"}
+              phx-click="remove_parameter"
+              phx-value-index={index}
+              phx-target={@myself}
+              class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 flex-shrink-0"
+              aria-label={"Remove parameter #{row["name"]}"}
+            >
+              <.icon name="hero-trash" class="h-3 w-3" />
+            </button>
+          </div>
+          <div class="flex items-center gap-2">
+            <input
+              :if={row["required"] != true}
+              type="text"
+              id={"pipeline-parameter-#{index}-default"}
+              name={"parameters[#{index}][default]"}
+              value={default_text(row)}
+              placeholder="Default (none)"
+              aria-label="Parameter default"
+              autocomplete="off"
+              spellcheck="false"
+              phx-change="parameter_change"
+              phx-debounce="300"
+              phx-target={@myself}
+              class="w-1/3 min-w-0 px-2 py-1 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            />
+            <input
+              type="text"
+              id={"pipeline-parameter-#{index}-description"}
+              name={"parameters[#{index}][description]"}
+              value={row["description"]}
+              placeholder="Description, shown to callers"
+              aria-label="Parameter description"
+              autocomplete="off"
+              phx-change="parameter_change"
+              phx-debounce="300"
+              phx-target={@myself}
+              class="flex-1 min-w-0 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            />
+          </div>
+        </div>
+      </div>
+      <p
+        :if={@parameters != [] and @undeclared != []}
+        id="pipeline-parameters-undeclared"
+        role="note"
+        class="mt-2 flex items-start gap-1 text-xs text-amber-700 dark:text-amber-300"
+      >
+        <.icon name="hero-exclamation-triangle" class="mt-px h-3.5 w-3.5 shrink-0" />
+        <span>Reads {Enum.join(@undeclared, ", ")}, not declared</span>
+      </p>
+      <.callout
+        :if={@errors != []}
+        id="pipeline-parameters-errors"
+        kind={:error}
+        size={:sm}
+        class="mt-2"
+      >
+        <p :for={message <- @errors}>{message}</p>
+      </.callout>
+    </div>
+    """
+  end
 
   # The pipeline's host field (`Components.HostPatternField`): "Any host"
   # is stored as `*`, never shown as one.
@@ -5058,7 +5463,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       body_transformations?: Settings.body_transformations_enabled?(assigns.tenant_id),
       available: Plugins.available(),
       proxy_user_options: assigns.proxy_user_options,
-      call_targets: Enum.map(assigns.call_targets, &Map.take(&1, [:id, :name, :inputs])),
+      call_targets:
+        Enum.map(assigns.call_targets, &Map.take(&1, [:id, :name, :inputs, :parameters])),
       calls_back: calls_back(assigns.call_targets, assigns.pipeline_id),
       granted_proxy_users: assigns.granted_proxy_users,
       pipeline_id: assigns.pipeline_id,
@@ -8420,6 +8826,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       </div>
                     </div>
                   </div>
+
+                  <.parameters_panel
+                    parameters={Map.get(@pipeline, :parameters) || []}
+                    undeclared={undeclared_reads(@sections, Map.get(@pipeline, :parameters) || [])}
+                    errors={@parameter_errors}
+                    read_only={@read_only}
+                    collab={@collab}
+                    myself={@myself}
+                  />
 
                   <%!-- Conditions Section: the host the pipeline matches,
                        then the condition editor (`Components.ConditionEditor`),

@@ -22,6 +22,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
   replaces it. A stored input the pipeline no longer reads is shown too,
   marked, so it can be cleared.
 
+  A callee that declares parameters (`parameters`, spec 059 FR-003,
+  `Pipelines.Declarations`) gets its declaration instead of the inferred
+  names: the required ones first (`<prefix>-input-<name>-required`), then
+  the optional ones, each group in declared order, a default as the
+  field's placeholder and the description as the hint under it
+  (`<prefix>-input-<name>-hint`). A stored input it does not declare is
+  shown too, marked, so it can be cleared.
+
+  A stored input has **Leave out when empty** (`<prefix>-input-<name>-omit`,
+  spec 059 FR-010): checked, the row carries `"omit_empty" => true` and a
+  value that resolves or reads as `""` is not passed, so the callee's
+  default applies; unchecked, the key is removed.
+
   **To** (`targets`), the `TargetList` of the call's one output, `body`
   (the called pipeline's result, `Plugins.Call.outputs/0`): none by
   default, and left out of the settings while there are none: the result
@@ -33,7 +46,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
   `settings` (with the step's side in `direction`), `errors`, `read_only`,
-  `pipelines` (`%{id, name, inputs}` of the tenant's other pipelines),
+  `pipelines` (`%{id, name, inputs, parameters}` of the tenant's other
+  pipelines),
   `pipeline_id` (this pipeline's, nil when new), `calls_back` (the ids of
   the pipelines that call this one back), `json_paths`, `name_hints` and
   `notify`. The pipeline and the inputs report through `change`, the To
@@ -95,6 +109,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
 
       _other ->
         Logger.warning("CallEditor ignored a change: #{inspect(Map.keys(params))}")
+        {:noreply, socket}
+    end
+  end
+
+  # A stored input's "Leave out when empty".
+  def handle_event("omit", params, socket) do
+    %{prefix: prefix, settings: raw} = socket.assigns
+    settings = settings(raw)
+    omit = "#{prefix}-omit-"
+
+    with [field] <- Map.get(params, "_target"),
+         name when name != field <- String.replace_prefix(field, omit, ""),
+         true <- Enum.any?(inputs(settings), &(&1["name"] == name)) do
+      put_settings(socket, put_omit(settings, name, Map.get(params, field) == "true"))
+    else
+      _other ->
+        Logger.warning("CallEditor ignored an omit change: #{inspect(Map.keys(params))}")
         {:noreply, socket}
     end
   end
@@ -180,8 +211,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
 
         Enum.any?(inputs, &(&1["name"] == name)) ->
           Enum.map(inputs, fn
-            %{"name" => ^name} -> %{"name" => name, "value" => value}
-            input -> input
+            %{"name" => ^name} = input ->
+              Map.merge(%{"name" => name, "value" => value}, Map.take(input, ["omit_empty"]))
+
+            input ->
+              input
           end)
 
         true ->
@@ -189,6 +223,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
       end
 
     if inputs == [], do: Map.delete(settings, "inputs"), else: Map.put(settings, "inputs", inputs)
+  end
+
+  defp put_omit(settings, name, omit?) do
+    inputs =
+      Enum.map(inputs(settings), fn
+        %{"name" => ^name} = input when omit? -> Map.put(input, "omit_empty", true)
+        %{"name" => ^name} = input -> Map.delete(input, "omit_empty")
+        input -> input
+      end)
+
+    Map.put(settings, "inputs", inputs)
   end
 
   # Every stored setting, string keys: a change keeps what it does not
@@ -210,14 +255,63 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
   defp inputs(%{"inputs" => inputs}) when is_list(inputs), do: Enum.filter(inputs, &is_map/1)
   defp inputs(_settings), do: []
 
-  # The names the chosen pipeline reads (computed when the pipeline editor
-  # read the list).
-  defp callee_inputs(settings, pipelines) do
+  defp callee(settings, pipelines) do
     id = selected(settings)
+    id && Enum.find(pipelines, &(&1.id == id))
+  end
 
-    case id && Enum.find(pipelines, &(&1.id == id)) do
-      %{} = pipeline -> Map.get(pipeline, :inputs, [])
-      _ -> []
+  # The chosen pipeline's declared parameters, required ones first, each
+  # group in declared order; [] when it declares none.
+  defp callee_parameters(settings, pipelines) do
+    case callee(settings, pipelines) do
+      %{} = pipeline ->
+        parameters = for %{} = p <- Map.get(pipeline, :parameters) || [], do: p
+        {required, optional} = Enum.split_with(parameters, &(param(&1, "required") == true))
+        required ++ optional
+
+      _none ->
+        []
+    end
+  end
+
+  # The names the chosen pipeline takes: its declared parameters, else the
+  # names it reads (computed when the pipeline editor read the list).
+  defp callee_inputs(settings, pipelines) do
+    case callee_parameters(settings, pipelines) do
+      [] ->
+        case callee(settings, pipelines) do
+          %{} = pipeline -> Map.get(pipeline, :inputs, [])
+          _none -> []
+        end
+
+      parameters ->
+        Enum.map(parameters, &param_name/1)
+    end
+  end
+
+  defp param(parameter, key),
+    do: Map.get(parameter, key, Map.get(parameter, String.to_existing_atom(key)))
+
+  defp param_name(parameter), do: parameter |> param("name") |> to_string() |> String.trim()
+
+  # A default as a placeholder: text as it is, any other value as JSON.
+  defp default_placeholder(parameter) do
+    case param(parameter, "default") do
+      nil ->
+        nil
+
+      text when is_binary(text) ->
+        text
+
+      value ->
+        case Jason.encode(value) do
+          {:ok, json} ->
+            json
+
+          {:error, reason} ->
+            Logger.warning("CallEditor: a parameter default is not JSON: #{inspect(reason)}")
+            inspect(value)
+        end
     end
   end
 
@@ -263,18 +357,41 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
 
   defp field(_input), do: {"", "(not passed)"}
 
+  # One input's field: its stored row (nil when none) and the callee's
+  # declared parameter of that name (nil when it declares none).
+  defp input_field(name, input, parameter, read?) do
+    {value, placeholder} = field(input)
+
+    placeholder =
+      case {input, parameter && default_placeholder(parameter)} do
+        {nil, default} when is_binary(default) -> default
+        _other -> placeholder
+      end
+
+    %{
+      name: name,
+      value: value,
+      placeholder: placeholder,
+      read?: read?,
+      required?: parameter != nil and param(parameter, "required") == true,
+      hint: parameter && blank_to_nil(param(parameter, "description")),
+      stored?: input != nil,
+      omit?: is_map(input) and Map.get(input, "omit_empty") == true
+    }
+  end
+
   @impl true
   def render(assigns) do
     settings = settings(assigns.settings)
     selected = selected(settings)
     known? = Enum.any?(assigns.pipelines, &(&1.id == selected))
     reads = callee_inputs(settings, assigns.pipelines)
+    declared = Map.new(callee_parameters(settings, assigns.pipelines), &{param_name(&1), &1})
     stored = Map.new(inputs(settings), &{&1["name"], &1})
 
     fields =
       for name <- input_names(settings, assigns.pipelines) do
-        {value, placeholder} = field(Map.get(stored, name))
-        %{name: name, value: value, placeholder: placeholder, read?: name in reads}
+        input_field(name, Map.get(stored, name), Map.get(declared, name), name in reads)
       end
 
     cycle? =
@@ -288,6 +405,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
         cycle?: cycle?,
         max_depth: Runner.max_call_depth(),
         fields: fields,
+        declared?: declared != %{},
         rows: rows(settings),
         side: side(settings),
         outputs: Call.outputs(),
@@ -376,9 +494,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
           >
             <label
               for={"#{@prefix}-input-#{field.name}"}
-              class="text-xs font-mono text-gray-700 dark:text-gray-300 truncate"
+              class="flex items-center gap-1 min-w-0 text-xs font-mono text-gray-700 dark:text-gray-300"
             >
-              {field.name}
+              <span class="truncate">{field.name}</span>
+              <span
+                :if={field.required?}
+                id={"#{@prefix}-input-#{field.name}-required"}
+                class="shrink-0 px-1 rounded font-sans text-[10px] uppercase tracking-wide bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200"
+              >
+                required
+              </span>
             </label>
             <div>
               <input
@@ -395,16 +520,41 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
                 class={[@input_class, "font-mono"]}
               />
               <p
+                :if={field.hint}
+                id={"#{@prefix}-input-#{field.name}-hint"}
+                class="mt-0.5 text-xs text-gray-500 dark:text-gray-300"
+              >
+                {field.hint}
+              </p>
+              <p
                 :if={not field.read?}
                 id={"#{@prefix}-input-#{field.name}-unread"}
                 class="mt-0.5 text-xs text-amber-700 dark:text-amber-300"
               >
-                The pipeline does not read this input: clear it to drop it.
+                {if @declared?,
+                  do: "The pipeline declares no parameter of this name: clear it to drop it.",
+                  else: "The pipeline does not read this input: clear it to drop it."}
               </p>
+              <label
+                :if={field.stored?}
+                class="mt-0.5 inline-flex items-center gap-1 text-xs text-gray-600 dark:text-gray-300"
+              >
+                <input type="hidden" name={"#{@prefix}-omit-#{field.name}"} value="false" />
+                <input
+                  type="checkbox"
+                  id={"#{@prefix}-input-#{field.name}-omit"}
+                  name={"#{@prefix}-omit-#{field.name}"}
+                  value="true"
+                  checked={field.omit?}
+                  phx-change="omit"
+                  phx-target={@myself}
+                  class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+                /> Leave out when empty
+              </label>
             </div>
           </div>
           <p class="text-xs text-gray-500 dark:text-gray-300">
-            Values are templates resolved in this exchange, such as <code class="font-mono">{template_example()}</code>; the called pipeline reads them as <code class="font-mono">{input_example()}</code>. An empty value is not passed.
+            Values are templates resolved in this exchange, such as <code class="font-mono">{template_example()}</code>; the called pipeline reads them as <code class="font-mono">{input_example()}</code>. A field left empty passes nothing; a value that turns out empty is passed as empty text unless Leave out when empty is ticked.
           </p>
         </div>
 
@@ -424,6 +574,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
     </div>
     """
   end
+
+  defp blank_to_nil(text) when is_binary(text) do
+    if String.trim(text) == "", do: nil, else: text
+  end
+
+  defp blank_to_nil(_other), do: nil
 
   defp template_example, do: "${path}"
   defp input_example, do: "${input.<name>}"

@@ -254,7 +254,8 @@ defmodule ReactiveProxy.PluginContractTest do
     end
   end
 
-  defp assert_field_type(field), do: assert(field.type in [:string, :map], inspect(field))
+  defp assert_field_type(field),
+    do: assert(field.type in [:string, :boolean, :map], inspect(field))
 
   # A phase is called whether or not the settings ask for it: each must
   # keep the contract either way.

@@ -8,8 +8,10 @@ defmodule ReactiveProxy.Editing.Document do
   the `:update` action accepts: `"name"`, `"description"`,
   `"host_pattern"`, `"priority"`, `"enabled"`, `"deadline_ms"`,
   `"body_max_bytes"`, `"over_limit"`, `"conditions"`, `"labels"`,
-  `"source_exchange_id"` and the four lists of `Pipelines.Flow` (Before,
-  Implementation, After, On error) as node lists (`Pipelines.Node`). Two additions
+  `"parameters"` (the declared parameters, `Pipelines.Declarations`, set
+  as a whole with `set_parameters`), `"source_exchange_id"` and the four
+  lists of `Pipelines.Flow` (Before, Implementation, After, On error) as
+  node lists (`Pipelines.Node`). Two additions
   live only in the document and are stripped by `to_stored/1`:
 
     * every branch, catch and condition carries an editing id under
@@ -89,7 +91,7 @@ defmodule ReactiveProxy.Editing.Document do
   @spec from_stored(map()) :: t()
   def from_stored(pipeline) when is_map(pipeline) do
     fields =
-      Map.new(@meta_fields ++ ~w(conditions labels source_exchange_id), fn field ->
+      Map.new(@meta_fields ++ ~w(conditions labels parameters source_exchange_id), fn field ->
         {field, read(pipeline, field)}
       end)
 
@@ -103,6 +105,7 @@ defmodule ReactiveProxy.Editing.Document do
       |> Map.merge(sections)
       |> Map.update!("conditions", &condition_list/1)
       |> Map.update!("labels", &(&1 || %{}))
+      |> Map.update!("parameters", &parameter_list/1)
       |> Map.put(@seq, 0)
 
     mint_missing(doc)
@@ -126,6 +129,7 @@ defmodule ReactiveProxy.Editing.Document do
           "over_limit" => "refuse",
           "conditions" => [],
           "labels" => %{},
+          "parameters" => [],
           "source_exchange_id" => nil
         },
         stringify(fields)
@@ -135,7 +139,9 @@ defmodule ReactiveProxy.Editing.Document do
 
   @doc """
   The document as the `:update` (or `:create`) action takes it: atom
-  keys, editing ids and the counter stripped.
+  keys, editing ids and the counter stripped. A document without
+  `"parameters"` (a draft written before it had them) leaves the stored
+  declaration as it is.
   """
   @spec to_stored(t()) :: map()
   def to_stored(doc) do
@@ -144,6 +150,11 @@ defmodule ReactiveProxy.Editing.Document do
     (@meta_fields ++ ~w(labels source_exchange_id))
     |> Map.new(fn field -> {String.to_existing_atom(field), doc[field]} end)
     |> Map.put(:conditions, Enum.map(doc["conditions"] || [], &strip/1))
+    |> then(fn stored ->
+      if Map.has_key?(doc, "parameters"),
+        do: Map.put(stored, :parameters, parameter_list(doc["parameters"])),
+        else: stored
+    end)
     |> Map.merge(
       Map.new(sections, fn {name, nodes} -> {String.to_existing_atom(name), nodes} end)
     )
@@ -413,6 +424,17 @@ defmodule ReactiveProxy.Editing.Document do
   defp run(doc, "remove_label", %{"key" => key} = op) when is_binary(key) do
     {:ok, Map.update(doc, "labels", %{}, &Map.delete(&1 || %{}, key)), op}
   end
+
+  # The declaration as a whole: the editor's rows travel together, and the
+  # save checks them (`Changes.ValidateDeclarations`).
+  defp run(doc, "set_parameters", %{"parameters" => parameters} = op) when is_list(parameters) do
+    if Enum.all?(parameters, &is_map/1),
+      do: {:ok, Map.put(doc, "parameters", parameters), op},
+      else: {:error, {:invalid, "parameters must be a list of objects"}}
+  end
+
+  defp run(_doc, "set_parameters", _op),
+    do: {:error, {:invalid, "set_parameters takes parameters, a list"}}
 
   defp run(doc, "set_linked_exchange", op) do
     case op["exchange_id"] do
@@ -951,6 +973,11 @@ defmodule ReactiveProxy.Editing.Document do
   defp condition_list(conditions) when is_list(conditions), do: Enum.filter(conditions, &is_map/1)
   defp condition_list(%{} = conditions), do: conditions |> Map.values() |> Enum.filter(&is_map/1)
   defp condition_list(_conditions), do: []
+
+  defp parameter_list(parameters) when is_list(parameters),
+    do: parameters |> Enum.filter(&is_map/1) |> Enum.map(&stringify/1)
+
+  defp parameter_list(_parameters), do: []
 
   defp read(map, field) do
     case Map.fetch(map, field) do
