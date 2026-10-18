@@ -113,9 +113,12 @@ change pipelines, tests, settings, variables, reverse sites and
 certificates as you could through the API; each call shows as a card in
 the conversation once it has run. Whatever your role, it may not change
 the tenant's masking settings (the data-access level among them), import
-settings, or change members, roles, user accounts or tenants, and it is
-never given the tools listed under
-[What the agent may read](#what-the-agent-may-read).
+settings, change members, roles, user accounts or tenants, run the
+installation's own test suites, or delete recorded data ahead of the
+retention schedule, and it is never given the tools listed under
+[What the agent may read](#what-the-agent-may-read). A tool added to the
+proxy later is not given to the assistant until it has been reviewed for
+this list.
 
 ## Changing pipelines
 

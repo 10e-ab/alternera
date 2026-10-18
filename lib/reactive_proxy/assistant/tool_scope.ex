@@ -4,31 +4,29 @@ defmodule ReactiveProxy.Assistant.ToolScope do
   (spec 057, D1 and FR-020).
 
   `ReactiveProxyWeb.Plugs.McpNormalizeInput` calls `narrow/3` for every MCP
-  request after its feature gates. For an ordinary API key nothing changes.
-  For a conversation key (an `Accounts.ApiKey` with `conversation_id`):
+  request after its feature gates. Any other key only loses
+  `assistant_permission`. A conversation key (an `Accounts.ApiKey` with
+  `conversation_id`) gets an allowlist, because the agent's proxy tools run
+  without a permission card:
 
-  * the tools in `never_for_assistant/0` are always dropped: they return a
-    secret (a proxy user's password, a generated private key) or a bundle
-    that has not been checked for secret content (the exports);
-    `fetch_auth_profile_token` reaches out with a stored credential; the
-    masking settings tool and the imports would let the assistant widen
-    what it may read; and the membership, role, account and tenant tools
-    change who may do what. The agent's proxy tools run without a
-    permission card, so these stay with people;
-  * at the tenant's `assistant_data_access` level `:config_only`, the tools
-    in `traffic_tools/0` are dropped as well: everything that reads recorded
-    traffic, execution history, connection logs, per-host statistics, or
-    makes a live upstream call and returns its answer.
+  * `offered/0` — configuration work at the user's role: pipelines, tests,
+    settings, variables, auth profiles, certificates, reverse sites, drafts.
+    Always offered.
+  * `traffic_tools/0` — everything that reads recorded traffic, execution
+    history, connection logs or per-host statistics, or makes a live
+    upstream call and returns its answer. Offered at the tenant's
+    `assistant_data_access` levels `:masked` and `:unmasked`, not at
+    `:config_only`; what they show is decided by `ReactiveProxy.MaskingAccess`.
+  * `never_for_assistant/0` — never offered: tools that return a secret or a
+    bundle not checked for secrets, that would widen what the assistant may
+    read, that change who may do what, or that act on the installation
+    rather than the conversation's tenant.
 
-  A dropped tool is missing from `tools/list` and `tools/call` answers it as
-  an unknown tool. At `:masked` and `:unmasked` the traffic tools stay;
-  what they show is decided by `ReactiveProxy.MaskingAccess`, which reads
-  the same level for a conversation key.
-
-  Every declared MCP tool is classified here: traffic, never, or
-  `not_traffic/0` with a reason when its name or module could suggest
-  traffic. `test/reactive_proxy/assistant/tool_scope_test.exs` fails for a
-  new tool that matches those patterns until it is put in one of the lists.
+  A tool in none of the lists is not offered to a conversation key at all:
+  a new tool stays with people until someone classifies it, and
+  `test/reactive_proxy/assistant/tool_scope_test.exs` fails until then. A
+  dropped tool is missing from `tools/list` and `tools/call` answers it as
+  an unknown tool.
   """
 
   @traffic_tools [
@@ -55,7 +53,9 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     :preview_pipeline,
     # Calls the real upstream and returns its answer, which may echo a
     # credential back.
-    :run_pipeline_step
+    :run_pipeline_step,
+    # Sends a scenario's requests and returns what came back.
+    :run_scenario
   ]
 
   @never_for_assistant [
@@ -85,22 +85,133 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     :create_user,
     :update_user_admin_status,
     :create_tenant,
-    :delete_tenant
+    :delete_tenant,
+    # Installation-wide, beyond the conversation's tenant: the user
+    # directory and the tenant list, the Observatory's runs of the proxy's
+    # own system, load and conformance suites.
+    :search_users,
+    :list_tenants,
+    :run_system_tests,
+    :run_load_test,
+    :run_conformance_tests,
+    :run_download_test,
+    # Deletes recorded data at once, past the tenant's own schedule.
+    :trigger_data_cleanup,
+    # The conversation's tenant changes only from the sidebar (the key is
+    # pinned and the server re-mints it).
+    :switch_tenant
   ]
 
-  # Tools whose name or module looks like traffic but which read none.
-  @not_traffic [
-    acknowledge_notification: "marks a system notice read",
-    list_notifications: "system notices about the installation, not recorded traffic",
-    get_stream_budget: "the HTTP/2 stream limits, configuration only",
-    get_system_memory: "the machine's memory, no tenant data",
-    trigger_data_cleanup: "applies retention; returns counts only",
-    match_test_pipelines: "runs a request the caller writes, nothing recorded",
-    get_test_run: "Observatory runs of the proxy's own test suites, not tenant traffic",
-    list_test_runs: "Observatory runs of the proxy's own test suites, not tenant traffic",
-    forget_pipeline_step_output: "drops a saved step output; returns nothing of it",
-    get_pipelines_compilation_status: "compilation state, configuration only",
-    update_tenant_connection_quota: "a settings write"
+  # Configuration work at the user's role, offered at every level.
+  @offered [
+    # Pipelines, drafts and their versions
+    :list_pipelines,
+    :get_pipeline,
+    :create_pipeline,
+    :update_pipeline,
+    :delete_pipeline,
+    :validate_pipeline,
+    :describe_pipelines,
+    :match_test_pipelines,
+    :forget_pipeline_step_output,
+    :compile_pipelines,
+    :get_pipelines_compilation_status,
+    :activate_compiled_pipelines,
+    :deactivate_compiled_pipelines,
+    :list_editing_sessions,
+    :join_editing_session,
+    :get_editing_changes,
+    :apply_editing_ops,
+    :focus_editing_session,
+    :commit_editing_session,
+    :leave_editing_session,
+    :list_pipeline_versions,
+    :list_test_versions,
+    :list_settings_versions,
+    :compare_versions,
+    # Tests and scenarios
+    :list_tests,
+    :get_test,
+    :create_test,
+    :update_test,
+    :delete_test,
+    :list_scenarios,
+    :get_scenario,
+    :create_scenario,
+    :update_scenario,
+    :delete_scenario,
+    # Tenant settings (masking is in the never list)
+    :get_tenant_settings,
+    :update_tenant_basic,
+    :update_tenant_connection_quota,
+    :update_tenant_monitor,
+    :update_tenant_pool,
+    :update_tenant_protocol,
+    :update_tenant_rate_limits,
+    :update_tenant_recording,
+    :update_tenant_retention,
+    :update_tenant_reverse_proxy,
+    :update_tenant_storage,
+    :update_tenant_testing,
+    :update_tenant_tree_views,
+    # Variables, auth profiles and proxy users (secrets masked in reads)
+    :list_variables,
+    :get_variable,
+    :create_variable,
+    :update_variable,
+    :delete_variable,
+    :list_auth_profiles,
+    :get_auth_profile,
+    :create_auth_profile,
+    :update_auth_profile,
+    :delete_auth_profile,
+    :set_auth_profile_token,
+    :list_proxy_users,
+    :delete_proxy_user,
+    :list_tenant_members,
+    # Certificates and reverse sites (key material is write-only)
+    :list_tenant_certificates,
+    :get_tenant_certificate,
+    :activate_tenant_certificate,
+    :deactivate_tenant_certificate,
+    :delete_tenant_certificate,
+    :list_proxy_client_certs,
+    :create_proxy_client_cert,
+    :activate_proxy_client_cert,
+    :deactivate_proxy_client_cert,
+    :delete_proxy_client_cert,
+    :list_upstream_ca_certs,
+    :create_upstream_ca_cert,
+    :delete_upstream_ca_cert,
+    :list_upstream_client_certs,
+    :create_upstream_client_cert,
+    :activate_upstream_client_cert,
+    :deactivate_upstream_client_cert,
+    :delete_upstream_client_cert,
+    :list_reverse_sites,
+    :get_reverse_site,
+    :create_reverse_site,
+    :update_reverse_site,
+    :delete_reverse_site,
+    :list_server_certificates,
+    :get_server_certificate,
+    :upload_server_certificate,
+    :generate_server_certificate,
+    :delete_server_certificate,
+    # Session, notices, the machine and the Observatory's read side
+    :get_current_tenant,
+    :list_my_tenants,
+    :list_notifications,
+    :acknowledge_notification,
+    :get_stream_budget,
+    :get_system_memory,
+    :list_test_runs,
+    :get_test_run,
+    :list_system_test_files,
+    :list_load_test_options,
+    :list_conformance_suites,
+    :list_observatory_targets,
+    :list_observatory_schedules
   ]
 
   @doc "Tools that read recorded traffic or make a live upstream call."
@@ -111,24 +222,26 @@ defmodule ReactiveProxy.Assistant.ToolScope do
   @spec never_for_assistant() :: [atom()]
   def never_for_assistant, do: @never_for_assistant
 
-  @doc "Tools that look like traffic tools but are not, each with the reason."
-  @spec not_traffic() :: keyword(String.t())
-  def not_traffic, do: @not_traffic
+  @doc "Configuration tools offered to the assistant at every level."
+  @spec offered() :: [atom()]
+  def offered, do: @offered
 
   @doc """
   Narrows `tools` for the authenticated `key` at the tenant's assistant
-  data-access `level`. Any other key only loses `assistant_permission`,
-  the assistant's own protocol tool.
+  data-access `level`. A conversation key keeps only `offered/0`, the
+  traffic tools when the level allows traffic, and `assistant_permission`;
+  any other key only loses `assistant_permission`, the assistant's own
+  protocol tool.
   """
   @spec narrow([atom()], struct() | nil, :config_only | :masked | :unmasked) :: [atom()]
   def narrow(tools, %{conversation_id: id}, level) when is_binary(id) and is_list(tools) do
-    dropped =
+    allowed =
       case level do
-        :config_only -> @never_for_assistant ++ @traffic_tools
-        _masked_or_unmasked -> @never_for_assistant
+        :config_only -> [:assistant_permission | @offered]
+        _masked_or_unmasked -> [:assistant_permission | @offered ++ @traffic_tools]
       end
 
-    Enum.reject(tools, &(&1 in dropped))
+    Enum.filter(tools, &(&1 in allowed))
   end
 
   def narrow(tools, _key, _level) when is_list(tools),

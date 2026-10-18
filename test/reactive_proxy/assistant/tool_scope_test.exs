@@ -6,55 +6,33 @@ defmodule ReactiveProxy.Assistant.ToolScopeTest do
   @tools ReactiveProxy.Mcp |> AshAi.Info.tools() |> Enum.map(&{&1.name, &1.resource})
   @names Enum.map(@tools, &elem(&1, 0))
 
-  # Names and modules that suggest a tool reads traffic.
-  @traffic_pattern ~r/execution|exchange|connection|websocket|passthrough|stats|run|notification|certificate_errors|recorded|preview|step/
-  @traffic_modules [
-    ReactiveProxy.Mcp.ProxyTools,
-    ReactiveProxy.Mcp.ObservabilityTools,
-    ReactiveProxy.Mcp.MetricsTools
-  ]
+  defp lists,
+    do: [ToolScope.offered(), ToolScope.traffic_tools(), ToolScope.never_for_assistant()]
 
   test "every listed tool is a declared tool" do
-    for tool <-
-          ToolScope.traffic_tools() ++
-            ToolScope.never_for_assistant() ++ Keyword.keys(ToolScope.not_traffic()) do
+    for tool <- List.flatten(lists()) do
       assert tool in @names, "#{tool} is not a declared MCP tool"
     end
   end
 
   test "the lists do not overlap" do
-    lists = [
-      ToolScope.traffic_tools(),
-      ToolScope.never_for_assistant(),
-      Keyword.keys(ToolScope.not_traffic())
-    ]
-
-    all = List.flatten(lists)
-    assert length(all) == length(Enum.uniq(all))
+    all = List.flatten(lists())
+    assert all -- Enum.uniq(all) == []
   end
 
-  test "every tool that could read traffic is classified (the ratchet)" do
-    classified =
-      ToolScope.traffic_tools() ++
-        ToolScope.never_for_assistant() ++ Keyword.keys(ToolScope.not_traffic())
+  test "every declared tool is classified: offered, traffic or never" do
+    unclassified = (@names -- [:assistant_permission]) -- List.flatten(lists())
 
-    suspicious =
-      for {name, module} <- @tools,
-          module in @traffic_modules or Regex.match?(@traffic_pattern, Atom.to_string(name)),
-          name not in classified,
-          # The Observatory run starters are hidden from tenants' keys by
-          # their own feature gate and start the proxy's own test suites.
-          name not in [
-            :run_system_tests,
-            :run_load_test,
-            :run_conformance_tests,
-            :run_download_test,
-            :run_scenario
-          ],
-          do: name
+    assert unclassified == [],
+           "put these in ToolScope's offered, traffic or never list " <>
+             "(until then a conversation key does not get them): #{inspect(unclassified)}"
+  end
 
-    assert suspicious == [],
-           "classify these in ToolScope (traffic, never or not_traffic): #{inspect(suspicious)}"
+  test "a tool nobody classified is not offered to a conversation key, at any level" do
+    for level <- [:config_only, :masked, :unmasked] do
+      assert ToolScope.narrow([:brand_new_tool, :list_pipelines], %{conversation_id: "c"}, level) ==
+               [:list_pipelines]
+    end
   end
 
   # What a tool's action puts into its result when it hands out a secret
