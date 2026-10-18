@@ -123,10 +123,10 @@ with `scripts/assistant_spike.sh`:
   `ToolScope.needs_card/0`, an explicit list: every delete, every
   `update_tenant_*` settings tool, and the tools that change trust or
   routing (certificates and CAs, reverse sites, the active compiled
-  pipelines, an auth profile's token), which recorded traffic the agent
-  reads could otherwise talk it into. The other writes stay pre-approved by
-  decision: pipelines and their drafts, tests, variables and auth-profile
-  settings. Each shows as a card after it ran, a pipeline save is a new
+  pipelines, auth profiles and their tokens), which recorded traffic the
+  agent reads could otherwise talk it into. The other writes stay
+  pre-approved by decision: pipelines and their drafts, tests and
+  variables. Each shows as a card after it ran, a pipeline save is a new
   version that can be restored, and at `:masked`/`:unmasked` a prompt
   injected through recorded traffic could still steer them; that risk is
   accepted for the assistant's working speed. The permission tool must not itself need permission.

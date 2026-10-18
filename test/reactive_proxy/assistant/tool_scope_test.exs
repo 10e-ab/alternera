@@ -51,7 +51,9 @@ defmodule ReactiveProxy.Assistant.ToolScopeTest do
           :create_proxy_client_cert,
           :upload_server_certificate,
           :create_reverse_site,
-          :set_auth_profile_token
+          :set_auth_profile_token,
+          :create_auth_profile,
+          :update_auth_profile
         ] do
       assert tool in ToolScope.needs_card()
     end

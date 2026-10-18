@@ -116,8 +116,8 @@ write: every delete, every change to the tenant's settings, and every
 change to what the tenant trusts or how its traffic is routed —
 certificates and CAs (adding, uploading, generating, activating,
 deactivating, and registering a client certificate that may sign in to
-the proxy), reverse sites, the active compiled pipelines and an auth
-profile's token. Recorded traffic the agent reads is written by others,
+the proxy), reverse sites, the active compiled pipelines, and auth
+profiles (creating or changing one, or its token). Recorded traffic the agent reads is written by others,
 and could try to talk it into any of them. Whatever your role, it may not change
 the tenant's masking settings (the data-access level among them), import
 settings, change members, roles, user accounts or tenants, run the

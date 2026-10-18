@@ -266,7 +266,11 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     :update_reverse_site,
     :activate_compiled_pipelines,
     :deactivate_compiled_pipelines,
-    :set_auth_profile_token
+    :set_auth_profile_token,
+    # These set the same token, and also the hosts it is sent to and where
+    # it is fetched from: pre-approving them would bypass the card above.
+    :create_auth_profile,
+    :update_auth_profile
   ]
 
   @pre_approved (@offered ++ @traffic_tools) -- @needs_card
@@ -283,7 +287,7 @@ defmodule ReactiveProxy.Assistant.ToolScope do
   Offered tools that still ask the user first, through the permission card:
   every delete, every update of the tenant's settings, and the tools that
   change trust or routing (certificates and CAs, reverse sites, the active
-  compiled pipelines, an auth profile's token). A delete cannot be taken
+  compiled pipelines, auth profiles and their tokens). A delete cannot be taken
   back, and the others change how the tenant's traffic is handled or whom
   it trusts; recorded traffic the agent reads could try to talk it into
   any of them. The launcher pre-approves every other offered or traffic tool
