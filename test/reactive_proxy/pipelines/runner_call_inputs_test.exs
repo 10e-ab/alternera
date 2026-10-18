@@ -493,6 +493,48 @@ defmodule ReactiveProxy.Pipelines.RunnerCallInputsTest do
     end
   end
 
+  describe "case 5: the same Call step run again in one exchange" do
+    test "a callee step that does not run the second time leaves nothing from the first", %{
+      tenant: t
+    } do
+      # `seen` runs only when the input `mark` is 1; `report` copies its
+      # output to a header.
+      choice = %{
+        "id" => "marked",
+        "type" => "choice",
+        "branches" => [
+          %{
+            "when" => [
+              %{"type" => "input", "name" => "mark", "operator" => "equals", "value" => "1"}
+            ],
+            "steps" => [produce("seen", "seen")]
+          }
+        ],
+        "otherwise" => []
+      }
+
+      cache(t, [
+        stored(t, "part", %{implementation: [choice, copy("report", output("seen"), "X-Seen")]})
+      ])
+
+      p =
+        caller(t, %{
+          before: [
+            call("get", "part", [from("mark", %{"in" => "request_headers", "name" => "X-Mark"})])
+          ]
+        })
+
+      first = Runner.run_request(p, %{@request | headers: %{"X-Mark" => "1"}})
+      assert first.message.headers["X-Seen"] == "seen"
+
+      # The request phase again on the same exchange (its state rides on
+      # the request), as a provisional head phase is run again.
+      again = %{first.message | headers: %{"X-Mark" => "0"}}
+      second = Runner.run_request(p, again)
+      assert second.message.headers["X-Seen"] in [nil, ""]
+    end
+  end
+
   # ── case 7: the callee fails ───────────────────────────────────────────
 
   describe "case 7: the callee's failure is the Call step's" do

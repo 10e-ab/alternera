@@ -5006,6 +5006,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       }
       |> Map.put(:call_entry?, entry?)
       |> put_frame_path_params(%{})
+      |> fresh_scope(entry?)
 
     {status, value, sub} = walk_nodes(callee_nodes(callee, side), sub)
 
@@ -5051,6 +5052,37 @@ defmodule ReactiveProxy.Pipelines.Runner do
         {:failed, error, frame}
     end
   end
+
+  # A call starts afresh: in the first phase its Call step runs in on its
+  # side (`call_entry/3`), what an earlier run of the same step left under
+  # the callee's scope, and the scopes of the calls it makes, goes: step
+  # outputs, choice decisions and call entries. In a later phase of the
+  # same call they are kept: the callee's body steps read what its head
+  # steps made, and its choices stay decided.
+  defp fresh_scope(sub, true = _entry?) do
+    scope = sub.scope
+    within? = &(&1 == scope or String.starts_with?(&1, scope <> ">"))
+
+    steps =
+      (Map.get(sub.ex, :steps) || %{})
+      |> Map.reject(fn {{_pipeline_id, call_scope}, _outputs} -> within?.(call_scope) end)
+
+    decisions =
+      Map.reject(sub.ex.decisions, fn
+        {{decision_scope, _node}, _branch} when is_binary(decision_scope) ->
+          within?.(decision_scope)
+
+        {"call-entry:" <> rest, _phase} ->
+          rest |> String.split(":", parts: 2) |> List.last() |> String.starts_with?(scope <> ">")
+
+        _other ->
+          false
+      end)
+
+    %{sub | ex: %{Map.put(sub.ex, :steps, steps) | decisions: decisions}}
+  end
+
+  defp fresh_scope(sub, false = _entry?), do: sub
 
   # The call's result is the Call step's `body` output (kept for the steps
   # that read it, `keep_values/3`), written where its To rows say; among an

@@ -1495,7 +1495,11 @@ location (`Location.read/2`, read only), `${input.<name>[.<path>]}`
 caller's own `ex.input` is put back, so a callee never sees the inputs of
 its caller's caller. The callee's scope is `"<caller scope>><Call step
 path>"` (plus `"#call-<n>"` for the n-th `pipeline.call` of one script
-step, so each call starts with no step outputs).
+step). In the call's entry phase (`call_entry/3`) `fresh_scope/2` drops
+what an earlier run of the same step left under that scope and the scopes
+below it (step outputs, choice decisions, call entries), so each call
+starts with no step outputs; a later phase of the same call keeps them,
+so the callee's body steps read what its head steps made.
 
 The callee is walked with `walk_nodes/2`, which passes on a status
 `walk/2` turns into the end of the section: `{:return, value, frame}`,
