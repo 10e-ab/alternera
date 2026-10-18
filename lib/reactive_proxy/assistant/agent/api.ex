@@ -12,9 +12,13 @@ defmodule ReactiveProxy.Assistant.Agent.Api do
   blocks included.
   """
 
-  @typedoc "Settings of the backend: `:api_key`, `:model`, `:base_url`, and `:effort` (optional)."
+  @typedoc """
+  Settings of the backend: `:api_key` (nil for an OpenAI-compatible server on
+  the loopback, which needs none), `:model`, `:base_url`, and `:effort`
+  (optional).
+  """
   @type config :: %{
-          required(:api_key) => String.t(),
+          required(:api_key) => String.t() | nil,
           required(:model) => String.t(),
           required(:base_url) => String.t(),
           optional(:effort) => String.t() | nil
