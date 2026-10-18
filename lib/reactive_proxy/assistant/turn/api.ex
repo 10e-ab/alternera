@@ -33,7 +33,8 @@ defmodule ReactiveProxy.Assistant.Turn.Api do
      `@max_steps` (100) answers, or it stops for length or declines.
 
   The history file is rewritten after every step and only ever appended
-  to. A call the turn was stopped before answering is answered "stopped"
+  to; a write that fails ends the turn with `{:history_not_written,
+  reason}`, logged. A call the turn was stopped before answering is answered "stopped"
   when the history is next loaded, so the provider never sees a call
   without its result. A resumed session whose file is gone is
   `:unknown_session`, as for a CLI agent: the server clears it and the next
@@ -201,11 +202,11 @@ defmodule ReactiveProxy.Assistant.Turn.Api do
     outcome =
       with {:ok, client} <- connect(spec),
            {:ok, tools} <- McpClient.list_tools(client),
-           {:ok, messages} <- load(spec) do
+           {:ok, history} <- load(spec),
+           messages = history ++ [spec.adapter.user_message(spec.message)],
+           :ok <- save(spec, messages, []) do
         tools = Enum.reject(tools, &(&1.name == "assistant_permission"))
         send(turn, {:worker, {:init, %{session_id: spec.session_id}}})
-        messages = messages ++ [spec.adapter.user_message(spec.message)]
-        :ok = save(spec, messages, [])
         loop(turn, spec, client, tools, messages, 1)
       end
 
@@ -229,47 +230,50 @@ defmodule ReactiveProxy.Assistant.Turn.Api do
     case spec.adapter.answer(spec.config, request, on_text) do
       {:ok, answer} ->
         messages = messages ++ answer.messages
-        :ok = save(spec, messages, Enum.map(answer.tool_uses, & &1.id))
 
-        uses =
-          Enum.map(answer.tool_uses, fn use ->
-            %{id: use.id, name: @prefix <> use.name, input: use.input || %{}}
-          end)
+        with :ok <- save(spec, messages, Enum.map(answer.tool_uses, & &1.id)) do
+          uses =
+            Enum.map(answer.tool_uses, fn use ->
+              %{id: use.id, name: @prefix <> use.name, input: use.input || %{}}
+            end)
 
-        send(turn, {:worker, {:assistant, %{text: answer.text, tool_uses: uses}}})
-
-        case answer.stop do
-          :tool_use ->
-            names = MapSet.new(tools, & &1.name)
-            results = Enum.map(answer.tool_uses, &run_tool(spec, client, names, &1))
-            send(turn, {:worker, {:tool_results, results}})
-            messages = messages ++ spec.adapter.tool_results_messages(results)
-            :ok = save(spec, messages, [])
-            loop(turn, spec, client, tools, messages, step + 1)
-
-          :end_turn ->
-            {:ok, "success", [], step}
-
-          :max_tokens ->
-            # Calls in a cut-off answer are not run (their arguments may be
-            # incomplete); answering them keeps the history whole.
-            :ok = answer_unrun(turn, spec, messages, answer.tool_uses)
-
-            {:ok, "error_during_execution",
-             ["The answer was cut off at the model's length limit."], step}
-
-          :refusal ->
-            {:ok, "error_during_execution", ["The model declined to answer."], step}
-
-          :other ->
-            {:ok, "error_during_execution", ["The model stopped without finishing its answer."],
-             step}
+          send(turn, {:worker, {:assistant, %{text: answer.text, tool_uses: uses}}})
+          after_answer(turn, spec, client, tools, messages, answer, step)
         end
 
       {:error, reason} ->
         {:error, {:api_failed, describe(reason)}}
     end
   end
+
+  defp after_answer(turn, spec, client, tools, messages, %{stop: :tool_use} = answer, step) do
+    names = MapSet.new(tools, & &1.name)
+    results = Enum.map(answer.tool_uses, &run_tool(spec, client, names, &1))
+    send(turn, {:worker, {:tool_results, results}})
+    messages = messages ++ spec.adapter.tool_results_messages(results)
+
+    with :ok <- save(spec, messages, []) do
+      loop(turn, spec, client, tools, messages, step + 1)
+    end
+  end
+
+  defp after_answer(_turn, _spec, _client, _tools, _messages, %{stop: :end_turn}, step),
+    do: {:ok, "success", [], step}
+
+  # Calls in a cut-off answer are not run (their arguments may be
+  # incomplete); answering them keeps the history whole.
+  defp after_answer(turn, spec, _client, _tools, messages, %{stop: :max_tokens} = answer, step) do
+    with :ok <- answer_unrun(turn, spec, messages, answer.tool_uses) do
+      {:ok, "error_during_execution", ["The answer was cut off at the model's length limit."],
+       step}
+    end
+  end
+
+  defp after_answer(_turn, _spec, _client, _tools, _messages, %{stop: :refusal}, step),
+    do: {:ok, "error_during_execution", ["The model declined to answer."], step}
+
+  defp after_answer(_turn, _spec, _client, _tools, _messages, %{stop: :other}, step),
+    do: {:ok, "error_during_execution", ["The model stopped without finishing its answer."], step}
 
   defp answer_unrun(_turn, _spec, _messages, []), do: :ok
 
@@ -428,7 +432,7 @@ defmodule ReactiveProxy.Assistant.Turn.Api do
     else
       {:error, reason} ->
         Logger.error("[Assistant] history #{path} could not be written: #{inspect(reason)}")
-        raise "assistant history not written: #{inspect(reason)}"
+        {:error, {:history_not_written, reason}}
     end
   end
 end

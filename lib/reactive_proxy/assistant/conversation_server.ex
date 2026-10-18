@@ -819,6 +819,10 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   defp error_text({:no_result, status, tail}),
     do: "The agent stopped without an answer (exit #{status}):\n" <> tail
 
+  defp error_text({:history_not_written, reason}),
+    do:
+      "The conversation's history could not be written (#{inspect(reason)}), so the turn was stopped."
+
   defp error_text({:api_failed, message}), do: "The model API failed: #{message}"
 
   defp error_text({:backend_unusable, backend, problem}),

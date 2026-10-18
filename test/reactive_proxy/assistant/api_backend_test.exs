@@ -310,6 +310,26 @@ defmodule ReactiveProxy.Assistant.ApiBackendTest do
     assert tool.result_preview =~ "Result cut at 20"
   end
 
+  test "a history that cannot be written ends the turn with an error that says so", ctx do
+    blocker =
+      Path.join(System.tmp_dir!(), "assistant_blocker_#{System.unique_integer([:positive])}")
+
+    File.write!(blocker, "a file where the assistant folder should be")
+    on_exit(fn -> File.rm(blocker) end)
+
+    put_env(
+      :storage_paths,
+      Keyword.put(Application.get_env(:reactive_proxy, :storage_paths), :assistant_dir, blocker)
+    )
+
+    {_conversation, server, _fake} = open(ctx, "anthropic_api", [{:text, "Hello."}])
+
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+    row = await_turn()
+    assert row.kind == :error
+    assert row.text =~ "history could not be written"
+  end
+
   test "a provider error ends the turn with its message", ctx do
     {_conversation, server, _fake} =
       open(ctx, "anthropic_api", [
