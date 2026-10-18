@@ -1,0 +1,79 @@
+defmodule ReactiveProxyWeb.Assistant.MarkdownTest do
+  @moduledoc """
+  The agent's answers in the sidebar, rendered from markdown: the allowed
+  tags render, raw HTML and attributes never do, and only `app:` links the
+  checker accepts are live.
+  """
+
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxyWeb.Assistant.Markdown
+
+  @tenant Ecto.UUID.generate()
+
+  defp html(text), do: text |> Markdown.to_html(@tenant) |> Phoenix.HTML.safe_to_string()
+
+  test "emphasis, lists, inline code and line breaks render" do
+    out = html("1. **Pipeline step:** uses `rewrite-1`\n2. second\nline two")
+
+    assert out =~ "<ol><li><strong>Pipeline step:</strong> uses <code>rewrite-1</code></li>"
+    assert out =~ "<li>second<br>line two</li></ol>"
+  end
+
+  test "code blocks, quotes, tables and headings render without attributes" do
+    out =
+      html("# Title\n\n> quoted\n\n```elixir\nIO.puts 1\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |")
+
+    assert out =~ "<p><strong>Title</strong></p>"
+    assert out =~ "<blockquote><p>quoted</p></blockquote>"
+    assert out =~ "<pre><code>IO.puts 1</code></pre>"
+    assert out =~ "<table><thead><tr><th>a</th><th>b</th></tr></thead>"
+    refute out =~ "style="
+    refute out =~ "class=\"elixir\""
+  end
+
+  test "an accepted app: link is a live in-app link" do
+    out = html("Open [the monitor](app:/monitor?monitor_tab=http).")
+
+    assert out =~ ~s(<a href="/monitor?monitor_tab=http" data-phx-link="redirect")
+    assert out =~ ~s(data-assistant-link="")
+    assert out =~ ">the monitor</a>"
+  end
+
+  test "a refused app: link or an external link stays the markdown the agent wrote" do
+    out = html("Not [admin](app:/admin) or [a site](https://example.com) or https://bare.example")
+
+    refute out =~ "<a "
+    assert out =~ "[admin](app:/admin)"
+    assert out =~ "[a site](https://example.com)"
+    assert out =~ "https://bare.example"
+  end
+
+  test "raw HTML is shown as text, never as markup" do
+    out = html("<script>alert(1)</script>\n\nand <b>bold</b> <img src=x onerror=alert(1)>")
+
+    refute out =~ "<script"
+    refute out =~ "<b>"
+    refute out =~ "<img"
+    assert out =~ "&lt;script&gt;alert(1)&lt;/script&gt;"
+    assert out =~ "&lt;b&gt;bold&lt;/b&gt;"
+  end
+
+  test "an image is its markdown, so nothing is fetched" do
+    out = html("![chart](https://tracker.example/pixel.png)")
+
+    refute out =~ "<img"
+    assert out =~ "![chart](https://tracker.example/pixel.png)"
+  end
+
+  test "a quote in a link target cannot break out of the attribute" do
+    out = html(~s|[x](app:/monitor?monitor_tab=http" onmouseover="alert(1))|)
+
+    refute out =~ ~s(onmouseover="alert)
+  end
+
+  test "no text, no markup" do
+    assert html(nil) == ""
+    assert html("") == ""
+  end
+end

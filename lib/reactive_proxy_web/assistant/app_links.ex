@@ -112,9 +112,6 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   @methods ~w(GET POST PUT PATCH DELETE HEAD OPTIONS CONNECT TRACE)
   @max_repeats 9
   @max_href 600
-  # A markdown link to an `app:` target, as `segments/2` finds them.
-  @app_link ~r/\[([^\]\n]{1,200})\]\((app:[^)\s]{1,#{@max_href + 4}})\)/u
-  @whole_app_link ~r/\A\[([^\]\n]{1,200})\]\((app:[^)\s]+)\)\z/u
 
   @typedoc "A route an `app:` path resolved to."
   @type resolved :: %{
@@ -246,33 +243,6 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   end
 
   def agent_link(_href, _tenant_id), do: :error
-
-  @doc """
-  The agent's answer as text and live-link segments, for the sidebar:
-  `[{:text, text} | {:link, label, path}]`. A markdown link whose target is
-  an `app:` path `agent_link/2` accepts becomes a link; every other
-  markdown link stays exactly as written.
-  """
-  @spec segments(String.t() | nil, String.t() | nil) ::
-          [{:text, String.t()} | {:link, String.t(), String.t()}]
-  def segments(nil, _tenant_id), do: []
-
-  def segments(text, tenant_id) when is_binary(text) do
-    Regex.split(@app_link, text, include_captures: true)
-    |> Enum.map(fn part ->
-      case Regex.run(@whole_app_link, part) do
-        [_, label, href] ->
-          case agent_link(href, tenant_id) do
-            {:ok, path} -> {:link, label, path}
-            :error -> {:text, part}
-          end
-
-        nil ->
-          {:text, part}
-      end
-    end)
-    |> Enum.reject(&(&1 == {:text, ""}))
-  end
 
   # The tenant page only for the conversation's own tenant.
   defp own_tenant?(%{module: TenantShowLive, path_params: %{"id" => id}}, tenant_id),

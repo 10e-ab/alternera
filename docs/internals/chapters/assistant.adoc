@@ -283,9 +283,17 @@ mechanisms, neither of which makes a turn wait on a browser.
 
 *Links.* The agent writes markdown links whose target is an `app:` path,
 as the user guide does; the system prompt lists the forms it may use. The
-sidebar renders an `:assistant` row through `AppLinks.segments/2`: a link
-`AppLinks.agent_link/2` accepts becomes a `<.link navigate>`, every other
-link stays the text the agent wrote. A link is accepted when its path
+sidebar renders an `:assistant` row as markdown
+(`ReactiveProxyWeb.Assistant.Markdown`): `EarmarkParser`, as the user guide
+uses, cut down to an allowlist of tags (paragraphs, emphasis, lists, code,
+quotes, tables; headings become bold paragraphs) with every attribute
+dropped, then serialised by `UserDocs.Html`, which escapes all text and
+attribute values. Raw HTML in the answer, which the parser passes through
+verbatim, is shown as text; an image is shown as its markdown, so nothing
+is fetched. A link `AppLinks.agent_link/2` accepts becomes an in-app link
+(`data-phx-link="redirect"`, as the guide's `app:` links); every other
+link, external URLs included, stays the markdown the agent wrote. The
+streamed text of a turn in progress stays plain until the row arrives. A link is accepted when its path
 resolves in the router to one of the screens in `@agent_params` (the
 monitor, search, the pipelines and tests lists and editors, and the
 conversation's own tenant page, `{tenant}` resolving to it), its tab

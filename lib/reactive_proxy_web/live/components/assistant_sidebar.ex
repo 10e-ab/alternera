@@ -54,7 +54,7 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
   alias ReactiveProxy.Assistant.ConversationServer
   alias ReactiveProxy.Assistant.Message
   alias ReactiveProxy.Assistant.Permissions
-  alias ReactiveProxyWeb.Assistant.AppLinks
+  alias ReactiveProxyWeb.Assistant.Markdown
   alias ReactiveProxyWeb.Live.Hooks.AssistantHook
 
   @proxy_tool_prefix "mcp__reactive_proxy__"
@@ -652,25 +652,6 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
     """
   end
 
-  attr :segment, :any, required: true
-
-  defp answer_segment(%{segment: {:link, _label, _path}} = assigns) do
-    ~H"""
-    <.link
-      navigate={elem(@segment, 2)}
-      data-assistant-link
-      class="text-blue-700 dark:text-blue-400 underline underline-offset-2 hover:text-blue-900 dark:hover:text-blue-300"
-      phx-no-format
-    >{elem(@segment, 1)}</.link>
-    """
-  end
-
-  defp answer_segment(assigns) do
-    ~H"""
-    {elem(@segment, 1)}
-    """
-  end
-
   # The open card stands in for its own row.
   defp show_row?(%{kind: :permission, id: id}, %{message_id: id}), do: false
   defp show_row?(_row, _pending), do: true
@@ -688,21 +669,19 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
     """
   end
 
-  # The agent's `app:` links become live links (spec 058, R3): only those
-  # `AppLinks.agent_link/2` accepts for the conversation's tenant; any other
-  # link stays as the text the agent wrote. phx-no-format: the row is
-  # pre-wrapped, so whitespace the formatter would add between the segments
-  # would show.
+  # The agent's answer as markdown (`Assistant.Markdown`): an allowlist of
+  # tags, everything escaped, and its `app:` links live where
+  # `AppLinks.agent_link/2` accepts them for the conversation's tenant
+  # (spec 058, R3); any other link stays as the text the agent wrote.
   defp transcript_row(%{row: %{kind: :assistant}} = assigns) do
-    assigns = assign(assigns, :segments, AppLinks.segments(assigns.row.text, assigns.tenant_id))
-
     ~H"""
     <div
       id={"assistant-msg-#{@row.id}"}
       data-kind="assistant"
-      class="whitespace-pre-wrap text-gray-900 dark:text-gray-100"
-      phx-no-format
-    ><%= for segment <- @segments do %><.answer_segment segment={segment} /><% end %></div>
+      class="assistant-markdown text-gray-900 dark:text-gray-100"
+    >
+      {Markdown.to_html(@row.text, @tenant_id)}
+    </div>
     """
   end
 

@@ -145,8 +145,10 @@ of exchanges on [**Search**](app:/search?search_type=http) or the
 method and time range, for example the failed calls to `/orders` in the
 last week; other filters you set yourself. The page never moves by
 itself: you decide when to follow a link. Links to other places stay
-plain text: Admin, your personal settings and other tenants are never
-linked.
+plain text: Admin, your personal settings, other tenants and other
+websites are never linked. The agent's answers show its formatting, such
+as bold text, lists, code and tables; images are shown as text and never
+loaded.
 
 The agent can also prepare a change to your tenant's settings on the
 [**Configuration**](app:/tenants/{tenant}?tenants_tab=settings) tab for you to

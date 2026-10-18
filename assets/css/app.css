@@ -653,6 +653,34 @@
   border-radius: 0.375rem;
 }
 
+/* The agent's answers in the assistant sidebar, rendered from markdown
+   (ReactiveProxyWeb.Assistant.Markdown): the user guide's prose, tightened
+   for a narrow column. */
+.assistant-markdown { @apply leading-relaxed break-words; }
+.assistant-markdown > :first-child { @apply mt-0; }
+.assistant-markdown > :last-child { @apply mb-0; }
+.assistant-markdown p, .assistant-markdown ul, .assistant-markdown ol,
+.assistant-markdown pre, .assistant-markdown blockquote, .assistant-markdown table { @apply my-2; }
+.assistant-markdown ul { @apply list-disc pl-5; }
+.assistant-markdown ol { @apply list-decimal pl-5; }
+.assistant-markdown li { @apply my-0.5; }
+.assistant-markdown strong { @apply font-semibold; }
+.assistant-markdown blockquote {
+  @apply border-l-4 border-gray-300 dark:border-gray-600 pl-3 text-gray-700 dark:text-gray-300;
+}
+.assistant-markdown :not(pre) > code {
+  @apply font-mono text-[0.85em] px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-800;
+}
+.assistant-markdown pre {
+  @apply font-mono text-xs p-2 rounded bg-gray-100 dark:bg-gray-800 overflow-x-auto whitespace-pre;
+}
+.assistant-markdown table { @apply block overflow-x-auto text-xs border-collapse; }
+.assistant-markdown th, .assistant-markdown td {
+  @apply border border-gray-200 dark:border-gray-700 px-2 py-1 text-left;
+}
+.assistant-markdown th { @apply bg-gray-50 dark:bg-gray-800 font-semibold; }
+.assistant-markdown hr { @apply my-3 border-gray-200 dark:border-gray-700; }
+
 /* A field the assistant filled in a form (spec 058 R4), until the user
    edits it, saves or cancels: a violet outline, so the page does not move. */
 .assistant-filled {

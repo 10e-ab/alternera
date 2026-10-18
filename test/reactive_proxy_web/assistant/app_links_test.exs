@@ -126,23 +126,4 @@ defmodule ReactiveProxyWeb.Assistant.AppLinksTest do
       assert :error == link("app:/tests?status=500")
     end
   end
-
-  test "segments/2 makes accepted links live and leaves every other link as written" do
-    text =
-      "See [the monitor](app:/monitor?monitor_tab=http), not [admin](app:/admin) " <>
-        "or [a site](https://example.com)."
-
-    assert [
-             {:text, "See "},
-             {:link, "the monitor", "/monitor?monitor_tab=http"},
-             {:text, ", not "},
-             {:text, "[admin](app:/admin)"},
-             {:text, " or [a site](https://example.com)."}
-           ] == AppLinks.segments(text, @tenant)
-  end
-
-  test "segments/2 of text without links is the text" do
-    assert [{:text, "plain\nlines"}] == AppLinks.segments("plain\nlines", @tenant)
-    assert [] == AppLinks.segments(nil, @tenant)
-  end
 end
