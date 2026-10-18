@@ -53,14 +53,19 @@ defmodule ReactiveProxy.Assistant.ToolScopeTest do
           :create_reverse_site,
           :set_auth_profile_token,
           :create_auth_profile,
-          :update_auth_profile
+          :update_auth_profile,
+          :create_pipeline,
+          :update_pipeline,
+          :commit_editing_session,
+          :run_scenario,
+          :run_pipeline_step
         ] do
       assert tool in ToolScope.needs_card()
     end
 
     assert :delete_pipeline in ToolScope.needs_card()
     assert :update_tenant_basic in ToolScope.needs_card()
-    assert :update_pipeline in ToolScope.pre_approved()
+    assert :apply_editing_ops in ToolScope.pre_approved()
   end
 
   test "a tool nobody classified is not offered to a conversation key, at any level" do

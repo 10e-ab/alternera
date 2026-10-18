@@ -126,16 +126,16 @@ with `scripts/assistant_spike.sh`:
   `ToolScope.needs_card/0`, an explicit list: every delete, every
   `update_tenant_*` settings tool, and the tools that change trust or
   routing (certificates and CAs, reverse sites, the active compiled
-  pipelines, auth profiles and their tokens), which recorded traffic the
-  agent reads could otherwise talk it into. The other writes stay
-  pre-approved by decision: pipelines and their drafts, tests and
-  variables. Each shows as a card after it ran and a pipeline save is a new
-  version that can be restored, but a saved pipeline serves traffic at
-  once while the tenant runs interpreted (the default; with a compiled
-  version active it waits for a compile and the carded activation). At
-  `:masked`/`:unmasked` a prompt injected through recorded traffic could
-  therefore steer live traffic handling through them; that risk is
-  accepted for the assistant's working speed. The permission tool must not itself need permission.
+  pipelines, auth profiles and their tokens), every pipeline save
+  (`create_pipeline`, `update_pipeline`, `commit_editing_session`: while
+  the tenant runs interpreted a saved pipeline serves traffic at once), and
+  the tools that send a real request from the proxy and return its answer
+  (`run_scenario`, `run_pipeline_step`: the agent can set their target
+  without a card, so they would otherwise reach internal hosts from the
+  proxy's position), all of which recorded traffic the agent reads could
+  otherwise talk it into. The other writes stay pre-approved by decision:
+  edits inside a pipeline's draft (live only once saved), tests and
+  variables; each shows as a card after it ran. The permission tool must not itself need permission.
   Built-in tools and the user's other MCP servers still ask.
 * `--mcp-config <file>`: the turn writes it beside the prompt file
   (`<turn>.mcp.json`) in a folder it makes 0700, sets the file to 0600
