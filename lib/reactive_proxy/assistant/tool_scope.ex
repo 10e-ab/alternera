@@ -252,6 +252,8 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     # traffic, which token an auth profile sends upstream
     :create_upstream_ca_cert,
     :create_upstream_client_cert,
+    # A client certificate that may then authenticate to the proxy
+    :create_proxy_client_cert,
     :upload_server_certificate,
     :generate_server_certificate,
     :activate_tenant_certificate,
