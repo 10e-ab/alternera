@@ -884,7 +884,9 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
     end
   end
 
-  # A preview that raises is a failed request, not a crashed caller.
+  # A raise is a failed request, not a crashed caller. Its message may
+  # quote a recorded value, so the caller gets a fixed text and the log
+  # keeps the detail.
   defp run_outcomes(pipeline, exchange, source) do
     {:ok, pipeline |> Preview.run(exchange) |> outcomes_only(source)}
   rescue
@@ -894,7 +896,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
           Exception.format(:error, error, __STACKTRACE__)
       )
 
-      {:error, "The preview failed: #{Exception.message(error)}"}
+      {:error, "The preview failed; the server log has the details"}
   end
 
   # What a preview shows that the pipeline's configuration decided, with no
@@ -903,7 +905,8 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   # the match, each step's id, plugin and outcome (with the error's type
   # from `Runner.Error`'s fixed list), how each phase stopped, the names of
   # the headers that changed, were added or removed, and whether a body
-  # changed.
+  # changed. A header name is not masked anywhere, so it is kept, though a
+  # step that names a header after a recorded value would show that value.
   defp outcomes_only(result, source) do
     %{
       exchange: source,
@@ -995,6 +998,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   defp type_of(%{type: type}), do: type
   defp type_of(_error), do: nil
 
+  # A preview that raises is a failed request, not a crashed caller.
   defp run_preview(pipeline, exchange, source, actor, tenant_id) do
     {:ok, pipeline |> Preview.run(exchange) |> shown(source, actor, tenant_id)}
   rescue

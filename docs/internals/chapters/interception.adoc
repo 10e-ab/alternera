@@ -4194,7 +4194,10 @@ it cleared included); the second passes `:outcomes_only`, which keeps the
 match, each step's id, plugin, outcome and error type, each phase's stop
 (status, answer status, error type), the header names that changed, were
 added or removed, and whether a body changed, and leaves out every value
-the exchange holds, step summaries and error messages included. It takes the pipeline as the editor holds it, unsaved, prepares its steps
+the exchange holds, step summaries and error messages included; a preview
+that raises answers a fixed text and logs the detail. Header names are
+not masked anywhere and stay, so a step that names a header after a
+recorded value shows that value there. It takes the pipeline as the editor holds it, unsaved, prepares its steps
 with `Runner.prepare/2` and runs them with the code live traffic uses,
 without sending or recording anything:
 
