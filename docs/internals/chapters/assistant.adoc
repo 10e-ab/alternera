@@ -120,9 +120,11 @@ with `scripts/assistant_spike.sh`:
   every proxy tool in `ToolScope.pre_approved/0` (`Agent.Claude.allowed_tools/0`).
   In `manual` mode the CLI asks before MCP tools too, so a proxy tool left
   out of the list goes through the permission tool like a file write:
-  `ToolScope.needs_card/0`, every delete and every `update_tenant_*`
-  settings tool, which recorded traffic the agent reads could otherwise
-  talk it into. The permission tool must not itself need permission.
+  `ToolScope.needs_card/0`, an explicit list: every delete, every
+  `update_tenant_*` settings tool, and the tools that change trust or
+  routing (certificates and CAs, reverse sites, the active compiled
+  pipelines, an auth profile's token), which recorded traffic the agent
+  reads could otherwise talk it into. The permission tool must not itself need permission.
   Built-in tools and the user's other MCP servers still ask.
 * `--mcp-config <file>`: the turn writes it beside the prompt file
   (`<turn>.mcp.json`) in a folder it makes 0700, sets the file to 0600

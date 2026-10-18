@@ -109,12 +109,15 @@ refuses it and the agent continues without it. A card that is not answered
 within ten minutes is denied, and says so.
 
 Most of the proxy's own tools ask nothing first: at your role, the agent
-may create and change pipelines, tests, variables, auth profiles, reverse
-sites and certificates as you could through the API, and each call shows
-as a card in the conversation once it has run. Every delete, and every
-change to the tenant's settings, waits for your answer on a card first,
-like a file write: recorded traffic the agent reads is written by others,
-and could try to talk it into either. Whatever your role, it may not change
+may create and change pipelines, tests, variables and auth profiles as you
+could through the API, and each call shows as a card in the conversation
+once it has run. These wait for your answer on a card first, like a file
+write: every delete, every change to the tenant's settings, and every
+change to what the tenant trusts or how its traffic is routed —
+certificates and CAs (adding, uploading, generating, activating,
+deactivating), reverse sites, the active compiled pipelines and an auth
+profile's token. Recorded traffic the agent reads is written by others,
+and could try to talk it into any of them. Whatever your role, it may not change
 the tenant's masking settings (the data-access level among them), import
 settings, change members, roles, user accounts or tenants, run the
 installation's own test suites, or delete recorded data ahead of the

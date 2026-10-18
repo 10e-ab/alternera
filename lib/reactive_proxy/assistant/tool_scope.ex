@@ -18,7 +18,8 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     `assistant_data_access` levels `:masked` and `:unmasked`, not at
     `:config_only`; what they show is decided by `ReactiveProxy.MaskingAccess`.
   * `needs_card/0` — offered, but the agent asks the user first in the
-    sidebar: every delete and every tenant settings update.
+    sidebar: every delete, every tenant settings update, and the tools that
+    change trust or routing.
   * `never_for_assistant/0` — never offered: tools that return a secret or a
     bundle not checked for secrets, that would widen what the assistant may
     read, that change who may do what, or that act on the installation
@@ -245,7 +246,25 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     :update_tenant_reverse_proxy,
     :update_tenant_storage,
     :update_tenant_testing,
-    :update_tenant_tree_views
+    :update_tenant_tree_views,
+    # Trust and routing: which certificates and CAs are trusted or presented,
+    # which hostnames the proxy answers, which compiled version serves
+    # traffic, which token an auth profile sends upstream
+    :create_upstream_ca_cert,
+    :create_upstream_client_cert,
+    :upload_server_certificate,
+    :generate_server_certificate,
+    :activate_tenant_certificate,
+    :deactivate_tenant_certificate,
+    :activate_proxy_client_cert,
+    :deactivate_proxy_client_cert,
+    :activate_upstream_client_cert,
+    :deactivate_upstream_client_cert,
+    :create_reverse_site,
+    :update_reverse_site,
+    :activate_compiled_pipelines,
+    :deactivate_compiled_pipelines,
+    :set_auth_profile_token
   ]
 
   @pre_approved (@offered ++ @traffic_tools) -- @needs_card
@@ -260,10 +279,12 @@ defmodule ReactiveProxy.Assistant.ToolScope do
 
   @doc """
   Offered tools that still ask the user first, through the permission card:
-  every delete, and every update of the tenant's settings. A delete cannot
-  be taken back, and the settings change how the tenant's traffic is
-  handled; recorded traffic the agent reads could try to talk it into
-  either. The launcher pre-approves every other offered or traffic tool
+  every delete, every update of the tenant's settings, and the tools that
+  change trust or routing (certificates and CAs, reverse sites, the active
+  compiled pipelines, an auth profile's token). A delete cannot be taken
+  back, and the others change how the tenant's traffic is handled or whom
+  it trusts; recorded traffic the agent reads could try to talk it into
+  any of them. The launcher pre-approves every other offered or traffic tool
   (`ReactiveProxy.Assistant.Agent.Claude`).
   """
   @spec needs_card() :: [atom()]
