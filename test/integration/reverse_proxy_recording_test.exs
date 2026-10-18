@@ -282,13 +282,8 @@ defmodule ReactiveProxy.Integration.ReverseProxyRecordingTest do
           type: :mock,
           enabled: true,
           priority: 100,
+          host_pattern: ctx.host,
           conditions: %{
-            "1" => %{
-              "type" => "host",
-              "value" => ctx.host,
-              "operator" => "equals",
-              "enabled" => true
-            },
             "2" => %{
               "type" => "path",
               "pattern" => "/mocked",
@@ -358,13 +353,8 @@ defmodule ReactiveProxy.Integration.ReverseProxyRecordingTest do
           type: :mock,
           enabled: true,
           priority: 100,
+          host_pattern: ctx.host,
           conditions: %{
-            "1" => %{
-              "type" => "host",
-              "value" => ctx.host,
-              "operator" => "equals",
-              "enabled" => true
-            },
             "2" => %{
               "type" => "path",
               "pattern" => "/mocked-drifted",
