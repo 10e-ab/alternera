@@ -406,21 +406,22 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     components = generate_components_function(entries, cascade?)
     dispatch = generate_dispatch(groups, entries, needs_resume?)
 
-    api <> "\n" <> components <> "\n" <> dispatch <> generate_pipeline_data(entries)
+    api <> "\n" <> components <> "\n" <> dispatch <> generate_pipeline_matches(entries)
   end
 
-  # Each pipeline's matched payload, written once. `do_match` and
+  # Each pipeline's answer, `{index, payload}`, written once. `do_match` and
   # `try_pipeline` both return it, and inlining the literal in both put every
   # pipeline's prepared sections into the stored source twice (a tenant of 43
-  # pipelines reached 953 KB, 92% of it those two copies). A local call
-  # returning a literal copies nothing.
-  defp generate_pipeline_data([]), do: ""
+  # pipelines reached 953 KB, 92% of it those two copies). The whole tuple is
+  # the literal, so the local call returns it without building or copying
+  # anything.
+  defp generate_pipeline_matches([]), do: ""
 
-  defp generate_pipeline_data(entries) do
+  defp generate_pipeline_matches(entries) do
     clauses =
       Enum.map_join(entries, "\n", fn {entry, index} ->
         entry_comment(entry, index) <>
-          "defp pipeline_data(#{index}), do: #{code_literal(entry.data)}\n"
+          "defp pipeline_match(#{index}), do: #{code_literal({index, entry.data})}\n"
       end)
 
     "\n" <> clauses
@@ -518,10 +519,8 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   # unchanged from the previous cascade pass's request (`previous`), so the
   # slot derived then still holds.
   @slot_specs [
-    {"method", "String.upcase(to_string(request[:method] || \"\"))",
-     "request[:method] === previous[:method]"},
-    {"tpath", "String.trim_leading(request[:path] || \"/\", \"/\")",
-     "request[:path] === previous[:path]"},
+    {"method", "method_slot(request[:method])", "request[:method] === previous[:method]"},
+    {"tpath", "tpath_slot(request[:path] || \"/\")", "request[:path] === previous[:path]"},
     {"dhost",
      "ReactiveProxy.HostPattern.normalize(ReactiveProxy.Proxy.HttpUtils.get_host_from_request(request)) || \"\"",
      "ReactiveProxy.Proxy.HttpUtils.host_inputs_equal?(request, previous)"},
@@ -533,6 +532,23 @@ defmodule ReactiveProxy.Pipelines.Compiler do
      "ReactiveProxy.Proxy.HttpUtils.parse_query_string(request[:query_string] || \"\")",
      "request[:query_string] === previous[:query_string]"}
   ]
+
+  # The method and path slots as the interpreted matcher derives them
+  # (`Matching.Conditions` upcases the method, `Matching.Operators` trims
+  # the path's leading slashes), with the common inputs answered by a
+  # clause instead of a Unicode-aware `String` call.
+  @method_slot_code ~s"""
+  defp method_slot(method)
+       when method in ~w(GET POST PUT PATCH DELETE HEAD OPTIONS CONNECT TRACE),
+       do: method
+
+  defp method_slot(method), do: String.upcase(to_string(method || ""))
+  """
+
+  @tpath_slot_code ~s"""
+  defp tpath_slot("/" <> path), do: tpath_slot(path)
+  defp tpath_slot(path), do: path
+  """
 
   # Derives the match slots from a request, and on a cascade pass re-derives
   # those whose inputs the steps changed. Only the slots some head actually
@@ -595,6 +611,8 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     defp find_match(from_index, #{slots_pattern}, request) do
       dispatch(from_index, #{args}, request)
     end
+    #{if used.("method"), do: @method_slot_code, else: ""}
+    #{if used.("tpath"), do: @tpath_slot_code, else: ""}
     """
   end
 
@@ -694,14 +712,14 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       """
       defp do_match(#{pure_args(leader, ["request"])}) do
         if #{body_check_code(entry)} do
-          {#{index}, pipeline_data(#{index})}
+          pipeline_match(#{index})
         end
       end
       """
     else
       """
       defp do_match(#{pure_args(leader, [])}) do
-        {#{index}, pipeline_data(#{index})}
+        pipeline_match(#{index})
       end
       """
     end
@@ -732,7 +750,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   defp branch_code([{entry, index}], fallthrough_code) do
     """
       if #{body_check_code(entry)} do
-        {#{index}, pipeline_data(#{index})}
+        pipeline_match(#{index})
       else
         #{fallthrough_code}
       end
@@ -743,7 +761,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     clauses =
       Enum.map_join(branches, "\n\n", fn {entry, index} ->
         check = if body_checks?(entry), do: body_check_code(entry), else: "true"
-        "    #{check} ->\n      {#{index}, pipeline_data(#{index})}"
+        "    #{check} ->\n      pipeline_match(#{index})"
       end)
 
     # A group ends in an unconditional pipeline when one has no residual conditions
@@ -796,14 +814,14 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       """
       defp try_pipeline(#{index}, #{pure_args(entry, ["request"])}) do
         if #{body_check_code(entry)} do
-          {#{index}, pipeline_data(#{index})}
+          pipeline_match(#{index})
         end
       end
       """
     else
       """
       defp try_pipeline(#{index}, #{pure_args(entry, [])}) do
-        {#{index}, pipeline_data(#{index})}
+        pipeline_match(#{index})
       end
       """
     end
@@ -968,6 +986,19 @@ defmodule ReactiveProxy.Pipelines.Compiler do
     end)
   end
 
+  # `host_check/1` splits the answer by what it cost, so
+  # `Pipelines.Evaluator` caches only the answers that took a regex:
+  # `true` or `false` when the exact and suffix tiers decide (cheaper than
+  # an ETS lookup), `{:pattern, normalized_host}` when only the pattern
+  # tier can, which the evaluator answers from a per-host verdict.
+  @host_check_doc ~S'''
+  @doc """
+  The host check split by tier: `true` or `false` when an exact or suffix
+  pattern decides, `{:pattern, normalized_host}` when only a glob or
+  `^regex` pattern can (`has_pipelines_for_host?/1` answers that).
+  """
+  '''
+
   # Generates the has_pipelines_for_host?/1 function that checks if ANY pipeline's
   # host_pattern matches a given host. This is used for the fast path to
   # skip pipeline evaluation entirely for hosts that don't match any pattern.
@@ -1009,6 +1040,9 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       Returns true if there are potentially matching pipelines, false otherwise.
       """
       def has_pipelines_for_host?(_host), do: true
+
+      #{@host_check_doc}
+      def host_check(_host), do: true
       '''
     else
       generate_host_pattern_checks(parsed)
@@ -1036,7 +1070,9 @@ defmodule ReactiveProxy.Pipelines.Compiler do
 
     case checks do
       [] ->
-        doc <> "def has_pipelines_for_host?(_host), do: false"
+        doc <>
+          "def has_pipelines_for_host?(_host), do: false\n\n" <>
+          @host_check_doc <> "def host_check(_host), do: false\n"
 
       parts ->
         doc <>
@@ -1052,8 +1088,35 @@ defmodule ReactiveProxy.Pipelines.Compiler do
           end
 
           def has_pipelines_for_host?(_), do: false
-          """
+          """ <> generate_host_check(exact_hosts, suffixes, regexes)
     end
+  end
+
+  defp generate_host_check(exact_hosts, suffixes, regexes) do
+    undecided = if regexes == [], do: "false", else: "{:pattern, host}"
+
+    decided =
+      [exact_host_check(exact_hosts), suffix_host_check(suffixes)]
+      |> Enum.reject(&is_nil/1)
+
+    answer =
+      case decided do
+        [] -> undecided
+        parts -> "if #{Enum.join(parts, " or ")}, do: true, else: #{undecided}"
+      end
+
+    """
+
+    #{@host_check_doc}
+    def host_check(host) when is_binary(host) do
+      case ReactiveProxy.HostPattern.normalize(host) do
+        nil -> false
+        host -> #{answer}
+      end
+    end
+
+    def host_check(_), do: false
+    """
   end
 
   defp exact_host_check([]), do: nil

@@ -184,6 +184,32 @@ defmodule ReactiveProxy.HostPattern.ParseTest do
       assert HostPattern.normalize("") == nil
       assert HostPattern.normalize(nil) == nil
     end
+
+    # An already-normal host takes a shortcut past the trim/downcase/split;
+    # every host one character away from it must still be normalised.
+    test "a host one character from normal still goes the full way" do
+      assert HostPattern.normalize("mule.local") == "mule.local"
+      assert HostPattern.normalize("reactive-api.acme.test") == "reactive-api.acme.test"
+      assert HostPattern.normalize("10.0.0.1") == "10.0.0.1"
+      assert HostPattern.normalize(".a") == ".a"
+      assert HostPattern.normalize("Mule.local") == "mule.local"
+      assert HostPattern.normalize("mule.locaL") == "mule.local"
+      assert HostPattern.normalize("mule.local.") == "mule.local"
+      assert HostPattern.normalize("mule.local:443") == "mule.local"
+      assert HostPattern.normalize(" mule.local") == "mule.local"
+      assert HostPattern.normalize("mule.local\t") == "mule.local"
+      assert HostPattern.normalize("::1") == "::1"
+      assert HostPattern.normalize("my_host") == "my_host"
+      assert HostPattern.normalize("bücher.example") == "bücher.example"
+      assert HostPattern.normalize("BÜCHER.example") == "bücher.example"
+      assert HostPattern.normalize(".") == nil
+      assert HostPattern.normalize("..") == nil
+    end
+
+    test "split_host/1 reports no port for an already-normal host" do
+      assert HostPattern.split_host("mule.local") == {"mule.local", nil}
+      assert HostPattern.split_host("mule.local:8443") == {"mule.local", 8443}
+    end
   end
 
   describe "match?/3 edges" do

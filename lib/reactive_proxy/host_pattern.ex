@@ -487,7 +487,28 @@ defmodule ReactiveProxy.HostPattern do
     ArgumentError -> {nil, nil}
   end
 
+  # The common case, a Host header that is already normal: lowercase ASCII
+  # letters, digits, `-` and `.`, no port, no trailing dot. The general
+  # clause below trims, downcases and splits Unicode-aware, about six times
+  # the cost, and returns the same host for these.
   def split_host(host) when is_binary(host) do
+    if normal_host?(host, ?.), do: {host, nil}, else: split_host_slow(host)
+  end
+
+  def split_host(_other), do: {nil, nil}
+
+  # `last` is the character before `rest`; starting it at `.` makes the
+  # empty host not normal, so it takes the general clause like a trailing
+  # dot does.
+  defp normal_host?(<<>>, last), do: last != ?.
+
+  defp normal_host?(<<c, rest::binary>>, _last)
+       when c in ?a..?z or c in ?0..?9 or c in [?-, ?.],
+       do: normal_host?(rest, c)
+
+  defp normal_host?(_rest, _last), do: false
+
+  defp split_host_slow(host) do
     trimmed = String.trim(host)
 
     {bare, port} =
@@ -501,8 +522,6 @@ defmodule ReactiveProxy.HostPattern do
       normalized -> {canonical_ipv6(normalized), port}
     end
   end
-
-  def split_host(_other), do: {nil, nil}
 
   defp canonical_ipv6(host) do
     if String.contains?(host, ":") do

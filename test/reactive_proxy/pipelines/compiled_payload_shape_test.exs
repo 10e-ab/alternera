@@ -93,6 +93,43 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
     assert Enum.all?(applied.step_outcomes, &is_integer(&1.time_us))
   end
 
+  # The regex host pattern is checked in the clause body, so a miss resumes
+  # the walk at the second pipeline (a head of its own) through
+  # `try_pipeline`; both answer with the
+  # answer from `pipeline_match/1`, which the source writes once.
+  test "the payload is written once and answers both do_match and the resumed walk" do
+    tenant = Ecto.UUID.generate()
+
+    first =
+      stored_pipeline()
+      |> Map.merge(%{"name" => "payload-once-first", "host_pattern" => "^shape\\..*$"})
+
+    second =
+      stored_pipeline()
+      |> Map.merge(%{
+        "id" => Ecto.UUID.generate(),
+        "name" => "payload-once-second",
+        "priority" => 20,
+        "host_pattern" => "*",
+        "conditions" => []
+      })
+
+    {:ok, result} = Pipelines.Compiler.compile_pipelines(tenant, [first, second], version: 1)
+
+    assert {_request, [%{id: id}]} = result.module_name.evaluate_cascade(request())
+    assert id == first["id"]
+
+    other = %{request() | host: "other.example.com", headers: %{"host" => "other.example.com"}}
+    assert {_request, [%{id: id}]} = result.module_name.evaluate_cascade(other)
+    assert id == second["id"]
+
+    assert result.source =~ "defp try_pipeline("
+
+    for name <- ["payload-once-first", "payload-once-second"] do
+      assert length(Regex.scan(~r/[^_]name: "#{name}"/, result.source)) == 1
+    end
+  end
+
   test "a module compiled before the change still evaluates: its payload is rebuilt" do
     tenant = Ecto.UUID.generate()
     pipeline = stored_pipeline()
