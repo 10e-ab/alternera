@@ -95,6 +95,8 @@ defmodule ReactiveProxy.Pipelines.DeclarationsTest do
       assert Declarations.convert("1.5e-3", "number") == {:ok, 0.0015}
       assert Declarations.convert(".5", "number") == :error
       assert Declarations.convert("1.", "number") == :error
+      # A float past the largest double does not parse: refused, no crash.
+      assert Declarations.convert("1e999", "number") == :error
       assert Declarations.convert("twelve", "number") == :error
       assert Declarations.convert("12abc", "number") == :error
       assert Declarations.convert("", "number") == :error
