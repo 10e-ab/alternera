@@ -648,6 +648,17 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
 
   # What the card shows: the target (a path, a command, a URL) and, for an
   # edit, the change (contracts/mcp-tools.md).
+  # A proxy tool (a delete, a settings update): its own arguments, which it
+  # takes under "input", as "key: value" pairs.
+  defp card_details("mcp__" <> _ = _tool, %{"input" => args}) when is_map(args) do
+    target =
+      args
+      |> Enum.take(6)
+      |> Enum.map_join(", ", fn {key, value} -> "#{key}: #{card_value(value)}" end)
+
+    {if(target == "", do: nil, else: target), nil}
+  end
+
   defp card_details(tool, input) when is_map(input) do
     target =
       input["file_path"] || input["notebook_path"] || input["command"] || input["url"] ||
@@ -665,6 +676,12 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   end
 
   defp card_details(_tool, _input), do: {nil, nil}
+
+  defp card_value(value) when is_binary(value), do: truncate_inline(value)
+  defp card_value(value), do: value |> Jason.encode!() |> truncate_inline()
+
+  defp truncate_inline(text),
+    do: if(String.length(text) > 120, do: String.slice(text, 0, 119) <> "…", else: text)
 
   # --- Conversation rows and records ---------------------------------------
 

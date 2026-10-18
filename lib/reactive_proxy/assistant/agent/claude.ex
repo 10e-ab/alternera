@@ -16,14 +16,16 @@ defmodule ReactiveProxy.Assistant.Agent.Claude do
     would swallow it.
   * **`--permission-mode manual`** is always passed, because the machine's
     own settings may default to a mode that approves on its own.
-  * **Our MCP server is pre-allowed** (`--allowedTools mcp__reactive_proxy`).
-    In `manual` mode the CLI asks before MCP tools as well; the proxy's
-    tools are gated by the conversation key's role, the tenant's
-    `assistant_data_access` and `ReactiveProxy.Assistant.ToolScope`
+  * **The proxy's tools are pre-allowed by name** (`--allowedTools`, see
+    `allowed_tools/0`). In `manual` mode the CLI asks before MCP tools as
+    well; the proxy's tools are gated by the conversation key's role, the
+    tenant's `assistant_data_access` and `ReactiveProxy.Assistant.ToolScope`
     instead, which never offers the tools that would widen what the key may
     read or change who may do what (and `Validations.NotByAssistant`
-    refuses those writes behind it), and the permission tool itself must
-    not need permission. Built-in tools (writes, commands) and the user's
+    refuses those writes behind it). The deletes and the tenant settings
+    updates are left out of the list, so the CLI asks the permission tool
+    and the user answers a card; the permission tool itself is listed, as
+    it must not need permission. Built-in tools (writes, commands) and the user's
     other MCP servers still ask, through the sidebar card.
   * **The key never appears in the command line.** `--mcp-config` names a
     file in a 0700 folder, set to 0600 before the key is written (as the
@@ -52,6 +54,8 @@ defmodule ReactiveProxy.Assistant.Agent.Claude do
   * **stderr goes to a file** (`2>>`), so it never interleaves with the
     JSON on stdout; the turn reads its tail when the agent fails.
   """
+
+  alias ReactiveProxy.Assistant.ToolScope
 
   @server "reactive_proxy"
   @permission_tool "mcp__#{@server}__assistant_permission"
@@ -150,10 +154,22 @@ defmodule ReactiveProxy.Assistant.Agent.Claude do
       "--permission-prompt-tool",
       @permission_tool,
       "--allowedTools",
-      "mcp__#{@server}",
+      allowed_tools(),
       "--mcp-config",
       mcp_config_path(input)
     ] ++ tools_args(input) ++ system_prompt_args(input[:system_prompt])
+  end
+
+  @doc """
+  The `--allowedTools` value: the permission tool and every proxy tool that
+  runs without a card (`ToolScope.pre_approved/0`), comma-separated. A
+  proxy tool left out (`ToolScope.needs_card/0`) goes through the
+  permission tool, so the user answers a card first.
+  """
+  @spec allowed_tools() :: String.t()
+  def allowed_tools do
+    [@permission_tool | Enum.map(ToolScope.pre_approved(), &"mcp__#{@server}__#{&1}")]
+    |> Enum.join(",")
   end
 
   @doc "The `--mcp-config` JSON naming the proxy's endpoint and the conversation key."

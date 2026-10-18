@@ -6,8 +6,10 @@ defmodule ReactiveProxy.FakeAgent do
   endpoint for real.
 
   Fixtures: `simple_text`, `tool_call`, `permission_roundtrip`,
-  `mcp_failed`, `no_result_exit_1`, `unknown_session`, and `partial_text`
-  (the start of `simple_text`: text streams, no message line, no result).
+  `mcp_failed`, `no_result_exit_1`, `unknown_session`, `partial_text`
+  (the start of `simple_text`: text streams, no message line, no result)
+  and `delete_call` (`tool_call` with the call made to `delete_pipeline`,
+  a tool that needs a card).
   """
 
   @dir Path.expand("fake_agent", __DIR__)

@@ -282,6 +282,22 @@ defmodule ReactiveProxy.Assistant.ConversationServerTest do
     assert tool.result_preview =~ "pipelines"
   end
 
+  test "a delete asks for a card first; a deny keeps it from running", ctx do
+    server = open(ctx, "delete_call")
+    :ok = ConversationServer.send_message(server, "delete it", ctx.admin)
+
+    assert_receive {:assistant, _, {:permission_requested, card}}, 10_000
+    assert card.tool == "mcp__reactive_proxy__delete_pipeline"
+
+    :ok = Permissions.answer(ctx.conversation.id, card.req_id, :deny, ctx.admin)
+    await_turn()
+
+    assert [tool] = Enum.filter(rows(ctx.conversation), &(&1.kind == :tool_call))
+    assert tool.tool_name == "mcp__reactive_proxy__delete_pipeline"
+    assert tool.is_error
+    assert tool.result_preview =~ "Denied"
+  end
+
   test "a permission card end to end: the fake agent asks, the sidebar allows", ctx do
     server = open(ctx, "permission_roundtrip")
     :ok = ConversationServer.send_message(server, "write a file", ctx.admin)

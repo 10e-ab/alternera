@@ -155,7 +155,14 @@ defmodule ReactiveProxy.Assistant.TurnTest do
       refute "--resume" in argv
       assert ["--tools", ""] == Enum.slice(argv, Enum.find_index(argv, &(&1 == "--tools")), 2)
       assert "manual" == Enum.at(argv, Enum.find_index(argv, &(&1 == "--permission-mode")) + 1)
-      assert "mcp__reactive_proxy" in argv
+      allowed = Enum.at(argv, Enum.find_index(argv, &(&1 == "--allowedTools")) + 1)
+      tools = String.split(allowed, ",")
+      assert "mcp__reactive_proxy__assistant_permission" in tools
+      assert "mcp__reactive_proxy__list_pipelines" in tools
+      # These ask through the card, so the CLI must not have them pre-allowed.
+      refute "mcp__reactive_proxy__delete_pipeline" in tools
+      refute "mcp__reactive_proxy__update_tenant_basic" in tools
+      refute "mcp__reactive_proxy" in tools
       assert "mcp__reactive_proxy__assistant_permission" in argv
     end
 

@@ -116,10 +116,14 @@ with `scripts/assistant_spike.sh`:
 * `--permission-mode manual`, always: the machine's own settings may
   default to a mode that approves by itself.
 * `--permission-prompt-tool mcp__reactive_proxy__assistant_permission`
-  and `--allowedTools mcp__reactive_proxy`. In `manual` mode the CLI asks
-  before MCP tools too; the proxy's tools are gated by the key instead, and
-  the permission tool must not itself need permission. Built-in tools and
-  the user's other MCP servers still ask.
+  and `--allowedTools` listing, comma-separated, the permission tool and
+  every proxy tool in `ToolScope.pre_approved/0` (`Agent.Claude.allowed_tools/0`).
+  In `manual` mode the CLI asks before MCP tools too, so a proxy tool left
+  out of the list goes through the permission tool like a file write:
+  `ToolScope.needs_card/0`, every delete and every `update_tenant_*`
+  settings tool, which recorded traffic the agent reads could otherwise
+  talk it into. The permission tool must not itself need permission.
+  Built-in tools and the user's other MCP servers still ask.
 * `--mcp-config <file>`: the turn writes it beside the prompt file
   (`<turn>.mcp.json`) in a folder it makes 0700, sets the file to 0600
   before the key is written, and removes it when the turn ends (a failed

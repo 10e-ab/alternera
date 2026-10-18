@@ -17,6 +17,8 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     upstream call and returns its answer. Offered at the tenant's
     `assistant_data_access` levels `:masked` and `:unmasked`, not at
     `:config_only`; what they show is decided by `ReactiveProxy.MaskingAccess`.
+  * `needs_card/0` — offered, but the agent asks the user first in the
+    sidebar: every delete and every tenant settings update.
   * `never_for_assistant/0` — never offered: tools that return a secret or a
     bundle not checked for secrets, that would widen what the assistant may
     read, that change who may do what, or that act on the installation
@@ -221,6 +223,26 @@ defmodule ReactiveProxy.Assistant.ToolScope do
   @doc "Tools never offered to the assistant, whatever the tenant's level."
   @spec never_for_assistant() :: [atom()]
   def never_for_assistant, do: @never_for_assistant
+
+  @doc """
+  Offered tools that still ask the user first, through the permission card:
+  every delete, and every update of the tenant's settings. A delete cannot
+  be taken back, and the settings change how the tenant's traffic is
+  handled; recorded traffic the agent reads could try to talk it into
+  either. The launcher pre-approves every other offered or traffic tool
+  (`ReactiveProxy.Assistant.Agent.Claude`).
+  """
+  @spec needs_card() :: [atom()]
+  def needs_card do
+    Enum.filter(@offered ++ @traffic_tools, fn tool ->
+      name = Atom.to_string(tool)
+      String.starts_with?(name, "delete_") or String.starts_with?(name, "update_tenant_")
+    end)
+  end
+
+  @doc "The offered and traffic tools that run without a card."
+  @spec pre_approved() :: [atom()]
+  def pre_approved, do: (@offered ++ @traffic_tools) -- needs_card()
 
   @doc "Configuration tools offered to the assistant at every level."
   @spec offered() :: [atom()]

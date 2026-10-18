@@ -29,6 +29,7 @@ main(Args) ->
     State = #{
         mcp => mcp_config(maps:get(mcp_config, Opts, undefined)),
         prompt_tool => maps:get(prompt_tool, Opts, undefined),
+        allowed => maps:get(allowed, Opts, all),
         mcp_session => undefined,
         answers => #{},
         delay => env_int("FAKE_AGENT_DELAY_MS", 5)
@@ -55,6 +56,8 @@ parse_args([Flag, Value | Rest], Acc) when Flag =:= "--session-id"; Flag =:= "--
     parse_args(Rest, Acc#{session => list_to_binary(Value)});
 parse_args(["--mcp-config", Value | Rest], Acc) ->
     parse_args(Rest, Acc#{mcp_config => Value});
+parse_args(["--allowedTools", Value | Rest], Acc) ->
+    parse_args(Rest, Acc#{allowed => [list_to_binary(T) || T <- string:split(Value, ",", all)]});
 parse_args(["--permission-prompt-tool", Value | Rest], Acc) ->
     parse_args(Rest, Acc#{prompt_tool => list_to_binary(Value)});
 parse_args([_ | Rest], Acc) ->
@@ -111,6 +114,16 @@ tool_use(_Use, #{mcp := undefined} = St) ->
 tool_use(#{<<"id">> := Id, <<"name">> := Name} = Use, St) ->
     Input = maps:get(<<"input">>, Use, #{}),
     case {Name, maps:get(prompt_tool, St)} of
+        {<<"mcp__reactive_proxy__", Tool/binary>>, Prompt} when Prompt =/= undefined ->
+            %% A proxy tool missing from --allowedTools asks first, as the CLI
+            %% does; a deny is reported instead of the call.
+            case ask_first(Name, Input, Id, Prompt, St) of
+                {allowed, St1} ->
+                    {Text, IsError, St2} = call(Tool, Input, St1),
+                    answer(Id, Text, IsError, St2);
+                {denied, Message, St1} ->
+                    answer(Id, Message, true, St1)
+            end;
         {<<"mcp__reactive_proxy__", Tool/binary>>, _} ->
             {Text, IsError, St1} = call(Tool, Input, St),
             answer(Id, Text, IsError, St1);
@@ -128,6 +141,26 @@ tool_use(#{<<"id">> := Id, <<"name">> := Name} = Use, St) ->
             end;
         _ ->
             St
+    end.
+
+ask_first(Name, Input, Id, Prompt, St) ->
+    case maps:get(allowed, St) of
+        Allowed when Allowed =:= all ->
+            {allowed, St};
+        Allowed ->
+            case lists:member(Name, Allowed) of
+                true ->
+                    {allowed, St};
+                false ->
+                    <<"mcp__reactive_proxy__", PromptTool/binary>> = Prompt,
+                    Args = #{<<"tool_name">> => Name, <<"input">> => Input, <<"tool_use_id">> => Id},
+                    {Text, _IsError, St1} = call(PromptTool, Args, St),
+                    case decode_or_text(Text) of
+                        #{<<"behavior">> := <<"allow">>} -> {allowed, St1};
+                        #{<<"message">> := Message} -> {denied, Message, St1};
+                        _ -> {denied, Text, St1}
+                    end
+            end
     end.
 
 decode_or_text(Text) ->

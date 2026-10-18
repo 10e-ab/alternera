@@ -28,6 +28,23 @@ defmodule ReactiveProxy.Assistant.ToolScopeTest do
              "(until then a conversation key does not get them): #{inspect(unclassified)}"
   end
 
+  test "every delete and every tenant settings update needs a card; the rest is pre-approved" do
+    offered = ToolScope.offered() ++ ToolScope.traffic_tools()
+
+    for tool <- offered, name = Atom.to_string(tool) do
+      if String.starts_with?(name, "delete_") or String.starts_with?(name, "update_tenant_") do
+        assert tool in ToolScope.needs_card(), "#{tool} should ask first"
+        refute tool in ToolScope.pre_approved()
+      else
+        assert tool in ToolScope.pre_approved(), "#{tool} should run without a card"
+      end
+    end
+
+    assert :delete_pipeline in ToolScope.needs_card()
+    assert :update_tenant_basic in ToolScope.needs_card()
+    assert :update_pipeline in ToolScope.pre_approved()
+  end
+
   test "a tool nobody classified is not offered to a conversation key, at any level" do
     for level <- [:config_only, :masked, :unmasked] do
       assert ToolScope.narrow([:brand_new_tool, :list_pipelines], %{conversation_id: "c"}, level) ==
