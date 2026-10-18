@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Assistant.ApiBackendTest do
 
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Assistant.Agent.AnthropicApi
   alias ReactiveProxy.Assistant.Conversation
   alias ReactiveProxy.Assistant.Conversations
   alias ReactiveProxy.Assistant.ConversationServer
@@ -270,6 +271,26 @@ defmodule ReactiveProxy.Assistant.ApiBackendTest do
              second["messages"]
 
     assert call["function"]["arguments"] == "{}"
+  end
+
+  for backend <- ["anthropic_api", "openai_api"] do
+    test "#{backend}: a stream cut off before its finish is an error, not an answer", ctx do
+      {_conversation, server, _fake} = open(ctx, unquote(backend), [{:truncated, "Half an"}])
+
+      :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+      row = await_turn()
+      assert row.kind == :error
+      assert row.text =~ "ended before it was complete"
+    end
+  end
+
+  test "the Anthropic adapter refuses a call without a key instead of sending it" do
+    assert {:error, :no_key} =
+             AnthropicApi.answer(
+               %{api_key: nil, model: nil, base_url: "http://127.0.0.1:1"},
+               %{system: "", messages: [], tools: []},
+               fn _ -> :ok end
+             )
   end
 
   test "a provider error ends the turn with its message", ctx do

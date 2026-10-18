@@ -15,6 +15,9 @@ defmodule ReactiveProxy.FakeModelApi do
     * `{:tool_cut_off, name, partial_json}` — OpenAI-compatible only: a call
       whose arguments stop at `partial_json`, the answer ended by
       `finish_reason: "length"`;
+    * `{:truncated, text}` — `{:text, text}` with the stream ending before
+      its finish (no `message_stop`, no `finish_reason`), as a dropped
+      connection leaves it;
     * `{:http, status, body}` — an error answer.
 
   It returns `%{url: base_url, requests: agent}`; `requests/1` lists the
@@ -91,6 +94,15 @@ defmodule ReactiveProxy.FakeModelApi do
           conn
         end)
     end
+  end
+
+  defp events(:anthropic, {:truncated, text}) do
+    events(:anthropic, {:text, text})
+    |> Enum.reject(&(&1 =~ ~r/message_delta|message_stop/))
+  end
+
+  defp events(:openai, {:truncated, text}) do
+    events(:openai, {:text, text}) |> Enum.reject(&(&1 =~ ~r/finish_reason|DONE/))
   end
 
   # ── Anthropic ───────────────────────────────────────────────────────────

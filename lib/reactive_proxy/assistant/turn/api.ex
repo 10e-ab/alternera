@@ -265,9 +265,6 @@ defmodule ReactiveProxy.Assistant.Turn.Api do
     end
   end
 
-  defp run_tool(_spec, _client, _names, %{input: nil} = use),
-    do: tool_result(use, "The tool input was not a valid JSON object; call the tool again.", true)
-
   defp answer_unrun(_turn, _spec, _messages, []), do: :ok
 
   defp answer_unrun(turn, spec, messages, uses) do
@@ -280,6 +277,9 @@ defmodule ReactiveProxy.Assistant.Turn.Api do
     send(turn, {:worker, {:tool_results, results}})
     save(spec, messages ++ spec.adapter.tool_results_messages(results), [])
   end
+
+  defp run_tool(_spec, _client, _names, %{input: nil} = use),
+    do: tool_result(use, "The tool input was not a valid JSON object; call the tool again.", true)
 
   defp run_tool(_spec, _client, _names, %{name: ""} = use),
     do: tool_result(use, "The tool call had no tool name; call the tool again by its name.", true)
@@ -350,6 +350,7 @@ defmodule ReactiveProxy.Assistant.Turn.Api do
 
   defp describe({:unreachable, _error}), do: "the model API could not be reached"
   defp describe({:stream, error}), do: "the model API reported an error: #{api_message(error)}"
+  defp describe(:no_key), do: "no API key is set for this backend"
   defp describe(other), do: inspect(other)
 
   defp api_message(%{"message" => message}) when is_binary(message), do: message

@@ -27,7 +27,7 @@ defmodule ReactiveProxy.Assistant.Agent.Sse do
       resp =
         if resp.status in 200..299 do
           state = Req.Response.get_private(resp, :sse, %{buffer: "", acc: acc})
-          {buffer, acc} = feed(state.buffer <> chunk, state.acc, handle)
+          {buffer, acc} = feed(state.buffer, chunk, state.acc, handle)
           Req.Response.put_private(resp, :sse, %{buffer: buffer, acc: acc})
         else
           Req.Response.update_private(resp, :error_body, cap(chunk), &cap(&1 <> chunk))
@@ -49,7 +49,7 @@ defmodule ReactiveProxy.Assistant.Agent.Sse do
         %{buffer: buffer, acc: acc} =
           Req.Response.get_private(resp, :sse, %{buffer: "", acc: acc})
 
-        {_rest, acc} = feed(buffer <> "\n\n", acc, handle)
+        {_rest, acc} = feed(buffer, "\n\n", acc, handle)
         {:ok, acc}
 
       {:ok, %Req.Response{status: status} = resp} ->
@@ -77,7 +77,15 @@ defmodule ReactiveProxy.Assistant.Agent.Sse do
 
   # Complete events end with a blank line; what follows the last one waits
   # for the next chunk.
-  defp feed(buffer, acc, handle) do
+  # A chunk with no line end cannot complete an event: it is only added, so
+  # a long event is not scanned again for every chunk of it.
+  defp feed(buffer, chunk, acc, handle) do
+    if String.contains?(chunk, "\n"),
+      do: split_events(buffer <> chunk, acc, handle),
+      else: {buffer <> chunk, acc}
+  end
+
+  defp split_events(buffer, acc, handle) do
     parts = String.split(buffer, ~r/\r?\n\r?\n/)
     {complete, [rest]} = Enum.split(parts, -1)
 

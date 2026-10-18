@@ -129,7 +129,13 @@ defmodule ReactiveProxy.Assistant.Agent.OpenaiApi do
 
   defp calls(acc, _pieces), do: acc
 
-  defp stream_error(%{error: nil}), do: :ok
+  # A stream that ends with no `finish_reason` was cut off, not finished.
+  defp stream_error(%{error: nil, finish: finish}) when is_binary(finish), do: :ok
+
+  defp stream_error(%{error: nil}) do
+    Logger.error("[Assistant] OpenAI-compatible API stream ended without a finish_reason")
+    {:error, {:stream, "the answer ended before it was complete"}}
+  end
 
   defp stream_error(%{error: error}) do
     Logger.error("[Assistant] OpenAI-compatible API stream error: #{inspect(error)}")

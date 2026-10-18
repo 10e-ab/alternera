@@ -65,6 +65,11 @@ defmodule ReactiveProxy.Assistant.Agent.AnthropicApi do
   end
 
   @impl true
+  def answer(%{api_key: key}, _request, _on_text) when key in [nil, ""] do
+    Logger.error("[Assistant] Anthropic API called with no API key")
+    {:error, :no_key}
+  end
+
   def answer(config, request, on_text) do
     model = present(config[:model]) || @default_model
     fallback? = model in @fallback_models
@@ -90,7 +95,14 @@ defmodule ReactiveProxy.Assistant.Agent.AnthropicApi do
     url =
       String.trim_trailing(present(config[:base_url]) || @default_base_url, "/") <> "/v1/messages"
 
-    acc = %{blocks: %{}, stop_reason: nil, usage: %{}, error: nil, on_text: on_text}
+    acc = %{
+      blocks: %{},
+      stop_reason: nil,
+      usage: %{},
+      error: nil,
+      stopped?: false,
+      on_text: on_text
+    }
 
     with {:ok, acc} <- Sse.post(url, headers, body, acc, &event/3),
          :ok <- stream_error(acc) do
@@ -139,6 +151,7 @@ defmodule ReactiveProxy.Assistant.Agent.AnthropicApi do
     }
   end
 
+  defp event(_name, %{"type" => "message_stop"}, acc), do: %{acc | stopped?: true}
   defp event(_name, %{"type" => "error", "error" => error}, acc), do: %{acc | error: error}
   defp event(_name, _data, acc), do: acc
 
@@ -158,7 +171,13 @@ defmodule ReactiveProxy.Assistant.Agent.AnthropicApi do
 
   defp apply_delta(block, _delta, _on_text), do: block
 
-  defp stream_error(%{error: nil}), do: :ok
+  # A stream that ends without `message_stop` was cut off, not finished.
+  defp stream_error(%{error: nil, stopped?: true}), do: :ok
+
+  defp stream_error(%{error: nil}) do
+    Logger.error("[Assistant] Anthropic API stream ended before message_stop")
+    {:error, {:stream, "the answer ended before it was complete"}}
+  end
 
   defp stream_error(%{error: error}) do
     Logger.error("[Assistant] Anthropic API stream error: #{inspect(error)}")

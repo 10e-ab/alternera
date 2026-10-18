@@ -284,7 +284,10 @@ its own (`call_<index>`), and stores arguments that did not parse as
 `{}`, which a strict server accepts. Both stream Server-Sent Events through
 `Agent.Sse`, which follows no redirect (the key must not reach another
 host); a non-2xx answer ends the turn with the provider's message, of
-which at most 4096 bytes are kept.
+which at most 4096 bytes are kept, and so does a stream that ends before
+its finish (no `message_stop`, no `finish_reason`), as a dropped
+connection leaves it. A loopback base URL is trusted as configured: it
+needs no key.
 
 === The conversation key
 
