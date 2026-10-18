@@ -21,10 +21,14 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   The agent may link to fewer screens and with more parameters than the
   guide: only the monitor, search, the pipelines and tests lists and
   editors, and its own tenant's page; with each page's selection
-  parameters (`@agent_params`), whose values must be id-like. It never
+  parameters (`@agent_params`), whose values must be id-like, and on the
+  monitor and Search four list filters (`url`, `status`, `methods[]`,
+  `time_range`), each checked by its own rule. It never
   links to Admin, the user's own settings, the Observatory or another
   tenant.
   """
+
+  alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
 
   alias ReactiveProxyWeb.{
     PipelinesLive,
@@ -73,13 +77,25 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
                       {template, ids}
                     end)
 
+  # A few list filters of the monitor's HTTP tab and of Search, with the rule
+  # each value must meet (`value_ok?/2`). Header, body and query-parameter
+  # filters stay out: their values are patterns over recorded content. Both
+  # pages read a list of methods from repeated `methods[]` keys.
+  @traffic_filters [
+    {"url", :url},
+    {"status", :status},
+    {"methods[]", :method},
+    {"time_range", :time_range}
+  ]
+
   # The screens the agent may link to, by LiveView and live action, and the
-  # selection parameters each reads besides its tab parameter. `step` is the
+  # parameters each reads besides its tab parameter: a bare name takes an
+  # id-like value, `{name, rule}` a value `value_ok?/2` accepts. `step` is the
   # pipeline editor's (R2: a step's stored id), `group` the tenant settings
   # tab's. The test editor has no steps to bring into view, so it takes none.
   @agent_params %{
-    {ProxyMonitorLive, :index} => ~w(id http_expanded websocket_expanded),
-    {SearchLive, :index} => ~w(exchange_id search_expanded),
+    {ProxyMonitorLive, :index} => ~w(id http_expanded websocket_expanded) ++ @traffic_filters,
+    {SearchLive, :index} => ~w(exchange_id search_expanded) ++ @traffic_filters,
     {PipelinesLive.Index, :index} => ~w(pipelines_row_expanded),
     {PipelinesLive.Index, :edit} => ~w(step),
     {TestsLive, :index} => ~w(tests_row_expanded),
@@ -88,6 +104,13 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   }
 
   @id_like ~r/\A[\w:.\-]{1,80}\z/u
+  # Status terms as `QueryBuilder.apply_status_filter/2` reads them: codes or
+  # classes, separated by `|`.
+  @status ~r/\A(?:[1-5]xx|[1-5]\d\d)(?:\|(?:[1-5]xx|[1-5]\d\d)){0,9}\z/
+  # A URL fragment: printable, one line.
+  @url_text ~r/\A[^\x00-\x1f\x7f]{1,200}\z/u
+  @methods ~w(GET POST PUT PATCH DELETE HEAD OPTIONS CONNECT TRACE)
+  @max_repeats 9
   @max_href 600
   # A markdown link to an `app:` target, as `segments/2` finds them.
   @app_link ~r/\[([^\]\n]{1,200})\]\((app:[^)\s]{1,#{@max_href + 4}})\)/u
@@ -149,9 +172,11 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   Everything wrong with a link's query for `module`, as messages; `[]` when
   it is fine. A tab parameter must name one of the page's tabs; any other
   parameter must be in `extra` (`[]` for the user guide, which links to
-  screens only).
+  screens only): a bare name with an id-like value, or `{name, rule}` with a
+  value its rule accepts.
   """
-  @spec query_problems(module(), [{String.t(), String.t()}], [String.t()]) :: [String.t()]
+  @spec query_problems(module(), [{String.t(), String.t()}], [String.t() | {String.t(), atom()}]) ::
+          [String.t()]
   def query_problems(module, query, extra \\ []) do
     selectors = @tab_params |> Map.get(module, []) |> List.wrap()
     params = Enum.map(selectors, fn {param, _source} -> param end)
@@ -166,12 +191,14 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
             else: ["#{inspect(module)} has no tab #{inspect(value)} (has #{inspect(ids)})"]
 
         nil ->
+          rule = rule_for(extra, key)
+
           cond do
-            key in extra and Regex.match?(@id_like, value) ->
+            rule && value_ok?(rule, value) ->
               []
 
-            key in extra ->
-              ["#{key} is not an id: #{inspect(value)}"]
+            rule ->
+              ["#{key} does not take #{inspect(value)}"]
 
             params == [] ->
               ["#{inspect(module)} takes no #{key} parameter from a link"]
@@ -253,9 +280,32 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
 
   defp own_tenant?(_route, _tenant_id), do: true
 
+  defp rule_for(extra, key) do
+    Enum.find_value(extra, fn
+      ^key -> :id
+      {^key, rule} -> rule
+      _other -> nil
+    end)
+  end
+
+  @doc false
+  # Whether a parameter's value meets its rule.
+  def value_ok?(:id, value), do: Regex.match?(@id_like, value)
+  def value_ok?(:status, value), do: Regex.match?(@status, value)
+  def value_ok?(:method, value), do: value in @methods
+  def value_ok?(:url, value), do: Regex.match?(@url_text, value)
+
+  # The time ranges the filter forms offer, but `custom`, which needs dates.
+  def value_ok?(:time_range, value),
+    do: value != "custom" and List.keymember?(FilterHelpers.time_range_options(), value, 1)
+
+  # A key appears once, but `methods[]`, which carries a list.
   defp unique_keys?(query) do
-    keys = Enum.map(query, &elem(&1, 0))
-    length(keys) == length(Enum.uniq(keys))
+    {lists, single} = Enum.split_with(query, fn {key, _value} -> key == "methods[]" end)
+    keys = Enum.map(single, &elem(&1, 0))
+
+    length(keys) == length(Enum.uniq(keys)) and length(lists) <= @max_repeats and
+      length(lists) == length(Enum.uniq(lists))
   end
 
   defp build(path, []), do: path

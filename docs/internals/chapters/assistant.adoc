@@ -292,7 +292,16 @@ conversation's own tenant page, `{tenant}` resolving to it), its tab
 parameter names a tab of that page, and every other parameter is one that
 page reads (`id`, `http_expanded`, `exchange_id`, `search_expanded`,
 `pipelines_row_expanded`, `tests_row_expanded`, `step`, `group`) with an
-id-like value. A host, a fragment, a repeated parameter, Admin, the user's
+id-like value. On the monitor and Search four list filters are allowed too,
+each value checked by its own rule (`AppLinks.value_ok?/2`): `url`,
+printable text of at most 200 characters; `status`, codes or classes
+joined by `|` as `QueryBuilder.apply_status_filter/2` reads them;
+`methods[]`, an HTTP method name, repeated once per method (both pages read
+that form, and Search drops a comma-separated string); and `time_range`, a
+value of `FilterHelpers.time_range_options/0` but `custom`, which needs
+dates. Header, body and query-parameter filters stay out: their values
+are patterns over recorded content. A host, a fragment, a repeated
+parameter other than `methods[]`, Admin, the user's
 own settings, the Observatory or another tenant's page leave it as text.
 The path is rebuilt from the parsed parts. The route-and-tab table is
 shared with `user_docs_app_links_test.exs`, which checks the guide's own

@@ -71,6 +71,62 @@ defmodule ReactiveProxyWeb.Assistant.AppLinksTest do
     end
   end
 
+  describe "list filters on the monitor and Search" do
+    test "url, status, methods[] and time_range are accepted with their own values" do
+      assert {:ok, path} =
+               link(
+                 "app:/search?search_type=http&url=/orders&status=4xx|500" <>
+                   "&methods[]=GET&methods[]=POST&time_range=10080"
+               )
+
+      assert URI.decode_query(URI.parse(path).query) == %{
+               "search_type" => "http",
+               "url" => "/orders",
+               "status" => "4xx|500",
+               "methods[]" => "POST",
+               "time_range" => "10080"
+             }
+
+      assert path =~ "methods%5B%5D=GET&methods%5B%5D=POST"
+
+      for range <- ~w(1 60 1440 10080 43200 today week month) do
+        assert {:ok, _} = link("app:/monitor?monitor_tab=http&time_range=#{range}")
+      end
+
+      assert {:ok, _} = link("app:/monitor?monitor_tab=http&url=localhost&status=5xx")
+    end
+
+    test "a value outside its rule leaves the link as text" do
+      for query <- [
+            "status=abc",
+            "status=600",
+            "status=5xx|",
+            "methods[]=FETCH",
+            "methods[]=get",
+            "time_range=custom",
+            "time_range=7d",
+            "url=a%0Ab",
+            "url=" <> String.duplicate("a", 201),
+            "url="
+          ] do
+        assert :error == link("app:/search?search_type=http&" <> query), query
+      end
+    end
+
+    test "other filters, a repeated single key, or a repeated method stay text" do
+      assert :error == link("app:/search?search_type=http&headers=authorization")
+      assert :error == link("app:/search?search_type=http&body=secret")
+      assert :error == link("app:/monitor?monitor_tab=http&query_params=key")
+      assert :error == link("app:/monitor?url=a&url=b")
+      assert :error == link("app:/monitor?methods[]=GET&methods[]=GET")
+    end
+
+    test "only the monitor and Search take them" do
+      assert :error == link("app:/pipelines?url=orders")
+      assert :error == link("app:/tests?status=500")
+    end
+  end
+
   test "segments/2 makes accepted links live and leaves every other link as written" do
     text =
       "See [the monitor](app:/monitor?monitor_tab=http), not [admin](app:/admin) " <>

@@ -139,7 +139,11 @@ this list.
 
 When the agent talks about something you can open, such as an exchange, a
 pipeline or one of its steps, a test or a group of your tenant's settings,
-it links to it, and the link opens that screen. The page never moves by
+it links to it, and the link opens that screen. It can also link to a list
+of exchanges on [**Search**](app:/search?search_type=http) or the
+[**HTTP**](app:/monitor?monitor_tab=http) monitor filtered by URL, status,
+method and time range, for example the failed calls to `/orders` in the
+last week; other filters you set yourself. The page never moves by
 itself: you decide when to follow a link. Links to other places stay
 plain text: Admin, your personal settings and other tenants are never
 linked.

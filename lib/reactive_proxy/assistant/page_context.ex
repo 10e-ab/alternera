@@ -156,7 +156,12 @@ defmodule ReactiveProxy.Assistant.PageContext do
       if data_access in [:masked, :unmasked],
         do: [
           "an exchange [text](app:/search?search_type=http&exchange_id=<id>&search_expanded=<id>)",
-          "the live monitor [text](app:/monitor?monitor_tab=http)"
+          "the live monitor [text](app:/monitor?monitor_tab=http)",
+          "a filtered list of exchanges, on Search or the monitor, " <>
+            "[text](app:/search?search_type=http&url=/orders&status=5xx&time_range=10080&methods[]=POST): " <>
+            "url is text the URL contains, status codes or classes joined by | (500, 4xx|5xx), " <>
+            "methods[] repeated per method, time_range in minutes (60, 1440, 10080, 43200) " <>
+            "or today, week, month"
         ],
         else: []
 
