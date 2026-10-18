@@ -288,7 +288,10 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     :create_test,
     :update_test,
     :create_variable,
-    :update_variable
+    :update_variable,
+    # The same, made from a recorded exchange: both create enabled records.
+    :create_test_from_exchange,
+    :create_pipeline_from_exchange
   ]
 
   @pre_approved (@offered ++ @traffic_tools) -- @needs_card

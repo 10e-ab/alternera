@@ -134,7 +134,9 @@ with `scripts/assistant_spike.sh`:
   without a card, so they would otherwise reach internal hosts from the
   proxy's position), all of which recorded traffic the agent reads could
   otherwise talk it into, and the test and variable writes
-  (`create_test`, `update_test`, `create_variable`, `update_variable`: an
+  (`create_test`, `update_test`, `create_variable`, `update_variable`, and
+  `create_test_from_exchange`/`create_pipeline_from_exchange`, which create
+  enabled records too: an
   enabled mock or spy answers real clients, a variable is read by live
   pipelines and auth profiles). What stays pre-approved: the reads the
   level allows, edits inside a pipeline's draft (live only once saved),

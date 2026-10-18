@@ -30,7 +30,9 @@ defmodule ReactiveProxy.Assistant.ToolScopeTest do
 
   # Names that delete, purge or change tenant settings: such a tool, once
   # offered, must be on the explicit card list.
-  @card_pattern ~r/^(delete|remove|purge|destroy|drop|wipe|clear|reset|activate|deactivate)_|^update_tenant_/
+  # Plus every create or update of a pipeline, test or variable: those take
+  # effect on live traffic once saved.
+  @card_pattern ~r/^(delete|remove|purge|destroy|drop|wipe|clear|reset|activate|deactivate)_|^update_tenant_|^(create|update)_(pipeline|test|variable)/
 
   test "every offered delete-like or tenant settings tool needs a card; the rest is pre-approved" do
     offered = ToolScope.offered() ++ ToolScope.traffic_tools()
@@ -62,7 +64,9 @@ defmodule ReactiveProxy.Assistant.ToolScopeTest do
           :create_test,
           :update_test,
           :create_variable,
-          :update_variable
+          :update_variable,
+          :create_test_from_exchange,
+          :create_pipeline_from_exchange
         ] do
       assert tool in ToolScope.needs_card()
     end
