@@ -137,7 +137,12 @@ defmodule ReactiveProxy.Assistant.Agent.OpenaiApi do
   end
 
   defp finish(acc) do
-    calls = acc.calls |> Enum.sort_by(fn {index, _call} -> index end) |> Enum.map(&elem(&1, 1))
+    # A server that sends no id for a call (some Ollama builds) gets one, so
+    # the call and its result still pair up on the next request.
+    calls =
+      acc.calls
+      |> Enum.sort_by(fn {index, _call} -> index end)
+      |> Enum.map(fn {index, call} -> %{call | id: call.id || "call_#{index}"} end)
 
     message =
       %{"role" => "assistant", "content" => if(acc.text == "", do: nil, else: acc.text)}

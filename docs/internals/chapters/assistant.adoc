@@ -276,8 +276,11 @@ request opts into server-side fallback (`fallbacks: "default"`, beta
 `server-side-fallback-2026-07-01`); a `refusal` that remains ends the turn.
 `Agent.OpenaiApi` posts to `<base_url>/chat/completions` with a bearer key,
 the tools as `function` tools, one `tool` message per result (an error
-prefixed `Error:`). Both stream Server-Sent Events through `Agent.Sse`; a
-non-2xx answer ends the turn with the provider's message.
+prefixed `Error:`), and gives a call the server sent without an id one of
+its own (`call_<index>`). Both stream Server-Sent Events through
+`Agent.Sse`, which follows no redirect (the key must not reach another
+host); a non-2xx answer ends the turn with the provider's message, of
+which at most 4096 bytes are kept.
 
 === The conversation key
 

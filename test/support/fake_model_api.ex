@@ -10,6 +10,8 @@ defmodule ReactiveProxy.FakeModelApi do
     * `{:text, text}` — an answer that ends the turn;
     * `{:tool, name, input}` — an answer that calls the proxy's tool `name`
       (its MCP name, without the `mcp__reactive_proxy__` prefix);
+    * `{:tool_without_id, name, input}` — the same, OpenAI-compatible only,
+      with no id on the call, as some servers send it;
     * `{:http, status, body}` — an error answer.
 
   It returns `%{url: base_url, requests: agent}`; `requests/1` lists the
@@ -179,10 +181,15 @@ defmodule ReactiveProxy.FakeModelApi do
       ]
   end
 
+  defp events(:openai, {:tool_without_id, name, input}) do
+    events(:openai, {:tool, name, input})
+    |> Enum.map(&String.replace(&1, ~r/"id":"call_fake_[0-9]+",?/, ""))
+  end
+
   defp events(:openai, {:tool, name, input}) do
     json = Jason.encode!(input)
     {first, second} = String.split_at(json, div(String.length(json), 2))
-    id = "call_" <> Integer.to_string(System.unique_integer([:positive]))
+    id = "call_fake_" <> Integer.to_string(System.unique_integer([:positive]))
 
     [
       data(%{

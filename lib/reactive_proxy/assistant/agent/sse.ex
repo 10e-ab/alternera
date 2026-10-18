@@ -7,8 +7,9 @@ defmodule ReactiveProxy.Assistant.Agent.Sse do
   `handle.(event, data, acc)` gets the event's `event:` name (nil when the
   stream sends none) and its decoded `data:` JSON (or the raw string when
   it is not JSON, such as OpenAI's `[DONE]`), and returns the new
-  accumulator. A non-2xx answer is not read as events: its body is
-  collected and returned as `{:error, {:http, status, body}}`.
+  accumulator. A non-2xx answer is not read as events: its body, up to
+  4096 bytes, is returned as `{:error, {:http, status, body}}`. Redirects
+  are not followed, so the key never goes to another host.
   """
 
   require Logger
@@ -29,7 +30,7 @@ defmodule ReactiveProxy.Assistant.Agent.Sse do
           {buffer, acc} = feed(state.buffer <> chunk, state.acc, handle)
           Req.Response.put_private(resp, :sse, %{buffer: buffer, acc: acc})
         else
-          Req.Response.update_private(resp, :error_body, chunk, &(&1 <> chunk))
+          Req.Response.update_private(resp, :error_body, cap(chunk), &cap(&1 <> chunk))
         end
 
       {:cont, {req, resp}}
@@ -40,6 +41,8 @@ defmodule ReactiveProxy.Assistant.Agent.Sse do
            headers: headers,
            into: into,
            retry: false,
+           # A redirect could carry the key to another host.
+           redirect: false,
            receive_timeout: @receive_timeout_ms
          ) do
       {:ok, %Req.Response{status: status} = resp} when status in 200..299 ->
@@ -63,6 +66,14 @@ defmodule ReactiveProxy.Assistant.Agent.Sse do
         {:error, {:unreachable, error}}
     end
   end
+
+  # An error answer is kept only as far as a message needs.
+  @error_body_max 4096
+
+  defp cap(body) when byte_size(body) > @error_body_max,
+    do: binary_part(body, 0, @error_body_max)
+
+  defp cap(body), do: body
 
   # Complete events end with a blank line; what follows the last one waits
   # for the next chunk.

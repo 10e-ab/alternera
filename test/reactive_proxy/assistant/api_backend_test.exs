@@ -227,6 +227,24 @@ defmodule ReactiveProxy.Assistant.ApiBackendTest do
     refute File.exists?(dir)
   end
 
+  test "OpenAI-compatible: a call sent without an id still pairs with its result", ctx do
+    {_conversation, server, fake} =
+      open(ctx, "openai_api", [
+        {:tool_without_id, "list_pipelines", %{}},
+        {:text, "None yet."}
+      ])
+
+    :ok = ConversationServer.send_message(server, "list my pipelines", ctx.admin)
+    assert %{outcome: :success} = await_turn()
+
+    [_first, second] = FakeModelApi.requests(fake)
+
+    assert [_system, _user, %{"tool_calls" => [%{"id" => "call_0"}]}, result] =
+             second["messages"]
+
+    assert result["tool_call_id"] == "call_0"
+  end
+
   test "a provider error ends the turn with its message", ctx do
     {_conversation, server, _fake} =
       open(ctx, "anthropic_api", [
