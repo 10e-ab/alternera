@@ -181,7 +181,7 @@ defmodule ReactiveProxy.SystemTest.PipelineVariablesLifecycleTest do
     )
 
     assert_refused(
-      save(ctx, "in response rewrite", [], %{on_send: [H.set_header("X-A", secret)]}),
+      save(ctx, "in response rewrite", [], %{after: [H.set_header("X-A", secret)]}),
       ~r/secret reference/
     )
   end
@@ -239,7 +239,7 @@ defmodule ReactiveProxy.SystemTest.PipelineVariablesLifecycleTest do
   end
 
   # POSTs a pipeline without asserting success; returns {status, body}.
-  defp save(ctx, name, on_receive, extra \\ %{}) do
+  defp save(ctx, name, before, extra \\ %{}) do
     attrs =
       Map.merge(
         %{
@@ -249,7 +249,8 @@ defmodule ReactiveProxy.SystemTest.PipelineVariablesLifecycleTest do
           priority: 1,
           tenant_id: ctx.tenant.id,
           conditions: [],
-          on_receive: on_receive
+          before: before,
+          implementation: [H.upstream_step()]
         },
         extra
       )

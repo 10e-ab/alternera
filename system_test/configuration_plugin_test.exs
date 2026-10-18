@@ -122,7 +122,7 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
           conditions: [
             %{"type" => "path", "operator" => "equals", "value" => "/override-timeout"}
           ],
-          on_receive: [configuration_step(%{"timeout_ms" => 1_000})]
+          before: [configuration_step(%{"timeout_ms" => 1_000})]
         })
 
       on_exit(fn -> cleanup_pipeline(pipeline, compiled?) end)
@@ -187,7 +187,7 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
           conditions: [
             %{"type" => "path", "operator" => "equals", "value" => "/override-retry"}
           ],
-          on_receive: [configuration_step(%{"retry_policy" => "disabled"})]
+          before: [configuration_step(%{"retry_policy" => "disabled"})]
         })
 
       on_exit(fn -> cleanup_pipeline(pipeline, compiled?) end)
@@ -231,7 +231,7 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
           conditions: [
             %{"type" => "path", "operator" => "equals", "value" => "/override-protocol"}
           ],
-          on_receive: [configuration_step(%{"protocol_preference" => "http2"})]
+          before: [configuration_step(%{"protocol_preference" => "http2"})]
         })
 
       on_exit(fn -> cleanup_pipeline(pipeline, compiled?) end)
@@ -388,7 +388,16 @@ defmodule ReactiveProxy.SystemTest.ConfigurationPluginTest do
   # only the proxy under test carries the licence.
   defp create_pipeline(tenant_id, compiled?, attrs) do
     attrs =
-      Map.merge(%{enabled: true, host_pattern: "*", priority: 10, tenant_id: tenant_id}, attrs)
+      Map.merge(
+        %{
+          enabled: true,
+          host_pattern: "*",
+          priority: 10,
+          tenant_id: tenant_id,
+          implementation: [%{"plugin" => "upstream", "settings" => %{}}]
+        },
+        attrs
+      )
 
     resp =
       json_api(:post, "/tenants/#{tenant_id}/pipelines", %{

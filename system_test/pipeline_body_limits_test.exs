@@ -356,7 +356,8 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyLimitsSaveTest do
       tenant_id: ctx.tenant.id,
       body_max_bytes: 16 * 1_048_576 + 1,
       over_limit: "bypass",
-      on_receive: [H.set_header("x-b8", "1")]
+      before: [H.set_header("x-b8", "1")],
+      implementation: [H.upstream_step()]
     }
 
     headers = [

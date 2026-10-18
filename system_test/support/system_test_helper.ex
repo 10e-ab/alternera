@@ -12,6 +12,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   alias ReactiveProxy.Accounts.{ProxyIpAddress, ProxyUser, Tenant, User, UserTenantMembership}
   alias ReactiveProxy.Partition.Manager, as: PartitionManager
   alias ReactiveProxy.Partition.Naming, as: PartitionNaming
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.SystemTest.RequestHeaders
   alias ReactiveProxy.SystemTest.TestIdentity
@@ -2668,7 +2669,7 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
 
   @doc """
   Turns pipeline attributes written in the pre-pipelines shape into the
-  sections `on_receive` and `on_send`.
+  sections (`with_sections/1`).
 
   `request_transformations`, `response_transformations` and `metadata`
   (atom or string keys) are replaced by the steps they become, with the
@@ -2682,15 +2683,15 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
   is marked `"on_error" => "continue"`, as the migration marks the steps
   it moves: a failure is recorded and the exchange goes on, the behaviour
   these attributes always had. Every other key passes through. A map with
-  none of the three keys is returned unchanged. The sections take the key
-  style of the keys they replace.
+  none of the three keys goes through `with_sections/1` alone. The sections
+  take the key style of the keys they replace.
   """
   def with_steps(attrs) when is_map(attrs) do
     atom_keys = Enum.filter(@legacy_step_keys, &Map.has_key?(attrs, &1))
     string_keys = Enum.filter(Enum.map(@legacy_step_keys, &to_string/1), &Map.has_key?(attrs, &1))
 
     if atom_keys == [] and string_keys == [] do
-      attrs
+      with_sections(attrs)
     else
       on_receive =
         side_steps(legacy_value(attrs, :request_transformations) || []) ++
@@ -2704,6 +2705,50 @@ defmodule ReactiveProxy.SystemTest.SystemTestHelper do
       |> Map.drop(@legacy_step_keys ++ Enum.map(@legacy_step_keys, &to_string/1))
       |> Map.put(key.(:on_receive), on_receive)
       |> Map.put(key.(:on_send), on_send)
+      |> with_sections()
+    end
+  end
+
+  @section_keys [:before, :implementation, :after, :on_error]
+  @flow_legacy_keys [:on_receive, :on_send, :continue, :on_error]
+
+  @doc """
+  Turns pipeline attributes written with `on_receive`, `on_send` and
+  `continue` (atom or string keys) into the sections `before`,
+  `implementation`, `after` and `on_error`, with the table the stored-data
+  migration applied (`ReactiveProxy.Pipelines.Flow.from_legacy/2`):
+  `continue: true` puts `on_receive` in Before and a Continue step in
+  Implementation; `continue: false` or none (the old default) the same with
+  an Upstream step. The system tests only run against sites with an
+  upstream (the forward proxy, reverse sites with one), so the answer-only
+  row never applies. `on_send` becomes After. A map with only `on_error`
+  of these keys counts as the old shape too (`continue` defaulted to
+  false), so it gets the Upstream step rather than the site's default,
+  which is Continue on a reverse site. Every other key passes through; a
+  map with a section already, or with none of the old keys, is returned
+  unchanged. The sections take the key style of the keys they replace.
+  """
+  def with_sections(attrs) when is_map(attrs) do
+    sectioned? =
+      Enum.any?([:before, :implementation, :after], &(Map.has_key?(attrs, &1) or Map.has_key?(attrs, Atom.to_string(&1))))
+
+    legacy? =
+      Enum.any?(@flow_legacy_keys, &(Map.has_key?(attrs, &1) or Map.has_key?(attrs, Atom.to_string(&1))))
+
+    if legacy? and not sectioned? do
+      sections = Flow.from_legacy(attrs, true)
+      atom_keys? = Enum.any?(@flow_legacy_keys, &Map.has_key?(attrs, &1))
+
+      attrs
+      |> Map.drop(@flow_legacy_keys ++ Enum.map(@flow_legacy_keys, &Atom.to_string/1))
+      |> Map.merge(
+        Map.new(@section_keys, fn key ->
+          name = Atom.to_string(key)
+          {if(atom_keys?, do: key, else: name), Map.fetch!(sections, name)}
+        end)
+      )
+    else
+      attrs
     end
   end
 
