@@ -1513,7 +1513,11 @@ the last step that produced one. `with_call_results/1` marks every step
 of the `call` lists `result?` (and gives a Request `keep_body?`, so its
 body is read for the result), and `keep_values/3` puts such a step's
 `body` value on the frame (`note_last_value/3`) before the `reads_of`
-filter. `call_result/5` makes the result the Call step's `body` value
+filter; a spooled body stays a handle, unread. `call_result/5` hands a
+handle as it is to whole-body rows, and reads it for any other row, or
+for a script's `pipeline.call`, only within the variable cap
+(`read_result/3`: `step_output_too_large` over it, `unavailable` when the
+file cannot be read). `call_result/5` makes the result the Call step's `body` value
 (`keep_values/3`, kept only when a later step reads it) and writes it
 where the step's To rows say (`Targets.writes/2`, through the head or
 body write path of the phase); with no rows the result is only kept.

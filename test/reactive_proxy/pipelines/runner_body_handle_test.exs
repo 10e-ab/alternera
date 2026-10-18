@@ -12,6 +12,8 @@ defmodule ReactiveProxy.Pipelines.RunnerBodyHandleTest do
   import ExUnit.CaptureLog
 
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Plugins.Location
+  alias ReactiveProxy.Settings
 
   defmodule Probe do
     use ReactiveProxy.Plugin,
@@ -271,6 +273,83 @@ defmodule ReactiveProxy.Pipelines.RunnerBodyHandleTest do
         )
 
       assert result.body == "small!"
+    end
+  end
+
+  # Spec 056 S4: a called pipeline whose last producing step leaves a
+  # spooled body. The result stays a handle until a row needs its value,
+  # and is read then only within the variable cap.
+  describe "a spooled body as a call's result" do
+    setup do
+      tenant = "tenant-#{System.unique_integer([:positive])}"
+      on_exit(fn -> :ets.delete(:pipelines_cache, {tenant, :pipelines}) end)
+
+      # The callee hands back the body it got, unread; as a step of a
+      # called pipeline (the `call` list, `result?`) its body is the call's
+      # result. Prepared already, so `CallTargets` takes it as it is.
+      step = handles(%{}, %{path: "implementation/0", result?: true})
+
+      callee = %{
+        id: "callee",
+        name: "callee",
+        tenant_id: tenant,
+        flow: %{request: [], pivot: nil, response: [], call: %{request: [step], response: []}},
+        on_error: %{request: [], response: []}
+      }
+
+      :ets.insert(:pipelines_cache, {{tenant, :pipelines}, [callee]})
+      {:ok, tenant: tenant}
+    end
+
+    defp caller(tenant, to) do
+      call = %{
+        plugin: "call",
+        id: "get",
+        path: "on_receive/0",
+        module: ReactiveProxy.Plugins.Call,
+        feature: nil,
+        opts: %{
+          pipeline_id: "callee",
+          inputs: [],
+          targets: [%{output: "body", key: nil, kind: :body, to: to}]
+        },
+        error: nil,
+        needs: [:request_body],
+        call?: true
+      }
+
+      pipeline(%{id: "caller", name: "caller", tenant_id: tenant, on_receive: [call]})
+    end
+
+    test "a whole-body row takes the handle, unread", %{dir: dir, tenant: t} do
+      {:file, path, _size} = body = file_body(dir, @large)
+
+      result =
+        Runner.run_body([caller(t, %{in: :request_body, path: nil})], :request_body, body)
+
+      assert result.status == :cont
+      assert result.body == body
+      assert File.exists?(path)
+    end
+
+    test "a variable row reads a result within the cap", %{dir: dir, tenant: t} do
+      body = file_body(dir, @large)
+
+      result = Runner.run_body([caller(t, %{in: :vars, name: "part"})], :request_body, body)
+
+      assert result.status == :cont
+      assert result.exchange.vars["part"] == @large
+    end
+
+    test "a variable row refuses a result over the cap, unread", %{dir: dir, tenant: t} do
+      cap = max(Settings.get_body_inspect_max_bytes(t), Location.max_var_bytes())
+      body = file_body(dir, :binary.copy("x", cap + 1))
+      pipelines = [caller(t, %{in: :vars, name: "part"})]
+
+      {result, _log} = with_log(fn -> Runner.run_body(pipelines, :request_body, body) end)
+
+      assert result.status == :error
+      assert result.error.type == "step_output_too_large"
     end
   end
 end

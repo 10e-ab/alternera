@@ -658,10 +658,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   # The result of a called pipeline is the default output (`body`) of the
   # last step that produced one (`run_callee/4`): kept on the frame of a
-  # step of a callee's flow (`result?`, `with_call_results/1`), read when it
-  # is a body handle.
+  # step of a callee's flow (`result?`, `with_call_results/1`). A body
+  # handle stays a handle, unread: `call_result/5` reads it only where a
+  # value is needed, and only within the cap.
+  defp note_last_value(frame, %{result?: true}, %{"body" => {:inline, body}}),
+    do: Map.put(frame, :last_value, body)
+
   defp note_last_value(frame, %{result?: true}, %{"body" => body}),
-    do: Map.put(frame, :last_value, plain(body))
+    do: Map.put(frame, :last_value, body)
 
   defp note_last_value(frame, _step, _values), do: frame
 
@@ -5100,9 +5104,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
       {:applied, frame, %{out | outcome: :called} |> Map.put(:calls, calls)}
     end
 
-    if is_nil(result) do
-      {:applied, frame, outcome(step, frame, :called, summary, nil) |> Map.put(:calls, calls)}
-    else
+    with false <- is_nil(result),
+         {:ok, result} <- result_for_rows(result, call_rows(step), step, frame) do
       values = %{"body" => result}
       writes = Targets.writes(call_rows(step), values)
       json_type = json_type(writes, result, frame)
@@ -5130,8 +5133,64 @@ defmodule ReactiveProxy.Pipelines.Runner do
         {:applied, _frame, _out} = applied -> called.(applied)
         {:failed, error, frame} -> {:failed, error, frame}
       end
+    else
+      true ->
+        {:applied, frame, outcome(step, frame, :called, summary, nil) |> Map.put(:calls, calls)}
+
+      {:error, error} ->
+        {:failed, error, frame}
     end
   end
+
+  # A result the callee left as a spooled body (`Pipelines.Body`): a
+  # whole-body row takes the handle as it is; a row that needs the value
+  # (a variable, a header, a JSON path) reads it, within the variable cap.
+  defp result_for_rows({:file, _path, _size} = body, rows, step, frame) do
+    if Enum.all?(
+         rows,
+         &match?(%{to: %{in: kind, path: nil}} when kind in [:request_body, :response_body], &1)
+       ),
+       do: {:ok, body},
+       else: read_result(body, step, frame)
+  end
+
+  defp result_for_rows(result, _rows, _step, _frame), do: {:ok, result}
+
+  # A spooled result read into memory: at most the variable cap
+  # (`var_bytes/1`), as a step output is (`StepOutputs.check_size/3`).
+  defp read_result({:file, path, size} = body, step, frame) do
+    cap = var_bytes(tenant_of(frame))
+
+    if size > cap do
+      {:error,
+       step_error(
+         step,
+         frame,
+         "step_output_too_large",
+         "the called pipeline's result would hold #{size} bytes, over #{cap}"
+       )}
+    else
+      case File.read(path) do
+        {:ok, text} ->
+          {:ok, text}
+
+        {:error, reason} ->
+          Logger.error(
+            "Reading the spooled call result #{inspect(body)} failed: #{inspect(reason)}"
+          )
+
+          {:error,
+           step_error(
+             step,
+             frame,
+             "unavailable",
+             "the called pipeline's result could not be read"
+           )}
+      end
+    end
+  end
+
+  defp read_result(value, _step, _frame), do: {:ok, value}
 
   defp call_rows(%{opts: %{targets: rows}}) when is_list(rows), do: rows
   defp call_rows(_step), do: []
@@ -5225,9 +5284,16 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
     case result do
       {:applied, sub, out} ->
-        reply = sub |> call_view() |> Map.put(:result, sub.last_value)
-        sub = %{sub | outcomes: frame.outcomes, last_value: frame.last_value}
-        {{:ok, reply}, %{state | frame: sub, outs: [out | state.outs]}}
+        case read_result(sub.last_value, step, sub) do
+          {:ok, value} ->
+            reply = sub |> call_view() |> Map.put(:result, value)
+            sub = %{sub | outcomes: frame.outcomes, last_value: frame.last_value}
+            {{:ok, reply}, %{state | frame: sub, outs: [out | state.outs]}}
+
+          {:error, error} ->
+            sub = %{sub | outcomes: frame.outcomes, last_value: frame.last_value}
+            {{:error, error.type, error.message}, %{state | frame: sub, outs: [out | state.outs]}}
+        end
 
       {:respond, _answer, sub, out} ->
         sub = %{sub | outcomes: frame.outcomes}
