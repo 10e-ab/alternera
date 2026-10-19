@@ -1,0 +1,31 @@
+defmodule ReactiveProxy.Assistant.PageContextLinksTest do
+  @moduledoc """
+  The `app:` links the system prompt offers the agent (spec 058, R3): the
+  monitor and filtered lists of exchanges at every data-access level, since
+  the agent builds them from the user's words and reads nothing; a link to
+  one exchange only where it may read traffic, the only way it learns ids.
+  """
+
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.Assistant.PageContext
+
+  defp prompt(data_access),
+    do: PageContext.system_prompt(PageContext.new(tenant_id: "t"), data_access: data_access)
+
+  test "at Configuration only: filtered lists and the monitor, no exchange link" do
+    prompt = prompt(:config_only)
+
+    assert prompt =~ "a filtered list of exchanges"
+    assert prompt =~ "app:/monitor?monitor_tab=http"
+    refute prompt =~ "exchange_id=<id>"
+  end
+
+  test "where traffic may be read: the exchange link too" do
+    for level <- [:masked, :unmasked] do
+      prompt = prompt(level)
+      assert prompt =~ "a filtered list of exchanges"
+      assert prompt =~ "exchange_id=<id>"
+    end
+  end
+end

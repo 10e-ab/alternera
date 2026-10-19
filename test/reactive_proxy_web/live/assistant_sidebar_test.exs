@@ -239,6 +239,25 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
       refute_eventually(view, notice)
     end
 
+    test "a tool result that is JSON shows in the body viewer, marked as JSON", ctx do
+      # The fake agent calls the proxy's real MCP endpoint for the tool.
+      {:ok, listener} =
+        start_supervised(
+          {Bandit, plug: ReactiveProxyWeb.Endpoint, port: 0, ip: :loopback, startup_log: false}
+        )
+
+      {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
+      put_env(:assistant_mcp_url, "http://127.0.0.1:#{port}/mcp")
+
+      conversation_with_server(ctx, "tool_call")
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+
+      send_message(view, "list my pipelines")
+      assert %{kind: :result} = await_turn()
+
+      eventually(view, "#assistant-transcript pre[id^='assistant-result-'][data-is-json='true']")
+    end
+
     test "a second message mid-turn shows the wait notice", ctx do
       conversation_with_server(ctx, "simple_text", sleep_before_result: 5)
       {:ok, view, _html} = live(ctx.conn, ~p"/search")

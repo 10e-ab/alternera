@@ -279,6 +279,8 @@ defmodule ReactiveProxy.Assistant.ConversationServerTest do
     assert tool.is_error == false
     assert tool.result_size > 0
     assert tool.result_preview =~ "pipelines"
+    # A JSON result is indented before the preview is cut.
+    assert tool.result_preview =~ ~r/^\{\n  "/
   end
 
   test "a delete asks for a card first; a deny keeps it from running", ctx do

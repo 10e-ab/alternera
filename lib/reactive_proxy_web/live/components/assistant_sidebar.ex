@@ -56,6 +56,7 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
   alias ReactiveProxy.Assistant.Message
   alias ReactiveProxy.Assistant.Permissions
   alias ReactiveProxyWeb.Assistant.Markdown
+  alias ReactiveProxyWeb.Components.ReactiveDetailsView
   alias ReactiveProxyWeb.Live.Hooks.AssistantHook
 
   @proxy_tool_prefix "mcp__reactive_proxy__"
@@ -666,6 +667,13 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
   defp show_row?(%{kind: :permission, id: id}, %{message_id: id}), do: false
   defp show_row?(_row, _pending), do: true
 
+  # Results are indented on the server when they are JSON (a preview may be
+  # cut, so it is not parsed again here).
+  defp json_preview?(preview) when is_binary(preview),
+    do: String.starts_with?(String.trim_leading(preview), ["{", "["])
+
+  defp json_preview?(_preview), do: false
+
   attr :row, Message, required: true
   attr :tenant_id, :string, default: nil
 
@@ -725,7 +733,20 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
         <summary class="cursor-pointer text-gray-500 dark:text-gray-400">
           Result{if @row.result_size, do: " (#{format_size(@row.result_size)})", else: ""}
         </summary>
-        <pre class="mt-1 max-h-48 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-gray-700 dark:text-gray-300">{@row.result_preview}</pre>
+        <div class="mt-1">
+          <%!-- The monitor's body viewer, without its buttons: they reread a
+               recorded body, which a tool result is not. Its hook colours
+               JSON. --%>
+          <ReactiveDetailsView.body_text_display
+            content={@row.result_preview}
+            body_id={"assistant-result-#{@row.id}"}
+            record_id={@row.id}
+            record_type="assistant_tool_result"
+            is_json={json_preview?(@row.result_preview)}
+            is_prettified={json_preview?(@row.result_preview)}
+            format_controls={false}
+          />
+        </div>
       </details>
     </div>
     """
