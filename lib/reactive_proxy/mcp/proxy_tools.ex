@@ -185,7 +185,9 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       and counts every match in the range, so it answers "how many" where a search stops at
       its limit.
 
-      REQUIRED: a date range (date_from/date_to) or hours.
+      REQUIRED: a date range (date_from/date_to) or hours. At most 500 buckets.
+      A text filter (body_contains, headers_contain, all) reads every exchange in the
+      range, so keep the range short with one.
 
       Returns `total`, the range counted (`from`, `to`), the bucket size (`resolution`,
       `bucket_seconds`; chosen from the range as the page does unless `resolution` is
