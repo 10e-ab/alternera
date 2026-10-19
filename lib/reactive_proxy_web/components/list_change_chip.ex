@@ -49,18 +49,20 @@ defmodule ReactiveProxyWeb.Components.ListChangeChip do
 
     ~H"""
     <%!-- Click-away on the chip as a whole: the toggle button is inside it,
-         so one click on the button cannot both hide and re-show the popover. --%>
+         so one click on the button cannot both hide and re-show the popover.
+         Both commands work the `hidden` class: JS.hide/JS.toggle set an
+         inline display that the class can no longer undo. --%>
     <div
       :if={@count > 0}
       id={@id}
       class="relative inline-flex items-center gap-1"
-      phx-click-away={JS.hide(to: "##{@id}-popover")}
+      phx-click-away={JS.add_class("hidden", to: "##{@id}-popover")}
     >
       <button
         type="button"
         id={"#{@id}-toggle"}
         class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200 hover:bg-amber-200 dark:hover:bg-amber-900/60"
-        phx-click={JS.toggle(to: "##{@id}-popover")}
+        phx-click={JS.toggle_class("hidden", to: "##{@id}-popover")}
         aria-haspopup="true"
       >
         <span class="list-change-dot"></span>
