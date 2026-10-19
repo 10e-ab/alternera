@@ -12,6 +12,10 @@ defmodule ReactiveProxy.Assistant.Conversation do
   another's. The system actor, used by the conversation's server and the
   retention sweep, bypasses the policies.
 
+  `model` is the model the conversation's agent uses (nil: the backend's
+  default); `:set_model` changes it between turns and does not validate the
+  value, the caller checks it against the backend's allowed list.
+
   `last_used_at` is the retention key: `read :stale` lists conversations
   untouched for longer than the installation's retention.
   """
@@ -42,6 +46,7 @@ defmodule ReactiveProxy.Assistant.Conversation do
     define :touch
     define :set_title
     define :set_agent_session
+    define :set_model
     define :switch_tenant
     define :count_turn
     define :mine
@@ -78,6 +83,12 @@ defmodule ReactiveProxy.Assistant.Conversation do
       description "Remember the agent-side session id, or clear it when the agent reports it unknown."
       require_atomic? false
       accept [:agent_session_id]
+    end
+
+    update :set_model do
+      description "Choose the model the conversation's agent uses from the next turn; nil means the backend's default."
+      require_atomic? false
+      accept [:model]
     end
 
     update :switch_tenant do
@@ -140,6 +151,13 @@ defmodule ReactiveProxy.Assistant.Conversation do
       public? true
 
       description "The assistant backend this conversation runs on; fixed when it starts, since an agent session cannot move to another backend."
+    end
+
+    attribute :model, :string do
+      allow_nil? true
+      public? true
+
+      description "The model this conversation's agent uses, chosen in the sidebar; nil means the backend's default. It may change between turns."
     end
 
     attribute :agent_session_id, :string do

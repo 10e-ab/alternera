@@ -239,6 +239,55 @@ defmodule ReactiveProxyWeb.AdminSystemTabAssistantTest do
       assert has_element?(view, "#system-assistant-anthropic-key[value='']")
     end
 
+    test "the models users may pick are saved per backend, trimmed and without repeats", %{
+      conn: conn
+    } do
+      {:ok, view, _html} = live(conn, @path)
+
+      submit(view, %{
+        "claude_code_models" => " opus, sonnet ,opus,, ",
+        "anthropic_api_models" => "claude-sonnet-5-5"
+      })
+
+      assert_push_event(view, "notification", %{type: "success"})
+      assert Backends.models("claude_code") == ["opus", "sonnet"]
+      assert Backends.models("anthropic_api") == ["claude-sonnet-5-5"]
+      assert has_element?(view, "#system-assistant-claude_code-models[value='opus, sonnet']")
+    end
+
+    test "Fetch models fills a backend's list from its provider, unsaved", %{conn: conn} do
+      fake = ReactiveProxy.FakeModelApi.start([])
+      put_env_keys(anthropic: "sk-ant-test")
+
+      {:ok, _} =
+        SystemSettings.put_assistant(%{
+          backends: %{"anthropic_api" => %{"enabled" => true, "base_url" => fake.url}}
+        })
+
+      {:ok, view, _html} = live(conn, @path)
+      view |> element("#system-assistant-anthropic_api-fetch-models") |> render_click()
+
+      assert has_element?(
+               view,
+               "#system-assistant-anthropic_api-models[value='model-new, model-old']"
+             )
+
+      assert Backends.models("anthropic_api") == []
+    end
+
+    test "Fetch models for the coding agent without an Anthropic key offers the known models", %{
+      conn: conn
+    } do
+      put_env_keys([])
+      {:ok, view, _html} = live(conn, @path)
+      view |> element("#system-assistant-claude_code-fetch-models") |> render_click()
+
+      assert has_element?(
+               view,
+               "#system-assistant-claude_code-models[value^='opus, sonnet, haiku, claude-fable-5-1']"
+             )
+    end
+
     test "a blank key keeps the stored one, and the removal box clears it", %{conn: conn} do
       {:ok, view, _html} = live(conn, @path)
       submit(view, %{"anthropic_api_enabled" => "true", "anthropic_api_key" => "sk-ant-keep"})

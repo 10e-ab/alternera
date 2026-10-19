@@ -132,6 +132,10 @@ defmodule ReactiveProxy.Assistant.ApiBackendTest do
 
     [first, second] = FakeModelApi.requests(fake)
     assert first["model"] == "claude-opus-5-5"
+
+    # The last call's usage (10 in, 5 out, from the fake) and the model's window.
+    result = Enum.find(rows, &(&1.kind == :result))
+    assert %{"context_tokens" => 15, "context_window" => 1_000_000} = result.stats
     assert first["stream"] == true
     assert first["fallbacks"] == "default"
     assert first["system"] =~ "assistant"
@@ -328,6 +332,20 @@ defmodule ReactiveProxy.Assistant.ApiBackendTest do
     row = await_turn()
     assert row.kind == :error
     assert row.text =~ "history could not be written"
+  end
+
+  test "a model picked for the conversation is the one the request names", ctx do
+    SystemSettings.put_test_override(:assistant, %{
+      backends: %{"anthropic_api" => %{"enabled" => true, "models" => ["claude-sonnet-5-5"]}},
+      anthropic_api_key_set?: true
+    })
+
+    {_conversation, server, fake} = open(ctx, "anthropic_api", [{:text, "Hi."}])
+    :ok = ConversationServer.set_model(server, ctx.admin, "claude-sonnet-5-5")
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+    await_turn()
+
+    assert [%{"model" => "claude-sonnet-5-5"}] = FakeModelApi.requests(fake)
   end
 
   test "a provider error ends the turn with its message", ctx do

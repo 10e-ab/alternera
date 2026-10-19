@@ -109,7 +109,12 @@ defmodule ReactiveProxy.Assistant.ConversationServerTest do
     assert_receive {:assistant, _, {:turn_started, turn_id, %{kind: :user, text: "hello"}}}, 5_000
     assert_receive {:assistant, _, {:text, ^turn_id, _chunk}}, 5_000
     assert_receive {:assistant, _, {:message, ^turn_id, %{kind: :assistant, text: text}}}, 5_000
-    assert %{kind: :result, outcome: :success} = await_turn()
+    assert %{kind: :result, outcome: :success} = result = await_turn()
+
+    # How full the context is: the recorded call's usage, and the 1M window
+    # of the model the CLI's init line names (claude-opus-5-5[1m]).
+    assert %{"context_tokens" => tokens, "context_window" => 1_000_000} = result.stats
+    assert tokens > 0
 
     assert [:user, :assistant, :result] == Enum.map(rows(ctx.conversation), & &1.kind)
     assert [1, 2, 3] == Enum.map(rows(ctx.conversation), & &1.seq)
@@ -119,6 +124,68 @@ defmodule ReactiveProxy.Assistant.ConversationServerTest do
     assert conversation.turns == 1
     assert conversation.title == "hello"
     assert is_binary(conversation.agent_session_id)
+  end
+
+  test "a model picked for the conversation reaches the CLI from the next turn", ctx do
+    ReactiveProxy.SystemSettings.put_test_override(:assistant, %{
+      backends: %{"claude_code" => %{"enabled" => true, "models" => ["sonnet", "opus"]}}
+    })
+
+    on_exit(fn -> ReactiveProxy.SystemSettings.delete_test_override(:assistant) end)
+    server = open(ctx, "simple_text")
+
+    assert {:error, :model_not_offered} = ConversationServer.set_model(server, ctx.admin, "gpt-9")
+    assert :ok = ConversationServer.set_model(server, ctx.admin, "sonnet")
+    assert_receive {:assistant, _, {:conversation_changed, %{model: "sonnet"}}}
+
+    :ok = ConversationServer.send_message(server, "one", ctx.admin)
+    assert_receive {:assistant_argv, argv}, 5_000
+    await_turn()
+    assert Enum.at(argv, Enum.find_index(argv, &(&1 == "--model")) + 1) == "sonnet"
+
+    # Back to the default: no --model at all.
+    assert :ok = ConversationServer.set_model(server, ctx.admin, "")
+    :ok = ConversationServer.send_message(server, "two", ctx.admin)
+    assert_receive {:assistant_argv, argv}, 5_000
+    await_turn()
+    refute "--model" in argv
+  end
+
+  test "clearing the context starts a fresh agent session and marks the transcript", ctx do
+    server = open(ctx, "simple_text")
+
+    :ok = ConversationServer.send_message(server, "one", ctx.admin)
+    assert_receive {:assistant_argv, first}, 5_000
+    await_turn()
+
+    assert :ok = ConversationServer.clear_context(server, ctx.admin)
+    assert_receive {:assistant, _, {:message, nil, %{kind: :context_cleared}}}
+    assert ConversationServer.conversation(server).agent_session_id == nil
+
+    :ok = ConversationServer.send_message(server, "two", ctx.admin)
+    assert_receive {:assistant_argv, second}, 5_000
+    await_turn()
+
+    refute "--resume" in second
+    old = Enum.at(first, Enum.find_index(first, &(&1 == "--session-id")) + 1)
+    new = Enum.at(second, Enum.find_index(second, &(&1 == "--session-id")) + 1)
+    assert new != old
+
+    assert [:user, :assistant, :result, :context_cleared, :user, :assistant, :result] ==
+             Enum.map(rows(ctx.conversation), & &1.kind)
+  end
+
+  test "clearing the context is refused during a turn and for someone else", ctx do
+    server = open(ctx, "simple_text", sleep_before_result: 5)
+    other = create_user(%{is_super_admin: true})
+
+    assert {:error, :not_owner} = ConversationServer.clear_context(server, other)
+
+    :ok = ConversationServer.send_message(server, "one", ctx.admin)
+    assert_receive {:assistant, _, {:turn_started, _, _}}, 5_000
+    assert {:error, :turn_in_progress} = ConversationServer.clear_context(server, ctx.admin)
+    ConversationServer.stop_turn(server)
+    await_turn()
   end
 
   test "the first turn mints the session, the next resumes it; the page context reaches the prompt",

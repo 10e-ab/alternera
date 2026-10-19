@@ -13,7 +13,7 @@ defmodule ReactiveProxy.Assistant.Turn.Parser do
   | `system`/`init`, our server missing or not connected | `{:mcp_failed, name, status}`   |
   | `stream_event` `text_delta`                   | `{:text_delta, text}`                  |
   | `stream_event` `content_block_start` tool_use | `{:tool_started, %{tool_use_id, name}}` |
-  | `assistant`                                   | `{:assistant, %{text, tool_uses}}`     |
+  | `assistant`                                   | `{:assistant, %{text, tool_uses, usage}}` (`usage`: `ContextWindow.tokens/1`) |
   | `user` with `tool_result` blocks              | `{:tool_results, [result]}`            |
   | `result`                                      | `{:result, result}`                    |
 
@@ -25,6 +25,8 @@ defmodule ReactiveProxy.Assistant.Turn.Parser do
   whose work the sidebar shows only through the parent's tool card.
   Unknown fields are ignored, so a newer CLI that adds fields still parses.
   """
+
+  alias ReactiveProxy.Assistant.ContextWindow
 
   @server "reactive_proxy"
 
@@ -47,7 +49,8 @@ defmodule ReactiveProxy.Assistant.Turn.Parser do
           | {:mcp_failed, String.t(), String.t()}
           | {:text_delta, String.t()}
           | {:tool_started, %{tool_use_id: String.t(), name: String.t()}}
-          | {:assistant, %{text: String.t(), tool_uses: [tool_use()]}}
+          | {:assistant,
+             %{text: String.t(), tool_uses: [tool_use()], usage: non_neg_integer() | nil}}
           | {:tool_results, [tool_result()]}
           | {:result, result()}
           | {:skip, :not_json | :unknown | :ignored | :subagent}
@@ -95,7 +98,7 @@ defmodule ReactiveProxy.Assistant.Turn.Parser do
 
   defp parse(%{"type" => "stream_event", "event" => event}), do: parse_stream_event(event)
 
-  defp parse(%{"type" => "assistant", "message" => %{"content" => content}})
+  defp parse(%{"type" => "assistant", "message" => %{"content" => content} = message})
        when is_list(content) do
     text =
       content
@@ -107,7 +110,8 @@ defmodule ReactiveProxy.Assistant.Turn.Parser do
         %{id: block["id"], name: block["name"], input: block["input"] || %{}}
       end
 
-    {:assistant, %{text: text, tool_uses: tool_uses}}
+    {:assistant,
+     %{text: text, tool_uses: tool_uses, usage: ContextWindow.tokens(message["usage"])}}
   end
 
   defp parse(%{"type" => "user", "message" => %{"content" => content}}) when is_list(content) do

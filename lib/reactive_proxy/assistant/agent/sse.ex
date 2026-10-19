@@ -67,6 +67,39 @@ defmodule ReactiveProxy.Assistant.Agent.Sse do
     end
   end
 
+  @doc """
+  GETs a provider's model list (`{"data": [{"id": ...}, ...]}`, the shape
+  both the Anthropic and the OpenAI-compatible APIs answer) and returns the
+  ids in the provider's order. No redirect is followed, as for `post/5`.
+  """
+  @spec get_model_ids(String.t(), [{String.t(), String.t()}], keyword()) ::
+          {:ok, [String.t()]} | {:error, term()}
+  def get_model_ids(url, headers, opts) do
+    case Req.get(url,
+           headers: headers,
+           params: Keyword.get(opts, :params, []),
+           retry: false,
+           redirect: false,
+           receive_timeout: 15_000
+         ) do
+      {:ok, %Req.Response{status: 200, body: %{"data" => models}}} when is_list(models) ->
+        {:ok, for(%{"id" => id} <- models, is_binary(id), do: id)}
+
+      {:ok, %Req.Response{status: status, body: body}} ->
+        body = if is_binary(body), do: body, else: inspect(body)
+
+        Logger.error(
+          "[Assistant] model list answered HTTP #{status}: #{String.slice(body, 0, 500)}"
+        )
+
+        {:error, {:http, status, cap(body)}}
+
+      {:error, error} ->
+        Logger.error("[Assistant] model list not reached: #{inspect(error)}")
+        {:error, {:unreachable, error}}
+    end
+  end
+
   # An error answer is kept only as far as a message needs.
   @error_body_max 4096
 

@@ -179,12 +179,15 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
 
       send_message(view, "hello")
 
-      assert_push_event(view, "assistant:append", %{}, 5_000)
+      assert_push_event(view, "assistant:stream", %{html: html}, 5_000)
+      # The answer so far, rendered from markdown.
+      assert html =~ "<p>"
       assert %{kind: :result} = await_turn()
 
       eventually(view, "#assistant-transcript [data-kind='user']", "hello")
       eventually(view, "#assistant-transcript [data-kind='assistant']", "Hello")
       eventually(view, "#assistant-transcript [data-kind='result'][data-outcome='success']")
+      eventually(view, "#assistant-context", "Context")
       refute has_element?(view, "#assistant-working")
     end
 
@@ -256,6 +259,61 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
       assert %{kind: :result} = await_turn()
 
       eventually(view, "#assistant-transcript pre[id^='assistant-result-'][data-is-json='true']")
+    end
+
+    test "Show tool calls hides the tool cards, keeps the choice, and shows them again", ctx do
+      {:ok, listener} =
+        start_supervised(
+          {Bandit, plug: ReactiveProxyWeb.Endpoint, port: 0, ip: :loopback, startup_log: false}
+        )
+
+      {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
+      put_env(:assistant_mcp_url, "http://127.0.0.1:#{port}/mcp")
+
+      conversation_with_server(ctx, "tool_call")
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      send_message(view, "list my pipelines")
+      assert %{kind: :result} = await_turn()
+      eventually(view, "#assistant-transcript [data-kind='tool_call']")
+
+      view |> element("#assistant-show-tools") |> render_click()
+      refute_eventually(view, "#assistant-transcript [data-kind='tool_call']")
+      refute Ash.get!(User, ctx.admin.id, authorize?: false).assistant_show_tools
+
+      view |> element("#assistant-show-tools") |> render_click()
+      eventually(view, "#assistant-transcript [data-kind='tool_call']")
+      assert Ash.get!(User, ctx.admin.id, authorize?: false).assistant_show_tools
+    end
+
+    test "the model picker lists the offered models and saves the pick on the conversation",
+         ctx do
+      SystemSettings.put_test_override(:assistant, %{
+        backends: %{"claude_code" => %{"enabled" => true, "models" => ["opus", "sonnet"]}}
+      })
+
+      on_exit(fn -> SystemSettings.delete_test_override(:assistant) end)
+
+      {conversation, _server} = conversation_with_server(ctx, "simple_text")
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      eventually(view, "#assistant-model option[value='sonnet']")
+
+      view |> form("#assistant-model-form", %{"model" => "sonnet"}) |> render_change()
+
+      assert_receive {:assistant, _, {:conversation_changed, %{model: "sonnet"}}}, 5_000
+      assert Ash.get!(Conversation, conversation.id, authorize?: false).model == "sonnet"
+    end
+
+    test "Clear context draws the separator and resets the context share", ctx do
+      conversation_with_server(ctx, "simple_text")
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      send_message(view, "hello")
+      assert %{kind: :result} = await_turn()
+      eventually(view, "#assistant-context")
+
+      view |> element("#assistant-clear-context") |> render_click()
+
+      eventually(view, "#assistant-transcript [data-kind='context_cleared']", "Context cleared")
+      refute_eventually(view, "#assistant-context")
     end
 
     test "a second message mid-turn shows the wait notice", ctx do
@@ -352,6 +410,24 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
       on_exit(fn -> stop_servers() end)
       eventually(view, "#assistant-conversation-heading", "hi")
       assert [%{title: "hi"}] = Conversations.list_mine(ctx.admin)
+    end
+
+    test "a model picked before the first message is the new conversation's", ctx do
+      SystemSettings.put_test_override(:assistant, %{
+        backends: %{"claude_code" => %{"enabled" => true, "models" => ["opus", "sonnet"]}}
+      })
+
+      on_exit(fn -> SystemSettings.delete_test_override(:assistant) end)
+
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      assert has_element?(view, "#assistant-new-heading #assistant-model option[value='sonnet']")
+
+      view |> form("#assistant-model-form", %{"model" => "sonnet"}) |> render_change()
+      send_message(view, "hi")
+
+      on_exit(fn -> stop_servers() end)
+      eventually(view, "#assistant-conversation-heading", "hi")
+      assert [%{model: "sonnet"}] = Conversations.list_mine(ctx.admin)
     end
 
     test "a navigation mid-turn keeps the turn on the new page", ctx do

@@ -541,6 +541,29 @@
                   from_env?={@api_key_env["openai_api"]}
                 />
             <% end %>
+            <div class="flex items-end gap-3">
+              <div class="flex-1">
+                <.assistant_text_field
+                  id={"system-assistant-#{id}-models"}
+                  field={@assistant_form[:"#{id}_models"]}
+                  label="Models users may pick"
+                  placeholder={models_placeholder(id)}
+                  help="Comma-separated. Each conversation can switch between these and the default in the sidebar; leave empty for no choice."
+                />
+              </div>
+              <.reactive_button
+                type="button"
+                id={"system-assistant-#{id}-fetch-models"}
+                variant="secondary"
+                size="sm"
+                phx-click="fetch_models"
+                phx-value-backend={id}
+                phx-target={@myself}
+                title="Fill the list from the provider, with the saved settings"
+              >
+                Fetch models
+              </.reactive_button>
+            </div>
           </div>
         </div>
 

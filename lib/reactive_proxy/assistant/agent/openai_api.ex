@@ -41,6 +41,16 @@ defmodule ReactiveProxy.Assistant.Agent.OpenaiApi do
   end
 
   @impl true
+  def list_models(config) do
+    url = String.trim_trailing(present(config[:base_url]) || @default_base_url, "/") <> "/models"
+
+    headers =
+      if present(config[:api_key]), do: [{"authorization", "Bearer " <> config.api_key}], else: []
+
+    Sse.get_model_ids(url, headers, [])
+  end
+
+  @impl true
   def answer(config, request, on_text) do
     body = %{
       "model" => config.model,

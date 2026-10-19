@@ -5,7 +5,8 @@ defmodule ReactiveProxy.Assistant.Message do
   card and its answer, a form proposal (spec 058: `tool_name` is the form,
   `result_preview` its label, `text` one `field: old → new` line per field,
   `input_summary` the link's `assistant_fill` value), the end of a turn, an
-  error, a notice. Ordered by `seq` within the conversation.
+  error, a notice, a separator where the user cleared the agent's context
+  (`:context_cleared`, no text). Ordered by `seq` within the conversation.
 
   Written only by the conversation's server (the system actor); a user may
   read the rows of their own conversations. Tool results are stored exactly as
@@ -126,10 +127,11 @@ defmodule ReactiveProxy.Assistant.Message do
                     :proposal,
                     :result,
                     :error,
-                    :system
+                    :system,
+                    :context_cleared
                   ]
 
-      description "What the row is: a user or assistant message, a tool call, a permission card, a form proposal, a turn result, an error or a notice."
+      description "What the row is: a user or assistant message, a tool call, a permission card, a form proposal, a turn result, an error, a notice or a context-cleared separator (no text)."
     end
 
     attribute :text, :string do
