@@ -369,8 +369,10 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
     end
   end
 
-  # Format results for MCP response
-  defp format_results(exchanges, scope) do
+  # Format results for MCP response. Public (undocumented) so
+  # `SavedSearchTools.run_saved_search` returns exactly this shape.
+  @doc false
+  def format_results(exchanges, scope) do
     Enum.map(exchanges, fn exchange ->
       # Get masked data
       masked_headers = DataMasker.mask_headers(exchange.request_headers, scope)

@@ -42,6 +42,8 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     :search_inbound_connections,
     :search_outbound_connections,
     :search_certificate_errors,
+    # Runs a saved search over recorded traffic.
+    :run_saved_search,
     :list_pipeline_executions,
     :search_pipeline_executions,
     :list_test_executions,
@@ -225,6 +227,14 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     :upload_server_certificate,
     :generate_server_certificate,
     :delete_server_certificate,
+    # The Search page's saved searches (own and shared; running one is a
+    # traffic tool)
+    :describe_search_fields,
+    :list_saved_searches,
+    :get_saved_search,
+    :create_saved_search,
+    :update_saved_search,
+    :delete_saved_search,
     # Session, notices, the machine and the Observatory's read side
     :get_current_tenant,
     :list_my_tenants,
@@ -258,6 +268,7 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     :delete_upstream_client_cert,
     :delete_reverse_site,
     :delete_server_certificate,
+    :delete_saved_search,
     # Tenant settings
     :update_tenant_basic,
     :update_tenant_connection_quota,

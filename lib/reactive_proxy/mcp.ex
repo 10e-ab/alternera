@@ -1041,6 +1041,83 @@ defmodule ReactiveProxy.Mcp do
       description "Acknowledge a notification by ID."
     end
 
+    # Saved-search tools
+    tool :describe_search_fields,
+         ReactiveProxy.Mcp.SavedSearchTools,
+         :describe_search_fields do
+      description """
+      The fields, operators and value shapes a saved search's condition tree may use. Call it with a
+      search_type before create_saved_search or update_saved_search: it lists every field of that
+      type with its label, type, operators, allowed values (for enums) and the shape of the value
+      each operator takes, plus the default field and the shape of the tree. Without search_type it
+      lists the search types (http, websocket_sessions, websocket_messages, inbound_connections,
+      outbound_connections, ssl_errors).
+      """
+    end
+
+    tool :list_saved_searches, ReactiveProxy.Mcp.SavedSearchTools, :list_saved_searches do
+      description """
+      List the saved searches of the current tenant that you may read: your own and the ones
+      shared with the tenant, newest update first. Returns id, name, description, search_type,
+      shared, owned_by_me, condition_count and updated_at; use get_saved_search for the query.
+      """
+    end
+
+    tool :get_saved_search, ReactiveProxy.Mcp.SavedSearchTools, :get_saved_search do
+      description """
+      One saved search with its condition tree (query) and search_url, a /search link that opens
+      the search on the Search page.
+      """
+    end
+
+    tool :create_saved_search, ReactiveProxy.Mcp.SavedSearchTools, :create_saved_search do
+      description """
+      Create a saved search for the Search page. Call describe_search_fields for the search_type
+      first: the query is checked against that type's fields, each field's operators and the shape
+      of each value, and every problem is returned with its path.
+
+      The query is a condition tree. A group has a required combinator ("and" or "or"), optional
+      "not" and "enabled" flags, a list of conditions and a list of nested groups; a condition has
+      field, operator, value and optionally "enabled". Example:
+
+        {"combinator": "and",
+         "conditions": [{"field": "url", "operator": "contains", "value": "/api/"}],
+         "groups": [{"combinator": "or",
+                     "conditions": [{"field": "status_code", "operator": "gte", "value": 500},
+                                    {"field": "method", "operator": "eq", "value": "DELETE"}]}]}
+
+      The search belongs to you; shared: true shares it with the tenant and needs the
+      multi_tenant feature. A saved search holds no time range: run_saved_search takes one.
+      """
+    end
+
+    tool :update_saved_search, ReactiveProxy.Mcp.SavedSearchTools, :update_saved_search do
+      description """
+      Change a saved search you created: name, description, search_type, query (replaces the whole
+      tree, same shape as create_saved_search) or shared. Only the arguments you pass change. A
+      new query or search_type is validated against the type's fields. Only the creator can
+      change a search, shared or not.
+      """
+    end
+
+    tool :delete_saved_search, ReactiveProxy.Mcp.SavedSearchTools, :delete_saved_search do
+      description """
+      Delete a saved search. Only the creator can delete it, shared or not.
+      """
+    end
+
+    tool :run_saved_search, ReactiveProxy.Mcp.SavedSearchTools, :run_saved_search do
+      description """
+      Run a saved search and return the matching rows, in the same shape as the search tool for its
+      type (search_http_proxy_logs, search_websocket_sessions, search_websocket_messages,
+      search_inbound_connections, search_outbound_connections or search_certificate_errors) and
+      masked the same way.
+
+      A saved search holds no time range, so one is REQUIRED here: date_from (ISO 8601, with an
+      optional date_to) or hours. limit defaults to 100, at most 1000. Newest first.
+      """
+    end
+
     # Observatory tools - System Tests
     tool :list_system_test_files,
          ReactiveProxy.Mcp.ObservatoryTools,
@@ -1229,6 +1306,7 @@ defmodule ReactiveProxy.Mcp do
     resource ReactiveProxy.Mcp.SettingsTools
     resource ReactiveProxy.Mcp.AdminTools
     resource ReactiveProxy.Mcp.ObservabilityTools
+    resource ReactiveProxy.Mcp.SavedSearchTools
     resource ReactiveProxy.Mcp.CertificateTools
     resource ReactiveProxy.Mcp.ReverseProxyTools
     resource ReactiveProxy.Mcp.ObservatoryTools

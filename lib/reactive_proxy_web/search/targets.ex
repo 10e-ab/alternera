@@ -26,6 +26,10 @@ defmodule ReactiveProxyWeb.Search.Targets do
     SslErrors
   ]
 
+  @doc "Every target, in tab order."
+  @spec all() :: [module()]
+  def all, do: @targets
+
   @doc "The target a URL without `search_type` searches."
   @spec default() :: module()
   def default, do: hd(@targets)

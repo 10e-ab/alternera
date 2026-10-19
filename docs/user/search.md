@@ -500,6 +500,10 @@ search you did not create loads but cannot be changed. **Share with all
 users in this tenant** on the save dialog needs the `multi_tenant`
 feature. A saved search belongs to the tenant it was saved in.
 
+An assistant connected over MCP can list, save, change, delete and run
+the same saved searches ([saving a search](mcp.md#saving-a-search)); what
+it saves appears under **Load** like any other.
+
 ### The timeline
 
 The chart above the filters plots the current query over the selected
