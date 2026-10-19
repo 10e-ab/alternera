@@ -543,7 +543,9 @@ defmodule ReactiveProxy.Mcp.SavedSearchTools do
 
   defp total_conditions(_other), do: 0
 
-  # The existing search tool's read options for the type.
+  # The existing search tool's read options for the type. The non-HTTP types
+  # read with authorize?: false, as their tools do; the explicit tenant_id
+  # filter in build_run_query/5 is what scopes those reads to the tenant.
   defp read_opts("http", actor, tenant_id), do: [actor: actor, tenant: tenant_id]
 
   defp read_opts(_type, actor, tenant_id),
