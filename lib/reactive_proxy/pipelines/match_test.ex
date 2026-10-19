@@ -29,6 +29,7 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
   alias Ash.Error.Action.InvalidArgument
   alias ReactiveProxy.Pipelines.AllowedMethods
   alias ReactiveProxy.Pipelines.Engine
+  alias ReactiveProxy.Pipelines.Nesting
   alias ReactiveProxy.Pipelines.Runner
 
   @type view :: %{method: String.t(), url: String.t(), headers: map()}
@@ -47,7 +48,7 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
               steps: [map()]
             }
           ],
-          expectations: [map()]
+          wrapper_parameters: [map()]
         }
 
   @doc """
@@ -76,29 +77,29 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
          matched: if(pipeline_id, do: Enum.any?(pipelines, &(&1.id == to_string(pipeline_id)))),
          allowed_methods: allowed_methods(built, transformed),
          pipelines: pipelines,
-         expectations: expectations(applied)
+         wrapper_parameters: wrapper_parameters(applied)
        }}
     end
   end
 
-  # For each matched wrapper's expected value (spec 059 part 2): whether
-  # the endpoint the request reaches, the innermost matched pipeline when
-  # its Implementation is its own steps or an Upstream, provides it (its
-  # To rows write it). The request side only: whether a step that writes
-  # it runs on this request is the run time's to say.
-  defp expectations(applied) do
+  # For each matched wrapper's wrapper parameter (spec 059 part 2, Q10):
+  # whether the endpoint the request reaches, the innermost matched
+  # pipeline when its Implementation is its own steps or an Upstream, fills
+  # it (its To rows write it). The request side only: whether a step that
+  # writes it runs on this request is the run time's to say.
+  defp wrapper_parameters(applied) do
     endpoint =
       case List.last(applied) do
         nil -> nil
         last -> if implementation_kind(last) == :continues, do: nil, else: last
       end
 
-    provides = (endpoint && Map.get(endpoint, :provides)) || []
+    fills = (endpoint && Map.get(endpoint, :fills)) || []
 
     for wrapper <- applied,
         wrapper != endpoint,
         implementation_kind(wrapper) == :continues,
-        entry <- Map.get(wrapper, :expects) || [] do
+        entry <- Nesting.wrapper_parameters(wrapper) do
       Map.merge(
         %{
           wrapper_id: wrapper |> Map.get(:id) |> to_string(),
@@ -106,7 +107,7 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
           name: entry["name"],
           required: entry["required"] == true,
           type: entry["type"] || "text",
-          provides: entry["name"] in provides
+          fills: entry["name"] in fills
         },
         endpoint_fields(endpoint)
       )

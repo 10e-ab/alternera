@@ -4,8 +4,9 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPreviewParametersTest do
   preview route) with the values a preview stands in for (spec 059
   FR-044): `inputs`, the parameters of a pipeline another calls, bound as
   a call binds them (a missing required one is `input_error`), and
-  `provided`, the values a wrapper expects from the pipelines inside it,
-  put in at its Continue.
+  `wrapper_values`, what the pipelines inside a wrapper write to its
+  wrapper parameters (spec 059 Q10), put in at its Continue and read by
+  the wrapper as `input`, a default standing in for one not given.
   """
   use ReactiveProxy.DataCase, async: true
 
@@ -74,14 +75,13 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPreviewParametersTest do
     assert json =~ "name is required"
   end
 
-  test "provided: a wrapper's After reads the values given", %{
-    exchange: exchange,
-    context: context
-  } do
-    args = %{
+  defp wrapper(exchange, parameter),
+    do: %{
       exchange_id: exchange.id,
       host_pattern: "preview.example.test",
-      expects: [%{"name" => "health", "type" => "json"}],
+      parameters: [
+        Map.merge(%{"name" => "health", "type" => "json", "kind" => "wrapper"}, parameter)
+      ],
       implementation: [%{"id" => "next", "plugin" => "continue"}],
       after: [
         %{
@@ -89,17 +89,35 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPreviewParametersTest do
           "plugin" => "script",
           "settings" => %{
             "language" => "lua",
-            "source" => "return json.encode(provided.health)",
+            "source" => "return json.encode(input.health)",
             "targets" => [
               %{"output" => "body", "to" => %{"in" => "response_headers", "name" => "x-health"}}
             ]
           }
         }
-      ],
-      provided: %{"health" => [%{"name" => "db", "ok" => true}]}
+      ]
     }
+
+  test "wrapper_values: a wrapper's After reads the values given as input", %{
+    exchange: exchange,
+    context: context
+  } do
+    args =
+      exchange
+      |> wrapper(%{})
+      |> Map.put(:wrapper_values, %{"health" => [%{"name" => "db", "ok" => true}]})
 
     assert {:ok, result} = ApiActions.preview(args, context)
     assert result.response.after.headers["x-health"] == ~s([{"name":"db","ok":true}])
+  end
+
+  test "wrapper_values: a wrapper parameter not given reads as its default", %{
+    exchange: exchange,
+    context: context
+  } do
+    args = wrapper(exchange, %{"default" => ~s({"db":"assumed"})})
+
+    assert {:ok, result} = ApiActions.preview(args, context)
+    assert result.response.after.headers["x-health"] == ~s({"db":"assumed"})
   end
 end

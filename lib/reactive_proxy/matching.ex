@@ -53,10 +53,13 @@ defmodule ReactiveProxy.Matching do
   for the body phase, after that step, and a Script's empty To list keeps
   its result instead of writing its body; 7, a module embeds each
   pipeline's `expects` and `provides` (spec 059), without which a
-  wrapper's expected values go unchecked.
+  wrapper's expected values go unchecked; 8, a module embeds each
+  pipeline's `wrapper_parameters` and `fills` instead (spec 059 Q10:
+  expected values became wrapper parameters, read as `input`, and the
+  `provided` location became `wrapper`).
   """
   @spec semantics_version() :: pos_integer()
-  def semantics_version, do: 7
+  def semantics_version, do: 8
 
   @doc """
   The facts a compiled clause head may prove for `conditions` and a

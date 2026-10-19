@@ -207,13 +207,14 @@ defmodule ReactiveProxy.Pipelines.Preview do
   (`Pipelines.PreviewInputs.values/2`), stand in for the pipelines the
   preview does not run: `start` are the variables the steps begin with,
   `inner` are merged in at a Continue whose response comes back, before
-  After, as the pipelines inside it would have left them. `provided`
-  (name => value) are the values the pipelines inside a wrapper provide
-  (spec 059), put in with `inner`; `call` (name => value) the inputs a
-  caller passes, for a pipeline another calls: the preview then runs it
-  as a Call runs it (`as_call/3`), so the values are bound as a call binds
-  them (a failure is the Call's `input_error`), its result is the
-  response, and the steps listed are its own.
+  After, as the pipelines inside it would have left them.
+  `wrapper_values` (name => value) are the values the pipelines inside a
+  wrapper write to its wrapper parameters (spec 059 Q10), put in with
+  `inner`; `call` (name => value) the inputs a caller passes, for a
+  pipeline another calls: the preview then runs it as a Call runs it
+  (`as_call/3`), so the values are bound as a call binds them (a failure
+  is the Call's `input_error`), its result is the response, and the
+  steps listed are its own.
   """
   @spec run(map(), map(), keyword()) :: result()
   def run(pipeline, exchange, opts \\ []) do
@@ -451,15 +452,16 @@ defmodule ReactiveProxy.Pipelines.Preview do
   end
 
   # The inner variables, with the values a wrapper's preview is given for
-  # what the pipelines inside it provide (`:inputs`' `provided`), held
-  # under the provided key as the run holds them (`Location.provided_key/0`).
+  # what the pipelines inside it write to its wrapper parameters
+  # (`:inputs`' `wrapper_values`), held under the key the run holds them
+  # under (`Location.wrapper_key/0`).
   defp inner_vars(inputs) do
     inner = Map.get(inputs, :inner) || %{}
 
-    case Map.get(inputs, :provided) do
-      %{} = provided when map_size(provided) > 0 ->
-        key = Location.provided_key()
-        Map.update(inner, key, provided, &Map.merge(&1 || %{}, provided))
+    case Map.get(inputs, :wrapper_values) do
+      %{} = written when map_size(written) > 0 ->
+        key = Location.wrapper_key()
+        Map.update(inner, key, written, &Map.merge(&1 || %{}, written))
 
       _none ->
         inner

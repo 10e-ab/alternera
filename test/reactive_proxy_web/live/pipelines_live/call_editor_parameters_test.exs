@@ -5,7 +5,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.CallEditorParametersTest do
   required first, each with its default as the placeholder and its
   description as the hint; a stored input row has "Leave out when empty",
   stored as `"omit_empty": true`; an undeclared callee keeps the inferred
-  list (056 S4).
+  list (056 S4); a wrapper parameter (spec 059 Q10) is no field.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
@@ -140,6 +140,31 @@ defmodule ReactiveProxyWeb.PipelinesLive.CallEditorParametersTest do
 
     refute has_element?(view, "##{@card}-input-name-unread")
     refute has_element?(view, "##{@card}-input-lang-unread")
+  end
+
+  test "a callee's wrapper parameters are no fields: the pipelines inside it fill them",
+       %{conn: conn, tenant: tenant} do
+    callee =
+      create_pipeline(tenant, "Wrapper", %{
+        after: [stamp("${input.name} ${input.health}")],
+        parameters: [
+          %{"name" => "name", "required" => true},
+          %{"name" => "health", "kind" => "wrapper", "type" => "json"}
+        ]
+      })
+
+    main = create_pipeline(tenant, "Main", %{})
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+
+    view
+    |> element("#pipeline-add-step-before")
+    |> render_change(%{"_target" => ["add_step", "before"], "add_step" => %{"before" => "call"}})
+
+    view |> element("##{@card}-pipeline") |> render_change(%{"#{@card}-pipeline" => callee.id})
+
+    assert has_element?(view, "##{@card}-input-name-row")
+    refute has_element?(view, "##{@card}-input-health-row")
   end
 
   test "Leave out when empty stores omit_empty on the row", %{conn: conn, tenant: tenant} do

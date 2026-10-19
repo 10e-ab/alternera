@@ -1,13 +1,17 @@
 defmodule ReactiveProxy.Pipelines.Declarations do
   @moduledoc """
-  The parameters a pipeline declares for its callers (spec 059 FR-001,
-  FR-007, FR-010), stored on the pipeline's `parameters` attribute, in
-  order:
+  The parameters a pipeline declares (spec 059 FR-001, FR-007, FR-010,
+  Q10), stored on the pipeline's `parameters` attribute, in order:
 
       [%{"name" => "name", "required" => true, "type" => "text",
-         "description" => "the name to greet"},
+         "kind" => "call", "description" => "the name to greet"},
        %{"name" => "lang", "required" => false, "type" => "text",
-         "default" => "en", "description" => "sv, de or en"}]
+         "kind" => "call", "default" => "en", "description" => "sv, de or en"}]
+
+  A parameter's `kind` says who fills it: `call` (the default), a Call
+  step or Lua `pipeline.call`; `wrapper`, the pipelines inside a
+  wrapper's Continue, with a To row to `{"in": "wrapper", "name": …}`
+  (Q10). Both kinds are read as `input.<name>`.
 
   A name follows the input name rule (`Pipelines.CallInputs.name?/1`);
   `type` is `text` (the default), `number`, `boolean` or `json`; a
@@ -16,21 +20,22 @@ defmodule ReactiveProxy.Pipelines.Declarations do
   most 32 parameters, as a Call passes at most 32 inputs.
 
   An empty list declares nothing: the pipeline takes any input, as in
-  spec 056 S4. A declaring pipeline is bound with `bind/3` before any of
-  its steps runs: an omitted optional parameter gets its default, each
-  value is converted to its type (`convert/2`), and a missing required
-  one, a value that does not convert or a name not declared is an error
-  the runner turns into `input_error`. Only an omitted input is missing:
-  an empty text is a value and replaces the default.
+  spec 056 S4. A declaring pipeline's call parameters are bound with
+  `bind/3` before any of its steps runs: an omitted optional parameter
+  gets its default, each value is converted to its type (`convert/2`),
+  and a missing required one, a value that does not convert, a name not
+  declared or a wrapper parameter is an error the runner turns into
+  `input_error`. Only an omitted input is missing: an empty text is a
+  value and replaces the default.
 
   `errors/1` is the save's check of the declaration
   (`Changes.ValidateDeclarations`); `normalize/1` the form it is stored
   in.
 
-  A wrapper's expected values (`expects`, spec 059 part 2) have the same
-  shape without a default (`expects_errors/1`). `check_provided/4` holds
-  what the pipelines inside it provided to them when the response comes
-  back through its Continue.
+  A wrapper parameter is read from what the pipelines inside wrote
+  (`wrapper_input/2`, its default when none did); `check_wrapper/4` holds
+  those values to the declaration when the response comes back through
+  the wrapper's Continue.
   """
 
   alias ReactiveProxy.Pipelines.CallInputs
@@ -38,7 +43,8 @@ defmodule ReactiveProxy.Pipelines.Declarations do
 
   @max 32
   @types ~w(text number boolean json)
-  @keys ~w(name required type default description)
+  @kinds ~w(call wrapper)
+  @keys ~w(name required type kind default description)
 
   @typedoc "A stored parameter (string keys), as `normalize/1` leaves it."
   @type parameter :: %{required(String.t()) => term()}
@@ -46,6 +52,10 @@ defmodule ReactiveProxy.Pipelines.Declarations do
   @doc "The types a parameter may have."
   @spec types() :: [String.t()]
   def types, do: @types
+
+  @doc "The kinds a parameter may have."
+  @spec kinds() :: [String.t()]
+  def kinds, do: @kinds
 
   @doc "The most parameters a pipeline declares."
   @spec max() :: pos_integer()
@@ -85,30 +95,6 @@ defmodule ReactiveProxy.Pipelines.Declarations do
 
   def errors(_other), do: ["parameters must be a list"]
 
-  @doc """
-  What is wrong with a stored list of expected values, as `errors/1`
-  says it ("expected value <n> (<name>): …"); an expected value takes no
-  default: a missing optional one reads as missing.
-  """
-  @spec expects_errors(term()) :: [String.t()]
-  def expects_errors(nil), do: []
-
-  def expects_errors(list) when is_list(list) and length(list) > @max,
-    do: ["a pipeline expects at most #{@max} values"]
-
-  def expects_errors(list) when is_list(list) do
-    defaults =
-      for {entry, index} <- Enum.with_index(list, 1), is_map(entry), has?(entry, "default") do
-        "#{label(entry, index)}: an expected value takes no default; a missing optional one " <>
-          "reads as missing"
-      end
-
-    (errors(list) ++ defaults)
-    |> Enum.map(&String.replace(&1, ~r/\Aparameter /, "expected value "))
-  end
-
-  def expects_errors(_other), do: ["expects must be a list"]
-
   defp label(%{} = entry, index) do
     case get(entry, "name") do
       name when is_binary(name) -> "parameter #{index} (#{String.trim(name)})"
@@ -132,18 +118,23 @@ defmodule ReactiveProxy.Pipelines.Declarations do
         do: "unknown key(s) #{Enum.join(Enum.sort(keys -- @keys), ", ")}"
       ),
       if(type not in @types, do: "the type is text, number, boolean or json"),
-      if(not is_nil(required) and not is_boolean(required),
-        do: "required is true or false"
-      ),
-      if(not is_nil(get(entry, "description")) and not is_binary(get(entry, "description")),
-        do: "the description is text"
-      ),
+      if((get(entry, "kind") || "call") not in @kinds, do: "the kind is call or wrapper"),
+      flag_error(required),
+      description_error(get(entry, "description")),
       default_error(entry, required, type)
     ]
     |> Enum.reject(&is_nil/1)
   end
 
   defp entry_errors(_other), do: ["a parameter is an object with a name"]
+
+  defp flag_error(required) when is_nil(required) or is_boolean(required), do: nil
+  defp flag_error(_required), do: "required is true or false"
+
+  defp description_error(description) when is_nil(description) or is_binary(description),
+    do: nil
+
+  defp description_error(_description), do: "the description is text"
 
   defp default_error(entry, required, type) do
     cond do
@@ -166,7 +157,7 @@ defmodule ReactiveProxy.Pipelines.Declarations do
 
   @doc """
   The declaration as it is stored: string keys, names trimmed, `required`,
-  `type` and `description` explicit. Run on a valid list (`errors/1`).
+  `type`, `kind` and `description` explicit. Run on a valid list (`errors/1`).
   """
   @spec normalize(list() | nil) :: [parameter()]
   def normalize(nil), do: []
@@ -177,6 +168,7 @@ defmodule ReactiveProxy.Pipelines.Declarations do
         "name" => entry |> get("name") |> String.trim(),
         "required" => get(entry, "required") == true,
         "type" => get(entry, "type") || "text",
+        "kind" => get(entry, "kind") || "call",
         "description" => get(entry, "description") || ""
       }
 
@@ -195,6 +187,22 @@ defmodule ReactiveProxy.Pipelines.Declarations do
     do: for(entry <- list, get(entry, "required") == true, do: entry |> get("name") |> trim())
 
   def required(_none), do: []
+
+  @doc "A parameter's kind: `call` unless it says `wrapper`."
+  @spec kind(map()) :: String.t()
+  def kind(entry), do: get(entry, "kind") || "call"
+
+  @doc "The parameters a caller fills (kind `call`), in order."
+  @spec call_parameters(list() | nil) :: [map()]
+  def call_parameters(list) when is_list(list), do: Enum.filter(list, &(kind(&1) == "call"))
+  def call_parameters(_none), do: []
+
+  @doc "The parameters the pipelines inside a wrapper fill (kind `wrapper`), in order."
+  @spec wrapper_parameters(list() | nil) :: [map()]
+  def wrapper_parameters(list) when is_list(list),
+    do: Enum.filter(list, &(kind(&1) == "wrapper"))
+
+  def wrapper_parameters(_none), do: []
 
   @doc """
   `value` as `type`: `{:ok, converted}` or `:error`. text takes text as
@@ -246,31 +254,57 @@ defmodule ReactiveProxy.Pipelines.Declarations do
 
   @doc """
   A call's `inputs` (name => value) bound to `parameters`, the callee's
-  stored declaration: `{:ok, inputs}` with the defaults filled and every
-  value converted, or `{:error, message}` naming the parameter and
-  `callee` (its name). A pipeline that declares nothing takes the inputs
-  as passed.
+  stored declaration: `{:ok, inputs}` with the defaults of its call
+  parameters filled and every value converted, or `{:error, message}`
+  naming the parameter and `callee` (its name). A pipeline that declares
+  nothing takes the inputs as passed; a wrapper parameter is never
+  passed: a call skips the callee's Continue, so it reads its default, or
+  as missing without one.
   """
   @spec bind(list() | nil, map(), String.t()) :: {:ok, map()} | {:error, String.t()}
   def bind(parameters, inputs, _callee) when parameters in [nil, []], do: {:ok, inputs}
 
   def bind(parameters, inputs, callee) when is_list(parameters) and is_map(inputs) do
-    declared = names(parameters)
+    calls = call_parameters(parameters)
+    declared = names(calls)
+    wrapper = names(wrapper_parameters(parameters))
 
     case Enum.find(Map.keys(inputs), &(&1 not in declared)) do
       nil ->
-        Enum.reduce_while(parameters, {:ok, %{}}, fn parameter, {:ok, acc} ->
+        calls
+        |> Enum.reduce_while({:ok, %{}}, fn parameter, {:ok, acc} ->
           case bind_one(parameter, inputs, callee) do
             {:ok, name, value} -> {:cont, {:ok, Map.put(acc, name, value)}}
             :omitted -> {:cont, {:ok, acc}}
             {:error, message} -> {:halt, {:error, message}}
           end
         end)
+        |> with_wrapper_defaults(parameters)
 
       name ->
-        {:error, "#{callee} takes no parameter #{name} (declared: #{Enum.join(declared, ", ")})"}
+        if name in wrapper,
+          do:
+            {:error,
+             "#{name} is a wrapper parameter of #{callee}: the pipelines inside it fill it, " <>
+               "not a caller"},
+          else: {:error, "#{callee} takes no parameter #{name} #{declared_note(declared)}"}
     end
   end
+
+  @doc """
+  How a refusal of an undeclared name ends: the call parameters a
+  pipeline declares, or that it declares none (only wrapper parameters).
+  """
+  @spec declared_note([String.t()]) :: String.t()
+  def declared_note([]), do: "(it declares no call parameters, only wrapper parameters)"
+  def declared_note(declared), do: "(declared: #{Enum.join(declared, ", ")})"
+
+  # In a call nothing inside the callee writes its wrapper parameters:
+  # those with a default read it, as `wrapper_input/2` gives it.
+  defp with_wrapper_defaults({:ok, bound}, parameters),
+    do: {:ok, Map.merge(wrapper_input(parameters, %{}) || %{}, bound)}
+
+  defp with_wrapper_defaults(error, _parameters), do: error
 
   defp bind_one(parameter, inputs, callee) do
     name = parameter |> get("name") |> trim()
@@ -290,28 +324,26 @@ defmodule ReactiveProxy.Pipelines.Declarations do
   end
 
   @doc """
-  The values `provided` (name => value, what the pipelines inside wrote)
-  held to `expects`, the wrapper's declaration, when the response came
-  back from `endpoint` (its name): `{:ok, provided}` with each expected
-  value converted to its type, or `{:error, message}` for the first
-  required one missing or a value that does not convert. Names the
-  wrapper does not expect are kept as they are.
+  The values the pipelines inside a wrapper wrote (`written`, name =>
+  value, `Plugins.Location.wrapper_values/1`) held to `parameters`, the
+  wrapper's declaration, when the response came back from `endpoint`
+  (its name): `:ok`, or `{:error, message}` for the first required
+  wrapper parameter missing or a value that does not convert to its
+  type.
   """
-  @spec check_provided(list() | nil, map(), String.t(), String.t()) ::
-          {:ok, map()} | {:error, String.t()}
-  def check_provided(expects, provided, _wrapper, _endpoint) when expects in [nil, []],
-    do: {:ok, provided}
-
-  def check_provided(expects, provided, wrapper, endpoint) do
-    Enum.reduce_while(expects, {:ok, provided}, fn entry, {:ok, acc} ->
+  @spec check_wrapper(list() | nil, map(), String.t(), String.t()) :: :ok | {:error, String.t()}
+  def check_wrapper(parameters, written, wrapper, endpoint) do
+    parameters
+    |> wrapper_parameters()
+    |> Enum.reduce_while(:ok, fn entry, :ok ->
       name = entry |> get("name") |> trim()
       type = get(entry, "type") || "text"
 
-      case Map.fetch(acc, name) do
+      case Map.fetch(written, name) do
         {:ok, value} ->
           case convert(value, type) do
-            {:ok, converted} ->
-              {:cont, {:ok, Map.put(acc, name, converted)}}
+            {:ok, _converted} ->
+              {:cont, :ok}
 
             :error ->
               {:halt,
@@ -320,13 +352,57 @@ defmodule ReactiveProxy.Pipelines.Declarations do
           end
 
         :error ->
-          if get(entry, "required") == true,
+          if get(entry, "required") == true and not has?(entry, "default"),
             do:
               {:halt,
-               {:error, "#{name} is expected by #{wrapper} and #{endpoint} did not provide it"}},
-            else: {:cont, {:ok, acc}}
+               {:error,
+                "#{name} is a wrapper parameter of #{wrapper} and #{endpoint} did not fill it"}},
+            else: {:cont, :ok}
       end
     end)
+  end
+
+  @doc """
+  What a wrapper reads as `input` (name => value): each of its wrapper
+  parameters as the pipelines inside wrote it (`written`), converted to
+  its type, or its default when none did; nil when it declares none. A
+  value that does not convert is kept as written: `check_wrapper/4` is
+  what refuses it.
+  """
+  @spec wrapper_input(list() | nil, map() | nil) :: map() | nil
+  def wrapper_input(parameters, written) do
+    case wrapper_parameters(parameters) do
+      [] ->
+        nil
+
+      wrapper ->
+        written = written || %{}
+
+        Enum.reduce(wrapper, %{}, fn entry, acc ->
+          name = entry |> get("name") |> trim()
+          type = get(entry, "type") || "text"
+
+          case Map.fetch(written, name) do
+            {:ok, value} ->
+              case convert(value, type) do
+                {:ok, converted} -> Map.put(acc, name, converted)
+                :error -> Map.put(acc, name, value)
+              end
+
+            :error ->
+              if has?(entry, "default"),
+                do: Map.put(acc, name, default_value(entry, type)),
+                else: acc
+          end
+        end)
+    end
+  end
+
+  defp default_value(entry, type) do
+    case convert(get(entry, "default"), type) do
+      {:ok, converted} -> converted
+      :error -> get(entry, "default")
+    end
   end
 
   defp converted(name, value, type, callee) do

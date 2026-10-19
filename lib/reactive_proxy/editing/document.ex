@@ -8,10 +8,9 @@ defmodule ReactiveProxy.Editing.Document do
   the `:update` action accepts: `"name"`, `"description"`,
   `"host_pattern"`, `"priority"`, `"enabled"`, `"deadline_ms"`,
   `"body_max_bytes"`, `"over_limit"`, `"conditions"`, `"labels"`,
-  `"parameters"` (the declared parameters, `Pipelines.Declarations`, set
-  as a whole with `set_parameters`), `"expects"` (the values a wrapper
-  expects from the pipelines inside it, set as a whole with
-  `set_expects`), `"source_exchange_id"` and the four
+  `"parameters"` (the declared parameters, call and wrapper ones,
+  `Pipelines.Declarations`, set as a whole with `set_parameters`),
+  `"source_exchange_id"` and the four
   lists of `Pipelines.Flow` (Before, Implementation, After, On error) as
   node lists (`Pipelines.Node`). Two additions
   live only in the document and are stripped by `to_stored/1`:
@@ -94,7 +93,7 @@ defmodule ReactiveProxy.Editing.Document do
   def from_stored(pipeline) when is_map(pipeline) do
     fields =
       Map.new(
-        @meta_fields ++ ~w(conditions labels parameters expects source_exchange_id),
+        @meta_fields ++ ~w(conditions labels parameters source_exchange_id),
         fn field ->
           {field, read(pipeline, field)}
         end
@@ -111,7 +110,6 @@ defmodule ReactiveProxy.Editing.Document do
       |> Map.update!("conditions", &condition_list/1)
       |> Map.update!("labels", &(&1 || %{}))
       |> Map.update!("parameters", &parameter_list/1)
-      |> Map.update!("expects", &parameter_list/1)
       |> Map.put(@seq, 0)
 
     mint_missing(doc)
@@ -136,7 +134,6 @@ defmodule ReactiveProxy.Editing.Document do
           "conditions" => [],
           "labels" => %{},
           "parameters" => [],
-          "expects" => [],
           "source_exchange_id" => nil
         },
         stringify(fields)
@@ -147,8 +144,8 @@ defmodule ReactiveProxy.Editing.Document do
   @doc """
   The document as the `:update` (or `:create`) action takes it: atom
   keys, editing ids and the counter stripped. A document without
-  `"parameters"` or `"expects"` (a draft written before it had them)
-  leaves the stored declaration as it is.
+  `"parameters"` (a draft written before it had them) leaves the stored
+  declaration as it is.
   """
   @spec to_stored(t()) :: map()
   def to_stored(doc) do
@@ -160,11 +157,6 @@ defmodule ReactiveProxy.Editing.Document do
     |> then(fn stored ->
       if Map.has_key?(doc, "parameters"),
         do: Map.put(stored, :parameters, parameter_list(doc["parameters"])),
-        else: stored
-    end)
-    |> then(fn stored ->
-      if Map.has_key?(doc, "expects"),
-        do: Map.put(stored, :expects, parameter_list(doc["expects"])),
         else: stored
     end)
     |> Map.merge(
@@ -447,17 +439,6 @@ defmodule ReactiveProxy.Editing.Document do
 
   defp run(_doc, "set_parameters", _op),
     do: {:error, {:invalid, "set_parameters takes parameters, a list"}}
-
-  # The expected values as a whole, as the parameters
-  # (`Changes.ValidateDeclarations` checks them on save).
-  defp run(doc, "set_expects", %{"expects" => expects} = op) when is_list(expects) do
-    if Enum.all?(expects, &is_map/1),
-      do: {:ok, Map.put(doc, "expects", expects), op},
-      else: {:error, {:invalid, "expects must be a list of objects"}}
-  end
-
-  defp run(_doc, "set_expects", _op),
-    do: {:error, {:invalid, "set_expects takes expects, a list"}}
 
   defp run(doc, "set_linked_exchange", op) do
     case op["exchange_id"] do

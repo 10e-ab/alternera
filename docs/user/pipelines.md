@@ -431,7 +431,7 @@ On error too; to branch on what came back, use **Response Header**.
 |-----------|-----------|---------|
 | Variable | a [variable](#sources-targets-and-variables), or with a **Path** a value inside it, `equals`, `not_equals`, `contains` or matches (`regex`) a value, `exists`, or is there and `not_empty` (not `""`, `[]` or `{}`); one that is not text is compared as its JSON | `{"type": "var", "name": "order", "path": "customer.tier", "operator": "equals", "value": "gold"}` |
 | Step output | an earlier step's [output](#step-outputs), with a **Key** (a header, a named output) or a **Path** inside it, with the operators of a variable; a step that did not run is absent | `{"type": "step", "id": "tech-class", "output": "body", "path": "value", "operator": "not_empty"}` |
-| Input | in a called pipeline, an [input](#inputs-and-the-result) its Call step passed, with an optional **Path** inside it, with the operators of a variable; an input not passed is absent | `{"type": "input", "name": "skip_package_parts", "operator": "equals", "value": "true"}` |
+| Input | in a called pipeline, an [input](#inputs-and-the-result) its Call step passed, or in a wrapper after its Continue, a [wrapper parameter](#wrapper-parameters); with an optional **Path** inside it, with the operators of a variable; an input not passed is absent | `{"type": "input", "name": "skip_package_parts", "operator": "equals", "value": "true"}` |
 | Response status | in After, in a catch of the try around the pivot, or in On error: the status `equals` one, is `in_list` (`"400, 404"`), in a `class` (`"5xx"`) or a `range` (`"500-599"`) | `{"type": "response_status", "operator": "class", "value": "5xx"}` |
 | Response header | in After, in a catch of the try around the pivot, or in On error: a response header, named in any case, `equals`, `not_equals`, `contains` or matches (`regex`) a value, or `exists`; a header sent more than once is its values joined with `, ` | `{"type": "response_header", "name": "content-type", "operator": "contains", "value": "xml"}` |
 | Error | in a catch or On error: the error's `type`, `message`, `status`, `step_id` or `attempt`, or with `outputs` and a `key` a value the failed step's To rows selected ([Request](#statuses-errors-and-retries)), or `step`, `request` or `response` with an optional `path` inside it ([the error's details](#the-errors-details)), with the operators of a variable | `{"type": "error", "name": "response", "path": "status", "operator": "equals", "value": "429"}` |
@@ -715,7 +715,8 @@ needs one, a name or a JSON path:
 | Error | in a catch or On error, the error handled: `type`, `message`, `status`, `step_id` or `attempt`; read only | `{"in": "error", "name": "type"}` |
 | Step output | an earlier step's [output](#step-outputs), with an optional `key` or `path`; read only | `{"in": "steps", "id": "langs", "output": "headers", "key": "etag"}` |
 | Path parameter | a value of the pipeline's [path template](#path-templates), by name; read only | `{"in": "path", "name": "id"}` |
-| Input | in a called pipeline, an [input](#inputs-and-the-result) its Call step passed, with an optional `path`; read only, missing when not passed | `{"in": "input", "name": "item_number"}` |
+| Input | in a called pipeline, an [input](#inputs-and-the-result) its Call step passed, or in a wrapper after its Continue, a [wrapper parameter](#wrapper-parameters); with an optional `path`; read only, missing when not passed | `{"in": "input", "name": "item_number"}` |
+| Wrapper parameter | a [wrapper parameter](#wrapper-parameters) of the wrappers around this pipeline, by name; write only, a target | `{"in": "wrapper", "name": "health"}` |
 
 A header or query parameter sent more than once reads as its values
 joined with `, `. All the query parameters, or all of a message's
@@ -2697,7 +2698,11 @@ what it returns is still the pipeline's result.
 
 A pipeline can say what it takes, the way a function signature does:
 its **parameters** (`parameters`), each with a name, required or
-optional, a type, a default for an optional one and a description.
+optional, a type, a kind, a default for an optional one and a
+description. The kind says who fills it: `call` (the default) is passed
+by a caller, `wrapper` is written by the pipelines inside a wrapper (see
+[Wrapper parameters](#wrapper-parameters)). Both kinds are read the same
+way, as `input.<name>`. This section is about call parameters.
 
 ```json
 "parameters": [
@@ -2717,7 +2722,8 @@ value is converted to it before the pipeline runs:
 | boolean | `true`, `false` or their text | anything else |
 | json | any value; a text is parsed | a text that does not parse |
 
-A pipeline declares at most 32 parameters. A required one has no default
+A pipeline declares at most 32 parameters, each name once whatever its
+kind. A required one has no default
 (a default makes it optional), and a default must convert to its type
 and hold at most 64 KiB; saving any other is refused. A default or a
 converted value holds at most what a variable may, as a passed input
@@ -2743,18 +2749,20 @@ When a pipeline declares its parameters:
   parameter no step reads and about the Call steps of other pipelines
   that omit a required parameter or pass one it does not declare.
 - **A caller's save** refuses a Call step that passes a name the
-  pipeline does not declare, and warns about one that omits a required
-  parameter. Neither save waits on the other: a pipeline can make a
+  pipeline does not declare, or one of its wrapper parameters, and warns
+  about one that omits a required parameter. Neither save waits on the other: a pipeline can make a
   parameter required before its callers pass it, and the warnings say
   which calls still fail. A script's `pipeline.call` table is checked
   only when it runs. An import is not checked against callers, which land
   after it.
 
 In the editor, the **Parameters** panel, below Labels, holds the
-declaration, one row per parameter (the default is hidden while a row is
-required); **Declare from the steps** adds every input the steps read as
-an optional text parameter, and a line names the inputs the steps read
-that are not declared yet. A Call step's input gets its **Leave out when
+declaration, one row per parameter with its **Kind** (the default is
+hidden while a row is required); **Declare from the steps** adds every
+input the steps read as an optional text parameter, of kind Wrapper on a
+wrapper when only After, On error or a catch around the Continue reads
+it, and a line names the inputs the steps read that are not declared
+yet. A Call step's input gets its **Leave out when
 empty** box once it has a value. The MCP tools take and return
 `parameters` as well, and `get_pipeline` lists each caller's Call steps
 and what they pass.
@@ -3036,36 +3044,41 @@ flowchart TB
   A2 --> C[Client]
 ```
 
-### Values a wrapper expects from the pipelines inside it
+### Wrapper parameters
 
 A wrapper, a pipeline whose Implementation is a Continue, often builds
 one answer from what each endpoint inside it found: a shared health
 answer, a timing header, an audit record. Variables can carry such a
 value, but nothing then says which endpoint owes which value, and a
-typo in a name passes silently. Instead the wrapper can **expect** the
-value (`expects`), and the endpoint **provides** it:
+typo in a name passes silently. Instead the wrapper declares a
+**wrapper parameter**, a [parameter](#declared-parameters) of kind
+`wrapper`, and the endpoint fills it:
 
 ```json
-"expects": [
-  {"name": "health", "required": true, "type": "json",
-   "description": "the dependency checks this API made"}
+"parameters": [
+  {"name": "health", "kind": "wrapper", "required": true, "type": "json",
+   "description": "the dependency checks this API made"},
+  {"name": "path", "kind": "wrapper", "default": "/"}
 ]
 ```
 
-An expected value has a name, required or optional, a type (as a
-[parameter](#declared-parameters)'s) and a description, and no default:
-a missing optional one reads as missing. The pipeline inside writes it
-with a To row to the target `provided`:
+A wrapper parameter has a name, required or optional, a type, a default
+for an optional one and a description, as a call parameter does. Only a
+pipeline whose Implementation is a Continue has wrapper parameters. The
+pipeline inside writes one with a To row to the target **Wrapper
+parameter**:
 
 ```json
-"targets": [{"output": "body", "to": {"in": "provided", "name": "health"}}]
+"targets": [{"output": "body", "to": {"in": "wrapper", "name": "health"}}]
 ```
 
-and the wrapper reads it after its Continue (in After, On error, or a
-catch of a Try around the Continue) as the source `{"in": "provided",
-"name": "health"}`, as `${provided.health}` in a template, as a
-`provided` condition, and as `provided.health` in a script. A provided
-value is not a variable: `vars.health` is another value.
+The target is write only and takes no path. The wrapper reads the value
+once the pipelines inside have answered (in After, On error, or a catch
+of a Try around the Continue) as it reads any parameter: the source `{"in": "input", "name":
+"health"}`, `${input.health}` in a template, an `input` condition, and
+`input.health` in a script. It reads the value converted to its type, or
+the default when no pipeline inside wrote it. A wrapper parameter is not
+a variable: `vars.health` is another value.
 
 The save checks both sides against the tenant's other pipelines. It
 compares the wrapper's match with each later pipeline's: hosts,
@@ -3074,45 +3087,48 @@ decided; two regexes, a template with parameters, a header or query
 condition, or a pipeline with no path condition inside a wrapper that
 has one (a catch-all, such as a not-found pipeline) **may match**.
 
-- The wrapper's save refuses reading a value it does not expect
-  (`provided.helth`) and reading one before its Continue, and warns
-  about each endpoint that matches it and does not provide a required
-  value. Endpoints that may match are not warned about.
-- An inner pipeline's save refuses writing a value no wrapper that
-  matches or may match it expects, and writing it from an After step
-  that works on the response body, or one after such a step: by then
-  the response head has reached the wrapper. It warns when a wrapper
-  that matches it expects a required value it does not provide, and when
-  two wrappers expect one name as different types.
+- The wrapper's save refuses wrapper parameters on a pipeline without a
+  Continue, reading a name it does not declare (`input.helth`) and
+  reading a wrapper parameter before its Continue, and warns about each
+  endpoint that matches it and does not fill a required one. Endpoints
+  that may match are not warned about.
+- An inner pipeline's save refuses writing a wrapper parameter no
+  wrapper that matches or may match it declares, and writing it from an
+  After step that works on the response body, or one after such a step:
+  by then the response head has reached the wrapper. It warns when a
+  wrapper that matches it has a required wrapper parameter it does not
+  fill, and when two wrappers declare one name as different types.
+- A caller's save refuses a Call step that passes a wrapper parameter.
+  A Call skips the called pipeline's Continue, so a called wrapper reads
+  each wrapper parameter's default, or nothing when it has none.
 
 At run time the check happens when the response comes back through the
-wrapper's Continue from an endpoint that provides any of the values the
-wrapper expects: each value is converted to its type, and a required
-one missing (a Choice skipped the step that writes it) or a value that
-does not convert fails the Continue with `input_error`, naming the value
-and the endpoint, before the wrapper's After runs. A Try around the
-Continue catches it; otherwise the wrapper's On error handles it. An
-endpoint that provides none of the values, a catch-all answering 404,
-is not checked: its answer passes and the values read as missing. So
-is an answer from the upstream behind a Continue, or from a step before
-a pivot, and a failure inside. Writing `""` gives a value; a script
-returning `nil` writes nothing.
+wrapper's Continue from an endpoint that fills any of its wrapper
+parameters: a required one missing (a Choice skipped the step that
+writes it) or a value that does not convert to its type fails the
+Continue with `input_error`, naming the parameter and the endpoint,
+before the wrapper's After runs. A Try around the Continue catches it;
+otherwise the wrapper's On error handles it. An endpoint that fills none
+of them, a catch-all answering 404, is not checked: its answer passes
+and the wrapper reads its defaults. So is an answer from the upstream
+behind a Continue, or from a step before a pivot, and a failure inside.
+Writing `""` gives a value; a script returning `nil` writes nothing.
 
-In the editor, the **Expected values** panel, below Parameters, holds
-the declaration, one row per value; it takes rows only when the
-Implementation is a Continue. Below it a wrapper lists the endpoints
-that can run inside it, each marked **matches** or **may match** with
-whether it provides each value, and every pipeline lists the wrappers
-around it and what they expect. The **Provided** condition and the
-**Provided value** place in a source or To row read and write it. In
-the preview's [Inputs from other pipelines](#inputs-from-other-pipelines),
-**From the inner pipelines** lists the provided values as
-`provided.<name>`.
+In the editor, a Parameters row's **Kind** offers **Wrapper** when the
+Implementation is a Continue. Below the panel a wrapper lists the
+endpoints that can run inside it, each marked **matches** or **may
+match** with whether it fills each wrapper parameter, and every
+pipeline lists the wrappers around it and their wrapper parameters. The
+**Wrapper parameter** place in a To row writes one. In the preview's
+[Inputs from other pipelines](#inputs-from-other-pipelines), **From the
+inner pipelines** lists what the pipelines inside wrote as
+`wrapper.<name>`.
 
 The [match tester](#the-match-tester)'s MCP tool says, for a sample
-request, which wrapper expects what and whether the endpoint the
-request reaches provides it; `get_pipeline` lists a wrapper's endpoints
-and an endpoint's wrappers with what each expects and provides.
+request, which wrapper has which wrapper parameter and whether the
+endpoint the request reaches fills it; `get_pipeline` lists a wrapper's
+endpoints and an endpoint's wrappers with their wrapper parameters and
+what each fills.
 
 ### Restoring an earlier version of a pipeline
 
@@ -3393,8 +3409,8 @@ The MCP tool `preview_pipeline` and the API route `POST
 /tenants/:tenant_id/pipelines/preview` run the same preview against any
 exchange you name, or the linked one (its copy once it is gone); they
 take `inputs`, the [parameters](#declared-parameters) a caller passes a
-pipeline another calls, and `provided`, the values the pipelines inside
-a wrapper [provide](#values-a-wrapper-expects-from-the-pipelines-inside-it).
+pipeline another calls, and `wrapper_values`, what the pipelines inside
+a wrapper write to its [wrapper parameters](#wrapper-parameters).
 Above it, **Preview against:** names the exchange it runs on and offers
 the ones there are:
 
@@ -3773,11 +3789,11 @@ the preview, lists them:
   added or changed. They are put in after the Continue, before After
   runs, so a change to this pipeline's own Before steps still shows. An
   Upstream, or an answer a step gives before the Continue, never reaches
-  the inner pipelines, and these are left out then. The values the inner
-  pipelines [provided](#values-a-wrapper-expects-from-the-pipelines-inside-it)
-  are listed here too, each as `provided.<name>`.
+  the inner pipelines, and these are left out then. What the inner
+  pipelines wrote to [wrapper parameters](#wrapper-parameters) is listed
+  here too, each as `wrapper.<name>`.
 - **Parameters**: for a pipeline another calls, one field per
-  [declared parameter](#declared-parameters) (or, when it declares none,
+  [declared call parameter](#declared-parameters) (or, when it declares none,
   per input its steps read), started from what a recorded call to it on
   the exchange passed, else the parameter's default. With **Run as a
   call** on (the default for a pipeline that declares parameters) the

@@ -1,12 +1,13 @@
-defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewProvidedTest do
+defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
   @moduledoc """
-  The editor of a wrapper whose inner pipeline provided a value on the
-  previewed exchange (spec 059 FR-027): the preview's Inputs block lists it
-  in the inner group as `provided.<name>`, never the reserved key the
-  values are held under (`Location.provided_key/0`) as a variable; the
-  preview runs After with it, and with what is typed over it; a step's
-  variables show it as `provided.<name>` too; the Reads variables line
-  does not name the reserved key either.
+  The editor of a wrapper whose inner pipeline filled a wrapper parameter
+  on the previewed exchange (spec 059 FR-027, Q10): the preview's Inputs
+  block lists it in the inner group as `wrapper.<name>`, never the
+  reserved key the values are held under (`Location.wrapper_key/0`) as a
+  variable; the preview runs After with it (read as `input.<name>`), and
+  with what is typed over it; a step's variables show it as
+  `wrapper.<name>` too; the Reads variables line does not name the
+  reserved key either.
   """
 
   # async: false — the editor reads the body transformations setting from
@@ -22,14 +23,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewProvidedTest do
   alias ReactiveProxy.Proxy.HttpExchange
 
   setup %{conn: conn} do
-    tenant = create_tenant(%{name: "Provided #{System.unique_integer([:positive])}"})
+    tenant = create_tenant(%{name: "Wrapper parameters #{System.unique_integer([:positive])}"})
 
     exchange =
       HttpExchange
       |> Ash.Changeset.for_create(:create, %{
         tenant_id: tenant.id,
         method: "GET",
-        url: "https://provided.example.test/health",
+        url: "https://wrapper-parameters.example.test/health",
         status_code: 200,
         request_headers: %{"accept" => "application/json"},
         response_headers: %{"content-type" => "application/json"},
@@ -42,10 +43,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewProvidedTest do
 
     wrapper =
       create(tenant, 50, %{
-        expects: [%{"name" => "health", "required" => false, "type" => "text"}],
+        parameters: [
+          %{"name" => "health", "required" => false, "type" => "text", "kind" => "wrapper"}
+        ],
         implementation: [%{"id" => "continue", "plugin" => "continue", "settings" => %{}}],
         after: [
-          script("health-header", "return provided.health", %{
+          script("health-header", "return input.health", %{
             "target" => %{"in" => "response_headers", "name" => "x-health"}
           }),
           script("visit", "return vars.visit", %{
@@ -59,7 +62,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewProvidedTest do
       create(tenant, 100, %{
         before: [
           script("check", "return 'up'", %{
-            "target" => %{"in" => "provided", "name" => "health"}
+            "target" => %{"in" => "wrapper", "name" => "health"}
           })
         ],
         implementation: [
@@ -77,7 +80,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewProvidedTest do
       %{
         "path" => "before/0",
         "outcome" => "applied",
-        "vars" => %{"visit" => "v-1", "@provided" => %{"health" => "up"}}
+        "vars" => %{"visit" => "v-1", "@wrapper" => %{"health" => "up"}}
       }
     ])
 
@@ -99,8 +102,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewProvidedTest do
       Map.merge(
         %{
           tenant_id: tenant.id,
-          name: "Provided #{priority} #{System.unique_integer([:positive])}",
-          host_pattern: "provided.example.test",
+          name: "Wrapper parameters #{priority} #{System.unique_integer([:positive])}",
+          host_pattern: "wrapper-parameters.example.test",
           priority: priority,
           enabled: true,
           conditions: [],
@@ -131,17 +134,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewProvidedTest do
     view
   end
 
-  test "the inner group lists the provided value by its name, not the reserved key", ctx do
+  test "the inner group lists the wrapper parameter by its name, not the reserved key", ctx do
     view = open(ctx)
 
     assert has_element?(view, "#pipeline-preview-input-inner-visit-value[value='v-1']")
-    assert has_element?(view, "#pipeline-preview-input-inner-provided-health-value[value='up']")
-    assert has_element?(view, "#pipeline-preview-input-inner-provided-health", "provided.health")
-    refute has_element?(view, "[id*='@provided']")
-    refute render(view) =~ "@provided"
+    assert has_element?(view, "#pipeline-preview-input-inner-wrapper-health-value[value='up']")
+    assert has_element?(view, "#pipeline-preview-input-inner-wrapper-health", "wrapper.health")
+    refute has_element?(view, "[id*='@wrapper']")
+    refute render(view) =~ "@wrapper"
   end
 
-  test "the preview runs After with the provided value, and with what is typed over it", ctx do
+  test "the preview runs After with the wrapper parameter, and with what is typed over it",
+       ctx do
     view = open(ctx)
 
     assert has_element?(view, "#pipeline-preview", "x-health")
@@ -149,26 +153,26 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewProvidedTest do
 
     view
     |> form("#pipeline-preview-inputs-form", %{
-      "inputs" => %{"inner" => %{"provided.health" => "down"}}
+      "inputs" => %{"inner" => %{"wrapper.health" => "down"}}
     })
     |> render_change()
 
-    assert has_element?(view, "#pipeline-preview-input-inner-provided-health[data-edited='true']")
+    assert has_element?(view, "#pipeline-preview-input-inner-wrapper-health[data-edited='true']")
     assert has_element?(view, "#pipeline-preview", "down")
-    refute render(view) =~ "@provided"
+    refute render(view) =~ "@wrapper"
   end
 
-  test "a step's variables in the preview show the provided value by its name", ctx do
+  test "a step's variables in the preview show the wrapper parameter by its name", ctx do
     view = open(ctx)
 
-    assert has_element?(view, "#pipeline-preview [data-var='provided.health']", "up")
-    refute has_element?(view, "#pipeline-preview [data-var='@provided']")
+    assert has_element?(view, "#pipeline-preview [data-var='wrapper.health']", "up")
+    refute has_element?(view, "#pipeline-preview [data-var='@wrapper']")
   end
 
   test "Reads variables names the variable read, never the reserved key", ctx do
     view = open(ctx)
 
     assert has_element?(view, "#pipeline-var-read-visit[data-unset='false']")
-    refute has_element?(view, "[id='pipeline-var-read-@provided']")
+    refute has_element?(view, "[id='pipeline-var-read-@wrapper']")
   end
 end

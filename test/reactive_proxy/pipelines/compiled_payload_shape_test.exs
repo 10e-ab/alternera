@@ -22,17 +22,17 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
     :body_max_bytes,
     :deadline_ms,
     :directives,
-    :expects,
+    :fills,
     :flow,
     :id,
     :name,
     :on_error,
     :over_limit,
     :priority,
-    :provides,
     :result,
     :step_outcomes,
-    :tenant_id
+    :tenant_id,
+    :wrapper_parameters
   ]
 
   setup do
@@ -72,9 +72,13 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
     }
   end
 
-  test "a compiled wrapper carries its expects and an endpoint what it provides (spec 059)" do
+  test "a compiled wrapper carries its wrapper parameters and an endpoint what it fills (spec 059 Q10)" do
     tenant = Ecto.UUID.generate()
-    expects = [%{"name" => "health", "required" => true, "type" => "json"}]
+    call = %{"name" => "region", "required" => false, "type" => "text", "kind" => "call"}
+
+    wrapper_parameters = [
+      %{"name" => "health", "required" => true, "type" => "json", "kind" => "wrapper"}
+    ]
 
     wrapper =
       stored_pipeline()
@@ -83,31 +87,33 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
         "name" => "wrapper",
         "priority" => 5,
         "before" => [],
-        "expects" => expects,
+        "parameters" => [call | wrapper_parameters],
         "implementation" => [%{"id" => "next", "plugin" => "continue"}]
       })
 
-    provide = %{
-      "id" => "provide",
+    fill = %{
+      "id" => "fill",
       "plugin" => "script",
       "settings" => %{
         "language" => "lua",
         "source" => "return {ok = true}",
-        "targets" => [%{"output" => "body", "to" => %{"in" => "provided", "name" => "health"}}]
+        "targets" => [%{"output" => "body", "to" => %{"in" => "wrapper", "name" => "health"}}]
       }
     }
 
-    endpoint = Map.put(stored_pipeline(), "before", [provide])
+    endpoint = Map.put(stored_pipeline(), "before", [fill])
 
     {:ok, result} =
       Pipelines.Compiler.compile_pipelines(tenant, [wrapper, endpoint], version: 1)
 
     {_request, [outer, inner]} = result.module_name.evaluate_cascade(request())
 
-    assert outer.expects == expects
-    assert outer.provides == []
-    assert inner.expects == []
-    assert inner.provides == ["health"]
+    assert outer.wrapper_parameters == wrapper_parameters
+    assert outer.fills == []
+    assert inner.wrapper_parameters == []
+    assert inner.fills == ["health"]
+    refute Map.has_key?(outer, :expects)
+    refute Map.has_key?(inner, :provides)
   end
 
   test "a module compiled now returns the evaluator's shape, passed through as it is" do

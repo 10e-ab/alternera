@@ -354,7 +354,7 @@ defmodule ReactiveProxy.Pipelines.CompilationSupervisor do
       "implementation" => pipeline.implementation || [],
       "after" => pipeline.after || [],
       "on_error" => pipeline.on_error || [],
-      "expects" => pipeline.expects || [],
+      "parameters" => pipeline.parameters || [],
       "deadline_ms" => pipeline.deadline_ms,
       "body_max_bytes" => pipeline.body_max_bytes,
       "over_limit" => pipeline.over_limit

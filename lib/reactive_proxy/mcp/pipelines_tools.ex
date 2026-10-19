@@ -80,12 +80,12 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       description """
       Get a specific pipeline by ID.
 
-      Returns the full pipeline details including conditions, steps,
-      declared parameters and expected values; inner (for a wrapper: the
-      endpoints that can run inside its Continue, each id, name, class
-      matches or may_match and the provided names it writes); wrappers
-      (the pipelines with a Continue around it, each id, name, class and
-      what it expects); and callers: the tenant's other pipelines that
+      Returns the full pipeline details including conditions, steps and
+      declared parameters; inner (for a wrapper: the endpoints that can
+      run inside its Continue, each id, name, class matches or may_match
+      and fills, the wrapper parameters it writes); wrappers (the
+      pipelines with a Continue around it, each id, name, class and
+      parameters, its wrapper parameters); and callers: the tenant's other pipelines that
       call it (id, name, and calls: each calling step's step_id and the
       input names it passes, passes null for a Script's pipeline.call),
       which keep it from being deleted; null when they could not be read.
@@ -190,11 +190,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       end
 
       argument :parameters, {:array, :map} do
-        description ~s|The parameters a caller passes (a Call step's inputs, Lua pipeline.call), like a function signature, in order: [{"name", "required": true or false (default false), "type": "text" (default), "number", "boolean" or "json", "default": what an omitted optional one gets, "description"}], at most 32. Declared, a step may read only these inputs; a caller passing another name is refused at its save, one omitting a required one is warned about; at run time defaults are filled and values converted before any step runs, and a missing required one fails the Call with input_error. Omit or [] to declare nothing (any input is passed through)|
-      end
-
-      argument :expects, {:array, :map} do
-        description ~s|For a wrapper (Implementation a Continue): the values it expects from the pipelines inside it, in order: [{"name", "required": true or false (default false), "type": "text" (default), "number", "boolean" or "json", "description"}], no default, at most 32. An inner pipeline fills one with a To row to {"in": "provided", "name": ...}; the wrapper reads it after its Continue (After, On error, a catch around the Continue) as {"in": "provided", "name": ...}, ${provided.<name>}, a provided condition or Lua provided.<name>. Save refuses reading a name not expected or before the Continue, and an inner pipeline writing a name no wrapper around it expects; it warns about an endpoint that matches and does not provide a required value. At run time, when the response comes back from an endpoint that provides any of these values, a required one missing or of the wrong type fails the Continue with input_error before the After runs. Omit or [] to expect nothing|
+        description ~s|The pipeline's parameters, like a function signature, in order: [{"name", "required": true or false (default false), "type": "text" (default), "number", "boolean" or "json", "kind": "call" (default) or "wrapper", "default": what an omitted optional one gets, "description"}], at most 32, each name once; both kinds are read as input (${input.<name>}, {"in": "input", "name": ...}, an input condition, Lua input.<name>), and a step may read only declared names. A call parameter is passed by a caller (a Call step's inputs, Lua pipeline.call): a caller passing another name or a wrapper parameter is refused at its save, one omitting a required one is warned about; at run time defaults are filled and values converted before any step runs, and a missing required one fails the Call with input_error. A wrapper parameter (only on a pipeline whose Implementation is a Continue) is filled by the pipelines inside it with a To row to {"in": "wrapper", "name": ...} and read only once the pipelines inside have answered (in After, On error, or a catch around the Continue), as written or else its default; save refuses an inner pipeline writing a name no wrapper around it declares and warns about an endpoint that matches and does not fill a required one; at run time, when the response comes back from an endpoint that fills any of them, a required one missing or of the wrong type fails the Continue with input_error before the After runs. Omit or [] to declare nothing (any input is passed through)|
       end
 
       argument :deadline_ms, :integer do
@@ -240,7 +236,6 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
             after: input.arguments[:after],
             on_error: input.arguments[:on_error] || [],
             parameters: input.arguments[:parameters],
-            expects: input.arguments[:expects],
             deadline_ms: input.arguments[:deadline_ms],
             body_max_bytes: input.arguments[:body_max_bytes],
             over_limit: input.arguments[:over_limit],
@@ -383,10 +378,6 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
 
       argument :parameters, {:array, :map} do
         description "Replacement parameters (the whole list, see create_pipeline); omit to keep them, [] to declare none"
-      end
-
-      argument :expects, {:array, :map} do
-        description "Replacement expected values (the whole list, see create_pipeline); omit to keep them, [] to expect none"
       end
 
       argument :deadline_ms, :integer do
@@ -594,10 +585,6 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         description "Declared parameters (see create_pipeline)"
       end
 
-      argument :expects, {:array, :map} do
-        description "Expected values of a wrapper (see create_pipeline)"
-      end
-
       argument :deadline_ms, :integer do
         description "Budget of step time per exchange, 1..600000 ms"
       end
@@ -695,16 +682,12 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         description "Declared parameters (see create_pipeline), replacing the stored pipeline's"
       end
 
-      argument :expects, {:array, :map} do
-        description "Expected values of a wrapper (see create_pipeline), replacing the stored pipeline's"
-      end
-
       argument :inputs, :map do
         description "For a pipeline another calls: the inputs a caller passes, name to value, bound as a call binds them (defaults filled, values converted); a missing required one, a value that does not convert or a name not declared fails the preview with input_error"
       end
 
-      argument :provided, :map do
-        description "For a wrapper: the values the pipelines inside it provide, name to value, put in at its Continue before After as they would have left them"
+      argument :wrapper_values, :map do
+        description "For a wrapper: what the pipelines inside it write to its wrapper parameters, name to value, put in at its Continue before After as they would have left them"
       end
 
       run fn input, context ->
@@ -828,10 +811,11 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       methods of the pipelines that match the request but for their method
       condition, what ${allowed_methods} and req.allowed_methods read (a
       404 pipeline answers 405 with Allow when it is not empty), and
-      expectations: for each matched wrapper's expected value, the wrapper,
-      the value's name, required and type, the endpoint the request reaches
-      (endpoint_id, endpoint_name; null when a Continue goes on to the
-      upstream) and provides, whether that endpoint's To rows write it. With
+      wrapper_parameters: for each matched wrapper's wrapper parameter, the
+      wrapper, the parameter's name, required and type, the endpoint the
+      request reaches (endpoint_id, endpoint_name; null when a Continue
+      goes on to the upstream) and fills, whether that endpoint's To rows
+      write it. With
       pipeline_id, matched says whether that pipeline matched. The same as
       POST /tenants/:tenant_id/pipelines/match-test.
       """
@@ -1353,7 +1337,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
                   id: entry.pipeline.id,
                   name: entry.pipeline.name,
                   class: Atom.to_string(entry.class),
-                  provides: entry.provides
+                  fills: entry.fills
                 }
               end
             else
@@ -1365,7 +1349,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
                 id: entry.pipeline.id,
                 name: entry.pipeline.name,
                 class: Atom.to_string(entry.class),
-                expects: entry.expects
+                parameters: entry.parameters
               }
             end
         }
@@ -1391,7 +1375,6 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       after: rule.after,
       on_error: rule.on_error,
       parameters: rule.parameters,
-      expects: rule.expects,
       deadline_ms: rule.deadline_ms,
       body_max_bytes: rule.body_max_bytes,
       over_limit: rule.over_limit,

@@ -5,9 +5,11 @@ defmodule ReactiveProxy.Pipelines.NestingTest do
   (host patterns, methods, a literal or template path against a path
   condition) and calls the rest "may match"; a catch-all with no path
   condition inside a wrapper that has one is at most "may match".
-  `endpoint?/1` tells the pipelines that make the response;
-  `provides/1` the `provided` names a pipeline's To rows write;
-  `inner/2` and `wrappers/2` put them together in cascade order.
+  `endpoint?/1` tells the pipelines that make the response; `fills/1`
+  and `wrapper_writes/2` the wrapper parameters a pipeline's To rows
+  write (`{"in": "wrapper"}`); `wrapper_parameters/1` the parameters of
+  kind `wrapper` a pipeline declares; `inner/2` and `wrappers/2` put them
+  together in cascade order.
   """
   use ExUnit.Case, async: true
 
@@ -34,7 +36,7 @@ defmodule ReactiveProxy.Pipelines.NestingTest do
         implementation: implementation,
         after: [],
         on_error: [],
-        expects: []
+        parameters: []
       },
       extra
     )
@@ -43,15 +45,15 @@ defmodule ReactiveProxy.Pipelines.NestingTest do
   defp respond(id),
     do: [%{"id" => id, "plugin" => "respond", "settings" => %{"status" => 200, "body" => "ok"}}]
 
-  # A Script whose result goes to `provided.<name>`.
-  defp provide(name),
+  # A Script whose result goes to the wrapper parameter `<name>`.
+  defp fill(name),
     do: %{
-      "id" => "provide-#{name}",
+      "id" => "fill-#{name}",
       "plugin" => "script",
       "settings" => %{
         "language" => "lua",
         "source" => "return {ok = true}",
-        "targets" => [%{"output" => "body", "to" => %{"in" => "provided", "name" => name}}]
+        "targets" => [%{"output" => "body", "to" => %{"in" => "wrapper", "name" => name}}]
       }
     }
 
@@ -59,7 +61,10 @@ defmodule ReactiveProxy.Pipelines.NestingTest do
   defp health_wrapper,
     do:
       pipeline("health", 50, [path("regex", "/health$"), method("GET")], @continue, %{
-        expects: [%{"name" => "health", "required" => true, "type" => "json"}]
+        parameters: [
+          %{"name" => "region", "kind" => "call"},
+          %{"name" => "health", "required" => true, "type" => "json", "kind" => "wrapper"}
+        ]
       })
 
   describe "classify/2" do
@@ -138,18 +143,47 @@ defmodule ReactiveProxy.Pipelines.NestingTest do
     end
   end
 
-  describe "provides/1" do
-    test "the provided names a pipeline's To rows write, in any section and depth" do
+  describe "fills/1 and wrapper_writes/2" do
+    test "the wrapper parameters a pipeline's To rows write, in any section and depth" do
       choice = %{
         "id" => "only-sometimes",
         "type" => "choice",
-        "branches" => [%{"when" => [], "steps" => [provide("health")]}],
+        "branches" => [%{"when" => [], "steps" => [fill("health")]}],
         "otherwise" => []
       }
 
-      endpoint = %{pipeline("e", 100, [], respond("r")) | before: [choice, provide("timing")]}
-      assert Nesting.provides(endpoint) == ["health", "timing"]
-      assert Nesting.provides(pipeline("none", 100, [], respond("r"))) == []
+      endpoint = %{pipeline("e", 100, [], respond("r")) | before: [choice, fill("timing")]}
+      assert Nesting.fills(endpoint) == ["health", "timing"]
+      assert Nesting.fills(pipeline("none", 100, [], respond("r"))) == []
+
+      assert Nesting.wrapper_writes(endpoint.before, :before) == [
+               {"fill-health", ["health"]},
+               {"fill-timing", ["timing"]}
+             ]
+    end
+
+    test "a write to a variable or a header is not a wrapper parameter" do
+      step = %{
+        "id" => "elsewhere",
+        "plugin" => "script",
+        "settings" => %{
+          "language" => "lua",
+          "source" => "return 1",
+          "targets" => [
+            %{"output" => "body", "to" => %{"in" => "vars", "name" => "health"}},
+            %{"output" => "body", "to" => %{"in" => "request_headers", "name" => "X-H"}}
+          ]
+        }
+      }
+
+      assert Nesting.wrapper_writes([step], :before) == []
+    end
+  end
+
+  describe "wrapper_parameters/1" do
+    test "only the parameters of kind wrapper, in order" do
+      assert [%{"name" => "health"}] = Nesting.wrapper_parameters(health_wrapper())
+      assert Nesting.wrapper_parameters(pipeline("none", 100, [])) == []
     end
   end
 
@@ -161,7 +195,7 @@ defmodule ReactiveProxy.Pipelines.NestingTest do
           path("equals", "/orders-api/v1/health")
         ])
         |> Map.put(:implementation, respond("g"))
-        |> Map.put(:before, [provide("health")])
+        |> Map.put(:before, [fill("health")])
 
       stock =
         pipeline(
@@ -190,23 +224,27 @@ defmodule ReactiveProxy.Pipelines.NestingTest do
       %{all: [health_wrapper(), orders, stock, parts, not_found, outer, disabled]}
     end
 
-    test "inner/2: the endpoints after the wrapper that can reach it, classed, with what each provides",
+    test "inner/2: the endpoints after the wrapper that can reach it, classed, with what each fills",
          %{all: all} do
       inner = Nesting.inner(health_wrapper(), all)
 
-      assert Enum.map(inner, &{&1.pipeline.name, &1.class, &1.endpoint?, &1.provides}) == [
+      assert Enum.map(inner, &{&1.pipeline.name, &1.class, &1.endpoint?, &1.fills}) == [
                {"orders-api · GET /health", :matches, true, ["health"]},
                {"stock-api · health", :may_match, true, []},
                {"not found", :may_match, true, []}
              ]
     end
 
-    test "wrappers/2: the pipelines before it with a Continue that can wrap it", %{all: all} do
+    test "wrappers/2: the pipelines before it with a Continue that can wrap it, with their wrapper parameters",
+         %{all: all} do
       orders = Enum.find(all, &(&1.name == "orders-api · GET /health"))
 
-      assert Enum.map(Nesting.wrappers(orders, all), &{&1.pipeline.name, &1.class}) == [
-               {"context", :matches},
-               {"health", :matches}
+      assert Enum.map(
+               Nesting.wrappers(orders, all),
+               &{&1.pipeline.name, &1.class, Enum.map(&1.parameters, fn p -> p["name"] end)}
+             ) == [
+               {"context", :matches, []},
+               {"health", :matches, ["health"]}
              ]
     end
   end

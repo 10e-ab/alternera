@@ -190,7 +190,7 @@ defmodule ReactiveProxy.Pipelines.Matcher do
     end
   end
 
-  @node_condition_types ~w(var step input provided response_status response_header error)
+  @node_condition_types ~w(var step input response_status response_header error)
 
   # What each head condition type reads and the operators its clause
   # below tells apart; any other operator is read as `equals`. Kept here,
@@ -298,9 +298,10 @@ defmodule ReactiveProxy.Pipelines.Matcher do
       inside it, then `operator` and `value` as for `var`; a step that did
       not run is absent;
     * `input` — an input of the call the pipeline runs in
-      (`Pipelines.CallInputs`): `name`, an optional `path` inside it, then
-      `operator` and `value` as for `var`; an input not passed, and every
-      input outside a call, is absent;
+      (`Pipelines.CallInputs`), or a wrapper's wrapper parameter: `name`,
+      an optional `path` inside it, then `operator` and `value` as for
+      `var`; an input not passed, and every input outside a call, is
+      absent;
     * `response_status` — `operator` (`equals`, `in_list`, `class` like
       `"5xx"`, `range` like `"500-599"`), `value`; never holds without a
       response;
@@ -367,25 +368,6 @@ defmodule ReactiveProxy.Pipelines.Matcher do
     found =
       CallInputs.fetch(
         Map.get(subject, :input),
-        Map.get(condition, "name"),
-        JsonPath.segments(Map.get(condition, "path"))
-      )
-
-    compare_value(condition, found)
-  end
-
-  # A value the pipelines inside a wrapper provided, held in the
-  # variables (`Plugins.Location`'s `:provided`).
-  defp evaluate_node_condition(%{"type" => "provided"} = condition, subject) do
-    provided =
-      case Map.get(subject, :vars) do
-        %{} = vars -> Map.get(vars, Location.provided_key())
-        _none -> nil
-      end
-
-    found =
-      CallInputs.fetch(
-        provided,
         Map.get(condition, "name"),
         JsonPath.segments(Map.get(condition, "path"))
       )

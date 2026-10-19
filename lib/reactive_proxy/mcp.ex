@@ -255,7 +255,8 @@ defmodule ReactiveProxy.Mcp do
       and after, bodies and each step's outcome, masked for you. For a
       pipeline another calls, inputs passes the parameters as a Call would
       (a missing required one fails with input_error); for a wrapper,
-      provided gives the values the pipelines inside it provide.
+      wrapper_values gives what the pipelines inside it write to its wrapper
+      parameters.
       """
     end
 

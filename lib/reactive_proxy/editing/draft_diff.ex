@@ -5,7 +5,7 @@ defmodule ReactiveProxy.Editing.DraftDiff do
 
   `diff/3` compares two documents (`Editing.Document`: the saved one the
   draft started from, and the draft) and names each difference: a
-  pipeline field, a label, the declared parameters, the expected values, the match
+  pipeline field, a label, the declared parameters, the match
   conditions, or a node added, removed, moved, renamed or changed (a field
   of it, or one setting of a step). Nodes are matched by id, through the renames the log records, so
   a renamed step is one item, not a removal and an addition.
@@ -75,7 +75,6 @@ defmodule ReactiveProxy.Editing.DraftDiff do
     (meta_items(base, draft) ++
        label_items(base, draft) ++
        parameter_items(base, draft) ++
-       expect_items(base, draft) ++
        condition_items(base, draft) ++ node_items(base, draft, renames))
     |> Enum.map(&attribute(&1, log, renames))
   end
@@ -103,12 +102,6 @@ defmodule ReactiveProxy.Editing.DraftDiff do
     from = base["parameters"] || []
     to = draft["parameters"] || []
     if from == to, do: [], else: [item(:changed, "meta", "parameters", nil, from, to)]
-  end
-
-  defp expect_items(base, draft) do
-    from = base["expects"] || []
-    to = draft["expects"] || []
-    if from == to, do: [], else: [item(:changed, "meta", "expects", nil, from, to)]
   end
 
   defp condition_items(base, draft) do
@@ -296,9 +289,6 @@ defmodule ReactiveProxy.Editing.DraftDiff do
 
   defp touches?(entry, %{node: "meta", field: "parameters"}, _ids),
     do: entry["type"] == "set_parameters"
-
-  defp touches?(entry, %{node: "meta", field: "expects"}, _ids),
-    do: entry["type"] == "set_expects"
 
   defp touches?(entry, %{node: "meta", field: field}, _ids),
     do: entry["type"] == "set_meta" and entry["field"] == field

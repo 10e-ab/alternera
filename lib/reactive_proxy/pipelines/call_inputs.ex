@@ -266,6 +266,52 @@ defmodule ReactiveProxy.Pipelines.CallInputs do
 
   def node_refs(_other, _section), do: []
 
+  @doc """
+  As `node_refs/2`, with each node's path under `section`:
+  `{node, path, names}`, so a check can tell where a node stands (a
+  catch of a Try is `…/catch:<n>/…`).
+  """
+  @spec node_refs_at([map()], atom() | String.t()) :: [{String.t(), String.t(), [String.t()]}]
+  def node_refs_at(nodes, section) when is_list(nodes) do
+    nodes
+    |> Node.walk(section, fn node, path -> {Node.id(node) || path, path, own_refs(node)} end)
+    |> Enum.reject(fn {_node, _path, names} -> names == [] end)
+  end
+
+  def node_refs_at(_other, _section), do: []
+
+  @doc """
+  Whether a node at `path` under `section` runs once the pipelines inside
+  a Continue have answered: After, On error, or a catch of a Try in the
+  Implementation (around the Continue). A wrapper reads its wrapper
+  parameters only there (spec 059 Q10).
+  """
+  @spec after_continue?(atom() | String.t(), String.t()) :: boolean()
+  def after_continue?(section, path) do
+    to_string(section) in ["after", "on_error"] or
+      (to_string(section) == "implementation" and String.contains?(path, "/catch:"))
+  end
+
+  @doc """
+  The input names a pipeline's stored lists read only where
+  `after_continue?/2` holds, sorted: on a wrapper, the ones its inner
+  pipelines can fill.
+  """
+  @spec read_after_continue_only(map()) :: [String.t()]
+  def read_after_continue_only(lists) when is_map(lists) do
+    reads =
+      for section <- Flow.keys(),
+          {_id, path, names} <- node_refs_at(Flow.get(lists, section), section),
+          name <- names,
+          do: {name, after_continue?(section, path)}
+
+    reads
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.filter(fn {_name, places} -> Enum.all?(places) end)
+    |> Enum.map(&elem(&1, 0))
+    |> Enum.sort()
+  end
+
   defp own_refs(node) when is_map(node) do
     names =
       case Node.type(node) do

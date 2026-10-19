@@ -1,13 +1,14 @@
-defmodule ReactiveProxy.Mcp.PipelinesToolsExpectsTest do
+defmodule ReactiveProxy.Mcp.PipelinesToolsWrapperParametersTest do
   @moduledoc """
-  The MCP tools and a wrapper's expected values (spec 059 FR-040,
-  FR-044): `create_pipeline` and `update_pipeline` take `expects`;
-  `get_pipeline` returns them and, for a wrapper, its endpoints classed
-  matches or may match with what each provides, for an inner pipeline the
-  wrappers around it and what they expect; `match_test_pipelines` says,
-  for a sample request, which matched wrapper expects which value and
-  whether the endpoint that answers provides it; `validate_pipeline`
-  returns the refusals keyed by section and node.
+  The MCP tools and a wrapper's wrapper parameters (spec 059 FR-040,
+  FR-044, Q10): `create_pipeline` takes them in `parameters` with kind
+  `wrapper` (there is no `expects` argument any more); `get_pipeline`
+  returns them and, for a wrapper, its endpoints classed matches or may
+  match with the wrapper parameters each fills, for an inner pipeline the
+  wrappers around it with their wrapper parameters; `match_test_pipelines`
+  says, for a sample request, which matched wrapper has which wrapper
+  parameter and whether the endpoint that answers fills it;
+  `validate_pipeline` returns the refusals keyed by section and node.
   """
   use ReactiveProxy.DataCase, async: true
 
@@ -16,7 +17,7 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsExpectsTest do
 
   @host "health.example.com"
   @continue %{"id" => "next", "plugin" => "continue"}
-  @health [%{"name" => "health", "required" => true, "type" => "json"}]
+  @health [%{"name" => "health", "required" => true, "type" => "json", "kind" => "wrapper"}]
 
   setup do
     tenant = TestHelpers.create_tenant()
@@ -35,14 +36,14 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsExpectsTest do
 
   defp method(value), do: %{"type" => "method", "operator" => "equals", "value" => value}
 
-  defp provide(name),
+  defp fill(name),
     do: %{
-      "id" => "provide-#{name}",
+      "id" => "fill-#{name}",
       "plugin" => "script",
       "settings" => %{
         "language" => "lua",
         "source" => "return {ok = true}",
-        "targets" => [%{"output" => "body", "to" => %{"in" => "provided", "name" => name}}]
+        "targets" => [%{"output" => "body", "to" => %{"in" => "wrapper", "name" => name}}]
       }
     }
 
@@ -51,7 +52,7 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsExpectsTest do
     "plugin" => "script",
     "settings" => %{
       "language" => "lua",
-      "source" => "return json.encode(provided.health)",
+      "source" => "return json.encode(input.health)",
       "targets" => [
         %{"output" => "body", "to" => %{"in" => "response_headers", "name" => "X-Health"}}
       ]
@@ -67,7 +68,7 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsExpectsTest do
           host_pattern: @host,
           priority: 50,
           conditions: [path("regex", "/health$"), method("GET")],
-          expects: @health,
+          parameters: @health,
           implementation: [@continue],
           after: [@read_health]
         },
@@ -94,66 +95,88 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsExpectsTest do
       created
     end
 
-    orders = endpoint.("orders-api · GET /health", "/orders-api/v1/health", [provide("health")])
+    orders = endpoint.("orders-api · GET /health", "/orders-api/v1/health", [fill("health")])
     stock = endpoint.("stock-api · GET /health", "/stock-api/v1/health", [])
 
     %{wrapper: wrapper, orders: orders, stock: stock}
   end
 
-  test "create_pipeline stores expects; the endpoint that forgets it gets a warning", ctx do
+  test "create_pipeline stores wrapper parameters; the endpoint that does not fill one gets a warning",
+       ctx do
     %{wrapper: wrapper, stock: stock} = onion(ctx)
 
-    assert [%{"name" => "health", "required" => true, "type" => "json"}] = wrapper.expects
-    assert Enum.any?(stock.warnings, &(&1 =~ "expects health" and &1 =~ wrapper.id))
+    assert [%{"name" => "health", "required" => true, "type" => "json", "kind" => "wrapper"}] =
+             wrapper.parameters
+
+    assert Enum.any?(
+             stock.warnings,
+             &(&1 =~ "has a required wrapper parameter health" and &1 =~ wrapper.id)
+           )
   end
 
-  test "get_pipeline on a wrapper lists its endpoints, classed, with what each provides", ctx do
+  test "create_pipeline takes no expects argument any more", ctx do
+    assert {:error, _} =
+             run(
+               :create_pipeline,
+               %{
+                 name: "old · health",
+                 host_pattern: @host,
+                 expects: @health,
+                 implementation: [@continue]
+               },
+               ctx
+             )
+  end
+
+  test "get_pipeline on a wrapper lists its endpoints, classed, with what each fills", ctx do
     %{wrapper: wrapper, orders: orders, stock: stock} = onion(ctx)
 
     {:ok, got} = run(:get_pipeline, %{pipeline_id: wrapper.id}, ctx)
 
-    assert got.expects == wrapper.expects
+    assert got.parameters == wrapper.parameters
 
     assert Enum.sort_by(got.inner, & &1.name) == [
-             %{id: orders.id, name: orders.name, class: "matches", provides: ["health"]},
-             %{id: stock.id, name: stock.name, class: "matches", provides: []}
+             %{id: orders.id, name: orders.name, class: "matches", fills: ["health"]},
+             %{id: stock.id, name: stock.name, class: "matches", fills: []}
            ]
   end
 
-  test "get_pipeline on an endpoint lists the wrappers around it and what they expect", ctx do
+  test "get_pipeline on an endpoint lists the wrappers around it with their wrapper parameters",
+       ctx do
     %{wrapper: wrapper, orders: orders} = onion(ctx)
 
     {:ok, got} = run(:get_pipeline, %{pipeline_id: orders.id}, ctx)
 
-    assert [%{id: id, name: "platform · health", class: "matches", expects: expects}] =
+    assert [%{id: id, name: "platform · health", class: "matches", parameters: parameters}] =
              got.wrappers
 
     assert id == wrapper.id
-    assert [%{"name" => "health"}] = expects
+    assert [%{"name" => "health", "kind" => "wrapper"}] = parameters
   end
 
-  test "match_test_pipelines says which wrapper expects what and whether the endpoint provides it",
+  test "match_test_pipelines says which wrapper has which wrapper parameter and whether the endpoint fills it",
        ctx do
     %{wrapper: wrapper, orders: orders, stock: stock} = onion(ctx)
 
-    for {endpoint, path, provides?} <- [
+    for {endpoint, path, fills?} <- [
           {orders, "/orders-api/v1/health", true},
           {stock, "/stock-api/v1/health", false}
         ] do
       {:ok, result} =
         run(:match_test_pipelines, %{method: "GET", url: "http://#{@host}#{path}"}, ctx)
 
-      assert [expectation] = result.expectations
+      assert [parameter] = result.wrapper_parameters
 
-      assert expectation.wrapper_id == wrapper.id
-      assert expectation.name == "health"
-      assert expectation.required == true
-      assert expectation.endpoint_id == endpoint.id
-      assert expectation.provides == provides?
+      refute Map.has_key?(result, :expectations)
+      assert parameter.wrapper_id == wrapper.id
+      assert parameter.name == "health"
+      assert parameter.required == true
+      assert parameter.endpoint_id == endpoint.id
+      assert parameter.fills == fills?
     end
   end
 
-  test "validate_pipeline refuses a write no wrapper expects, keyed by node", ctx do
+  test "validate_pipeline refuses a write no wrapper declares, keyed by node", ctx do
     onion(ctx)
 
     {:ok, result} =
@@ -164,7 +187,7 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsExpectsTest do
           host_pattern: @host,
           priority: 100,
           conditions: [method("GET"), path("equals", "/other/v1/health")],
-          before: [provide("helth")],
+          before: [fill("helth")],
           implementation: [
             %{"id" => "answer", "plugin" => "respond", "settings" => %{"status" => 200}}
           ]
@@ -173,6 +196,7 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsExpectsTest do
       )
 
     refute result.valid
-    assert [%{section: "before", node: "provide-helth"}] = result.errors
+    assert [%{section: "before", node: "fill-helth", message: message}] = result.errors
+    assert message =~ "no pipeline that may wrap this one has a wrapper parameter helth"
   end
 end

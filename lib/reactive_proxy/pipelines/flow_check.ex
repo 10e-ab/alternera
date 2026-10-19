@@ -846,7 +846,7 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
       type == "step" ->
         step_condition_error(condition)
 
-      type in ["input", "provided"] ->
+      type == "input" ->
         named_value_condition_error(type, condition)
 
       type == "response_status" ->
@@ -890,14 +890,12 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
     end
   end
 
-  # An input of the call, or a value the pipelines inside provided: a
-  # name, then as a variable condition.
+  # An input of the call or a wrapper parameter: a name, then as a
+  # variable condition.
   defp named_value_condition_error(type, condition) do
-    cond do
-      CallInputs.name?(condition["name"]) -> var_condition_error(Map.put(condition, "name", type))
-      type == "input" -> "an input condition needs the input's name"
-      true -> "a provided condition needs the value's name"
-    end
+    if CallInputs.name?(condition["name"]),
+      do: var_condition_error(Map.put(condition, "name", type)),
+      else: "an input condition needs the input's name"
   end
 
   defp step_condition_error(condition) do

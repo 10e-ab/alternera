@@ -2368,7 +2368,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       |> Enum.filter(&is_map/1)
       |> List.last()
 
-    case vars && with_provided(vars) do
+    case vars && with_wrapper(vars) do
       nil ->
         []
 
@@ -2381,36 +2381,37 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     end
   end
 
-  # The values the pipelines inside a wrapper provided are held in the
-  # variables under a key no variable can have (`Location.provided_key/0`,
-  # spec 059 FR-021): shown each as `provided.<name>`, never as a variable
-  # of that name; as `provided` when the record cut them short together.
+  # The values the pipelines inside a wrapper wrote to its wrapper
+  # parameters are held in the variables under a key no variable can have
+  # (`Location.wrapper_key/0`, spec 059 FR-021, Q10): shown each as
+  # `wrapper.<name>`, never as a variable of that name; as `wrapper` when
+  # the record cut them short together.
   # A preview's step record holds them as JSON text.
-  defp with_provided(vars) do
-    case Map.pop(vars, Location.provided_key()) do
+  defp with_wrapper(vars) do
+    case Map.pop(vars, Location.wrapper_key()) do
       {nil, vars} ->
         vars
 
       {%{"$cut" => true} = cut, vars} ->
-        Map.put(vars, "provided", cut)
+        Map.put(vars, "wrapper", cut)
 
-      {%{} = provided, vars} ->
-        put_provided(vars, provided)
+      {%{} = written, vars} ->
+        put_wrapper(vars, written)
 
       {text, vars} when is_binary(text) ->
         case Jason.decode(text) do
-          {:ok, %{} = provided} -> put_provided(vars, provided)
-          _not_an_object -> Map.put(vars, "provided", text)
+          {:ok, %{} = written} -> put_wrapper(vars, written)
+          _not_an_object -> Map.put(vars, "wrapper", text)
         end
 
       {other, vars} ->
-        Map.put(vars, "provided", other)
+        Map.put(vars, "wrapper", other)
     end
   end
 
-  defp put_provided(vars, provided) do
-    Enum.reduce(provided, vars, fn {name, value}, vars ->
-      Map.put(vars, "provided.#{name}", value)
+  defp put_wrapper(vars, written) do
+    Enum.reduce(written, vars, fn {name, value}, vars ->
+      Map.put(vars, "wrapper.#{name}", value)
     end)
   end
 
