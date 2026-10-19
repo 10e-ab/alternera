@@ -5,7 +5,7 @@ defmodule ReactiveProxy.Editing.DraftDiff do
 
   `diff/3` compares two documents (`Editing.Document`: the saved one the
   draft started from, and the draft) and names each difference: a
-  pipeline field, a label, the declared parameters, the expected values, the match
+  pipeline field, a label, the declared parameters, the match
   conditions, or a node added, removed, moved, renamed or changed (a field
   of it, or one setting of a step). Nodes are matched by id, through the renames the log records, so
   a renamed step is one item, not a removal and an addition.

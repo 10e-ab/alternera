@@ -62,7 +62,6 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.Runner
-  alias ReactiveProxy.Pipelines.WrapperUpgrade
 
   # What changes which pipelines nest with this one (`Pipelines.Nesting`).
   @match_attributes [:conditions, :host_pattern, :priority, :enabled]
@@ -124,7 +123,6 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
 
         changeset
         |> Ash.Changeset.force_change_attribute(:parameters, parameters)
-        |> check_legacy_lua()
         |> check_reads(parameters)
 
       errors ->
@@ -135,32 +133,6 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
         end)
     end
   end
-
-  # Lua's `provided` global went with spec 059 Q10: a script still
-  # reading it (indexed or bare) would read nil or fail on every run, so
-  # the save refuses it and names the replacement.
-  defp check_legacy_lua(changeset) do
-    errors =
-      for {section, nodes} <- lists(changeset),
-          {id, true} <-
-            Node.walk(nodes, section, fn node, path ->
-              {Node.id(node) || path, legacy_lua?(node)}
-            end) do
-        {section,
-         "#{section} step #{id}: Lua reads provided, which is now input: a wrapper declares " <>
-           "the value as a parameter of kind wrapper and reads it as input.<name>"}
-      end
-
-    case errors do
-      [] -> changeset
-      errors -> add_errors(changeset, errors)
-    end
-  end
-
-  defp legacy_lua?(%{"plugin" => "script", "settings" => %{"source" => source}}),
-    do: WrapperUpgrade.uses_lua_global?(source, "provided")
-
-  defp legacy_lua?(_node), do: false
 
   # A pipeline that declares nothing reads any input (056 S4).
   defp check_reads(changeset, []), do: changeset

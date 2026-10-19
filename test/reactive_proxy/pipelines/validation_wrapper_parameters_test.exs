@@ -192,23 +192,6 @@ defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
              )
     end
 
-    test "Lua still reading provided is refused, naming input", %{tenant_id: t} do
-      step = %{
-        "id" => "old",
-        "plugin" => "script",
-        "settings" => %{"language" => "lua", "source" => "return json.encode(provided.health)"}
-      }
-
-      result = Validation.validate(%{after: [step]}, tenant_id: t, pipeline: wrapper(t))
-
-      refute result.valid
-
-      assert Enum.any?(
-               result.errors,
-               &(&1.node == "old" and &1.message =~ "Lua reads provided, which is now input")
-             )
-    end
-
     test "a call parameter is read before the Continue as before", %{tenant_id: t} do
       parameters = @health ++ [%{"name" => "region", "default" => "eu"}]
 

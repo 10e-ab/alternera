@@ -332,8 +332,6 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
       |> Enum.reject(outer?)
       |> applied(place)
 
-    start = Location.with_legacy_wrapper_key(start)
-    inner = Location.with_legacy_wrapper_key(inner)
     %{start: inputs(Map.delete(start, @wrapper)), inner: inputs(inner), ran?: own != []}
   end
 

@@ -25,8 +25,6 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
   alias ReactiveProxy.Pipelines.Catalogue
   alias ReactiveProxy.Proxy.TrafficQuery
 
-  @expects_removed ~s|Removed (spec 059 Q10): declare these values as parameters with "kind": "wrapper". Sending it is refused.|
-
   actions do
     action :list_pipelines, :map do
       description """
@@ -212,61 +210,55 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         default %{}
       end
 
-      argument :expects, {:array, :map} do
-        description @expects_removed
-      end
-
       run fn input, context ->
-        with :ok <- refuse_expects(input.arguments) do
-          try do
-            actor = Map.get(context, :actor)
-            tenant_id = context.tenant
+        try do
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
-            unless tenant_id do
-              raise "Tenant context required"
-            end
-
-            # Build create attributes - conditions and the sections pass through as
-            # given; an omitted implementation gets its default on create
-            # (`Changes.DefaultFlow`).
-
-            attrs = %{
-              tenant_id: tenant_id,
-              name: input.arguments[:name],
-              description: input.arguments[:description],
-              host_pattern: input.arguments[:host_pattern],
-              priority: input.arguments[:priority],
-              enabled: input.arguments[:enabled],
-              conditions: input.arguments[:conditions] || [],
-              before: input.arguments[:before],
-              implementation: input.arguments[:implementation],
-              after: input.arguments[:after],
-              on_error: input.arguments[:on_error] || [],
-              parameters: input.arguments[:parameters],
-              deadline_ms: input.arguments[:deadline_ms],
-              body_max_bytes: input.arguments[:body_max_bytes],
-              over_limit: input.arguments[:over_limit],
-              labels: input.arguments[:labels] || %{}
-            }
-
-            # Remove nil values
-            attrs = Map.reject(attrs, fn {_k, v} -> is_nil(v) end)
-
-            create_opts = [actor: actor, tenant: tenant_id]
-
-            case Ash.create(Pipeline, attrs, create_opts) do
-              {:ok, rule} ->
-                {:ok, format_pipeline_full(rule)}
-
-              {:error, error} ->
-                ErrorLog.log("create pipeline", error)
-                {:error, "Failed to create pipeline: #{inspect(error)}"}
-            end
-          rescue
-            error ->
-              Logger.error("Error in create_pipeline: #{Exception.message(error)}")
-              {:error, "Error processing request: #{Exception.message(error)}"}
+          unless tenant_id do
+            raise "Tenant context required"
           end
+
+          # Build create attributes - conditions and the sections pass through as
+          # given; an omitted implementation gets its default on create
+          # (`Changes.DefaultFlow`).
+
+          attrs = %{
+            tenant_id: tenant_id,
+            name: input.arguments[:name],
+            description: input.arguments[:description],
+            host_pattern: input.arguments[:host_pattern],
+            priority: input.arguments[:priority],
+            enabled: input.arguments[:enabled],
+            conditions: input.arguments[:conditions] || [],
+            before: input.arguments[:before],
+            implementation: input.arguments[:implementation],
+            after: input.arguments[:after],
+            on_error: input.arguments[:on_error] || [],
+            parameters: input.arguments[:parameters],
+            deadline_ms: input.arguments[:deadline_ms],
+            body_max_bytes: input.arguments[:body_max_bytes],
+            over_limit: input.arguments[:over_limit],
+            labels: input.arguments[:labels] || %{}
+          }
+
+          # Remove nil values
+          attrs = Map.reject(attrs, fn {_k, v} -> is_nil(v) end)
+
+          create_opts = [actor: actor, tenant: tenant_id]
+
+          case Ash.create(Pipeline, attrs, create_opts) do
+            {:ok, rule} ->
+              {:ok, format_pipeline_full(rule)}
+
+            {:error, error} ->
+              ErrorLog.log("create pipeline", error)
+              {:error, "Failed to create pipeline: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in create_pipeline: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
     end
@@ -412,71 +404,63 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         description "true to save although people or agents have the pipeline's draft open. Their unsaved drafts are not discarded but go stale: each editor shows the pipeline changed and must take this version or overwrite it. Omit to be refused with `editing_session_open`, naming them, and join their draft with join_editing_session instead"
       end
 
-      argument :expects, {:array, :map} do
-        description @expects_removed
-      end
-
       run fn input, context ->
-        with :ok <- refuse_expects(input.arguments) do
-          try do
-            actor = Map.get(context, :actor)
-            tenant_id = context.tenant
+        try do
+          actor = Map.get(context, :actor)
+          tenant_id = context.tenant
 
-            read_opts =
-              if tenant_id do
-                [actor: actor, tenant: tenant_id]
-              else
-                [actor: ReactiveProxy.SystemActor.new()]
-              end
-
-            with {:ok, expected} <-
-                   DraftGuard.parse_expected_updated_at(
-                     input.arguments[:expected_updated_at],
-                     "update_pipeline"
-                   ) do
-              case Ash.get(Pipeline, input.arguments[:pipeline_id], read_opts) do
-                {:ok, nil} ->
-                  {:error, "Pipeline not found"}
-
-                {:ok, rule} ->
-                  # Build update attributes from provided arguments - pass through as-is
-                  attrs =
-                    input.arguments
-                    |> Map.drop([:pipeline_id, :expected_updated_at, :force])
-                    |> Map.reject(fn {_k, v} -> is_nil(v) end)
-                    |> then(
-                      &if expected, do: Map.put(&1, :expected_updated_at, expected), else: &1
-                    )
-
-                  update_opts = [actor: actor, tenant: tenant_id]
-
-                  with :ok <-
-                         DraftGuard.check(
-                           rule.tenant_id,
-                           :pipeline,
-                           rule.id,
-                           input.arguments[:force] == true
-                         ) do
-                    case Ash.update(rule, attrs, update_opts) do
-                      {:ok, updated_pipeline} ->
-                        {:ok, format_pipeline_full(updated_pipeline)}
-
-                      {:error, error} ->
-                        ErrorLog.log("update pipeline", error)
-                        {:error, update_error_message(error)}
-                    end
-                  end
-
-                {:error, error} ->
-                  ErrorLog.log("get pipeline for update", error)
-                  {:error, "Failed to get pipeline: #{inspect(error)}"}
-              end
+          read_opts =
+            if tenant_id do
+              [actor: actor, tenant: tenant_id]
+            else
+              [actor: ReactiveProxy.SystemActor.new()]
             end
-          rescue
-            error ->
-              Logger.error("Error in update_pipeline: #{Exception.message(error)}")
-              {:error, "Error processing request: #{Exception.message(error)}"}
+
+          with {:ok, expected} <-
+                 DraftGuard.parse_expected_updated_at(
+                   input.arguments[:expected_updated_at],
+                   "update_pipeline"
+                 ) do
+            case Ash.get(Pipeline, input.arguments[:pipeline_id], read_opts) do
+              {:ok, nil} ->
+                {:error, "Pipeline not found"}
+
+              {:ok, rule} ->
+                # Build update attributes from provided arguments - pass through as-is
+                attrs =
+                  input.arguments
+                  |> Map.drop([:pipeline_id, :expected_updated_at, :force])
+                  |> Map.reject(fn {_k, v} -> is_nil(v) end)
+                  |> then(&if expected, do: Map.put(&1, :expected_updated_at, expected), else: &1)
+
+                update_opts = [actor: actor, tenant: tenant_id]
+
+                with :ok <-
+                       DraftGuard.check(
+                         rule.tenant_id,
+                         :pipeline,
+                         rule.id,
+                         input.arguments[:force] == true
+                       ) do
+                  case Ash.update(rule, attrs, update_opts) do
+                    {:ok, updated_pipeline} ->
+                      {:ok, format_pipeline_full(updated_pipeline)}
+
+                    {:error, error} ->
+                      ErrorLog.log("update pipeline", error)
+                      {:error, update_error_message(error)}
+                  end
+                end
+
+              {:error, error} ->
+                ErrorLog.log("get pipeline for update", error)
+                {:error, "Failed to get pipeline: #{inspect(error)}"}
+            end
           end
+        rescue
+          error ->
+            Logger.error("Error in update_pipeline: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
     end
@@ -621,14 +605,8 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         description "The linked exchange"
       end
 
-      argument :expects, {:array, :map} do
-        description @expects_removed
-      end
-
       run fn input, context ->
-        with :ok <- refuse_expects(input.arguments) do
-          ApiActions.validate(input.arguments, context)
-        end
+        ApiActions.validate(input.arguments, context)
       end
     end
 
@@ -712,14 +690,8 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         description "For a wrapper: what the pipelines inside it write to its wrapper parameters, name to value, put in at its Continue before After as they would have left them"
       end
 
-      argument :expects, {:array, :map} do
-        description @expects_removed
-      end
-
       run fn input, context ->
-        with :ok <- refuse_expects(input.arguments) do
-          ApiActions.preview(input.arguments, context)
-        end
+        ApiActions.preview(input.arguments, context)
       end
     end
 
@@ -1347,19 +1319,6 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
     do:
       DraftGuard.stale_message(error, "pipeline") ||
         "Failed to update pipeline: #{inspect(error)}"
-
-  # `expects` went with spec 059 Q10: a wrapper's expected values are its
-  # parameters of kind `wrapper`. An agent still sending it is told so.
-  defp refuse_expects(%{expects: expects}) when not is_nil(expects) do
-    Logger.warning("Pipeline tool called with the removed expects argument")
-
-    {:error,
-     ~s|expects was removed: declare each value in parameters with "kind": "wrapper"; | <>
-       ~s|the pipelines inside fill it with a To row to {"in": "wrapper", "name": ...}, | <>
-       ~s|and the wrapper reads it as input.<name>|}
-  end
-
-  defp refuse_expects(_arguments), do: :ok
 
   # How the pipeline nests with the tenant's others (`Pipelines.Nesting`):
   # for a wrapper the endpoints inside it, for any the wrappers around it;

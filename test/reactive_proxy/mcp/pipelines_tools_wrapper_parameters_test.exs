@@ -199,19 +199,4 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsWrapperParametersTest do
     assert [%{section: "before", node: "fill-helth", message: message}] = result.errors
     assert message =~ "no pipeline that may wrap this one has a wrapper parameter helth"
   end
-
-  test "the removed expects argument is refused, naming the replacement", ctx do
-    for action <- [:create_pipeline, :validate_pipeline] do
-      assert {:error, error} =
-               run(
-                 action,
-                 %{name: "w", host_pattern: "w.example.com", expects: @health},
-                 ctx
-               )
-
-      message = Exception.message(error)
-      assert message =~ "expects was removed", inspect(action)
-      assert message =~ ~s|"kind": "wrapper"|
-    end
-  end
 end

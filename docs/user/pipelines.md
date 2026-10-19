@@ -3130,13 +3130,6 @@ endpoint the request reaches fills it; `get_pipeline` lists a wrapper's
 endpoints and an endpoint's wrappers with their wrapper parameters and
 what each fills.
 
-Wrapper parameters replaced a wrapper's "expected values" and the
-`provided` location. An export made before then imports upgraded: its
-`expects` become wrapper parameters, a To row to `provided` writes
-`wrapper`, a read of `provided` reads `input`, and a script's
-`provided.health` becomes `input.health`. A script that still reads
-`provided` is refused when it is saved.
-
 ### Restoring an earlier version of a pipeline
 
 Every save records a version of the pipeline, and so does clicking the

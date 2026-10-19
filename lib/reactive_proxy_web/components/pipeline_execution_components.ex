@@ -2385,11 +2385,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   # parameters are held in the variables under a key no variable can have
   # (`Location.wrapper_key/0`, spec 059 FR-021, Q10): shown each as
   # `wrapper.<name>`, never as a variable of that name; as `wrapper` when
-  # the record cut them short together; a recording from before spec 059
-  # Q10 holds them under the old key (`Location.legacy_wrapper_key/0`).
+  # the record cut them short together.
   # A preview's step record holds them as JSON text.
   defp with_wrapper(vars) do
-    case vars |> Location.with_legacy_wrapper_key() |> Map.pop(Location.wrapper_key()) do
+    case Map.pop(vars, Location.wrapper_key()) do
       {nil, vars} ->
         vars
 

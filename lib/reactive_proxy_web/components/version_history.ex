@@ -27,7 +27,6 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
   require Logger
 
   alias ReactiveProxy.ExportImport.VersionCompare
-  alias ReactiveProxy.Pipelines.WrapperUpgrade
   alias ReactiveProxyWeb.Components.VersionDiff
   alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
 
@@ -439,22 +438,6 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
   defp restore_skips?(ReactiveProxy.Accounts.Tenant, "disabled"), do: true
   defp restore_skips?(_resource_module, _key), do: false
 
-  # A pipeline version recorded before spec 059 Q10 holds a wrapper's
-  # expected values apart (`expects`) and the `provided` location in its
-  # sections: restored, they become wrapper parameters, appended to the
-  # parameters the version sets or else to the pipeline's current ones,
-  # and `wrapper` / `input` (`Pipelines.WrapperUpgrade`).
-  defp upgraded_changes(ReactiveProxy.Pipelines.Pipeline, resource, changes) do
-    changes =
-      if List.wrap(changes["expects"]) != [] and not Map.has_key?(changes, "parameters"),
-        do: Map.put(changes, "parameters", resource.parameters || []),
-        else: changes
-
-    WrapperUpgrade.upgrade(changes)
-  end
-
-  defp upgraded_changes(_resource_module, _resource, changes), do: changes
-
   defp apply_restore(socket, changes) do
     resource_module = version_to_resource_module(socket.assigns.version_module)
     resource_id = socket.assigns.resource_id
@@ -475,8 +458,7 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
       {:ok, resource} ->
         # Convert string keys to atoms, filter to only known update fields
         params =
-          resource_module
-          |> upgraded_changes(resource, changes)
+          changes
           |> Map.reject(fn {key, _val} ->
             key in ["id", "tenant_id", "type"] or restore_skips?(resource_module, key)
           end)

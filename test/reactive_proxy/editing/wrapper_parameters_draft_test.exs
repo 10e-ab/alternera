@@ -3,9 +3,8 @@ defmodule ReactiveProxy.Editing.WrapperParametersDraftTest do
   A wrapper's wrapper parameters (spec 059 part 2, Q10) in an editing
   session: they are declared parameters of kind `wrapper`, held under
   `"parameters"` with the call ones and replaced whole by
-  `set_parameters`. The document has no `"expects"` any more and there
-  is no `set_expects` operation (the migration that made them wrapper
-  parameters converted the stored drafts too).
+  `set_parameters`. The document has no `"expects"` and there is no
+  `set_expects` operation.
   """
   use ExUnit.Case, async: true
 

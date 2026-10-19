@@ -207,26 +207,6 @@ defmodule ReactiveProxy.Plugins.Location do
   def wrapper_key, do: @wrapper_key
 
   @doc """
-  The variables' key a recording made before spec 059 Q10 holds those
-  values under (`"@provided"`); a view of such a recording reads it as
-  `wrapper_key/0`, nothing at run time writes it.
-  """
-  @spec legacy_wrapper_key() :: String.t()
-  def legacy_wrapper_key, do: "@provided"
-
-  @doc """
-  `vars` (a recording's) with the values held under
-  `legacy_wrapper_key/0` moved under `wrapper_key/0`.
-  """
-  @spec with_legacy_wrapper_key(map()) :: map()
-  def with_legacy_wrapper_key(%{} = vars) do
-    case Map.pop(vars, legacy_wrapper_key()) do
-      {nil, vars} -> vars
-      {legacy, vars} -> Map.put_new(vars, @wrapper_key, legacy)
-    end
-  end
-
-  @doc """
   The values the pipelines inside a wrapper wrote to wrapper parameters
   that a view holds (name => value), or nil.
   """
@@ -326,14 +306,6 @@ defmodule ReactiveProxy.Plugins.Location do
       extra -> {:error, "#{kind} takes no #{Enum.join(Enum.sort(extra), ", ")}"}
     end
   end
-
-  # Spec 059 Q10 renamed it: name the replacement.
-  def parse(%{"in" => "provided"}),
-    do:
-      {:error,
-       ~s|the location "provided" is now "wrapper": an inner pipeline writes | <>
-         ~s|{"in": "wrapper", "name": ...}, and the wrapper declares it as a parameter of | <>
-         ~s|kind "wrapper" and reads it as {"in": "input", "name": ...}|}
 
   def parse(%{"in" => kind}) when is_binary(kind),
     do: {:error, "unknown location #{inspect(kind)} (one of #{Enum.join(@kind_names, ", ")})"}

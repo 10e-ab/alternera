@@ -18,7 +18,6 @@ defmodule ReactiveProxy.ExportImport.Importer do
   alias ReactiveProxy.Pipelines.SiteUpstream
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Pipelines.TenantVars
-  alias ReactiveProxy.Pipelines.WrapperUpgrade
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Testing.Test, as: TestResource
   alias ReactiveProxy.Testing.TestMasking
@@ -128,9 +127,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
   # hand) is converted with the migration's rule (`Flow.from_legacy/3`),
   # its host matched against this tenant's reverse sites
   # (`Pipelines.SiteUpstream`). The row it took is kept beside it for the
-  # preview's warning (`flow_warnings/1`) and never written. A pipeline
-  # written before spec 059 Q10 (a wrapper's `expects`, the `provided`
-  # location) is upgraded to wrapper parameters (`WrapperUpgrade.upgrade/1`).
+  # preview's warning (`flow_warnings/1`) and never written.
   @conversion_key "__flow_conversion"
 
   defp to_flow(%{pipelines: pipelines} = parsed, tenant_id) when is_list(pipelines) do
@@ -141,13 +138,10 @@ defmodule ReactiveProxy.ExportImport.Importer do
         do: tenant_sites(tenant_id),
         else: []
 
-    %{parsed | pipelines: Enum.map(pipelines, &(&1 |> pipeline_to_flow(sites) |> upgrade()))}
+    %{parsed | pipelines: Enum.map(pipelines, &pipeline_to_flow(&1, sites))}
   end
 
   defp to_flow(parsed, _tenant_id), do: parsed
-
-  defp upgrade(%{} = pipeline), do: WrapperUpgrade.upgrade(pipeline)
-  defp upgrade(other), do: other
 
   # As `SiteUpstream.for_host/3` reads them: none for no tenant, and none
   # when they cannot be read (logged there), which counts as an upstream.

@@ -5,8 +5,7 @@ defmodule ReactiveProxy.Plugins.LocationWrapperTest do
   To row. It is write only: the values are held beside the variables
   (`Location.wrapper_key/0`, read back with `Location.wrapper_values/1`)
   and the wrapper reads them as `input.<name>`. A variable of the same
-  name is another value, and `""` is a value (FR-010). The old
-  `provided` location is refused with a message naming its replacement.
+  name is another value, and `""` is a value (FR-010).
   """
   use ExUnit.Case, async: true
 
@@ -36,12 +35,6 @@ defmodule ReactiveProxy.Plugins.LocationWrapperTest do
     test "round-trips to its stored form" do
       assert Location.to_settings(location("health")) == %{"in" => "wrapper", "name" => "health"}
     end
-
-    test "the old provided location is refused, naming the replacement" do
-      assert {:error, message} = Location.parse(%{"in" => "provided", "name" => "health"})
-      assert message =~ ~s|"wrapper"|
-      assert message =~ "input"
-    end
   end
 
   describe "write" do
@@ -53,13 +46,6 @@ defmodule ReactiveProxy.Plugins.LocationWrapperTest do
       assert Location.wrapper_key() == "@wrapper"
       assert {:error, message} = Location.read(location("health"), view)
       assert message =~ "write only"
-    end
-
-    test "a recording from before Q10 is read under the wrapper key" do
-      assert Location.with_legacy_wrapper_key(%{"@provided" => %{"health" => 1}, "x" => 2}) ==
-               %{"@wrapper" => %{"health" => 1}, "x" => 2}
-
-      assert Location.with_legacy_wrapper_key(%{"x" => 2}) == %{"x" => 2}
     end
 
     test "nothing written: no values" do
