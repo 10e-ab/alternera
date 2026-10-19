@@ -2756,6 +2756,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
           pipeline_request_p95: 9_000.0,
           pipeline_response_avg: 2_500_000.0,
           pipeline_response_p95: 3_000_000.0,
+          pipeline_outbound_avg: 2_200_000.0,
+          pipeline_outbound_p95: 2_800_000.0,
           pipeline_executions_written: 7
         },
         overrides
@@ -2827,6 +2829,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert tile(view, "request") =~ "9.0ms"
       assert tile(view, "response") =~ "2.5s"
       assert tile(view, "response") =~ "3.0s"
+      assert tile(view, "outbound") =~ "2.2s"
+      assert tile(view, "outbound") =~ "2.8s"
 
       assert tile(view, "executions") =~ "Executions written"
       assert tile(view, "executions") =~ ">7<"
@@ -3020,9 +3024,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert MetricsTab.timeline_scope("pipeline_cost") == :tenant
     end
 
-    test "buckets carry match, request and response, and gap a minute with no pipeline", %{
-      tenant: tenant
-    } do
+    test "buckets carry match, request, response and outbound, and gap a minute with no pipeline",
+         %{
+           tenant: tenant
+         } do
       earlier = DateTime.add(DateTime.utc_now(), -300, :second)
       later = DateTime.add(earlier, 120, :second)
 
@@ -3036,7 +3041,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
           pipeline_request_avg: 1_200.0,
           pipeline_request_p95: 2_400.0,
           pipeline_response_avg: 600.0,
-          pipeline_response_p95: 900.0
+          pipeline_response_p95: 900.0,
+          pipeline_outbound_avg: 1_000.0,
+          pipeline_outbound_p95: 2_000.0
         })
 
       idle =
@@ -3055,8 +3062,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert first.match_p95 == 80.0
       assert first.request_p95 == 2_400.0
       assert first.response_p95 == 900.0
+      assert first.outbound == 1_000.0
+      assert first.outbound_p95 == 2_000.0
 
-      for key <- ~w(match request response match_p95 request_p95 response_p95)a do
+      for key <-
+            ~w(match request response outbound match_p95 request_p95 response_p95 outbound_p95)a do
         assert Map.fetch!(second, key) == nil, "#{key} should be nil"
       end
     end
@@ -3071,11 +3081,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
       render_async(view)
 
-      for series <- ~w(0 1 2) do
+      for series <- ~w(0 1 2 3) do
         assert has_element?(view, ~s{button[data-series="#{series}"]})
       end
 
-      refute has_element?(view, ~s{button[data-series="3"]})
+      refute has_element?(view, ~s{button[data-series="4"]})
     end
   end
 end

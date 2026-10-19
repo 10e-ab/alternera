@@ -279,7 +279,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     "pipeline_cost" =>
       "Average time per exchange a pipeline applied to, by part: matching, the " <>
         "request phases and the response phases (a held body's decoding and " <>
-        "encoding included). Weighted by those exchanges across nodes; the " <>
+        "encoding included), and outbound, the part of request and response " <>
+        "the steps spent waiting on calls outside the proxy (Request steps). " <>
+        "Weighted by those exchanges across nodes; the " <>
         "tooltip shows the worst node's p95. A minute with no such exchange is " <>
         "a gap.",
     "recording_depth" =>
@@ -2796,9 +2798,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         match: measured(merged, :pipeline_match_avg, :pipeline_exchanges),
         request: measured(merged, :pipeline_request_avg, :pipeline_exchanges),
         response: measured(merged, :pipeline_response_avg, :pipeline_exchanges),
+        outbound: measured(merged, :pipeline_outbound_avg, :pipeline_exchanges),
         match_p95: measured(merged, :pipeline_match_p95, :pipeline_exchanges),
         request_p95: measured(merged, :pipeline_request_p95, :pipeline_exchanges),
-        response_p95: measured(merged, :pipeline_response_p95, :pipeline_exchanges)
+        response_p95: measured(merged, :pipeline_response_p95, :pipeline_exchanges),
+        outbound_p95: measured(merged, :pipeline_outbound_p95, :pipeline_exchanges)
       }
     end)
   end

@@ -53,8 +53,8 @@ defmodule ReactiveProxy.PluginContractTest do
        when (is_atom(type) or is_binary(type)) and is_binary(message) do
     status = Map.get(extra, :status)
 
-    Map.keys(extra) -- [:status, :outputs, :header_vars, :request, :response] == [] and
-      (is_nil(status) or status in 100..599)
+    keys = [:status, :outputs, :header_vars, :request, :response, :outbound_us]
+    Map.keys(extra) -- keys == [] and (is_nil(status) or status in 100..599)
   end
 
   defp stops?(_other), do: false

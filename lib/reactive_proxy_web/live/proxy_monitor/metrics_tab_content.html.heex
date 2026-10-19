@@ -570,7 +570,7 @@
           </div>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
           <.overhead_card
             data-pipelines-tile="match"
             title="Match"
@@ -594,6 +594,14 @@
             avg={Map.get(@perf_metrics, :pipeline_response_avg)}
             p95={Map.get(@perf_metrics, :pipeline_response_p95)}
             p95_worst={Map.get(@perf_metrics, :pipeline_response_p95_worst)}
+          />
+          <.overhead_card
+            data-pipelines-tile="outbound"
+            title="Outbound"
+            tooltip="The part of Request and Response the steps spent waiting on calls outside the proxy (Request steps): the called services' time, not the proxy's."
+            avg={Map.get(@perf_metrics, :pipeline_outbound_avg)}
+            p95={Map.get(@perf_metrics, :pipeline_outbound_p95)}
+            p95_worst={Map.get(@perf_metrics, :pipeline_outbound_p95_worst)}
           />
         </div>
 

@@ -154,7 +154,8 @@ defmodule ReactiveProxy.Proxy.Streaming.PipelinePhaseTimeTest do
     assert measurements == %{
              match_us: time["match"],
              request_us: time["request"],
-             response_us: time["response"]
+             response_us: time["response"],
+             outbound_us: time["outbound"]
            }
 
     assert cost.request_us > 0 and cost.response_us > 0

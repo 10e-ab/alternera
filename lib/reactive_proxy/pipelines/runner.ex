@@ -647,7 +647,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
             {:applied, frame, Map.put(out, :outputs, kept)}
 
           {:error, message} ->
-            {:failed, step_error(step, frame, "step_output_too_large", message), frame}
+            # The call was made: its time stays outbound time.
+            error = step_error(step, frame, "step_output_too_large", message)
+            error = %{error | outbound_us: get_in(out, [:summary, :outbound_us])}
+            {:failed, error, frame}
         end
 
       _no_id_or_nothing ->
@@ -3905,9 +3908,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp fail_step(step, frame, %Error{} = error, time_us \\ nil) do
     log_failure(step, frame, error)
 
+    # The time a failed step waited on its calls stays outbound time
+    # (`StepOutcomes.outbound_time/1`).
+    summary = if error.outbound_us, do: %{outbound_us: error.outbound_us}, else: %{}
+
     out =
       step
-      |> outcome(frame, :failed, %{}, error.message)
+      |> outcome(frame, :failed, summary, error.message)
       |> Map.put(:error_type, error.type)
       |> put_time(time_us)
 
@@ -4990,7 +4997,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
       | outputs: present(Map.get(extra, :outputs)),
         header_vars: present(Map.get(extra, :header_vars)),
         request: present(Map.get(extra, :request)),
-        response: present(Map.get(extra, :response))
+        response: present(Map.get(extra, :response)),
+        outbound_us: Map.get(extra, :outbound_us)
     }
   end
 

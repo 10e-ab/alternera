@@ -1390,13 +1390,15 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       # `ssl_handshake`, which is the CONNECT interception handshake).
       upstream_handshake: [],
       # What the pipelines cost: every served exchange one applied to (an
-      # exact count, the weight of the three series), its `pipeline_time` in
-      # three parts as histograms (`MetricsAccumulator.histogram/4`), and the
-      # execution rows written.
+      # exact count, the weight of the four series), its `pipeline_time` in
+      # three parts as histograms (`MetricsAccumulator.histogram/4`), the
+      # part of request and response its steps waited on outbound calls
+      # (`outbound`), and the execution rows written.
       pipeline_exchanges: 0,
       pipeline_match: %{},
       pipeline_request: %{},
       pipeline_response: %{},
+      pipeline_outbound: %{},
       pipeline_executions_written: 0,
       # Pool occupancy and stream-budget usage, sampled on the 5s pool tick.
       # Registered outlives live until the idle timeout, so the pair together
@@ -1793,7 +1795,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     :overhead_test_matching,
     :pipeline_match,
     :pipeline_request,
-    :pipeline_response
+    :pipeline_response,
+    :pipeline_outbound
   ]
 
   # Installation-wide view of every tenant window: used by the global
@@ -2020,6 +2023,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     pipeline_match = MetricsAccumulator.histogram_stats(window.pipeline_match)
     pipeline_request = MetricsAccumulator.histogram_stats(window.pipeline_request)
     pipeline_response = MetricsAccumulator.histogram_stats(window.pipeline_response)
+    pipeline_outbound = MetricsAccumulator.histogram_stats(window.pipeline_outbound)
     pool_hosts = fold_gauge(window.pool_hosts)
     http1_live = fold_gauge(window.pool_http1_live)
     http1_registered = fold_gauge(window.pool_http1_registered)
@@ -2102,6 +2106,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       pipeline_request_p95: pipeline_request.p95,
       pipeline_response_avg: pipeline_response.avg,
       pipeline_response_p95: pipeline_response.p95,
+      pipeline_outbound_avg: pipeline_outbound.avg,
+      pipeline_outbound_p95: pipeline_outbound.p95,
       pipeline_executions_written: window.pipeline_executions_written,
       pool_hosts_max: pool_hosts.max,
       pool_http1_live_avg: http1_live.avg,
@@ -2329,11 +2335,14 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # Outbound TLS to upstreams. Its inbound twin is `ssl_handshake`.
     {:upstream_handshake, :upstream_handshake_avg, :upstream_handshake_samples,
      [:upstream_handshake_p95], nil},
-    # What the pipelines cost an exchange they applied to. The three share
-    # one weight, the exact count of such exchanges.
+    # What the pipelines cost an exchange they applied to, and the part of
+    # it spent waiting on outbound calls. The four share one weight, the
+    # exact count of such exchanges.
     {:pipeline_match, :pipeline_match_avg, :pipeline_exchanges, [:pipeline_match_p95], nil},
     {:pipeline_request, :pipeline_request_avg, :pipeline_exchanges, [:pipeline_request_p95], nil},
     {:pipeline_response, :pipeline_response_avg, :pipeline_exchanges, [:pipeline_response_p95],
+     nil},
+    {:pipeline_outbound, :pipeline_outbound_avg, :pipeline_exchanges, [:pipeline_outbound_p95],
      nil}
   ]
 
@@ -3324,7 +3333,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   defp accumulate(
          [:reactive_proxy, :pipelines, :exchange],
-         %{match_us: match, request_us: request, response_us: response},
+         %{match_us: match, request_us: request, response_us: response} = m,
          meta
        ) do
     with_tenant(meta, fn tenant_id ->
@@ -3333,6 +3342,13 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       MetricsAccumulator.histogram(tenant_id, :pipeline_match, match, shard)
       MetricsAccumulator.histogram(tenant_id, :pipeline_request, request, shard)
       MetricsAccumulator.histogram(tenant_id, :pipeline_response, response, shard)
+      # Part of request and response, not a fourth piece of the total.
+      MetricsAccumulator.histogram(
+        tenant_id,
+        :pipeline_outbound,
+        Map.get(m, :outbound_us, 0),
+        shard
+      )
 
       for %{id: pipeline_id, request_us: request_us, response_us: response_us} = cost <-
             Map.get(meta, :pipelines, []),

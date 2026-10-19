@@ -247,6 +247,40 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
 
   defp entry_time(_entry, acc), do: acc
 
+  @doc """
+  The time the applied pipelines' steps waited on calls outside the proxy,
+  in µs: each entry's `summary.outbound_us` (a Request step's calls, every
+  attempt and redirect, its failed ones too), over the same entries
+  `step_time/1` walks, a called pipeline's included. Part of the steps'
+  time, not added to it.
+  """
+  @spec outbound_time([map()]) :: non_neg_integer()
+  def outbound_time(pipelines) when is_list(pipelines) do
+    for %{execution_data: %{summary: %{steps: steps}}} <- pipelines,
+        step <- steps,
+        reduce: 0,
+        do: (acc -> entry_outbound(step, acc))
+  end
+
+  defp entry_outbound(entry, acc) when is_map(entry) do
+    acc =
+      case entry do
+        %{summary: %{outbound_us: us}} when is_integer(us) and us > 0 -> acc + us
+        _entry -> acc
+      end
+
+    acc = Enum.reduce(List.wrap(Map.get(entry, :calls)), acc, &entry_outbound/2)
+
+    Enum.reduce(@phases, acc, fn phase, acc ->
+      case Map.get(entry, phase) do
+        %{} = later -> entry_outbound(later, acc)
+        _none -> acc
+      end
+    end)
+  end
+
+  defp entry_outbound(_entry, acc), do: acc
+
   # The entry for the outcome's node, by path; a node the request phase did
   # not visit gets an entry of its own.
   defp put_outcome(steps, phase, outcome) do

@@ -55,7 +55,8 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
             step: nil,
             request: nil,
             response: nil,
-            cause: nil
+            cause: nil,
+            outbound_us: nil
 
   @type t :: %__MODULE__{
           type: String.t(),
@@ -69,7 +70,8 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
           step: %{String.t() => term()} | nil,
           request: %{String.t() => term()} | nil,
           response: %{String.t() => term()} | nil,
-          cause: t() | nil
+          cause: t() | nil,
+          outbound_us: non_neg_integer() | nil
         }
 
   # The most of a failed call's response body an error keeps.
@@ -286,9 +288,12 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
     end
   end
 
+  # `outbound_us` goes on the failed step's own summary (`Pipelines.Runner`),
+  # not on its error.
   defp flat_summary(error) do
     error
     |> Map.from_struct()
+    |> Map.delete(:outbound_us)
     |> Enum.reject(fn {_key, value} -> is_nil(value) end)
     |> Map.new()
   end

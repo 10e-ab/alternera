@@ -92,12 +92,16 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
   a held body's phase with decoding and encoding it. A streamed body, or
   a phase run without a span (On error), counts its steps' own time.
   Waiting for a held body is in none of them, nor is the execution's
-  recording.
+  recording. `outbound` is the part of `request` and `response` the steps
+  spent waiting on calls outside the proxy (a Request step's calls,
+  `Pipelines.StepOutcomes.outbound_time/1`): the called services' time, not
+  the proxy's. A row recorded before it existed reads it as nil.
   """
   @type pipeline_time :: %{
           match: non_neg_integer(),
           request: non_neg_integer(),
-          response: non_neg_integer()
+          response: non_neg_integer(),
+          outbound: non_neg_integer() | nil
         }
 
   @typedoc """
@@ -112,7 +116,11 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
     secrets: %{type: {:set, @secret_parts}, merge: :union, persist: true},
     body: %{type: {:set, @body_facts}, merge: :union, persist: true},
     test_kind: %{type: {:enum, [:mock, :spy]}, merge: :last, persist: true},
-    pipeline_time: %{type: {:map, [:match, :request, :response]}, merge: :last, persist: true},
+    pipeline_time: %{
+      type: {:map, [:match, :request, :response, :outbound]},
+      merge: :last,
+      persist: true
+    },
     pipeline_phase_us: %{
       type: {:map, [:request_body, :response, :response_body]},
       merge: :last,
@@ -276,7 +284,8 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
   (`pipeline_evaluation_time_us`), what the door spent on the later phases
   (`pipeline_phase_us`) and, for a phase without a span, its steps' own
   time from the execution data (`Pipelines.StepOutcomes.step_time/1`),
-  once every phase has run. Nothing when no pipeline applied.
+  and the part of it spent waiting on outbound calls
+  (`Pipelines.StepOutcomes.outbound_time/1`), once every phase has run. Nothing when no pipeline applied.
   """
   @spec put_pipeline_time(t()) :: t()
   def put_pipeline_time(%__MODULE__{pipelines_applied: true} = meta) do
@@ -289,7 +298,8 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
     put(meta, :pipeline_time, %{
       match: max(window - steps.request, 0),
       request: steps.request + phase.(:request_body),
-      response: phase.(:response) + phase.(:response_body)
+      response: phase.(:response) + phase.(:response_body),
+      outbound: StepOutcomes.outbound_time(meta.pipelines)
     })
   end
 

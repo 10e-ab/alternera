@@ -31,10 +31,16 @@ defmodule ReactiveProxy.Telemetry.PipelineMetricsTest do
     %{tenant: create_tenant(%{}), a: Ecto.UUID.generate(), b: Ecto.UUID.generate()}
   end
 
-  defp exchange(tenant_id, {match, request, response}, pipelines) do
+  defp exchange(tenant_id, times, pipelines) do
+    {match, request, response, outbound} =
+      case times do
+        {match, request, response} -> {match, request, response, 0}
+        {_match, _request, _response, _outbound} = four -> four
+      end
+
     :telemetry.execute(
       @exchange,
-      %{match_us: match, request_us: request, response_us: response},
+      %{match_us: match, request_us: request, response_us: response, outbound_us: outbound},
       %{tenant_id: tenant_id, pipelines: pipelines}
     )
   end
@@ -79,9 +85,12 @@ defmodule ReactiveProxy.Telemetry.PipelineMetricsTest do
 
   describe "a flush" do
     test "writes the tenant's pipeline columns and a row per pipeline", ctx do
-      exchange(ctx.tenant.id, {10, 100, 1_000}, [cost(ctx.a, 60, 700), cost(ctx.b, 20, 100, true)])
+      exchange(ctx.tenant.id, {10, 100, 1_000, 0}, [
+        cost(ctx.a, 60, 700),
+        cost(ctx.b, 20, 100, true)
+      ])
 
-      exchange(ctx.tenant.id, {30, 300, 3_000}, [cost(ctx.a, 200, 2_000)])
+      exchange(ctx.tenant.id, {30, 300, 3_000, 2_400}, [cost(ctx.a, 200, 2_000)])
       written(ctx.tenant.id, ctx.a)
       written(ctx.tenant.id, ctx.a)
       written(ctx.tenant.id, ctx.b)
@@ -93,6 +102,8 @@ defmodule ReactiveProxy.Telemetry.PipelineMetricsTest do
       assert row.pipeline_match_avg == 20.0
       assert row.pipeline_request_avg == 200.0
       assert row.pipeline_response_avg == 2_000.0
+      # Within request and response, weighted by every exchange, a call or not.
+      assert row.pipeline_outbound_avg == 1_200.0
       assert row.pipeline_executions_written == 3
       # Nothing but pipelines ran: the request counters are untouched.
       assert row.total_requests == 0

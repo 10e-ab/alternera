@@ -131,6 +131,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
         :pipeline_request_p95,
         :pipeline_response_avg,
         :pipeline_response_p95,
+        :pipeline_outbound_avg,
+        :pipeline_outbound_p95,
         :pipeline_executions_written,
         # Connection pools
         :pool_hosts_max,
@@ -443,6 +445,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricSnapshot do
     attribute :pipeline_request_p95, :float, default: 0.0, public?: true, constraints: [min: 0]
     attribute :pipeline_response_avg, :float, default: 0.0, public?: true, constraints: [min: 0]
     attribute :pipeline_response_p95, :float, default: 0.0, public?: true, constraints: [min: 0]
+    # The part of request and response the steps waited on outbound calls
+    # (`pipeline_time.outbound`): within them, not added to them.
+    attribute :pipeline_outbound_avg, :float, default: 0.0, public?: true, constraints: [min: 0]
+    attribute :pipeline_outbound_p95, :float, default: 0.0, public?: true, constraints: [min: 0]
 
     # Execution rows written (`[:reactive_proxy, :pipelines, :execution,
     # :written]`): the recording cost no per-exchange time carries.
