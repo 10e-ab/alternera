@@ -1,9 +1,9 @@
 defmodule ReactiveProxy.Pipelines.Nesting do
   @moduledoc """
   How a tenant's matched pipelines nest, as the save sees it (spec 059
-  part 2, FR-022, Q5, Q9): which pipelines can run inside a wrapper's
-  Continue, which wrap a pipeline, and which `provided` values each reads
-  and writes.
+  part 2, FR-022, Q5, Q9, Q10): which pipelines can run inside a
+  wrapper's Continue, which wrap a pipeline, and which wrapper parameters
+  each fills.
 
   `classify/2` compares a wrapper's match with a candidate's, pair by
   pair, deciding what is cheap to decide:
@@ -24,22 +24,19 @@ defmodule ReactiveProxy.Pipelines.Nesting do
   authority (`Pipelines.Runner`); the save warns only about `:matches`.
 
   `endpoint?/1` says whether a pipeline makes the response (its own
-  Implementation, or an Upstream), not a Continue. `provides/1` and
-  `provided_writes/2` are the `provided` names a pipeline's To rows (and
-  a step's `target`) write; `provided_reads/2` the ones its nodes read (a
-  `provided` location, `${provided.<name>}`, a `provided` condition, Lua
-  `provided.<name>`).
+  Implementation, or an Upstream), not a Continue. `fills/1` and
+  `wrapper_writes/2` are the wrapper parameters a pipeline's To rows (and
+  a step's `target`) write, `{"in": "wrapper", "name": …}`. A wrapper
+  reads its own as `input` (`Pipelines.CallInputs`).
   """
 
   alias ReactiveProxy.HostPattern
+  alias ReactiveProxy.Pipelines.Declarations
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Matcher
   alias ReactiveProxy.Pipelines.Node
-  alias ReactiveProxy.Plugins.Script.Reads
 
   @type class :: :matches | :may_match | :never
-
-  @template ~r/\$\{provided\.([A-Za-z_][A-Za-z0-9_]{0,63})(?:\.[^}]*)?\}/
 
   @doc "How `candidate` relates to `wrapper`'s match (see the module doc)."
   @spec classify(map(), map()) :: class()
@@ -205,7 +202,7 @@ defmodule ReactiveProxy.Pipelines.Nesting do
   @doc """
   The endpoints among `pipelines` that can run inside `wrapper`'s
   Continue (enabled, after it in cascade order, not `:never`), in cascade
-  order, each `%{pipeline, class, endpoint?: true, provides}`.
+  order, each `%{pipeline, class, endpoint?: true, fills}`.
   """
   @spec inner(map(), [map()]) :: [map()]
   def inner(wrapper, pipelines) do
@@ -218,7 +215,7 @@ defmodule ReactiveProxy.Pipelines.Nesting do
           []
 
         class ->
-          [%{pipeline: candidate, class: class, endpoint?: true, provides: provides(candidate)}]
+          [%{pipeline: candidate, class: class, endpoint?: true, fills: fills(candidate)}]
       end
     end)
   end
@@ -226,7 +223,8 @@ defmodule ReactiveProxy.Pipelines.Nesting do
   @doc """
   The pipelines among `pipelines` with a Continue that can wrap
   `pipeline` (enabled, before it in cascade order, not `:never`), in
-  cascade order, each `%{pipeline, class, expects}`.
+  cascade order, each `%{pipeline, class, parameters}` (its wrapper
+  parameters).
   """
   @spec wrappers(map(), [map()]) :: [map()]
   def wrappers(pipeline, pipelines) do
@@ -236,9 +234,20 @@ defmodule ReactiveProxy.Pipelines.Nesting do
     |> Enum.flat_map(fn wrapper ->
       case classify(wrapper, pipeline) do
         :never -> []
-        class -> [%{pipeline: wrapper, class: class, expects: Map.get(wrapper, :expects) || []}]
+        class -> [%{pipeline: wrapper, class: class, parameters: wrapper_parameters(wrapper)}]
       end
     end)
+  end
+
+  @doc """
+  A pipeline's wrapper parameters (kind `wrapper`), in order: the ones
+  the compiler embedded (`:wrapper_parameters`, a compiled pipeline has no
+  `:parameters`), else read from its declaration.
+  """
+  @spec wrapper_parameters(map()) :: [map()]
+  def wrapper_parameters(pipeline) do
+    Map.get(pipeline, :wrapper_parameters) ||
+      Declarations.wrapper_parameters(Map.get(pipeline, :parameters))
   end
 
   defp enabled?(pipeline), do: Map.get(pipeline, :enabled) != false
@@ -258,53 +267,32 @@ defmodule ReactiveProxy.Pipelines.Nesting do
 
   defp order(pipeline), do: {Map.get(pipeline, :priority) || 100, Map.get(pipeline, :name) || ""}
 
-  # -- provided reads and writes -------------------------------------------------
+  # -- wrapper parameters written ------------------------------------------------
 
-  @doc "The `provided` names `pipeline`'s nodes write, sorted."
-  @spec provides(map()) :: [String.t()]
-  def provides(pipeline) do
+  @doc "The wrapper parameters `pipeline`'s nodes write, sorted."
+  @spec fills(map()) :: [String.t()]
+  def fills(pipeline) do
     Flow.keys()
-    |> Enum.flat_map(&provided_writes(Flow.get(pipeline, &1), &1))
+    |> Enum.flat_map(&wrapper_writes(Flow.get(pipeline, &1), &1))
     |> Enum.flat_map(fn {_node, names} -> names end)
     |> Enum.uniq()
     |> Enum.sort()
   end
 
   @doc """
-  The `provided` names each node of `nodes` writes itself (a To row's
+  The wrapper parameters each node of `nodes` writes itself (a To row's
   `to`, a step's `target`), as `{node, names}` for the nodes that write
   any, depth first; `node` is the node's id or its path under `section`.
   """
-  @spec provided_writes([map()], atom() | String.t()) :: [{String.t(), [String.t()]}]
-  def provided_writes(nodes, section) do
+  @spec wrapper_writes([map()], atom() | String.t()) :: [{String.t(), [String.t()]}]
+  def wrapper_writes(nodes, section) when is_list(nodes) do
     nodes
-    |> own_nodes(section)
+    |> Node.walk(section, fn node, path -> {Node.id(node) || path, own(node)} end)
     |> Enum.map(fn {id, own} -> {id, own |> writes() |> Enum.uniq() |> Enum.sort()} end)
     |> Enum.reject(fn {_id, names} -> names == [] end)
   end
 
-  @doc """
-  The `provided` names each node of `nodes` reads itself, as
-  `provided_writes/2` lists them, with the node's path:
-  `{node, path, names}`.
-  """
-  @spec provided_reads([map()], atom() | String.t()) ::
-          [{String.t(), String.t(), [String.t()]}]
-  def provided_reads(nodes, section) when is_list(nodes) do
-    nodes
-    |> Node.walk(section, fn node, path -> {Node.id(node) || path, path, own(node)} end)
-    |> Enum.map(fn {id, path, own} ->
-      {id, path, own |> reads() |> Enum.uniq() |> Enum.sort()}
-    end)
-    |> Enum.reject(fn {_id, _path, names} -> names == [] end)
-  end
-
-  def provided_reads(_other, _section), do: []
-
-  defp own_nodes(nodes, section) when is_list(nodes),
-    do: Node.walk(nodes, section, fn node, path -> {Node.id(node) || path, own(node)} end)
-
-  defp own_nodes(_other, _section), do: []
+  def wrapper_writes(_other, _section), do: []
 
   # What a node holds itself: a step whole, a container's conditions.
   defp own(node) when is_map(node) do
@@ -322,7 +310,7 @@ defmodule ReactiveProxy.Pipelines.Nesting do
 
   defp writes(%{} = map) when not is_struct(map) do
     Enum.flat_map(map, fn
-      {key, %{"in" => "provided", "name" => name}}
+      {key, %{"in" => "wrapper", "name" => name}}
       when key in ["to", "target"] and is_binary(name) ->
         [String.trim(name)]
 
@@ -333,31 +321,4 @@ defmodule ReactiveProxy.Pipelines.Nesting do
 
   defp writes(list) when is_list(list), do: Enum.flat_map(list, &writes/1)
   defp writes(_other), do: []
-
-  defp reads(%{"plugin" => "script", "settings" => %{"source" => source} = settings} = step)
-       when is_binary(source) do
-    lua = for "provided." <> name <- Reads.analyse(source).fields, do: name
-    lua ++ reads(Map.put(step, "settings", Map.delete(settings, "source")))
-  end
-
-  defp reads(%{"type" => "provided", "name" => name} = condition) when is_binary(name),
-    do: [String.trim(name) | reads(Map.drop(condition, ["type", "name"]))]
-
-  defp reads(%{} = map) when not is_struct(map) do
-    Enum.flat_map(map, fn
-      {key, %{"in" => "provided"}} when key in ["to", "target"] -> []
-      {_key, %{"in" => "provided", "name" => name}} when is_binary(name) -> [String.trim(name)]
-      {_key, value} -> reads(value)
-    end)
-  end
-
-  defp reads(list) when is_list(list), do: Enum.flat_map(list, &reads/1)
-
-  defp reads(text) when is_binary(text) do
-    if String.contains?(text, "${provided."),
-      do: Regex.scan(@template, text, capture: :all_but_first) |> Enum.map(&hd/1),
-      else: []
-  end
-
-  defp reads(_other), do: []
 end

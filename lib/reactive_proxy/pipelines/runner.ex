@@ -154,6 +154,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.Pipelines.Declarations
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Matcher
+  alias ReactiveProxy.Pipelines.Nesting
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.PathParams
   alias ReactiveProxy.Pipelines.Runner.Error
@@ -617,7 +618,30 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp put_scope(view, frame),
     do: view |> Map.put(:steps, scope_outputs(frame)) |> Map.put(:input, call_input(frame))
 
-  defp call_input(frame), do: Map.get(frame.ex, :input)
+  # A frame's inputs: those of the call it runs in, else, in a matched
+  # wrapper, its wrapper parameters as the pipelines inside it wrote them
+  # (spec 059 Q10). On the response side they are worked out once when
+  # the frame is made (`new_frame/4`); the request side keeps its
+  # variables on the message, so there they are worked out on the read.
+  # Either way they stay on the frame, never on the exchange, so no other
+  # pipeline reads them.
+  defp call_input(frame) do
+    case {Map.get(frame.ex, :input), frame.phase} do
+      {nil, :request} -> wrapper_input(frame.pipeline, frame_vars(frame))
+      {nil, _phase} -> Map.get(frame, :wrapper_input)
+      {inputs, _phase} -> inputs
+    end
+  end
+
+  defp wrapper_input(pipeline, vars) do
+    case wrapper_parameters(pipeline) do
+      [] ->
+        nil
+
+      parameters ->
+        Declarations.wrapper_input(parameters, Location.wrapper_values(%{vars: vars || %{}}))
+    end
+  end
 
   defp put_scope_outputs(ex, key, step_id, values) do
     steps = Map.get(ex, :steps) || %{}
@@ -2728,7 +2752,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp unwind([{pipeline, index} | rest] = items, st) do
     st = record_pivot(st, pipeline, index)
 
-    case check_expects(st, pipeline, index) do
+    case check_wrapper(st, pipeline, index) do
       {:ok, st} ->
         {status, value, frame} = walk_side(pipeline, st)
         st = absorb(st, index, frame)
@@ -2759,49 +2783,45 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   # When the response comes back through a wrapper's Continue from an
-  # endpoint inside it that provides any of the values the wrapper
-  # expects, each expected value is held to its declaration
-  # (`Declarations.check_provided/4`) in the response head phase, before
-  # the wrapper's response side runs: a required one missing or a value
-  # that does not convert fails the Continue with `input_error`; the
-  # converted values replace the provided ones. An endpoint that provides
-  # none of them (a catch-all) is not checked (Q9).
-  defp check_expects(%{phase: :response, endpoint: {endpoint, at}} = st, pipeline, index)
+  # endpoint inside it that fills any of the wrapper's wrapper parameters,
+  # each is held to its declaration (`Declarations.check_wrapper/4`) in
+  # the response head phase, before the wrapper's response side runs: a
+  # required one missing or a value that does not convert fails the
+  # Continue with `input_error`. An endpoint that fills none of them (a
+  # catch-all) is not checked (Q9). The wrapper reads them as `input`
+  # (`call_input/1`).
+  defp check_wrapper(%{phase: :response, endpoint: {endpoint, at}} = st, pipeline, index)
        when at > index do
-    expects = Map.get(pipeline, :expects) || []
+    wrapper = wrapper_parameters(pipeline)
 
-    if expects != [] and match?(%{kind: :continue}, pivot(pipeline)) and
-         provides_any?(endpoint, expects),
-       do: hold_provided(st, pipeline, endpoint, expects),
-       else: {:ok, st}
-  end
+    if wrapper != [] and match?(%{kind: :continue}, pivot(pipeline)) and
+         fills_any?(endpoint, wrapper) do
+      written = Location.wrapper_values(%{vars: st.ex.vars}) || %{}
+      name = name_of(pipeline)
 
-  defp check_expects(st, _pipeline, _index), do: {:ok, st}
+      case Declarations.check_wrapper(wrapper, written, name, name_of(endpoint)) do
+        :ok ->
+          {:ok, st}
 
-  defp hold_provided(st, pipeline, endpoint, expects) do
-    provided = Location.provided(%{vars: st.ex.vars}) || %{}
-    wrapper = name_of(pipeline)
-
-    case Declarations.check_provided(expects, provided, wrapper, name_of(endpoint)) do
-      {:ok, ^provided} ->
-        {:ok, st}
-
-      {:ok, converted} ->
-        vars = Map.put(st.ex.vars, Location.provided_key(), converted)
-        {:ok, %{st | ex: %{st.ex | vars: vars}}}
-
-      {:error, message} ->
-        Logger.warning("Pipeline #{wrapper}: #{message}")
-        {:error, continue_error(pipeline, message)}
+        {:error, message} ->
+          Logger.warning("Pipeline #{name}: #{message}")
+          {:error, continue_error(pipeline, message)}
+      end
+    else
+      {:ok, st}
     end
   end
 
+  defp check_wrapper(st, _pipeline, _index), do: {:ok, st}
+
   defp name_of(pipeline), do: Map.get(pipeline, :name) || pipeline_id(pipeline)
 
-  defp provides_any?(endpoint, expects) do
-    provides = Map.get(endpoint, :provides) || []
-    Enum.any?(Declarations.names(expects), &(&1 in provides))
+  defp fills_any?(endpoint, wrapper) do
+    fills = Map.get(endpoint, :fills) || []
+    Enum.any?(Declarations.names(wrapper), &(&1 in fills))
   end
+
+  defp wrapper_parameters(pipeline), do: Nesting.wrapper_parameters(pipeline)
 
   defp continue_error(pipeline, message) do
     pivot = pivot(pipeline) || %{}
@@ -3425,6 +3445,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # ── the walk ───────────────────────────────────────────────────────────
 
   defp new_frame(pipeline, phase, section, exchange) do
+    exchange = normalize_exchange(exchange)
+
     %{
       pipeline: pipeline,
       phase: phase,
@@ -3432,7 +3454,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
       msg: nil,
       body: nil,
       content_type: nil,
-      ex: exchange |> normalize_exchange() |> own_path_params(pipeline),
+      ex: own_path_params(exchange, pipeline),
+      wrapper_input: if(phase != :request, do: wrapper_input(pipeline, exchange.vars)),
       directives: %{},
       outcomes: [],
       scope: pipeline_id(pipeline) || "",
@@ -5170,7 +5193,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
             body: sub.body,
             content_type: sub.content_type,
             directives: merge_directives([frame.directives, sub.directives]),
-            ex: sub.ex |> Map.put(:call_depth, depth) |> Map.put(:input, call_input(frame))
+            ex:
+              sub.ex |> Map.put(:call_depth, depth) |> Map.put(:input, Map.get(frame.ex, :input))
         },
         caller_params
       )

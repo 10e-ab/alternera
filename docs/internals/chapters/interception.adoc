@@ -1406,24 +1406,34 @@ the layers in `run_response_phase/4`, which `run_response/3`,
   (`answered_own?/1`, true for a stop marked `own: true`, which
   `building_answer/2` gives). A Respond in Before, and an On error's
   answer, leave it false;
-* a wrapper's expected values (spec 059 part 2, its `expects`) are held
-  to their declaration in the response head phase, as `unwind/2` reaches
-  the wrapper and before its response side runs (`check_expects/3`).
+* a wrapper's wrapper parameters (spec 059 part 2 and Q10, its
+  `parameters` of kind `wrapper`) are held to their declaration in the
+  response head phase, as `unwind/2` reaches the wrapper and before its
+  response side runs (`check_wrapper/3`).
   `run_response_phase/4` finds the endpoint once (`endpoint/2`): the
   pipeline named by `answered_at` when `answered_own` is set, else the
   innermost applied pipeline when its pivot is an Upstream; none for an
   answer from a step before a pivot, from On error, or from the upstream
   or the codec behind a Continue. The check runs only for a wrapper whose
   pivot is a Continue, outside that endpoint, and only when the
-  endpoint's `provides` (`Nesting.provides/1`, the `provided` names its
-  To rows write, put on each pipeline by `Engine`'s cache and embedded by
-  the compiler) names one of the expected values, so a catch-all that
-  provides none passes as it is. `Declarations.check_provided/4`
-  converts each value to its type, and the converted values replace the
-  provided ones; a required one missing or one that does not convert is
-  an `input_error` attributed to the wrapper's Continue, which
-  `surface/4` takes from the wrapper itself outward: a catch around the
-  Continue, else On error from the wrapper out.
+  endpoint's `fills` (`Nesting.fills/1`, the wrapper parameters its To
+  rows write, put on each pipeline by `Engine`'s cache and embedded by
+  the compiler beside the pipeline's own `wrapper_parameters`) names one
+  of them, so a catch-all that fills none passes as it is.
+  `Declarations.check_wrapper/4` only checks: a required one missing or
+  one that does not convert to its type is an `input_error` attributed
+  to the wrapper's Continue, which `surface/4` takes from the wrapper
+  itself outward: a catch around the Continue, else On error from the
+  wrapper out. The written values stay as written; each wrapper reads
+  them through `call_input/1`, which, for a frame with no call input,
+  gives the frame's pipeline's wrapper parameters
+  (`Declarations.wrapper_input/2`: converted to the parameter's type,
+  else its default). On the response side `new_frame/4` works them out
+  once from the exchange's variables and keeps them on the frame
+  (`:wrapper_input`); the request side keeps its variables on the
+  message, so there they are worked out on each read. Nothing is left on
+  the exchange for another pipeline, and two wrappers that declare one
+  name as different types each read their own.
 
 The request body phase runs forward over the applied pipelines as
 before.
@@ -1518,11 +1528,15 @@ within it is then read, `CallInputs.read_bodies/1`). A row marked
 `omit_empty` is left out when its value is `""` (`CallInputs.resolve/2`),
 and a `from` location that reads nothing always is. A callee that
 declares parameters (its `parameters` attribute, carried in the cached
-pipeline map) has them bound next (`Declarations.bind/3` in
-`run_callee/5`): an undeclared name, a missing required one or a value
-that does not convert to its type (`Declarations.convert/2`) fails the
-Call step with `input_error` before the callee's frame exists, and an
-omitted optional one gets its default. The bound inputs are measured
+pipeline map) has its call parameters bound next (`Declarations.bind/3`
+in `run_callee/5`): an undeclared name, a wrapper parameter, a missing
+required one or a value that does not convert to its type
+(`Declarations.convert/2`) fails the Call step with `input_error` before
+the callee's frame exists, and an omitted optional one gets its default.
+A call skips the callee's pivot, so nothing fills a called wrapper's
+wrapper parameters: `bind/3` adds the defaults of those that have one,
+and the rest read as missing (`call_input/1` returns the call's
+inputs). The bound inputs are measured
 against the cap again, so a default or a converted value is held to it
 too (the save refuses a default over `Location.max_var_bytes/0`). `pipeline.call` goes through the
 same function, so a script's table is bound the same way. Each phase
@@ -1577,8 +1591,9 @@ declares nothing, about an input it reads (`CallInputs.refs/1`) that no
 Call step calling it passes (`Callers.passed_inputs/1`; a script caller
 passes a table it cannot read, so then it says nothing). Its
 `check_calls/3` reads the callees' names and parameters with their ids:
-a Call step that passes a name its callee does not declare is refused,
-one that omits a required parameter is a warning. `ValidateDeclarations`,
+a Call step that passes a name its callee does not declare, or one of
+its wrapper parameters, is refused, one that omits a required call
+parameter is a warning. `ValidateDeclarations`,
 the change after it, checks the declaration (`Declarations.errors/1`,
 refused on the `parameters` field), stores it normalized, refuses a
 node of a declaring pipeline that reads an undeclared input
@@ -1588,7 +1603,30 @@ step reads and, per calling step (`Callers.call_sites/1`), about one
 that omits a required parameter or passes an undeclared name. It runs
 on a write that changes the parameters or a section, and puts the
 save's warnings on the record's metadata (`:warnings`), which
-`create_pipeline` and `update_pipeline` return. A module compiled before these settings
+`create_pipeline` and `update_pipeline` return. For wrapper parameters
+it also refuses them on a pipeline whose pivot is not a Continue, a read
+of one before the Continue (`CallInputs.node_refs_at/2`: a node outside
+After and On error and not under a `catch:` of the Implementation), an
+After step writing one on or after a response body step, and, against
+the tenant's other pipelines read once (`Pipelines.Nesting`), a write no
+wrapper that matches or may match declares; it warns about required
+wrapper parameters an endpoint that matches does not fill and about two
+wrappers declaring one name as different types. That part also runs on
+every save of a pipeline that declares wrapper parameters, and on a
+match change of one that fills any. A Script whose Lua still indexes the
+global `provided` is refused on a section change too
+(`WrapperUpgrade.indexes_lua_global?/2`): that global went with Q10 and
+the script would fail on every run. The import upgrades a pipeline
+written before Q10 with `Pipelines.WrapperUpgrade.upgrade/1` (beside
+`Flow.from_legacy/3` in `Importer`'s `to_flow/2`): `expects` become
+wrapper parameters, `provided` targets `wrapper`, `provided` reads
+`input`, and Lua's `provided` global `input` where a script indexes it,
+never in a string, a comment or a field, nor in a script that declares
+its own; the migration `PipelineWrapperParameters` holds a frozen copy of
+the same rules for the stored pipelines and their editing drafts. A
+recording made before the migration holds the values under
+`"@provided"`; the execution view and `PreviewInputs` read it as
+`"@wrapper"` (`Location.with_legacy_wrapper_key/1`). A module compiled before these settings
 existed holds Call options without `inputs` and `targets`, which run as
 none.
 
@@ -2014,17 +2052,17 @@ recorded whole, a Configuration step's `large_body_recording` where the
 
 A Transform or Script step can read and write other places of the
 exchange than the message its phase hands it, and a value set on the
-request can be read on the response. A value an inner pipeline provides
-to the wrappers around it (`:provided`, spec 059 part 2) is held in the
-variables under the key `"@provided"` (`Location.provided_key/0`), a map
-of name to value that no variable name can address, so it travels with
-the variables (on the request through the request phases, in the
-exchange after) and is recorded with them; `Location.read/2` and
-`write/3` read and write it by name (a write whole, the whole map held
-to the variable cap as one variable), `Matcher`'s `provided` condition
-and `${provided.<name>}` (`HttpUtils`, in the last pass with
-`${input.…}`) read it from the variables, and a Script's `vars` table
-leaves the key out while its `provided` global holds the map. `Plugins.Location` names those
+request can be read on the response. What an inner pipeline writes to
+the wrapper parameters of the wrappers around it (`:wrapper`, spec 059
+part 2 and Q10, write only) is held in the variables under the key
+`"@wrapper"` (`Location.wrapper_key/0`), a map of name to value that no
+variable name can address, so it travels with the variables (on the
+request through the request phases, in the exchange after) and is
+recorded with them; `Location.write/3` writes it by name (whole, the
+whole map held to the variable cap as one variable), and a read of it
+is refused. A wrapper reads it as `input` (`Runner`'s `call_input/1`),
+so the `input` location, condition, `${input.<name>}` and Lua's `input`
+reach it, and a Script's `vars` table leaves the key out. `Plugins.Location` names those
 places: a parsed location is `%{in: kind, name: n}` for `:query`,
 `:request_headers`, `:response_headers` and `:vars`, and `%{in: kind,
 path: segments | nil}` for `:request_body` and `:response_body` (nil is
@@ -4446,12 +4484,12 @@ listed and never put in. The editor reads them once with the exchange,
 lists them in the panel's Inputs block, and lets the viewer type over an
 unmasked one for the session; `PreviewInputs.parse/2` reads a typed value
 back as text when the recorded one was a string, as JSON otherwise. The
-provided values (`"@provided"` in the variables, spec 059 part 2) are
-left out of `start` and listed in `inner` one per name as
-`provided.<name>` (an entry with `:provided` set); `values/2` puts them
-and their edits back under `vars["@provided"][name]`. For a pipeline
+values written to wrapper parameters (`"@wrapper"` in the variables,
+spec 059 Q10) are left out of `start` and listed in `inner` one per name
+as `wrapper.<name>` (an entry with `:wrapper` set); `values/2` puts them
+and their edits back under `vars["@wrapper"][name]`. For a pipeline
 another calls, `PreviewInputs.parameters/2` (`load_parameters/4` on the
-same executions) gives one field per declared parameter, or per input the
+same executions) gives one field per declared call parameter, or per input the
 steps read when nothing is declared, started from the `inputs` of the
 last Call step entry naming the pipeline, at any depth of the summaries
 (a Call outcome records the inputs after binding, `with_calls/2`, cut and
@@ -4466,9 +4504,9 @@ body. The call binds the values (a failure is the Call's `input_error`),
 runs Before, own steps and After with the pivot skipped, and its result,
 a Return's value or the last producing step's output, is the preview's
 response; the steps listed are the Call outcome's `calls`.
-`:inputs`' `provided` goes in with `inner`, under the provided key. `VarRefs` never
-names the key, and a step's recorded variables show it as
-`provided.<name>` entries.
+`:inputs`' `wrapper_values` goes in with `inner`, under the same key.
+`VarRefs` never names the key, and a step's recorded variables show it
+as `wrapper.<name>` entries.
 
 The `step=<step id>` URL parameter on `/pipelines/:id/edit` brings one
 step into view for the viewer who opened the link. `PipelinesLive.Index`

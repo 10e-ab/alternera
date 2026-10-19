@@ -325,7 +325,9 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
     do: changeset
 
   defp check_call_parameters(changeset, section, step, target, callee) do
-    declared = Declarations.names(callee.parameters)
+    calls = Declarations.call_parameters(callee.parameters)
+    declared = Declarations.names(calls)
+    wrapper = Declarations.names(Declarations.wrapper_parameters(callee.parameters))
     callee_label = "#{callee.name} (#{target})"
 
     passes =
@@ -337,15 +339,19 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
       passes
       |> Enum.reject(&(&1 in declared))
       |> Enum.reduce(changeset, fn input, acc ->
-        Ash.Changeset.add_error(acc,
-          field: String.to_existing_atom(section),
-          message:
-            "#{section} step #{step["id"]}: #{callee_label} takes no parameter #{input} " <>
-              "(declared: #{Enum.join(declared, ", ")})"
-        )
+        message =
+          if input in wrapper,
+            do:
+              "#{section} step #{step["id"]}: #{input} is a wrapper parameter of " <>
+                "#{callee_label}: the pipelines inside it fill it, not a caller",
+            else:
+              "#{section} step #{step["id"]}: #{callee_label} takes no parameter #{input} " <>
+                Declarations.declared_note(declared)
+
+        Ash.Changeset.add_error(acc, field: String.to_existing_atom(section), message: message)
       end)
 
-    case Enum.reject(Declarations.required(callee.parameters), &(&1 in passes)) do
+    case Enum.reject(Declarations.required(calls), &(&1 in passes)) do
       [] ->
         changeset
 

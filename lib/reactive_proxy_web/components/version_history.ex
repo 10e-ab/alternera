@@ -436,6 +436,9 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
   # a super admin had disabled, and the `Tenant` policy now refuses the whole
   # restore for anyone else if it is in the changes.
   defp restore_skips?(ReactiveProxy.Accounts.Tenant, "disabled"), do: true
+  # A version recorded before spec 059 Q10 holds a wrapper's expected
+  # values apart; they are wrapper parameters now, in `parameters`.
+  defp restore_skips?(ReactiveProxy.Pipelines.Pipeline, "expects"), do: true
   defp restore_skips?(_resource_module, _key), do: false
 
   defp apply_restore(socket, changes) do

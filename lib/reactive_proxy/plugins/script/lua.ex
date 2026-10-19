@@ -204,7 +204,6 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
           optional(:error) => map() | nil,
           optional(:steps) => map(),
           optional(:input) => map(),
-          optional(:provided) => map(),
           optional(:call) => %{pid: pid(), ref: reference()} | nil,
           optional(:tenant_vars) => TenantVars.scope() | nil,
           optional(:allow_secret?) => boolean(),
@@ -374,13 +373,10 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
     {steps, st} = steps_table(Map.get(env, :steps) || %{}, st, markers)
     {:ok, st} = :luerl.set_table_keys(["steps"], steps, st)
     # `input`: the inputs of the call the pipeline runs in
-    # (`Pipelines.CallInputs`), empty outside one.
+    # (`Pipelines.CallInputs`), or a wrapper's wrapper parameters; empty
+    # when none.
     {input, st} = to_lua(json_object(Map.get(env, :input) || %{}), st, markers)
     {:ok, st} = :luerl.set_table_keys(["input"], input, st)
-    # `provided`: the values the pipelines inside a wrapper provided
-    # (`Plugins.Location`'s `:provided`), empty when none.
-    {provided, st} = to_lua(json_object(Map.get(env, :provided) || %{}), st, markers)
-    {:ok, st} = :luerl.set_table_keys(["provided"], provided, st)
 
     # The error a catch or On error handles; `error` is Lua's own function.
     {err, st} =
@@ -934,11 +930,8 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
     {res, st} = if env.res, do: message_table(env.res, st, markers), else: {nil, st}
     {:ok, st} = :luerl.set_table_keys(["res"], res, st)
     vars = env.vars || %{}
-    provided = Map.get(env, :provided) || Map.get(vars, Location.provided_key()) || %{}
-    {lua_vars, st} = to_lua(json_object(Map.delete(vars, Location.provided_key())), st, markers)
+    {lua_vars, st} = to_lua(json_object(Map.delete(vars, Location.wrapper_key())), st, markers)
     {:ok, st} = :luerl.set_table_keys(["vars"], lua_vars, st)
-    {provided, st} = to_lua(json_object(provided), st, markers)
-    {:ok, st} = :luerl.set_table_keys(["provided"], provided, st)
     put_incoming(env, st)
   end
 

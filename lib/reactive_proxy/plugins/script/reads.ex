@@ -28,9 +28,8 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
   set `steps_unknown`: the script may read any step's output. It does not
   make the result `unknown`: reading a step output reads no body.
   `input.<name>` and `input["<name>"]`, an input of a called pipeline
-  (`Pipelines.CallInputs`), are recorded as `"input.<name>"`, and
-  `provided.<name>`, a value the pipelines inside a wrapper provided, as
-  `"provided.<name>"`.
+  (`Pipelines.CallInputs`) or a wrapper's wrapper parameter, are
+  recorded as `"input.<name>"`.
 
   The result is plain data, part of the step's prepared settings: the
   compiler embeds it, and no request parses anything.
@@ -299,19 +298,6 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
     acc =
       case first_field(suffix) do
         {:ok, name} -> record(acc, "input.#{name}")
-        :error -> acc
-      end
-
-    walk_suffix(suffix, acc)
-  end
-
-  # `provided.name…` / `provided["name"]…`: a value the pipelines inside
-  # a wrapper provided (`Plugins.Location`'s `:provided`), for the save's
-  # check of what the wrapper reads.
-  defp walk({:., _line, {:NAME, _name_line, "provided"}, suffix}, acc) do
-    acc =
-      case first_field(suffix) do
-        {:ok, name} -> record(acc, "provided.#{name}")
         :error -> acc
       end
 

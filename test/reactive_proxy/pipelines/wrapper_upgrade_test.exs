@@ -1,0 +1,118 @@
+defmodule ReactiveProxy.Pipelines.WrapperUpgradeTest do
+  @moduledoc """
+  `Pipelines.WrapperUpgrade` (spec 059 Q10): a pipeline written before
+  wrapper parameters is upgraded (expected values become parameters of
+  kind `wrapper`, the `provided` location `wrapper` when written and
+  `input` when read), and Lua's `provided` global is renamed only where
+  a script indexes it: never in a string, a comment or a field, and not
+  in a script that declares its own.
+  """
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.Pipelines.WrapperUpgrade
+
+  defp rename(source), do: WrapperUpgrade.rename_lua_global(source, "provided", "input")
+
+  describe "rename_lua_global/3" do
+    test "an indexed global is renamed" do
+      assert rename("for _, d in ipairs(provided.health or {}) do end") ==
+               "for _, d in ipairs(input.health or {}) do end"
+
+      assert rename(~S|local p = provided["path"]|) == ~S|local p = input["path"]|
+      assert rename("return 'a' .. provided . path") == "return 'a' .. input . path"
+    end
+
+    test "strings, comments and fields are left as they are" do
+      for source <- [
+            ~S|return "Not provided."|,
+            "return 'x provided.y'",
+            "-- provided.x",
+            "--[[ provided.a ]] return 1",
+            "local s = [==[ provided.c ]==]",
+            "t.provided.x = 1",
+            "if provided == nil then end"
+          ] do
+        assert rename(source) == source, source
+      end
+    end
+
+    test "a script that declares or assigns its own is left as it is" do
+      for source <- ["local provided = {}; provided.x = 1", "provided = {}; return provided.x"] do
+        assert rename(source) == source, source
+      end
+    end
+
+    test "indexes_lua_global?/2" do
+      assert WrapperUpgrade.indexes_lua_global?("return provided.x", "provided")
+      refute WrapperUpgrade.indexes_lua_global?(~S|return "provided.x"|, "provided")
+      refute WrapperUpgrade.indexes_lua_global?(nil, "provided")
+    end
+  end
+
+  test "upgrade/1 turns an old wrapper and endpoint into wrapper parameters" do
+    wrapper = %{
+      "name" => "health",
+      "parameters" => [%{"name" => "region"}],
+      "expects" => [%{"name" => "health", "type" => "json", "required" => true}],
+      "after" => [
+        %{
+          "id" => "s",
+          "plugin" => "script",
+          "settings" => %{
+            "source" => "return json.encode(provided.health)",
+            "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "x"}}]
+          }
+        },
+        %{
+          "type" => "choice",
+          "id" => "c",
+          "branches" => [
+            %{"when" => [%{"type" => "provided", "name" => "health"}], "steps" => []}
+          ]
+        },
+        %{
+          "id" => "r",
+          "plugin" => "rewrite",
+          "settings" => %{
+            "value" => "${provided.health}",
+            "from" => %{"in" => "provided", "name" => "health", "path" => "a"}
+          }
+        }
+      ]
+    }
+
+    upgraded = WrapperUpgrade.upgrade(wrapper)
+
+    refute Map.has_key?(upgraded, "expects")
+
+    assert upgraded["parameters"] == [
+             %{"name" => "region"},
+             %{"name" => "health", "type" => "json", "required" => true, "kind" => "wrapper"}
+           ]
+
+    [script, choice, rewrite] = upgraded["after"]
+    assert script["settings"]["source"] == "return json.encode(input.health)"
+    assert [%{"when" => [%{"type" => "input", "name" => "health"}]}] = choice["branches"]
+    assert rewrite["settings"]["value"] == "${input.health}"
+    assert rewrite["settings"]["from"] == %{"in" => "input", "name" => "health", "path" => "a"}
+
+    endpoint = %{
+      "implementation" => [
+        %{
+          "id" => "s",
+          "plugin" => "script",
+          "settings" => %{
+            "targets" => [
+              %{"output" => "body", "to" => %{"in" => "provided", "name" => "health"}}
+            ],
+            "target" => %{"in" => "provided", "name" => "path", "path" => "x"}
+          }
+        }
+      ]
+    }
+
+    [step] = WrapperUpgrade.upgrade(endpoint)["implementation"]
+    assert [%{"to" => %{"in" => "wrapper", "name" => "health"}}] = step["settings"]["targets"]
+    assert step["settings"]["target"] == %{"in" => "wrapper", "name" => "path"}
+  end
+end

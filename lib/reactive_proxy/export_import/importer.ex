@@ -18,6 +18,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
   alias ReactiveProxy.Pipelines.SiteUpstream
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Pipelines.TenantVars
+  alias ReactiveProxy.Pipelines.WrapperUpgrade
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Testing.Test, as: TestResource
   alias ReactiveProxy.Testing.TestMasking
@@ -127,7 +128,9 @@ defmodule ReactiveProxy.ExportImport.Importer do
   # hand) is converted with the migration's rule (`Flow.from_legacy/3`),
   # its host matched against this tenant's reverse sites
   # (`Pipelines.SiteUpstream`). The row it took is kept beside it for the
-  # preview's warning (`flow_warnings/1`) and never written.
+  # preview's warning (`flow_warnings/1`) and never written. A pipeline
+  # written before spec 059 Q10 (a wrapper's `expects`, the `provided`
+  # location) is upgraded to wrapper parameters (`WrapperUpgrade.upgrade/1`).
   @conversion_key "__flow_conversion"
 
   defp to_flow(%{pipelines: pipelines} = parsed, tenant_id) when is_list(pipelines) do
@@ -138,10 +141,13 @@ defmodule ReactiveProxy.ExportImport.Importer do
         do: tenant_sites(tenant_id),
         else: []
 
-    %{parsed | pipelines: Enum.map(pipelines, &pipeline_to_flow(&1, sites))}
+    %{parsed | pipelines: Enum.map(pipelines, &(&1 |> pipeline_to_flow(sites) |> upgrade()))}
   end
 
   defp to_flow(parsed, _tenant_id), do: parsed
+
+  defp upgrade(%{} = pipeline), do: WrapperUpgrade.upgrade(pipeline)
+  defp upgrade(other), do: other
 
   # As `SiteUpstream.for_host/3` reads them: none for no tenant, and none
   # when they cannot be read (logged there), which counts as an upstream.
@@ -749,7 +755,6 @@ defmodule ReactiveProxy.ExportImport.Importer do
     after: [],
     on_error: [],
     parameters: [],
-    expects: [],
     deadline_ms: 10_000,
     body_max_bytes: nil,
     over_limit: "refuse",
@@ -920,7 +925,6 @@ defmodule ReactiveProxy.ExportImport.Importer do
       {"after", :after},
       {"on_error", :on_error},
       {"parameters", :parameters},
-      {"expects", :expects},
       {"deadline_ms", :deadline_ms},
       {"body_max_bytes", :body_max_bytes},
       {"over_limit", :over_limit},
@@ -1747,7 +1751,6 @@ defmodule ReactiveProxy.ExportImport.Importer do
       after: import_section(data, "after"),
       on_error: import_section(data, "on_error"),
       parameters: data["parameters"],
-      expects: data["expects"],
       deadline_ms: data["deadline_ms"],
       body_max_bytes: data["body_max_bytes"],
       over_limit: data["over_limit"],

@@ -1,21 +1,26 @@
-defmodule ReactiveProxy.Integration.PipelineExpectsH1Test do
+defmodule ReactiveProxy.Integration.PipelineWrapperParametersH1Test do
   @moduledoc """
-  A wrapper's expected values at the HTTP/1.1 reverse door (spec 059
-  FR-021, FR-025, scenarios 10, 15 and 16, Q4, Q9): the health onion.
+  A wrapper's wrapper parameters at the HTTP/1.1 reverse door (spec 059
+  FR-021, FR-025, scenarios 10, 15 and 16, Q4, Q9, Q10): the health onion.
 
   `health` (priority 50, GET and a path ending in /health, Continue)
-  expects `health` (required, JSON) and reads `provided.health` in its
-  After into the header `x-health` (`missing` when it reads nothing). The
-  endpoints at priority 100 fill it with a To row, unless the request
-  says `?skip`.
+  declares the wrapper parameter `health` (required, JSON) and reads
+  `input.health` in its After into the header `x-health` (`missing` when
+  it reads nothing). The endpoints at priority 100 fill it with a To row
+  to `{"in": "wrapper"}`, unless the request says `?skip`.
 
-    * An endpoint that filled it: the wrapper's After reads it (10).
+    * An endpoint that filled it: the wrapper's After reads it (10), also
+      through an `input` condition.
     * One that skipped it: the wrapper's Continue fails with
       `input_error` before its After runs, and a Try around the Continue
       catches it (15).
     * No endpoint pipeline (the site's upstream answers), or a catch-all
-      that provides nothing: not checked, the value reads as missing (16,
+      that fills nothing: not checked, the value reads as missing (16,
       Q9).
+    * An optional wrapper parameter with a default reads as its default
+      when the endpoint did not write it.
+    * A Call to the wrapper skips its Continue, so nothing inside fills
+      it: the called wrapper reads it as missing (it has no default).
   """
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
@@ -42,7 +47,8 @@ defmodule ReactiveProxy.Integration.PipelineExpectsH1Test do
   defp respond(id, status, body),
     do: %{"id" => id, "plugin" => "respond", "settings" => %{"status" => status, "body" => body}}
 
-  # Fills `provided.health` with what `source` returns, unless `?skip`.
+  # Fills the wrapper parameter `health` with what `source` returns, unless
+  # `?skip`.
   defp provide_unless_skip(source),
     do: %{
       "id" => "maybe",
@@ -61,12 +67,14 @@ defmodule ReactiveProxy.Integration.PipelineExpectsH1Test do
             "language" => "lua",
             "source" => source,
             "targets" => [
-              %{"output" => "body", "to" => %{"in" => "provided", "name" => "health"}}
+              %{"output" => "body", "to" => %{"in" => "wrapper", "name" => "health"}}
             ]
           }
         }
       ]
     }
+
+  @health [%{"name" => "health", "required" => true, "type" => "json", "kind" => "wrapper"}]
 
   @read_health %{
     "id" => "health-status",
@@ -74,7 +82,7 @@ defmodule ReactiveProxy.Integration.PipelineExpectsH1Test do
     "settings" => %{
       "language" => "lua",
       "source" =>
-        "if provided.health == nil then return \"missing\" end return json.encode(provided.health)",
+        "if input.health == nil then return \"missing\" end return json.encode(input.health)",
       "targets" => [
         %{"output" => "body", "to" => %{"in" => "response_headers", "name" => "x-health"}}
       ]
@@ -101,12 +109,12 @@ defmodule ReactiveProxy.Integration.PipelineExpectsH1Test do
     pipeline
   end
 
-  defp wrapper(ctx, implementation \\ [@continue]) do
+  defp wrapper(ctx, implementation \\ [@continue], parameters \\ @health) do
     add(ctx, %{
       name: "health",
       priority: 50,
       conditions: [path("regex", "/health$"), method("GET")],
-      expects: [%{"name" => "health", "required" => true, "type" => "json"}],
+      parameters: parameters,
       implementation: implementation,
       after: [@read_health]
     })
@@ -127,7 +135,7 @@ defmodule ReactiveProxy.Integration.PipelineExpectsH1Test do
   setup do
     listeners = start_reverse_listeners!()
     tenant = create_reverse_tenant!()
-    host = unique_hostname("expects")
+    host = unique_hostname("wrapper-params")
     upstream = start_upstream!(body: "upstream-ok")
     create_reverse_site!(tenant, hostname: host, upstream_port: upstream.port)
 
@@ -144,7 +152,7 @@ defmodule ReactiveProxy.Integration.PipelineExpectsH1Test do
     assert header_value(response.headers, "x-health") == ~s({"db":"up"})
   end
 
-  test "a provided condition in the wrapper's After reads it", ctx do
+  test "an input condition in the wrapper's After reads it", ctx do
     choice = %{
       "id" => "healthy",
       "type" => "choice",
@@ -152,7 +160,7 @@ defmodule ReactiveProxy.Integration.PipelineExpectsH1Test do
         %{
           "when" => [
             %{
-              "type" => "provided",
+              "type" => "input",
               "name" => "health",
               "path" => "db",
               "operator" => "equals",
@@ -175,7 +183,7 @@ defmodule ReactiveProxy.Integration.PipelineExpectsH1Test do
       name: "health",
       priority: 50,
       conditions: [path("regex", "/health$"), method("GET")],
-      expects: [%{"name" => "health", "required" => true, "type" => "json"}],
+      parameters: @health,
       implementation: [@continue],
       after: [choice]
     })
@@ -250,7 +258,7 @@ defmodule ReactiveProxy.Integration.PipelineExpectsH1Test do
     end
   end
 
-  describe "scenario 16 and Q9: no endpoint that provides" do
+  describe "scenario 16 and Q9: no endpoint that fills it" do
     test "the site's upstream answers: not checked, the value reads as missing", ctx do
       wrapper(ctx)
       own_endpoint(ctx)
@@ -261,7 +269,7 @@ defmodule ReactiveProxy.Integration.PipelineExpectsH1Test do
       assert header_value(response.headers, "x-health") == "missing"
     end
 
-    test "a catch-all that provides nothing answers its 404 through the wrapper", ctx do
+    test "a catch-all that fills nothing answers its 404 through the wrapper", ctx do
       wrapper(ctx)
       own_endpoint(ctx)
 
@@ -275,6 +283,54 @@ defmodule ReactiveProxy.Integration.PipelineExpectsH1Test do
       assert {:ok, response} = get(ctx, "/unknown-api/v1/health")
       assert response.status == 404
       assert response.body == "not found"
+      assert header_value(response.headers, "x-health") == "missing"
+    end
+  end
+
+  describe "a default" do
+    test "is read when the endpoint did not write it", ctx do
+      wrapper(ctx, [@continue], [
+        %{
+          "name" => "health",
+          "type" => "json",
+          "kind" => "wrapper",
+          "default" => ~s({"db":"assumed"})
+        }
+      ])
+
+      own_endpoint(ctx)
+
+      assert {:ok, response} = get(ctx, "/svc/v1/health?skip=1")
+      assert response.status == 200
+      assert response.body == "svc ok"
+      assert header_value(response.headers, "x-health") == ~s({"db":"assumed"})
+
+      assert {:ok, response} = get(ctx, "/svc/v1/health")
+      assert header_value(response.headers, "x-health") == ~s({"db":"up"})
+    end
+  end
+
+  describe "a Call to the wrapper" do
+    test "skips its Continue: the called wrapper reads its wrapper parameter as missing", ctx do
+      health = wrapper(ctx)
+
+      add(ctx, %{
+        name: "caller",
+        priority: 100,
+        conditions: [method("GET"), path("equals", "/caller")],
+        implementation: [respond("answer", 200, "caller ok")],
+        after: [
+          %{
+            "id" => "check",
+            "plugin" => "call",
+            "settings" => %{"pipeline_id" => health.id, "inputs" => [], "targets" => []}
+          }
+        ]
+      })
+
+      assert {:ok, response} = get(ctx, "/caller")
+      assert response.status == 200
+      assert response.body == "caller ok"
       assert header_value(response.headers, "x-health") == "missing"
     end
   end

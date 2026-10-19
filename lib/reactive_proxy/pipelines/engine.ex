@@ -736,9 +736,9 @@ defmodule ReactiveProxy.Pipelines.Engine do
   defp compile_pipeline(pipeline) do
     pipeline
     |> Map.from_struct()
-    # What it provides to the wrappers around it (`Runner`'s check of
-    # expected values, spec 059 FR-025), from the stored sections.
-    |> Map.put(:provides, Pipelines.Nesting.provides(pipeline))
+    # The wrapper parameters it fills for the wrappers around it
+    # (`Runner`'s check, spec 059 FR-025, Q10), from the stored sections.
+    |> Map.put(:fills, Pipelines.Nesting.fills(pipeline))
     |> Map.drop(@uncached_fields)
     |> Map.reject(fn {_field, value} -> match?(%Ash.NotLoaded{}, value) end)
     |> Map.put(:compiled_pattern, Pipelines.Matcher.compile_pattern(pipeline.host_pattern))

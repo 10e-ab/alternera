@@ -6,8 +6,7 @@ defmodule ReactiveProxy.Editing.Fields do
   The node is a step's or container's id, a branch's, catch's or
   condition's editing id, `"meta"` for the pipeline's own fields or
   `"labels"` for a label value (the declared parameters are one field,
-  `{"meta", "parameters"}`, the expected values another,
-  `{"meta", "expects"}`). A step's plugin settings are one field,
+  `{"meta", "parameters"}`). A step's plugin settings are one field,
   `{id, "settings"}`: they travel as one `set_settings` operation. A
   condition is one field too, `{eid, "condition"}`: the editor sends a
   changed row as one `replace_condition`, an agent may set one of its
@@ -45,7 +44,6 @@ defmodule ReactiveProxy.Editing.Fields do
   def keys_of(%{"type" => "set_label", "key" => key}) when is_binary(key), do: [{"labels", key}]
 
   def keys_of(%{"type" => "set_parameters"}), do: [{"meta", "parameters"}]
-  def keys_of(%{"type" => "set_expects"}), do: [{"meta", "expects"}]
 
   # A test's (`Editing.TestDocument`): a field, a response header row, a
   # request header or query parameter by name.

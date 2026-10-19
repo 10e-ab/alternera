@@ -64,7 +64,6 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
     :after,
     :on_error,
     :parameters,
-    :expects,
     :deadline_ms,
     :body_max_bytes,
     :over_limit
@@ -1001,12 +1000,13 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   defp type_of(_error), do: nil
 
   # The values the preview stands in for (spec 059): `inputs`, the
-  # parameters a caller passes a pipeline another calls, and `provided`,
-  # what the pipelines inside a wrapper provide.
+  # parameters a caller passes a pipeline another calls, and
+  # `wrapper_values`, what the pipelines inside a wrapper write to its
+  # wrapper parameters.
   defp preview_inputs(arguments) do
-    case {Map.get(arguments, :inputs), Map.get(arguments, :provided)} do
+    case {Map.get(arguments, :inputs), Map.get(arguments, :wrapper_values)} do
       {nil, nil} -> nil
-      {call, provided} -> %{start: %{}, inner: %{}, call: call, provided: provided}
+      {call, written} -> %{start: %{}, inner: %{}, call: call, wrapper_values: written}
     end
   end
 

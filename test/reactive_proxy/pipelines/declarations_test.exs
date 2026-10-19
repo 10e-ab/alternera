@@ -26,7 +26,7 @@ defmodule ReactiveProxy.Pipelines.DeclarationsTest do
       for {list, text} <- [
             {[%{"name" => "1st"}], "a letter or _ first"},
             {[%{"name" => "a"}, %{"name" => "a"}], "declared twice"},
-            {[%{"name" => "a", "kind" => "x"}], "unknown key"},
+            {[%{"name" => "a", "flavour" => "x"}], "unknown key"},
             {[%{"name" => "a", "type" => "date"}], "text, number, boolean or json"},
             {[%{"name" => "a", "required" => "yes"}], "required is true or false"},
             {[%{"name" => "a", "description" => 1}], "description is text"},
@@ -72,6 +72,7 @@ defmodule ReactiveProxy.Pipelines.DeclarationsTest do
                  "name" => "lang",
                  "required" => false,
                  "type" => "text",
+                 "kind" => "call",
                  "default" => "en",
                  "description" => ""
                }
@@ -172,6 +173,59 @@ defmodule ReactiveProxy.Pipelines.DeclarationsTest do
     test "a pipeline with no declaration binds the inputs as passed" do
       assert Declarations.bind([], %{"any" => "x"}, "g") == {:ok, %{"any" => "x"}}
       assert Declarations.bind(nil, %{"any" => "x"}, "g") == {:ok, %{"any" => "x"}}
+    end
+  end
+
+  describe "kinds (spec 059 Q10)" do
+    @health [
+      %{"name" => "name", "required" => true, "kind" => "call"},
+      %{"name" => "health", "type" => "json", "required" => true, "kind" => "wrapper"},
+      %{"name" => "path", "kind" => "wrapper", "default" => "/"}
+    ]
+
+    test "a kind is call or wrapper; a wrapper parameter takes a default" do
+      assert Declarations.errors(@health) == []
+      assert [message] = Declarations.errors([%{"name" => "x", "kind" => "inner"}])
+      assert message =~ "the kind is call or wrapper"
+    end
+
+    test "a name is declared once, whatever its kind" do
+      list = [%{"name" => "x"}, %{"name" => "x", "kind" => "wrapper"}]
+      assert [message] = Declarations.errors(list)
+      assert message =~ "declared twice"
+    end
+
+    test "a call binds the call parameters; a wrapper parameter reads its default" do
+      # A call skips the callee's Continue, so nothing inside fills `health`.
+      assert Declarations.bind(@health, %{"name" => "ada"}, "w") ==
+               {:ok, %{"name" => "ada", "path" => "/"}}
+    end
+
+    test "a caller passing a wrapper parameter is refused, naming who fills it" do
+      assert {:error, message} =
+               Declarations.bind(@health, %{"name" => "a", "health" => "{}"}, "w")
+
+      assert message =~ "health is a wrapper parameter of w"
+    end
+
+    test "wrapper_input/2: what the pipelines inside wrote, converted, else the default" do
+      assert Declarations.wrapper_input(@health, %{"health" => ~s({"ok":true})}) ==
+               %{"health" => %{"ok" => true}, "path" => "/"}
+
+      assert Declarations.wrapper_input(@health, nil) == %{"path" => "/"}
+      assert Declarations.wrapper_input([%{"name" => "name"}], %{"name" => "x"}) == nil
+    end
+
+    test "check_wrapper/4: a required one missing or not converting is an error" do
+      assert Declarations.check_wrapper(@health, %{"health" => %{}}, "w", "e") == :ok
+
+      assert {:error, message} = Declarations.check_wrapper(@health, %{}, "w", "e")
+      assert message =~ "health is a wrapper parameter of w and e did not fill it"
+
+      assert {:error, message} =
+               Declarations.check_wrapper(@health, %{"health" => "{x"}, "w", "e")
+
+      assert message =~ "health must be a json for w"
     end
   end
 end

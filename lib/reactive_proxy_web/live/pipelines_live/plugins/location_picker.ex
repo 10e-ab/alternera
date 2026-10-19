@@ -35,12 +35,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   does; any other output an optional JSON path in the address field.
   A target never offers them: step outputs are read only.
 
-  A provided value (`{"in": "provided", "name": …}`, spec 059 FR-021) is
-  picked as a variable is, a name and an optional path inside it: an
-  inner pipeline writes it for the wrappers around it, a wrapper reads it
-  after its Continue. It is offered on every side, as `Location.allowed/3`
-  allows it; the save refuses a read before the Continue and a write no
-  wrapper expects (`Changes.ValidateDeclarations`).
+  A wrapper parameter (`{"in": "wrapper", "name": …}`, spec 059 Q10) is
+  a target only, a name and no path: an inner pipeline writes it for the
+  wrappers around it, which declare it as a parameter of kind `wrapper`
+  and read it as `input.<name>` after their Continue. It is offered as a
+  target on every side and never as a source (`Location.allowed/3`
+  refuses reading it); the save refuses a write no wrapper declares
+  (`Changes.ValidateDeclarations`).
   """
   use ReactiveProxyWeb, :html
 
@@ -53,15 +54,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
     {"response_headers", "Response header"},
     {"response_body", "Response body"},
     {"vars", "Variable"},
-    {"provided", "Provided value"},
+    {"wrapper", "Wrapper parameter"},
     {"path", "Path parameter"}
   ]
 
-  @request_kinds ~w(query request_headers request_body vars provided path)
+  @request_kinds ~w(query request_headers request_body vars wrapper path)
   # The kinds named like a variable: a name and a path inside it.
-  @named_values ["vars", "provided"]
-  # The kinds a step reads only (`Plugins.Location.allowed/3`).
+  @named_values ["vars"]
+  # The kinds a step reads only, and the ones it writes only
+  # (`Plugins.Location.allowed/3`).
   @read_only ["path"]
+  @write_only ["wrapper"]
+  # The kinds that keep a name while it is empty (`put/6`).
+  @nameless_ok @named_values ++ @write_only
   @bodies ["request_body", "response_body"]
 
   @doc """
@@ -72,12 +77,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   the response) reads and writes both (`Plugins.Location.allowed/3`).
   """
   @spec kinds(String.t(), String.t()) :: [{String.t(), String.t()}]
-  def kinds("source", "response"), do: @kinds
-  def kinds("source", "answer"), do: @kinds
-  def kinds("source", "request"), do: only(@request_kinds)
+  def kinds("source", "response"), do: readable(@kinds)
+  def kinds("source", "answer"), do: readable(@kinds)
+  def kinds("source", "request"), do: readable(only(@request_kinds))
   def kinds(_target, "answer"), do: writable(@kinds)
   def kinds(_target, "request"), do: writable(only(@request_kinds))
-  def kinds("target", "response"), do: only(~w(response_headers response_body vars provided))
+  def kinds("target", "response"), do: only(~w(response_headers response_body vars wrapper))
 
   @doc """
   The kind a role names when nothing is stored: the side's whole body, and
@@ -91,6 +96,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
 
   defp only(names), do: Enum.filter(@kinds, fn {kind, _label} -> kind in names end)
   defp writable(kinds), do: Enum.reject(kinds, fn {kind, _label} -> kind in @read_only end)
+  defp readable(kinds), do: Enum.reject(kinds, fn {kind, _label} -> kind in @write_only end)
 
   @doc """
   The settings after a `location` event: `{:ok, settings}` with the role
@@ -226,7 +232,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
           %{"in" => kind, "path" => address}
 
         # The query or the headers without a name: all of them (a source).
-        kind not in @named_values and String.trim(address) == "" ->
+        # A wrapper parameter is a name only, kept while it is typed.
+        kind not in @nameless_ok and String.trim(address) == "" ->
           %{"in" => kind}
 
         kind in @named_values and String.trim(path) != "" ->
@@ -264,7 +271,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
       "request_body" => encode.(Map.get(json_paths, :request, [])),
       "response_body" => encode.(Map.get(json_paths, :response, [])),
       "vars" => nil,
-      "provided" => nil,
+      "wrapper" => nil,
       "path" => encode.(names.(:path))
     }
   end
@@ -339,7 +346,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   defp placeholder("response_status", _role), do: nil
   defp placeholder(kind, _role) when kind in @bodies, do: "JSON path (empty: the whole body)"
   defp placeholder("vars", _role), do: "Variable name"
-  defp placeholder("provided", _role), do: "Provided value name"
+  defp placeholder("wrapper", _role), do: "Wrapper parameter name"
   defp placeholder("path", _role), do: "Parameter of the path template, e.g. id"
   defp placeholder("query", "source"), do: "Parameter name (empty: all of them)"
   defp placeholder("query", _role), do: "Parameter name"
@@ -351,7 +358,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   defp kind_icon(kind) when kind in ["request_headers", "response_headers"], do: "hero-queue-list"
   defp kind_icon(kind) when kind in @bodies, do: "hero-document-text"
   defp kind_icon("vars"), do: "hero-variable"
-  defp kind_icon("provided"), do: "hero-arrow-up-on-square"
+  defp kind_icon("wrapper"), do: "hero-arrow-up-on-square"
   defp kind_icon("response_status"), do: "hero-hashtag"
   defp kind_icon("steps:" <> _rest), do: "hero-arrow-down-on-square"
   defp kind_icon("path"), do: "hero-slash"
@@ -506,8 +513,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
               else: "(not allowed on the #{assigns.side})"
             ),
         address_field: "address",
-        path_label:
-          if(kind == "provided", do: "path inside the value", else: "path inside the variable"),
+        path_label: "path inside the variable",
         body?: kind in @bodies,
         address:
           if(kind in @bodies,

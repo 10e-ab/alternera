@@ -123,13 +123,9 @@ defmodule ReactiveProxy.ExportImport.Exporter do
     |> Map.merge(declarations(rule))
   end
 
-  # What the pipeline declares (spec 059): its parameters and the values
-  # it expects from the pipelines inside it.
-  defp declarations(rule),
-    do: %{
-      "parameters" => Map.get(rule, :parameters) || [],
-      "expects" => Map.get(rule, :expects) || []
-    }
+  # What the pipeline declares (spec 059): its parameters, call and
+  # wrapper ones.
+  defp declarations(rule), do: %{"parameters" => Map.get(rule, :parameters) || []}
 
   @doc "The names of pipelines by id, for `export_pipeline/2`."
   @spec pipeline_names([map()]) :: %{String.t() => String.t()}

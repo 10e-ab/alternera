@@ -84,13 +84,13 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
        "name" => "the input: letters, digits and _, at most 64, not starting with a digit",
        "path" => "optional: a JSON dot path inside it"
      },
-     "An input the Call step that runs this pipeline passed (read only); missing when not passed and outside a call."},
-    {"provided", %{in: :provided, name: "p"},
+     "A parameter of the pipeline (read only): one the Call step that runs it passed, missing when not passed and outside a call; or, in a wrapper after its Continue, a wrapper parameter as the pipelines inside it wrote it, or its default."},
+    {"wrapper", %{in: :wrapper, name: "w"},
      %{
-       "name" => "the value: letters, digits and _, at most 64, not starting with a digit",
-       "path" => "optional, when read: a JSON dot path inside it"
+       "name" =>
+         "the wrapper parameter: letters, digits and _, at most 64, not starting with a digit"
      },
-     "A value an inner pipeline gives the wrappers around it: written by a To row of a pipeline inside, read by a wrapper that expects it, after its Continue."}
+     "A wrapper parameter of the wrappers around this pipeline (write only, by a To row or a step's target): each wrapper that declares it reads it as input after its Continue."}
   ]
 
   @doc "The plugins and the vocabulary: what `describe_pipelines` returns."
@@ -310,24 +310,11 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
       type: "input",
       operators: FlowCheck.var_operators(),
       keys: %{
-        "name" => "an input of the call the pipeline runs in",
+        "name" => "an input of the call the pipeline runs in, or a wrapper parameter",
         "path" => "optional: a JSON path inside the input",
         "value" => "compared as text; a JSON value as its JSON; absent when not passed"
       },
       sides: ["request", "response", "on_error"]
-    }
-  end
-
-  defp node_condition("provided") do
-    %{
-      type: "provided",
-      operators: FlowCheck.var_operators(),
-      keys: %{
-        "name" => "a value the wrapper expects from the pipelines inside it",
-        "path" => "optional: a JSON path inside the value",
-        "value" => "compared as text; a JSON value as its JSON; absent when not provided"
-      },
-      sides: ["response", "on_error"]
     }
   end
 

@@ -130,7 +130,6 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         :after,
         :on_error,
         :parameters,
-        :expects,
         :deadline_ms,
         :body_max_bytes,
         :over_limit,
@@ -267,7 +266,6 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         :after,
         :on_error,
         :parameters,
-        :expects,
         :deadline_ms,
         :body_max_bytes,
         :over_limit,
@@ -404,7 +402,6 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       argument :after, {:array, :map}
       argument :on_error, {:array, :map}
       argument :parameters, {:array, :map}
-      argument :expects, {:array, :map}
       argument :deadline_ms, :integer
       argument :body_max_bytes, :integer
       argument :over_limit, :string
@@ -446,9 +443,8 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       argument :over_limit, :string
 
       argument :parameters, {:array, :map}
-      argument :expects, {:array, :map}
       argument :inputs, :map
-      argument :provided, :map
+      argument :wrapper_values, :map
 
       run fn input, context ->
         ApiActions.preview(input.arguments, context)
@@ -708,23 +704,14 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       description "Nodes run when an error no try caught reaches the pipeline, in the phase the error happened in; error.type, error.message, error.status and error.cause (the error an inner On error was handling when it failed itself) are readable. On error runs innermost first: one that finishes without answering passes the error to the next outer pipeline's, one that fails passes its own error. Usually ends in a Respond step; when none answers the exchange gets 502. An On error's answer gets the response sides of the pipelines outside it, never its own."
     end
 
-    # The parameters a Call passes (`Pipelines.Declarations`, spec 059).
+    # The parameters a Call passes or, for a wrapper, the pipelines inside
+    # it fill (`Pipelines.Declarations`, spec 059, Q10).
     attribute :parameters, {:array, :map} do
       allow_nil? false
       default []
       public? true
 
-      description ~s|The parameters a caller passes, like a function signature, in order: [{"name": a letter or _ first, then letters, digits and _ (at most 64), "required": true or false (default false), "type": "text" (default), "number", "boolean" or "json", "default": the value an omitted optional one gets (not on a required one; it must convert to the type), "description": text}], at most 32. Empty: nothing is declared, and a Call passes any input. Declared: a step may read only these inputs (save refuses another); a caller passing a name not declared is refused at save, one omitting a required one is warned about; at run time, before any step runs, an omitted optional one gets its default, each value is converted (number and boolean also take their text, json parses a text), and a missing required one, a value that does not convert or a name not declared fails the Call with input_error. Only an omitted input is missing: an empty text is a value.|
-    end
-
-    # The values a wrapper reads from the pipelines inside it
-    # (`Pipelines.Declarations`, spec 059 part 2).
-    attribute :expects, {:array, :map} do
-      allow_nil? false
-      default []
-      public? true
-
-      description ~s|The values this pipeline, a wrapper with a Continue, expects from the pipelines inside it, in order: [{"name": as a parameter's, "required": true or false (default false), "type": "text" (default), "number", "boolean" or "json", "description": text}], at most 32; no default (a missing optional one reads as missing). An inner pipeline fills one with a To row to {"in": "provided", "name": ...}; this pipeline reads it after its Continue (After, On error, a catch around the Continue) as the location {"in": "provided", "name": ...}, ${provided.<name>}, a provided condition and Lua provided.<name>. Save refuses reading a name not expected, reading it before the Continue, and an inner pipeline writing a name no wrapper around it expects; it warns about an endpoint that matches and does not provide a required value. At run time, when the response comes back through the Continue from an endpoint that provides any of these values, a required one missing or of the wrong type fails the Continue with input_error before the After runs. Empty: nothing expected, variables stay the channel.|
+      description ~s|The pipeline's parameters, like a function signature, in order: [{"name": a letter or _ first, then letters, digits and _ (at most 64), "required": true or false (default false), "type": "text" (default), "number", "boolean" or "json", "kind": "call" (default) or "wrapper", "default": the value an omitted optional one gets (not on a required one; it must convert to the type), "description": text}], at most 32, each name once. Both kinds are read as input (the location {"in": "input", "name": ...}, ${input.<name>}, an input condition, Lua input.<name>). Empty: nothing is declared, and a Call passes any input. Declared: a step may read only these names (save refuses another). A call parameter is passed by a Call step or Lua pipeline.call: a caller passing a name not declared, or a wrapper parameter, is refused at save, one omitting a required one is warned about; at run time, before any step runs, an omitted optional one gets its default, each value is converted (number and boolean also take their text, json parses a text), and a missing required one, a value that does not convert or a name not declared fails the Call with input_error. Only an omitted input is missing: an empty text is a value. A wrapper parameter belongs to a pipeline whose Implementation is a Continue: the pipelines inside it fill it with a To row to {"in": "wrapper", "name": ...}, and it is read only once the pipelines inside have answered (in After, On error, or a catch around the Continue; save refuses a read before), as written or else its default. Save refuses an inner pipeline writing a name no wrapper around it declares, and warns about an endpoint that matches and does not fill a required one. At run time, when the response comes back through the Continue from an endpoint that fills any of them, a required one missing or of the wrong type fails the Continue with input_error before the After runs. A call skips a wrapper's Continue, so a called wrapper reads its wrapper parameters as missing (or their defaults).|
     end
 
     attribute :deadline_ms, :integer do

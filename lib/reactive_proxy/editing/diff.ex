@@ -45,7 +45,6 @@ defmodule ReactiveProxy.Editing.Diff do
     |> meta(wanted)
     |> labels(wanted)
     |> parameters(wanted)
-    |> expects(wanted)
     |> linked_exchange(wanted)
     |> conditions("match", current["conditions"] || [], wanted["conditions"] || [])
     |> removals(wanted)
@@ -91,15 +90,6 @@ defmodule ReactiveProxy.Editing.Diff do
   end
 
   defp parameters(acc, _wanted), do: acc
-
-  # The expected values travel whole too (`set_expects`).
-  defp expects(acc, %{"expects" => wanted}) when is_list(wanted) do
-    if wanted == (acc.doc["expects"] || []),
-      do: acc,
-      else: step(acc, %{"type" => "set_expects", "expects" => wanted})
-  end
-
-  defp expects(acc, _wanted), do: acc
 
   defp linked_exchange(acc, wanted) do
     if Map.has_key?(wanted, "source_exchange_id") and

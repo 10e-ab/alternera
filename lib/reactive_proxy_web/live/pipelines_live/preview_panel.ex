@@ -395,8 +395,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   (`Pipelines.PreviewInputs`), which the preview runs with since it runs
   this pipeline alone: those it began with (At the start) and those the
   pipelines inside its Continue added or changed (From the inner
-  pipelines, put in before After), with the values they provided, each
-  as `provided.<name>` (row id `…-provided-<name>`). A value recorded
+  pipelines, put in before After), with the values they wrote to its
+  wrapper parameters, each as `wrapper.<name>` (row id
+  `…-wrapper-<name>`). A value recorded
   whole and shown unmasked can be typed over, for this editor session only: a string as
   text, anything else as JSON; text that is not JSON is marked and the
   recorded value runs. A masked value runs as recorded and cannot be typed
@@ -632,8 +633,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
        "Added or changed by the pipelines inside its Continue; put in before After runs."}
     ]
 
-  # A row's name in its DOM id: a provided value's `provided.<name>` with
-  # a dash for the dot, so the id needs no escaping in a selector.
+  # A row's name in its DOM id: a wrapper parameter's `wrapper.<name>`
+  # with a dash for the dot, so the id needs no escaping in a selector.
   defp input_dom_name(name), do: String.replace(name, ".", "-")
 
   defp input_note(%{invalid?: true}), do: "Not JSON: the recorded value runs."

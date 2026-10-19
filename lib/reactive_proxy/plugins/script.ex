@@ -155,7 +155,7 @@ defmodule ReactiveProxy.Plugins.Script do
   end
 
   defp vars_only?(nil), do: true
-  defp vars_only?(%{in: kind}) when kind in [:vars, :provided], do: true
+  defp vars_only?(%{in: kind}) when kind in [:vars, :wrapper], do: true
   defp vars_only?(_location), do: false
 
   # A Stream script (`each`, 046 3c) streams on its own body: the proxy
@@ -1082,7 +1082,7 @@ defmodule ReactiveProxy.Plugins.Script do
 
             env =
               env
-              |> Map.take([:req, :res, :vars, :provided])
+              |> Map.take([:req, :res, :vars])
               |> Map.put(:result, Map.get(reply, :result))
 
             {{:ok, env}, %{acc | inner: inner, called?: true, current: current, error: nil}}
@@ -1165,7 +1165,7 @@ defmodule ReactiveProxy.Plugins.Script do
   # A body, a header or a query parameter takes a string; a variable any
   # JSON value, the response status a number (or its text).
   defp string_target?(nil), do: false
-  defp string_target?(%{in: kind}) when kind in [:vars, :provided], do: false
+  defp string_target?(%{in: kind}) when kind in [:vars, :wrapper], do: false
   defp string_target?(%{in: :response_status}), do: false
   defp string_target?(_target), do: true
 
@@ -1198,15 +1198,15 @@ defmodule ReactiveProxy.Plugins.Script do
   end
 
   # What the script reads of the exchange beyond its messages: the
-  # variables, the provided values (held in the variables, `Location`'s
-  # `:provided`: `provided`, not `vars`, shows them), the step outputs and
-  # the inputs of the call; empty without a view.
-  defp exchange_tables(nil), do: %{vars: %{}, provided: %{}, steps: %{}, input: %{}}
+  # variables (without the values written to wrapper parameters, held in
+  # them under `Location.wrapper_key/0`; a wrapper reads its own as
+  # `input`), the step outputs and the inputs of the call; empty without
+  # a view.
+  defp exchange_tables(nil), do: %{vars: %{}, steps: %{}, input: %{}}
 
   defp exchange_tables(view) do
     %{
-      vars: Map.delete(view.vars || %{}, Location.provided_key()),
-      provided: Location.provided(view) || %{},
+      vars: Map.delete(view.vars || %{}, Location.wrapper_key()),
       steps: Map.get(view, :steps) || %{},
       input: Map.get(view, :input) || %{}
     }

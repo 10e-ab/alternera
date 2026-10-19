@@ -28,7 +28,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
   the optional ones, each group in declared order, a default as the
   field's placeholder and the description as the hint under it
   (`<prefix>-input-<name>-hint`). A stored input it does not declare is
-  shown too, marked, so it can be cleared.
+  shown too, marked, so it can be cleared. Only its call parameters are
+  fields: a wrapper parameter (spec 059 Q10) is filled by the pipelines
+  inside it, never by a caller, and a callee that declares only wrapper
+  parameters takes no input.
 
   A stored input has **Leave out when empty** (`<prefix>-input-<name>-omit`,
   spec 059 FR-010): checked, the row carries `"omit_empty" => true` and a
@@ -260,32 +263,40 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
     id && Enum.find(pipelines, &(&1.id == id))
   end
 
-  # The chosen pipeline's declared parameters, required ones first, each
-  # group in declared order; [] when it declares none.
+  # The chosen pipeline's declared call parameters, required ones first,
+  # each group in declared order; [] when it declares none.
   defp callee_parameters(settings, pipelines) do
-    case callee(settings, pipelines) do
-      %{} = pipeline ->
-        parameters = for %{} = p <- Map.get(pipeline, :parameters) || [], do: p
-        {required, optional} = Enum.split_with(parameters, &(param(&1, "required") == true))
-        required ++ optional
+    parameters =
+      for %{} = p <- declared_parameters(settings, pipelines),
+          (param(p, "kind") || "call") == "call",
+          do: p
 
-      _none ->
-        []
+    {required, optional} = Enum.split_with(parameters, &(param(&1, "required") == true))
+    required ++ optional
+  end
+
+  defp declared_parameters(settings, pipelines) do
+    case callee(settings, pipelines) do
+      %{} = pipeline -> for %{} = p <- Map.get(pipeline, :parameters) || [], do: p
+      _none -> []
     end
   end
 
-  # The names the chosen pipeline takes: its declared parameters, else the
-  # names it reads (computed when the pipeline editor read the list).
-  defp callee_inputs(settings, pipelines) do
-    case callee_parameters(settings, pipelines) do
-      [] ->
-        case callee(settings, pipelines) do
-          %{} = pipeline -> Map.get(pipeline, :inputs, [])
-          _none -> []
-        end
+  # Whether the chosen pipeline declares any parameter, of either kind: it
+  # then takes only its call parameters.
+  defp declares?(settings, pipelines), do: declared_parameters(settings, pipelines) != []
 
-      parameters ->
-        Enum.map(parameters, &param_name/1)
+  # The names the chosen pipeline takes: its declared call parameters,
+  # else the names it reads (computed when the pipeline editor read the
+  # list).
+  defp callee_inputs(settings, pipelines) do
+    if declares?(settings, pipelines) do
+      settings |> callee_parameters(pipelines) |> Enum.map(&param_name/1)
+    else
+      case callee(settings, pipelines) do
+        %{} = pipeline -> Map.get(pipeline, :inputs, [])
+        _none -> []
+      end
     end
   end
 
@@ -405,7 +416,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
         cycle?: cycle?,
         max_depth: Runner.max_call_depth(),
         fields: fields,
-        declared?: declared != %{},
+        declared?: declares?(settings, assigns.pipelines),
         rows: rows(settings),
         side: side(settings),
         outputs: Call.outputs(),

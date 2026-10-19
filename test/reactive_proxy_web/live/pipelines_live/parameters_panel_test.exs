@@ -1,11 +1,12 @@
 defmodule ReactiveProxyWeb.PipelinesLive.ParametersPanelTest do
   @moduledoc """
   The pipeline editor's Parameters panel (spec 059 FR-008, scenario 9):
-  rows of name, type, required, default and description, stored in the
-  pipeline's `parameters` on save; "Declare from the steps" adds the
-  inputs the steps read as optional text parameters; while the
-  declaration is not empty, a line names the inputs read and not
-  declared; a save refused on `parameters` shows under the panel.
+  rows of name, kind, type, required, default and description, stored in
+  the pipeline's `parameters` on save (a new row is a call parameter);
+  "Declare from the steps" adds the inputs the steps read as optional
+  text parameters; while the declaration is not empty, a line names the
+  inputs read and not declared; a save refused on `parameters` shows
+  under the panel.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
@@ -115,6 +116,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ParametersPanelTest do
                "name" => "name",
                "required" => true,
                "type" => "text",
+               "kind" => "call",
                "description" => "the name to greet"
              },
              %{
@@ -122,6 +124,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ParametersPanelTest do
                "required" => false,
                "type" => "text",
                "default" => "en",
+               "kind" => "call",
                "description" => "sv, de or en"
              }
            ]
@@ -162,6 +165,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ParametersPanelTest do
     assert has_element?(view, "#pipeline-parameter-0-name[value='lang']")
     assert has_element?(view, "#pipeline-parameter-1-name[value='name']")
     refute has_element?(view, "#pipeline-parameter-0-required[checked]")
+    assert has_element?(view, "#pipeline-parameter-0-kind option[value='call'][selected]")
     assert has_element?(view, "#pipeline-parameter-0-type option[value='text'][selected]")
     refute has_element?(view, "#pipeline-parameter-2-row")
     refute has_element?(view, "#pipeline-parameters-undeclared")
@@ -169,8 +173,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.ParametersPanelTest do
     save(view, pipeline)
 
     assert stored(pipeline, tenant).parameters == [
-             %{"name" => "lang", "required" => false, "type" => "text", "description" => ""},
-             %{"name" => "name", "required" => false, "type" => "text", "description" => ""}
+             %{
+               "name" => "lang",
+               "required" => false,
+               "type" => "text",
+               "kind" => "call",
+               "description" => ""
+             },
+             %{
+               "name" => "name",
+               "required" => false,
+               "type" => "text",
+               "kind" => "call",
+               "description" => ""
+             }
            ]
   end
 
