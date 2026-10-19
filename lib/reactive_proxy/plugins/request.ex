@@ -117,6 +117,7 @@ defmodule ReactiveProxy.Plugins.Request do
 
   require Logger
 
+  alias ReactiveProxy.Licensing
   alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Pipelines.SavedStepOutputs
@@ -130,6 +131,8 @@ defmodule ReactiveProxy.Plugins.Request do
   alias ReactiveProxy.Proxy.ForwardCall
   alias ReactiveProxy.Proxy.RecordedBody
   alias ReactiveProxy.Settings
+  alias ReactiveProxy.Testing.AuthHostMatcher
+  alias ReactiveProxy.Testing.AuthTokenCache
   alias ReactiveProxy.Testing.ExchangeSnapshot
 
   @methods ~w(GET POST PUT PATCH DELETE HEAD OPTIONS)
@@ -159,7 +162,8 @@ defmodule ReactiveProxy.Plugins.Request do
          {:ok, statuses} <- success_statuses(settings),
          {:ok, follow?} <- follow_redirects(settings),
          {:ok, retry} <- retry(settings),
-         {:ok, trace_context} <- trace_context(settings) do
+         {:ok, trace_context} <- trace_context(settings),
+         {:ok, authorize?} <- authorize(settings) do
       {:ok,
        %{
          direction: direction,
@@ -175,7 +179,8 @@ defmodule ReactiveProxy.Plugins.Request do
          success_statuses: statuses,
          follow_redirects: follow?,
          retry: retry,
-         trace_context: trace_context
+         trace_context: trace_context,
+         authorize: authorize?
        }}
     else
       {:error, message} -> {:error, ["Request: " <> message]}
@@ -514,6 +519,13 @@ defmodule ReactiveProxy.Plugins.Request do
 
   defp send_traceparent?(_opts, context),
     do: Settings.get_pipeline_calls_send_traceparent(Map.get(context, :tenant_id))
+
+  defp authorize(settings) do
+    case Map.get(settings, "authorize", false) do
+      flag when is_boolean(flag) -> {:ok, flag}
+      _ -> {:error, "authorize is true or false"}
+    end
+  end
 
   defp follow_redirects(settings) do
     case Map.get(settings, "follow_redirects", false) do
@@ -959,13 +971,17 @@ defmodule ReactiveProxy.Plugins.Request do
     view = Map.get(context, :view) || Location.empty_view()
     deadline = System.monotonic_time(:millisecond) + Map.get(context, :time_left_ms, 10_000)
 
-    with {:ok, request} <- resolve_call(opts, context, view) do
+    with {:ok, request} <- resolve_call(opts, context, view),
+         {:ok, sent, profile} <- with_token(request, opts, nil) do
       opts =
         opts
         |> Map.put(:response_cap, response_cap(opts.target, context))
         |> Map.put(:tenant_id, Map.get(context, :tenant_id))
 
-      {result, calls} = attempts(request, opts, deadline, 1, [])
+      {result, calls} =
+        sent
+        |> attempts(opts, deadline, 1, [])
+        |> renewed(request, sent, opts, profile, deadline)
 
       summary = %{
         calls: Enum.reverse(calls),
@@ -1003,7 +1019,99 @@ defmodule ReactiveProxy.Plugins.Request do
           {:error, type, message,
            %{status: status, request: call_details(request), outbound_us: outbound_us(calls)}}
       end
+    else
+      {:error, "auth_failed", message, request} ->
+        {:error, "auth_failed", message, %{request: call_details(request)}}
+
+      other ->
+        other
     end
+  end
+
+  # With `authorize`, the call carries the token of the tenant's auth profile
+  # for its URL (`Testing.AuthHostMatcher.match_url/2`, the profile a replay
+  # to that URL would use) in its `Authorization` header
+  # (`AuthTokenCache.authorize/5`), and is recorded with its credentials
+  # redacted (`redact_credentials`, `Proxy.ForwardCall`). Only the copy that
+  # is sent holds the token: the step's records, its fingerprint and its
+  # error take the request as the step built it. No profile, or no token,
+  # and the call is not sent: `auth_failed`. `rejected`, the Authorization
+  # value a first call was answered 401 with, renews the token.
+  defp with_token(request, %{authorize: true}, rejected) do
+    with :ok <- licensed(request),
+         {:ok, profile} <- profile_for(request) do
+      case AuthTokenCache.authorize(request.headers, request.tenant_id, profile, nil,
+             renew: rejected
+           ) do
+        {:ok, headers} ->
+          {:ok, %{request | headers: headers} |> Map.put(:redact_credentials, true), profile}
+
+        {:error, detail} ->
+          {:error, "auth_failed",
+           "no token from auth profile #{inspect(profile.name)}: #{detail}", request}
+      end
+    end
+  end
+
+  defp with_token(request, _opts, _rejected), do: {:ok, request, nil}
+
+  # Auth profiles are a licensed feature: without it no profile applies
+  # (`AuthHostMatcher`), and the step says why rather than naming a profile
+  # that exists.
+  defp licensed(request) do
+    if Licensing.feature_enabled?(:auth_profiles),
+      do: :ok,
+      else:
+        {:error, "auth_failed",
+         "authorize needs auth profiles, which this installation is not licensed for", request}
+  end
+
+  defp profile_for(request) do
+    case AuthHostMatcher.match_url(request.tenant_id, WireSecrets.unstamp(request.url)) do
+      {:ok, profile} ->
+        {:ok, profile}
+
+      :nomatch ->
+        {:error, "auth_failed",
+         "no enabled auth profile applies to #{call_details(request)["url"]}", request}
+    end
+  end
+
+  # A 401 to a call that carried a profile's token: the token may have been
+  # revoked before it expired, so the call is made once more with a new one
+  # (`renew`, the rejected value), as an OAuth client refreshes on a 401.
+  # The renewed call is a fresh round of the step's retry policy; a 401 to
+  # it is the step's `http_status` failure.
+  defp renewed(
+         {{:error, "http_status", _message, 401, _response}, calls} = first,
+         request,
+         sent,
+         opts,
+         profile,
+         deadline
+       )
+       when not is_nil(profile) do
+    case with_token(request, opts, authorization_value(sent.headers)) do
+      {:ok, renewed, _profile} -> renewed_attempts(renewed, opts, deadline, calls)
+      _no_token -> first
+    end
+  end
+
+  defp renewed(result, _request, _sent, _opts, _profile, _deadline), do: result
+
+  # The renewed call's attempts are numbered after the first round's in the
+  # step's calls, and get the retry policy's attempts of their own.
+  defp renewed_attempts(request, opts, deadline, calls) do
+    {result, renewed_calls} = attempts(request, opts, deadline, 1, [])
+    offset = length(calls)
+    renumbered = Enum.map(renewed_calls, &Map.update!(&1, :attempt, fn n -> n + offset end))
+    {result, renumbered ++ calls}
+  end
+
+  defp authorization_value(headers) do
+    Enum.find_value(headers, fn {name, value} ->
+      if String.downcase(name) == "authorization", do: value
+    end)
   end
 
   # Each `${…}` in the path and query is resolved on its own and
@@ -1406,6 +1514,9 @@ defmodule ReactiveProxy.Plugins.Request do
   defp release_body(%{body: {:file, _path, _size} = body}), do: Body.release(body)
   defp release_body(_response), do: :ok
 
+  # Only to the same origin: a call that carries an auth profile's token
+  # (`authorize`) sends the token with every hop, so a redirect elsewhere
+  # must never be followed.
   defp redirect(response, request, opts, deadline, attempt, hops, calls) do
     with true <- hops < @max_redirects,
          {:ok, url} <- redirect_url(request.url, response.headers),
@@ -1637,6 +1748,14 @@ defmodule ReactiveProxy.Plugins.Request do
         values: ["true", "false"],
         description:
           "Whether a redirect is followed: at most #{@max_redirects}, to the same origin, each a call of its own. Off by default, and then a redirect is a status like any other."
+      },
+      %{
+        key: "authorize",
+        type: :enum,
+        required: false,
+        values: ["true", "false"],
+        description:
+          "Whether the call carries the token of the tenant's auth profile for its URL, the profile a replay to that URL would use, in its Authorization header. A 401 gets one more call with a token fetched then. No profile for the URL, or no token, fails the step with auth_failed and sends nothing. The call is recorded with its credentials redacted. Off by default."
       },
       %{
         key: "retry",

@@ -76,6 +76,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
           optional(:trace_id) => String.t() | nil,
           optional(:trace_flags) => 0..255 | nil,
           optional(:tracestate) => String.t() | nil,
+          optional(:redact_credentials) => boolean(),
           optional(:send_traceparent?) => boolean(),
           optional(:secret_token) => String.t() | nil,
           optional(:depth) => non_neg_integer()
@@ -252,12 +253,16 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
   end
 
   # The forward door's auth_info for a proxy user (`Authenticator`), with the
-  # method the call is recorded under.
-  defp auth_info(user, tenant_id) do
+  # method the call is recorded under. A call that carries an auth profile's
+  # token (`redact_credentials`, a Request step with `authorize`) is recorded
+  # with its credentials redacted, as the token fetch itself is
+  # (`Proxy.CredentialRedaction`).
+  defp auth_info(user, call) do
     %{
       method: "pipeline",
+      redact_credentials: Map.get(call, :redact_credentials) == true,
       ip: @client_ip,
-      tenant_id: tenant_id,
+      tenant_id: call.tenant_id,
       display_name: user.display_name,
       proxy_user_id: user.id,
       mock_version: user.mock_version,
@@ -318,7 +323,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
     handler_opts = [
       tenant_id: call.tenant_id,
       client_ip: @client_ip,
-      auth_info: auth_info(user, call.tenant_id),
+      auth_info: auth_info(user, call),
       upstream_scheme: String.to_existing_atom(uri.scheme),
       forward_call: %{
         exchange_id: exchange_id,

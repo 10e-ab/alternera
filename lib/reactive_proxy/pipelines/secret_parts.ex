@@ -47,7 +47,7 @@ defmodule ReactiveProxy.Pipelines.SecretParts do
   # The plugins this module has a rule for. A plugin missing here writes
   # every part (fail-safe), and `SecretPartsTest` fails until someone
   # decides its parts.
-  @known ~w(rewrite transform script map validate request respond fail configuration call return continue upstream)
+  @known ~w(rewrite transform script map validate request respond fail configuration authorize call return continue upstream)
 
   @doc "The plugin ids this module has a rule of their own for."
   @spec known_plugins() :: [String.t()]
@@ -99,6 +99,11 @@ defmodule ReactiveProxy.Pipelines.SecretParts do
        when id in ["respond", "fail", "request", "return", "continue", "upstream"],
        do: []
 
+  # Authorize takes no template: the token it writes is the value itself,
+  # kept out of the recording by the `redact_headers` directive it returns
+  # (`Plugins.Authorize`), never a stamped reference.
+  defp secret("authorize", _settings, _direction, _refs, _writes), do: []
+
   # The callee's result may hold what its steps stamped: every part the
   # Call writes it to.
   defp secret("call", _settings, _direction, _refs, writes), do: writes
@@ -140,6 +145,9 @@ defmodule ReactiveProxy.Pipelines.SecretParts do
 
   # Its To rows (`Plugins.Call`).
   defp writes("call", settings, _direction), do: Enum.uniq(row_parts(settings))
+
+  # The request's Authorization header (`Plugins.Authorize`).
+  defp writes("authorize", _settings, _direction), do: [:request_headers]
 
   defp writes("rewrite", _settings, "response"), do: [:response_headers]
 

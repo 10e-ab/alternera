@@ -24,6 +24,7 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
 
   require Logger
 
+  alias ReactiveProxy.Testing.AuthHeaderWriter
   alias ReactiveProxy.Testing.AuthProfile
   alias ReactiveProxy.Testing.AuthTokenFetcher
 
@@ -68,6 +69,39 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
 
       :stale ->
         call_refresh({:refresh, tenant_id, profile, environment_id, Keyword.get(opts, :trace_id)})
+    end
+  end
+
+  @doc """
+  `headers` (a map or a tuple list) with `profile`'s token as their
+  `Authorization` header (`ensure_token/4`, then `AuthHeaderWriter`): the
+  one way a replay, a probe and a pipeline's Authorize step attach a
+  profile's token. `{:error, detail}` when the token cannot be obtained;
+  the caller does not send the request then. `renew: value`, the
+  `Authorization` value a call was answered 401 with, drops the cached
+  token first when it is still that one, so the service's rejection gets a
+  new token: a caller that renewed already leaves the newer token in
+  place, and concurrent renewals share one fetch (`ensure_token/4`). The
+  other options go to `ensure_token/4`.
+  """
+  @spec authorize(
+          map() | [{String.t(), String.t()}],
+          String.t(),
+          AuthProfile.t(),
+          String.t() | nil,
+          keyword()
+        ) :: {:ok, map() | [{String.t(), String.t()}]} | {:error, String.t()}
+  def authorize(headers, tenant_id, %AuthProfile{} = profile, environment_id, opts \\ []) do
+    {rejected, opts} = Keyword.pop(opts, :renew)
+    if rejected, do: drop_rejected(key(tenant_id, profile.id, environment_id), rejected)
+
+    case ensure_token(tenant_id, profile, environment_id, opts) do
+      {:ok, %{token: token, header_prefix: prefix}} ->
+        {:ok,
+         AuthHeaderWriter.put_authorization(headers, AuthHeaderWriter.header_value(prefix, token))}
+
+      {:error, %{detail: detail}} ->
+        {:error, detail}
     end
   end
 
@@ -378,6 +412,22 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
   defp skewed(expires_at), do: DateTime.add(expires_at, -@skew_seconds, :second)
 
   defp key(tenant_id, profile_id, environment_id), do: {tenant_id, profile_id, environment_id}
+
+  # Deletes the cached entry only while it still holds the rejected token
+  # (`delete_object` compares the whole entry), so a token another caller
+  # fetched since stays.
+  defp drop_rejected(key, rejected) do
+    case ets_lookup(key) do
+      %{token: token} = entry when is_binary(token) ->
+        if AuthHeaderWriter.header_value(Map.get(entry, :header_prefix), token) == rejected,
+          do: :ets.delete_object(@table, {key, entry})
+
+      _none ->
+        :ok
+    end
+
+    :ok
+  end
 
   defp ets_lookup(key) do
     case :ets.info(@table) do

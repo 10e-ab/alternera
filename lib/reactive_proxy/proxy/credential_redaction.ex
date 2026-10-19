@@ -1,7 +1,9 @@
 defmodule ReactiveProxy.Proxy.CredentialRedaction do
   @moduledoc """
   Redaction for an exchange the proxy itself makes while carrying credentials:
-  the auth-profile token fetch (`Testing.AuthTokenFetcher`). Its request body
+  the auth-profile token fetch (`Testing.AuthTokenFetcher`), and a Request
+  step's call that carries a profile's token (`authorize`, through
+  `Proxy.ForwardCall`'s `redact_credentials`). Its request body
   holds the client secret, the resource-owner password or the refresh token,
   its `Authorization` header a Basic client credential, and its response the
   access, refresh and ID tokens.

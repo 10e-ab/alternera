@@ -30,6 +30,7 @@ defmodule ReactiveProxy.Plugins do
     ReactiveProxy.Plugins.Transform,
     ReactiveProxy.Plugins.Script,
     ReactiveProxy.Plugins.Configuration,
+    ReactiveProxy.Plugins.Authorize,
     ReactiveProxy.Plugins.Respond,
     ReactiveProxy.Plugins.Fail,
     ReactiveProxy.Plugins.Call,

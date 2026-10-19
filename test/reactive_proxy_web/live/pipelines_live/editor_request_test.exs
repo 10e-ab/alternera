@@ -273,6 +273,38 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRequestTest do
            }
   end
 
+  describe "Authorize with the auth profile for this URL" do
+    setup %{tenant: tenant} do
+      granted(tenant, "Authorize bot")
+      :ok
+    end
+
+    test "starts off, stored as no key", %{conn: conn, tenant: tenant, pipeline: pipeline} do
+      view = trace_step(conn, pipeline)
+
+      assert has_element?(view, "##{@card}-authorize[type='checkbox']")
+      refute has_element?(view, "##{@card}-authorize[checked]")
+      refute Map.has_key?(saved_settings(view, pipeline, tenant), "authorize")
+    end
+
+    test "ticked stores authorize: true", %{conn: conn, tenant: tenant, pipeline: pipeline} do
+      view = trace_step(conn, pipeline)
+
+      type_into(view, "#{@card}-authorize", "true")
+      assert has_element?(view, "##{@card}-authorize[checked]")
+      assert saved_settings(view, pipeline, tenant)["authorize"] == true
+    end
+
+    test "unticked again removes the key", %{conn: conn, tenant: tenant, pipeline: pipeline} do
+      view = trace_step(conn, pipeline)
+
+      type_into(view, "#{@card}-authorize", "true")
+      type_into(view, "#{@card}-authorize", "false")
+      refute has_element?(view, "##{@card}-authorize[checked]")
+      refute Map.has_key?(saved_settings(view, pipeline, tenant), "authorize")
+    end
+  end
+
   describe "Send traceparent" do
     setup %{tenant: tenant} do
       granted(tenant, "Trace bot")

@@ -194,6 +194,12 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
         "A Request step's call was refused before sending: a header with a line break or NUL, a field name that is not a token, a URL value with a . or .. segment, or userinfo in the URL."
     },
     %{
+      type: "auth_failed",
+      source: "step",
+      description:
+        "An Authorize step, or a Request step with authorize, found no enabled auth profile for the URL, or could not get a token from it; nothing was sent."
+    },
+    %{
       type: "unresolved_variable",
       source: "step",
       description:

@@ -2,7 +2,7 @@
 title: Variables and auth profiles
 section: Traffic control
 order: 12
-summary: Named values substituted into tests at run time, and stored credentials attached to replayed requests by host.
+summary: Named values substituted into tests at run time, and stored credentials attached by host to replayed requests and to pipeline calls and traffic.
 verified: "0.1.0"
 licensed: variables
 ---
@@ -141,10 +141,20 @@ the proxy fetches an access token, caches it, and writes it into the
 request's `Authorization` header before the request leaves the
 application. Existing header casing is kept; if the request already
 carried an `Authorization` header only its value is replaced, and
-duplicate copies are dropped. Proxied traffic from your own clients is
-not touched, and neither are staleness checks, which send nothing:
-profiles apply only to requests the application originates. When the
-token cannot be obtained the request is not sent at all — the
+duplicate copies are dropped.
+
+Pipelines use them in two places, with the same
+[Which profile applies](#which-profile-applies) rule and the same cached
+tokens: a [Request](pipelines.md#authorizing-the-call-with-an-auth-profile)
+step with **Authorize with the auth profile for this URL** sends its call
+with the token of the profile for the call's URL, and makes one more call
+with a new token on a `401`; an
+[Authorize](pipelines.md#the-authorize-plugin) step puts the token of the
+profile for the request's host on your clients' own traffic through the
+proxy. Both fail the step with `auth_failed` when no profile applies or
+no token can be had. Otherwise proxied traffic from your own clients is
+not touched, and neither are staleness checks, which send nothing. When
+the token cannot be obtained the request is not sent at all — the
 replay modal shows the detail — never sent without the
 header.
 
@@ -233,7 +243,8 @@ The host is compared without regard to case or a trailing dot.
 applies only to `https://host/` on port 443. One used against `http://`,
 or against another port, stops injecting its token until you set its
 **Port** or tick **Allow plain http**; the probe or replay then goes out
-without `Authorization`.
+without `Authorization` (a pipeline's Request or Authorize step fails
+with `auth_failed`).
 
 ### Tokens
 
@@ -255,7 +266,8 @@ Tokens are kept in memory per profile and environment:
   restart clears them all.
 
 The tab's status column and **Fetch token now** work without an
-environment, and so does a [replay](replay.md#what-you-can-edit):
+environment, and so do a [replay](replay.md#what-you-can-edit) and a
+pipeline's Request or Authorize step:
 `{{VARS}}` in a profile then resolve from global variables only.
 
 Failures read "token endpoint returned HTTP <status>" with the server's
@@ -277,7 +289,9 @@ authorization server's `error`. A body the proxy cannot read in full
 (compressed, or larger than the inline limit) is replaced whole.
 
 The fresh `Authorization` header on the replayed request is recorded
-as sent. A tenant's masking lists start empty: add the header names
+as sent. A pipeline's call or request is not: a Request step's call with
+Authorize is recorded with its credentials replaced by `[REDACTED]`, and
+an Authorize step adds the header to the exchange's redacted headers. A tenant's masking lists start empty: add the header names
 and body [masking patterns](recording.md#masking) — the
 [Settings tab's](app:/tenants/{tenant}?tenants_tab=settings) defaults
 include `authorization`, `client_secret` and `(?i)client_secret=[^&\s]+`

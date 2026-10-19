@@ -65,7 +65,6 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.ReplayExecutor
-  alias ReactiveProxy.Testing.AuthHeaderWriter
   alias ReactiveProxy.Testing.AuthHostMatcher
   alias ReactiveProxy.Testing.AuthProfile
   alias ReactiveProxy.Testing.AuthTokenCache
@@ -534,7 +533,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   fetched (`AuthTokenCache.ensure_token/4`, with a `nil` environment_id — replay
   has no environment concept; `opts` `:trace_id` is the trace the fetch is
   recorded in, the replay's) and written into the Authorization header
-  (`AuthHeaderWriter.put_authorization/2`, preserving any existing header's
+  (`AuthTokenCache.authorize/5`, preserving any existing header's
   casing). A token-fetch failure surfaces its detail as an error — the replay
   is not sent (FR-024).
   """
@@ -550,16 +549,8 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   def resolve_outgoing_headers(false, _profile, _tenant_id, headers, _opts), do: {:ok, headers}
   def resolve_outgoing_headers(_reauthorize, nil, _tenant_id, headers, _opts), do: {:ok, headers}
 
-  def resolve_outgoing_headers(true, %AuthProfile{} = profile, tenant_id, headers, opts) do
-    case AuthTokenCache.ensure_token(tenant_id, profile, nil, opts) do
-      {:ok, %{token: token, header_prefix: prefix}} ->
-        {:ok,
-         AuthHeaderWriter.put_authorization(headers, AuthHeaderWriter.header_value(prefix, token))}
-
-      {:error, %{detail: detail}} ->
-        {:error, detail}
-    end
-  end
+  def resolve_outgoing_headers(true, %AuthProfile{} = profile, tenant_id, headers, opts),
+    do: AuthTokenCache.authorize(headers, tenant_id, profile, nil, opts)
 
   @impl true
   def handle_event("close_replay", _params, socket) do

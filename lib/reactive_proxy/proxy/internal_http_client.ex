@@ -204,6 +204,8 @@ defmodule ReactiveProxy.Proxy.InternalHttpClient do
     [
       protocols: [:http1],
       mode: :passive,
+      # Deliberate: the tunnelled TLS leg ends at the proxy's forced
+      # interception, never at the service (see "TLS" in the moduledoc).
       transport_opts: [verify: :verify_none],
       proxy: {:http, @proxy_host, proxy_port, [timeout: timeout, tunnel_timeout: timeout]},
       proxy_headers: proxy_headers
