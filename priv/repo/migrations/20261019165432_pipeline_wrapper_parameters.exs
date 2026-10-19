@@ -320,15 +320,17 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineWrapperParameters do
 
   defp declares?(list, tokens, from) do
     list
+    |> Enum.zip(brace_depths(list))
     |> Enum.with_index()
     |> Enum.any?(fn
-      {{:ident, ^from}, index} ->
+      {{{:ident, ^from}, depth}, index} ->
         case {next_code(tokens, index - 1, -1), next_code(tokens, index + 1, 1)} do
           {{:ident, keyword}, _next} when keyword in ["local", "function"] ->
             true
 
+          # `from = …` assigns it; inside `{…}` it is a table's key.
           {_previous, {:other, "=" <> rest}} ->
-            not String.starts_with?(rest, "=")
+            depth == 0 and not String.starts_with?(rest, "=")
 
           _other ->
             false
@@ -338,6 +340,23 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineWrapperParameters do
         false
     end)
   end
+
+  # How many table constructors (`{…}`) each token stands in.
+  defp brace_depths(list) do
+    {depths, _depth} =
+      Enum.map_reduce(list, 0, fn
+        {:other, text}, depth ->
+          opened = depth + count(text, "{") - count(text, "}")
+          {depth, max(opened, 0)}
+
+        _token, depth ->
+          {depth, depth}
+      end)
+
+    depths
+  end
+
+  defp count(text, char), do: length(:binary.matches(text, char))
 
   # The nearest token from `index` in `step` direction that is not space,
   # a string or a comment, with the text trimmed.

@@ -73,6 +73,11 @@ defmodule ReactiveProxy.Pipelines.WrapperUpgradeTest do
       end
     end
 
+    test "a table's key is no declaration of its own" do
+      assert rename("local t = {provided = 1}\nreturn provided.x") ==
+               "local t = {provided = 1}\nreturn input.x"
+    end
+
     test "a script that declares or assigns its own is left as it is" do
       for source <- ["local provided = {}; provided.x = 1", "provided = {}; return provided.x"] do
         assert rename(source) == source, source
