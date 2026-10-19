@@ -67,8 +67,10 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     {"output": "outputs", "key": "<name>", "to": <location>}...]: the
     script sets named values in its global outputs table
     (outputs.order_id = 42) and each outputs row writes one by name; a
-    list of outputs rows only drops the returned value; a record script
-    (each) takes no outputs rows. A stream script names its array with
+    list of outputs rows only drops the returned value; "targets": []
+    writes nothing: the step only keeps what it returns and sets in
+    outputs, for later steps (steps.<id>.body, steps.<id>.outputs.<name>);
+    a record script (each) takes no outputs rows. A stream script names its array with
     a top-level line stream { from = "$.customers", as = "people" }
     (literal strings; from is object keys, "$" or no line is the body
     itself; as renames it, "$" sends the array alone): each runs per
@@ -551,7 +553,9 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     of the same pipeline: a request step its body, status and headers
     (the body is kept only when a later step reads it; a request step
     with "targets": [] writes nothing and only keeps them), a script its
-    returned value as body and its named outputs as outputs, a transform
+    returned value as body and its named outputs as outputs (with
+    "targets": [] it too writes nothing and only keeps them; one that
+    returns nil still keeps its outputs), a transform
     or map step its result as body, a validate step valid and errors, the
     continue or upstream step the status and headers that came back. A
     later step reads one as a source {"in": "steps", "id": "<step id>",
@@ -567,9 +571,13 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     them all) and only of the same pipeline: a save naming any other is
     refused. Step outputs stay in their pipeline; variables share a value
     between pipelines. A value over the variable cap fails its step with
-    step_output_too_large. A step that reads no body, writes only
-    variables and reads a step output runs right after the body step
-    before it, in the body phase. A call step's body output is the called
+    step_output_too_large. A step that reads a body step's output and
+    reads no body itself runs right after that body step, in the body
+    phase, when it writes only variables or, in an implementation of own
+    steps, the response; any other step on the head that reads a body
+    step's output is refused by the save ("reads the output of step <id>,
+    which runs in the body phase, but this step runs on the head, before
+    it, and would read nothing"). A call step's body output is the called
     pipeline's result; the called pipeline's own step outputs stay in it.
 
     #### Plugins

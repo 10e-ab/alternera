@@ -214,12 +214,13 @@ defmodule ReactiveProxy.Plugin do
   `body` and `outputs` only when a later step reads them, and fails the
   step with `step_output_too_large` when one is over the variable cap.
 
-  `follows?/1` (optional, false when absent) says a step's settings read
-  and write only exchange-level data (step outputs, variables, the
-  heads a body phase may read) and never its own body: placed after a body
-  step it runs in the body phase, right after it, so it sees what that step
-  produced (`Pipelines.Runner`'s phase rule). Without it a head step runs
-  in the head phase, before every body step of its side.
+  `follows?/1` (optional, false when absent) says a step reads a step
+  output, never its own body, and writes only exchange-level data
+  (variables) or, in an Implementation of own steps, the response it
+  makes, which is sent only when the request side ends: placed after a
+  body step it runs in the body phase, right after it, so it sees what
+  that step produced (`Pipelines.Runner`'s phase rule). Without it a head
+  step runs in the head phase, before every body step of its side.
 
   A response step that reads the request body says so with the optional
   `keeps_request_body?/1`: the forwarder then keeps the request body, as

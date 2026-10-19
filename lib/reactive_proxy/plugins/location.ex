@@ -447,6 +447,21 @@ defmodule ReactiveProxy.Plugins.Location do
 
   def side(%{in: kind}) when kind in [:vars, :error, :steps, :input], do: :exchange
 
+  @doc """
+  Whether a step of an Implementation of own steps may write `location`
+  in either phase of its side: a variable, or the response it makes,
+  which is sent only when the request side ends (`Plugin.follows?/1`).
+  Nil, nothing written, counts.
+  """
+  @spec answer_write?(t() | nil) :: boolean()
+  def answer_write?(nil), do: true
+
+  def answer_write?(%{in: kind})
+      when kind in [:vars, :response_body, :response_status, :response_headers],
+      do: true
+
+  def answer_write?(_location), do: false
+
   @doc "The body a location names, or nil."
   @spec body(t()) :: :request_body | :response_body | nil
   def body(%{in: kind}) when kind in @bodies, do: kind

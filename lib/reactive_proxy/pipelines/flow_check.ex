@@ -166,7 +166,11 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
 
     unchanged = Keyword.get(opts, :unchanged, %{})
     errors = errors ++ id_errors(normalized, unchanged)
-    errors = if errors == [], do: stranded_errors(normalized), else: errors
+
+    errors =
+      if errors == [],
+        do: phase_errors(normalized),
+        else: errors
 
     errors =
       if errors == [],
@@ -266,13 +270,17 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
 
   defp warnings(_normalized), do: []
 
-  # A choice after a body step waits for the body (`Runner`): a step in it
-  # that only runs on the head would never run. The runner's own
-  # preparation says which (`stranded`), so the save and the walk agree.
-  defp stranded_errors(normalized) when is_map(normalized) do
+  # The errors of where steps run, from one preparation of the sections by
+  # the runner itself, so the save and the walk agree.
+  defp phase_errors(normalized) when is_map(normalized) do
     sections = Map.take(normalized, ~w(before implementation after))
     prepared = Runner.prepare(sections)
+    stranded_errors(prepared) ++ early_read_errors(sections, prepared)
+  end
 
+  # A choice after a body step waits for the body (`Runner`): a step in it
+  # that only runs on the head would never run (`stranded`).
+  defp stranded_errors(prepared) do
     for step <- Node.steps_in(prepared.flow.request ++ prepared.flow.response),
         Map.has_key?(step, :stranded),
         section = step.path |> String.split("/") |> hd() do
@@ -282,6 +290,62 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
          "phase: move the step before that one, or write the header with a Transform"}
     end
   end
+
+  # A head step runs before every body step of its side (`Runner`), so one
+  # that reads the output of an earlier step of that side's body phase
+  # would read it missing. A step that can follow such a step runs after it
+  # (`Plugin.follows?/1`: it writes only variables, or the response of an
+  # Implementation of own steps); any other is refused here, with what the
+  # runner's own preparation says about both steps' phases.
+  defp early_read_errors(sections, prepared) do
+    needs =
+      for step <- Node.steps_in(prepared.flow.request ++ prepared.flow.response),
+          id = Map.get(step, :id),
+          is_binary(id),
+          into: %{},
+          do: {id, Map.get(step, :needs, [])}
+
+    ~w(before implementation after)
+    |> Enum.flat_map(&walk_order(&1, Map.get(sections, &1, [])))
+    |> Enum.flat_map_reduce(MapSet.new(), &early_reads(&1, &2, needs))
+    |> elem(0)
+  end
+
+  # One walked node: the errors of a head step reading an earlier body
+  # step's output, and the body steps seen so far (`{id, phase}`).
+  defp early_reads({:step, id, refs, section, label}, body_ids, needs) do
+    step_needs = Map.get(needs, id, [])
+
+    errors =
+      case head_body(step_needs) do
+        nil ->
+          []
+
+        body ->
+          for ref <- Enum.uniq(refs), MapSet.member?(body_ids, {ref, body}) do
+            {String.to_existing_atom(section),
+             "#{label}: reads the output of step #{ref}, which runs in the body phase, " <>
+               "but this step runs on the head, before it, and would read nothing: a step " <>
+               "that reads a body step's output may write only variables, or the response " <>
+               "of an Implementation of own steps"}
+          end
+      end
+
+    body_ids =
+      for phase <- step_needs,
+          phase in [:request_body, :response_body],
+          reduce: body_ids,
+          do: (acc -> MapSet.put(acc, {id, phase}))
+
+    {errors, body_ids}
+  end
+
+  defp early_reads(_container, body_ids, _needs), do: {[], body_ids}
+
+  # The body phase of a head step's side, nil for a step that is not one.
+  defp head_body([:request]), do: :request_body
+  defp head_body([:response]), do: :response_body
+  defp head_body(_needs), do: nil
 
   # A step output is read by a later step of the same pipeline: one
   # before it in the flow (Before, Implementation, After, depth first), or

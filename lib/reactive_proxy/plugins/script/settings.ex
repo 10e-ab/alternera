@@ -215,11 +215,14 @@ defmodule ReactiveProxy.Plugins.Script.Settings do
 
   # The To list: its body row is the target, checked as one; the rest are
   # `outputs` rows. Without a list, the single target as it always was.
+  # An empty list writes nothing: the step only keeps what it returned and
+  # set in `outputs`, for the steps after it (`Pipelines.StepOutputs`), as
+  # an empty list does for a Request or a Call.
   defp targets(%{"targets" => _rows} = settings, direction, access) do
     with {:ok, rows} <- prefixed(Targets.parse(settings, outputs(), access), "Script: ") do
       case Enum.split_with(rows, &(&1.output == "body")) do
         {[], []} ->
-          {:ok, default_target(direction, access), []}
+          {:ok, nil, []}
 
         # Only outputs: what the script returns goes nowhere, so the step
         # holds no body for it and runs on the head.

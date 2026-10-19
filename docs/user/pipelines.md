@@ -364,7 +364,9 @@ steps make the response and nothing is forwarded, not even on a site
 with an upstream, and no inner pipeline runs. The response is what its
 steps write to **Response body**, **Response status** and **Response
 headers**. A [Script](#the-script-plugin) writes what it returns there
-by default (with its content type). A [Request](#as-the-response) or a
+by default (with its content type); one whose To list is empty
+(`"targets": []`) writes nothing and keeps its outputs for the steps
+after it. A [Request](#as-the-response) or a
 [Call pipeline](#inputs-and-the-result) step writes there only through
 its To rows: with none it keeps its outputs for the steps after it. The
 status is `200` when no step set one. An
@@ -799,7 +801,7 @@ steps after it in the same pipeline to read, without a variable:
 | Step | Outputs |
 |------|---------|
 | Request | `body` (JSON when it is, else the text), `status`, `headers` (names in lower case) |
-| Script | `body`, what it returned, and `outputs`, the values it set in its `outputs` table |
+| Script | `body`, what it returned, and `outputs`, the values it set in its `outputs` table (kept when it returns `nil` too) |
 | Transform, Map | `body`, the result |
 | Validate | `valid` and `errors` |
 | Continue, Upstream | `status` and `headers` of the response that came back |
@@ -814,7 +816,10 @@ Request's URL is percent-encoded), in a **Step output** condition of a
 choice or a catch, and in a script as
 [`steps`](#what-a-script-reads). A [Request](#the-request-plugin) step
 with no row in its To list only keeps its outputs, so the step after it
-can read the body it got.
+can read the body it got, and so does a [Script](#what-a-script-writes)
+whose To list is empty (`"targets": []`): it writes nothing, and the
+steps after it read what it returned as `steps.<id>.body` and what it
+set as `steps.<id>.outputs.<name>`.
 
 A step reads only the steps before it: those earlier in Before, then
 Implementation, then After, a step inside an earlier choice branch
@@ -835,10 +840,19 @@ record its variables, cut at 64 KiB, with a `headers` output redacted
 and masked by each header's name and a `body` output redacted by the
 tenant's body patterns, as the exchange's own body is.
 
-A step that reads no body, writes only variables and reads a step
-output runs right after the step before it, even when that one runs on
-the body: a Request whose From is a script's output that read
-`req.body` sends its call after the script, not on the head before it.
+A step that reads a body step's output, and reads no body itself, runs
+right after that step, in the body phase, when it writes only variables
+or, in an Implementation's [own steps](#an-implementation-of-its-own),
+the response (which is sent only when the request side ends): a Request
+whose From is a script's output that read `req.body` sends its call
+after the script, not on the head before it. Any other step that runs
+on the head and reads a body step's output would run before that step
+and read nothing, so saving it is refused: "reads the output of step
+clean, which runs in the body phase, but this step runs on the head,
+before it, and would read nothing: a step that reads a body step's
+output may write only variables, or the response of an Implementation
+of own steps". Write the value to a variable instead, or have the step
+read the body itself.
 
 ### Tenant variables and secrets [pro]
 
@@ -1663,15 +1677,16 @@ another [location](#sources-targets-and-variables), stored as `target`;
 among the Implementation's
 [own steps](#an-implementation-of-its-own) the response body, so what
 the script returns is the response, with its second value (or
-the type `json.encode` gives) as its `Content-Type`. What the chunk
-returns is written there:
+the type `json.encode` gives) as its `Content-Type`. A step with no
+`target` and no `targets` shows that default as one **Result** row.
+What the chunk returns is written there:
 
 | Returned | Result |
 |----------|--------|
 | a string | written as it is, byte for byte, to a body, a header or a query parameter; to a variable as a JSON string |
 | a table, a number, a boolean | to a variable, as the JSON value; a number to **Response status**; to anything else the step fails (`script must return a string (use json.encode(...) for JSON) or nil; got a table`) |
 | a value and a second string | the value as above; for a body target the second is the message's new `Content-Type`, for any other target it is ignored, so a script written for a body can be pointed at a variable as it is |
-| nothing, or `nil` | the target as it was |
+| nothing, or `nil` | the target as it was; the values set in `outputs` are still written and kept |
 
 A script can also hand over named values: it sets them in the global
 table `outputs`, and **To**, a [list](#the-request-plugin) like a
@@ -1701,6 +1716,12 @@ a table becoming an object or an array; a function or another value JSON
 cannot hold fails the step. A name the script did not set writes
 nothing. A list with Output rows and no Result row throws the returned
 value away, so such a step holds no body for it and runs on the head.
+Removing every row leaves an empty list, stored as `"targets": []`,
+and the editor says under **To** that the step writes nothing: it only
+keeps what it returned and set in `outputs` for the steps after it
+([step outputs](#step-outputs), `steps.<id>.body` and
+`steps.<id>.outputs.<name>`). An empty list never means the default
+body; **Add target** on it brings the default **Result** row back.
 On the response side such a step can set the status: an Output row to
 **Response status** (`{"in": "response_status"}`) writes the value as
 the status code, `outputs.status = 503`. A step that holds the body runs

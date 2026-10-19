@@ -163,6 +163,7 @@ defmodule ReactiveProxy.Plugins.Request do
       {:ok,
        %{
          direction: direction,
+         answer?: access == :answer,
          method: method,
          origin: origin,
          path: rest,
@@ -586,15 +587,24 @@ defmodule ReactiveProxy.Plugins.Request do
       Enum.all?(rows(opts), &match?(%{to: %{in: :vars}}, &1))
   end
 
-  # A phase-neutral call that reads a step output (its source, a template
-  # in its URL or a header) runs after the body step before it
-  # (`ReactiveProxy.Plugin`'s `follows?/1`).
+  # A call that reads a step output (its source, a template in its URL or
+  # a header) runs after the body step before it
+  # (`ReactiveProxy.Plugin`'s `follows?/1`) when it sends no body of the
+  # exchange and writes only variables, or, in an Implementation of own
+  # steps, the response it makes, which is sent only when the request side
+  # ends.
   @impl true
-  def follows?(opts) do
-    neutral?(opts) and
-      (match?(%{source: %{in: :steps}}, opts) or
-         String.contains?(opts.path, "${steps.") or
-         Enum.any?(opts.headers, fn {_name, value} -> String.contains?(value, "${steps.") end))
+  def follows?(%{direction: direction} = opts) do
+    reads_steps?(opts) and
+      (neutral?(opts) or
+         (requirements(opts) == [direction] and Map.get(opts, :answer?) == true and
+            Enum.all?(rows(opts), &Location.answer_write?(&1.to))))
+  end
+
+  defp reads_steps?(opts) do
+    match?(%{source: %{in: :steps}}, opts) or
+      String.contains?(opts.path, "${steps.") or
+      Enum.any?(opts.headers, fn {_name, value} -> String.contains?(value, "${steps.") end)
   end
 
   @impl true
