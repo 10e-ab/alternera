@@ -103,12 +103,20 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryChecker do
 
   Disabled keys are excluded: they are already dead, so their expiry is not
   actionable — matching how the certificate checks skip inactive certificates.
+
+  So are the assistant's conversation keys (`conversation_id` set): they live
+  24 hours and are renewed on the next turn (`Assistant.ConversationKey`),
+  nobody can see or replace them, and a warning for one would always be
+  wrong. A warning raised for one before this was excluded is retired by the
+  next run, as for any key that left the window.
   """
   def expiring_keys(now, actor) do
     threshold = DateTime.add(now, @warning_threshold_days, :day)
 
     ApiKey
-    |> Ash.Query.filter(expr(disabled == false and expires_at <= ^threshold))
+    |> Ash.Query.filter(
+      expr(disabled == false and is_nil(conversation_id) and expires_at <= ^threshold)
+    )
     |> Ash.read(actor: actor, authorize?: false)
   end
 

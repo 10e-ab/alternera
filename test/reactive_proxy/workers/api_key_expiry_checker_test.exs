@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryCheckerTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Accounts.Notification
+  alias ReactiveProxy.Assistant.Conversation
   alias ReactiveProxy.Monitoring.SystemNotifications
   alias ReactiveProxy.Workers.ApiKeyExpiryChecker
 
@@ -124,6 +125,37 @@ defmodule ReactiveProxy.Workers.ApiKeyExpiryCheckerTest do
       assert :ok = run()
 
       assert api_key_notifications() == []
+    end
+
+    # The assistant's conversation keys live a day and renew on the next turn;
+    # nobody can see or replace them, so a warning would always be wrong.
+    test "ignores an assistant conversation key, and retires a warning raised for one", %{
+      tenant: tenant,
+      user: user
+    } do
+      admin = create_user(%{is_super_admin: true})
+
+      {:ok, conversation} =
+        Conversation.start(%{tenant_id: tenant.id}, actor: admin)
+
+      key = key_expiring_in(user, tenant, 0)
+      normal = key_expiring_in(user, tenant, 10)
+
+      # Raised before conversation keys were left out.
+      assert :ok = run()
+      assert length(api_key_notifications()) == 2
+
+      ReactiveProxy.Repo.query!(
+        "UPDATE api_keys SET conversation_id = $1 WHERE id = $2",
+        [Ecto.UUID.dump!(conversation.id), Ecto.UUID.dump!(key.id)]
+      )
+
+      assert :ok = run()
+
+      assert [notification] = api_key_notifications()
+      assert notification.reference_id == "api_key_expiry:" <> normal.id
+      assert [retired] = recovered_api_key_notifications()
+      assert retired.reference_id == "api_key_expiry:" <> key.id
     end
   end
 

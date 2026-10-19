@@ -22,7 +22,7 @@ Every notification carries a **severity** — `info`, `warning` or
 | Category             | Raised by                                                    |
 |----------------------|--------------------------------------------------------------|
 | `certificate_expiry` | The certificate expiry check: **Certificate Expiring** at 30 days (warning), 7 days (error), **Certificate Expired** afterwards |
-| `security`           | The **No active CA — HTTPS is 100% passthrough** warning, **API key expiring** / **API key expired** for a key of this tenant, on the same 30 and 7 day thresholds, and **A masked body pattern cannot be kept out of search**, raised by the first search after a masked body pattern is found that search cannot apply the way the screen does (see [Masking](tenant-settings.md#masking)) and resolved when the list is saved |
+| `security`           | The **No active CA — HTTPS is 100% passthrough** warning, **API key expiring** / **API key expired** for a key of this tenant, on the same 30 and 7 day thresholds (not for the assistant's own short-lived conversation keys, which renew themselves), and **A masked body pattern cannot be kept out of search**, raised by the first search after a masked body pattern is found that search cannot apply the way the screen does (see [Masking](tenant-settings.md#masking)) and resolved when the list is saved |
 | `system`             | Installation-level findings from the health check and the port monitor; they have no tenant and are visible to super admins only |
 | `license`            | The installation's licence key expiring, expired or rejected; it has no tenant either, but every super admin sees it, since the licence card is theirs to fix |
 
