@@ -447,8 +447,12 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
   end
 
   defp check_bucket_count(from, to, resolution) do
+    # Buckets are aligned to multiples of their size (`Timeline`), so count
+    # the aligned buckets the range touches, not the range divided by one.
     bucket_seconds = Timeline.bucket_duration_seconds(resolution)
-    buckets = div(max(DateTime.diff(to, from, :second), 0), bucket_seconds) + 1
+
+    buckets =
+      div(DateTime.to_unix(to), bucket_seconds) - div(DateTime.to_unix(from), bucket_seconds) + 1
 
     if buckets <= @max_timeline_buckets do
       :ok
