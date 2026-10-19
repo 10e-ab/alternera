@@ -516,6 +516,9 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         val != nil and val != "" and val != []
       end)
 
+    # A search may leave `to_date` open (no upper bound on the query); the
+    # timeline cannot: its buckets are laid out back from `to`, so an open end
+    # means now.
     {from_date, to_date} =
       if purpose == :search,
         do:
