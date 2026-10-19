@@ -5260,26 +5260,28 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   # Next opens the next item ahead, settled or not. Once every item is
   # settled it ends the review on the "All updates handled" panel instead;
-  # with nothing ahead and something still to settle it stays put. That panel is only ever reached HERE, by the
-  # user's own click — never automatically on resolution. This is also the
-  # server-side guard behind the Next button's disabled hint.
+  # with nothing ahead and something still to settle it stays put (Previous
+  # is the way back; it does not wrap). That panel is only ever reached
+  # HERE, by the user's own click — never automatically on resolution. This
+  # is also the server-side guard behind the Next button's disabled hint.
   defp advance_review(socket) do
-    current = socket.assigns.diff_candidate
-    current_test = socket.assigns.diff_test
+    if review_left(socket.assigns) == 0 do
+      finish_review(socket)
+    else
+      current = socket.assigns.diff_candidate
+      current_test = socket.assigns.diff_test
 
-    case review_left(socket.assigns) == 0 or open_ahead(socket, socket.assigns.review_index + 1) do
-      true ->
-        finish_review(socket)
+      case open_ahead(socket, socket.assigns.review_index + 1) do
+        {:ok, opened} ->
+          opened
 
-      {:ok, opened} ->
-        opened
-
-      {:none, walked} ->
-        if review_left(walked.assigns) == 0 do
-          finish_review(walked)
-        else
-          reshow_current(walked, current, current_test)
-        end
+        {:none, walked} ->
+          if review_left(walked.assigns) == 0 do
+            finish_review(walked)
+          else
+            reshow_current(walked, current, current_test)
+          end
+      end
     end
   end
 
