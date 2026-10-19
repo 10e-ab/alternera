@@ -78,6 +78,17 @@ defmodule ReactiveProxyWeb.ListChangesTest do
       assert %{"x" => %{kind: :deleted, meta: %Meta{origin: ^me}}} = folded
     end
 
+    test "a record created and deleted within one batch leaves nothing behind" do
+      folded =
+        batch([
+          {:test_changed, "t", "brief", meta(action: :created)},
+          {:test_changed, "t", "brief", meta()},
+          {:tests_deleted, "t", ["brief"], meta()}
+        ])
+
+      assert folded == %{}
+    end
+
     test "anything else on the topic is not a change" do
       assert ListChanges.fold(%{}, {:compilation_completed, %{}}) == %{}
     end

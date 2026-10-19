@@ -60,7 +60,8 @@ defmodule ReactiveProxyWeb.ListChanges do
 
   @doc """
   Folds a change event into `batch`: one entry per record. A record created
-  and then changed stays `:created`; a delete wins over anything before it;
+  and then changed stays `:created`; one created and deleted in the same
+  batch drops out (no page showed it); a delete wins over anything else;
   the latest event's meta (who, when) is kept, except that a write made by
   the page itself (`meta.origin == me`, the folding process by default)
   does not replace another user's: Bo's change followed by the viewer's own
@@ -85,8 +86,15 @@ defmodule ReactiveProxyWeb.ListChanges do
   def fold(batch, _message, _me), do: batch
 
   defp put_entry(batch, id, kind, meta, me) do
-    earlier = batch[id]
+    case batch[id] do
+      # Created and deleted within one batch: the page never showed it, so
+      # there is nothing to mark, list in the chip or toast.
+      %{kind: :created} when kind == :deleted -> Map.delete(batch, id)
+      earlier -> put_entry(batch, id, kind, meta, me, earlier)
+    end
+  end
 
+  defp put_entry(batch, id, kind, meta, me, earlier) do
     kind =
       case {earlier, kind} do
         {%{kind: :created}, :changed} -> :created
