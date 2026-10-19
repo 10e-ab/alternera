@@ -621,6 +621,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   defp parameter_source(%{edited?: true}), do: nil
   defp parameter_source(%{source: :recorded}), do: "recorded"
   defp parameter_source(%{source: :default}), do: "default"
+  defp parameter_source(%{source: :cut}), do: "recorded value cut short: not used"
+  defp parameter_source(%{source: :redacted}), do: "recorded value redacted: not used"
   defp parameter_source(_row), do: nil
 
   defp input_groups,

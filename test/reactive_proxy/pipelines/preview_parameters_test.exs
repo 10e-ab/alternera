@@ -96,6 +96,21 @@ defmodule ReactiveProxy.Pipelines.PreviewParametersTest do
       assert {"name", nil, :none} in fields(fields)
     end
 
+    test "a recorded value the record cut short is marked and not used: the default applies" do
+      cut = %{"$cut" => true, "bytes" => 99_999, "head" => "ada…"}
+
+      fields =
+        greeting()
+        |> PreviewInputs.parameters([execution("greeting", %{"name" => cut, "lang" => "sv"})])
+        |> PreviewInputs.with_parameter_states(nil)
+
+      assert fields(fields) == [
+               {"name", nil, :cut},
+               {"lang", "sv", :recorded},
+               {"limit", nil, :none}
+             ]
+    end
+
     test "a pipeline that declares nothing: a text field per input its steps read" do
       fields =
         PreviewInputs.parameters(greeting([]), [execution("greeting", %{"name" => "ada"})])

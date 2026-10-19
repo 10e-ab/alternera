@@ -118,7 +118,7 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
   @type parameter :: %{
           name: String.t(),
           value: term(),
-          source: :recorded | :default | :none,
+          source: :recorded | :default | :none | :cut | :redacted,
           required?: boolean(),
           type: String.t(),
           description: String.t()
@@ -134,9 +134,29 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
 
   def load_parameters(exchange_id, pipeline, actor, tenant_id) do
     case read_executions(exchange_id, actor, tenant_id) do
-      {:ok, executions} -> parameters(pipeline, executions)
+      {:ok, executions} -> pipeline |> parameters(executions) |> with_parameter_states(tenant_id)
       :error -> parameters(pipeline, [])
     end
+  end
+
+  @doc """
+  The fields with a recorded value the record cut short or `tenant_id`
+  redacts marked as such (`source` `:cut` or `:redacted`) and emptied: as
+  the variables' are (`with_states/2`), such a value is never run, so the
+  field starts empty and the parameter's default applies.
+  """
+  @spec with_parameter_states([parameter()], String.t() | nil) :: [parameter()]
+  def with_parameter_states(fields, tenant_id) do
+    Enum.map(fields, fn
+      %{source: :recorded} = field ->
+        case state(field, tenant_id) do
+          :ok -> field
+          state -> %{field | source: state, value: nil}
+        end
+
+      field ->
+        field
+    end)
   end
 
   @doc """

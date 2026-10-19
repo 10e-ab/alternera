@@ -3781,7 +3781,9 @@ the preview, lists them:
   a value that does not convert stops the run with `input_error`, and
   the preview's response is what the caller gets back: the
   [Return](#the-return-plugin) step's value, else the last producing
-  step's output. An empty field passes nothing.
+  step's output. An empty field passes nothing. A recorded value the
+  recording cut short or redacted is marked and not used, so the field
+  starts empty and the default applies.
 
 The values come from the exchange's [pipeline
 executions](recording.md#the-pipeline-executions), where each step that
