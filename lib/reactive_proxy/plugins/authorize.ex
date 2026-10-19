@@ -21,8 +21,9 @@ defmodule ReactiveProxy.Plugins.Authorize do
   (the directive a Configuration step sets, applied whether or not the
   tenant redacts), so the recording keeps the redaction marker, never the
   token. In the editor's preview it fetches nothing: the header names the
-  profile instead of holding a token. Auth profiles are a licensed feature: the runner does not call the
-  step on an installation without it.
+  profile instead of holding a token. Auth profiles are a licensed
+  feature: the runner does not call the step on an installation without
+  it.
   """
 
   use ReactiveProxy.Plugin,
@@ -51,6 +52,14 @@ defmodule ReactiveProxy.Plugins.Authorize do
   def init(_settings), do: {:error, ["Authorize settings must be an object"]}
 
   @impl true
+  # A request with no tenant has no profiles to pick from; it says so rather
+  # than reporting that none applies.
+  def request(_request, _opts, context) when not is_map_key(context, :tenant_id),
+    do: {:error, "auth_failed", "the request belongs to no tenant, so no auth profile applies"}
+
+  def request(_request, _opts, %{tenant_id: nil}),
+    do: {:error, "auth_failed", "the request belongs to no tenant, so no auth profile applies"}
+
   def request(request, _opts, context) do
     tenant_id = Map.get(context, :tenant_id)
     url = target_url(request)

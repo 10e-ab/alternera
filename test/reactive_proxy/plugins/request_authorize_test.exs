@@ -26,22 +26,29 @@ defmodule ReactiveProxy.Plugins.RequestAuthorizeTest do
     @behaviour ReactiveProxy.Proxy.ForwardCall
 
     # Answers each call with the next status the Agent holds (the last one
-    # repeats), telling the test what it was asked.
+    # repeats), or `{status, location}` for a redirect, telling the test
+    # what it was asked.
     @impl true
     def request(call, _opts) do
       [test | _] = Process.get(:"$callers")
       send(test, {:called, call})
 
-      status =
+      answer =
         Agent.get_and_update(__MODULE__, fn
           [one] -> {one, [one]}
           [next | rest] -> {next, rest}
         end)
 
+      {status, extra_headers} =
+        case answer do
+          {status, location} -> {status, [{"location", location}]}
+          status -> {status, []}
+        end
+
       {:ok,
        %{
          status: status,
-         headers: [{"content-type", "application/json"}],
+         headers: [{"content-type", "application/json"} | extra_headers],
          body: ~s({"PartNo":"P1"}),
          exchange_id: "call-#{status}"
        }}
@@ -275,5 +282,26 @@ defmodule ReactiveProxy.Plugins.RequestAuthorizeTest do
       assert {:ok, %{"Authorization" => "Bearer tok-2"}} =
                AuthTokenCache.authorize(%{}, tenant_id, profile, nil, renew: "Bearer tok-1")
     end
+  end
+
+  test "a redirect to another origin is not followed, so the token stays home", %{
+    tenant_id: tenant_id
+  } do
+    answers([{302, "https://elsewhere.example.test/steal"}])
+
+    p =
+      pipeline(tenant_id, "https://erp.example.test/PartCatalogSet", %{
+        "follow_redirects" => true
+      })
+
+    {_request, applied, _continue?} =
+      with_log(fn -> Runner.cascade_step(p, request(tenant_id)) end) |> elem(0)
+
+    assert_received {:called, first}
+    assert first.url =~ "erp.example.test"
+    refute_received {:called, _}
+
+    assert [%{id: "item", outcome: :failed, error_type: "http_status"} | _] =
+             applied.step_outcomes
   end
 end

@@ -1511,6 +1511,9 @@ defmodule ReactiveProxy.Plugins.Request do
   defp release_body(%{body: {:file, _path, _size} = body}), do: Body.release(body)
   defp release_body(_response), do: :ok
 
+  # Only to the same origin: a call that carries an auth profile's token
+  # (`authorize`) sends the token with every hop, so a redirect elsewhere
+  # must never be followed.
   defp redirect(response, request, opts, deadline, attempt, hops, calls) do
     with true <- hops < @max_redirects,
          {:ok, url} <- redirect_url(request.url, response.headers),

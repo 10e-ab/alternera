@@ -159,4 +159,11 @@ defmodule ReactiveProxy.Plugins.AuthorizeTest do
 
     assert message == "no enabled auth profile applies to https://[::1]:8443"
   end
+
+  test "a request with no tenant says so" do
+    assert {:error, "auth_failed", message} =
+             Authorize.request(request("erp.example.test"), %{}, context(nil))
+
+    assert message == "the request belongs to no tenant, so no auth profile applies"
+  end
 end
