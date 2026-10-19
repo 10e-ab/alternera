@@ -5356,6 +5356,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
     current_user = socket.assigns.current_user
     tenant_id = socket.assigns.tenant_id
+    # Never left over from the last open, whatever this one returns.
+    socket = assign(socket, :review_opened_settled?, false)
 
     with {:ok, candidate} <-
            Ash.get(TestUpdateCandidate, candidate_id, actor: current_user, tenant: tenant_id),
