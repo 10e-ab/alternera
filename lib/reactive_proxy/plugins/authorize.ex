@@ -54,14 +54,17 @@ defmodule ReactiveProxy.Plugins.Authorize do
   @impl true
   # A request with no tenant has no profiles to pick from; it says so rather
   # than reporting that none applies.
-  def request(_request, _opts, context) when not is_map_key(context, :tenant_id),
-    do: {:error, "auth_failed", "the request belongs to no tenant, so no auth profile applies"}
-
-  def request(_request, _opts, %{tenant_id: nil}),
-    do: {:error, "auth_failed", "the request belongs to no tenant, so no auth profile applies"}
-
   def request(request, _opts, context) do
-    tenant_id = Map.get(context, :tenant_id)
+    case Map.get(context, :tenant_id) do
+      nil ->
+        {:error, "auth_failed", "the request belongs to no tenant, so no auth profile applies"}
+
+      tenant_id ->
+        authorize(request, tenant_id, context)
+    end
+  end
+
+  defp authorize(request, tenant_id, context) do
     url = target_url(request)
 
     case AuthHostMatcher.match_url(tenant_id, url) do
