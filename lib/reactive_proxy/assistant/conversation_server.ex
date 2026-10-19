@@ -703,7 +703,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
 
         row ->
           attrs = %{
-            result_preview: truncate(result.content),
+            result_preview: truncate(pretty_json(result.content)),
             result_size: byte_size(result.content),
             is_error: result.is_error
           }
@@ -1216,6 +1216,21 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   end
 
   defp summary(_input), do: ""
+
+  # A JSON result is indented in full before the preview is cut, so the card
+  # shows it formatted even when it is longer than the preview. Key order is
+  # kept, as the body viewer's Prettify keeps it (`ReactiveProxyWeb.JsonFormatter`).
+  defp pretty_json(content) when is_binary(content) do
+    with true <- String.starts_with?(String.trim_leading(content), ["{", "["]),
+         {:ok, decoded} <- Jason.decode(content, objects: :ordered_objects),
+         {:ok, pretty} <- Jason.encode(decoded, pretty: true) do
+      pretty
+    else
+      _ -> content
+    end
+  end
+
+  defp pretty_json(content), do: content
 
   defp truncate(nil), do: nil
 

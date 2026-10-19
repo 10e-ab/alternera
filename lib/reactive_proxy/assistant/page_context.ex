@@ -149,24 +149,31 @@ defmodule ReactiveProxy.Assistant.PageContext do
   end
 
   # The `app:` links the sidebar turns into live links (spec 058, R3,
-  # `ReactiveProxyWeb.Assistant.AppLinks`). The traffic screens only where
-  # the agent may read traffic: it has no ids to link to otherwise.
+  # `ReactiveProxyWeb.Assistant.AppLinks`). A link to one exchange only where
+  # the agent may read traffic: it has no ids to link to otherwise. The
+  # monitor and a filtered list are offered at every level: the agent builds
+  # them from what the user asks for, reads nothing, and the user opens the
+  # results with their own access.
   defp links(data_access) do
-    traffic =
+    exchange =
       if data_access in [:masked, :unmasked],
         do: [
-          "an exchange [text](app:/search?search_type=http&exchange_id=<id>&search_expanded=<id>)",
-          "the live monitor [text](app:/monitor?monitor_tab=http)",
-          "a filtered list of exchanges, on Search or the monitor, " <>
-            "[text](app:/search?search_type=http&url=/orders&status=5xx&time_range=10080&methods[]=POST): " <>
-            "url is text the URL contains, status codes or classes joined by | (500, 4xx|5xx), " <>
-            "methods[] repeated per method, time_range in minutes (60, 1440, 10080, 43200) " <>
-            "or today, week, month"
+          "an exchange [text](app:/search?search_type=http&exchange_id=<id>&search_expanded=<id>)"
         ],
         else: []
 
+    lists = [
+      "the live monitor [text](app:/monitor?monitor_tab=http)",
+      "a filtered list of exchanges, on Search or the monitor, " <>
+        "[text](app:/search?search_type=http&url=/orders&status=5xx&time_range=10080&methods[]=POST): " <>
+        "url is text the URL contains, status codes or classes joined by | (500, 4xx|5xx), " <>
+        "methods[] repeated per method, time_range in minutes (60, 1440, 10080, 43200) " <>
+        "or today, week, month"
+    ]
+
     forms =
-      traffic ++
+      exchange ++
+        lists ++
         [
           "a pipeline in the editor [text](app:/pipelines/<pipeline id>/edit), " <>
             "on one step [text](app:/pipelines/<pipeline id>/edit?step=<step id>)",

@@ -145,7 +145,9 @@ written into a proxy address. Read the card's command before you allow it.
 Most of the proxy's own tools ask nothing first: at your role, the agent
 may read anything its level allows, edit a pipeline's shared draft and
 suggest verdicts in the [test review](tests.md#reviewing-together),
-and each call shows as a card in the conversation once it has run. These
+and each call shows as a card in the conversation once it has run, with
+the start of its result (a JSON result formatted and coloured, as a body
+in the monitor). These
 wait for your answer on a card first, like a file write: saving a
 pipeline, and creating or changing a test (mock or spy) or a variable,
 or carrying out a review verdict on one (each takes effect on live
@@ -174,7 +176,10 @@ it links to it, and the link opens that screen. It can also link to a list
 of exchanges on [**Search**](app:/search?search_type=http) or the
 [**HTTP**](app:/monitor?monitor_tab=http) monitor filtered by URL, status,
 method and time range, for example the failed calls to `/orders` in the
-last week; other filters you set yourself. The page never moves by
+last week; other filters you set yourself. It builds such a link from what
+you ask for, so it offers one even where it may not read traffic itself:
+the list opens with your own access. A link to one exchange needs its id,
+which the agent only has where it may read traffic. The page never moves by
 itself: you decide when to follow a link. Links to other places stay
 plain text: Admin, your personal settings, other tenants and other
 websites are never linked. The agent's answers show its formatting, such

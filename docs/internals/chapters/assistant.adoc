@@ -195,7 +195,10 @@ subagent's lines (`parent_tool_use_id` set) are skipped. Text deltas are
 joined and sent at most every 150 ms; pending text is sent before the next
 event, so the order holds. The server writes an `:assistant` row per
 message, a `:tool_call` row per tool use (finished with a preview of at
-most 2048 characters and the full size), a `:result` row at the end, or an
+most 2048 characters and the full size; a JSON result is indented before it
+is cut, and the sidebar shows it in the body viewer's
+`body_text_display`, coloured, without its buttons), a `:result` row at the
+end, or an
 `:error` row when the agent exited without a result, did not reach our
 server, or ran past the 30-minute ceiling.
 
