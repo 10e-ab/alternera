@@ -162,13 +162,32 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineWrapperParameters do
 
   # -- up: provided -> wrapper (writes) and input (reads) --------------------
 
+  @doc """
+  The sections' rewrite on the way up, public only so a test can hold it
+  to `Pipelines.WrapperUpgrade`'s (they must not drift).
+  """
+  def rewrite_up(value), do: rewrite(value, :up, nil)
+
+  # A Script step's Lua source is renamed as Lua, and left out of the
+  # template rewrite; no other node's text is Lua.
+  defp rewrite(
+         %{"plugin" => "script", "settings" => %{"source" => source} = settings} = step,
+         direction,
+         names
+       )
+       when is_binary(source) do
+    renamed = if direction == :up, do: lua_up(source), else: lua_down(source, names)
+
+    step
+    |> Map.put("settings", Map.delete(settings, "source"))
+    |> rewrite(direction, names)
+    |> put_in(["settings", "source"], renamed)
+  end
+
   defp rewrite(%{} = map, :up, _names) do
     Map.new(map, fn
       {key, %{"in" => "provided"} = location} when key in ["to", "target"] ->
         {key, location |> Map.put("in", "wrapper") |> Map.delete("path")}
-
-      {"source", source} when is_binary(source) ->
-        {"source", lua_up(source)}
 
       {key, value} ->
         {key, rewrite(value, :up, nil)}
@@ -182,9 +201,6 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineWrapperParameters do
     Map.new(map, fn
       {key, %{"in" => "wrapper"} = location} when key in ["to", "target"] ->
         {key, Map.put(location, "in", "provided")}
-
-      {"source", source} when is_binary(source) ->
-        {"source", lua_down(source, names)}
 
       {key, value} ->
         {key, rewrite(value, :down, names)}

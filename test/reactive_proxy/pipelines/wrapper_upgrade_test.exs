@@ -11,6 +11,43 @@ defmodule ReactiveProxy.Pipelines.WrapperUpgradeTest do
 
   alias ReactiveProxy.Pipelines.WrapperUpgrade
 
+  Code.require_file("priv/repo/migrations/20261019165432_pipeline_wrapper_parameters.exs")
+  @migration ReactiveProxy.Repo.Migrations.PipelineWrapperParameters
+
+  # Nodes written before Q10, every rule once.
+  @legacy [
+    %{
+      "id" => "lua",
+      "plugin" => "script",
+      "settings" => %{
+        "source" =>
+          ~S|local s = "Not provided." -- provided.x| <>
+            "\nreturn provided.health, provided[\"path\"]",
+        "targets" => [%{"output" => "body", "to" => %{"in" => "provided", "name" => "health"}}]
+      }
+    },
+    %{
+      "id" => "own",
+      "plugin" => "script",
+      "settings" => %{"source" => "local provided = {}\nreturn provided.x"}
+    },
+    %{
+      "id" => "text",
+      "plugin" => "rewrite",
+      "settings" => %{
+        "source" => "kept provided.as text",
+        "value" => "${provided.health.a}",
+        "from" => %{"in" => "provided", "name" => "path", "path" => "x"},
+        "target" => %{"in" => "provided", "name" => "path", "path" => "y"}
+      }
+    },
+    %{
+      "type" => "choice",
+      "id" => "c",
+      "branches" => [%{"when" => [%{"type" => "provided", "name" => "health"}], "steps" => []}]
+    }
+  ]
+
   defp rename(source), do: WrapperUpgrade.rename_lua_global(source, "provided", "input")
 
   describe "rename_lua_global/3" do
@@ -114,5 +151,21 @@ defmodule ReactiveProxy.Pipelines.WrapperUpgradeTest do
     [step] = WrapperUpgrade.upgrade(endpoint)["implementation"]
     assert [%{"to" => %{"in" => "wrapper", "name" => "health"}}] = step["settings"]["targets"]
     assert step["settings"]["target"] == %{"in" => "wrapper", "name" => "path"}
+  end
+
+  test "the migration's frozen copy of the rules gives what upgrade/1 gives" do
+    assert @migration.rewrite_up(@legacy) ==
+             WrapperUpgrade.upgrade(%{"after" => @legacy})["after"]
+  end
+
+  test "only a Script step's source is Lua: another node's source text is left as it is" do
+    [lua, own, text, _choice] = WrapperUpgrade.upgrade(%{"after" => @legacy})["after"]
+
+    assert lua["settings"]["source"] =~ ~S|return input.health, input["path"]|
+    assert lua["settings"]["source"] =~ ~S|"Not provided." -- provided.x|
+    assert own["settings"]["source"] == "local provided = {}\nreturn provided.x"
+    assert text["settings"]["source"] == "kept provided.as text"
+    assert text["settings"]["value"] == "${input.health.a}"
+    assert text["settings"]["target"] == %{"in" => "wrapper", "name" => "path"}
   end
 end

@@ -18,7 +18,7 @@ defmodule ReactiveProxy.Pipelines.WrapperUpgrade do
     * any other `{"in": "provided", …}` (a read) becomes `{"in": "input",
       …}`, and a `provided` condition an `input` condition;
     * `${provided.` in a template becomes `${input.`;
-    * Lua's global `provided` in a script's `source` becomes `input`
+    * Lua's global `provided` in a Script step's `source` becomes `input`
       (`rename_lua_global/3`).
   """
 
@@ -42,14 +42,21 @@ defmodule ReactiveProxy.Pipelines.WrapperUpgrade do
       else: Map.put(pipeline, "parameters", List.wrap(pipeline["parameters"]) ++ wrapper)
   end
 
+  # A Script step's Lua source is renamed as Lua, and left out of the
+  # template rewrite; no other node's text is Lua.
+  defp rewrite(%{"plugin" => "script", "settings" => %{"source" => source} = settings} = step)
+       when is_binary(source) do
+    step
+    |> Map.put("settings", Map.delete(settings, "source"))
+    |> rewrite()
+    |> put_in(["settings", "source"], rename_lua_global(source, "provided", "input"))
+  end
+
   defp rewrite(%{} = map) do
     map
     |> Map.new(fn
       {key, %{"in" => "provided"} = location} when key in ["to", "target"] ->
         {key, location |> Map.put("in", "wrapper") |> Map.delete("path")}
-
-      {"source", source} when is_binary(source) ->
-        {"source", rename_lua_global(source, "provided", "input")}
 
       {key, value} ->
         {key, rewrite(value)}
