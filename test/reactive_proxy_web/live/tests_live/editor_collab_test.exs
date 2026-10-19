@@ -357,6 +357,8 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
     v = open(ctx.vic, ctx)
 
     assert has_element?(v, "#test-editor-fields[disabled]")
+    # The heading's Enabled switch is outside the fieldset.
+    assert has_element?(v, "#test_enabled[disabled]")
     assert has_element?(v, "#test-editor-read-only-note")
     refute has_element?(v, "#test-editor-save")
     refute has_element?(v, "#editing-watching")
@@ -390,6 +392,7 @@ defmodule ReactiveProxyWeb.TestsLive.EditorCollabTest do
 
     assert has_element?(b, "#editing-watching", "Ada")
     assert has_element?(b, "#test-editor-fields[disabled]")
+    assert has_element?(b, "#test_enabled[disabled]")
     refute has_element?(b, "#editing-start-editing")
     refute has_element?(b, "#test-editor-read-only-note")
     refute has_element?(b, "#test-editor-save")

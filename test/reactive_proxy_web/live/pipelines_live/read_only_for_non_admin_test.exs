@@ -166,6 +166,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
 
         assert has_element?(view, "#pipeline-editor-read-only-note")
         assert has_element?(view, "fieldset#pipeline-editor-fields[disabled]")
+        # Outside the fieldset, so it disables itself.
+        assert has_element?(view, "#pipeline_enabled[disabled]")
         assert has_element?(view, "#pipeline_name[value='Readable A']")
         assert has_element?(view, "#pipeline-editor-cancel", "Close")
         refute has_element?(view, "#pipeline-editor-save")

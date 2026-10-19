@@ -365,6 +365,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Testing.ExchangeSnapshot
   alias ReactiveProxyWeb.Components.ConditionEditor
+  alias ReactiveProxyWeb.Components.EnabledSwitch
   alias ReactiveProxyWeb.Components.HostPatternField
   alias ReactiveProxyWeb.Components.PipelineExecutionComponents
   alias ReactiveProxyWeb.Components.ProxyUserCondition
@@ -5152,6 +5153,68 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # one row each, `parameters[<index>][<field>]`, each field its own change
   # (`parameter_change`). One editing field, `{"meta", "parameters"}`: the
   # rows travel to the session as one `set_parameters`.
+  # The pipeline's Enabled field, in the sticky heading (`EnabledSwitch`).
+  # The heading sits outside `#pipeline-editor-form`, so the switch joins
+  # it through `form`, and outside the fieldset that disables the form for
+  # a reader, so it takes `read_only` itself.
+  attr :form, Phoenix.HTML.Form, required: true
+  attr :read_only, :boolean, required: true
+
+  defp pipeline_enabled_switch(assigns) do
+    # The value is the saved boolean or, after a change, the posted string.
+    assigns = assign(assigns, :checked, assigns.form[:enabled].value in [true, "true"])
+
+    ~H"""
+    <EnabledSwitch.enabled_switch
+      id="pipeline_enabled"
+      name="pipeline[enabled]"
+      checked={@checked}
+      form="pipeline-editor-form"
+      read_only={@read_only}
+    />
+    """
+  end
+
+  # An ⓘ beside a field label whose help text opens on hover or keyboard
+  # focus. The text stays in the DOM, so the field's aria-describedby
+  # reads it out. The popover anchors to the field's nearest positioned
+  # ancestor (its column), not the icon, so `align` keeps a popover wider
+  # than its column inside the panel: left for the first column, center
+  # for the middle, right for the last.
+  attr :id, :string, required: true
+  attr :align, :string, default: "left", values: ~w(left center right)
+  slot :inner_block, required: true
+
+  defp field_hint(assigns) do
+    ~H"""
+    <span class="group inline-flex flex-shrink-0">
+      <span
+        tabindex="0"
+        aria-label="More about this field"
+        class="inline-flex text-gray-400 hover:text-gray-600 focus:text-gray-600 focus:outline-none dark:text-gray-500 dark:hover:text-gray-300 dark:focus:text-gray-300 cursor-help"
+      >
+        <.icon name="hero-information-circle" class="w-3.5 h-3.5" />
+      </span>
+      <span
+        id={@id}
+        role="tooltip"
+        class={[
+          "invisible opacity-0 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100",
+          "absolute top-6 z-20 w-64 max-w-[calc(100vw-2rem)] rounded-md border border-gray-200 bg-white px-2.5 py-2 text-xs font-normal text-gray-600 shadow-lg transition-opacity",
+          "dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300",
+          case @align do
+            "left" -> "left-0"
+            "center" -> "left-1/2 -translate-x-1/2"
+            "right" -> "right-0"
+          end
+        ]}
+      >
+        {render_slot(@inner_block)}
+      </span>
+    </span>
+    """
+  end
+
   attr :parameters, :list, required: true
   attr :undeclared, :list, required: true
   attr :errors, :list, required: true
@@ -8682,9 +8745,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # content scrolled past showed through that band above the heading. The
   # heading therefore sticks 1.5rem higher (`-top-6`), starts there in the
   # flow (`-mt-6`) and carries the padding itself (`pt-6`, h-12 of content).
+  # Its bottom edge turns amber while the Enabled switch is off.
   defp heading_row_class,
     do:
-      "sticky -top-6 -mt-6 pt-6 h-[4.5rem] z-20 mb-2 flex items-center gap-3 bg-white dark:bg-gray-800"
+      "sticky -top-6 -mt-6 pt-6 h-[4.5rem] z-20 mb-2 flex items-center gap-3 bg-white dark:bg-gray-800 " <>
+        EnabledSwitch.heading_class()
 
   # Collapsible columns. The `EditorColumns` hook on `#pipeline-editor`
   # keeps the collapsed set in its `data-collapsed` attribute (out of
@@ -8964,6 +9029,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           end}
           <.help_link topic={:pipeline_editor} />
         </h3>
+        <.pipeline_enabled_switch form={@form} read_only={@read_only} />
         <%= if @pipeline.id && ReactiveProxy.Licensing.feature_enabled?(:version_history) do %>
           <button
             type="button"
@@ -9309,90 +9375,114 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     <EditingPresence.in_field collab={@collab} node="meta" field="description" />
                   </div>
 
-                  <div class="relative">
-                    <label
-                      for="pipeline_priority"
-                      class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-                    >
-                      Priority (lower = higher priority)
-                    </label>
-                    <input
-                      type="number"
-                      id="pipeline_priority"
-                      name="pipeline[priority]"
-                      value={@form[:priority].value}
-                      min="1"
-                      max="1000"
-                      data-editing-node="meta"
-                      data-editing-field="priority"
-                      phx-debounce="300"
-                      required
-                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                      placeholder="100"
-                    />
-                    <EditingPresence.in_field collab={@collab} node="meta" field="priority" />
+                  <%!-- One row for the three numbers; each help sentence sits
+                       behind the ⓘ next to its label (field_hint/1) and is
+                       still read out through aria-describedby. --%>
+                  <div class="grid grid-cols-[minmax(0,3fr)_minmax(0,4fr)_minmax(0,5fr)] gap-2">
+                    <div class="relative min-w-0">
+                      <div class="flex items-center gap-1 mb-1">
+                        <label
+                          for="pipeline_priority"
+                          class="text-sm font-medium text-gray-700 dark:text-gray-300 truncate"
+                        >
+                          Priority
+                        </label>
+                        <.field_hint id="pipeline_priority-hint">
+                          Lower runs first: a pipeline with a lower number is tried before one with a higher number.
+                        </.field_hint>
+                      </div>
+                      <input
+                        type="number"
+                        id="pipeline_priority"
+                        name="pipeline[priority]"
+                        value={@form[:priority].value}
+                        min="1"
+                        max="1000"
+                        data-editing-node="meta"
+                        data-editing-field="priority"
+                        phx-debounce="300"
+                        required
+                        aria-describedby="pipeline_priority-hint"
+                        class="w-full px-2 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        placeholder="100"
+                      />
+                      <EditingPresence.in_field collab={@collab} node="meta" field="priority" />
+                    </div>
+
+                    <div class="relative min-w-0">
+                      <div class="flex items-center gap-1 mb-1">
+                        <label
+                          for="pipeline_deadline_ms"
+                          class="text-sm font-medium text-gray-700 dark:text-gray-300 truncate"
+                        >
+                          Deadline (ms)
+                        </label>
+                        <.field_hint id="pipeline_deadline_ms-hint" align="center">
+                          The steps' time budget per exchange, across the request and the response; the wait for the upstream does not count.
+                        </.field_hint>
+                      </div>
+                      <input
+                        type="number"
+                        id="pipeline_deadline_ms"
+                        name="pipeline[deadline_ms]"
+                        value={@form[:deadline_ms].value}
+                        min="1"
+                        max="600000"
+                        data-editing-node="meta"
+                        data-editing-field="deadline_ms"
+                        phx-debounce="300"
+                        aria-describedby="pipeline_deadline_ms-hint"
+                        class="w-full px-2 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        placeholder="10000"
+                      />
+                      <EditingPresence.in_field collab={@collab} node="meta" field="deadline_ms" />
+                    </div>
+
+                    <div class="relative min-w-0">
+                      <div class="flex items-center gap-1 mb-1">
+                        <label
+                          for="pipeline_body_max_bytes"
+                          class="text-sm font-medium text-gray-700 dark:text-gray-300 truncate"
+                        >
+                          Body limit (bytes)
+                        </label>
+                        <.field_hint id="pipeline_body_max_bytes-hint" align="right">
+                          The largest body this pipeline's body steps take; 0 for no limit, empty for the tenant's body inspection cap. A body past the tenant's spool threshold is written to disk while the steps run. A limit above 16 MiB must refuse.
+                        </.field_hint>
+                      </div>
+                      <input
+                        type="number"
+                        id="pipeline_body_max_bytes"
+                        name="pipeline[body_max_bytes]"
+                        value={@form[:body_max_bytes].value}
+                        min="0"
+                        data-editing-node="meta"
+                        data-editing-field="body_max_bytes"
+                        phx-debounce="300"
+                        aria-describedby="pipeline_body_max_bytes-hint"
+                        class="w-full px-2 py-1.5 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                        placeholder="Tenant cap"
+                      />
+                      <EditingPresence.in_field collab={@collab} node="meta" field="body_max_bytes" />
+                    </div>
                   </div>
 
-                  <div class="relative">
-                    <label
-                      for="pipeline_deadline_ms"
-                      class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-                    >
-                      Deadline (ms)
-                    </label>
-                    <input
-                      type="number"
-                      id="pipeline_deadline_ms"
-                      name="pipeline[deadline_ms]"
-                      value={@form[:deadline_ms].value}
-                      min="1"
-                      max="600000"
-                      data-editing-node="meta"
-                      data-editing-field="deadline_ms"
-                      phx-debounce="300"
-                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                      placeholder="10000"
-                    />
-                    <EditingPresence.in_field collab={@collab} node="meta" field="deadline_ms" />
-                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-                      The steps' time budget per exchange, across the request and the response; the wait for the upstream does not count.
-                    </p>
+                  <%!-- Errors under the row: a column is too narrow to hold one. --%>
+                  <div
+                    :if={@form.errors[:deadline_ms] || @form.errors[:body_max_bytes]}
+                    class="-mt-2 space-y-1"
+                  >
                     <p
                       :for={{message, _opts} <- Keyword.get_values(@form.errors, :deadline_ms)}
                       id="pipeline_deadline_ms-error"
-                      class="mt-1 text-xs text-red-600 dark:text-red-400"
+                      class="text-xs text-red-600 dark:text-red-400"
                     >
                       Deadline {message}
-                    </p>
-                  </div>
-
-                  <div class="relative">
-                    <label
-                      for="pipeline_body_max_bytes"
-                      class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-                    >
-                      Body limit (bytes)
-                    </label>
-                    <input
-                      type="number"
-                      id="pipeline_body_max_bytes"
-                      name="pipeline[body_max_bytes]"
-                      value={@form[:body_max_bytes].value}
-                      min="0"
-                      data-editing-node="meta"
-                      data-editing-field="body_max_bytes"
-                      phx-debounce="300"
-                      class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-                      placeholder="Tenant's body inspection cap"
-                    />
-                    <EditingPresence.in_field collab={@collab} node="meta" field="body_max_bytes" />
-                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-                      The largest body this pipeline's body steps take; 0 for no limit, empty for the tenant's body inspection cap. A body past the tenant's spool threshold is written to disk while the steps run. A limit above 16 MiB must refuse.
                     </p>
                     <p
                       :for={{message, _opts} <- Keyword.get_values(@form.errors, :body_max_bytes)}
                       id="pipeline_body_max_bytes-error"
-                      class="mt-1 text-xs text-red-600 dark:text-red-400"
+                      class="text-xs text-red-600 dark:text-red-400"
                     >
                       Body limit {message}
                     </p>
@@ -9425,12 +9515,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                       Over the limit {message}
                     </p>
                   </div>
-
-                  <.input
-                    field={@form[:enabled]}
-                    type="checkbox"
-                    label="Enabled"
-                  />
 
                   <%!-- Labels Section --%>
                   <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
@@ -9492,7 +9576,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                           phx-value-field="key"
                           phx-target={@myself}
                           placeholder="Key (e.g., env)"
-                          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          class="flex-1 min-w-0 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                         />
                         <input
                           type="text"
@@ -9502,13 +9586,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                           phx-value-field="value"
                           phx-target={@myself}
                           placeholder="Value (e.g., prod)"
-                          class="flex-1 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                          class="flex-1 min-w-0 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                         />
                         <button
                           type="button"
                           phx-click="add_label"
                           phx-target={@myself}
-                          class="inline-flex items-center px-3 py-1 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          class="flex-shrink-0 inline-flex items-center px-3 py-1 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
                         >
                           <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
                         </button>

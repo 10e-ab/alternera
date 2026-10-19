@@ -470,6 +470,11 @@ with the `version_history` gate. Unsaved changes are kept as a draft,
 and several people can edit one test at once
 ([Drafts and editing together](#drafts-and-editing-together)).
 
+The **Enabled** switch sits in the heading beside the title. Off, it
+reads **Disabled · matches no traffic** and the heading's bottom edge
+turns amber: a disabled test never matches and never runs. It saves with
+the rest of the form.
+
 The left column holds the identity and matching fields:
 
 | Field                  | Notes                                                                                   |
@@ -480,7 +485,6 @@ The left column holds the identity and matching fields:
 | **Name**, **Description** | Free text; the name is what executions and exports show                              |
 | **Priority**           | 1 to 1000 in the form, default 100; lower wins                                          |
 | **Host**               | At the top of **Match Conditions**, as in the pipeline editor: the host the test answers for. A new test starts on **Specific hosts**. **Any host**, an exact host (`api.example.com`), or `*.example.com` for every host below `example.com` at any depth (never `example.com` itself). Compared without regard to case, before any condition. A wildcard anywhere else, a regular expression or a `:port` is refused on save: match a port with a **Port** condition. A test created from an exchange on a port other than the scheme's default gets that Port condition |
-| **Enabled**            | Disabled tests never match and never run                                                |
 | Labels                 | **Key** / **Value** pairs; **Add** or Enter adds one, × removes it. The list groups and filters by them |
 
 **Match Conditions** (mocks and spies) are added from the **Add

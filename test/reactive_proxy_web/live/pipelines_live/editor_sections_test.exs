@@ -568,6 +568,31 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
     assert [%{"on_error" => "continue"}] = stored(pipeline, tenant).before
   end
 
+  describe "enabled switch" do
+    # The switch sits in the heading, outside the form, and joins it
+    # through the `form` attribute.
+    test "lives in the heading and saves with the form", %{conn: conn, tenant: tenant} do
+      pipeline = create_pipeline(tenant)
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      assert has_element?(
+               view,
+               "#pipeline-editor-heading #pipeline_enabled[form='pipeline-editor-form'][checked]"
+             )
+
+      refute has_element?(view, "#pipeline-editor-form #pipeline_enabled")
+
+      save(view, pipeline, %{"enabled" => "false"})
+      refute stored(pipeline, tenant).enabled
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      refute has_element?(view, "#pipeline_enabled[checked]")
+
+      save(view, pipeline, %{"enabled" => "true"})
+      assert stored(pipeline, tenant).enabled
+    end
+  end
+
   describe "body limit" do
     test "a body limit and its over-limit policy are saved", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant)
@@ -577,7 +602,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
 
       assert has_element?(
                view,
-               "#pipeline_body_max_bytes[placeholder=\"Tenant's body inspection cap\"]"
+               "#pipeline_body_max_bytes[placeholder=\"Tenant cap\"]"
              )
 
       view

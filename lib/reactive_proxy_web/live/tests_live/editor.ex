@@ -80,6 +80,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   alias ReactiveProxy.Testing.Variable
   alias ReactiveProxy.Testing.VariableSubstitutor
   alias ReactiveProxyWeb.Components.ConditionEditor
+  alias ReactiveProxyWeb.Components.EnabledSwitch
   alias ReactiveProxyWeb.Components.HostPatternField
   alias ReactiveProxyWeb.Components.MaskedValue
   alias ReactiveProxyWeb.Components.ProxyUserCondition
@@ -6914,30 +6915,26 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   end
 
   @doc """
-  Renders the enabled checkbox.
+  Renders the Enabled switch for the heading (`EnabledSwitch`).
+
+  An off switch posts `"false"` through the switch's hidden companion:
+  `prepare_test_params/1` defaults a missing "enabled" to true, so without
+  it, switching a test off saved it as enabled anyway.
   """
   attr :test, :map, required: true
+  attr :read_only, :boolean, required: true
   attr :collab, :map, default: nil
 
-  def enabled_checkbox(assigns) do
+  def enabled_switch(assigns) do
     ~H"""
     <div class="relative" data-editing-node="meta" data-editing-field="enabled">
       <EditingPresence.in_field collab={@collab} node="meta" field="enabled" />
-      <label class="inline-flex items-center">
-        <%!-- An unchecked checkbox posts nothing, and `prepare_test_params/1`
-             defaults a missing "enabled" to true — so without this companion,
-             unchecking the box saved the test as enabled anyway and the
-             operator's only way to disable a test silently did nothing. --%>
-        <input type="hidden" name="test[enabled]" value="false" />
-        <input
-          type="checkbox"
-          name="test[enabled]"
-          value="true"
-          checked={Map.get(@test, :enabled, true)}
-          class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
-        />
-        <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">Enabled</span>
-      </label>
+      <EnabledSwitch.enabled_switch
+        id="test_enabled"
+        name="test[enabled]"
+        checked={Map.get(@test, :enabled, true) != false}
+        read_only={@read_only}
+      />
     </div>
     """
   end

@@ -219,8 +219,12 @@
     phx-submit="save"
     class="relative"
   >
-    <%!-- Page title with column headers on same line --%>
-    <div class="flex flex-wrap xl:flex-nowrap gap-4 sm:gap-6 mb-4">
+    <%!-- Page title with column headers on same line. Its bottom edge
+         turns amber while the Enabled switch in it is off. --%>
+    <div class={[
+      "flex flex-wrap xl:flex-nowrap gap-4 sm:gap-6 mb-4 pb-2",
+      EnabledSwitch.heading_class()
+    ]}>
       <div class="w-full xl:flex-1 xl:min-w-[300px]">
         <div class="flex items-center gap-3">
           <h2 class="text-lg font-bold text-gray-900 dark:text-white">
@@ -241,6 +245,21 @@
             <% end %>
             <.help_link topic={:test_editor} />
           </h2>
+          <%!-- Outside the fieldset below, so it takes `read_only` itself. --%>
+          <.enabled_switch
+            test={@test}
+            read_only={@read_only}
+            collab={
+              EditingFeedback.collab(
+                @editing,
+                @editing_clients,
+                @editing_changes,
+                @editing_feedback,
+                @myself,
+                @editing_mark_open
+              )
+            }
+          />
           <%= if Map.get(@test, :id) && ReactiveProxy.Licensing.feature_enabled?(:version_history) do %>
             <button
               type="button"
@@ -346,21 +365,6 @@
 
           <%!-- Priority (not for probes) --%>
           <.priority_method_section
-            test={@test}
-            collab={
-              EditingFeedback.collab(
-                @editing,
-                @editing_clients,
-                @editing_changes,
-                @editing_feedback,
-                @myself,
-                @editing_mark_open
-              )
-            }
-          />
-
-          <%!-- Enabled checkbox --%>
-          <.enabled_checkbox
             test={@test}
             collab={
               EditingFeedback.collab(

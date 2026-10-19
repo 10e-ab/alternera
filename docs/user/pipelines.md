@@ -3255,17 +3255,22 @@ tool `match_test_pipelines` and the API route `POST
 `/pipelines/new` and `/pipelines/<id>/edit`. On the left: **Linked
 Exchange** (see [below](#linking-an-exchange)), **Name**
 (unique within the tenant, up to 255 characters), **Description
-(Optional)** (up to 1000), **Priority
-(lower = higher priority)** from 1 to 1000 (default 100), **Deadline
+(Optional)** (up to 1000), then one row of three numbers, each with
+its help text behind the ⓘ beside its label: **Priority** from 1 to
+1000 (default 100; lower runs first), **Deadline
 (ms)** (1 to 600000, default 10000;
 [timeouts and the deadline](#timeouts-and-the-deadline)), **Body limit
 (bytes)** (empty for the tenant's cap, 0 for no limit) and, once a
 limit other than 0 is set, **Over the limit** ([body size](#body-size);
-**Bypass** only up to 16,777,216), **Enabled**, **Labels**
+**Bypass** only up to 16,777,216), **Labels**
 (key, value, **Add**; a blank key is ignored, the bin removes a label)
 and **Match Conditions**: first the **Host Pattern** (**Any host** or a
 pattern of up to 255 characters, [above](#conditions)), then the
-conditions, added from **Add condition...**. On the right:
+conditions, added from **Add condition...**. The **Enabled**
+switch sits in the heading beside the title, in view however far the
+editor scrolls, and saves with the rest of the form. Off, it reads
+**Disabled · matches no traffic** and the heading's bottom edge turns
+amber. On the right:
 the four [sections](#the-sections) top to bottom, **Before**,
 **Implementation**, **After** and **On error**
 ([steps](#steps)).
