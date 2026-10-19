@@ -206,6 +206,41 @@ defmodule ReactiveProxy.Pipelines.StepOutcomesTest do
     end
   end
 
+  describe "outbound_time/1" do
+    test "adds up the steps' waits on calls, a called pipeline's Request included" do
+      steps = [
+        %{path: "on_receive/0", phase: :request, time_us: 300, summary: %{outbound_us: 250}},
+        # A Call step is no outbound call; the Request in the pipeline it
+        # called is.
+        %{
+          path: "on_receive/1",
+          phase: :request,
+          time_us: 0,
+          calls: [%{phase: :request, time_us: 90, summary: %{outbound_us: 80}}]
+        },
+        # A failed Request, then the same step on the response head.
+        %{
+          path: "on_receive/2",
+          phase: :request,
+          outcome: :failed,
+          summary: %{outbound_us: 7},
+          response: %{phase: :response, summary: %{outbound_us: 3}}
+        },
+        %{path: "on_send/0", phase: :response, time_us: 9, summary: %{changed: true}}
+      ]
+
+      other =
+        pipeline("q", [%{path: "on_receive/0", phase: :request, summary: %{outbound_us: 10}}])
+
+      assert StepOutcomes.outbound_time([pipeline("p", steps), other, %{id: "no data"}]) == 350
+    end
+
+    test "no calls, no outbound time" do
+      assert StepOutcomes.outbound_time([]) == 0
+      assert StepOutcomes.outbound_time([pipeline("p", [%{phase: :request, time_us: 5}])]) == 0
+    end
+  end
+
   test "summary/1 keeps the step's time" do
     outcome = %{
       path: "on_receive/0",

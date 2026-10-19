@@ -81,7 +81,9 @@ defmodule ReactiveProxy.Plugin do
   header_vars:}` also hands the error what the step's To rows selected
   from the result that failed (`error.outputs`,
   `Pipelines.Targets.selected/2`) and the marks of those a header row
-  selected; a failed step still writes nothing. A phase may end the walk
+  selected; a failed step still writes nothing. `outbound_us` is the time
+  the step waited on calls outside the proxy before it failed, which stays
+  outbound pipeline time (`Pipelines.StepOutcomes.outbound_time/1`). A phase may end the walk
   with a value, `{:return, value}` (`Plugins.Return`): the result of the
   call the pipeline runs in, or the end of its side outside one.
 
@@ -366,7 +368,8 @@ defmodule ReactiveProxy.Plugin do
                optional(:outputs) => map(),
                optional(:header_vars) => map(),
                optional(:request) => map(),
-               optional(:response) => map()
+               optional(:response) => map(),
+               optional(:outbound_us) => non_neg_integer()
              }}
 
   @type head_result ::

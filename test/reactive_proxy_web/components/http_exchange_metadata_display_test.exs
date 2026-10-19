@@ -103,6 +103,32 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
              ]
     end
 
+    test "names the outbound part when the steps waited on calls" do
+      exchange =
+        exchange(%{
+          metadata: %{
+            "pipeline_time" => %{
+              "match" => 504,
+              "request" => 325_670,
+              "response" => 207,
+              "outbound" => 320_120
+            }
+          }
+        })
+
+      lines =
+        exchange
+        |> details()
+        |> metadata_field(exchange.id)
+        |> LazyHTML.query("p")
+        |> Enum.map(&LazyHTML.text/1)
+
+      assert lines == [
+               "Pipeline time: matching 504μs, request 325.67ms, response 207μs, " <>
+                 "of which outbound 320.12ms"
+             ]
+    end
+
     test "names the request headers and the spool" do
       exchange = exchange(%{metadata: %{"secrets" => ["request_headers"], "body" => ["spooled"]}})
       field = exchange |> details() |> metadata_field(exchange.id)
@@ -153,6 +179,26 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
                  "Pipelines 2.9ms: match 5μs, execution 2.89ms (request 3μs, response 2.89ms)"
     end
 
+    test "names the outbound part in the tooltip" do
+      badge =
+        pipelines_badge(
+          exchange(%{
+            pipeline_evaluation_time_us: 8,
+            metadata: %{
+              "pipeline_time" => %{
+                "match" => 5,
+                "request" => 3_100,
+                "response" => 2_889,
+                "outbound" => 2_500
+              }
+            }
+          })
+        )
+
+      assert title(badge) =~
+               "(request 3.1ms, response 2.89ms), of which outbound 2.5ms"
+    end
+
     test "without the pieces shows the request-head time, explained" do
       badge = pipelines_badge(exchange(%{pipeline_evaluation_time_us: 8, metadata: %{}}))
 
@@ -195,6 +241,21 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
 
       assert span |> LazyHTML.attribute("title") |> hd() =~ "Matching: host check"
       assert Enum.empty?(LazyHTML.query(doc, "#exchange-pipeline-head-time-#{exchange.id}"))
+    end
+
+    test "adds the outbound part, and none when it is zero" do
+      time = %{"match" => 5, "request" => 3_100, "response" => 2_889}
+
+      for {outbound, expected} <- [
+            {2_500, "matching 5μs · request 3.1ms · response 2.89ms · of which outbound 2.5ms"},
+            {0, "matching 5μs · request 3.1ms · response 2.89ms"}
+          ] do
+        exchange = applied(%{metadata: %{"pipeline_time" => Map.put(time, "outbound", outbound)}})
+        doc = details(exchange)
+        [span] = doc |> LazyHTML.query("#exchange-pipeline-time-#{exchange.id}") |> Enum.to_list()
+
+        assert span |> LazyHTML.text() |> String.trim() == expected
+      end
     end
 
     test "keeps the request-head time for a row without them" do

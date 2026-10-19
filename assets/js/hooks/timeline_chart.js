@@ -64,8 +64,9 @@ const TimelineChart = {
     ssl_handshake: ["#0072B2", "#56B4E9", "#E69F00", "#D55E00"],
     // Same three as response_time: the overhead stages are its components.
     proxy_overhead: ["#0072B2", "#E69F00", "#D55E00"],  // Authentication, Pipelines, Test matching
-    // Same three again: matching, then the request and response phases.
-    pipeline_cost: ["#0072B2", "#E69F00", "#D55E00"],  // Match, Request, Response
+    // Same three again: matching, then the request and response phases; then
+    // the part of those two spent waiting on outbound calls.
+    pipeline_cost: ["#0072B2", "#E69F00", "#D55E00", "#009E73"],  // Match, Request, Response, Outbound
     errors_refusals: ["#D55E00", "#0072B2"],  // Vermillion (5xx), Blue (refusals)
     websocket_throughput: ["#0072B2", "#E69F00"],  // Blue (messages/sec), Orange (bytes/sec)
     // One line per recording buffer, in @recording_buffers order.
@@ -495,7 +496,8 @@ const TimelineChart = {
         return [
           { name: "Match", data: [] },
           { name: "Request", data: [] },
-          { name: "Response", data: [] }
+          { name: "Response", data: [] },
+          { name: "Outbound", data: [] }
         ];
       case "errors_refusals":
         return [
@@ -1704,23 +1706,28 @@ const TimelineChart = {
   },
 
   // Used by metrics_tab; not wired to search graph types.
-  // As proxy_overhead: three average lines, each part's p95 kept for the
-  // tooltip. It shares `overheadP95`: only one graph is drawn at a time, and
+  // As proxy_overhead: an average line per part, each part's p95 kept for
+  // the tooltip. Outbound is within Request and Response, not added to them. It shares `overheadP95`: only one graph is drawn at a time, and
   // switching graphs replaces the data.
   transformPipelineCostData(buckets, mode) {
     if (mode === "replace" || !this.overheadP95) this.overheadP95 = new Map();
     buckets.forEach(b => {
       const t = this.snapToBucket(new Date(b.t).getTime());
       if (t != null && !isNaN(t)) {
-        this.overheadP95.set(t, [b.match_p95 ?? null, b.request_p95 ?? null, b.response_p95 ?? null]);
+        this.overheadP95.set(t, [
+          b.match_p95 ?? null,
+          b.request_p95 ?? null,
+          b.response_p95 ?? null,
+          b.outbound_p95 ?? null
+        ]);
       }
     });
 
     return this.transformSeriesData(
       buckets,
       mode,
-      ["match", "request", "response"],
-      ["Match", "Request", "Response"],
+      ["match", "request", "response", "outbound"],
+      ["Match", "Request", "Response", "Outbound"],
       "pipeline_cost"
     );
   },

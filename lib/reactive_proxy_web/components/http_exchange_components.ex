@@ -66,7 +66,10 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                                "body phase. Response: the response head and body phases. " <>
                                "A held body's phase counts whole, decoding and encoding " <>
                                "included; each step's own time is in the pipeline " <>
-                               "executions. Waiting for a held body is in none of them."
+                               "executions. Waiting for a held body is in none of them. " <>
+                               "Outbound: the part of request and response the steps " <>
+                               "spent waiting on calls outside the proxy (Request " <>
+                               "steps), the called services' time."
 
   # A member opened in the trace modal shows its Request Summary only; the
   # operator opens the rest group by group.
@@ -2293,14 +2296,21 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   defp pipeline_time_total(%{match: match, request: request, response: response}),
     do: match + request + response
 
-  # `matching 5μs<sep>request 3μs<sep>response 2.89ms`.
+  # `matching 5μs<sep>request 3μs<sep>response 2.89ms`, then
+  # `<sep>of which outbound 2.5ms` when the steps waited on calls outside the
+  # proxy: a part of request and response, not a fourth piece.
   defp pipeline_time_pieces_text(pieces, separator) do
     Enum.map_join(
       [matching: pieces.match, request: pieces.request, response: pieces.response],
       separator,
       fn {label, us} -> "#{label} #{format_evaluation_time(us)}" end
-    )
+    ) <> outbound_text(Map.get(pieces, :outbound), separator)
   end
+
+  defp outbound_text(us, separator) when is_integer(us) and us > 0,
+    do: "#{separator}of which outbound #{format_evaluation_time(us)}"
+
+  defp outbound_text(_us, _separator), do: ""
 
   defp metadata_test_kind_line(nil), do: nil
   defp metadata_test_kind_line(kind), do: "Test: #{kind}"
@@ -2835,7 +2845,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           "match #{format_evaluation_time(split.match)}, execution " <>
           "#{format_evaluation_time(split.execution)} (request " <>
           "#{format_evaluation_time(pieces.request)}, response " <>
-          "#{format_evaluation_time(pieces.response)})"
+          "#{format_evaluation_time(pieces.response)})" <>
+          outbound_text(Map.get(pieces, :outbound), ", ")
       else
         @pipeline_head_time_explanation
       end

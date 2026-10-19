@@ -240,8 +240,50 @@ defmodule ReactiveProxy.Pipelines.RunnerStepOutputsTest do
 
       {_request, applied, _continue?} = quiet(fn -> Runner.cascade_step(p, @request) end)
 
-      assert [%{id: "big", outcome: :failed, error_type: "step_output_too_large"} | _] =
+      assert [%{id: "big", outcome: :failed, error_type: "step_output_too_large"} = out | _] =
                applied.step_outcomes
+
+      # The call was made: its time stays outbound time.
+      assert is_integer(out.summary.outbound_us)
+    end
+  end
+
+  # ── outbound time ──────────────────────────────────────────────────────
+
+  describe "outbound time: what a Request step waited on its calls" do
+    test "an applied Request's summary carries its calls' time" do
+      p = pipeline("P", 100, %{flow: [call("langs"), continue()]})
+
+      {_request, applied, true} = Runner.cascade_step(p, @request)
+
+      assert [%{id: "langs", outcome: :applied, summary: summary} | _] = applied.step_outcomes
+      assert [%{time_us: us, time_ms: ms}] = summary.calls
+      assert summary.outbound_us == us
+      assert ms == div(us, 1000)
+    end
+
+    test "a failed Request keeps it, every attempt counted" do
+      Agent.update(StubCall, fn _ -> {503, [], "down"} end)
+
+      p =
+        pipeline("P", 100, %{
+          flow: [
+            call("langs", %{"retry" => %{"max_attempts" => 2, "delay_ms" => 0}}),
+            continue()
+          ]
+        })
+
+      {_request, applied, _continue?} = quiet(fn -> Runner.cascade_step(p, @request) end)
+
+      assert [%{id: "langs", outcome: :failed, error_type: "http_status"} = out | _] =
+               applied.step_outcomes
+
+      assert_received {:called, _first}
+      assert_received {:called, _second}
+      assert is_integer(out.summary.outbound_us)
+      # Not part of the error the pipeline's handlers read.
+      error = %Runner.Error{type: "x", message: "m", outbound_us: 5}
+      refute Map.has_key?(Runner.Error.to_map(error), "outbound_us")
     end
   end
 

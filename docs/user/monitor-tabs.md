@@ -441,7 +441,9 @@ The cards, top to bottom:
   average, P95 and worst minute's P95 of the three parts an exchange's
   [pipeline time](recording.md#exchange-detail) is split into: matching,
   the request phases and the response phases, a held body's decoding and
-  encoding included. **Per pipeline** lists each pipeline that applied in
+  encoding included. **Outbound** is the part of request and response the
+  steps spent waiting on calls outside the proxy (Request steps), averaged
+  over the same exchanges, those without a call counting 0. **Per pipeline** lists each pipeline that applied in
   the range: how many exchanges it **Matched**, how many of its
   executions **Failed**, its own steps' time as **Request avg**,
   **Request p95**, **Response avg** and **Response p95**, and the
@@ -511,7 +513,7 @@ Memory** and **Ports / Processes**. **Proxy Overhead** draws one line
 per stage (authentication, pipelines, test matching): the average time
 each took per minute before the upstream call, with its p95 in the
 tooltip and a gap for a minute with no requests. **Pipelines** draws
-match, request and response: the average time per exchange a pipeline
+match, request, response and outbound (within request and response): the average time per exchange a pipeline
 applied to, with the p95 in the tooltip and a gap for a minute with no
 such exchange. A graph can hold several lines, toggled in its legend, and a
 caption under it says what the lines measure. It plots one-minute

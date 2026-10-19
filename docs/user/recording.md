@@ -382,7 +382,12 @@ spins until the response arrives.
   tenant's pipelines and matching them), **request** (the steps on the
   request head and body) and **response** (the steps on the response
   head and body, After and On error included). The time the proxy
-  waits for a held body is in none of them. Each step also records its
+  waits for a held body is in none of them. When steps waited on calls
+  outside the proxy, **of which outbound** follows: the part of request
+  and response spent waiting on a Request step's calls (every attempt
+  and redirect, failed calls too), the called services' time rather
+  than the proxy's. A Call step to another pipeline is not outbound in
+  itself; the Request steps of the pipeline it calls are. Each step also records its
   own time in the execution. Exchanges recorded before the split show
   the request-head time alone: matching and the request-head steps.
   **Show** beside the time opens every

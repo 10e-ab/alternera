@@ -132,9 +132,11 @@ and each pipeline's own share in the metadata
 (`ExchangeMetadata.pipeline_costs/1`: its steps' own time per side, and
 whether its execution failed). The tenant row takes the exchange's three
 parts, `pipeline_match_*`, `pipeline_request_*` and
-`pipeline_response_*`, weighted by `pipeline_exchanges`, as
+`pipeline_response_*`, and `pipeline_outbound_*`, the part of request and
+response spent waiting on outbound calls (the event's `outbound_us`, 0
+for an exchange without one), all weighted by `pipeline_exchanges`, as
 `reverse_handshakes` weights its own series. These series, the tenant's
-three and a pipeline's two, are histograms like the other per-request
+four and a pipeline's two, are histograms like the other per-request
 durations, so a pipeline that stops applying leaves no rows behind. The
 pipeline row takes the
 pipeline's share, which leaves out

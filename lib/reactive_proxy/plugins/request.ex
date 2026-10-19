@@ -970,7 +970,8 @@ defmodule ReactiveProxy.Plugins.Request do
       summary = %{
         calls: Enum.reverse(calls),
         attempts: length(calls),
-        fingerprint: fingerprint(request)
+        fingerprint: fingerprint(request),
+        outbound_us: outbound_us(calls)
       }
 
       case result do
@@ -990,7 +991,8 @@ defmodule ReactiveProxy.Plugins.Request do
             |> failed_outputs(status, response)
             |> Map.merge(%{
               request: call_details(request),
-              response: response_details(response)
+              response: response_details(response),
+              outbound_us: outbound_us(calls)
             })
 
           {:error, type, message, extra}
@@ -998,7 +1000,8 @@ defmodule ReactiveProxy.Plugins.Request do
         # A failure without a response (`connection`, `timeout`, …) carries
         # the call it was making, and its status when it has one.
         {:error, type, message, status} ->
-          {:error, type, message, %{status: status, request: call_details(request)}}
+          {:error, type, message,
+           %{status: status, request: call_details(request), outbound_us: outbound_us(calls)}}
       end
     end
   end
@@ -1187,7 +1190,7 @@ defmodule ReactiveProxy.Plugins.Request do
   end
 
   defp follow(request, opts, deadline, attempt, hops, calls) do
-    started = System.monotonic_time(:millisecond)
+    started = System.monotonic_time(:microsecond)
 
     case remaining(deadline) do
       0 ->
@@ -1197,8 +1200,8 @@ defmodule ReactiveProxy.Plugins.Request do
         result =
           forward_call().request(Map.put(request, :timeout_ms, left), cap: opts.response_cap)
 
-        time_ms = System.monotonic_time(:millisecond) - started
-        calls = [call_record(request, result, attempt, time_ms) | calls]
+        time_us = System.monotonic_time(:microsecond) - started
+        calls = [call_record(request, result, attempt, time_us) | calls]
 
         case result do
           {:ok, response} -> settle(response, request, opts, deadline, attempt, hops, calls)
@@ -1501,7 +1504,7 @@ defmodule ReactiveProxy.Plugins.Request do
   defp error_status(type) when type in ["connection", "tls", "forward_pipeline_failed"], do: 502
   defp error_status(_type), do: nil
 
-  defp call_record(request, result, attempt, time_ms) do
+  defp call_record(request, result, attempt, time_us) do
     {status, exchange_id} =
       case result do
         {:ok, response} -> {response.status, response.exchange_id}
@@ -1513,10 +1516,15 @@ defmodule ReactiveProxy.Plugins.Request do
       method: request.method,
       url: Map.get(request, :shown_url, request.url),
       status: status,
-      time_ms: time_ms,
+      time_ms: div(time_us, 1000),
+      time_us: time_us,
       attempt: attempt
     }
   end
+
+  # The time the step waited on its calls, every attempt and redirect
+  # included: the pipeline time's outbound part (`StepOutcomes.outbound_time/1`).
+  defp outbound_us(calls), do: calls |> Enum.map(&Map.get(&1, :time_us, 0)) |> Enum.sum()
 
   defp remaining(deadline), do: max(deadline - System.monotonic_time(:millisecond), 0)
 

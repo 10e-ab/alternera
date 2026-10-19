@@ -1047,11 +1047,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   defp emit_pipeline_telemetry(%{tenant_id: tenant_id, metadata: %ExchangeMetadata{} = meta})
        when is_binary(tenant_id) do
     case ExchangeMetadata.put_pipeline_time(meta) do
-      %ExchangeMetadata{pipeline_time: %{match: match, request: request, response: response}} =
-          meta ->
+      %ExchangeMetadata{
+        pipeline_time: %{match: match, request: request, response: response} = time
+      } = meta ->
         :telemetry.execute(
           [:reactive_proxy, :pipelines, :exchange],
-          %{match_us: match, request_us: request, response_us: response},
+          %{
+            match_us: match,
+            request_us: request,
+            response_us: response,
+            outbound_us: Map.get(time, :outbound) || 0
+          },
           %{tenant_id: tenant_id, pipelines: ExchangeMetadata.pipeline_costs(meta)}
         )
 

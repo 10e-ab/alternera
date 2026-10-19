@@ -1285,9 +1285,11 @@ An error is a `Runner.Error`: `type` (a slug, `Error.valid_type?/1`),
 failure: `"id"`, `"plugin"`, `"description"` from the prepared step,
 `"pipeline_id"`, `"pipeline_name"`), and, from a step whose To rows
 selected something from the result that failed, `outputs` and
-`header_vars`; a Request step adds `request` and `response`. A plugin
-hands them over by failing with `{:error, type, message, %{status:,
-outputs:, header_vars:, request:, response:}}` instead of a bare status
+`header_vars`; a Request step adds `request` and `response`, and
+`outbound_us`, which goes on the failed outcome's summary rather than the
+error. A plugin hands them over by failing with `{:error, type, message,
+%{status:, outputs:, header_vars:, request:, response:, outbound_us:}}`
+instead of a bare status
 (`plugin_error/5`); a Request step does on every failure of its call:
 `request` is `%{"method", "url", "query"}` from the call's shown URL
 with secret references unstamped (`WireSecrets.unstamp/1`), the URL
@@ -1805,8 +1807,11 @@ with the status as the error's, follows at most five same-origin
 redirects when `follow_redirects` is on, and retries per `retry`
 (`max_attempts` 1 to 5, `delay_ms` 0 to 10,000, `backoff`, `on`), each
 attempt and delay within the step's time. Its summary carries `calls`
-(`exchange_id`, `method`, `url`, `status`, `time_ms`, `attempt`) and
-`attempts`.
+(`exchange_id`, `method`, `url`, `status`, `time_ms`, `time_us`,
+`attempt`), `attempts` and `outbound_us`, the calls' `time_us` summed: the
+exchange's outbound pipeline time (<<recording>>). A failed step carries
+`outbound_us` on its error, which `Runner.fail_step/4` moves onto the
+failed outcome's summary.
 
 The depth crosses the hop in the request header `x-reactive-proxy-depth`
 (`ForwardCall.depth_header/0`), the caller's `call_depth` plus one. Both
