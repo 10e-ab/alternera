@@ -545,7 +545,9 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     it; written whole by a To row of the inner pipeline, read, also with a
     "path", only by a wrapper that lists the name in its "expects", after
     its Continue: After, On error, a catch around the Continue; not a
-    variable; see the expects field). A variable lives for one
+    variable; see the expects field; an execution's recorded variables,
+    as list_pipeline_executions returns them, hold the provided values
+    under the key "@provided", which no variable name can be). A variable lives for one
     exchange: set on the request, it is read on the response; at most
     #{Location.max_vars()} per exchange, each as large as the tenant's
     body_inspect_max_bytes as JSON (at least #{Location.max_var_bytes()} bytes), so a variable
