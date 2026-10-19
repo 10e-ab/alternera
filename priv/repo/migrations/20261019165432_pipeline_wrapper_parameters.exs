@@ -31,7 +31,8 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineWrapperParameters do
 
   Lua's `provided` is renamed only where a script indexes it; a script
   that used the bare global (`f(provided)`) keeps it and reads nil, as no
-  `provided` global exists any more. Such scripts were not seen in use.
+  `provided` global exists any more; the migration logs a warning naming
+  the pipeline, and its next save refuses the script.
   """
 
   use Ecto.Migration
@@ -126,7 +127,29 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineWrapperParameters do
 
       warn_twice(name, id, parameters || [], wrapper)
     end
+
+    warn_bare(name, id, rewritten)
   end
+
+  # A script that still reads `provided` after the rename uses the bare
+  # global (`f(provided)`): it reads nil now, and its next save refuses
+  # it. The operator is told which pipelines need a hand.
+  defp warn_bare(name, id, sections) do
+    if Enum.any?(sources(sections), &mentions_global?(&1, "provided")) do
+      Logger.warning(
+        "Pipeline #{name} (#{Ecto.UUID.load!(id)}): a script reads the bare global provided, " <>
+          "which no longer exists; rewrite it to read input"
+      )
+    end
+  end
+
+  defp sources(%{"plugin" => "script", "settings" => %{"source" => source}})
+       when is_binary(source),
+       do: [source]
+
+  defp sources(%{} = map), do: map |> Map.values() |> Enum.flat_map(&sources/1)
+  defp sources(list) when is_list(list), do: Enum.flat_map(list, &sources/1)
+  defp sources(_other), do: []
 
   # Before Q10 a call parameter and an expected value could share a name
   # (two namespaces). Both are kept: nothing is lost, and the pipeline's
@@ -348,6 +371,34 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineWrapperParameters do
   end
 
   # How many table constructors (`{…}`) each token stands in.
+  # Whether `source` reads the global `name` at all: indexed (`name.x`) or
+  # bare (`f(name)`), never as a field (`t.name`), a table's key
+  # (`{name = 1}`), in a string or a comment, or when the script declares
+  # or assigns its own.
+  defp mentions_global?(source, name) do
+    list = scan(source, [])
+    tokens = List.to_tuple(list)
+
+    not declares?(list, tokens, name) and
+      list
+      |> Enum.zip(brace_depths(list))
+      |> Enum.with_index()
+      |> Enum.any?(fn
+        {{{:ident, ^name}, depth}, index} ->
+          not field?(tokens, index) and not key?(tokens, index, depth)
+
+        _token ->
+          false
+      end)
+  end
+
+  defp key?(tokens, index, depth) do
+    case next_code(tokens, index + 1, 1) do
+      {:other, "=" <> rest} -> depth > 0 and not String.starts_with?(rest, "=")
+      _other -> false
+    end
+  end
+
   defp brace_depths(list) do
     {depths, _depth} =
       Enum.map_reduce(list, 0, fn

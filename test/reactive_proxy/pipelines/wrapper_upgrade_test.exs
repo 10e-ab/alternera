@@ -27,6 +27,15 @@ defmodule ReactiveProxy.Pipelines.WrapperUpgradeTest do
       }
     },
     %{
+      "id" => "edges",
+      "plugin" => "script",
+      "settings" => %{
+        "source" =>
+          "local s = [==[ provided.c ]==] .. provided . d\n--[[ provided.a ]]\n" <>
+            "t.provided.x = 1\nlocal k = {provided = 1}\nreturn provided[\"e\"]"
+      }
+    },
+    %{
       "id" => "own",
       "plugin" => "script",
       "settings" => %{"source" => "local provided = {}\nreturn provided.x"}
@@ -84,10 +93,19 @@ defmodule ReactiveProxy.Pipelines.WrapperUpgradeTest do
       end
     end
 
-    test "indexes_lua_global?/2" do
-      assert WrapperUpgrade.indexes_lua_global?("return provided.x", "provided")
-      refute WrapperUpgrade.indexes_lua_global?(~S|return "provided.x"|, "provided")
-      refute WrapperUpgrade.indexes_lua_global?(nil, "provided")
+    test "uses_lua_global?/2: indexed or bare, never a field, a key, a string or its own" do
+      assert WrapperUpgrade.uses_lua_global?("return provided.x", "provided")
+      assert WrapperUpgrade.uses_lua_global?("return f(provided)", "provided")
+
+      for source <- [
+            ~S|return "provided.x"|,
+            "return t.provided",
+            "return {provided = 1}",
+            "local provided = {}; return f(provided)",
+            nil
+          ] do
+        refute WrapperUpgrade.uses_lua_global?(source, "provided"), inspect(source)
+      end
     end
   end
 
@@ -164,7 +182,11 @@ defmodule ReactiveProxy.Pipelines.WrapperUpgradeTest do
   end
 
   test "only a Script step's source is Lua: another node's source text is left as it is" do
-    [lua, own, text, _choice] = WrapperUpgrade.upgrade(%{"after" => @legacy})["after"]
+    [lua, edges, own, text, _choice] = WrapperUpgrade.upgrade(%{"after" => @legacy})["after"]
+
+    assert edges["settings"]["source"] ==
+             "local s = [==[ provided.c ]==] .. input . d\n--[[ provided.a ]]\n" <>
+               "t.provided.x = 1\nlocal k = {provided = 1}\nreturn input[\"e\"]"
 
     assert lua["settings"]["source"] =~ ~S|return input.health, input["path"]|
     assert lua["settings"]["source"] =~ ~S|"Not provided." -- provided.x|

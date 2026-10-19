@@ -73,14 +73,15 @@ defmodule ReactiveProxy.Pipelines.WrapperUpgrade do
   defp read(map), do: map
 
   @doc """
-  Whether Lua `source` indexes the global `name` (`name.x`, `name["x"]`)
-  as `rename_lua_global/3` finds it.
+  Whether Lua `source` reads the global `name`, indexed (`name.x`) or
+  bare (`f(name)`): not as a field, a table's key, in a string or a
+  comment, nor when the script declares or assigns its own `name`.
   """
-  @spec indexes_lua_global?(String.t(), String.t()) :: boolean()
-  def indexes_lua_global?(source, name) when is_binary(source),
-    do: String.contains?(source, name) and rename_lua_global(source, name, "_") != source
+  @spec uses_lua_global?(String.t() | nil, String.t()) :: boolean()
+  def uses_lua_global?(source, name) when is_binary(source),
+    do: String.contains?(source, name) and mentions_global?(source, name)
 
-  def indexes_lua_global?(_source, _name), do: false
+  def uses_lua_global?(_source, _name), do: false
 
   @doc """
   `source` (Lua) with the global `from` renamed `to` where it is indexed
@@ -185,6 +186,34 @@ defmodule ReactiveProxy.Pipelines.WrapperUpgrade do
 
       token ->
         token
+    end
+  end
+
+  # Whether `source` reads the global `name` at all: indexed (`name.x`) or
+  # bare (`f(name)`), never as a field (`t.name`), a table's key
+  # (`{name = 1}`), in a string or a comment, or when the script declares
+  # or assigns its own.
+  defp mentions_global?(source, name) do
+    list = scan(source, [])
+    tokens = List.to_tuple(list)
+
+    not declares?(list, tokens, name) and
+      list
+      |> Enum.zip(brace_depths(list))
+      |> Enum.with_index()
+      |> Enum.any?(fn
+        {{{:ident, ^name}, depth}, index} ->
+          not field?(tokens, index) and not key?(tokens, index, depth)
+
+        _token ->
+          false
+      end)
+  end
+
+  defp key?(tokens, index, depth) do
+    case next_code(tokens, index + 1, 1) do
+      {:other, "=" <> rest} -> depth > 0 and not String.starts_with?(rest, "=")
+      _other -> false
     end
   end
 

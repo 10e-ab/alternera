@@ -1613,10 +1613,10 @@ wrapper that matches or may match declares; it warns about required
 wrapper parameters an endpoint that matches does not fill and about two
 wrappers declaring one name as different types. That part also runs on
 every save of a pipeline that declares wrapper parameters, and on a
-match change of one that fills any. A Script whose Lua still indexes the
-global `provided` is refused on a section change too
-(`WrapperUpgrade.indexes_lua_global?/2`): that global went with Q10 and
-the script would fail on every run. The import upgrades a pipeline
+match change of one that fills any. A Script whose Lua still reads the
+global `provided`, indexed or bare, is refused on a section change too
+(`WrapperUpgrade.uses_lua_global?/2`): that global went with Q10 and the
+script would read nil or fail on every run. The import upgrades a pipeline
 written before Q10 with `Pipelines.WrapperUpgrade.upgrade/1` (beside
 `Flow.from_legacy/3` in `Importer`'s `to_flow/2`): `expects` become
 wrapper parameters, `provided` targets `wrapper`, `provided` reads

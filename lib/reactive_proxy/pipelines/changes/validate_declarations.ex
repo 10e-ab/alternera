@@ -137,8 +137,8 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
   end
 
   # Lua's `provided` global went with spec 059 Q10: a script still
-  # indexing it would fail on every run with "attempt to index a nil
-  # value", so the save refuses it and names the replacement.
+  # reading it (indexed or bare) would read nil or fail on every run, so
+  # the save refuses it and names the replacement.
   defp check_legacy_lua(changeset) do
     errors =
       for {section, nodes} <- lists(changeset),
@@ -158,7 +158,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
   end
 
   defp legacy_lua?(%{"plugin" => "script", "settings" => %{"source" => source}}),
-    do: WrapperUpgrade.indexes_lua_global?(source, "provided")
+    do: WrapperUpgrade.uses_lua_global?(source, "provided")
 
   defp legacy_lua?(_node), do: false
 
