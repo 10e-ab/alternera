@@ -23,9 +23,15 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineWrapperParameters do
   drafts (`editing_drafts`, kind `pipeline`), which hold the same fields
   in a document the editor loads as it is, are converted the same way.
   `down` puts the column back with each pipeline's wrapper parameters
-  (without `kind` and `default`) and rewrites the other way, the reads
-  only for the names that pipeline had as wrapper parameters, and the
-  drafts with it.
+  and rewrites the other way, the reads only for the names that pipeline
+  had as wrapper parameters, and the drafts with it. It is lossy: an
+  expected value had no `default`, so a wrapper parameter's is dropped,
+  and the `path` `up` dropped from a `provided` write (one a write never
+  took) is not put back.
+
+  Lua's `provided` is renamed only where a script indexes it; a script
+  that used the bare global (`f(provided)`) keeps it and reads nil, as no
+  `provided` global exists any more. Such scripts were not seen in use.
   """
 
   use Ecto.Migration

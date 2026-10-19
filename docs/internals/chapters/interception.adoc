@@ -1628,7 +1628,11 @@ that was both a call parameter and an expected value is kept twice and
 logged, and the pipeline's next save refuses it as declared twice. A
 recording made before the migration holds the values under
 `"@provided"`; the execution view and `PreviewInputs` read it as
-`"@wrapper"` (`Location.with_legacy_wrapper_key/1`). A module compiled before these settings
+`"@wrapper"` (`Location.with_legacy_wrapper_key/1`), and restoring a
+pipeline version recorded before it (`VersionHistory`) runs the
+version's changes through `WrapperUpgrade.upgrade/1`, its `expects`
+appended to the parameters the version sets or else to the pipeline's
+current ones. A module compiled before these settings
 existed holds Call options without `inputs` and `targets`, which run as
 none.
 
