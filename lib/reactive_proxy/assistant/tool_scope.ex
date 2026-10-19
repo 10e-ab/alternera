@@ -36,6 +36,8 @@ defmodule ReactiveProxy.Assistant.ToolScope do
 
   @traffic_tools [
     :search_http_proxy_logs,
+    # Counts only, but filtered by the same URL, header and body text.
+    :get_http_traffic_timeline,
     :get_http_exchange_body,
     :search_websocket_sessions,
     :search_websocket_messages,

@@ -117,7 +117,7 @@ The full list, with every argument, is generated from the code on
 
 | Group                     | Examples                                                                         | Role needed                                  |
 |---------------------------|----------------------------------------------------------------------------------|----------------------------------------------|
-| Proxy traffic             | `search_http_proxy_logs`, `get_http_exchange_body`                               | Any tenant role                              |
+| Proxy traffic             | `search_http_proxy_logs`, `get_http_traffic_timeline`, `get_http_exchange_body`  | Any tenant role                              |
 | Saved searches            | `describe_search_fields`, `list_saved_searches`, `create_saved_search`, `run_saved_search` | Any tenant role; changes only your own searches |
 | Tests                     | `list_tests`, `create_test`, `create_test_from_exchange`                         | Writes need `test_admin` or above            |
 | Pipelines                 | `list_pipelines`, `describe_pipelines`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `compile_pipelines` | Reads any role; writes `tenant_admin`   |
