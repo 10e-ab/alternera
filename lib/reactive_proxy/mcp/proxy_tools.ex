@@ -392,6 +392,10 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
   # capped: a fine resolution over a long range is refused, not walked.
   @timeline_resolutions ~w(one_second seconds minutes ten_minutes hours four_hours days)
   @max_timeline_buckets 500
+  # And the walk as a whole has a deadline: a text filter scans every exchange
+  # in each bucket, so 500 cheap buckets can still add up. Past it the tool
+  # refuses rather than return a count that is short.
+  @timeline_budget_ms 60_000
 
   defp timeline_resolution(nil), do: {:ok, nil}
 
@@ -419,7 +423,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
            resolution: resolution,
            base_query: base_query
          },
-         {:ok, buckets} <- timeline_buckets(request, nil, []) do
+         {:ok, buckets} <- timeline_buckets(request, nil, [], deadline()) do
       {:ok,
        %{
          total: buckets |> Enum.map(& &1.count) |> Enum.sum(),
@@ -467,10 +471,31 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
 
   # `Timeline` walks from the newest bucket back; prepending each older one
   # leaves the list oldest first.
-  defp timeline_buckets(request, continuation, acc) do
+  # `:mcp_timeline_budget_ms` overrides the budget, for the test of the refusal.
+  defp timeline_budget_ms,
+    do: Application.get_env(:reactive_proxy, :mcp_timeline_budget_ms, @timeline_budget_ms)
+
+  defp deadline, do: System.monotonic_time(:millisecond) + timeline_budget_ms()
+
+  defp timeline_buckets(request, continuation, acc, deadline) do
+    if System.monotonic_time(:millisecond) > deadline do
+      Logger.warning(
+        "[ProxyTools] get_http_traffic_timeline stopped after #{timeline_budget_ms()} ms " <>
+          "(#{length(acc)} bucket(s) counted)"
+      )
+
+      {:refused,
+       "Counting took longer than #{timeline_budget_ms()} ms: " <>
+         "shorten the range or drop a text filter"}
+    else
+      timeline_bucket(request, continuation, acc, deadline)
+    end
+  end
+
+  defp timeline_bucket(request, continuation, acc, deadline) do
     case Timeline.load_timeline_batch(request, continuation) do
       {:ok, buckets, nil} -> {:ok, buckets ++ acc}
-      {:ok, buckets, next} -> timeline_buckets(request, next, buckets ++ acc)
+      {:ok, buckets, next} -> timeline_buckets(request, next, buckets ++ acc, deadline)
       {:error, _} = error -> error
     end
   end
