@@ -868,12 +868,14 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
                  load_after_compile: false,
                  force: input.arguments[:force] || false
                ) do
-            {:ok, result} ->
+            # `compile_tenant/2` starts the compile in the background and
+            # returns `:ok`.
+            :ok ->
               {:ok,
                %{
                  status: "compiling",
-                 message: "Compilation started",
-                 result: inspect(result)
+                 message:
+                   "Compilation started; get_pipelines_compilation_status says when it is done"
                }}
 
             {:error, error} ->

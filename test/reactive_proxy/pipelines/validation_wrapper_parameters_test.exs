@@ -192,6 +192,16 @@ defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
              )
     end
 
+    test "reading a wrapper parameter is no uncalled input: no pipeline needs to call it", %{
+      tenant_id: t
+    } do
+      result =
+        Validation.validate(%{after: [read_input("health")]}, tenant_id: t, pipeline: wrapper(t))
+
+      assert result.valid
+      refute Enum.any?(result.warnings, &(&1 =~ "no pipeline calls this one"))
+    end
+
     test "a call parameter is read before the Continue as before", %{tenant_id: t} do
       parameters = @health ++ [%{"name" => "region", "default" => "eu"}]
 

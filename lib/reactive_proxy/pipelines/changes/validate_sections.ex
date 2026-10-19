@@ -204,7 +204,15 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
       |> Node.steps_in()
       |> Enum.any?(&(&1["plugin"] == "return"))
 
-    reads = CallInputs.refs(lists)
+    # A wrapper parameter is read as an input too, and the pipelines
+    # inside the wrapper fill it, not a caller (spec 059 Q10).
+    wrapper =
+      changeset
+      |> Ash.Changeset.get_attribute(:parameters)
+      |> Declarations.wrapper_parameters()
+      |> Declarations.names()
+
+    reads = CallInputs.refs(lists) -- wrapper
 
     if returns? or reads != [] do
       pipeline = %{
