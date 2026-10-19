@@ -62,6 +62,9 @@ defmodule ReactiveProxy.Mcp do
       - type: "mock" or "spy"
       - enabled: true or false
       - limit: maximum number of results (default 100)
+
+      A test with update_available true or a last_execution_result of error
+      or failure is in the test review: see list_review_items.
       """
     end
 
@@ -70,6 +73,8 @@ defmodule ReactiveProxy.Mcp do
       Get a specific test by ID.
 
       Returns the full test details including conditions, assertions, and response configuration.
+      A test with update_available true or a last_execution_result of error
+      or failure is in the test review: see list_review_items.
       """
     end
 
@@ -391,6 +396,106 @@ defmodule ReactiveProxy.Mcp do
       names of the headers that changed, and per body whether it changed
       or why it was skipped. Error messages are left out, since they may
       quote recorded values.
+      """
+    end
+
+    # The tenant's test review, shared with the people in it (spec 060)
+    tool :list_review_items, ReactiveProxy.Mcp.ReviewTools, :list_review_items do
+      description """
+      List what the test review holds: pending update candidates (a newer
+      exchange suggests a mock's response is out of date; oldest first) and
+      failing tests (enabled, latest execution since the last save failed).
+      kind "updates" or "failures" for one list; test_ids or label
+      ("key=value" on the tests' labels) narrow it. Each item has item (the
+      id the other review tools take), the test, for an update its
+      comparison (update, status_only or body_drift), and claimed_by, the
+      people and agents on it now. Capped at 200 per list (truncated says
+      so). Needs no session. Tests with update_available or a failing
+      last_execution_result in list_tests are in it.
+      """
+    end
+
+    tool :join_review_session, ReactiveProxy.Mcp.ReviewTools, :join_review_session do
+      description """
+      Join the tenant's shared test review, the one people have open on the
+      Tests page, to claim items and leave proposals. The workflow:
+      list_review_items, join_review_session, focus_review_item on the item
+      you take (others then skip it), get_review_item to read it, then
+      propose_review_verdict (a person sees it in their review and takes it
+      with one click) or apply_review_verdict (writes immediately, no draft
+      and no commit; a dismissed update is never offered again), and
+      leave_review_session. Returns a token for the other review tools, your
+      client_id, the clients in the review, open proposals and seq. Your
+      place expires after 5 minutes without a call; any review call renews
+      it. Without the collaborative-editing licence a second person is not
+      let in, agents always are.
+      """
+    end
+
+    tool :get_review_changes, ReactiveProxy.Mcp.ReviewTools, :get_review_changes do
+      description """
+      What happened in the review after since_seq (the seq you have): the
+      decisions people and agents made, proposals, who is in and on which
+      item, and the open proposals. truncated: true when the history no
+      longer reaches back that far.
+      """
+    end
+
+    tool :focus_review_item, ReactiveProxy.Mcp.ReviewTools, :focus_review_item do
+      description """
+      Say which item you are on, with a short note ("checking whether
+      $.requestId is volatile"). People's Next skips items someone else is
+      on. Omit item to step off. Not a lock: anyone can still decide the
+      item.
+      """
+    end
+
+    tool :get_review_item, ReactiveProxy.Mcp.ReviewTools, :get_review_item do
+      description """
+      Read one review item. An update candidate: the test, comparison
+      (update, status_only, body_drift), similarity_score, whether the
+      status code changed, headers_diff, response_diff (cut at 64 KiB), and
+      the staleness run's diff_summary (paired-on, volatile_paths). A
+      failure: the test's latest failed execution with each assertion's id,
+      type, operator, expected, actual, passed, reason and whether it is
+      acceptable (accept_assertions can take its observed value). This is
+      recorded traffic: values are masked the way the Tests page masks them
+      unless your key may read unmasked (masked: true says so). Needs no
+      session.
+      """
+    end
+
+    tool :propose_review_verdict, ReactiveProxy.Mcp.ReviewTools, :propose_review_verdict do
+      description """
+      Leave a suggested verdict on an item with a reason; a person sees it
+      in their review and takes it with one click. Writes nothing to the
+      test. One proposal per item, a newer one replaces it; a decision on
+      the item clears it. verdict and args are those of
+      apply_review_verdict.
+      """
+    end
+
+    tool :apply_review_verdict, ReactiveProxy.Mcp.ReviewTools, :apply_review_verdict do
+      description """
+      Carry out a verdict on an item now; it writes at once, there is no
+      draft. Update candidate: accept_all (status, headers and body into the
+      mock, candidate applied; not for body_drift or status_only), accept_body,
+      accept_headers (args.skip_headers: names to keep as they are),
+      accept_status, dismiss (args.reason; never offered again),
+      mark_applied, ignore_body_path (args.path) and ignore_header
+      (args.name), which add a rule to this test. Failure: accept_assertions
+      (args.assertion_ids, default every acceptable assertion) copies the
+      observed values into the test's assertions. Refused with a code:
+      already_settled (someone decided the candidate first), stale (the test
+      changed after you read it: read it again), not_allowed,
+      not_licensed, invalid_rule. Moves your focus to the item. Tenant-wide
+      ignore rules go through update_tenant_testing.
+      """
+    end
+
+    tool :leave_review_session, ReactiveProxy.Mcp.ReviewTools, :leave_review_session do
+      description """
+      Leave the review. Your proposals stay for people to take.
       """
     end
 
@@ -1119,6 +1224,7 @@ defmodule ReactiveProxy.Mcp do
     resource ReactiveProxy.Mcp.TestingTools
     resource ReactiveProxy.Mcp.PipelinesTools
     resource ReactiveProxy.Mcp.EditingTools
+    resource ReactiveProxy.Mcp.ReviewTools
     resource ReactiveProxy.Mcp.SessionTools
     resource ReactiveProxy.Mcp.SettingsTools
     resource ReactiveProxy.Mcp.AdminTools

@@ -114,11 +114,13 @@ it sees the machine's proxy settings, including any user name and password
 written into a proxy address. Read the card's command before you allow it.
 
 Most of the proxy's own tools ask nothing first: at your role, the agent
-may read anything its level allows and edit a pipeline's shared draft,
+may read anything its level allows, edit a pipeline's shared draft and
+suggest verdicts in the [test review](tests.md#reviewing-together),
 and each call shows as a card in the conversation once it has run. These
 wait for your answer on a card first, like a file write: saving a
-pipeline, and creating or changing a test (mock or spy) or a variable
-(each takes effect on live traffic at once), running a scenario or a
+pipeline, and creating or changing a test (mock or spy) or a variable,
+or carrying out a review verdict on one (each takes effect on live
+traffic at once), running a scenario or a
 pipeline step (a real request from the proxy, whose answer the agent
 reads), every delete, every change to the tenant's settings, and every
 change to what the tenant trusts or how its traffic is routed —

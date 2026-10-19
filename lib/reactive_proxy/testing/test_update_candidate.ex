@@ -65,6 +65,8 @@ defmodule ReactiveProxy.Testing.TestUpdateCandidate do
       accept []
       require_atomic? false
 
+      change ReactiveProxy.Testing.Changes.SettleOnce
+
       change fn changeset, _context ->
         Ash.Changeset.force_change_attribute(
           changeset,
@@ -77,6 +79,8 @@ defmodule ReactiveProxy.Testing.TestUpdateCandidate do
     update :dismiss_update do
       accept [:dismissed_reason]
       require_atomic? false
+
+      change ReactiveProxy.Testing.Changes.SettleOnce
 
       change fn changeset, _context ->
         Ash.Changeset.force_change_attribute(

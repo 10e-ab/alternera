@@ -445,6 +445,103 @@ In tests a session inherits its opener's `$callers` and settings-cache
 instance (`SettingsCache.instance_pdict_entries/0`), as a Task would, so
 it reaches the opener's sandboxed connection.
 
+[[web-review-sessions]]
+=== Review sessions
+
+The Tests page's two reviews, **Review N updates** (pending
+`TestUpdateCandidate` rows) and **Review N failures** (enabled tests whose
+last execution since their last save failed), are a work queue rather than
+a document: every verdict is written to the real rows at once, and there
+is no draft to commit. They are therefore not an `Editing.Kind`; a sibling
+process, `Review.Session`, reuses what is generic in the editing sessions
+(the supervisor, the client rows, the lease clients, `Editing.Access`, the
+licence count) and owns no document.
+
+*Guarded writes.* `Testing.Review` holds every write the reviews make, for
+`TestsListTab` and the MCP tools alike. A candidate settles once:
+`:apply_update` and `:dismiss_update` carry `Testing.Changes.SettleOnce`, a
+changeset filter `is_nil(applied_at) and is_nil(dismissed_at)`, so the
+loser of a race matches no row and gets `Ash.Error.Changes.StaleRecord`,
+which `settle_candidate/3` answers with `{:error, {:already_settled,
+fresh}}` (the `CandidateSweeper` logs it and moves on). A write that
+copies values from an exchange into a mock (`write_test/3`: accept all,
+body, headers or status, a drift sample) carries `expected_updated_at`
+of the test the modal shows; `Test.record_staleness_state` moves
+`updated_at` too, so a `StaleTest` whose fresh row differs only in
+bookkeeping (`update_available`, `last_staleness_check_at`,
+`last_executed_at`, `last_execution_status`, the timestamps) is written
+once more against it, and any other change returns `{:stale, fresh, by}`;
+the modal reloads its diff and says who changed the test. Edits that merge
+(assertions, ignore rules) go through `edit_test/3`: read the fresh test,
+build the edit from it, write with that read's `updated_at`, and retry from
+a new read on `StaleTest`, three attempts, then `:busy`. Two people
+accepting different assertions of one test therefore keep both. Every
+successful write calls `Review.notify/2`, which broadcasts
+`{:review_decided, %{test_id, item, verdict, by, at}}` on
+`"tenant:<tenant_id>:tests"`; `item` is `"candidate:<id>"` or
+`"failure:<test_id>"`.
+
+*The session.* One `Review.Session` per tenant and instance, registered by
+tenant id in `Review.SessionRegistry` and started under
+`Editing.SessionSupervisor` (sharing its 200 children) by
+`Review.Sessions.open/2`; it stops `:review_idle_ms` (ten minutes) after
+its last client left. Each person keeps their own queue, built from their
+page or group as before; the session is the layer over the items. A
+client's `focus` is the item it is on, its claim. The session keeps the
+proposals (one per item, from `propose/6`, cleared when a decision
+settles that candidate or a person declines it) and, for the agents, the
+last 500 events (`"proposed"`, `"declined"`, `"decided"`, the last heard on
+the tests topic) behind a `seq` that `changes_since/3` reads. It sends its
+process clients `{:review, tenant_id, {:presence, clients}}` and
+`{:review, tenant_id, {:proposals, map}}`; decisions they hear from the
+tests topic directly. A client joins to review (`:edit`) with the role
+that may write tests (`Editing.Access.edit(:test, …)`), else to watch.
+
+*The page's side.* `TestsListTab` joins as a process client when either
+review opens and leaves when both are closed; every event goes through
+`sync_review_session/1`, which keeps the focus on the shown item. An exit
+from a session call is logged and the review carries on without one.
+`TestsLive` forwards `{:review, _, _}` and `{:review_decided, _}` to the
+active list tab with `send_update`. `open_ahead`/`open_behind` and
+`next_failure_index/2` pass over items another client is on, neither
+opening nor pruning them, and open the nearest claimed one only when
+nothing else is left in that direction. On a decision the tab restreams
+the test's row when its page or tree shows it (a `stream_insert` of
+another row would append it), prunes a settled candidate from its queue
+and, when the item is the one on screen and the decision was another
+actor's, re-reads it and shows *Dismissed by …*, *Updated by …* or *… changed
+this test*. A proposal's **Take** dispatches to the event of the modal's
+own button, so it runs the same path as a click.
+
+*Agents.* `Mcp.ReviewTools` puts eight tools on top:
+`list_review_items` (pending candidates and failing tests, 200 of each at
+most, with `claimed_by` from `Review.Sessions.claims`; no session
+needed), `join_review_session`, `get_review_changes`,
+`focus_review_item`, `get_review_item` (a traffic tool: the candidate's
+diffs or the latest failing execution's assertions, masked with
+`TestDisplayMasking` for a masked caller, whose `diff_summary` is cut to a
+whitelist of keys), `propose_review_verdict`, `apply_review_verdict`
+(behind a card for the assistant, <<assistant>>) and
+`leave_review_session`. The token is URL-safe Base64 of
+`tenant_id|review|client_id`, checked like the editing token
+(`Session.held_by?/3`). Lease clients renew a five-minute lease with every
+call and count against 20 calls a second, as in an editing session.
+
+*The licence.* Without `:collaborative_editing` a person's join is refused
+with `{:review_cap, names}` while another user reviews here or in a live
+row of another instance; agents are never counted. The refused page reviews
+alone, outside the session, as it did before sessions existed, with a
+callout naming who reviews; the guarded writes protect both.
+
+*Other instances.* A session with clients upserts their `Editing.Client`
+rows (`kind: :review`, `document_id: "tenant"`, `focus` the item) every
+`:editing_heartbeat_ms` and reads the other instances' live rows into its
+client list, so presence and claims cross instances within about thirty
+seconds. `Editing.Sessions.list/1` leaves these rows out. Decisions travel
+on PubSub, so they reach another instance's pages only when the nodes are
+clustered; otherwise that instance's queue prunes the item when it gets
+there, and settling it again is refused by `SettleOnce`.
+
 === Bounded queries
 
 Traffic tables are bounded in the query, never sliced in memory. Three

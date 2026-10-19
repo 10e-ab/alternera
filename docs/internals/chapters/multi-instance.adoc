@@ -134,7 +134,9 @@ reads the row every five seconds while the other node has clients, so an
 edit reaches the other node within that. Presence across nodes comes from
 the `editing_clients` rows, up to about thirty seconds late, and shows
 the step each one is in but not the field or whether they type
-(<<web-application>>). Phoenix PubSub,
+(<<web-application>>). The test review's session shares presence and
+claims the same way; its decisions are the rows themselves, guarded so
+that two nodes deciding one candidate settle it once. Phoenix PubSub,
 used for notifications and for test, scenario and pipeline events, is
 local until the nodes are clustered; with `DNS_CLUSTER_QUERY` set,
 `DNSCluster` joins them, which also needs distribution configured

@@ -66,7 +66,8 @@ defmodule ReactiveProxy.Assistant.ToolScopeTest do
           :create_variable,
           :update_variable,
           :create_test_from_exchange,
-          :create_pipeline_from_exchange
+          :create_pipeline_from_exchange,
+          :apply_review_verdict
         ] do
       assert tool in ToolScope.needs_card()
     end
@@ -74,6 +75,8 @@ defmodule ReactiveProxy.Assistant.ToolScopeTest do
     assert :delete_pipeline in ToolScope.needs_card()
     assert :update_tenant_basic in ToolScope.needs_card()
     assert :apply_editing_ops in ToolScope.pre_approved()
+    assert :propose_review_verdict in ToolScope.pre_approved()
+    assert :get_review_item in ToolScope.traffic_tools()
   end
 
   test "a tool nobody classified is not offered to a conversation key, at any level" do

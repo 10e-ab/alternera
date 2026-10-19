@@ -135,13 +135,16 @@ with `scripts/assistant_spike.sh`:
   without a card, so they would otherwise reach internal hosts from the
   proxy's position), all of which recorded traffic the agent reads could
   otherwise talk it into, and the test and variable writes
-  (`create_test`, `update_test`, `create_variable`, `update_variable`, and
+  (`create_test`, `update_test`, `apply_review_verdict`, `create_variable`,
+  `update_variable`, and
   `create_test_from_exchange`/`create_pipeline_from_exchange`, which create
   enabled records too: an
   enabled mock or spy answers real clients, a variable is read by live
   pipelines and auth profiles). What stays pre-approved: the reads the
   level allows, edits inside a pipeline's draft (live only once saved),
-  compiling, and the editing session's join, focus and leave; each shows
+  compiling, the editing session's join, focus and leave, and the review
+  session's join, focus, leave and `propose_review_verdict` (a person takes
+  a proposal in their own review, <<web-application>>); each shows
   as a card after it ran. The permission tool must not itself need permission.
   Built-in tools and the user's other MCP servers still ask.
 * `--mcp-config <file>`: the turn writes it beside the prompt file
@@ -230,7 +233,7 @@ tools run without a permission card: every MCP tool is in exactly one of
 `offered/0` (configuration work at the user's role, with
 `preview_editing_draft_outcomes`, a draft's preview that shows no
 recorded value), `traffic_tools/0` (offered at `:masked` and
-`:unmasked`, `preview_editing_draft` among them) and `never_for_assistant/0`, and a
+`:unmasked`, `preview_editing_draft` and `get_review_item` among them) and `never_for_assistant/0`, and a
 tool in none is not offered at all; `tool_scope_test.exs` fails until a
 new tool is classified, and a source scan fails for a tool that puts a
 minted secret into its result without being in the never list. Never

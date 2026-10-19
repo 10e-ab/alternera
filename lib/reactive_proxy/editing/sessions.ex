@@ -102,7 +102,12 @@ defmodule ReactiveProxy.Editing.Sessions do
   """
   @spec list(String.t()) :: [map()]
   def list(tenant_id) do
-    rows = tenant_id |> live_rows(nil, nil) |> Enum.group_by(&{&1.kind, &1.document_id})
+    # The test review's rows (`kind: :review`) are no document's.
+    rows =
+      tenant_id
+      |> live_rows(nil, nil)
+      |> Enum.reject(&(&1.kind == :review))
+      |> Enum.group_by(&{&1.kind, &1.document_id})
 
     local =
       for {^tenant_id, kind, document_id} = key <- local_keys(),

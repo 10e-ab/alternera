@@ -2,6 +2,9 @@ defmodule ReactiveProxy.Editing.Client do
   @moduledoc """
   Who is in a document being edited: one row per client, refreshed by a
   heartbeat (`last_seen`). A row not seen for 90 seconds counts as gone.
+
+  `kind: :review` rows are the tenant's test review (`Review.Session`,
+  `document_id: "tenant"`); their `focus` is the item a client is on.
   """
 
   use Ash.Resource,
@@ -86,7 +89,7 @@ defmodule ReactiveProxy.Editing.Client do
 
     attribute :kind, :atom do
       allow_nil? false
-      constraints one_of: [:pipeline, :test]
+      constraints one_of: [:pipeline, :test, :review]
       public? true
     end
 

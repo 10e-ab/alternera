@@ -2571,6 +2571,22 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, push_patch(socket, to: build_current_uri(url_params), replace: true)}
   end
 
+  # A review verdict somebody made (`Testing.Review.notify/2`), this page's
+  # own included: the list tab restreams the row and, when the verdict is on
+  # its open review, updates the queue and the modal.
+  def handle_info({:review_decided, event}, socket) do
+    forward_to_list_tab(socket, review_decided: event)
+    {:noreply, socket}
+  end
+
+  # The tenant's shared review session (`Review.Session`) — who is in it,
+  # on which item, and the agents' proposals — for the list tab whose review
+  # joined it. The LiveView pid is the session's client, so it lands here.
+  def handle_info({:review, tenant_id, message}, socket) when is_binary(tenant_id) do
+    forward_to_list_tab(socket, review_message: message)
+    {:noreply, socket}
+  end
+
   # Catch-all for unexpected messages - helps diagnose wake-up issues
   def handle_info(unexpected_msg, socket) do
     Logger.error(
@@ -3878,6 +3894,17 @@ defmodule ReactiveProxyWeb.TestsLive do
   defp parse_sort_direction("asc"), do: :asc
   defp parse_sort_direction("desc"), do: :desc
   defp parse_sort_direction(_), do: :asc
+
+  # Hands a PubSub or session message to the list tab on screen, when one is.
+  defp forward_to_list_tab(socket, update) do
+    active_tab = socket.assigns.active_tab
+
+    if active_tab in @tests_list_tabs do
+      send_update(TestsListTab, [id: "tests-list-tab-#{active_tab}"] ++ update)
+    end
+
+    :ok
+  end
 
   defp get_memory do
     {:memory, memory} = Process.info(self(), :memory)

@@ -197,7 +197,9 @@ which shows the mock's name, labels and group path, **Previous** /
 current entry is settled), and ends with **All updates handled**. A
 resolved entry gives up its place in the queue at once, and an entry that
 ignore rules already cover is skipped when the queue reaches it. **Edit
-Test** is always in the footer.
+Test** is always in the footer. Several people and assistants can work
+through the updates at once; see
+[Reviewing together](tests.md#reviewing-together).
 
 For an update candidate the modal starts with **Paired on:** — the
 condition types the exchange satisfied (`url, method, header`), then

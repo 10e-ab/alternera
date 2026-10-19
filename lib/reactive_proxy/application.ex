@@ -172,6 +172,9 @@ defmodule ReactiveProxy.Application do
       # a proxy child and the reverse. After PubSub (a session subscribes
       # to its tenant's pipeline writes) and the Repo (its draft row).
       {Registry, keys: :unique, name: ReactiveProxy.Editing.SessionRegistry},
+      # Review sessions (spec 060): one per tenant reviewing its failing
+      # and stale tests, started under the editing sessions' supervisor.
+      {Registry, keys: :unique, name: ReactiveProxy.Review.SessionRegistry},
       ReactiveProxy.Editing.SessionSupervisor,
       # Assistant conversations (spec 057): one process per active
       # conversation, owning its coding agent's turn.

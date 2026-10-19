@@ -44,6 +44,7 @@ defmodule ReactiveProxy.Testing.CandidateSweeper do
   alias ReactiveProxy.Testing.{
     IgnoreRuleMatcher,
     ResponseDiffer,
+    Review,
     Test,
     TestUpdateCandidate
   }
@@ -258,9 +259,17 @@ defmodule ReactiveProxy.Testing.CandidateSweeper do
         true
 
       {:error, error} ->
-        Logger.error(
-          "[CandidateSweeper] Failed to dismiss candidate #{candidate.id}: #{inspect(error)}"
-        )
+        # A reviewer settling the candidate between our read and this write
+        # is not a failure: it is settled, which is what we wanted.
+        if Review.stale_record?(error) do
+          Logger.info(
+            "[CandidateSweeper] Candidate #{candidate.id} was already settled, left as is"
+          )
+        else
+          Logger.error(
+            "[CandidateSweeper] Failed to dismiss candidate #{candidate.id}: #{inspect(error)}"
+          )
+        end
 
         false
     end
