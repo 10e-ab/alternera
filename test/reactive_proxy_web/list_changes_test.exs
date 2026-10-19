@@ -244,6 +244,18 @@ defmodule ReactiveProxyWeb.ListChangesTest do
       assert_receive :apply_list_changes, 500
     end
 
+    test "a batch that folds to nothing lets its timer go" do
+      socket =
+        socket()
+        |> ListChanges.enqueue({:test_changed, "t", "brief", meta(action: :created)})
+        |> ListChanges.enqueue({:tests_deleted, "t", ["brief"], meta()})
+
+      assert socket.assigns.list_changes_pending == %{}
+      assert socket.assigns.list_changes_timer == nil
+      assert socket.assigns.list_changes_first_at == nil
+      refute_receive :apply_list_changes, 500
+    end
+
     test "a summary toast replaces the previous one" do
       socket =
         Enum.reduce(1..21, socket(), fn i, acc ->

@@ -267,19 +267,30 @@ defmodule ReactiveProxyWeb.ListChanges do
   def enqueue(socket, message, timer_message \\ :apply_list_changes) do
     pending = fold(socket.assigns.list_changes_pending, message)
 
-    if pending == socket.assigns.list_changes_pending do
-      socket
-    else
-      now = System.monotonic_time(:millisecond)
-      first = socket.assigns.list_changes_first_at || now
-      delay = min(@gather_ms, max(@max_gather_ms - (now - first), 0))
+    cond do
+      pending == socket.assigns.list_changes_pending ->
+        socket
 
-      if timer = socket.assigns.list_changes_timer, do: Process.cancel_timer(timer)
+      # Folded to nothing (created and deleted in one batch): no tick is
+      # needed, and the next batch starts its 1 s cap afresh.
+      pending == %{} ->
+        if timer = socket.assigns.list_changes_timer, do: Process.cancel_timer(timer)
 
-      socket
-      |> assign(:list_changes_pending, pending)
-      |> assign(:list_changes_first_at, first)
-      |> assign(:list_changes_timer, Process.send_after(self(), timer_message, delay))
+        socket
+        |> assign(:list_changes_pending, %{})
+        |> defer()
+
+      true ->
+        now = System.monotonic_time(:millisecond)
+        first = socket.assigns.list_changes_first_at || now
+        delay = min(@gather_ms, max(@max_gather_ms - (now - first), 0))
+
+        if timer = socket.assigns.list_changes_timer, do: Process.cancel_timer(timer)
+
+        socket
+        |> assign(:list_changes_pending, pending)
+        |> assign(:list_changes_first_at, first)
+        |> assign(:list_changes_timer, Process.send_after(self(), timer_message, delay))
     end
   end
 
