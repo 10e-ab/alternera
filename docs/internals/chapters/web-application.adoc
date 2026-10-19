@@ -513,10 +513,21 @@ session hands back the nearest anyway, as someone being on an item is a
 hint and not a lock. A tab reviewing alone picks from its own copy. On a
 decision the tab restreams
 the test's row when its page or tree shows it (a `stream_insert` of
-another row would append it), prunes a settled candidate from its queue
-and, when the item is the one on screen and the decision was another
-actor's, re-reads it and shows *Dismissed by …*, *Updated by …* or *… changed
-this test*. A proposal's **Take** dispatches to the event of the modal's
+another row would append it), marks a settled candidate settled in its
+queue (`review_settled`, with who decided in `review_decisions`) and,
+when the item is the one on screen and the decision was another actor's,
+re-reads it and shows *Dismissed by …*, *Updated by …* or *… changed this
+test*. A settled candidate keeps its slot, its own decisions included, so
+a position is stable: the label reads `3 of 8 · 5 left`, the walks stop
+on settled entries (one settled unannounced counts as settled once a walk
+opens it), and Next ends the review once nothing is left. A walk prunes
+only an entry that is gone or that resolves the moment it opens (ignore
+rules cover it). The heading's chips (`review_places/2`, through
+`EditingPresence.header/1`'s `places`) give each other client's item as
+its position in this tab's queue, `here` or `elsewhere`; a click sends
+`review_jump`, which opens that slot. `sync_review_session/1` also sends
+`TestsLive` the item on screen (`{:assistant_review_item, item}`) for the
+assistant's page context. A proposal's **Take** dispatches to the event of the modal's
 own button, so it runs the same path as a click.
 
 *Agents.* `Mcp.ReviewTools` puts eight tools on top:

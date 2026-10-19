@@ -83,6 +83,14 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:review_queue, [])
      |> assign(:review_index, 0)
      |> assign(:review_started_count, 0)
+     # Queue entries (candidate ids) settled since the review began, and who
+     # settled them as the decisions arrived: a settled item keeps its slot.
+     |> assign(:review_settled, MapSet.new())
+     |> assign(:review_decisions, %{})
+     |> assign(:review_opened_settled?, false)
+     # The review item TestsLive was last told about (the assistant's page
+     # context): see `tell_assistant_review_item/1`.
+     |> assign(:assistant_review_item, nil)
      |> assign(:review_complete, false)
      # The tenant's shared review (`Review.Session`), joined while a review
      # modal is open: see `sync_review_session/1`.
@@ -2007,6 +2015,39 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     {:noreply, rewind_failure_review(socket)}
   end
 
+  # A click on someone's chip in the review heading: open the item they are
+  # on, when it is in this view's queue.
+  defp do_handle_event("review_jump", %{"item" => "candidate:" <> candidate_id}, socket) do
+    case Enum.find_index(socket.assigns.review_queue, &(&1.candidate_id == candidate_id)) do
+      nil ->
+        {:noreply, socket}
+
+      slot ->
+        %{test_id: test_id} = Enum.at(socket.assigns.review_queue, slot)
+
+        case open_diff(socket, test_id, candidate_id) do
+          :gone ->
+            send(self(), {:tests_list_tab_notify, :info, "That update is no longer there"})
+            {:noreply, socket |> prune_from_queue(candidate_id) |> reshow_after_jump()}
+
+          opened ->
+            {:noreply, stop_at(opened, slot)}
+        end
+    end
+  end
+
+  defp do_handle_event("review_jump", %{"item" => "failure:" <> test_id}, socket) do
+    case Enum.find_index(socket.assigns.failure_queue, &(&1 == test_id)) do
+      nil -> {:noreply, socket}
+      slot -> {:noreply, socket |> assign(:failure_index, slot) |> open_current_failure()}
+    end
+  end
+
+  defp do_handle_event("review_jump", params, socket) do
+    Logger.warning("[TestsListTab] review_jump with an unknown item: #{inspect(params)}")
+    {:noreply, socket}
+  end
+
   defp do_handle_event("review_next", _params, socket) do
     {:noreply, advance_review(socket)}
   end
@@ -2037,6 +2078,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     socket =
       cond do
         socket.assigns.review_index > 0 or
+          MapSet.size(socket.assigns.review_settled) > 0 or
             length(socket.assigns.review_queue) < socket.assigns.review_started_count ->
           refresh_after_review(socket)
 
@@ -2055,6 +2097,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       |> assign(:review_queue, [])
       |> assign(:review_index, 0)
       |> assign(:review_started_count, 0)
+      |> reset_review_settled()
       |> assign(:review_complete, false)
       |> close_diff_assigns()
 
@@ -2175,13 +2218,13 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
              ) do
           {:ok, dismissed_candidate} ->
             # Dismiss is a "not this one" verdict, so in a queued review it
-            # moves straight on to the next pending item (and to the end
-            # panel when nothing is left). Outside a queued review the modal
-            # stays on the dismissed state, banner visible.
+            # moves straight on to the next item (and to the end panel when
+            # every item is settled). Outside a queued review the modal stays
+            # on the dismissed state, banner visible.
             socket =
               socket
               |> drop_from_updates_scope(test_id)
-              |> prune_from_queue(candidate_id)
+              |> settle_in_queue(candidate_id)
               |> assign(:diff_candidate, dismissed_candidate)
 
             if socket.assigns.review_started_count > 1 do
@@ -3152,7 +3195,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
     socket
     |> drop_from_updates_scope(to_string(test_id))
-    |> prune_from_queue(settled.id)
+    |> settle_in_queue(settled.id)
     |> assign(:diff_candidate, settled)
   end
 
@@ -5032,17 +5075,15 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   @doc false
   # The header's position label. Only review sessions that STARTED with more
   # than one item get a header at all — and they keep it for the whole
-  # session, even once the queue shrinks below two. While the displayed
-  # candidate still holds its queue slot the label reads "N of M"; resolving
-  # removes it from the queue, so the label switches to what is left:
-  # "K remaining".
+  # session, even once the queue shrinks below two. A settled item keeps its
+  # slot, so "N of M" stays put for everyone in the review; once something
+  # is settled the label adds what is left: "3 of 8 · 5 left".
   def review_position(%{review_started_count: started} = assigns) when started > 1 do
-    queue = assigns.review_queue
+    position = "#{assigns.review_index + 1} of #{length(assigns.review_queue)}"
 
-    if candidate_resolved?(assigns.diff_candidate) do
-      "#{length(queue)} remaining"
-    else
-      "#{assigns.review_index + 1} of #{length(queue)}"
+    case review_left(assigns) do
+      left when left == length(assigns.review_queue) -> position
+      left -> "#{position} · #{left} left"
     end
   end
 
@@ -5056,24 +5097,23 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   # claim everything is handled while something is not. Client-side hint
   # only: `advance_review/1` carries the matching server-side guard.
   def review_next_enabled?(%{review_queue: queue, review_index: index} = assigns) do
-    if candidate_resolved?(assigns.diff_candidate) do
-      index < length(queue) or queue == []
-    else
-      index < length(queue) - 1
-    end
+    index < length(queue) - 1 or review_left(assigns) == 0
   end
 
-  # The queue holds only still-pending items; a candidate leaves it the
-  # moment it resolves (see `prune_from_queue/2`), while the resolved
-  # candidate keeps the screen. `review_index` is therefore either the
-  # displayed pending candidate's own slot, or — once it resolved and left —
-  # the gap it left behind: Next reads the slot AT the index, Previous the
-  # one before it.
+  # The queue entries not settled yet.
+  def review_left(%{review_queue: queue, review_settled: settled}),
+    do: Enum.count(queue, &(not MapSet.member?(settled, &1.candidate_id)))
 
-  # Opens the first still-pending entry at or after `slot`, pruning entries
-  # that cannot or need not be shown as it walks: ones removed or resolved in
-  # another tab, and ones the rules already cover — those resolve as they
-  # open, so a rule added after detection never costs a review step. Returns
+  # A settled candidate keeps its queue slot (`settle_in_queue/2`): Next and
+  # Previous stop on it and show who settled it, so a position means the same
+  # item to everyone in the review. `review_index` is the displayed
+  # candidate's own slot. Entries leave the queue only when they are gone or
+  # resolve the moment a walk opens them (rules covered them).
+
+  # Opens the first entry at or after `slot`, settled or not, pruning entries
+  # that cannot or need not be shown as it walks: ones removed, and ones the
+  # rules already cover — those resolve as they open, so a rule added after
+  # detection never costs a review step. Returns
   # {:none, socket} when nothing at or after `slot` opens; the prunes made
   # along the way survive either way.
   #
@@ -5107,19 +5147,18 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             open_ahead(prune_from_queue(socket, candidate_id), slot)
 
           opened ->
-            if candidate_resolved?(opened.assigns.diff_candidate) do
+            if resolved_on_open?(opened) do
               # Pruning shifts the next entry down into this same slot.
               open_ahead(prune_from_queue(opened, candidate_id), slot)
             else
-              {:ok, assign(opened, :review_index, at)}
+              {:ok, stop_at(opened, at)}
             end
         end
     end
   end
 
-  # The backward twin of `open_ahead/2`. Resolved items are never navigated
-  # back to — they left the queue — so Previous lands on the nearest item
-  # that is still pending. Pruning an entry BEHIND the current slot shifts
+  # The backward twin of `open_ahead/2`: Previous lands on the nearest item,
+  # settled or not. Pruning an entry BEHIND the current slot shifts
   # the slot itself down, hence the index adjustment; the entries between it
   # and `slot` shift down by one with it, so the walk asks again from
   # `slot - 1`.
@@ -5147,10 +5186,10 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             open_behind(prune_behind(socket, candidate_id), slot - 1)
 
           opened ->
-            if candidate_resolved?(opened.assigns.diff_candidate) do
+            if resolved_on_open?(opened) do
               open_behind(prune_behind(opened, candidate_id), slot - 1)
             else
-              {:ok, assign(opened, :review_index, at)}
+              {:ok, stop_at(opened, at)}
             end
         end
     end
@@ -5162,41 +5201,81 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> assign(:review_index, socket.assigns.review_index - 1)
   end
 
-  # A resolving candidate keeps the screen but gives up its queue slot, so
-  # the position label reflects the removal immediately. Rejecting by id
-  # makes the resolution-time and walk-time prunes idempotent.
+  # Takes an entry out of the queue: it is gone, or rules covered it the
+  # moment a walk opened it. Rejecting by id makes the prune idempotent.
   defp prune_from_queue(socket, candidate_id) do
     cid = to_string(candidate_id)
 
+    socket
+    |> assign(:review_queue, Enum.reject(socket.assigns.review_queue, &(&1.candidate_id == cid)))
+    |> assign(:review_settled, MapSet.delete(socket.assigns.review_settled, cid))
+  end
+
+  # A settled candidate keeps its slot and counts as settled.
+  defp settle_in_queue(socket, candidate_id) do
     assign(
       socket,
-      :review_queue,
-      Enum.reject(socket.assigns.review_queue, &(&1.candidate_id == cid))
+      :review_settled,
+      MapSet.put(socket.assigns.review_settled, to_string(candidate_id))
     )
   end
 
-  # Next opens the nearest still-queued item ahead, pruning out-of-band
-  # resolutions on the way past. With nothing left ahead the review stays
-  # put — except when the user is looking at a resolved candidate and the
-  # queue is completely empty, where Next ends the review on the "All
-  # updates handled" panel. That panel is only ever reached HERE, by the
+  defp reset_review_settled(socket) do
+    socket
+    |> assign(:review_settled, MapSet.new())
+    |> assign(:review_decisions, %{})
+  end
+
+  # A jump to an entry that was gone leaves the review where it was; the
+  # prune may have moved the shown entry's slot down.
+  defp reshow_after_jump(socket) do
+    case socket.assigns.diff_candidate do
+      %{id: id} ->
+        cid = to_string(id)
+        slot = Enum.find_index(socket.assigns.review_queue, &(&1.candidate_id == cid))
+        if slot, do: assign(socket, :review_index, slot), else: socket
+
+      _ ->
+        socket
+    end
+  end
+
+  # A walk stops on the entry at `at`. One that was settled before the walk
+  # reached it (in another tab, unannounced) counts as settled from here.
+  defp stop_at(opened, at) do
+    candidate = opened.assigns.diff_candidate
+    opened = assign(opened, :review_index, at)
+
+    if candidate_resolved?(candidate),
+      do: settle_in_queue(opened, candidate.id),
+      else: opened
+  end
+
+  # Resolved by opening it (rules cover every change), rather than settled
+  # before the walk reached it.
+  defp resolved_on_open?(socket) do
+    candidate_resolved?(socket.assigns.diff_candidate) and
+      not socket.assigns.review_opened_settled?
+  end
+
+  # Next opens the next item ahead, settled or not. Once every item is
+  # settled it ends the review on the "All updates handled" panel instead;
+  # with nothing ahead and something still to settle it stays put. That panel is only ever reached HERE, by the
   # user's own click — never automatically on resolution. This is also the
   # server-side guard behind the Next button's disabled hint.
   defp advance_review(socket) do
     current = socket.assigns.diff_candidate
     current_test = socket.assigns.diff_test
 
-    slot =
-      if candidate_resolved?(current),
-        do: socket.assigns.review_index,
-        else: socket.assigns.review_index + 1
+    case review_left(socket.assigns) == 0 or open_ahead(socket, socket.assigns.review_index + 1) do
+      true ->
+        finish_review(socket)
 
-    case open_ahead(socket, slot) do
       {:ok, opened} ->
         opened
 
       {:none, walked} ->
-        if candidate_resolved?(current) and walked.assigns.review_queue == [] do
+        if review_left(walked.assigns) == 0 do
           finish_review(walked)
         else
           reshow_current(walked, current, current_test)
@@ -5257,13 +5336,14 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   # The end-of-review panel. Only ever user-driven: `advance_review/1` calls
-  # this when the user presses Next while looking at a resolved candidate
-  # and nothing at all remains in the queue — never as a side effect of
+  # this when the user presses Next with nothing ahead and every item
+  # settled — never as a side effect of
   # resolving, so the user always sees the resolved banner first.
   defp finish_review(socket) do
     socket
     |> assign(:review_queue, [])
     |> assign(:review_index, 0)
+    |> reset_review_settled()
     |> assign(:review_complete, true)
     |> close_diff_assigns()
     |> refresh_after_review()
@@ -5278,7 +5358,9 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     with {:ok, candidate} <-
            Ash.get(TestUpdateCandidate, candidate_id, actor: current_user, tenant: tenant_id),
          {:ok, test} <- Ash.get(Test, test_id, actor: current_user, tenant: tenant_id) do
-      show_diff(socket, candidate, test, current_user, tenant_id)
+      socket
+      |> assign(:review_opened_settled?, candidate_resolved?(candidate))
+      |> show_diff(candidate, test, current_user, tenant_id)
     else
       {:error, reason} ->
         Logger.warning(
@@ -5333,7 +5415,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       {:noreply,
        socket
        |> drop_from_updates_scope(test_id)
-       |> prune_from_queue(candidate_id)
+       |> settle_in_queue(candidate_id)
        |> assign(:diff_candidate, settled)
        |> assign(:diff_test, reread_test(updated_test, current_user, tenant_id))
        |> assign(:drift_sample, nil)}
@@ -5407,10 +5489,25 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   # Joins on a review opening, keeps the claim on the shown item, leaves once
   # both reviews are closed. Runs after every event and forwarded message.
   defp sync_review_session(socket) do
-    cond do
-      review_open?(socket.assigns) -> socket |> join_review_session() |> sync_review_focus()
-      socket.assigns.review_join_tried? -> leave_review_session(socket)
-      true -> socket
+    socket =
+      cond do
+        review_open?(socket.assigns) -> socket |> join_review_session() |> sync_review_focus()
+        socket.assigns.review_join_tried? -> leave_review_session(socket)
+        true -> socket
+      end
+
+    tell_assistant_review_item(socket)
+  end
+
+  # TestsLive puts the open review item into the assistant's page context.
+  defp tell_assistant_review_item(socket) do
+    item = review_item(socket.assigns)
+
+    if item == socket.assigns.assistant_review_item do
+      socket
+    else
+      send(self(), {:assistant_review_item, item})
+      assign(socket, :assistant_review_item, item)
     end
   end
 
@@ -5630,7 +5727,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     case item do
       "candidate:" <> candidate_id ->
         socket
-        |> prune_decided_candidate(candidate_id, event)
+        |> note_decided_candidate(candidate_id, event)
         |> refresh_shown_candidate(candidate_id, event)
 
       "failure:" <> failure_test_id ->
@@ -5662,26 +5759,37 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       else: socket
   end
 
-  # The queue keeps only pending items. A settled one leaves it like a
-  # walk-time prune: behind the current slot it shifts the slot down, at or
-  # ahead of it nothing moves (the shown candidate keeps its gap).
-  defp prune_decided_candidate(socket, candidate_id, %{verdict: verdict})
+  # A settled candidate keeps its slot (the positions stay the same for
+  # everyone); the queue notes it as settled, and by whom for the banner.
+  defp note_decided_candidate(socket, candidate_id, %{verdict: verdict} = event)
        when verdict in [:applied, :dismissed] do
-    case Enum.find_index(socket.assigns.review_queue, &(&1.candidate_id == candidate_id)) do
-      nil ->
-        socket
+    if Enum.any?(socket.assigns.review_queue, &(&1.candidate_id == candidate_id)) do
+      decision = %{verdict: verdict, by: Map.get(event, :by), at: Map.get(event, :at)}
 
-      slot when slot < socket.assigns.review_index ->
-        socket
-        |> prune_from_queue(candidate_id)
-        |> assign(:review_index, socket.assigns.review_index - 1)
-
-      _slot ->
-        prune_from_queue(socket, candidate_id)
+      socket
+      |> settle_in_queue(candidate_id)
+      |> assign(
+        :review_decisions,
+        Map.put(socket.assigns.review_decisions, candidate_id, decision)
+      )
+    else
+      socket
     end
   end
 
-  defp prune_decided_candidate(socket, _candidate_id, _event), do: socket
+  defp note_decided_candidate(socket, _candidate_id, _event), do: socket
+
+  @doc false
+  # Who settled the candidate on screen, when this view saw the decision
+  # arrive: "by Ben", "by you"; nil when it was settled before.
+  def review_decided_by(assigns) do
+    with %{id: id} <- assigns.diff_candidate,
+         %{by: by} when is_binary(by) <- Map.get(assigns.review_decisions, to_string(id)) do
+      if by == Review.actor_name(assigns.current_user), do: "by you", else: "by #{by}"
+    else
+      _ -> nil
+    end
+  end
 
   defp refresh_shown_candidate(socket, candidate_id, event) do
     shown = socket.assigns.diff_candidate
@@ -6040,7 +6148,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
           socket
           |> drop_from_updates_scope(test_id)
-          |> prune_from_queue(settled.id)
+          |> settle_in_queue(settled.id)
           |> assign(:diff_candidate, settled)
 
         {:error, {:already_settled, settled}} ->
@@ -6055,18 +6163,66 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   # Who is in the shared review, in the modal's heading as the editors show
-  # who is in a pipeline or a test.
+  # who is in a pipeline or a test, each with where they are: their item's
+  # position in this view's queue (a click opens it), "here" on the item on
+  # screen, or "elsewhere" outside this view's queue.
   attr :id, :string, required: true
   attr :clients, :list, required: true
   attr :me, :string, default: nil
+  attr :places, :map, default: %{}
+  attr :myself, :any, required: true
 
   defp review_clients(assigns) do
     ~H"""
     <div :if={@clients != []} id={@id} class="flex min-w-0 items-center">
-      <EditingPresence.header clients={@clients} me={@me} noun="review" />
+      <EditingPresence.header
+        clients={@clients}
+        me={@me}
+        noun="review"
+        places={@places}
+        jump="review_jump"
+        jump_target={@myself}
+      />
     </div>
     """
   end
+
+  @doc false
+  # Where each other client in the review is, for its chip: by client id,
+  # `%{label, title, jump}` (see `EditingPresence.header/1`). `queue` is the
+  # items of the review on screen, in order.
+  def review_places(assigns, queue) do
+    current = review_item(assigns)
+    total = length(queue)
+
+    for client <- assigns.review_clients,
+        client.id != assigns.review_client_id,
+        place = review_place(client.focus, current, queue, total),
+        into: %{},
+        do: {client.id, place}
+  end
+
+  defp review_place(nil, _current, _queue, _total), do: nil
+
+  defp review_place(item, item, _queue, _total),
+    do: %{label: "here", title: "On the item you are looking at", jump: nil}
+
+  defp review_place(item, _current, queue, total) do
+    case Enum.find_index(queue, &(&1 == item)) do
+      nil ->
+        %{label: "elsewhere", title: "On an item outside your review", jump: nil}
+
+      slot ->
+        %{label: "#{slot + 1}", title: "On #{slot + 1} of #{total}: click to open it", jump: item}
+    end
+  end
+
+  @doc false
+  def review_queue_items(%{review_queue: queue}),
+    do: Enum.map(queue, &candidate_item(&1.candidate_id))
+
+  @doc false
+  def failure_queue_items(%{failure_queue: queue}), do: Enum.map(queue, &failure_item/1)
 
   # Who else is on this item, a decision made here by somebody else, and an
   # agent's proposal for it. Shared by both review modals; who is in the
@@ -6074,7 +6230,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   attr :id, :string, required: true
   attr :item, :string, default: nil
   attr :clients, :list, required: true
-  attr :me, :string, default: nil
   attr :others, :list, default: []
   attr :solo_with, :list, default: nil
   attr :outside, :map, default: nil
@@ -6538,8 +6693,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   # Opens the first reviewable candidate of `items`. The opening walk prunes
-  # entries that resolve or vanish as they open (rules covered them, or
-  # another tab got there first), so the initial count only counts things the
+  # entries that resolve or vanish as they open (rules covered them, or they
+  # were removed), so the initial count only counts things the
   # user will actually review — `review_started_count` is captured AFTER the
   # prune and gates the nav header for the whole session. When nothing at all
   # is left to show the modal never opens, but the walk may have stamped
@@ -6553,6 +6708,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       |> join_review_session()
       |> assign(:review_queue, items)
       |> assign(:review_index, 0)
+      |> reset_review_settled()
       |> assign(:review_complete, false)
 
     case open_ahead(socket, 0) do
@@ -6737,10 +6893,11 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
         send(self(), {:tests_list_tab_notify, :success, message})
 
-        # Resolved means out of the queue — the count drops immediately,
-        # while the candidate itself stays on screen with its banner.
+        # Resolved keeps its slot in the queue and counts as settled; the
+        # candidate stays on screen with its banner. One that resolves the
+        # moment a walk opens it is pruned by the walk instead.
         socket
-        |> prune_from_queue(resolved.id)
+        |> settle_in_queue(resolved.id)
         |> assign(:diff_candidate, resolved)
 
       {:error, {:already_settled, settled}} ->

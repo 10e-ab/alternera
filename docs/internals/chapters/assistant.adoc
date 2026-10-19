@@ -176,7 +176,8 @@ with `scripts/assistant_spike.sh`:
   is gone makes the port program `erl_child_setup` exit, which takes the
   whole VM down.
 * `--append-system-prompt` from `PageContext.system_prompt/2`: where the
-  user is (tenant, page, selected ids — never rendered content), the
+  user is (tenant, page, selected ids, the open test review item — never
+  rendered content), the
   tenant's data-access level, how to change a pipeline through its shared
   draft, and whether the agent has file tools.
 

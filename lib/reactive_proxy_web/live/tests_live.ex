@@ -72,7 +72,8 @@ defmodule ReactiveProxyWeb.TestsLive do
 
   @doc """
   What the assistant sidebar is told is selected here (spec 057, FR-014):
-  the tests tab and the test open in it. Read by
+  the tests tab, the test open in it, and the item open in a test review
+  (`{:assistant_review_item, item}` from the list tab). Read by
   `ReactiveProxyWeb.Live.Hooks.AssistantHook.page_context/1` at send time.
   """
   def assistant_page_context(assigns) do
@@ -82,7 +83,12 @@ defmodule ReactiveProxyWeb.TestsLive do
         _ -> nil
       end
 
-    [page: :tests, tab: assigns[:active_tab], test_id: test_id]
+    [
+      page: :tests,
+      tab: assigns[:active_tab],
+      test_id: test_id,
+      review_item: assigns[:assistant_review_item]
+    ]
   end
 
   @impl true
@@ -167,6 +173,7 @@ defmodule ReactiveProxyWeb.TestsLive do
       |> assign(:editor_close_warning, false)
       |> assign(:show_history_modal, false)
       |> assign(:selected_test, nil)
+      |> assign(:assistant_review_item, nil)
       |> assign(:timezone, current_user.timezone || "UTC")
       # Tab navigation state - nil until handle_params resolves the tests_tab
       # param, so the first handle_params always syncs the active streams
@@ -2156,6 +2163,11 @@ defmodule ReactiveProxyWeb.TestsLive do
     path = "/tests?" <> SafeParams.encode_query(url_params)
     {:noreply, push_patch(socket, to: path, replace: true)}
   end
+
+  # The item open in the list tab's test review, for the assistant's page
+  # context; nil when no review is open.
+  def handle_info({:assistant_review_item, item}, socket),
+    do: {:noreply, assign(socket, :assistant_review_item, item)}
 
   # Handle TestsListTab notifications
   def handle_info({:tests_list_tab_notify, level, message}, socket) do

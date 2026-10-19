@@ -18,7 +18,8 @@ defmodule ReactiveProxy.Assistant.PageContext do
             pipeline_id: nil,
             test_id: nil,
             exchange_id: nil,
-            session_id: nil
+            session_id: nil,
+            review_item: nil
 
   @type t :: %__MODULE__{
           tenant_id: String.t() | nil,
@@ -27,10 +28,20 @@ defmodule ReactiveProxy.Assistant.PageContext do
           pipeline_id: String.t() | nil,
           test_id: String.t() | nil,
           exchange_id: String.t() | nil,
-          session_id: String.t() | nil
+          session_id: String.t() | nil,
+          review_item: String.t() | nil
         }
 
-  @fields [:tenant_id, :page, :tab, :pipeline_id, :test_id, :exchange_id, :session_id]
+  @fields [
+    :tenant_id,
+    :page,
+    :tab,
+    :pipeline_id,
+    :test_id,
+    :exchange_id,
+    :session_id,
+    :review_item
+  ]
 
   @doc """
   A context from a keyword list or map; unknown keys are dropped and a
@@ -76,7 +87,8 @@ defmodule ReactiveProxy.Assistant.PageContext do
     pipeline_id: "pipeline",
     test_id: "test",
     exchange_id: "selected exchange",
-    session_id: "selected WebSocket session"
+    session_id: "selected WebSocket session",
+    review_item: "open test review item"
   ]
 
   defp where(%__MODULE__{} = context, opts) do
@@ -96,9 +108,17 @@ defmodule ReactiveProxy.Assistant.PageContext do
       ]
       |> Enum.reject(&is_nil/1)
 
+    review =
+      context.review_item &&
+        " Read the open review item with get_review_item (item = that value)."
+
     case lines do
-      [] -> ""
-      lines -> "Where the user is in the proxy's web UI: " <> Enum.join(lines, ", ") <> "."
+      [] ->
+        ""
+
+      lines ->
+        "Where the user is in the proxy's web UI: " <>
+          Enum.join(lines, ", ") <> "." <> (review || "")
     end
   end
 

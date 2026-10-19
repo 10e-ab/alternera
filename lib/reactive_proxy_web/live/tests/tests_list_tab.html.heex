@@ -920,6 +920,8 @@
         id="failure-review-presence-clients"
         clients={if @failure_queue != [], do: @review_clients, else: []}
         me={@review_client_id}
+        places={review_places(assigns, failure_queue_items(assigns))}
+        myself={@myself}
       />
     </:title_extra>
     <:body>
@@ -1040,7 +1042,6 @@
             id="failure-review-presence"
             item={review_item}
             clients={@review_clients}
-            me={@review_client_id}
             others={review_others_on(assigns, review_item)}
             solo_with={@review_solo_with}
             outside={@review_outside_decision}
@@ -1643,6 +1644,8 @@
         id="diff-review-presence-clients"
         clients={@review_clients}
         me={@review_client_id}
+        places={review_places(assigns, review_queue_items(assigns))}
+        myself={@myself}
       />
     </:title_extra>
     <:body>
@@ -1756,7 +1759,6 @@
             id="diff-review-presence"
             item={review_item}
             clients={@review_clients}
-            me={@review_client_id}
             others={review_others_on(assigns, review_item)}
             solo_with={@review_solo_with}
             outside={@review_outside_decision}
@@ -1820,13 +1822,21 @@
           <%= cond do %>
             <% @diff_candidate.applied_at -> %>
               <.callout kind={:success}>
-                <span class="font-medium">Nothing left to review — this update was applied.</span>
+                <span class="font-medium">
+                  Nothing left to review — this update was applied{if by =
+                                                                        review_decided_by(assigns),
+                                                                      do: " #{by}"}.
+                </span>
               </.callout>
             <% @diff_candidate.dismissed_at -> %>
               <div class="p-4 rounded-lg bg-gray-100 dark:bg-gray-800/60 border border-gray-300 dark:border-gray-700">
                 <p class="text-sm font-medium text-gray-700 dark:text-gray-200">
                   <.icon name="hero-x-circle" class="w-4 h-4 inline mr-1" />
-                  Nothing left to review — this update was dismissed.
+                  Nothing left to review — this update was dismissed{if by =
+                                                                          review_decided_by(
+                                                                            assigns
+                                                                          ),
+                                                                        do: " #{by}"}.
                 </p>
                 <p
                   :if={@diff_candidate.dismissed_reason}
