@@ -173,6 +173,49 @@ defmodule ReactiveProxyWeb.TestsReviewSessionTest do
     assert has_element?(bob, "#diff-review-presence-clients", "(you)")
   end
 
+  test "each chip says where that person is, and a click opens their item", ctx do
+    candidates(ctx.tenant, ["AAA one", "BBB two"])
+
+    ada = open_review(ctx.ada)
+    bob = open_review(ctx.bob)
+    settle(ada)
+
+    # Ada is on 1, Bob passed over it to 2.
+    assert has_element?(ada, "#diff-review-presence-clients [data-editing-place]", "· 2")
+    assert has_element?(bob, "#diff-review-presence-clients [data-editing-place]", "· 1")
+
+    ada
+    |> element("#diff-review-presence-clients button[phx-click='review_jump']")
+    |> render_click()
+
+    html = render(ada)
+    assert html =~ "2 of 2"
+    assert html =~ "BBB two"
+    assert has_element?(ada, "#diff-review-presence-on-item", "Bob is on this")
+
+    settle(bob)
+    assert has_element?(bob, "#diff-review-presence-clients [data-editing-place]", "· here")
+  end
+
+  test "the item open in the review goes into the assistant's page context", ctx do
+    [one, _two] = candidates(ctx.tenant, ["AAA one", "BBB two"])
+
+    ada = open_review(ctx.ada)
+    render(ada)
+
+    assert ReactiveProxyWeb.TestsLive.assistant_page_context(assigns(ada))[:review_item] ==
+             "candidate:#{one.id}"
+
+    ada
+    |> element(~s{button[phx-click="close_diff_modal"]:not([id$="-close-x"])})
+    |> render_click()
+
+    render(ada)
+    assert ReactiveProxyWeb.TestsLive.assistant_page_context(assigns(ada))[:review_item] == nil
+  end
+
+  defp assigns(view), do: :sys.get_state(view.pid).socket.assigns
+
   test "a decision on a test the table does not show adds no row", ctx do
     shown = mock(ctx.tenant, "AAA shown")
     hidden = mock(ctx.tenant, "ZZZ hidden")
@@ -254,8 +297,8 @@ defmodule ReactiveProxyWeb.TestsReviewSessionTest do
     settle(bob)
     html = render(bob)
     assert has_element?(bob, "#diff-review-presence-outside", "Dismissed by Ada")
-    assert html =~ "this update was dismissed"
-    assert html =~ "1 remaining"
+    assert html =~ "this update was dismissed by Ada"
+    assert html =~ "1 of 2 · 1 left"
 
     # Ada's own dismiss never shows her a banner.
     settle(ada)
@@ -308,7 +351,7 @@ defmodule ReactiveProxyWeb.TestsReviewSessionTest do
     stored = stored(ctx.tenant, one)
     assert stored.applied_at
     refute stored.dismissed_at
-    assert render(ada) =~ "1 remaining"
+    assert render(ada) =~ "1 of 2 · 1 left"
   end
 
   test "taking a proposal on an update someone already settled says so", ctx do

@@ -105,15 +105,23 @@ and what each of them decides.
 
 - The modal's heading names everyone in the review, beside its title as
   the pipeline and test editors do, by colour, with you marked **(you)**.
+  Each name says where that person is: **Ben · 4** when Ben is on item 4
+  of your queue (click the name to open it), **Ben · here** when he is on
+  the item you are looking at, **Ben · elsewhere** when his item is not in
+  your queue. Positions are your own: each person's queue is built from
+  their own page or group.
 - When someone else has the item you are looking at open, a line says
   **Ben is on this**, with an assistant's note about what it is checking.
   The review opens on an item nobody else is on, and **Next** and
   **Previous** pass over items someone else is on, opening one only when
   nothing else is left in that direction.
-- A decision reaches everyone at once. A candidate someone else
-  dismissed or accepted leaves your queue, the count moves, and if it is
-  the one on your screen the modal reloads with **Dismissed by Ben** or
-  **Updated by Ben**. In the failure review the test reloads with **Ben
+- A decision reaches everyone at once. A candidate that is settled,
+  by you or by someone else, keeps its place in the queue: the position
+  reads **3 of 8 · 5 left**, **Next** and **Previous** stop on it, and it
+  shows **this update was dismissed by Ben** (or applied) with nothing
+  left to do. If it is the one on your screen the modal reloads with
+  **Dismissed by Ben** or **Updated by Ben**. Once every update in the
+  queue is settled, **Next** ends the review. In the failure review the test reloads with **Ben
   changed this test**. The rows and the **Review N** counts of the list
   follow.
 - An assistant can leave a suggestion on an item: **review-agent

@@ -116,10 +116,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
   Everyone in the session, one chip each. One row that never wraps: a
   join or a leave must not push the editor under it down. `noun` names
   the document (the tests editor's is `"test"`).
+
+  `places` says where a client is, by its id: `%{label, title, jump}`, the
+  label after its name, a line added to its title and, with `jump` set, the
+  value of the `jump` event a click on the chip sends (to `jump_target`).
+  The test review uses it for who is on which item.
   """
   attr :clients, :list, required: true
   attr :me, :string, default: nil
   attr :noun, :string, default: "pipeline"
+  attr :places, :map, default: %{}
+  attr :jump, :string, default: nil
+  attr :jump_target, :any, default: nil
 
   def header(assigns) do
     assigns = assign(assigns, :chip_class, @chip)
@@ -130,17 +138,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
       class="flex h-6 min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden"
       aria-label={"In this #{@noun} now"}
     >
-      <span
+      <.dynamic_tag
         :for={client <- @clients}
+        tag_name={if jump_to(@places, client, @jump), do: "button", else: "span"}
+        {if jump_to(@places, client, @jump), do: [type: "button"], else: []}
+        phx-click={jump_to(@places, client, @jump) && @jump}
+        phx-value-item={jump_to(@places, client, @jump)}
+        phx-target={jump_to(@places, client, @jump) && @jump_target}
         id={"editing-client-" <> safe(client.id)}
         data-editing-client={client.id}
         data-editing-mode={client.mode}
         data-editing-remote={client[:remote] && "true"}
-        title={chip_title(client, @me)}
+        title={place_title(chip_title(client, @me), @places[client.id])}
         class={[
           @chip_class,
           "shrink-0 whitespace-nowrap",
-          to_string(client.mode) == "watch" && "opacity-60"
+          to_string(client.mode) == "watch" && "opacity-60",
+          jump_to(@places, client, @jump) && "cursor-pointer hover:border-gray-400"
         ]}
       >
         <%!-- The dot pings while this client is active, and the chip
@@ -161,8 +175,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
           name="hero-cpu-chip"
           class="w-3 h-3"
         />
-        {client.name}<span :if={client.id == @me} class="text-gray-500 dark:text-gray-400">(you)</span>
-      </span>
+        {client.name}<span :if={client.id == @me} class="text-gray-500 dark:text-gray-400">(you)</span><span
+          :if={@places[client.id]}
+          data-editing-place
+          class="text-gray-500 dark:text-gray-400"
+        >· {@places[client.id].label}</span>
+      </.dynamic_tag>
     </div>
     """
   end
@@ -662,6 +680,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPresence do
       _other -> false
     end
   end
+
+  defp jump_to(_places, _client, nil), do: nil
+
+  defp jump_to(places, client, _jump) do
+    case places[client.id] do
+      %{jump: item} when is_binary(item) -> item
+      _ -> nil
+    end
+  end
+
+  defp place_title(title, %{title: place}) when is_binary(place), do: title <> "\n" <> place
+  defp place_title(title, _place), do: title
 
   defp chip_title(client, me) do
     who = if client.id == me, do: "You", else: client.name

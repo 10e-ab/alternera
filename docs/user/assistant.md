@@ -87,7 +87,8 @@ returned, or the error it got.
 - Moving to another page does not interrupt an answer; the sidebar picks
   it up on the new page.
 - The agent knows which page you are on and what is selected there (the
-  tenant, the pipeline, the test, the exchange), by id only. It reads the
+  tenant, the pipeline, the test, the exchange, the item open in a test
+  review), by id only. It reads the
   thing itself through a tool, under the rules below.
 
 Each conversation keeps its history, and the agent continues where it left
