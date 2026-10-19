@@ -31,6 +31,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
       is shown by its id and refused on save.
     * **Success statuses** (comma-separated: `2xx`, `201`, `200-204`;
       blank is the default, `2xx`) and **Follow redirects**.
+    * **Authorize with the auth profile for this URL** (`authorize`,
+      stored as `true`, absent when off, as Follow redirects): the call
+      carries the token of the tenant's auth profile for its URL, the one a
+      replay to that URL uses; a 401 gets one more call with a new token.
     * **Send traceparent** (`trace_context`): as the tenant's setting (the
       default, stored as the key's absence), always or never. While it may
       be sent and a header row names `traceparent` or `tracestate`, a note
@@ -81,7 +85,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
   }
 
   @keys ~w(direction method url headers source targets proxy_user_id success_statuses
-           follow_redirects trace_context retry)
+           follow_redirects authorize trace_context retry)
 
   # "tenant" is the default and is stored as the key's absence.
   @trace_contexts [{"As the tenant's setting", "tenant"}, {"Always", "send"}, {"Never", "off"}]
@@ -259,6 +263,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
     if value == "true",
       do: put_settings(socket, Map.put(settings, "follow_redirects", true)),
       else: put_settings(socket, Map.delete(settings, "follow_redirects"))
+  end
+
+  defp field_change(socket, settings, "authorize", value) do
+    if value == "true",
+      do: put_settings(socket, Map.put(settings, "authorize", true)),
+      else: put_settings(socket, Map.delete(settings, "authorize"))
   end
 
   defp field_change(socket, settings, "trace-context", "tenant"),
@@ -664,6 +674,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RequestEditor do
           </div>
           <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
             Comma-separated: 2xx, 201 or 200-204. Any other status fails the step with http_status. Redirects followed: at most 5, to the same origin.
+          </p>
+        </div>
+
+        <div>
+          <.check
+            id={"#{@prefix}-authorize"}
+            label="Authorize with the auth profile for this URL"
+            checked={@values["authorize"] == true}
+            target={@myself}
+          />
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+            The token of the auth profile a replay to this URL uses goes in the Authorization header. A 401 gets one more call with a new token. No profile or no token fails the step with auth_failed.
           </p>
         </div>
 

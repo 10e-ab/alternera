@@ -11,7 +11,6 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Proxy.InternalHttpClient
   alias ReactiveProxy.Testing.Assertions.Evaluator
-  alias ReactiveProxy.Testing.AuthHeaderWriter
   alias ReactiveProxy.Testing.AuthHostMatcher
   alias ReactiveProxy.Testing.AuthTokenCache
   alias ReactiveProxy.Testing.Test
@@ -512,19 +511,15 @@ defmodule ReactiveProxy.Testing.ProbeExecutor do
   defp host_auth_enabled?(_test), do: true
 
   defp ensure_and_inject(substituted_test, tenant_id, profile, environment_id, trace_id) do
-    case AuthTokenCache.ensure_token(tenant_id, profile, environment_id, trace_id: trace_id) do
-      {:ok, %{token: token, header_prefix: prefix}} ->
-        headers =
-          AuthHeaderWriter.put_authorization(
-            substituted_test.request_headers || %{},
-            AuthHeaderWriter.header_value(prefix, token)
-          )
-
-        {:ok, %{substituted_test | request_headers: headers}}
-
-      {:error, %{detail: detail}} ->
-        {:error, detail}
-    end
+    with {:ok, headers} <-
+           AuthTokenCache.authorize(
+             substituted_test.request_headers || %{},
+             tenant_id,
+             profile,
+             environment_id,
+             trace_id: trace_id
+           ),
+         do: {:ok, %{substituted_test | request_headers: headers}}
   end
 
   # Create a failed execution record when host-auth token acquisition fails.

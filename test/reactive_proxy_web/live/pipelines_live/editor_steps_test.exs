@@ -269,6 +269,32 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
       assert has_element?(view, "#pipeline-step-before-0-protocol-preference")
     end
 
+    test "Authorize is offered in Before only, mounts its editor and saves with no settings",
+         %{conn: conn, tenant: tenant} do
+      pipeline = create_pipeline(tenant)
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      assert has_element?(view, "#pipeline-add-step-before option[value='authorize']")
+      refute has_element?(view, "#pipeline-add-step-after option[value='authorize']")
+      refute has_element?(view, "#pipeline-add-step-on_error option[value='authorize']")
+
+      add_step(view, "authorize")
+
+      assert has_element?(view, "#pipeline-step-before-0[data-plugin='authorize']")
+      assert has_element?(view, "#pipeline-step-before-0 [data-step-editor='authorize']")
+
+      assert has_element?(
+               view,
+               "#pipeline-step-before-0-authorize-profiles[href='/tenants/#{tenant.id}?tenants_tab=authorization']"
+             )
+
+      save(view, pipeline)
+
+      assert request_steps(stored(pipeline, tenant)) == [
+               %{"id" => "authorize-1", "plugin" => "authorize", "settings" => %{}}
+             ]
+    end
+
     test "the steps a pipeline stores each render their plugin's editor", %{
       conn: conn,
       tenant: tenant
@@ -612,6 +638,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorStepsTest do
 
       refute has_element?(view, "#pipeline-step-before-0-errors")
       assert request_steps(stored(pipeline, tenant)) == []
+    end
+  end
+
+  describe "without the auth_profiles licence feature" do
+    setup do
+      on_exit(fn -> Licensing.delete_test_override(:features) end)
+      :ok
+    end
+
+    test "Authorize is absent from the picker", %{conn: conn, tenant: tenant} do
+      pipeline = create_pipeline(tenant)
+      Licensing.put_test_override(:features, %{auth_profiles: false})
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      assert has_element?(view, "#pipeline-add-step-before option[value='rewrite']")
+      refute has_element?(view, "#pipeline-add-step-before option[value='authorize']")
     end
   end
 

@@ -100,11 +100,11 @@ defmodule ReactiveProxy.PluginContractTest do
     refute "response_transform" in ids
   end
 
-  test "Configuration stands on the request side only, the pivots at the pivot; every other plugin anywhere" do
+  test "Configuration and Authorize stand on the request side only, the pivots at the pivot; every other plugin anywhere" do
     for plugin <- Plugins.all() do
       expected =
         case plugin.__plugin__().id do
-          "configuration" -> [:request]
+          id when id in ["configuration", "authorize"] -> [:request]
           pivot when pivot in ["continue", "upstream"] -> [:pivot]
           _other -> [:request, :response, :on_error]
         end

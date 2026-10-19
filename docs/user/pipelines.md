@@ -18,7 +18,9 @@ a **plugin**: **Rewrite** changes the head of the request or of the response (he
 request path, query, host and protocol), **Transform** changes the body
 of the request or of the response, **Script** runs a Lua script on the
 body, **Configuration** replaces or adds to tenant settings for the
-matched requests, **Respond** answers the request itself, **Fail** stops with an
+matched requests, **Authorize** sends the request with an
+[auth profile's](variables-and-auth-profiles.md#auth-profiles) token,
+**Respond** answers the request itself, **Fail** stops with an
 error of your naming, **Call pipeline** runs another pipeline, and
 **Request** calls a service through the forward side. Steps
 can be grouped: a **choice** runs one of several branches, a **try**
@@ -521,6 +523,7 @@ its time. Each failure has a **type**:
 | `connection`, `tls`, `timeout`, `unavailable`, `blocked` | an [upstream failure](#on-error), or a Request step's call |
 | `http_status` | a Request step whose call answered a status it does not count as success |
 | `forward_pipeline_failed` | a Request step whose call a forward-side pipeline failed |
+| `auth_failed` | an [Authorize](#the-authorize-plugin) step, or a Request step with [Authorize](#authorizing-the-call-with-an-auth-profile), that found no enabled auth profile for the URL or could not get its token; nothing was sent |
 | `unresolved_variable` | a step whose [tenant variable](#tenant-variables-and-secrets) reference has no value, names a variable of the other kind, or would send a secret to the client |
 | any slug you choose | a [Fail](#the-fail-plugin) step (`failed` when it names none) |
 
@@ -2446,6 +2449,56 @@ compiled pipelines must recompile before a change takes effect. The
 [Executions](app:/pipelines?pipelines_tab=executions) tab lists the
 overrides each step contributed to a request.
 
+## The Authorize plugin [pro]
+
+An **Authorize** step sends the request with the token of the tenant's
+[auth profile](variables-and-auth-profiles.md#auth-profiles) for the
+host it goes to, in its `Authorization` header. It is meant for your
+clients' traffic through the proxy: a client that should not hold the
+service's credentials sends its request without them, and a pipeline on
+the service's host adds them. It needs the `auth_profiles` licence
+feature: without it **Add step...** does not offer it, and a stored
+Authorize step is kept but never applied (see
+[Steps whose plugin is not available](#steps-whose-plugin-is-not-available)).
+It stands in Before only, and has no settings. A pipeline with the
+**Host Pattern** `api.example.com`:
+
+```json
+{"before": [{"plugin": "authorize", "settings": {}}],
+ "implementation": [{"plugin": "continue"}]}
+```
+
+With an enabled profile for `api.example.com`, a client's
+`GET https://api.example.com/v2/orders` through the forward proxy goes
+upstream with `Authorization: Bearer <token>`. The profile is the one a
+[replay](replay.md) to that URL uses, chosen as
+[Which profile applies](variables-and-auth-profiles.md#which-profile-applies)
+says, from the URL as it stands at the step (after an earlier Rewrite).
+The token is fetched once and reused until it is about to expire, and a
+profile's `{{VARS}}` resolve from global variables. An `Authorization`
+header the client sent keeps its case and only its value is replaced.
+
+When no enabled profile applies to the request, or its token cannot be
+fetched, the step fails with `auth_failed`, naming the profile or the
+URL, never the credentials, and the request is not sent without its
+token: the step's **On failure**, a try or [On error](#on-error) decides
+what the client gets. `${error.status}` is empty for it.
+
+The header the step writes is added to the exchange's redacted headers,
+as a [Configuration](#the-configuration-plugin) step's **Redact headers**
+would, so the exchange records `[REDACTED]` in place of the token
+whether or not the tenant's own redaction is on. The step's execution
+names the profile it used. The editor's preview fetches no token: there
+the header reads `(token of auth profile "<name>")`, so you see which
+profile applies without a token on the screen.
+
+The step runs before the upstream answers, so it cannot renew a token
+the service rejects with a `401`; that response goes to the client.
+Where a pipeline makes the call itself, a
+[Request](#the-request-plugin) step's
+[Authorize](#authorizing-the-call-with-an-auth-profile) is the one to
+use: it makes one more call with a new token on a `401`.
+
 ## The Respond plugin
 
 A **Respond** step answers the exchange itself:
@@ -2899,6 +2952,41 @@ by**, and the exchange that made calls shows **N calls**
 ([recording](recording.md)). The step's execution lists each call with
 its exchange, method, URL, status, time and attempt.
 
+### Authorizing the call with an auth profile
+
+**Authorize with the auth profile for this URL** (`"authorize": true`,
+absent when off) sends the call with the token of the tenant's
+[auth profile](variables-and-auth-profiles.md#auth-profiles) for the
+call's URL, in its `Authorization` header: the profile a
+[replay](replay.md) to that URL uses, chosen as
+[Which profile applies](variables-and-auth-profiles.md#which-profile-applies)
+says (`https`, or `http` when the profile allows it, on the profile's
+port; the exact host before the longest `*.suffix`). The token is fetched
+once and reused until it is about to expire; a profile's `{{VARS}}`
+resolve from global variables. A header the step names `Authorization`
+keeps its case and only its value is replaced.
+
+The service may revoke a token before it expires, so a `401` gets one
+more call with a token fetched then; a second `401` is the step's
+`http_status` failure, as any status outside **Success statuses** is. When
+no enabled profile applies to the URL, or its token cannot be fetched,
+nothing is sent and the step fails with `auth_failed`, naming the
+profile or the URL, never the credentials.
+
+Only the call that goes out holds the token. The call's own exchange is
+recorded with its credentials redacted, whatever the tenant's redaction
+says: the `Authorization` and `Proxy-Authorization` headers read
+`[REDACTED]` and credential fields in its bodies (`access_token`,
+`client_secret`, `password` and the like) are redacted. The step's
+saved output, its execution and its error show the call as the step
+built it, without the header. Auth profiles are gated by licensing: the
+setting needs the `auth_profiles` feature.
+
+To add a profile's token to your clients' own traffic rather than to a
+call a pipeline makes, use the
+[Authorize plugin](#the-authorize-plugin) instead; it cannot renew a token
+on a `401`.
+
 ### Statuses, errors and retries
 
 A status in **Success statuses** (`success_statuses`, default `2xx`;
@@ -2916,15 +3004,16 @@ an On error elsewhere can answer with what the service said. A failed
 call keeps its type: `blocked` (an address or protocol the tenant does
 not allow), `connection`, `tls`, `timeout`, `unavailable`,
 `forward_pipeline_failed` (a forward-side pipeline failed the call),
-`not_found` (the grant is gone), `depth_exceeded` and `invalid_request`
+`not_found` (the grant is gone), `depth_exceeded`, `invalid_request`
 (a header value resolved to text with a line break, or a URL value with a
 `.` or `..` segment, so a value read from the exchange can neither add
-header lines to the call nor move it to another path). Each reaches the
+header lines to the call nor move it to another path) and `auth_failed`
+(with **Authorize**, no profile or no token). Each reaches the
 step's On failure, a catch and On error like any step's error, with
 `${error.status}` the status the proxy would have answered (`403` for
 `blocked`, `504` for `timeout`, `503` for `unavailable`, `502` for
 `connection`, `tls` and `forward_pipeline_failed`). `not_found`,
-`depth_exceeded` and `invalid_request` have no status: `${error.status}`
+`depth_exceeded`, `invalid_request` and `auth_failed` have no status: `${error.status}`
 is empty for them, so an On error that answers them names its own.
 
 A redirect is a status like any other, unless **Follow redirects** is on:
@@ -3917,9 +4006,13 @@ from**, **Content type**), [Fail](#the-fail-plugin) (**Error type**,
 **Message**, **Status**), [Validate](#the-validate-plugin) (**JSON
 Schema**, a problem parsing it shown under the field), [Request](#the-request-plugin)
 (**Method**, **URL**, **Headers**, **Send a body** with **From**, **To**,
-**Proxy user**, **Success statuses**, **Follow redirects** and a
+**Proxy user**, **Success statuses**, **Follow redirects**,
+**Authorize with the auth profile for this URL** and a
 **Retry** group) or [Call pipeline](#the-call-pipeline-plugin)
-fields. **Pipeline** in a Call pipeline step lists the tenant's other
+fields. An [Authorize](#the-authorize-plugin) step has no form: it says
+what it does and links to the tenant's
+[**Authorization**](app:/tenants/{tenant}?tenants_tab=authorization)
+tab. **Pipeline** in a Call pipeline step lists the tenant's other
 pipelines by name, and the step says so when the pipeline it calls calls
 this one back ("Calls back into this pipeline …"). No step has a
 direction field: its side sets it.

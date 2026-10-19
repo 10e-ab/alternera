@@ -130,6 +130,8 @@ defmodule ReactiveProxy.Pipelines.SecretPartsTest do
       "respond" => %{"status" => 200, "body" => "{{secret.TOKEN}}"},
       "fail" => %{"type" => "x", "message" => "{{secret.TOKEN}}"},
       "configuration" => %{},
+      # Authorize takes no settings.
+      "authorize" => %{},
       "call" => %{},
       "return" => %{"value" => "{{secret.TOKEN}}"},
       # The pivots take no settings.

@@ -20,7 +20,7 @@ pattern-matched dispatch instead of a loop over the tenant's definitions.
   the sections and the pivot, their validation on write, and whether a
   pipeline's host reaches a site with an upstream.
 
-| `Plugin`, `Plugins`, `Plugins.Rewrite`, `Plugins.Transform`, `Plugins.Transform.Settings`, `Plugins.Configuration`, `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`, `Plugins.Validate`, `JsonSchema`
+| `Plugin`, `Plugins`, `Plugins.Rewrite`, `Plugins.Transform`, `Plugins.Transform.Settings`, `Plugins.Configuration`, `Plugins.Authorize`, `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`, `Plugins.Validate`, `JsonSchema`
 | The plugin behaviour, the registry of installed plugins, the built-in
   plugins, the settings Rewrite and Transform share, and the JSON Schema
   checks Validate runs.
@@ -821,8 +821,10 @@ invalid result.
 
 `ReactiveProxy.Plugins` is the registry: two compiled-in lists. The
 shipped plugins, `shipped/0`, are `Plugins.Rewrite`, `Plugins.Transform`,
-`Plugins.Script`, `Plugins.Configuration`, `Plugins.Respond`,
-`Plugins.Fail`, `Plugins.Call` and `Plugins.Validate`. The experimental ones,
+`Plugins.Script`, `Plugins.Configuration`, `Plugins.Authorize`,
+`Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`, `Plugins.Return`,
+`Plugins.Validate`, `Plugins.Request`, `Plugins.Continue` and
+`Plugins.Upstream`, in that order. The experimental ones,
 `Plugins.Map` today, are in the code base with their tests but not
 shipped: they are installed only while the application env key
 `:reactive_proxy, :experimental_plugins` is `true`, which no config file
@@ -973,6 +975,26 @@ documents one.
   skip that key and keep the rest. Its request
   phase never changes the message: it returns the parsed values as
   directives and as `summary.overrides`.
+* *Authorize* (`authorize`, feature `auth_profiles`) stands on the
+  request side only (`sides/0` is `[:request]`) and takes no settings:
+  `init/1` accepts `%{}` and refuses anything else. Its `request/3`
+  builds the URL the request goes to as it stands at the step
+  (`scheme://host:port/` from the request map, so an earlier Rewrite
+  counts, else its `url`), asks `Testing.AuthHostMatcher.match_url/2` for
+  the tenant's profile, and puts its token in the headers with
+  `Testing.AuthTokenCache.authorize/5` (environment `nil`, so the
+  profile's `{{NAME}}` resolve from global variables). It returns the
+  `Authorization` key, in the case the headers carry it, as a
+  `redact_headers` directive, the one a Configuration step's list
+  produces, so the recording redacts the header whether or not the
+  tenant redacts, and `summary.auth_profile`, the profile's name. In a
+  preview (`dry_run?` in the context) it fetches no token and writes
+  `(token of auth profile "<name>")` instead. No
+  profile (`:nomatch`) or no token is `{:error, "auth_failed", message}`,
+  the message naming the profile or the URL's scheme, host and port
+  only, so the request is not forwarded without its token. It runs before
+  the upstream answers and cannot renew a token on a 401; a Request step
+  with `authorize` does (<<request-steps>>).
 
 `Pipelines.Changes.ValidateSections` runs on create and update when a
 section or On error changes, through `Pipelines.FlowCheck.check_with_warnings/3`
@@ -1683,6 +1705,27 @@ head phase; since `Runner.write_one/5` refuses the response status in
 the response body phase, `init/1` refuses a status row to
 `response_status` when the body row makes the step run there. It is
 `stoppable?/1` and `run_in_task?/1`.
+
+With `"authorize": true` (a boolean, `false` by default) the call
+carries an auth profile's token. After `resolve_call/3` builds the
+request, `with_token/3` asks `Testing.AuthHostMatcher.match_url/2` with
+the call's URL (unstamped) for the profile, the one a replay to that URL
+uses, and `Testing.AuthTokenCache.authorize/5` (environment `nil`) puts
+its token in a copy of the headers and marks the copy
+`redact_credentials: true`. Only that copy is sent: the request as built
+stays the one `call_details/1`, the fingerprint and the `record` read, so
+the token is in no summary, saved output or error. No profile or no token
+is `auth_failed` with the built request's details, and nothing is sent.
+`renewed/5` takes a first result that is `http_status` 401 from a call
+that carried a token and makes one more attempt, numbered after the
+calls so far, with `with_token/3` forcing a new token
+(`force: true`, `AuthTokenCache.fetch_now/3`, whose five-second repeat
+guard answers a second force within that time with the token it just
+fetched); a second 401 stays `http_status`, and a renewal that gets no
+token keeps the first result. `ForwardCall` copies the mark into the
+handler's `auth_info` (`redact_credentials`), so `Streaming.Recording`
+runs `Proxy.CredentialRedaction` on the call's exchange as on a token
+fetch (<<probes-variables-credentials>>).
 
 The call goes through `Proxy.ForwardCall.request/2`, reached through the
 application env key `:forward_call` (the plugin's tests stub it). It
@@ -5301,6 +5344,7 @@ response is the recorded one plus its own set:
 headers are merged *over* the stored ones, so a mock cannot serve a
 recorded header of the same name.
 
+[[probes-variables-credentials]]
 ==== Probes, scenarios, variables and credentials
 
 A *probe* is a test the proxy runs itself. `ProbeExecutor` sends the
@@ -5343,7 +5387,9 @@ internal token beside `record_exchange`; `Authenticator` copies it into
 runs `Proxy.CredentialRedaction` on the headers and both bodies before the
 exchange reaches the recorder, on top of the tenant's own `redact_*`
 settings. The pending row the monitor shows first gets the same header
-redaction.
+redaction. A Request step's call with `authorize` is marked the same
+way, through the `auth_info` `ForwardCall` builds for it
+(<<request-steps>>).
 
 A test execution is a second record of the same request, and a mock or a
 spy on the token endpoint would otherwise store what the exchange row
@@ -5404,19 +5450,27 @@ any wildcard and, among wildcards, the longest suffix. Filtering first
 keeps an exact-host profile that fails the test from shadowing a wildcard
 that passes.
 
-There are two callers and they pass different environments.
+Four callers attach a profile's token, all through
+`AuthTokenCache.authorize/5`, which takes a header map or a tuple list,
+gets the token (`ensure_token/4`, or `fetch_now/3` with `force: true`)
+and writes it with `AuthHeaderWriter`: the probe executor
+(`ensure_and_inject/5`), the replay modal (`resolve_outgoing_headers/5`),
+a Request step with `authorize` (<<request-steps>>) and the Authorize
+plugin (in the plugin list above). They pass different environments.
 `ProbeExecutor` matches the substituted target URL, unless the probe has
 `use_host_auth: false`, and passes its execution's `environment_id`, so
 a profile's `{{NAME}}` references resolve per environment and each
 environment has its own cached token. The replay modal passes `nil`:
 replay has no environment, the references resolve from global variables
-only, and all replays share one token per profile. `AuthHeaderWriter`
-serves both, taking the header map a probe carries and the tuple list a
-replay carries. It replaces the value under whatever casing the existing
+only, and all replays share one token per profile. The two pipeline
+callers pass `nil` too, so they share the replays' token. `AuthHeaderWriter`
+serves all four, taking the header map a probe or a pipeline carries and
+the tuple list a replay carries. It replaces the value under whatever casing the existing
 `Authorization` key has, drops every further copy so a stale credential
 cannot travel beside the fresh one, and adds `Authorization` when there
-was none. A failed fetch stops the request in both callers: the probe
-writes a failed execution and the replay shows the detail.
+was none. A failed fetch stops the request in every caller: the probe
+writes a failed execution, the replay shows the detail and a pipeline
+step fails with `auth_failed`.
 
 `AuthTokenFetcher.fetch/4` normalises every failure to
 `%{type: :auth_token_fetch_failed, detail: detail}`, where the detail is

@@ -157,6 +157,21 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     On an installation without its licence feature a new or changed
     configuration step is refused, and stored ones are not applied.
     """,
+    "authorize" => """
+    settings: none. Sets the request's Authorization header to the token of
+    the tenant's auth profile for the host the request goes to (the profile
+    a replay to that URL uses: https, or http when the profile allows it,
+    on the profile's port, the exact host before the longest *.suffix),
+    fetched once and reused until it is about to expire. The header is
+    added to the exchange's redact_headers, so the recording keeps the
+    redaction marker. No profile for the URL, or no token, fails with
+    auth_failed and the request is not sent. For client traffic through
+    the proxy, e.g. a forward-side pipeline on an API host; it runs before
+    the upstream answers, so it cannot renew a token on a 401: a request
+    step with "authorize": true can.
+    On an installation without the auth_profiles licence feature a new or
+    changed authorize step is refused, and stored ones are not applied.
+    """,
     "respond" => """
     settings: {"status": 200 or "${error.status}", "headers": [{"name": ..., "value": ...}],
                "body": "<template>" | "body_from": <location>, "content_type": "..."}
@@ -253,6 +268,7 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
                             "to": <location>}...],
                "proxy_user_id": "<id>",
                "success_statuses": ["2xx"], "follow_redirects": false,
+               "authorize": false,
                "retry": {"max_attempts": 1..5, "delay_ms": 0..10000,
                          "backoff": "none|linear|exponential",
                          "on": ["5xx", "4xx", "connection", "timeout", "unavailable", "tls"]}}
@@ -276,10 +292,15 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     refused). The proxy user must be
     the tenant's, active, with pipelines_may_act_as granted
     (update_proxy_user); forward-side pipelines matched on the service's
-    host and that user add its credentials. Errors: http_status (a status
+    host and that user add its credentials. With "authorize": true the call
+    carries the token of the tenant's auth profile for its URL (the profile
+    a replay to that URL uses) in its Authorization header; a 401 gets one
+    more call with a token fetched then, a second 401 is http_status; no
+    profile or no token fails with auth_failed and sends nothing; the call
+    is recorded with its credentials redacted. Errors: http_status (a status
     not in success_statuses; error.status is it), blocked, connection,
     tls, timeout, unavailable, forward_pipeline_failed, not_found (grant
-    removed), depth_exceeded, invalid_request. The call is an exchange of
+    removed), depth_exceeded, invalid_request, auth_failed. The call is an exchange of
     its own; search_http_proxy_logs takes parent_exchange_id to list a
     call's, and trace_id for every exchange of the chain (the client's and
     its calls at any depth share one). A whole-body source held on disk is sent from the file; a

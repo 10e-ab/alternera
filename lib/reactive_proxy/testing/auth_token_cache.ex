@@ -24,6 +24,7 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
 
   require Logger
 
+  alias ReactiveProxy.Testing.AuthHeaderWriter
   alias ReactiveProxy.Testing.AuthProfile
   alias ReactiveProxy.Testing.AuthTokenFetcher
 
@@ -68,6 +69,40 @@ defmodule ReactiveProxy.Testing.AuthTokenCache do
 
       :stale ->
         call_refresh({:refresh, tenant_id, profile, environment_id, Keyword.get(opts, :trace_id)})
+    end
+  end
+
+  @doc """
+  `headers` (a map or a tuple list) with `profile`'s token as their
+  `Authorization` header (`ensure_token/4`, then `AuthHeaderWriter`): the
+  one way a replay, a probe and a pipeline's Authorize step attach a
+  profile's token. `{:error, detail}` when the token cannot be obtained;
+  the caller does not send the request then. `force: true` fetches a new
+  token first (`fetch_now/3`), for a call the service answered 401 with
+  the cached one; the other options go to `ensure_token/4`.
+  """
+  @spec authorize(
+          map() | [{String.t(), String.t()}],
+          String.t(),
+          AuthProfile.t(),
+          String.t() | nil,
+          keyword()
+        ) :: {:ok, map() | [{String.t(), String.t()}]} | {:error, String.t()}
+  def authorize(headers, tenant_id, %AuthProfile{} = profile, environment_id, opts \\ []) do
+    {force?, opts} = Keyword.pop(opts, :force, false)
+
+    token =
+      if force?,
+        do: fetch_now(tenant_id, profile, environment_id),
+        else: ensure_token(tenant_id, profile, environment_id, opts)
+
+    case token do
+      {:ok, %{token: token, header_prefix: prefix}} ->
+        {:ok,
+         AuthHeaderWriter.put_authorization(headers, AuthHeaderWriter.header_value(prefix, token))}
+
+      {:error, %{detail: detail}} ->
+        {:error, detail}
     end
   end
 
