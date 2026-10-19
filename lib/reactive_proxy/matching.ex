@@ -51,10 +51,12 @@ defmodule ReactiveProxy.Matching do
   between phases: a Script or a Request that reads a body step's output
   and writes the response of an Implementation of own steps is prepared
   for the body phase, after that step, and a Script's empty To list keeps
-  its result instead of writing its body.
+  its result instead of writing its body; 7, a module embeds each
+  pipeline's `expects` and `provides` (spec 059), without which a
+  wrapper's expected values go unchecked.
   """
   @spec semantics_version() :: pos_integer()
-  def semantics_version, do: 6
+  def semantics_version, do: 7
 
   @doc """
   The facts a compiled clause head may prove for `conditions` and a

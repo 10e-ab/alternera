@@ -9,6 +9,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
   alias ReactiveProxy.Pipelines.CompilationStatus
   alias ReactiveProxy.Pipelines.CompilationSupervisor
   alias ReactiveProxy.Pipelines.Flow
+  alias ReactiveProxy.Pipelines.Nesting
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.PipelineExecution
   alias ReactiveProxy.Pipelines.Step
@@ -79,8 +80,12 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       description """
       Get a specific pipeline by ID.
 
-      Returns the full pipeline details including conditions, steps and
-      declared parameters, and callers: the tenant's other pipelines that
+      Returns the full pipeline details including conditions, steps,
+      declared parameters and expected values; inner (for a wrapper: the
+      endpoints that can run inside its Continue, each id, name, class
+      matches or may_match and the provided names it writes); wrappers
+      (the pipelines with a Continue around it, each id, name, class and
+      what it expects); and callers: the tenant's other pipelines that
       call it (id, name, and calls: each calling step's step_id and the
       input names it passes, passes null for a Script's pipeline.call),
       which keep it from being deleted; null when they could not be read.
@@ -120,7 +125,8 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
                rule
                |> format_pipeline_full()
                |> Map.delete(:warnings)
-               |> Map.put(:callers, callers)}
+               |> Map.put(:callers, callers)
+               |> Map.merge(nesting(rule))}
 
             {:error, error} ->
               ErrorLog.log("get pipeline", error)
@@ -187,6 +193,10 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         description ~s|The parameters a caller passes (a Call step's inputs, Lua pipeline.call), like a function signature, in order: [{"name", "required": true or false (default false), "type": "text" (default), "number", "boolean" or "json", "default": what an omitted optional one gets, "description"}], at most 32. Declared, a step may read only these inputs; a caller passing another name is refused at its save, one omitting a required one is warned about; at run time defaults are filled and values converted before any step runs, and a missing required one fails the Call with input_error. Omit or [] to declare nothing (any input is passed through)|
       end
 
+      argument :expects, {:array, :map} do
+        description ~s|For a wrapper (Implementation a Continue): the values it expects from the pipelines inside it, in order: [{"name", "required": true or false (default false), "type": "text" (default), "number", "boolean" or "json", "description"}], no default, at most 32. An inner pipeline fills one with a To row to {"in": "provided", "name": ...}; the wrapper reads it after its Continue (After, On error, a catch around the Continue) as {"in": "provided", "name": ...}, ${provided.<name>}, a provided condition or Lua provided.<name>. Save refuses reading a name not expected or before the Continue, and an inner pipeline writing a name no wrapper around it expects; it warns about an endpoint that matches and does not provide a required value. At run time, when the response comes back from an endpoint that provides any of these values, a required one missing or of the wrong type fails the Continue with input_error before the After runs. Omit or [] to expect nothing|
+      end
+
       argument :deadline_ms, :integer do
         description "The pipeline's budget of step time per exchange, 1..600000 ms (default 10000)"
       end
@@ -230,6 +240,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
             after: input.arguments[:after],
             on_error: input.arguments[:on_error] || [],
             parameters: input.arguments[:parameters],
+            expects: input.arguments[:expects],
             deadline_ms: input.arguments[:deadline_ms],
             body_max_bytes: input.arguments[:body_max_bytes],
             over_limit: input.arguments[:over_limit],
@@ -372,6 +383,10 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
 
       argument :parameters, {:array, :map} do
         description "Replacement parameters (the whole list, see create_pipeline); omit to keep them, [] to declare none"
+      end
+
+      argument :expects, {:array, :map} do
+        description "Replacement expected values (the whole list, see create_pipeline); omit to keep them, [] to expect none"
       end
 
       argument :deadline_ms, :integer do
@@ -577,6 +592,10 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
 
       argument :parameters, {:array, :map} do
         description "Declared parameters (see create_pipeline)"
+      end
+
+      argument :expects, {:array, :map} do
+        description "Expected values of a wrapper (see create_pipeline)"
       end
 
       argument :deadline_ms, :integer do
@@ -792,7 +811,11 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       evaluation order, with its steps' outcomes, and allowed_methods: the
       methods of the pipelines that match the request but for their method
       condition, what ${allowed_methods} and req.allowed_methods read (a
-      404 pipeline answers 405 with Allow when it is not empty). With
+      404 pipeline answers 405 with Allow when it is not empty), and
+      expectations: for each matched wrapper's expected value, the wrapper,
+      the value's name, required and type, the endpoint the request reaches
+      (endpoint_id, endpoint_name; null when a Continue goes on to the
+      upstream) and provides, whether that endpoint's To rows write it. With
       pipeline_id, matched says whether that pipeline matched. The same as
       POST /tenants/:tenant_id/pipelines/match-test.
       """
@@ -1297,6 +1320,46 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       DraftGuard.stale_message(error, "pipeline") ||
         "Failed to update pipeline: #{inspect(error)}"
 
+  # How the pipeline nests with the tenant's others (`Pipelines.Nesting`):
+  # for a wrapper the endpoints inside it, for any the wrappers around it;
+  # nil when they could not be read (logged).
+  defp nesting(rule) do
+    Pipeline
+    |> Ash.Query.filter(tenant_id == ^rule.tenant_id and id != ^rule.id)
+    |> Ash.read(actor: ReactiveProxy.SystemActor.new(), tenant: rule.tenant_id, authorize?: false)
+    |> case do
+      {:ok, others} ->
+        %{
+          inner:
+            if Nesting.wrapper?(rule) do
+              for entry <- Nesting.inner(rule, others) do
+                %{
+                  id: entry.pipeline.id,
+                  name: entry.pipeline.name,
+                  class: Atom.to_string(entry.class),
+                  provides: entry.provides
+                }
+              end
+            else
+              []
+            end,
+          wrappers:
+            for entry <- Nesting.wrappers(rule, others) do
+              %{
+                id: entry.pipeline.id,
+                name: entry.pipeline.name,
+                class: Atom.to_string(entry.class),
+                expects: entry.expects
+              }
+            end
+        }
+
+      {:error, error} ->
+        ErrorLog.log("read pipelines for nesting", error)
+        %{inner: nil, wrappers: nil}
+    end
+  end
+
   # Format pipeline with full details
   defp format_pipeline_full(rule) do
     %{
@@ -1312,6 +1375,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       after: rule.after,
       on_error: rule.on_error,
       parameters: rule.parameters,
+      expects: rule.expects,
       deadline_ms: rule.deadline_ms,
       body_max_bytes: rule.body_max_bytes,
       over_limit: rule.over_limit,

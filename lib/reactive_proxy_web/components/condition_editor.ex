@@ -94,13 +94,16 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
     {"Variable", "var"},
     {"Step Output", "step"},
     {"Input", "input"},
+    {"Provided", "provided"},
     {"Response Status", "response_status"},
     {"Response Header", "response_header"},
     {"Error", "error"}
   ]
 
-  # The node types that read the response, which the request side has not got.
-  @response_types ~w(response_status response_header)
+  # The node types that read the response, which the request side has not
+  # got; a provided value (spec 059 FR-021) arrives with the response from
+  # the pipelines inside a wrapper's Continue.
+  @response_types ~w(response_status response_header provided)
 
   # Types a stored condition can carry that no picker offers under this
   # name: the tests' spelling of headers, and the host condition the host
@@ -290,6 +293,9 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
 
   def default_condition("input", _name_key),
     do: %{"type" => "input", "name" => "", "operator" => "equals", "value" => ""}
+
+  def default_condition("provided", _name_key),
+    do: %{"type" => "provided", "name" => "", "operator" => "equals", "value" => ""}
 
   def default_condition("response_status", _name_key),
     do: %{"type" => "response_status", "operator" => "class", "value" => "5xx"}
@@ -825,6 +831,51 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         opts={@opts}
         label="Path inside the input"
         placeholder="path, e.g. items.0.sku (optional)"
+      />
+      <.field_select
+        key={@key}
+        field="operator"
+        condition={@condition}
+        opts={@opts}
+        label="Operator"
+        options={@operators}
+        default="equals"
+      />
+      <.field_input
+        :if={not valueless?(Map.get(@condition, "operator", "equals"))}
+        key={@key}
+        field="value"
+        condition={@condition}
+        opts={@opts}
+        label="Value"
+        placeholder="value"
+      />
+    </div>
+    """
+  end
+
+  # A value the pipelines inside a wrapper provided (spec 059 FR-021),
+  # read as an input is.
+  defp fields(%{condition: %{"type" => "provided"}} = assigns) do
+    assigns = assign(assigns, :operators, @var_operators)
+
+    ~H"""
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <.field_input
+        key={@key}
+        field="name"
+        condition={@condition}
+        opts={@opts}
+        label="Provided value"
+        placeholder="name"
+      />
+      <.field_input
+        key={@key}
+        field="path"
+        condition={@condition}
+        opts={@opts}
+        label="Path inside the value"
+        placeholder="path, e.g. status (optional)"
       />
       <.field_select
         key={@key}

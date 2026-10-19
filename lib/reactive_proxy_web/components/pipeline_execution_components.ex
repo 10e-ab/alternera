@@ -26,6 +26,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   alias ReactiveProxy.Pipelines.DeletedNames
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.StepVars
+  alias ReactiveProxy.Plugins.Location
   alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias ReactiveProxyWeb.XmlFormatter
@@ -2367,7 +2368,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       |> Enum.filter(&is_map/1)
       |> List.last()
 
-    case vars do
+    case vars && with_provided(vars) do
       nil ->
         []
 
@@ -2378,6 +2379,39 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         tenant_id = if is_binary(scope), do: scope
         vars |> StepVars.shown(tenant_id, scope, marks) |> Enum.sort()
     end
+  end
+
+  # The values the pipelines inside a wrapper provided are held in the
+  # variables under a key no variable can have (`Location.provided_key/0`,
+  # spec 059 FR-021): shown each as `provided.<name>`, never as a variable
+  # of that name; as `provided` when the record cut them short together.
+  # A preview's step record holds them as JSON text.
+  defp with_provided(vars) do
+    case Map.pop(vars, Location.provided_key()) do
+      {nil, vars} ->
+        vars
+
+      {%{"$cut" => true} = cut, vars} ->
+        Map.put(vars, "provided", cut)
+
+      {%{} = provided, vars} ->
+        put_provided(vars, provided)
+
+      {text, vars} when is_binary(text) ->
+        case Jason.decode(text) do
+          {:ok, %{} = provided} -> put_provided(vars, provided)
+          _not_an_object -> Map.put(vars, "provided", text)
+        end
+
+      {other, vars} ->
+        Map.put(vars, "provided", other)
+    end
+  end
+
+  defp put_provided(vars, provided) do
+    Enum.reduce(provided, vars, fn {name, value}, vars ->
+      Map.put(vars, "provided.#{name}", value)
+    end)
   end
 
   # The step's outputs (`Pipelines.StepOutputs`) after its last phase that

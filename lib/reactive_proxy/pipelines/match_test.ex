@@ -46,7 +46,8 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
               implementation: :continues | :calls_upstream | :ends_here,
               steps: [map()]
             }
-          ]
+          ],
+          expectations: [map()]
         }
 
   @doc """
@@ -74,10 +75,51 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
          changes: changes(built, shown),
          matched: if(pipeline_id, do: Enum.any?(pipelines, &(&1.id == to_string(pipeline_id)))),
          allowed_methods: allowed_methods(built, transformed),
-         pipelines: pipelines
+         pipelines: pipelines,
+         expectations: expectations(applied)
        }}
     end
   end
+
+  # For each matched wrapper's expected value (spec 059 part 2): whether
+  # the endpoint the request reaches, the innermost matched pipeline when
+  # its Implementation is its own steps or an Upstream, provides it (its
+  # To rows write it). The request side only: whether a step that writes
+  # it runs on this request is the run time's to say.
+  defp expectations(applied) do
+    endpoint =
+      case List.last(applied) do
+        nil -> nil
+        last -> if implementation_kind(last) == :continues, do: nil, else: last
+      end
+
+    provides = (endpoint && Map.get(endpoint, :provides)) || []
+
+    for wrapper <- applied,
+        wrapper != endpoint,
+        implementation_kind(wrapper) == :continues,
+        entry <- Map.get(wrapper, :expects) || [] do
+      Map.merge(
+        %{
+          wrapper_id: wrapper |> Map.get(:id) |> to_string(),
+          wrapper_name: Map.get(wrapper, :name),
+          name: entry["name"],
+          required: entry["required"] == true,
+          type: entry["type"] || "text",
+          provides: entry["name"] in provides
+        },
+        endpoint_fields(endpoint)
+      )
+    end
+  end
+
+  defp endpoint_fields(nil), do: %{endpoint_id: nil, endpoint_name: nil}
+
+  defp endpoint_fields(endpoint),
+    do: %{
+      endpoint_id: endpoint |> Map.get(:id) |> to_string(),
+      endpoint_name: Map.get(endpoint, :name)
+    }
 
   defp build(request) do
     method = request |> Map.get(:method, "GET") |> to_string() |> String.upcase()

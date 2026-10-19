@@ -263,7 +263,10 @@ defmodule ReactiveProxy.PipelineFactory do
     }
     |> Map.merge(sections_from(attrs[:steps] || steps_from(attrs)))
     |> Map.merge(
-      Map.take(attrs, @section_keys ++ [:deadline_ms, :body_max_bytes, :over_limit, :parameters])
+      Map.take(
+        attrs,
+        @section_keys ++ [:deadline_ms, :body_max_bytes, :over_limit, :parameters, :expects]
+      )
     )
     |> with_given_flow(attrs)
   end

@@ -114,6 +114,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSync do
   The document the editor shows. `state` holds `sections`,
   `match_conditions` (the condition editor's map), `labels`, `parameters`
   (the declared parameters, stored form; left out, the document's stay),
+  `expects` (the expected values, likewise),
   `meta` (the
   form's fields, string keys), `linked_exchange_id` and `strip` (the
   settings a step's plugin editor holds, as stored).
@@ -126,6 +127,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSync do
     |> Map.put("conditions", EditorTree.conditions_list(state.match_conditions, true))
     |> Map.put("labels", state.labels || %{})
     |> put_parameters(state)
+    |> put_expects(state)
     |> Map.put("source_exchange_id", state.linked_exchange_id)
   end
 
@@ -133,6 +135,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSync do
     do: Map.put(doc, "parameters", parameters)
 
   defp put_parameters(doc, _state), do: doc
+
+  defp put_expects(doc, %{expects: expects}) when is_list(expects),
+    do: Map.put(doc, "expects", expects)
+
+  defp put_expects(doc, _state), do: doc
 
   @node_text_fields ["step_id", "description", "timeout_ms"]
 

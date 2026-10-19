@@ -52,6 +52,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Matching
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.Nesting
   alias ReactiveProxy.Pipelines.Runner
 
   def compile_pipelines(tenant_id, pipelines, opts \\ []) do
@@ -279,6 +280,11 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       # (`BodyRewrite.hold_cap/3`); nil keeps the tenant's cap.
       body_max_bytes: pipeline["body_max_bytes"],
       over_limit: pipeline["over_limit"] || "refuse",
+      # What the pipelines inside it must provide when the response comes
+      # back through its Continue, and what this one provides
+      # (`Runner`'s check of expected values, spec 059 FR-025).
+      expects: pipeline["expects"] || [],
+      provides: Nesting.provides(pipeline),
       # Whether the pipeline reads the request body, so a codec that matched
       # with the body assumed knows from the fired pipelines alone whether the
       # body decides (`Pipelines.BodyMatch`).
