@@ -17,7 +17,9 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineWrapperParameters do
       string, a comment or a field, and not in a script that declares or
       assigns a `provided` of its own.
 
-  Then the `expects` column goes. The pipelines' collaborative editing
+  A name that was both a call parameter and an expected value is kept
+  twice and logged as a warning: the next save refuses it until one is
+  renamed. Then the `expects` column goes. The pipelines' collaborative editing
   drafts (`editing_drafts`, kind `pipeline`), which hold the same fields
   in a document the editor loads as it is, are converted the same way.
   `down` puts the column back with each pipeline's wrapper parameters
@@ -115,6 +117,28 @@ defmodule ReactiveProxy.Repo.Migrations.PipelineWrapperParameters do
         "Pipeline #{name} (#{Ecto.UUID.load!(id)}): #{length(wrapper)} expected value(s) " <>
           "made wrapper parameters, provided rewritten to wrapper and input"
       )
+
+      warn_twice(name, id, parameters || [], wrapper)
+    end
+  end
+
+  # Before Q10 a call parameter and an expected value could share a name
+  # (two namespaces). Both are kept: nothing is lost, and the pipeline's
+  # next save refuses it ("parameter <n> (<name>): declared twice") until
+  # one is renamed. The operator is told here which pipelines need it.
+  defp warn_twice(name, id, parameters, wrapper) do
+    names = for %{"name" => n} <- parameters, do: n
+
+    case for(%{"name" => n} <- wrapper, n in names, do: n) do
+      [] ->
+        :ok
+
+      twice ->
+        Logger.warning(
+          "Pipeline #{name} (#{Ecto.UUID.load!(id)}): #{Enum.join(twice, ", ")} is both a " <>
+            "call parameter and an expected value; both are kept as parameters, and the " <>
+            "pipeline cannot be saved until one of each pair is renamed"
+        )
     end
   end
 

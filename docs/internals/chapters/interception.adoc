@@ -1623,7 +1623,9 @@ wrapper parameters, `provided` targets `wrapper`, `provided` reads
 `input`, and Lua's `provided` global `input` where a script indexes it,
 never in a string, a comment or a field, nor in a script that declares
 its own; the migration `PipelineWrapperParameters` holds a frozen copy of
-the same rules for the stored pipelines and their editing drafts. A
+the same rules for the stored pipelines and their editing drafts; a name
+that was both a call parameter and an expected value is kept twice and
+logged, and the pipeline's next save refuses it as declared twice. A
 recording made before the migration holds the values under
 `"@provided"`; the execution view and `PreviewInputs` read it as
 `"@wrapper"` (`Location.with_legacy_wrapper_key/1`). A module compiled before these settings
