@@ -1000,7 +1000,6 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   defp type_of(%{type: type}), do: type
   defp type_of(_error), do: nil
 
-  # A preview that raises is a failed request, not a crashed caller.
   # The values the preview stands in for (spec 059): `inputs`, the
   # parameters a caller passes a pipeline another calls, and `provided`,
   # what the pipelines inside a wrapper provide.
@@ -1011,6 +1010,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
     end
   end
 
+  # A preview that raises is a failed request, not a crashed caller.
   defp run_preview(pipeline, exchange, source, actor, tenant_id, inputs \\ nil) do
     {:ok,
      pipeline
