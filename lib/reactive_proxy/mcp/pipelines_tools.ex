@@ -691,6 +691,22 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         description "Over-limit policy, refuse or bypass"
       end
 
+      argument :parameters, {:array, :map} do
+        description "Declared parameters (see create_pipeline), replacing the stored pipeline's"
+      end
+
+      argument :expects, {:array, :map} do
+        description "Expected values of a wrapper (see create_pipeline), replacing the stored pipeline's"
+      end
+
+      argument :inputs, :map do
+        description "For a pipeline another calls: the inputs a caller passes, name to value, bound as a call binds them (defaults filled, values converted); a missing required one, a value that does not convert or a name not declared fails the preview with input_error"
+      end
+
+      argument :provided, :map do
+        description "For a wrapper: the values the pipelines inside it provide, name to value, put in at its Continue before After as they would have left them"
+      end
+
       run fn input, context ->
         ApiActions.preview(input.arguments, context)
       end

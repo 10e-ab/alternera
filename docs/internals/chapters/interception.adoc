@@ -4449,7 +4449,24 @@ back as text when the recorded one was a string, as JSON otherwise. The
 provided values (`"@provided"` in the variables, spec 059 part 2) are
 left out of `start` and listed in `inner` one per name as
 `provided.<name>` (an entry with `:provided` set); `values/2` puts them
-and their edits back under `vars["@provided"][name]`. `VarRefs` never
+and their edits back under `vars["@provided"][name]`. For a pipeline
+another calls, `PreviewInputs.parameters/2` (`load_parameters/4` on the
+same executions) gives one field per declared parameter, or per input the
+steps read when nothing is declared, started from the `inputs` of the
+last Call step entry naming the pipeline, at any depth of the summaries
+(a Call outcome records the inputs after binding, `with_calls/2`, cut and
+redacted as variables by `StepOutcomes.summary/1` and
+`StepVars.redact_summary/3`), else the default. `Preview.run/3` takes them
+as `:inputs`' `call` and then runs the pipeline as a call runs it
+(`as_call/3`): a caller of one Call step whose prepared options carry the
+editor's prepared pipeline (`:callee`, which `Runner`'s `callee/3` takes
+before `CallTargets`) and the values (`:input_values`, as a script's
+`pipeline.call` passes them), with a To row of its result to the response
+body. The call binds the values (a failure is the Call's `input_error`),
+runs Before, own steps and After with the pivot skipped, and its result,
+a Return's value or the last producing step's output, is the preview's
+response; the steps listed are the Call outcome's `calls`.
+`:inputs`' `provided` goes in with `inner`, under the provided key. `VarRefs` never
 names the key, and a step's recorded variables show it as
 `provided.<name>` entries.
 

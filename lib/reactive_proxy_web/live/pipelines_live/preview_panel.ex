@@ -370,7 +370,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         The preview could not be updated; the one shown is from before your last change.
       </p>
 
-      <.inputs :if={@inputs && @inputs.rows != []} inputs={@inputs} target={@target} />
+      <.inputs
+        :if={@inputs && (@inputs.rows != [] or Map.get(@inputs, :parameters) != nil)}
+        inputs={@inputs}
+        target={@target}
+      />
 
       <div class={[@updating && "opacity-60 transition-opacity"]}>
         <.result
@@ -398,15 +402,32 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   recorded value runs. A masked value runs as recorded and cannot be typed
   over; one the recording redacted or cut short is listed and not used.
   `preview_inputs_change` and `preview_inputs_reset` go to `target`.
+
+  For a pipeline another calls (spec 059 FR-009), `parameters` is the
+  Parameters group (`#pipeline-preview-parameters`): a field per parameter
+  (`inputs[call][<name>]`), started from what a recorded call passed or
+  the default, and "Run as a call" (`inputs[as_call]`), which has the
+  preview bind them as a call does. An empty field passes nothing.
   """
-  attr :inputs, :map, required: true, doc: "`%{rows, ran?}`"
+  attr :inputs, :map,
+    required: true,
+    doc: "`%{rows, ran?, parameters}`; `parameters` nil or `%{as_call?, rows}`"
+
   attr :target, :any, required: true
 
   def inputs(assigns) do
+    parameters = Map.get(assigns.inputs, :parameters)
+    parameter_rows = if parameters, do: parameters.rows, else: []
+
     assigns =
       assigns
       |> assign(:groups, Enum.group_by(assigns.inputs.rows, & &1.group))
-      |> assign(:edited?, Enum.any?(assigns.inputs.rows, & &1.edited?))
+      |> assign(:parameters, parameters)
+      |> assign(:count, length(assigns.inputs.rows) + length(parameter_rows))
+      |> assign(
+        :edited?,
+        Enum.any?(assigns.inputs.rows ++ parameter_rows, & &1.edited?)
+      )
 
     ~H"""
     <details
@@ -418,10 +439,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       <summary class="cursor-pointer select-none text-sm font-medium text-gray-700 dark:text-gray-300">
         Inputs from other pipelines
         <span class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">
-          ({length(@inputs.rows)})
+          ({@count})
         </span>
       </summary>
-      <p class="mt-2 text-xs text-gray-600 dark:text-gray-300">
+      <p :if={@inputs.rows != []} class="mt-2 text-xs text-gray-600 dark:text-gray-300">
         The preview runs this pipeline alone. These are the variables the other pipelines gave it on this exchange{if(
           @inputs.ran?,
           do: "",
@@ -500,6 +521,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             </div>
           </div>
         </div>
+        <.parameters :if={@parameters} parameters={@parameters} />
       </.form>
       <button
         :if={@edited?}
@@ -514,6 +536,92 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     </details>
     """
   end
+
+  # The Parameters group of `inputs/1`, inside its form.
+  attr :parameters, :map, required: true
+
+  defp parameters(assigns) do
+    ~H"""
+    <div id="pipeline-preview-parameters">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h5 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
+          Parameters
+        </h5>
+        <label
+          for="pipeline-preview-as-call"
+          class="inline-flex items-center gap-1.5 text-xs text-gray-700 dark:text-gray-300"
+        >
+          <input type="hidden" name="inputs[as_call]" value="false" />
+          <input
+            type="checkbox"
+            id="pipeline-preview-as-call"
+            name="inputs[as_call]"
+            value="true"
+            checked={@parameters.as_call?}
+            class="rounded border-gray-300 dark:border-gray-600 text-blue-600"
+          /> Run as a call
+        </label>
+      </div>
+      <p class="text-xs text-gray-500 dark:text-gray-400">
+        What a pipeline calling this one passes. Run as a call, the preview binds them as a call does: an empty field passes nothing, so its default applies.
+      </p>
+      <div class={["mt-1 space-y-1", not @parameters.as_call? && "opacity-60"]}>
+        <div
+          :for={row <- @parameters.rows}
+          id={"pipeline-preview-param-#{row.name}"}
+          data-parameter={row.name}
+          data-source={row.source}
+          data-edited={to_string(row.edited?)}
+          class="grid grid-cols-[minmax(0,10rem)_1fr] gap-2 items-start"
+        >
+          <label
+            for={"pipeline-preview-param-#{row.name}-value"}
+            class="pt-1 text-xs text-gray-700 dark:text-gray-300 break-all"
+          >
+            <span class="font-mono">{row.name}</span>
+            <span
+              :if={row.required?}
+              class="ml-1 text-[10px] font-medium uppercase text-red-600 dark:text-red-400"
+            >
+              required
+            </span>
+            <span class="block text-[10px] text-gray-500 dark:text-gray-400">{row.type}</span>
+          </label>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <input
+                type="text"
+                id={"pipeline-preview-param-#{row.name}-value"}
+                name={"inputs[call][#{row.name}]"}
+                value={row.text}
+                phx-debounce="500"
+                class={[
+                  "w-full rounded-md border border-gray-300 dark:border-gray-600 px-2 py-1 font-mono text-xs bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100",
+                  row.edited? && "ring-1 ring-blue-400"
+                ]}
+              />
+              <span
+                :if={label = parameter_source(row)}
+                class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+              >
+                {label}
+              </span>
+            </div>
+            <p :if={row.description not in [nil, ""]} class="text-xs text-gray-500 dark:text-gray-400">
+              {row.description}
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  # Where a field's value came from, while it is not typed over.
+  defp parameter_source(%{edited?: true}), do: nil
+  defp parameter_source(%{source: :recorded}), do: "recorded"
+  defp parameter_source(%{source: :default}), do: "default"
+  defp parameter_source(_row), do: nil
 
   defp input_groups,
     do: [

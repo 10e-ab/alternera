@@ -252,7 +252,10 @@ defmodule ReactiveProxy.Mcp do
       description """
       Run a pipeline (stored, or the fields given) against a recorded
       exchange without sending anything: match, request and response before
-      and after, bodies and each step's outcome, masked for you.
+      and after, bodies and each step's outcome, masked for you. For a
+      pipeline another calls, inputs passes the parameters as a Call would
+      (a missing required one fails with input_error); for a wrapper,
+      provided gives the values the pipelines inside it provide.
       """
     end
 

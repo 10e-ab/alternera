@@ -683,6 +683,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         VarRefs.tenant_writes(socket_tenant_id, assigns[:current_user], pipeline.id)
       end)
       |> assign_new(:preview_input_edits, fn -> @no_input_edits end)
+      # The preview of a pipeline another calls (spec 059 FR-009): a field
+      # per parameter (`PreviewInputs.load_parameters/4`), the declaration
+      # they were read for, the values typed over them, and "Run as a
+      # call" as the user set it (nil: on when the pipeline declares).
+      |> assign_new(:preview_parameters, fn -> [] end)
+      |> assign_new(:preview_parameters_for, fn -> nil end)
+      |> assign_new(:preview_parameter_edits, fn -> %{} end)
+      |> assign_new(:preview_as_call, fn -> nil end)
       |> assign_new(:response_paths_cache, fn -> nil end)
       # Sampling a large response body while editing, for this editor
       # session only (`Pipelines.BodySample`); `preview_full` while the
@@ -1937,6 +1945,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     |> assign(:preview, nil)
     |> assign(:preview_inputs, PreviewInputs.none())
     |> assign(:preview_input_edits, @no_input_edits)
+    |> assign(:preview_parameters, [])
+    |> assign(:preview_parameters_for, nil)
+    |> assign(:preview_parameter_edits, %{})
     |> assign(:json_paths, @no_json_paths)
     |> assign(:name_hints, NameHints.none())
   end
@@ -3471,13 +3482,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         {group, kept}
       end)
 
-    {:noreply, socket |> assign(:preview_input_edits, edits) |> refresh_preview()}
+    {:noreply,
+     socket
+     |> assign(:preview_input_edits, edits)
+     |> put_parameter_edits(params)
+     |> refresh_preview()}
   end
 
   defp editor_event("preview_inputs_change", _params, socket), do: {:noreply, socket}
 
   defp editor_event("preview_inputs_reset", _params, socket) do
-    {:noreply, socket |> assign(:preview_input_edits, @no_input_edits) |> refresh_preview()}
+    {:noreply,
+     socket
+     |> assign(:preview_input_edits, @no_input_edits)
+     |> assign(:preview_parameter_edits, %{})
+     |> refresh_preview()}
   end
 
   defp editor_event("run_preview", _params, socket) do
@@ -3631,6 +3650,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               socket
           end
 
+        socket = sync_preview_parameters(socket, exchange_id)
         exchange = socket.assigns.preview_exchange
         socket = assign(socket, :preview_large, large_response?(socket))
 
@@ -3687,9 +3707,120 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     PreviewInputs.load(exchange_id, pipeline.id, priority, user, tenant_id)
   end
 
+  # The Parameters group's fields (`PreviewPanel.inputs/1`): a value kept
+  # when it differs from the one the field started from, and "Run as a
+  # call" as switched.
+  defp put_parameter_edits(socket, params) do
+    socket =
+      case Map.get(params, "call") do
+        %{} = typed ->
+          started = Map.new(socket.assigns.preview_parameters, &{&1.name, field_text(&1)})
+
+          edits =
+            for {name, text} <- typed,
+                is_binary(text),
+                Map.has_key?(started, name),
+                text != Map.fetch!(started, name),
+                into: %{},
+                do: {name, text}
+
+          assign(socket, :preview_parameter_edits, edits)
+
+        _none ->
+          socket
+      end
+
+    case Map.get(params, "as_call") do
+      nil -> socket
+      value -> assign(socket, :preview_as_call, value == "true")
+    end
+  end
+
+  # The fields of the preview of a pipeline another calls (spec 059
+  # FR-009), read again when what they come from changed: the declaration
+  # as the editor holds it, or, for a pipeline declaring nothing, the
+  # inputs its steps read. The copy of a deleted exchange has no
+  # executions: the declaration's defaults alone.
+  defp sync_preview_parameters(socket, exchange_id) do
+    pipeline = call_preview_pipeline(socket.assigns)
+
+    source =
+      case pipeline.parameters do
+        [] -> {:reads, pipeline |> Map.take(Flow.keys()) |> CallInputs.refs()}
+        parameters -> {:declared, parameters}
+      end
+
+    if source == socket.assigns.preview_parameters_for do
+      socket
+    else
+      %{current_user: user, tenant_id: tenant_id} = socket.assigns
+      exchange_id = if socket.assigns.preview_copy_at, do: nil, else: exchange_id
+
+      socket
+      |> assign(
+        :preview_parameters,
+        PreviewInputs.load_parameters(exchange_id, pipeline, user, tenant_id)
+      )
+      |> assign(:preview_parameters_for, source)
+    end
+  end
+
+  # The pipeline as `PreviewInputs.load_parameters/4` reads it: its id, the
+  # declaration as saved and the steps as stored.
+  defp call_preview_pipeline(assigns) do
+    stored = stored_sections(assigns.sections)
+
+    Flow.keys()
+    |> Map.new(&{&1, Map.get(stored, Atom.to_string(&1), [])})
+    |> Map.put(:id, assigns.pipeline.id)
+    |> Map.put(:parameters, stored_parameters(Map.get(assigns.pipeline, :parameters)))
+  end
+
+  # "Run as a call": as the user set it, else on when the pipeline
+  # declares parameters (off when it only reads inputs).
+  defp preview_as_call?(assigns) do
+    case assigns.preview_as_call do
+      nil -> (Map.get(assigns.pipeline, :parameters) || []) != []
+      set -> set
+    end
+  end
+
+  # The parameters' text as the fields show it: typed, else the value
+  # they started from (`PreviewInputs.text/1`), "" for none.
+  defp parameter_text(field, edits) do
+    Map.get_lazy(edits, field.name, fn -> field_text(field) end)
+  end
+
+  defp field_text(%{value: nil}), do: ""
+  defp field_text(%{value: value}), do: PreviewInputs.text(value)
+
+  # What a caller passes (`Preview`'s `:inputs` `call`): the fields that
+  # have a value, as the text typed; binding converts them. None while
+  # "Run as a call" is off or the pipeline cannot be called.
+  defp preview_call(assigns) do
+    fields = assigns.preview_parameters
+
+    if fields != [] and preview_as_call?(assigns) do
+      fields
+      |> Enum.map(&{&1.name, parameter_text(&1, assigns.preview_parameter_edits)})
+      |> Enum.reject(fn {_name, text} -> text == "" end)
+      |> Map.new()
+    end
+  end
+
   # What the preview runs with (`Preview`'s `:inputs`): the recorded values
-  # with the ones typed over them that read back (`PreviewInputs.parse/2`).
+  # with the ones typed over them that read back (`PreviewInputs.parse/2`),
+  # and a caller's values for a pipeline previewed as a call.
   defp preview_input_values(socket) do
+    values = recorded_input_values(socket)
+
+    case preview_call(socket.assigns) do
+      nil -> values
+      call -> Map.put(values, :call, call)
+    end
+  end
+
+  defp recorded_input_values(socket) do
     %{preview_inputs: inputs, preview_input_edits: edits} = socket.assigns
 
     parsed =
@@ -3742,8 +3873,31 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         }
       end
 
-    %{rows: rows, ran?: inputs.ran?}
+    %{rows: rows, ran?: inputs.ran?, parameters: preview_parameter_rows(assigns)}
   end
+
+  # The Parameters group (`PreviewPanel.inputs/1`): nil for a pipeline
+  # nothing can call (it declares nothing and its steps read no input).
+  defp preview_parameter_rows(%{preview_parameters: []}), do: nil
+
+  defp preview_parameter_rows(assigns) do
+    edits = assigns.preview_parameter_edits
+
+    rows =
+      for field <- assigns.preview_parameters do
+        field
+        |> Map.take([:name, :required?, :type, :description, :source])
+        |> Map.merge(%{
+          text: parameter_text(field, edits),
+          edited?: Map.has_key?(edits, field.name)
+        })
+      end
+
+    %{as_call?: preview_as_call?(assigns), rows: rows}
+  end
+
+  # The step descriptions the preview shows.
+  defp preview_descriptions(assigns), do: step_descriptions(assigns.sections, assigns.previous)
 
   # What the preview samples (`Preview`'s `:sample`): the editor session's
   # sampling settings, none while they are off or for a full run.
@@ -4158,7 +4312,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       deadline_ms: deadline(Ecto.Changeset.get_field(form.source, :deadline_ms)),
       body_max_bytes: body_limit(Ecto.Changeset.get_field(form.source, :body_max_bytes)),
       over_limit: over_limit(Ecto.Changeset.get_field(form.source, :over_limit)),
-      step_outputs: Map.get(socket.assigns, :step_outputs) || %{}
+      step_outputs: Map.get(socket.assigns, :step_outputs) || %{},
+      # A preview run as a call binds the caller's values by it.
+      parameters: stored_parameters(Map.get(pipeline, :parameters))
     }
   end
 
@@ -4752,6 +4908,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     socket
     |> assign(:pipeline, Map.put(socket.assigns.pipeline, :parameters, rows))
     |> assign(:parameter_errors, [])
+    # The preview binds a call by the declaration (and lists its fields).
+    |> refresh_preview()
   end
 
   defp parameter_index(index, rows) do
@@ -9550,7 +9708,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               preview={@preview}
               copy_at={@preview_copy_at}
               current_user={@current_user}
-              descriptions={step_descriptions(@sections, @previous)}
+              descriptions={preview_descriptions(assigns)}
               streaming={step_streaming(@sections, @previous)}
               proxy_user_names={Map.new(@granted_proxy_users, &{&1.id, &1.display_name})}
               target={@myself}
