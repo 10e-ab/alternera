@@ -117,6 +117,7 @@ defmodule ReactiveProxy.Plugins.Request do
 
   require Logger
 
+  alias ReactiveProxy.Licensing
   alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Pipelines.SavedStepOutputs
@@ -971,14 +972,16 @@ defmodule ReactiveProxy.Plugins.Request do
     deadline = System.monotonic_time(:millisecond) + Map.get(context, :time_left_ms, 10_000)
 
     with {:ok, request} <- resolve_call(opts, context, view),
-         {:ok, sent, profile} <- with_token(request, opts, false) do
+         {:ok, sent, profile} <- with_token(request, opts, nil) do
       opts =
         opts
         |> Map.put(:response_cap, response_cap(opts.target, context))
         |> Map.put(:tenant_id, Map.get(context, :tenant_id))
 
       {result, calls} =
-        sent |> attempts(opts, deadline, 1, []) |> renewed(request, opts, profile, deadline)
+        sent
+        |> attempts(opts, deadline, 1, [])
+        |> renewed(request, sent, opts, profile, deadline)
 
       summary = %{
         calls: Enum.reverse(calls),
@@ -1029,20 +1032,41 @@ defmodule ReactiveProxy.Plugins.Request do
   # redacted (`redact_credentials`, `Proxy.ForwardCall`). Only the copy that
   # is sent holds the token: the step's records, its fingerprint and its
   # error take the request as the step built it. No profile, or no token,
-  # and the call is not sent: `auth_failed`.
-  defp with_token(request, %{authorize: true}, force?) do
+  # and the call is not sent: `auth_failed`. `rejected`, the Authorization
+  # value a first call was answered 401 with, renews the token.
+  defp with_token(request, %{authorize: true}, rejected) do
+    with :ok <- licensed(request),
+         {:ok, profile} <- profile_for(request) do
+      case AuthTokenCache.authorize(request.headers, request.tenant_id, profile, nil,
+             renew: rejected
+           ) do
+        {:ok, headers} ->
+          {:ok, %{request | headers: headers} |> Map.put(:redact_credentials, true), profile}
+
+        {:error, detail} ->
+          {:error, "auth_failed",
+           "no token from auth profile #{inspect(profile.name)}: #{detail}", request}
+      end
+    end
+  end
+
+  defp with_token(request, _opts, _rejected), do: {:ok, request, nil}
+
+  # Auth profiles are a licensed feature: without it no profile applies
+  # (`AuthHostMatcher`), and the step says why rather than naming a profile
+  # that exists.
+  defp licensed(request) do
+    if Licensing.feature_enabled?(:auth_profiles),
+      do: :ok,
+      else:
+        {:error, "auth_failed",
+         "authorize needs auth profiles, which this installation is not licensed for", request}
+  end
+
+  defp profile_for(request) do
     case AuthHostMatcher.match_url(request.tenant_id, WireSecrets.unstamp(request.url)) do
       {:ok, profile} ->
-        case AuthTokenCache.authorize(request.headers, request.tenant_id, profile, nil,
-               force: force?
-             ) do
-          {:ok, headers} ->
-            {:ok, %{request | headers: headers} |> Map.put(:redact_credentials, true), profile}
-
-          {:error, detail} ->
-            {:error, "auth_failed",
-             "no token from auth profile #{inspect(profile.name)}: #{detail}", request}
-        end
+        {:ok, profile}
 
       :nomatch ->
         {:error, "auth_failed",
@@ -1050,27 +1074,42 @@ defmodule ReactiveProxy.Plugins.Request do
     end
   end
 
-  defp with_token(request, _opts, _force?), do: {:ok, request, nil}
-
   # A 401 to a call that carried a profile's token: the token may have been
-  # revoked before it expired, so the call is made once more with a token
-  # fetched now (`force`), as an OAuth client refreshes on a 401. A second
-  # 401 is the step's `http_status` failure.
+  # revoked before it expired, so the call is made once more with a new one
+  # (`renew`, the rejected value), as an OAuth client refreshes on a 401.
+  # The renewed call is a fresh round of the step's retry policy; a 401 to
+  # it is the step's `http_status` failure.
   defp renewed(
          {{:error, "http_status", _message, 401, _response}, calls} = first,
          request,
+         sent,
          opts,
          profile,
          deadline
        )
        when not is_nil(profile) do
-    case with_token(request, opts, true) do
-      {:ok, sent, _profile} -> attempts(sent, opts, deadline, length(calls) + 1, calls)
+    case with_token(request, opts, authorization_value(sent.headers)) do
+      {:ok, renewed, _profile} -> renewed_attempts(renewed, opts, deadline, calls)
       _no_token -> first
     end
   end
 
-  defp renewed(result, _request, _opts, _profile, _deadline), do: result
+  defp renewed(result, _request, _sent, _opts, _profile, _deadline), do: result
+
+  # The renewed call's attempts are numbered after the first round's in the
+  # step's calls, and get the retry policy's attempts of their own.
+  defp renewed_attempts(request, opts, deadline, calls) do
+    {result, renewed_calls} = attempts(request, opts, deadline, 1, [])
+    offset = length(calls)
+    renumbered = Enum.map(renewed_calls, &Map.update!(&1, :attempt, fn n -> n + offset end))
+    {result, renumbered ++ calls}
+  end
+
+  defp authorization_value(headers) do
+    Enum.find_value(headers, fn {name, value} ->
+      if String.downcase(name) == "authorization", do: value
+    end)
+  end
 
   # Each `${…}` in the path and query is resolved on its own and
   # percent-encoded, so a `#`, `?`, a space, `&` or `=` in a value stays

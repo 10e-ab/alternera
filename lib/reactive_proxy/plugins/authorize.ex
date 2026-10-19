@@ -1,7 +1,9 @@
 defmodule ReactiveProxy.Plugins.Authorize do
   @moduledoc """
   Sends the request with the token of the tenant's auth profile for the
-  host it goes to: the profile a replay to that URL would use
+  host it goes to (on a reverse site, the site's upstream, which the door
+  puts on the request as `upstream_url`): the profile a replay to that URL
+  would use
   (`Testing.AuthHostMatcher.match_url/2`: https, or http when the profile
   allows it, on the profile's port, the exact host before the longest
   `*.suffix`). The token comes from `Testing.AuthTokenCache`, fetched once
@@ -89,9 +91,14 @@ defmodule ReactiveProxy.Plugins.Authorize do
   defp token_headers(headers, tenant_id, profile, _context),
     do: AuthTokenCache.authorize(headers, tenant_id, profile, nil)
 
-  # The URL as the request stands at the step, an earlier Rewrite included.
+  # Where the request goes: on a reverse site its upstream (`upstream_url`,
+  # set by the door), elsewhere the URL as the request stands at the step,
+  # an earlier Rewrite included.
   defp target_url(request) do
     case request do
+      %{upstream_url: url} when is_binary(url) ->
+        url
+
       %{scheme: scheme, host: host, port: port}
       when is_binary(scheme) and is_binary(host) and is_integer(port) ->
         "#{scheme}://#{host}:#{port}/"
@@ -110,6 +117,7 @@ defmodule ReactiveProxy.Plugins.Authorize do
   defp safe_url(url) do
     case URI.parse(url) do
       %URI{scheme: scheme, host: host, port: port} when is_binary(host) ->
+        host = if String.contains?(host, ":"), do: "[#{host}]", else: host
         "#{scheme}://#{host}:#{port}"
 
       _other ->

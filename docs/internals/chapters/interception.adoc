@@ -978,9 +978,13 @@ documents one.
 * *Authorize* (`authorize`, feature `auth_profiles`) stands on the
   request side only (`sides/0` is `[:request]`) and takes no settings:
   `init/1` accepts `%{}` and refuses anything else. Its `request/3`
-  builds the URL the request goes to as it stands at the step
-  (`scheme://host:port/` from the request map, so an earlier Rewrite
-  counts, else its `url`), asks `Testing.AuthHostMatcher.match_url/2` for
+  builds the URL the request goes to: on a reverse site the site's
+  upstream, which both doors put on the pipeline request as
+  `upstream_url` (`with_upstream_url/2`, from `fixed_upstream`; the
+  request's own scheme, host and port are the client-facing ones there),
+  elsewhere the request as it stands at the step (`scheme://host:port/`
+  from the request map, so an earlier Rewrite counts, else its `url`);
+  it asks `Testing.AuthHostMatcher.match_url/2` for
   the tenant's profile, and puts its token in the headers with
   `Testing.AuthTokenCache.authorize/5` (environment `nil`, so the
   profile's `{{NAME}}` resolve from global variables). It returns the
@@ -1715,14 +1719,20 @@ its token in a copy of the headers and marks the copy
 `redact_credentials: true`. Only that copy is sent: the request as built
 stays the one `call_details/1`, the fingerprint and the `record` read, so
 the token is in no summary, saved output or error. No profile or no token
-is `auth_failed` with the built request's details, and nothing is sent.
-`renewed/5` takes a first result that is `http_status` 401 from a call
-that carried a token and makes one more attempt, numbered after the
-calls so far, with `with_token/3` forcing a new token
-(`force: true`, `AuthTokenCache.fetch_now/3`, whose five-second repeat
-guard answers a second force within that time with the token it just
-fetched); a second 401 stays `http_status`, and a renewal that gets no
-token keeps the first result. `ForwardCall` copies the mark into the
+is `auth_failed` with the built request's details, and nothing is sent;
+so is an installation without the `auth_profiles` licence feature, with
+a message that says so rather than naming a missing profile.
+`renewed/6` takes a first result that is `http_status` 401 from a call
+that carried a token and makes the call again with `with_token/3`
+renewing the token: `AuthTokenCache.authorize/5` with `renew:` the
+`Authorization` value that was rejected deletes the cached entry only
+while it still holds that token (`:ets.delete_object/2` on the whole
+entry), then fetches through `ensure_token/4`, so concurrent renewals
+share one fetch and a token another call renewed already stays. The
+renewed call gets a round of the step's retry policy of its own
+(`renewed_attempts/4`), its attempts numbered after the first round's; a
+401 to it stays `http_status`, and a renewal that gets no token keeps the
+first result. `ForwardCall` copies the mark into the
 handler's `auth_info` (`redact_credentials`), so `Streaming.Recording`
 runs `Proxy.CredentialRedaction` on the call's exchange as on a token
 fetch (<<probes-variables-credentials>>).
@@ -5452,8 +5462,8 @@ that passes.
 
 Four callers attach a profile's token, all through
 `AuthTokenCache.authorize/5`, which takes a header map or a tuple list,
-gets the token (`ensure_token/4`, or `fetch_now/3` with `force: true`)
-and writes it with `AuthHeaderWriter`: the probe executor
+gets the token (`ensure_token/4`, after dropping the cached one a
+service rejected when given `renew:`) and writes it with `AuthHeaderWriter`: the probe executor
 (`ensure_and_inject/5`), the replay modal (`resolve_outgoing_headers/5`),
 a Request step with `authorize` (<<request-steps>>) and the Authorize
 plugin (in the plugin list above). They pass different environments.

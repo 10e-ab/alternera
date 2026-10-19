@@ -134,4 +134,29 @@ defmodule ReactiveProxy.Plugins.AuthorizeTest do
     assert request.headers["Authorization"] == ~s{(token of auth profile "ERP")}
     assert extras.summary == %{auth_profile: "ERP"}
   end
+
+  test "on a reverse site it uses the site's upstream, not the public host", %{
+    tenant_id: tenant_id
+  } do
+    Stub.stub(fn _req -> Stub.json(%{"access_token" => "tok-r", "expires_in" => 3600}) end)
+
+    reverse =
+      "public.example.test"
+      |> request()
+      |> Map.put(:upstream_url, "https://erp.example.test:443/")
+
+    assert {:cont, request, _extras} = Authorize.request(reverse, %{}, context(tenant_id))
+    assert request.headers["Authorization"] == "Bearer tok-r"
+  end
+
+  test "an IPv6 host is written in brackets in the message", %{tenant_id: tenant_id} do
+    assert {:error, "auth_failed", message} =
+             Authorize.request(
+               %{headers: %{}, url: "https://[::1]:8443/x"},
+               %{},
+               context(tenant_id)
+             )
+
+    assert message == "no enabled auth profile applies to https://[::1]:8443"
+  end
 end

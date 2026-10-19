@@ -4830,6 +4830,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       call_depth: ForwardCall.call_depth(regular)
     }
     |> with_no_upstream(state)
+    |> with_upstream_url(state)
   end
 
   # An answer-only reverse site (`fixed_upstream: nil`) tells the runner so:
@@ -4840,6 +4841,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     do: Map.put(request, :no_upstream?, true)
 
   defp with_no_upstream(request, _state), do: request
+
+  # Where a reverse site sends the request: its fixed upstream, whose scheme,
+  # host and port differ from the client-facing ones the request carries. An
+  # Authorize step picks the auth profile for it (`Plugins.Authorize`).
+  defp with_upstream_url(request, %{reverse: %{fixed_upstream: %{host: host, port: port} = up}})
+       when is_binary(host) and is_integer(port),
+       do: Map.put(request, :upstream_url, "#{up.scheme}://#{host}:#{port}/")
+
+  defp with_upstream_url(request, _state), do: request
 
   @doc """
   Run TestExecutor against a pipeline_request built from `(state, headers, body)`.

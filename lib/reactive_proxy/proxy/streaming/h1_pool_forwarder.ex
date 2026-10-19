@@ -2486,6 +2486,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       has_body: parsed.body_mode != :none
     }
     |> with_no_upstream(state)
+    |> with_upstream_url(state)
   end
 
   # An answer-only reverse site (`fixed_upstream: nil`) tells the runner so:
@@ -2496,6 +2497,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     do: Map.put(request, :no_upstream?, true)
 
   defp with_no_upstream(request, _state), do: request
+
+  # Where a reverse site sends the request: its fixed upstream, whose scheme,
+  # host and port differ from the client-facing ones the request carries. An
+  # Authorize step picks the auth profile for it (`Plugins.Authorize`).
+  defp with_upstream_url(request, %{reverse: %{fixed_upstream: %{host: host, port: port} = up}})
+       when is_binary(host) and is_integer(port),
+       do: Map.put(request, :upstream_url, "#{up.scheme}://#{host}:#{port}/")
+
+  defp with_upstream_url(request, _state), do: request
 
   # Scheme for rule/mock/test matching. Forward path: the upstream scheme
   # (unchanged legacy behavior). Reverse mode (feature 026): rules/mocks/

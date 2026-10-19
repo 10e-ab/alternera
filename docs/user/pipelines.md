@@ -2474,6 +2474,8 @@ upstream with `Authorization: Bearer <token>`. The profile is the one a
 [replay](replay.md) to that URL uses, chosen as
 [Which profile applies](variables-and-auth-profiles.md#which-profile-applies)
 says, from the URL as it stands at the step (after an earlier Rewrite).
+On a reverse site it is the site's upstream, not the public hostname the
+client called.
 The token is fetched once and reused until it is about to expire, and a
 profile's `{{VARS}}` resolve from global variables. An `Authorization`
 header the client sent keeps its case and only its value is replaced.
@@ -2967,8 +2969,10 @@ resolve from global variables. A header the step names `Authorization`
 keeps its case and only its value is replaced.
 
 The service may revoke a token before it expires, so a `401` gets one
-more call with a token fetched then; a second `401` is the step's
-`http_status` failure, as any status outside **Success statuses** is. When
+more call with a new token, with the step's retry policy of its own; a
+`401` to that call is the step's `http_status` failure, as any status
+outside **Success statuses** is. Calls that get a `401` at the same time
+share one new token. When
 no enabled profile applies to the URL, or its token cannot be fetched,
 nothing is sent and the step fails with `auth_failed`, naming the
 profile or the URL, never the credentials.
@@ -2980,7 +2984,8 @@ says: the `Authorization` and `Proxy-Authorization` headers read
 `client_secret`, `password` and the like) are redacted. The step's
 saved output, its execution and its error show the call as the step
 built it, without the header. Auth profiles are gated by licensing: the
-setting needs the `auth_profiles` feature.
+setting needs the `auth_profiles` feature, and without it the step fails
+with `auth_failed` saying so.
 
 To add a profile's token to your clients' own traffic rather than to a
 call a pipeline makes, use the

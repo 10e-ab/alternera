@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Plugins.RequestAuthorizeTest do
 
   import ExUnit.CaptureLog
 
+  alias ReactiveProxy.Licensing
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Plugins.Request
   alias ReactiveProxy.Test.StubInternalHttpClient, as: Stub
@@ -92,7 +93,7 @@ defmodule ReactiveProxy.Plugins.RequestAuthorizeTest do
       AuthHostMatcher.invalidate(tenant.id)
     end)
 
-    {:ok, tenant_id: tenant.id}
+    {:ok, tenant_id: tenant.id, profile: profile}
   end
 
   defp answers(statuses) do
@@ -220,5 +221,59 @@ defmodule ReactiveProxy.Plugins.RequestAuthorizeTest do
     assert_received {:called, call}
     assert authorization(call) == nil
     refute Map.get(call, :redact_credentials)
+  end
+
+  test "the renewed call gets the step's retry policy of its own", %{tenant_id: tenant_id} do
+    answers([401, 503, 200])
+
+    p =
+      pipeline(tenant_id, "https://erp.example.test/PartCatalogSet", %{
+        "retry" => %{"max_attempts" => 2, "on" => ["5xx"]}
+      })
+
+    {_request, applied, true} = Runner.cascade_step(p, request(tenant_id))
+
+    assert_received {:called, first}
+    assert_received {:called, second}
+    assert_received {:called, third}
+    assert authorization(first) == "Bearer tok-1"
+    assert authorization(second) == "Bearer tok-2"
+    assert authorization(third) == "Bearer tok-2"
+    assert [%{id: "item", outcome: :applied} | _] = applied.step_outcomes
+  end
+
+  test "without the auth_profiles feature it says so and sends nothing", %{tenant_id: tenant_id} do
+    answers([200])
+    Licensing.put_test_override(:features, %{auth_profiles: false})
+    on_exit(fn -> Licensing.delete_test_override(:features) end)
+
+    p = pipeline(tenant_id, "https://erp.example.test/PartCatalogSet")
+
+    {_request, applied, _continue?} =
+      with_log(fn -> Runner.cascade_step(p, request(tenant_id)) end) |> elem(0)
+
+    refute_received {:called, _}
+
+    assert [%{id: "item", outcome: :failed, error_type: "auth_failed"} = outcome | _] =
+             applied.step_outcomes
+
+    assert outcome.error =~ "not licensed"
+  end
+
+  describe "AuthTokenCache.authorize/5 with renew" do
+    test "drops the cached token only while it is the rejected one", %{
+      tenant_id: tenant_id,
+      profile: profile
+    } do
+      assert {:ok, %{"Authorization" => "Bearer tok-1"}} =
+               AuthTokenCache.authorize(%{}, tenant_id, profile, nil)
+
+      # Another call renewed already: the rejected token is not the cached one.
+      assert {:ok, %{"Authorization" => "Bearer tok-1"}} =
+               AuthTokenCache.authorize(%{}, tenant_id, profile, nil, renew: "Bearer tok-0")
+
+      assert {:ok, %{"Authorization" => "Bearer tok-2"}} =
+               AuthTokenCache.authorize(%{}, tenant_id, profile, nil, renew: "Bearer tok-1")
+    end
   end
 end
