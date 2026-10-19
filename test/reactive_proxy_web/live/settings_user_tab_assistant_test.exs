@@ -4,6 +4,8 @@ defmodule ReactiveProxyWeb.SettingsUserTabAssistantTest do
   admin on an installation where the assistant is available names the
   folders it works in. The folders are checked on save; a member never sees
   the card, nor does anyone while the assistant is unavailable.
+  The same form picks the user's backend (spec 059): the installation's
+  default or a usable backend, with a note while it is an API backend.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
@@ -12,12 +14,22 @@ defmodule ReactiveProxyWeb.SettingsUserTabAssistantTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Accounts.User
+  alias ReactiveProxy.Assistant.Backends
   alias ReactiveProxy.SystemSettings
 
   @moduletag :tmp_dir
   @path "/settings?settings_tab=user"
   @card "#settings-assistant-card"
   @form "#settings-assistant-form"
+
+  # An OpenAI-compatible backend on the loopback: usable without a key.
+  @local_openai %{
+    "openai_api" => %{
+      "enabled" => true,
+      "base_url" => "http://127.0.0.1:11434/v1",
+      "model" => "llama3"
+    }
+  }
 
   defp reload(user), do: Ash.get!(User, user.id, authorize?: false)
 
@@ -72,8 +84,81 @@ defmodule ReactiveProxyWeb.SettingsUserTabAssistantTest do
       |> form(@form, %{"assistant" => %{"working_dir" => missing, "extra_dirs" => ""}})
       |> render_submit()
 
-      assert has_element?(view, "#settings-assistant-working-dir-error", "does not exist")
+      assert has_element?(
+               view,
+               "#settings-assistant-working-dir-wrap .text-red-600",
+               "does not exist"
+             )
+
       assert reload(user).assistant_working_dir == nil
+    end
+
+    test "the backend select lists the default and the usable backends only", %{conn: conn} do
+      SystemSettings.put_test_override(:assistant, %{backends: @local_openai})
+      {:ok, view, _html} = live(conn, @path)
+
+      assert has_element?(
+               view,
+               "#settings-assistant-backend option[value='']",
+               "Installation default (#{Backends.label("claude_code")})"
+             )
+
+      assert has_element?(view, "#settings-assistant-backend option[value='claude_code']")
+      assert has_element?(view, "#settings-assistant-backend option[value='openai_api']")
+      # Not switched on.
+      refute has_element?(view, "#settings-assistant-backend option[value='anthropic_api']")
+      refute has_element?(view, "#settings-assistant-api-backend-note")
+    end
+
+    test "choosing an API backend shows the folder note and saves the choice", %{
+      conn: conn,
+      user: user
+    } do
+      SystemSettings.put_test_override(:assistant, %{backends: @local_openai})
+      {:ok, view, _html} = live(conn, @path)
+
+      view
+      |> form(@form, %{"assistant" => %{"backend" => "openai_api"}})
+      |> render_change()
+
+      assert has_element?(view, "#settings-assistant-api-backend-note")
+
+      view
+      |> form(@form, %{
+        "assistant" => %{"backend" => "openai_api", "working_dir" => "", "extra_dirs" => ""}
+      })
+      |> render_submit()
+
+      assert_push_event(view, "notification", %{type: "success"})
+      assert reload(user).assistant_backend == "openai_api"
+
+      assert has_element?(
+               view,
+               "#settings-assistant-backend option[value='openai_api'][selected]"
+             )
+
+      view
+      |> form(@form, %{"assistant" => %{"backend" => "", "working_dir" => "", "extra_dirs" => ""}})
+      |> render_submit()
+
+      assert reload(user).assistant_backend == nil
+    end
+
+    test "an API installation default shows the note under the default choice", %{conn: conn} do
+      SystemSettings.put_test_override(:assistant, %{
+        backends: @local_openai,
+        default_backend: "openai_api"
+      })
+
+      {:ok, view, _html} = live(conn, @path)
+
+      assert has_element?(
+               view,
+               "#settings-assistant-backend option[value='']",
+               Backends.label("openai_api")
+             )
+
+      assert has_element?(view, "#settings-assistant-api-backend-note")
     end
 
     test "an invalid extra folder shows the reason", %{conn: conn} do
@@ -83,7 +168,7 @@ defmodule ReactiveProxyWeb.SettingsUserTabAssistantTest do
       |> form(@form, %{"assistant" => %{"working_dir" => "", "extra_dirs" => "relative/dir"}})
       |> render_submit()
 
-      assert has_element?(view, "#settings-assistant-extra-dirs-error", "absolute")
+      assert has_element?(view, "#settings-assistant-extra-dirs-wrap .text-red-600", "absolute")
     end
   end
 

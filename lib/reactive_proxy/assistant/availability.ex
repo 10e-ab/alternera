@@ -6,19 +6,24 @@ defmodule ReactiveProxy.Assistant.Availability do
 
     * `found?/0` (with `executable/0`, `version/0`, `reason/0`) — is a coding
       agent installed on the proxy's machine? A fact about the machine and
-      licence-free. Detected once at boot by `init/0` and kept in
-      `:persistent_term`; a user who installs the agent restarts the proxy.
-      The executable is `config :reactive_proxy, :assistant_executable` when
-      set (operators may pin a path; the test suite points it at
-      `test/support/fake_agent/fake_agent.sh`), else `claude` on the `PATH`.
+      licence-free. Detected at boot by `init/0` and kept in
+      `:persistent_term`; `redetect/0` detects again without a restart (the
+      System tab's **Detect again**, and a saved path). The executable is
+      `config :reactive_proxy, :assistant_executable` when set (operators may
+      pin a path; the test suite points it at
+      `test/support/fake_agent/fake_agent.sh`), else the path a super admin
+      stored on the System tab (`stored_executable/0`, applied once the
+      database is up by `apply_stored_path/0`), else `claude` on the `PATH`.
       It counts as found only when it is an executable file that prints a
       version for `--version` within a few seconds.
     * `licensed?/0` — the `:assistant` licensing gate, read live on every
       call so a lapsed licence hides the sidebar on the next render and
       refuses the next turn.
-    * `enabled?/0` — all of: licensed, found, and the installation switch on
-      (`ReactiveProxy.SystemSettings.assistant_enabled?/0`). This is what the
-      sidebar, `Assistant.Conversation.start` and the conversation key ask.
+    * `enabled?/0` — all of: licensed, the installation switch on
+      (`ReactiveProxy.SystemSettings.assistant_enabled?/0`), and at least one
+      backend usable (`Assistant.Backends.usable/0`: the CLI found, or an API
+      backend switched on with its key). This is what the sidebar,
+      `Assistant.Conversation.start` and the conversation key ask.
 
   Like `ReactiveProxy.InstanceIdentity`, a missing term is computed on first
   use, so tests need no boot step.
@@ -35,6 +40,7 @@ defmodule ReactiveProxy.Assistant.Availability do
 
   require Logger
 
+  alias ReactiveProxy.Assistant.Backends
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.SystemSettings
 
@@ -59,6 +65,48 @@ defmodule ReactiveProxy.Assistant.Availability do
   @spec init() :: :ok
   def init do
     :persistent_term.put(@key, detect())
+    :ok
+  end
+
+  @doc """
+  The program path a super admin set on Admin → System → Assistant
+  (`backends["claude_code"]["executable"]`), or nil. Unused while
+  `config :reactive_proxy, :assistant_executable` is set, which wins.
+  """
+  @spec stored_executable() :: String.t() | nil
+  def stored_executable do
+    case get_in(SystemSettings.assistant().backends, ["claude_code", "executable"]) do
+      path when is_binary(path) and path != "" -> String.trim(path)
+      _ -> nil
+    end
+  end
+
+  @doc "The program path the configuration sets, which the UI cannot change, or nil."
+  @spec configured_executable() :: String.t() | nil
+  def configured_executable, do: Application.get_env(:reactive_proxy, :assistant_executable)
+
+  @doc """
+  Detects the coding agent again, without a restart, with the path in force:
+  the configuration's, else the stored one, else a search of the `PATH`; the
+  result replaces the cached one and is returned. The System tab's **Detect
+  again** and a saved path call it.
+  """
+  @spec redetect() :: detection()
+  def redetect do
+    detection = detect(executable: configured_executable() || stored_executable())
+    :persistent_term.put(@key, detection)
+    detection
+  end
+
+  @doc """
+  At boot, once the database is up: a stored path replaces what `init/0`
+  found, which could only use the configuration and the `PATH`. A child of
+  the application supervisor right after the Repo; does nothing without a
+  stored path or when the configuration sets one.
+  """
+  @spec apply_stored_path() :: :ok
+  def apply_stored_path do
+    if configured_executable() == nil and stored_executable() != nil, do: redetect()
     :ok
   end
 
@@ -121,15 +169,13 @@ defmodule ReactiveProxy.Assistant.Availability do
   def licensed?, do: Licensing.feature_enabled?(:assistant)
 
   @doc """
-  Whether the assistant may be offered now: licensed, an agent found, and the
-  installation switch on.
+  Whether the assistant may be offered now: licensed, the installation
+  switch on, and a backend usable.
   """
   @spec enabled?() :: boolean()
   def enabled? do
-    licensed?() and found?() and SystemSettings.assistant_enabled?()
+    licensed?() and SystemSettings.assistant_enabled?() and Backends.usable() != []
   end
-
-  defp configured_executable, do: Application.get_env(:reactive_proxy, :assistant_executable)
 
   defp locate(nil, path) do
     found =

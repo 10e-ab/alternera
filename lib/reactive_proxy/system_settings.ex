@@ -120,9 +120,36 @@ defmodule ReactiveProxy.SystemSettings do
 
   @valid_auth_values [:password, :oauth2_client_credentials]
 
-  @type assistant_settings :: %{enabled: boolean(), retention_days: pos_integer()}
+  @type assistant_settings :: %{
+          enabled: boolean(),
+          retention_days: pos_integer(),
+          backends: %{String.t() => map()},
+          default_backend: String.t(),
+          anthropic_api_key_set?: boolean(),
+          openai_api_key_set?: boolean()
+        }
 
-  @assistant_defaults %{enabled: true, retention_days: 30}
+  @assistant_defaults %{
+    enabled: true,
+    retention_days: 30,
+    backends: %{},
+    default_backend: "claude_code",
+    anthropic_api_key_set?: false,
+    openai_api_key_set?: false
+  }
+
+  # The API backends whose key the installation stores: backend id => its
+  # column, its action arguments (new key, clear), and the entry of
+  # `config :reactive_proxy, :assistant_api_keys` (set from
+  # `ASSISTANT_ANTHROPIC_API_KEY` / `ASSISTANT_OPENAI_API_KEY`) that
+  # replaces it.
+  @api_keys %{
+    "anthropic_api" =>
+      {:assistant_anthropic_api_key_encrypted, :anthropic_api_key, :clear_anthropic_api_key,
+       :anthropic},
+    "openai_api" =>
+      {:assistant_openai_api_key_encrypted, :openai_api_key, :clear_openai_api_key, :openai}
+  }
   @assistant_cache_key {__MODULE__, :assistant}
   @assistant_cache_ttl_ms 30_000
 
@@ -210,8 +237,12 @@ defmodule ReactiveProxy.SystemSettings do
 
   @doc """
   The assistant's installation settings: `%{enabled: boolean, retention_days:
-  pos_integer}`. No stored row means the defaults (`enabled: true`,
-  `retention_days: 30`). Served from the `:persistent_term` cache when it is
+  pos_integer, backends, default_backend, anthropic_api_key_set?,
+  openai_api_key_set?}`: the config of each backend (string keys), the
+  default backend, and whether each API key is set, from the environment or
+  stored. The keys themselves are never in it (`assistant_api_key/1`). No
+  stored row means the defaults (`enabled: true`, `retention_days: 30`, no
+  backend config, `default_backend: "claude_code"`). Served from the `:persistent_term` cache when it is
   fresh; a database read error is logged, answers the defaults for this call
   and is not cached.
   """
@@ -227,11 +258,64 @@ defmodule ReactiveProxy.SystemSettings do
   def assistant_enabled?, do: assistant().enabled
 
   @doc """
-  Update the assistant's switch and retention. `params` takes `:enabled`
-  (boolean) and `:retention_days` (1..3650), as atoms or strings; a key left
-  out keeps its stored value. Not gated on `:multi_user`. Writes only the two
-  assistant columns, so the licence key and the email configuration are
-  untouched. Refreshes the cache before returning.
+  The API key of `backend` (`"anthropic_api"` or `"openai_api"`): the
+  environment's when set, else the stored one, decrypted. Nil when neither
+  is set or the stored one does not decrypt (logged). Read on every call,
+  never cached, and never logged.
+  """
+  @spec assistant_api_key(String.t()) :: String.t() | nil
+  def assistant_api_key(backend) do
+    case Map.fetch(@api_keys, backend) do
+      {:ok, {column, _arg, _clear, env_name}} ->
+        env_api_key(env_name) || stored_api_key(column, backend)
+
+      :error ->
+        nil
+    end
+  end
+
+  @doc "Whether `backend`'s API key comes from the environment (a stored one is then unused)."
+  @spec assistant_api_key_from_env?(String.t()) :: boolean()
+  def assistant_api_key_from_env?(backend) do
+    case Map.fetch(@api_keys, backend) do
+      {:ok, {_column, _arg, _clear, env_name}} -> env_api_key(env_name) != nil
+      :error -> false
+    end
+  end
+
+  defp env_api_key(name) do
+    case Keyword.get(Application.get_env(:reactive_proxy, :assistant_api_keys, []), name) do
+      key when is_binary(key) and key != "" -> key
+      _ -> nil
+    end
+  end
+
+  defp stored_api_key(column, backend) do
+    case Ash.read(InstallationSettings, actor: actor(), authorize?: false) do
+      {:ok, [%InstallationSettings{} = row | _]} ->
+        {key, _set?} = decrypt_secret(Map.get(row, column), "#{backend} API key")
+        key
+
+      {:ok, []} ->
+        nil
+
+      {:error, error} ->
+        Logger.error("[SystemSettings] failed to read the #{backend} API key: #{inspect(error)}")
+        nil
+    end
+  end
+
+  @doc """
+  Update the assistant's installation settings. `params` takes `:enabled`
+  (boolean), `:retention_days` (1..3650), `:backends` (backend id => its
+  config, replacing the stored map), `:default_backend`, and per API backend
+  a new key (`:anthropic_api_key`, `:openai_api_key`; blank keeps the stored
+  one) or a clear (`:clear_anthropic_api_key`, `:clear_openai_api_key`), as
+  atoms or strings; a key left out keeps its stored value. Not gated on
+  `:multi_user`. Writes only the assistant columns, and a key's column only
+  when this call sets or clears that key, so the licence key, the email
+  configuration and an untouched key stay as they are. Refreshes the cache
+  before returning.
 
   Returns `{:ok, assistant_settings()}` or `{:error, term()}` (logged).
   """
@@ -239,15 +323,34 @@ defmodule ReactiveProxy.SystemSettings do
   def put_assistant(params) when is_map(params) do
     current = assistant()
 
-    action_params = %{
-      assistant_enabled: fetch_present_value(params, [:enabled, "enabled"], current.enabled),
-      assistant_retention_days:
-        fetch_present_value(params, [:retention_days, "retention_days"], current.retention_days)
-    }
+    action_params =
+      %{
+        assistant_enabled: fetch_present_value(params, [:enabled, "enabled"], current.enabled),
+        assistant_retention_days:
+          fetch_present_value(params, [:retention_days, "retention_days"], current.retention_days),
+        assistant_backends:
+          fetch_present_value(params, [:backends, "backends"], current.backends),
+        assistant_default_backend:
+          fetch_present_value(
+            params,
+            [:default_backend, "default_backend"],
+            current.default_backend
+          )
+      }
+      |> Map.merge(key_params(params))
+
+    upsert_fields =
+      [
+        :assistant_enabled,
+        :assistant_retention_days,
+        :assistant_backends,
+        :assistant_default_backend
+      ] ++ key_columns_touched(action_params)
 
     case InstallationSettings.set_assistant_settings(action_params,
            actor: actor(),
-           authorize?: false
+           authorize?: false,
+           upsert_fields: upsert_fields
          ) do
       {:ok, row} ->
         settings = assistant_from_row(row)
@@ -328,8 +431,37 @@ defmodule ReactiveProxy.SystemSettings do
     end
   end
 
+  # A new key (blank keeps the stored one) or a clear, per API backend.
+  defp key_params(params) do
+    Enum.reduce(@api_keys, %{}, fn {_backend, {_column, arg, clear, _env}}, acc ->
+      acc
+      |> Map.put(arg, fetch(params, [arg, Atom.to_string(arg)]))
+      |> Map.put(clear, fetch(params, [clear, Atom.to_string(clear)]) in [true, "true"])
+    end)
+  end
+
+  defp key_columns_touched(action_params) do
+    for {_backend, {column, arg, clear, _env}} <- @api_keys,
+        Map.get(action_params, clear) == true or present_secret?(Map.get(action_params, arg)),
+        do: column
+  end
+
+  defp present_secret?(value) when is_binary(value), do: String.trim(value) != ""
+  defp present_secret?(_value), do: false
+
   defp assistant_from_row(row) do
-    %{enabled: row.assistant_enabled, retention_days: row.assistant_retention_days}
+    %{
+      enabled: row.assistant_enabled,
+      retention_days: row.assistant_retention_days,
+      backends: row.assistant_backends || %{},
+      default_backend: row.assistant_default_backend || "claude_code",
+      anthropic_api_key_set?:
+        not is_nil(row.assistant_anthropic_api_key_encrypted) or
+          assistant_api_key_from_env?("anthropic_api"),
+      openai_api_key_set?:
+        not is_nil(row.assistant_openai_api_key_encrypted) or
+          assistant_api_key_from_env?("openai_api")
+    }
   end
 
   defp fetch_present_value(map, keys, default) do

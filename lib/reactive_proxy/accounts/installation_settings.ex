@@ -2,7 +2,7 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
   @moduledoc """
   Singleton row holding per-installation settings — the licence key, the
   installation's outbound email (SMTP) configuration, and the assistant's
-  installation switch and retention.
+  installation switch, retention and backends.
 
   There is exactly one row, `id: "installation"`. It exists so a single
   ReactiveProxy install (which may run several tenants) has one place to
@@ -14,6 +14,12 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
   `smtp_*` columns hold the Admin → System page's mail configuration; there
   is no environment-variable fallback for any of them — a fresh install with
   no saved row has email DISABLED (`email_enabled` defaults to `false`).
+
+  The assistant columns: `assistant_backends` (non-secret per-backend
+  config keyed by backend id), `assistant_default_backend`, and the
+  Vault-encrypted `assistant_anthropic_api_key_encrypted` /
+  `assistant_openai_api_key_encrypted`, set through the same
+  `SetEncryptedSecret` pattern as the SMTP password.
 
   `smtp_password_encrypted` and `oauth_client_secret_encrypted` are
   Vault(Cloak AES-GCM)-encrypted, the same pattern as
@@ -135,20 +141,78 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
 
     create :set_assistant_settings do
       description """
-      Upsert the assistant's installation switch and retention. Called only
-      from `ReactiveProxy.SystemSettings.put_assistant/1`. Its own
-      `upsert_fields` keep an upsert from clobbering the licence key or the
-      email columns, and the facade passes both values every time so neither
-      falls back to its default.
+      Upsert the assistant's installation switch, retention and backends.
+      Called only from `ReactiveProxy.SystemSettings.put_assistant/1`. The
+      static `upsert_fields` list only the non-secret assistant columns, so
+      an upsert that passes no `upsert_fields:` override never clobbers the
+      licence key, the email columns or a stored API key; the facade passes
+      an override that adds the key columns it means to touch (see
+      `ReactiveProxy.Accounts.Changes.SetEncryptedSecret`).
       """
 
       upsert? true
       upsert_identity :primary_key
-      upsert_fields [:assistant_enabled, :assistant_retention_days]
 
-      accept [:assistant_enabled, :assistant_retention_days]
+      upsert_fields [
+        :assistant_enabled,
+        :assistant_retention_days,
+        :assistant_backends,
+        :assistant_default_backend
+      ]
+
+      accept [
+        :assistant_enabled,
+        :assistant_retention_days,
+        :assistant_backends,
+        :assistant_default_backend
+      ]
+
+      argument :anthropic_api_key, :string do
+        allow_nil? true
+        sensitive? true
+
+        description """
+        New Anthropic API key. Blank or omitted KEEPS the stored key — see
+        `clear_anthropic_api_key` to remove it instead.
+        """
+      end
+
+      argument :clear_anthropic_api_key, :boolean do
+        allow_nil? false
+        default false
+
+        description "When true, removes the stored Anthropic API key regardless of `anthropic_api_key`."
+      end
+
+      argument :openai_api_key, :string do
+        allow_nil? true
+        sensitive? true
+
+        description """
+        New OpenAI API key. Blank or omitted KEEPS the stored key — see
+        `clear_openai_api_key` to remove it instead.
+        """
+      end
+
+      argument :clear_openai_api_key, :boolean do
+        allow_nil? false
+        default false
+        description "When true, removes the stored OpenAI API key regardless of `openai_api_key`."
+      end
 
       change set_attribute(:id, "installation")
+
+      validate one_of(:assistant_default_backend, ["claude_code", "anthropic_api", "openai_api"])
+
+      change {ReactiveProxy.Accounts.Changes.SetEncryptedSecret,
+              value_argument: :anthropic_api_key,
+              clear_argument: :clear_anthropic_api_key,
+              target_attribute: :assistant_anthropic_api_key_encrypted}
+
+      change {ReactiveProxy.Accounts.Changes.SetEncryptedSecret,
+              value_argument: :openai_api_key,
+              clear_argument: :clear_openai_api_key,
+              target_attribute: :assistant_openai_api_key_encrypted}
     end
 
     create :set_email_settings do
@@ -476,6 +540,42 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
       constraints min: 1, max: 3650
 
       description "Conversations unused for this many days are removed, with their messages and key."
+    end
+
+    attribute :assistant_backends, :map do
+      allow_nil? false
+      default %{}
+      public? true
+
+      description """
+      Non-secret per-backend assistant config keyed by backend id, e.g.
+      %{"anthropic_api" => %{"enabled" => true, "model" => "claude-sonnet-5-5"},
+      "openai_api" => %{"enabled" => false, "model" => "gpt-5", "base_url" => "https://api.openai.com/v1"},
+      "claude_code" => %{"enabled" => true}}.
+      """
+    end
+
+    attribute :assistant_default_backend, :string do
+      allow_nil? false
+      default "claude_code"
+      public? true
+      description "The backend a user's new conversations use unless they chose another."
+    end
+
+    attribute :assistant_anthropic_api_key_encrypted, :binary do
+      allow_nil? true
+      sensitive? true
+      public? false
+
+      description "Vault(Cloak AES-GCM)-encrypted Anthropic API key for the assistant. NEVER exposed via the API."
+    end
+
+    attribute :assistant_openai_api_key_encrypted, :binary do
+      allow_nil? true
+      sensitive? true
+      public? false
+
+      description "Vault(Cloak AES-GCM)-encrypted OpenAI API key for the assistant. NEVER exposed via the API."
     end
 
     create_timestamp :inserted_at

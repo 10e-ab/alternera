@@ -17,9 +17,10 @@ defmodule ReactiveProxyWeb.AdminLive do
   - SystemTab: installation-wide settings over `ReactiveProxy.SystemSettings`:
     the outbound email (SMTP) card, gated on `:multi_user` (which is also what
     the settings facade checks), and the assistant's card (spec 057). The tab
-    is offered with `:multi_user`, or with the `:assistant` gate when a coding
-    agent was found (C6, narrowed by D5); `?admin_tab=system` without either
-    falls back to the default tab
+    is offered with `:multi_user`, or with the `:assistant` gate licensed (C6;
+    spec 059 dropped D5's "and a coding agent was found", since an
+    installation without the CLI can still run the assistant on an API
+    backend); `?admin_tab=system` without either falls back to the default tab
 
   `mount/3` is the authorization boundary for every tab: only a super admin on
   an installation with the `:super_admin_bypass` feature gets past it, with
@@ -374,11 +375,12 @@ defmodule ReactiveProxyWeb.AdminLive do
   defp page_param(_page), do: nil
 
   # The System tab exists with the :multi_user gate (outbound email), or
-  # for the assistant's card alone (C6, D5).
+  # for the assistant's card alone (C6).
   defp system_tab?, do: ReactiveProxy.Licensing.feature_enabled?(:multi_user) or assistant_tab?()
 
-  # The assistant's System card: its gate licensed and an agent found.
-  defp assistant_tab?, do: Availability.licensed?() and Availability.found?()
+  # The assistant's System card: its gate licensed. No CLI is needed, since
+  # the card also configures the API backends (spec 059).
+  defp assistant_tab?, do: Availability.licensed?()
 
   defp refuse_system_only(event, socket) do
     Logger.warning(

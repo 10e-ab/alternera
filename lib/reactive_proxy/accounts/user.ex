@@ -964,13 +964,23 @@ defmodule ReactiveProxy.Accounts.User do
     # the user's own form and the sidebar toggle write these; the folders are
     # checked against the proxy machine's file system on every save.
     update :update_assistant_preferences do
-      accept [:assistant_working_dir, :assistant_extra_dirs, :assistant_sidebar_open]
+      accept [
+        :assistant_working_dir,
+        :assistant_extra_dirs,
+        :assistant_sidebar_open,
+        :assistant_backend
+      ]
+
       require_atomic? false
 
       change ReactiveProxy.Assistant.Changes.NormalizeFolders
 
       validate {ReactiveProxy.Assistant.Validations.Folder,
                 fields: [:assistant_working_dir, :assistant_extra_dirs]}
+
+      validate one_of(:assistant_backend, ["claude_code", "anthropic_api", "openai_api"]) do
+        where present(:assistant_backend)
+      end
     end
 
     update :update_admin_status do
@@ -1498,6 +1508,12 @@ defmodule ReactiveProxy.Accounts.User do
       description "Extra folders the assistant may read and, with your approval, edit."
       default []
       allow_nil? false
+      public? true
+    end
+
+    attribute :assistant_backend, :string do
+      description "The assistant backend this user's new conversations use; empty means the installation's default."
+      allow_nil? true
       public? true
     end
 

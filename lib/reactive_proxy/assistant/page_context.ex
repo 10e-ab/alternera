@@ -123,7 +123,7 @@ defmodule ReactiveProxy.Assistant.PageContext do
     files =
       if opts[:working_dir],
         do:
-          "You work in #{opts[:working_dir]}. Reading there is free; every write and command waits " <>
+          "You work in #{opts[:working_dir]}. You may read there without asking; every write and command waits " <>
             "for the user's answer in the sidebar.",
         else: "You have no file or command tools here, only the proxy's tools."
 

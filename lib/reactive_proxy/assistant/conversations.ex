@@ -11,10 +11,12 @@ defmodule ReactiveProxy.Assistant.Conversations do
 
   require Logger
 
+  alias ReactiveProxy.Assistant.Backends
   alias ReactiveProxy.Assistant.Conversation
   alias ReactiveProxy.Assistant.ConversationKey
   alias ReactiveProxy.Assistant.ConversationServer
   alias ReactiveProxy.Assistant.ConversationSupervisor
+  alias ReactiveProxy.Assistant.Paths
   alias ReactiveProxy.SystemActor
 
   @registry ReactiveProxy.Assistant.ConversationRegistry
@@ -29,13 +31,20 @@ defmodule ReactiveProxy.Assistant.Conversations do
   end
 
   @doc """
-  Starts a conversation for `user` working in `tenant_id`. Refused unless
-  the user is a super admin and the assistant is available (licensed,
-  agent found, switched on).
+  Starts a conversation for `user` working in `tenant_id`, on the backend
+  `Assistant.Backends.for_user/1` picks (kept for the conversation's life).
+  Refused unless the user is a super admin and the assistant is available
+  (licensed, switched on, a backend usable).
   """
   @spec start(struct(), String.t()) :: {:ok, Conversation.t()} | {:error, term()}
   def start(user, tenant_id) do
-    case Conversation.start(%{tenant_id: tenant_id}, actor: user) do
+    attrs =
+      case Backends.for_user(user) do
+        nil -> %{tenant_id: tenant_id}
+        backend -> %{tenant_id: tenant_id, backend: backend}
+      end
+
+    case Conversation.start(attrs, actor: user) do
       {:ok, conversation} ->
         {:ok, conversation}
 
@@ -141,8 +150,8 @@ defmodule ReactiveProxy.Assistant.Conversations do
 
   @doc """
   Deletes one of the user's conversations: stops its server, revokes its
-  key (so the auth cache forgets it at once) and destroys it with its
-  messages.
+  key (so the auth cache forgets it at once), destroys it with its
+  messages, and removes an API backend's history files (`remove_history/1`).
   """
   @spec delete(String.t(), struct()) :: :ok | {:error, term()}
   def delete(conversation_id, user) do
@@ -151,7 +160,7 @@ defmodule ReactiveProxy.Assistant.Conversations do
 
       with :ok <- ConversationKey.revoke(conversation_id),
            :ok <- Conversation.destroy(conversation, actor: user) do
-        :ok
+        remove_history(conversation_id)
       else
         {:error, error} = result ->
           Logger.error("Assistant conversation #{conversation_id} not deleted: #{inspect(error)}")
@@ -161,8 +170,8 @@ defmodule ReactiveProxy.Assistant.Conversations do
   end
 
   @doc """
-  Removes every conversation last used before `cutoff`, with its key and
-  messages, stopping a running server first. Returns how many went.
+  Removes every conversation last used before `cutoff`, with its key,
+  messages and history files, stopping a running server first. Returns how many went.
   """
   @spec sweep_stale(DateTime.t()) :: {:ok, non_neg_integer()} | {:error, term()}
   def sweep_stale(cutoff) do
@@ -173,7 +182,8 @@ defmodule ReactiveProxy.Assistant.Conversations do
             stop_server(conversation.id)
 
             with :ok <- ConversationKey.revoke(conversation.id),
-                 :ok <- Conversation.destroy(conversation, actor: SystemActor.new()) do
+                 :ok <- Conversation.destroy(conversation, actor: SystemActor.new()),
+                 :ok <- remove_history(conversation.id) do
               true
             else
               {:error, error} ->
@@ -190,6 +200,23 @@ defmodule ReactiveProxy.Assistant.Conversations do
       {:error, error} = result ->
         Logger.error("Assistant retention sweep could not list conversations: #{inspect(error)}")
         result
+    end
+  end
+
+  # The messages an API backend kept for the conversation, tool results
+  # included (`Paths.history_dir/1`). A failure is logged; the conversation
+  # is already gone.
+  defp remove_history(conversation_id) do
+    case File.rm_rf(Paths.history_dir(conversation_id)) do
+      {:ok, _removed} ->
+        :ok
+
+      {:error, reason, path} ->
+        Logger.error(
+          "Assistant conversation #{conversation_id}: history #{path} not removed: #{inspect(reason)}"
+        )
+
+        :ok
     end
   end
 

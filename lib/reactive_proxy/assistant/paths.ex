@@ -9,6 +9,12 @@ defmodule ReactiveProxy.Assistant.Paths do
     removed when the turn ends.
   * `stderr_path/1` — the agent's stderr, appended per conversation to
     `<log_dir>/assistant/<conversation_id>.stderr.log`.
+  * `history_dir/1` — a conversation on an API backend
+    (`ReactiveProxy.Assistant.Turn.Api`): its messages, one JSON file per
+    agent session, `<assistant_dir>/history/<conversation_id>/<session_id>.json`.
+    A CLI agent keeps its own; this is the API backend's equivalent, and it
+    goes with the conversation (`Assistant.Conversations.delete/2` and
+    `sweep_stale/1`).
   * `mcp_url/0` — the proxy's own MCP endpoint as the agent on the same
     machine reaches it: `http://127.0.0.1:<endpoint http port>/mcp`, or
     `config :reactive_proxy, :assistant_mcp_url` when set.
@@ -30,6 +36,16 @@ defmodule ReactiveProxy.Assistant.Paths do
   @spec stderr_path(String.t()) :: String.t()
   def stderr_path(conversation_id),
     do: Path.expand(Path.join([log_dir(), "assistant", conversation_id <> ".stderr.log"]))
+
+  @doc "The folder a conversation's API-backend history files are kept in."
+  @spec history_dir(String.t()) :: String.t()
+  def history_dir(conversation_id),
+    do: Path.expand(Path.join([assistant_dir(), "history", conversation_id]))
+
+  @doc "The history file of one agent session of a conversation on an API backend."
+  @spec history_path(String.t(), String.t()) :: String.t()
+  def history_path(conversation_id, session_id),
+    do: Path.join(history_dir(conversation_id), session_id <> ".json")
 
   @doc "The proxy's MCP endpoint as the local agent reaches it."
   @spec mcp_url() :: String.t()

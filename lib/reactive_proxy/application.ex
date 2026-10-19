@@ -143,6 +143,12 @@ defmodule ReactiveProxy.Application do
       ReactiveProxy.SearchRepo,
       # Cloak vault for encrypting sensitive data (variables/secrets)
       ReactiveProxy.Vault,
+      # The assistant's coding agent at the path a super admin stored, once
+      # the database can be read (boot detection above could only use the
+      # configuration and the PATH). One-shot.
+      Supervisor.child_spec({Task, &Availability.apply_stored_path/0},
+        id: :assistant_stored_path
+      ),
       # Per-instance OAuth2 access-token cache for outbound SMTP (AUTH
       # XOAUTH2). No DB/PubSub dependency of its own — placed right after
       # Vault, alongside the other small infrastructure singletons, well
