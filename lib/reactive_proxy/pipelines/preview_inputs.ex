@@ -239,10 +239,21 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
   end
 
   # A stored summary has string keys, one built in memory atoms.
+  @field_atoms %{
+    "steps" => :steps,
+    "summary" => :summary,
+    "calls" => :calls,
+    "inputs" => :inputs,
+    "pipeline_id" => :pipeline_id,
+    "request_body" => :request_body,
+    "response" => :response,
+    "response_body" => :response_body
+  }
+
   defp field(map, key) when is_map(map) do
     case Map.fetch(map, key) do
       {:ok, value} -> value
-      :error -> Map.get(map, String.to_existing_atom(key))
+      :error -> Map.get(map, Map.fetch!(@field_atoms, key))
     end
   end
 
