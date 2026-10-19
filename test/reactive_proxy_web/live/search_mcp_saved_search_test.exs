@@ -4,7 +4,7 @@ defmodule ReactiveProxyWeb.SearchMcpSavedSearchTest do
   the strict validator and the normalisation write exactly the tree the page
   reads, and `search_url` opens it.
   """
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
