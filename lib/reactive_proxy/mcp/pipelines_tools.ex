@@ -805,7 +805,11 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       Run a request built from method, url and headers through the
       tenant's enabled, saved pipelines as live traffic runs them (request
       head only; nothing is sent, the request comes from 127.0.0.1 with no
-      proxy user). Returns original and transformed (method, url, headers),
+      proxy user). It runs as a dry run, as the preview does: a step that
+      reaches outside (a Request step, in a called pipeline too) sends
+      nothing and its outcome says what it would call (would_call, the
+      proxy user, a fingerprint); the steps after it run without its
+      response. Returns original and transformed (method, url, headers),
       changes (in words), and pipelines: every pipeline that matched, in
       evaluation order, with its steps' outcomes, and allowed_methods: the
       methods of the pipelines that match the request but for their method

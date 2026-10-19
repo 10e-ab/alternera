@@ -3248,7 +3248,12 @@ pipeline's first path condition, or `/test`), **Query Parameters** and
 The client address is always `127.0.0.1`. **Check match** uses every enabled
 pipeline of the tenant in the tenant's current mode, so an active
 compiled version answers for its compiled pipelines, not for an edit you
-have not recompiled. Nothing is sent upstream.
+have not recompiled. Nothing is sent upstream, and nothing is sent by a
+step either: the pipelines run as in the
+[preview](#previewing-against-the-recorded-exchange), so a
+[Request](#the-request-plugin) step, in a called pipeline too, says
+what it would call instead of calling, and the steps after it run
+without its response.
 
 The result starts with **✓ Pipeline matched and applied** when the
 engine applied the pipeline under test — its host pattern and conditions

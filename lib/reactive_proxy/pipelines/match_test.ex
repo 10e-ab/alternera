@@ -2,8 +2,13 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
   @moduledoc """
   The match tester: a request built from a method, a URL and headers, run
   through the tenant's enabled, saved pipelines as live traffic runs them
-  (`Pipelines.Engine.apply_pipelines/2`, request head only, nothing sent),
-  reporting which pipelines matched and what their steps did. The pipeline
+  (`Pipelines.Engine.apply_pipelines/2`, request head only), reporting
+  which pipelines matched and what their steps did. Nothing is sent: the
+  request runs as a dry run (`pipeline_dry_run`, read by
+  `Runner.exchange/1`), as the editor's preview runs, so a step that
+  reaches outside (a Request step, in a called pipeline too) says what it
+  would call (`would_call`, the proxy user, a fingerprint) instead of
+  calling, and the steps after it run on what it left: no response. The pipeline
   editor's Test tab (`PipelinesLive.Test`), the MCP tool
   `match_test_pipelines` and the JSON:API route
   `POST /tenants/:tenant_id/pipelines/match-test` share it.
@@ -142,7 +147,10 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
            scheme: scheme,
            query_string: uri.query || "",
            client_ip: Map.get(request, :client_ip) || "127.0.0.1",
-           request_id: "test-#{System.unique_integer([:positive])}"
+           request_id: "test-#{System.unique_integer([:positive])}",
+           # Nothing leaves the proxy: a step that reaches outside says
+           # what it would do (`Runner.exchange/1`'s `dry_run?`).
+           pipeline_dry_run: true
          }}
 
       _not_absolute ->

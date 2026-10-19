@@ -1606,7 +1606,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
     %{
       vars: Map.get(request, :pipeline_vars) || %{},
-      request: Map.drop(request, [:pipeline_vars, :pipeline_state, :pipeline_result]),
+      request:
+        Map.drop(request, [:pipeline_vars, :pipeline_state, :pipeline_result, :pipeline_dry_run]),
+      # A dry run (the match tester's request): every step that reaches
+      # outside says what it would do instead (`run_step_within/5`), in the
+      # pipelines it calls too.
+      dry_run?: Map.get(request, :pipeline_dry_run) == true,
       request_body: nil,
       response: nil,
       decisions: Map.get(state, :decisions, %{}),

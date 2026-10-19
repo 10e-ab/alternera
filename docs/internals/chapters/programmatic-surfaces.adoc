@@ -126,7 +126,10 @@ update action would build and never submits it, so every change that
 checks a write runs as on save; `preview` runs `Pipelines.Preview` and
 `Preview.external/1` turns the result into JSON (structs to maps, a
 binary body to `%{base64: …}`); `match_test` runs `Pipelines.MatchTest`,
-which the editor's Test tab uses too; `describe` is
+which the editor's Test tab uses too, as a dry run (its request carries
+`pipeline_dry_run`, which `Runner.exchange/1` turns into the exchange's
+`dry_run?`), so a step that reaches outside describes its call instead
+of making it; `describe` is
 `Pipelines.Catalogue.describe/0`. A pipeline's callers are the
 `callers` calculation (`Pipelines.Callers`), sent only when a client
 names it in `fields[pipeline]`, since it reads the tenant's pipelines
