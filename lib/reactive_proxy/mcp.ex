@@ -507,7 +507,8 @@ defmodule ReactiveProxy.Mcp do
       description """
       Run a request (method, url, headers) through the tenant's enabled
       pipelines without sending it: which pipelines matched, in order, what
-      each step did, and the request before and after.
+      each step did, and the request before and after. A dry run: a Request
+      step says what it would call (would_call) instead of calling.
       """
     end
 
