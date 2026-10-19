@@ -56,6 +56,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.StreamTypes
   alias ReactiveProxyWeb.Components.ReactiveExpandableTree
+  alias ReactiveProxyWeb.ListChanges
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   alias ReactiveProxyWeb.Live.Shared.CompiledVersions
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
@@ -67,6 +68,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
 
   import ReactiveProxyWeb.Components.ReactiveExpandableTree
+  import ReactiveProxyWeb.Components.ListChangeChip, only: [list_change_chip: 1, change_dot: 1]
 
   @doc """
   What the assistant sidebar is told is selected here (spec 057, FR-014):
@@ -196,6 +198,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       # Table row expansion + tree node bulk-action state
       |> assign(:expanded_ids, MapSet.new())
       |> assign(:node_bulk_running, MapSet.new())
+      # Other people's writes, live (spec 061, `ListChanges`)
+      |> assign(:page_pipeline_ids, MapSet.new())
+      |> ListChanges.init()
       |> then(fn s ->
         if tenant_id do
           s
@@ -253,6 +258,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       )
       |> upgrade_expanded_ids()
 
+    socket = track_shown_list(socket, params)
+
     # Tab navigation: "pipelines" (default) | "executions"
     new_tab = if params["pipelines_tab"] == "executions", do: "executions", else: "pipelines"
     tab_changed = new_tab != socket.assigns.active_tab
@@ -270,6 +277,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       |> assign(:exec_date_to, params["pipelines_date_to"] || "")
       |> assign(:exec_expanded_rows, params["pipelines_exec_expanded"] || "")
       |> assign(:exec_page, parse_page(params["pipelines_exec_page"]))
+
+    # Changes that waited while the Executions tab was shown (spec 061).
+    if tab_changed and new_tab == "pipelines" and ListChanges.pending?(socket),
+      do: send(self(), :apply_list_changes)
 
     socket =
       if tab_changed do
@@ -392,6 +403,28 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
   defp default_list_filters do
     %{"enabled" => "all", "pivot" => "all", "name" => "", "pattern" => ""}
+  end
+
+  # The "not on this page" chip (spec 061) is about the list as it was shown:
+  # a new page, sort, filter, grouping or view starts it afresh. Judged by
+  # the URL's list params, not the assigns: the loader clamps a page past the
+  # end, and the clamped page would then differ from the URL's on every
+  # later patch, even one that only expands a row.
+  defp track_shown_list(socket, params) do
+    shown =
+      params
+      |> Map.take(
+        ["sort_by", "sort_dir", "pipelines_view", "pipelines_group_by"] ++
+          [@list_labels_param, @list_page_param | Map.values(@list_filter_params)]
+      )
+      |> Map.put(:tenant_id, socket.assigns[:tenant_id])
+
+    socket =
+      if socket.assigns[:list_params_shown] in [nil, shown],
+        do: socket,
+        else: ListChanges.reset_off_page(socket)
+
+    assign(socket, :list_params_shown, shown)
   end
 
   defp assign_list_params(socket, params) do
@@ -1031,6 +1064,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   # the row's toggle_tree_expand (LiveView dispatches only the closest phx-click)
   def handle_event("noop", _params, socket), do: {:noreply, socket}
 
+  # Live list (spec 061): the pointer left a change dot (the hook removed it).
+  def handle_event("list_change_seen", %{"id" => id}, socket),
+    do: {:noreply, ListChanges.seen(socket, id)}
+
+  def handle_event("dismiss_off_page_changes", _params, socket),
+    do: {:noreply, ListChanges.reset_off_page(socket)}
+
   def handle_event("node_enable_pipelines", %{"path" => path}, socket) do
     start_node_bulk_update(socket, path, :enable)
   end
@@ -1309,7 +1349,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       pipeline = Pipelines.get_pipeline!(id, actor: actor)
 
       # Delete the pipeline
-      case Pipelines.delete_pipeline(pipeline, actor: actor) do
+      case Pipelines.delete_pipeline(pipeline, actor: actor, context: change_origin()) do
         :ok ->
           # Clear the cache for this tenant
           Pipelines.clear_cache(socket.assigns.tenant_id)
@@ -1355,7 +1395,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         |> Ash.Changeset.for_update(
           :update,
           %{enabled: new_enabled},
-          actor: actor
+          actor: actor,
+          context: change_origin()
         )
         |> Ash.update()
 
@@ -1404,10 +1445,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     # Reorder pipelines and update priorities
     reordered = reorder_pipelines(pipelines, from, to)
 
-    # Update priorities in database
+    # Update priorities in database. The origin is this page, not the Task.
+    origin = change_origin()
+
     Task.async(fn ->
       Enum.with_index(reordered, fn pipeline, index ->
-        Pipelines.update_pipeline(pipeline, %{priority: (index + 1) * 10}, actor: actor)
+        Pipelines.update_pipeline(pipeline, %{priority: (index + 1) * 10},
+          actor: actor,
+          context: origin
+        )
       end)
     end)
 
@@ -1812,14 +1858,36 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   # the commit. The topic is the tenant's own; the id is still compared, since a
   # tenant switch unsubscribes the old topic and a message sent before that can
   # already be in the mailbox.
-  def handle_info({event, tenant_id}, socket)
+  #
+  # Besides the "Pipelines changed" badge, the list follows the write (spec 061,
+  # `ListChanges`): events are gathered for a moment, then the page reloads once
+  # and marks what someone else changed.
+  def handle_info({event, tenant_id, _id_or_ids, _meta} = message, socket)
       when event in [:pipeline_changed, :pipelines_deleted] do
     if tenant_id == socket.assigns[:tenant_id] do
-      {:noreply, mark_pipelines_changed(socket)}
+      {:noreply, socket |> mark_pipelines_changed() |> ListChanges.enqueue(message)}
     else
       {:noreply, socket}
     end
   end
+
+  # The list is not drawn on the Executions tab: the batch waits, and
+  # handle_params applies it when the Pipelines tab is shown again.
+  def handle_info(:apply_list_changes, %{assigns: %{active_tab: "executions"}} = socket),
+    do: {:noreply, ListChanges.defer(socket)}
+
+  def handle_info(:apply_list_changes, socket) do
+    {:noreply,
+     ListChanges.reload_and_apply(socket,
+       noun: "pipeline",
+       reload: &maybe_load_view/1,
+       visible_ids: &on_page_pipeline_ids/1,
+       tree: &shown_tree/1
+     )}
+  end
+
+  def handle_info(:prune_list_changes, socket),
+    do: {:noreply, ListChanges.handle_prune(socket, DateTime.utc_now())}
 
   def handle_info({:version_restored, _resource_id}, socket) do
     {:noreply, put_flash(socket, :info, "Version restored successfully")}
@@ -2343,6 +2411,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
               Ash.bulk_destroy(pipelines, :destroy, %{},
                 actor: opts.current_user,
                 tenant: opts.tenant_id,
+                context: %{change_origin: opts.liveview_pid},
                 strategy: :stream,
                 return_errors?: true
               )
@@ -2351,6 +2420,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
               Ash.bulk_update(pipelines, :update, %{enabled: action == :enable},
                 actor: opts.current_user,
                 tenant: opts.tenant_id,
+                context: %{change_origin: opts.liveview_pid},
                 strategy: :stream,
                 return_records?: false,
                 return_errors?: true
@@ -2386,10 +2456,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   attr :node_bulk_running, :any, default: MapSet.new()
   attr :ctx, :map, default: %{can_write?: false}
 
+  attr :change_marks, :map,
+    default: %{},
+    doc: "the live list's marks (spec 061), handed to each leaf as its own state"
+
+  # The marks go into each leaf's state, not into `ctx`: every renderer reads
+  # the context, so a mark there would re-send the whole tree; a leaf's state
+  # changes only for the leaf it marks.
   def labels_tree_nodes(assigns) do
     ~H"""
     <.reactive_expandable_tree
-      entries={ReactiveExpandableTree.entries(@nodes, @expanded, @node_bulk_running)}
+      entries={
+        ReactiveExpandableTree.entries(
+          @nodes,
+          @expanded,
+          @node_bulk_running,
+          fn _group -> %{} end,
+          fn item, _expanded? -> %{change_mark: @change_marks[to_string(item.id)]} end
+        )
+      }
       renderer={__MODULE__}
       ctx={@ctx}
       id_prefix="pipelines-tree"
@@ -2483,6 +2568,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       phx-click="toggle_tree_expand"
       phx-value-path={@path}
       data-tree-node="leaf"
+      data-change-row={@item.id}
       data-row-id={@path}
       data-expanded={@expanded? && "true"}
       data-expand-label={@item.name}
@@ -2509,6 +2595,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
             <span class="text-sm text-gray-900 dark:text-white truncate">
               {@item.name}
             </span>
+            <.change_dot id={to_string(@item.id)} mark={@state[:change_mark]} />
             <span
               :if={draft = @ctx[:drafts][to_string(@item.id)]}
               id={"pipeline-tree-draft-#{@item.id}"}
@@ -3308,6 +3395,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     # Before the stream: its rows read the badge when they render.
     |> load_drafts()
     |> stream(:pipelines, expand_rows_for_stream(socket, paginated_pipelines), reset: true)
+    |> assign(:page_pipeline_ids, MapSet.new(paginated_pipelines, &to_string(&1.id)))
     |> assign(:current_page, page)
     |> assign(:total_count, total_count)
     |> assign(:displayed_count, length(paginated_pipelines))
@@ -3376,6 +3464,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   defp assign_empty_pipelines(socket) do
     socket
     |> stream(:pipelines, [], reset: true)
+    |> assign(:page_pipeline_ids, MapSet.new())
     |> assign(:expanded_ids, MapSet.new())
     |> assign(:total_count, 0)
     |> assign(:displayed_count, 0)
@@ -3644,6 +3733,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
               :current_user,
               %{user | current_tenant: tenant, current_tenant_id: tenant.id}
             )
+            |> ListChanges.reset()
             |> assign_pipeline_write_access()
             |> stream(:pipelines, [], reset: true)
             |> maybe_load_view()
@@ -3848,6 +3938,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     |> assign(:selected_pipeline, nil)
     |> push_navigate(to: get_return_path(socket))
   end
+
+  # The live list (spec 061, `ListChanges`). What the page shows: the table's
+  # page, or every pipeline in the tree.
+  defp on_page_pipeline_ids(socket) do
+    case socket.assigns.view_mode do
+      :labels -> MapSet.new(socket.assigns.labels_view_pipelines, &to_string(&1.id))
+      _ -> socket.assigns.page_pipeline_ids
+    end
+  end
+
+  # The labels tree, for the pulse of a collapsed group; nil in the table.
+  defp shown_tree(%{assigns: %{view_mode: :labels, labels_tree: tree}}), do: tree
+  defp shown_tree(_socket), do: nil
+
+  # What a write from this page puts in its changeset context, so the page does
+  # not mark its own change as someone else's (`Changes.Meta`).
+  defp change_origin, do: %{change_origin: self()}
 
   # The pipelines with unsaved edits (feature 055): the table's rows read
   # `@pipeline_drafts`, the tree's leaves the same map in their context.

@@ -2,8 +2,9 @@ defmodule ReactiveProxy.Editing.Kinds.Pipeline do
   @moduledoc """
   Pipelines in an editing session (`Editing.Kind`): `Editing.Document`,
   `Editing.DraftDiff`, the save check of `Pipelines.Validation`, and
-  `{:pipeline_changed, _}` / `{:pipelines_deleted, _}` on
-  `"pipelines:<tenant_id>"` (`Pipelines.Changes.ClearCacheAfterChange`).
+  `{:pipeline_changed, _, id, _}` / `{:pipelines_deleted, _, ids, _}` on
+  `"pipelines:<tenant_id>"` (`Pipelines.Changes.ClearCacheAfterChange`), of
+  which only the session's own pipeline is news.
   """
 
   @behaviour ReactiveProxy.Editing.Kind
@@ -49,9 +50,13 @@ defmodule ReactiveProxy.Editing.Kinds.Pipeline do
   def topic(tenant_id), do: "pipelines:#{tenant_id}"
 
   @impl true
-  def outside({:pipeline_changed, tenant_id}, tenant_id), do: :changed
-  def outside({:pipelines_deleted, tenant_id}, tenant_id), do: :deleted
-  def outside(_message, _tenant_id), do: :other
+  def outside({:pipeline_changed, tenant_id, id, _meta}, tenant_id, id) when is_binary(id),
+    do: :changed
+
+  def outside({:pipelines_deleted, tenant_id, ids, _meta}, tenant_id, id) when is_binary(id),
+    do: if(id in ids, do: :deleted, else: :other)
+
+  def outside(_message, _tenant_id, _id), do: :other
 
   @impl true
   def noun, do: "pipeline"

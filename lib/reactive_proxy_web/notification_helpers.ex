@@ -56,6 +56,25 @@ defmodule ReactiveProxyWeb.NotificationHelpers do
   end
 
   @doc """
+  Show a toast on this page only, without the flash message the `notify_*`
+  helpers also set. For news about other people's work that matters only to
+  whoever is looking at the page now, such as a record another user deleted
+  from an open list (`ReactiveProxyWeb.ListChanges`, spec 061). Nothing is
+  stored and a user on another page is not told. `id:` replaces a toast
+  with the same id in place instead of adding one.
+  """
+  def toast(socket, type, message, opts \\ [])
+      when type in [:success, :error, :info, :warning] do
+    payload =
+      case Keyword.get(opts, :id) do
+        nil -> %{type: Atom.to_string(type), message: message}
+        id -> %{type: Atom.to_string(type), message: message, id: id}
+      end
+
+    push_event(socket, "notification", payload)
+  end
+
+  @doc """
   Renders an Ash error as one human-readable sentence for a flash message.
 
   `ReactiveProxy.ErrorMessage` is the single implementation, shared with the

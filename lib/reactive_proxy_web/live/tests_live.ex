@@ -98,6 +98,9 @@ defmodule ReactiveProxyWeb.TestsLive do
       if connected?(socket) do
         Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "tenant:#{tenant_id}:tests")
 
+        # Every committed test write in the tenant, for the live list (spec 061).
+        if tenant_id, do: Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "tests:#{tenant_id}")
+
         # Live test-execution updates for the Executions tab (batched via
         # StreamBuffer). handle_params activates/deactivates the stream
         # based on the visible tab.
@@ -2017,6 +2020,25 @@ defmodule ReactiveProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
+  # A test written anywhere, after the commit (`"tests:<tenant>"`, spec 061):
+  # the list component gathers it (`ListChanges`). Its gathering and prune
+  # timers fire here, in the LiveView's process, and are handed on the same way.
+  # The tenant is compared because a tenant switch can leave the old tenant's
+  # message in the mailbox.
+  def handle_info({event, tenant_id, _id_or_ids, _meta} = message, socket)
+      when event in [:test_changed, :tests_deleted] do
+    if tenant_id == socket.assigns[:tenant_id],
+      do: send_to_tests_list(socket, list_change: message)
+
+    {:noreply, socket}
+  end
+
+  def handle_info(message, socket)
+      when message in [:apply_list_changes, :prune_list_changes] do
+    send_to_tests_list(socket, list_changes: message)
+    {:noreply, socket}
+  end
+
   # PubSub handler for staleness check from TestStalenessChecker worker
   # Note: This handles background/automated staleness checks and real-time updates from other sources.
   # User-initiated staleness checks go through {:tests_list_staleness_check_complete, ...} which shows notifications.
@@ -2594,6 +2616,14 @@ defmodule ReactiveProxyWeb.TestsLive do
     )
 
     {:noreply, socket}
+  end
+
+  # The list tab on screen, if one is (the component's id names its tab).
+  defp send_to_tests_list(socket, assigns) do
+    active_tab = socket.assigns.active_tab
+
+    if active_tab in @tests_list_tabs,
+      do: send_update(TestsListTab, [id: "tests-list-tab-#{active_tab}"] ++ assigns)
   end
 
   # Private functions
@@ -3452,6 +3482,9 @@ defmodule ReactiveProxyWeb.TestsLive do
               )
 
               Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "tenant:#{tenant.id}:tests")
+
+              Phoenix.PubSub.unsubscribe(ReactiveProxy.PubSub, "tests:#{current_tenant_id}")
+              Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "tests:#{tenant.id}")
             end
 
             socket

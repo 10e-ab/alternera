@@ -10,17 +10,30 @@ defmodule ReactiveProxy.Pipelines.Changes.ClearCacheAfterChange do
   `after_transaction` cache-invalidation pattern in
   `ReactiveProxy.Testing.Test`. The callback still runs before the Ash action
   returns, so callers observe the cleared cache immediately.
+
+  Two broadcasts: `{event, tenant_id, node()}` on the installation-wide
+  `"pipelines:changes"` for `Pipelines.Engine` on every node, and on the
+  tenant's `"pipelines:<tenant_id>"` for the Pipelines page and the editing
+  sessions (spec 061):
+
+    * `{:pipeline_changed, tenant_id, pipeline_id, meta}` after a create or update
+    * `{:pipelines_deleted, tenant_id, [pipeline_id], meta}` after a destroy
+
+  `meta` is a `ReactiveProxy.Changes.Meta`. A failed tenant broadcast is
+  logged and never fails the write.
   """
 
   use Ash.Resource.Change
   require Logger
 
+  alias ReactiveProxy.Changes.Meta
   alias ReactiveProxy.Pipelines
+
   @impl true
-  def change(changeset, _opts, _context) do
+  def change(changeset, _opts, context) do
     Ash.Changeset.after_transaction(changeset, fn
       changeset, {:ok, record} = result ->
-        clear_cache(changeset, record)
+        clear_cache(changeset, record, context)
         result
 
       _changeset, {:error, _error} = result ->
@@ -28,7 +41,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ClearCacheAfterChange do
     end)
   end
 
-  defp clear_cache(changeset, record) do
+  defp clear_cache(changeset, record, context) do
     tenant_id = record.tenant_id
 
     if tenant_id do
@@ -67,15 +80,31 @@ defmodule ReactiveProxy.Pipelines.Changes.ClearCacheAfterChange do
           :ok
       end
 
-      # The tenant's own topic carries the same event for the pipelines page. A
-      # page subscribed to the global topic above received every write of every
-      # tenant only to discard it, so a 1,000-pipeline import in one tenant reached
-      # every open pipelines page in the installation 1,000 times.
-      Phoenix.PubSub.broadcast(
-        ReactiveProxy.PubSub,
-        "pipelines:#{tenant_id}",
-        {event_type, tenant_id}
-      )
+      # The tenant's own topic carries the same event for the pipelines page
+      # and the editing sessions, with the pipeline's id and who wrote it from
+      # where (`Changes.Meta`). A page subscribed to the global topic above
+      # received every write of every tenant only to discard it, so a
+      # 1,000-pipeline import in one tenant reached every open pipelines page in
+      # the installation 1,000 times.
+      broadcast_to_tenant(changeset, record, event_type, context)
+    end
+  end
+
+  defp broadcast_to_tenant(changeset, record, event_type, context) do
+    meta = Meta.from_changeset(changeset, record, actor: context.actor)
+
+    message =
+      case event_type do
+        :pipelines_deleted -> {:pipelines_deleted, record.tenant_id, [record.id], meta}
+        :pipeline_changed -> {:pipeline_changed, record.tenant_id, record.id, meta}
+      end
+
+    case Phoenix.PubSub.broadcast(ReactiveProxy.PubSub, "pipelines:#{record.tenant_id}", message) do
+      :ok ->
+        :ok
+
+      {:error, error} ->
+        Logger.error("Failed to broadcast a change of pipeline #{record.id}: #{inspect(error)}")
     end
   end
 end

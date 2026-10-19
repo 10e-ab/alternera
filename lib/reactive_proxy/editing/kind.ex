@@ -37,11 +37,19 @@ defmodule ReactiveProxy.Editing.Kind do
   @doc "Whether `error` is the action's stale-write refusal."
   @callback stale?(term()) :: boolean()
 
-  @doc "The topic `{changed, tenant_id}` and `{deleted, tenant_id}` messages arrive on."
+  @doc """
+  The topic the kind's change events arrive on
+  (`{changed, tenant_id, id, meta}`, `{deleted, tenant_id, [id], meta}`).
+  """
   @callback topic(tenant_id :: String.t()) :: String.t()
 
-  @doc "What a message on `topic/1` says: `:changed`, `:deleted` or `:other`."
-  @callback outside(message :: term(), tenant_id :: String.t()) :: :changed | :deleted | :other
+  @doc """
+  What a message on `topic/1` says about the stored record `record_id`
+  (nil for a document not saved yet): `:changed`, `:deleted`, or `:other`
+  for anything else, another record's write included.
+  """
+  @callback outside(message :: term(), tenant_id :: String.t(), record_id :: String.t() | nil) ::
+              :changed | :deleted | :other
 
   @doc ~s|The noun the activity log and messages use ("pipeline", "test").|
   @callback noun() :: String.t()

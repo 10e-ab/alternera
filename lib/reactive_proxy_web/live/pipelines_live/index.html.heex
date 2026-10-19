@@ -288,314 +288,349 @@
           </button>
         </div>
 
-        <%!-- Labels Tree View --%>
-        <div
-          :if={@view_mode == :labels}
-          id="pipelines-labels-view"
-          phx-hook="TreeRecursiveToggle"
-          class="space-y-1"
-          data-palette-section="Labels View"
-        >
-          <%= if @labels_tree == [] do %>
-            <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg text-center py-12 px-4">
-              <.icon name="hero-tag" class="mx-auto h-12 w-12 text-gray-400" />
-              <h3 class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">
-                No labeled pipelines
-              </h3>
-              <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
-                Pipelines with labels will appear here grouped by label keys.
-              </p>
-            </div>
-          <% else %>
-            <.labels_tree_nodes
-              nodes={@labels_tree}
-              expanded={@labels_expanded}
-              node_bulk_running={@node_bulk_running}
-              ctx={@pipelines_tree_ctx}
-            />
-          <% end %>
+        <%!-- Other people's writes (spec 061): changes the page does not show. --%>
+        <div :if={@off_page_changes != %{}} class="mb-2">
+          <.list_change_chip
+            id="pipelines-off-page"
+            changes={@off_page_changes}
+            noun="pipeline"
+            href={&editor_path(@current_uri, "/pipelines/#{&1}/edit")}
+            dismiss="dismiss_off_page_changes"
+          />
         </div>
 
-        <%!-- Pipelines Table --%>
-        <div :if={@view_mode == :table} data-palette-section="Pipelines">
-          <.reactive_expandable_table
-            id="pipelines-table"
-            rows={@streams.pipelines}
-            row_id={fn pipeline -> pipeline.id end}
-            row_label={fn pipeline -> pipeline.name end}
-            empty_message={
-              if @can_write_pipelines,
-                do: "No pipelines found. Create a new pipeline to get started.",
-                else: "No pipelines found."
-            }
-            sort_field={@sort_field}
-            sort_direction={@sort_direction}
-            sort_event="sort"
-            expanded_ids={@expanded_ids}
-            expand_event="toggle_expand"
+        <%!-- ListChangeMarks pulses what another user changed and reports a
+             seen dot; it wraps both views (the tree has its own hook). --%>
+        <div id="pipelines-list-changes" phx-hook="ListChangeMarks">
+          <%!-- Labels Tree View --%>
+          <div
+            :if={@view_mode == :labels}
+            id="pipelines-labels-view"
+            phx-hook="TreeRecursiveToggle"
+            class="space-y-1"
+            data-palette-section="Labels View"
           >
-            <:col :let={pipeline} label="Name / Description" field={:name} sortable={true}>
-              <div class="text-sm font-medium text-gray-900 dark:text-white truncate">
-                {pipeline.name}
-                <%!-- Unsaved edits (feature 055). A literal span: a stream row. --%>
-                <span
-                  :if={draft = @pipeline_drafts[to_string(pipeline.id)]}
-                  id={"pipeline-draft-#{pipeline.id}"}
-                  title={draft_title(draft)}
-                  class="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+            <%= if @labels_tree == [] do %>
+              <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg text-center py-12 px-4">
+                <.icon name="hero-tag" class="mx-auto h-12 w-12 text-gray-400" />
+                <h3 class="mt-2 text-sm font-semibold text-gray-900 dark:text-white">
+                  No labeled pipelines
+                </h3>
+                <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+                  Pipelines with labels will appear here grouped by label keys.
+                </p>
+              </div>
+            <% else %>
+              <.labels_tree_nodes
+                nodes={@labels_tree}
+                expanded={@labels_expanded}
+                node_bulk_running={@node_bulk_running}
+                ctx={@pipelines_tree_ctx}
+                change_marks={@change_marks}
+              />
+            <% end %>
+          </div>
+
+          <%!-- Pipelines Table --%>
+          <div :if={@view_mode == :table} data-palette-section="Pipelines">
+            <.reactive_expandable_table
+              id="pipelines-table"
+              rows={@streams.pipelines}
+              row_id={fn pipeline -> pipeline.id end}
+              row_label={fn pipeline -> pipeline.name end}
+              empty_message={
+                if @can_write_pipelines,
+                  do: "No pipelines found. Create a new pipeline to get started.",
+                  else: "No pipelines found."
+              }
+              sort_field={@sort_field}
+              sort_direction={@sort_direction}
+              sort_event="sort"
+              expanded_ids={@expanded_ids}
+              expand_event="toggle_expand"
+            >
+              <:col :let={pipeline} label="Name / Description" field={:name} sortable={true}>
+                <div
+                  class="text-sm font-medium text-gray-900 dark:text-white truncate"
+                  data-change-row={pipeline.id}
                 >
-                  Draft
-                </span>
-                <%!-- Asks in place, client-side: a stream row keeps no
+                  {pipeline.name}
+                  <%!-- Changed by someone else (spec 061, ListChangeMarks). A
+                     literal span rather than <.change_dot>: a stream row. --%>
+                  <span
+                    :if={mark = @change_marks[to_string(pipeline.id)]}
+                    class="list-change-dot ml-1.5 align-middle"
+                    data-change-id={pipeline.id}
+                    data-change-text={mark.text}
+                    data-change-at={DateTime.to_iso8601(mark.at)}
+                    title={mark.text}
+                    aria-label={mark.text}
+                  ></span>
+                  <%!-- Unsaved edits (feature 055). A literal span: a stream row. --%>
+                  <span
+                    :if={draft = @pipeline_drafts[to_string(pipeline.id)]}
+                    id={"pipeline-draft-#{pipeline.id}"}
+                    title={draft_title(draft)}
+                    class="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+                  >
+                    Draft
+                  </span>
+                  <%!-- Asks in place, client-side: a stream row keeps no
                      server state, and data-confirm is cancelled at once by
                      a browser that suppresses dialogs. --%>
-                <button
-                  :if={@can_write_pipelines and @pipeline_drafts[to_string(pipeline.id)]}
-                  type="button"
-                  id={"pipeline-discard-draft-#{pipeline.id}"}
-                  phx-click={
-                    JS.hide()
-                    |> JS.show(
-                      to: "#pipeline-discard-draft-#{pipeline.id}-ask",
-                      display: "inline-flex"
-                    )
-                  }
-                  data-no-expand
-                  class="ml-1 text-xs text-gray-500 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400 underline"
-                >
-                  Discard
-                </button>
-                <span
-                  :if={@can_write_pipelines and @pipeline_drafts[to_string(pipeline.id)]}
-                  id={"pipeline-discard-draft-#{pipeline.id}-ask"}
-                  data-no-expand
-                  class="hidden ml-1 items-center gap-1 text-xs font-normal text-gray-700 dark:text-gray-300"
-                >
-                  Discard?
                   <button
+                    :if={@can_write_pipelines and @pipeline_drafts[to_string(pipeline.id)]}
                     type="button"
-                    id={"pipeline-discard-draft-#{pipeline.id}-confirm"}
-                    phx-click="discard_draft"
-                    phx-value-id={pipeline.id}
-                    data-no-expand
-                    class="font-medium text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 underline"
-                  >
-                    Yes
-                  </button>
-                  ·
-                  <button
-                    type="button"
-                    id={"pipeline-discard-draft-#{pipeline.id}-cancel"}
+                    id={"pipeline-discard-draft-#{pipeline.id}"}
                     phx-click={
-                      JS.hide(to: "#pipeline-discard-draft-#{pipeline.id}-ask")
-                      |> JS.show(to: "#pipeline-discard-draft-#{pipeline.id}", display: "inline")
+                      JS.hide()
+                      |> JS.show(
+                        to: "#pipeline-discard-draft-#{pipeline.id}-ask",
+                        display: "inline-flex"
+                      )
                     }
                     data-no-expand
-                    class="text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-100 underline"
+                    class="ml-1 text-xs text-gray-500 hover:text-red-600 dark:text-gray-400 dark:hover:text-red-400 underline"
                   >
-                    No
+                    Discard
                   </button>
-                </span>
-              </div>
-              <div
-                :if={pipeline.description}
-                class="text-xs text-gray-500 dark:text-gray-300 mt-1 truncate"
-              >
-                {pipeline.description}
-              </div>
-              <.pipeline_steps_badges pipeline={pipeline} />
-            </:col>
-            <:col
-              :let={pipeline}
-              label="Pattern"
-              field={:host_pattern}
-              sortable={true}
-              class="hidden lg:block"
-            >
-              <code class="text-xs dark:bg-gray-700 px-2 py-1 rounded truncate block">
-                {pipeline.host_pattern}
-              </code>
-            </:col>
-            <:col
-              :let={pipeline}
-              label="Priority"
-              field={:priority}
-              sortable={true}
-              class="hidden sm:block w-28"
-            >
-              <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200">
-                {pipeline.priority}
-              </span>
-            </:col>
-            <:col
-              :let={pipeline}
-              label="Status"
-              field={:enabled}
-              sortable={true}
-              class="hidden sm:block w-24"
-            >
-              <%!-- Read-only for a member who may not write pipelines: the same
-                   badge without the click. --%>
-              <span
-                :if={not @can_write_pipelines}
-                id={"pipeline-status-#{pipeline.id}"}
-                class={[
-                  "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium select-none",
-                  if(pipeline.enabled,
-                    do: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
-                    else: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200"
-                  )
-                ]}
-              >
-                {if pipeline.enabled, do: "Enabled", else: "Disabled"}
-              </span>
-              <.link
-                :if={@can_write_pipelines}
-                id={"pipeline-status-toggle-#{pipeline.id}"}
-                phx-click="toggle_enabled"
-                phx-value-pipeline_id={pipeline.id}
-                data-no-expand
-                aria-label={
-                  if pipeline.enabled,
-                    do: "Disable pipeline: #{pipeline.name}",
-                    else: "Enable pipeline: #{pipeline.name}"
-                }
-                class={[
-                  "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium cursor-pointer transition-colors select-none",
-                  if(pipeline.enabled,
-                    do:
-                      "bg-green-100 text-green-800 hover:bg-green-200 dark:bg-green-900 dark:text-green-200 dark:hover:bg-green-800",
-                    else:
-                      "bg-gray-100 text-gray-800 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
-                  )
-                ]}
-              >
-                {if pipeline.enabled, do: "Enabled", else: "Disabled"}
-              </.link>
-            </:col>
-            <:col
-              :let={pipeline}
-              label="Pivot"
-              class="hidden md:block w-30"
-            >
-              <%!-- Literal spans rather than <.icon>: this renders inside a
-                   stream row, where a static class is shared across the diff. --%>
-              <%= case ReactiveProxy.Pipelines.Flow.pivot_kind(Map.get(pipeline, :implementation)) do %>
-                <% :continue -> %>
-                  <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
-                    <span class="hero-arrow-right h-3 w-3 mr-1" /> Continue
-                  </span>
-                <% :upstream -> %>
-                  <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">
-                    <span class="hero-arrow-up-right h-3 w-3 mr-1" /> Upstream
-                  </span>
-                <% nil -> %>
-                  <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">
-                    <span class="hero-stop h-3 w-3 mr-1" /> Own steps
-                  </span>
-              <% end %>
-            </:col>
-            <:expanded :let={pipeline}>
-              <%!-- Actions Menu - top-right inside the expanded panel --%>
-              <div class="flex justify-end mb-2">
-                <div
-                  class="relative actions-dropdown"
-                  data-palette-section="Actions"
-                  data-palette-scope={pipeline.name}
-                  id={"pipeline_actions_dropdown_#{pipeline.id}"}
-                  phx-hook="ActionsDropdown"
-                  phx-click-away={JS.add_class("hidden", to: {:inner, "[data-actions-menu]"})}
-                  data-no-expand
-                >
-                  <button
-                    type="button"
+                  <span
+                    :if={@can_write_pipelines and @pipeline_drafts[to_string(pipeline.id)]}
+                    id={"pipeline-discard-draft-#{pipeline.id}-ask"}
                     data-no-expand
-                    data-actions-trigger
-                    aria-haspopup="true"
-                    aria-expanded="false"
-                    class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
+                    class="hidden ml-1 items-center gap-1 text-xs font-normal text-gray-700 dark:text-gray-300"
                   >
-                    <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
-                    <span class="ml-1">Actions</span>
-                  </button>
-
+                    Discard?
+                    <button
+                      type="button"
+                      id={"pipeline-discard-draft-#{pipeline.id}-confirm"}
+                      phx-click="discard_draft"
+                      phx-value-id={pipeline.id}
+                      data-no-expand
+                      class="font-medium text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 underline"
+                    >
+                      Yes
+                    </button>
+                    ·
+                    <button
+                      type="button"
+                      id={"pipeline-discard-draft-#{pipeline.id}-cancel"}
+                      phx-click={
+                        JS.hide(to: "#pipeline-discard-draft-#{pipeline.id}-ask")
+                        |> JS.show(
+                          to: "#pipeline-discard-draft-#{pipeline.id}",
+                          display: "inline"
+                        )
+                      }
+                      data-no-expand
+                      class="text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-100 underline"
+                    >
+                      No
+                    </button>
+                  </span>
+                </div>
+                <div
+                  :if={pipeline.description}
+                  class="text-xs text-gray-500 dark:text-gray-300 mt-1 truncate"
+                >
+                  {pipeline.description}
+                </div>
+                <.pipeline_steps_badges pipeline={pipeline} />
+              </:col>
+              <:col
+                :let={pipeline}
+                label="Pattern"
+                field={:host_pattern}
+                sortable={true}
+                class="hidden lg:block"
+              >
+                <code class="text-xs dark:bg-gray-700 px-2 py-1 rounded truncate block">
+                  {pipeline.host_pattern}
+                </code>
+              </:col>
+              <:col
+                :let={pipeline}
+                label="Priority"
+                field={:priority}
+                sortable={true}
+                class="hidden sm:block w-28"
+              >
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200">
+                  {pipeline.priority}
+                </span>
+              </:col>
+              <:col
+                :let={pipeline}
+                label="Status"
+                field={:enabled}
+                sortable={true}
+                class="hidden sm:block w-24"
+              >
+                <%!-- Read-only for a member who may not write pipelines: the same
+                   badge without the click. --%>
+                <span
+                  :if={not @can_write_pipelines}
+                  id={"pipeline-status-#{pipeline.id}"}
+                  class={[
+                    "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium select-none",
+                    if(pipeline.enabled,
+                      do: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200",
+                      else: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200"
+                    )
+                  ]}
+                >
+                  {if pipeline.enabled, do: "Enabled", else: "Disabled"}
+                </span>
+                <.link
+                  :if={@can_write_pipelines}
+                  id={"pipeline-status-toggle-#{pipeline.id}"}
+                  phx-click="toggle_enabled"
+                  phx-value-pipeline_id={pipeline.id}
+                  data-no-expand
+                  aria-label={
+                    if pipeline.enabled,
+                      do: "Disable pipeline: #{pipeline.name}",
+                      else: "Enable pipeline: #{pipeline.name}"
+                  }
+                  class={[
+                    "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium cursor-pointer transition-colors select-none",
+                    if(pipeline.enabled,
+                      do:
+                        "bg-green-100 text-green-800 hover:bg-green-200 dark:bg-green-900 dark:text-green-200 dark:hover:bg-green-800",
+                      else:
+                        "bg-gray-100 text-gray-800 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
+                    )
+                  ]}
+                >
+                  {if pipeline.enabled, do: "Enabled", else: "Disabled"}
+                </.link>
+              </:col>
+              <:col
+                :let={pipeline}
+                label="Pivot"
+                class="hidden md:block w-30"
+              >
+                <%!-- Literal spans rather than <.icon>: this renders inside a
+                   stream row, where a static class is shared across the diff. --%>
+                <%= case ReactiveProxy.Pipelines.Flow.pivot_kind(Map.get(pipeline, :implementation)) do %>
+                  <% :continue -> %>
+                    <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200">
+                      <span class="hero-arrow-right h-3 w-3 mr-1" /> Continue
+                    </span>
+                  <% :upstream -> %>
+                    <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">
+                      <span class="hero-arrow-up-right h-3 w-3 mr-1" /> Upstream
+                    </span>
+                  <% nil -> %>
+                    <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">
+                      <span class="hero-stop h-3 w-3 mr-1" /> Own steps
+                    </span>
+                <% end %>
+              </:col>
+              <:expanded :let={pipeline}>
+                <%!-- Actions Menu - top-right inside the expanded panel --%>
+                <div class="flex justify-end mb-2">
                   <div
-                    data-actions-menu
-                    class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
+                    class="relative actions-dropdown"
+                    data-palette-section="Actions"
+                    data-palette-scope={pipeline.name}
+                    id={"pipeline_actions_dropdown_#{pipeline.id}"}
+                    phx-hook="ActionsDropdown"
+                    phx-click-away={JS.add_class("hidden", to: {:inner, "[data-actions-menu]"})}
+                    data-no-expand
                   >
-                    <div class="py-1">
-                      <button
-                        :if={@can_write_pipelines}
-                        id={"pipeline-menu-toggle-#{pipeline.id}"}
-                        type="button"
-                        data-no-expand
-                        phx-click="toggle_enabled"
-                        phx-value-pipeline_id={pipeline.id}
-                        class="rp-menu-item"
-                      >
-                        <.icon
-                          name={
-                            if pipeline.enabled, do: "hero-pause-circle", else: "hero-play-circle"
-                          }
-                          class={[
-                            "w-4 h-4 mr-2",
-                            pipeline.enabled && "text-yellow-600 dark:text-yellow-400",
-                            !pipeline.enabled && "text-green-600 dark:text-green-400"
-                          ]}
-                        />
-                        <span>{if pipeline.enabled, do: "Disable", else: "Enable"}</span>
-                      </button>
-                      <button
-                        type="button"
-                        data-no-expand
-                        phx-click="test_pipeline"
-                        phx-value-id={pipeline.id}
-                        class="rp-menu-item"
-                      >
-                        <.icon
-                          name="hero-beaker"
-                          class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400"
-                        />
-                        <span>Match tester</span>
-                      </button>
-                      <.link
-                        id={"pipeline-menu-edit-#{pipeline.id}"}
-                        patch={editor_path(@current_uri, ~p"/pipelines/#{pipeline}/edit")}
-                        data-no-expand
-                        class="rp-menu-item"
-                      >
-                        <.icon
-                          name={if @can_write_pipelines, do: "hero-pencil", else: "hero-eye"}
-                          class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400"
-                        />
-                        <span>{if @can_write_pipelines, do: "Edit", else: "View"}</span>
-                      </.link>
-                      <button
-                        :if={@can_write_pipelines}
-                        id={"pipeline-menu-delete-#{pipeline.id}"}
-                        type="button"
-                        data-no-expand
-                        phx-click="delete"
-                        phx-value-id={pipeline.id}
-                        data-confirm="Are you sure you want to delete this pipeline?"
-                        class="w-full text-left px-4 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
-                      >
-                        <.icon name="hero-trash" class="w-4 h-4 mr-2" />
-                        <span>Delete</span>
-                      </button>
+                    <button
+                      type="button"
+                      data-no-expand
+                      data-actions-trigger
+                      aria-haspopup="true"
+                      aria-expanded="false"
+                      class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-gray-200 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded-md shadow-sm"
+                    >
+                      <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
+                      <span class="ml-1">Actions</span>
+                    </button>
+
+                    <div
+                      data-actions-menu
+                      class="hidden absolute right-0 mt-2 w-56 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black ring-opacity-5 divide-y divide-gray-100 dark:divide-gray-700 z-50"
+                    >
+                      <div class="py-1">
+                        <button
+                          :if={@can_write_pipelines}
+                          id={"pipeline-menu-toggle-#{pipeline.id}"}
+                          type="button"
+                          data-no-expand
+                          phx-click="toggle_enabled"
+                          phx-value-pipeline_id={pipeline.id}
+                          class="rp-menu-item"
+                        >
+                          <.icon
+                            name={
+                              if pipeline.enabled,
+                                do: "hero-pause-circle",
+                                else: "hero-play-circle"
+                            }
+                            class={[
+                              "w-4 h-4 mr-2",
+                              pipeline.enabled && "text-yellow-600 dark:text-yellow-400",
+                              !pipeline.enabled && "text-green-600 dark:text-green-400"
+                            ]}
+                          />
+                          <span>{if pipeline.enabled, do: "Disable", else: "Enable"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-no-expand
+                          phx-click="test_pipeline"
+                          phx-value-id={pipeline.id}
+                          class="rp-menu-item"
+                        >
+                          <.icon
+                            name="hero-beaker"
+                            class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400"
+                          />
+                          <span>Match tester</span>
+                        </button>
+                        <.link
+                          id={"pipeline-menu-edit-#{pipeline.id}"}
+                          patch={editor_path(@current_uri, ~p"/pipelines/#{pipeline}/edit")}
+                          data-no-expand
+                          class="rp-menu-item"
+                        >
+                          <.icon
+                            name={if @can_write_pipelines, do: "hero-pencil", else: "hero-eye"}
+                            class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400"
+                          />
+                          <span>{if @can_write_pipelines, do: "Edit", else: "View"}</span>
+                        </.link>
+                        <button
+                          :if={@can_write_pipelines}
+                          id={"pipeline-menu-delete-#{pipeline.id}"}
+                          type="button"
+                          data-no-expand
+                          phx-click="delete"
+                          phx-value-id={pipeline.id}
+                          data-confirm="Are you sure you want to delete this pipeline?"
+                          class="w-full text-left px-4 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center"
+                        >
+                          <.icon name="hero-trash" class="w-4 h-4 mr-2" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
 
-              <%!-- Details Content --%>
-              <.pipeline_details
-                pipeline={pipeline}
-                tenant_id={@tenant_id}
-                current_user={@current_user}
-              />
-            </:expanded>
-          </.reactive_expandable_table>
+                <%!-- Details Content --%>
+                <.pipeline_details
+                  pipeline={pipeline}
+                  tenant_id={@tenant_id}
+                  current_user={@current_user}
+                />
+              </:expanded>
+            </.reactive_expandable_table>
+          </div>
         </div>
 
         <.reactive_pagination
