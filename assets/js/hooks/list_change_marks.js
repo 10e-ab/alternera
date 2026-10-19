@@ -37,12 +37,23 @@ function drawn(el) {
   return el && el.getClientRects().length > 0;
 }
 
+// The pending class removal of each pulsing element: a second pulse within
+// PULSE_MS clears the first one's, which would cut the new animation short.
+const pulseTimers = new WeakMap();
+
 function pulse(el) {
+  clearTimeout(pulseTimers.get(el));
   el.classList.remove(PULSE_CLASS);
   // Restart the animation when the same row pulses again.
   void el.offsetWidth;
   el.classList.add(PULSE_CLASS);
-  setTimeout(() => el.classList.remove(PULSE_CLASS), PULSE_MS);
+  pulseTimers.set(
+    el,
+    setTimeout(() => {
+      el.classList.remove(PULSE_CLASS);
+      pulseTimers.delete(el);
+    }, PULSE_MS)
+  );
 }
 
 export default {
