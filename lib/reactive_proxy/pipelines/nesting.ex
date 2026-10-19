@@ -244,7 +244,9 @@ defmodule ReactiveProxy.Pipelines.Nesting do
   defp enabled?(pipeline), do: Map.get(pipeline, :enabled) != false
 
   # Whether `candidate` comes after `wrapper` in the cascade: a higher
-  # priority number, or the same and a later name; never itself.
+  # priority number, or the same and a later name; never itself. A stored
+  # priority is never nil (default 100); the default only covers a map
+  # built in code.
   defp after?(candidate, wrapper) do
     not same?(candidate, wrapper) and order(candidate) > order(wrapper)
   end

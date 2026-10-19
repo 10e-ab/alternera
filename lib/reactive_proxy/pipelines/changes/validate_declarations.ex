@@ -36,6 +36,10 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
       for each endpoint that matches it and does not provide a required
       value.
 
+  The checks against the tenant read its other pipelines once per save
+  (as the Call checks do), so a save of a wrapper costs one read of the
+  tenant's pipelines however many endpoints it has.
+
   An import is not checked against callers or the tenant's other
   pipelines: they land after it.
 

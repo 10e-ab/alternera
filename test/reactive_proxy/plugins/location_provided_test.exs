@@ -81,5 +81,9 @@ defmodule ReactiveProxy.Plugins.LocationProvidedTest do
 
       assert Template.resolve("db is ${provided.health.db}", view) == "db is up"
     end
+
+    test "reads nothing when no value was provided" do
+      assert Template.resolve("[${provided.health}]", Location.empty_view()) == "[]"
+    end
   end
 end
