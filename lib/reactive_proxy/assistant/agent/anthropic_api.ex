@@ -65,6 +65,21 @@ defmodule ReactiveProxy.Assistant.Agent.AnthropicApi do
   end
 
   @impl true
+  def list_models(%{api_key: key}) when key in [nil, ""] do
+    Logger.error("[Assistant] Anthropic models listed with no API key")
+    {:error, :no_key}
+  end
+
+  def list_models(config) do
+    url =
+      String.trim_trailing(present(config[:base_url]) || @default_base_url, "/") <> "/v1/models"
+
+    Sse.get_model_ids(url, [{"x-api-key", config.api_key}, {"anthropic-version", @version}],
+      params: [limit: 1000]
+    )
+  end
+
+  @impl true
   def answer(%{api_key: key}, _request, _on_text) when key in [nil, ""] do
     Logger.error("[Assistant] Anthropic API called with no API key")
     {:error, :no_key}

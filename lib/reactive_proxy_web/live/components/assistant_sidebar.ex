@@ -82,6 +82,7 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
     |> assign(:turn_id, nil)
     |> assign(:streamed_text, "")
     |> assign(:pending, nil)
+    |> assign(:next_model, nil)
     |> assign(:drafts, [])
     |> assign(:notice, nil)
   end
@@ -307,6 +308,7 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
   defp ensure_conversation(%{assigns: %{conversation: nil}} = socket, page_context) do
     user = socket.assigns.current_user
     tenant_id = page_context.tenant_id || user.current_tenant_id
+    next_model = socket.assigns.next_model
 
     case Conversations.start(user, tenant_id) do
       {:ok, conversation} ->
@@ -314,6 +316,7 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
           socket
           |> assign(:conversations, [conversation | socket.assigns.conversations])
           |> show(conversation)
+          |> apply_next_model(next_model)
 
         if socket.assigns.server, do: {:ok, socket}, else: {:error, :not_opened, socket}
 
@@ -331,6 +334,27 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
       # The server stopped (a crash): open it again and catch up.
       socket = show(socket, socket.assigns.conversation)
       if socket.assigns.server, do: {:ok, socket}, else: {:error, :not_opened, socket}
+    end
+  end
+
+  # A model picked before the conversation existed (`show/2` resets the
+  # assigns, so the caller read it first).
+  defp apply_next_model(socket, nil), do: socket
+  defp apply_next_model(%{assigns: %{server: nil}} = socket, _model), do: socket
+
+  defp apply_next_model(socket, model) do
+    %{server: server, current_user: user} = socket.assigns
+
+    case ConversationServer.set_model(server, user, model) do
+      :ok ->
+        socket
+
+      {:error, reason} ->
+        Logger.warning(
+          "[Assistant] picked model #{inspect(model)} not applied: #{inspect(reason)}"
+        )
+
+        assign(socket, :notice, {:error, "The model could not be set; the default is used."})
     end
   end
 
@@ -385,6 +409,51 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
 
     if socket.assigns.server,
       do: ConversationServer.dismiss_draft(socket.assigns.server, kind, id)
+
+    {:noreply, socket}
+  end
+
+  # Before the first message there is no conversation yet: the pick is
+  # kept and applied when the first message starts it.
+  def handle_event("set_model", %{"model" => model}, %{assigns: %{conversation: nil}} = socket),
+    do: {:noreply, assign(socket, :next_model, if(model == "", do: nil, else: model))}
+
+  def handle_event("set_model", %{"model" => model}, socket) do
+    %{server: server, current_user: user} = socket.assigns
+
+    socket =
+      case server && ConversationServer.set_model(server, user, model) do
+        :ok ->
+          socket
+
+        {:error, reason} ->
+          Logger.warning("[Assistant] model not changed: #{inspect(reason)}")
+          assign(socket, :notice, {:error, "The model could not be changed."})
+
+        nil ->
+          socket
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("clear_context", _params, socket) do
+    socket =
+      case socket.assigns.server &&
+             ConversationServer.clear_context(socket.assigns.server, socket.assigns.current_user) do
+        :ok ->
+          socket
+
+        {:error, :turn_in_progress} ->
+          assign(socket, :notice, :busy)
+
+        {:error, reason} ->
+          Logger.warning("[Assistant] context not cleared: #{inspect(reason)}")
+          assign(socket, :notice, {:error, "The context could not be cleared."})
+
+        nil ->
+          socket
+      end
 
     {:noreply, socket}
   end
@@ -529,6 +598,43 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
               {Backends.label(@conversation.backend)}
             </span>
           </div>
+          <div class="mt-1 flex items-center gap-3 min-w-0">
+            <span
+              :if={context_usage(@messages)}
+              id="assistant-context"
+              title={context_title(context_usage(@messages))}
+              class="shrink-0 tabular-nums"
+            >
+              {context_label(context_usage(@messages))}
+            </span>
+            <.model_picker
+              backend={@conversation.backend}
+              value={@conversation.model}
+              myself={@myself}
+            />
+            <.reactive_button
+              :if={@turn_id == nil and @messages != []}
+              type="button"
+              id="assistant-clear-context"
+              size="sm"
+              phx-click="clear_context"
+              phx-target={@myself}
+              title="The agent forgets this conversation so far; the messages stay"
+              class="shrink-0"
+            >
+              <.icon name="hero-arrow-path" class="w-3 h-3 mr-1" /> Clear context
+            </.reactive_button>
+            <%!-- Untargeted: the LiveView's hook saves it on the user and
+                 replaces @current_user, as the sidebar's open state. --%>
+            <.reactive_checkbox
+              id="assistant-show-tools"
+              name="assistant_show_tools"
+              label="Show tool calls"
+              checked={@current_user.assistant_show_tools}
+              phx-click="assistant_toggle_tools"
+              class="ml-auto shrink-0 [&_span]:text-xs [&_span]:font-normal"
+            />
+          </div>
         </div>
 
         <ul
@@ -575,6 +681,20 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
         </ul>
 
         <div id="assistant-transcript" class="flex-1 overflow-y-auto px-4 py-3 space-y-3 text-sm">
+          <div
+            :if={@conversation == nil and Backends.for_user(@current_user)}
+            id="assistant-new-heading"
+            class="flex items-center gap-3 text-xs text-gray-600 dark:text-gray-300"
+          >
+            <span class="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-800">
+              {Backends.label(Backends.for_user(@current_user))}
+            </span>
+            <.model_picker
+              backend={Backends.for_user(@current_user)}
+              value={@next_model}
+              myself={@myself}
+            />
+          </div>
           <p
             :if={@conversation == nil}
             id="assistant-empty"
@@ -584,7 +704,7 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
             works through the proxy's own tools at your role in the current tenant.
           </p>
 
-          <%= for row <- @messages, show_row?(row, @pending) do %>
+          <%= for row <- @messages, show_row?(row, @pending, @current_user.assistant_show_tools) do %>
             <.transcript_row row={row} tenant_id={@conversation && @conversation.tenant_id} />
           <% end %>
 
@@ -594,9 +714,9 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
             phx-hook="AssistantTranscript"
             phx-update="ignore"
             data-turn={@turn_id}
-            class="whitespace-pre-wrap text-gray-900 dark:text-gray-100 empty:hidden"
+            class="assistant-markdown text-gray-900 dark:text-gray-100 empty:hidden"
           >
-            {@streamed_text}
+            {if @streamed_text != "", do: Markdown.to_html(@streamed_text, @conversation.tenant_id)}
           </div>
 
           <.permission_card :if={@pending} card={@pending} myself={@myself} />
@@ -664,8 +784,92 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
   end
 
   # The open card stands in for its own row.
-  defp show_row?(%{kind: :permission, id: id}, %{message_id: id}), do: false
-  defp show_row?(_row, _pending), do: true
+  attr :backend, :string, required: true
+  attr :value, :string, default: nil
+  attr :myself, :any, required: true
+
+  # The model a conversation uses: shown for the backend whenever the
+  # installation lists models for it.
+  defp model_picker(assigns) do
+    ~H"""
+    <.form
+      :if={Backends.models(@backend) != []}
+      for={%{}}
+      id="assistant-model-form"
+      phx-change="set_model"
+      phx-target={@myself}
+      class="shrink-0 [&_label]:sr-only"
+    >
+      <.reactive_select
+        id="assistant-model"
+        name="model"
+        label="Model"
+        value={@value || ""}
+        options={model_options(@backend)}
+        class="py-0.5 text-xs"
+      />
+    </.form>
+    """
+  end
+
+  defp model_options(backend) do
+    [
+      {"", "Default (#{Backends.default_model_label(backend)})"}
+      | Enum.map(Backends.models(backend), &{&1, &1})
+    ]
+  end
+
+  # How full the context was at the end of the latest turn that reported it,
+  # nothing once the context was cleared since (`ConversationServer` records it on the `:result` row; a row read back
+  # from the database has string keys).
+  defp context_usage(messages) do
+    messages
+    |> Enum.reverse()
+    |> Enum.take_while(&(&1.kind != :context_cleared))
+    |> Enum.find_value(fn
+      %{kind: :result, stats: %{} = stats} ->
+        case stat(stats, :context_tokens) do
+          tokens when is_integer(tokens) -> {tokens, stat(stats, :context_window)}
+          _ -> nil
+        end
+
+      _row ->
+        nil
+    end)
+  end
+
+  defp stat(stats, key), do: Map.get(stats, key, Map.get(stats, Atom.to_string(key)))
+
+  defp context_label({tokens, window}) when is_integer(window) and window > 0,
+    do: "Context #{round(tokens * 100 / window)}%"
+
+  defp context_label({tokens, _window}), do: "Context #{short_tokens(tokens)} tokens"
+
+  defp context_title({tokens, window}) when is_integer(window) and window > 0,
+    do: "#{delimit(tokens)} of #{delimit(window)} tokens in the model's context"
+
+  defp context_title({tokens, _window}),
+    do: "#{delimit(tokens)} tokens in the model's context (its size is not known)"
+
+  defp short_tokens(n) when n >= 1_000_000, do: "#{Float.round(n / 1_000_000, 1)}M"
+  defp short_tokens(n) when n >= 1_000, do: "#{round(n / 1_000)}K"
+  defp short_tokens(n), do: Integer.to_string(n)
+
+  defp delimit(n) do
+    n
+    |> Integer.to_string()
+    |> String.graphemes()
+    |> Enum.reverse()
+    |> Enum.chunk_every(3)
+    |> Enum.map_join(",", &Enum.join/1)
+    |> String.reverse()
+  end
+
+  # Tool cards follow the user's "Show tool calls"; permission cards and
+  # every other row always show.
+  defp show_row?(%{kind: :permission, id: id}, %{message_id: id}, _show_tools), do: false
+  defp show_row?(%{kind: :tool_call}, _pending, show_tools), do: show_tools != false
+  defp show_row?(_row, _pending, _show_tools), do: true
 
   # Results are indented on the server when they are JSON (a preview may be
   # cut, so it is not parsed again here).
@@ -676,6 +880,21 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
 
   attr :row, Message, required: true
   attr :tenant_id, :string, default: nil
+
+  defp transcript_row(%{row: %{kind: :context_cleared}} = assigns) do
+    ~H"""
+    <div
+      id={"assistant-msg-#{@row.id}"}
+      data-kind="context_cleared"
+      role="separator"
+      class="flex items-center gap-2 py-1 text-xs text-gray-500 dark:text-gray-400"
+    >
+      <span class="flex-1 border-t border-gray-300 dark:border-gray-600"></span>
+      Context cleared: the agent remembers nothing above
+      <span class="flex-1 border-t border-gray-300 dark:border-gray-600"></span>
+    </div>
+    """
+  end
 
   defp transcript_row(%{row: %{kind: :user}} = assigns) do
     ~H"""

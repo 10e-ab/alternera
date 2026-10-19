@@ -696,4 +696,12 @@ stored, and **Remove the stored key** removes it; leaving the field blank
 keeps it. When `ASSISTANT_ANTHROPIC_API_KEY` or `ASSISTANT_OPENAI_API_KEY`
 is set in the proxy's environment, the card says so and that key is used
 instead. **Default backend** is what a new conversation runs on for a user
-who has not picked one.
+who has not picked one. **Models users may pick**, per backend, is a
+comma-separated list (model names such as `opus` or `sonnet` for the
+coding agent, model ids for the APIs) offered in the sidebar's model
+picker next to the backend's default; empty means no picker. **Fetch
+models** fills the field from the provider's own list, with the saved
+settings (the coding agent takes the Anthropic API's list when an
+Anthropic key is set, and otherwise its short names and the current model
+ids the proxy knows); remove the ones not to offer, then **Save**. A model
+removed from the list falls back to the default on the next message.

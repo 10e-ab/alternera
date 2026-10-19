@@ -88,7 +88,8 @@ defmodule ReactiveProxy.Assistant.Agent.Claude do
           required(:stderr_path) => String.t(),
           optional(:working_dir) => String.t() | nil,
           optional(:extra_dirs) => [String.t()],
-          optional(:system_prompt) => String.t() | nil
+          optional(:system_prompt) => String.t() | nil,
+          optional(:model) => String.t() | nil
         }
 
   @type spec :: %{
@@ -146,19 +147,28 @@ defmodule ReactiveProxy.Assistant.Agent.Claude do
       "--input-format",
       "stream-json",
       session,
-      input.session_id,
-      "--permission-mode",
-      "manual",
-      "--permission-prompts",
-      "host",
-      "--permission-prompt-tool",
-      @permission_tool,
-      "--allowedTools",
-      allowed_tools(),
-      "--mcp-config",
-      mcp_config_path(input)
-    ] ++ tools_args(input) ++ system_prompt_args(input[:system_prompt])
+      input.session_id
+    ] ++
+      model_args(input[:model]) ++
+      [
+        "--permission-mode",
+        "manual",
+        "--permission-prompts",
+        "host",
+        "--permission-prompt-tool",
+        @permission_tool,
+        "--allowedTools",
+        allowed_tools(),
+        "--mcp-config",
+        mcp_config_path(input)
+      ] ++ tools_args(input) ++ system_prompt_args(input[:system_prompt])
   end
+
+  # The model the conversation picked in the sidebar; none leaves the
+  # agent's own default. A session resumed under another model goes on
+  # with it.
+  defp model_args(model) when is_binary(model) and model != "", do: ["--model", model]
+  defp model_args(_model), do: []
 
   @doc """
   The `--allowedTools` value: the permission tool and every proxy tool that

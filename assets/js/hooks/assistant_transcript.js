@@ -3,8 +3,9 @@
 // Mounted on the `phx-update="ignore"` element that holds the text of the
 // turn in progress. The server pushes
 //
-//   assistant:append {turn, text} — a batch of streamed text: appended, and
-//     the transcript scrolled to the bottom unless the user scrolled up
+//   assistant:stream {turn, html} — the answer so far, rendered from markdown
+//     on the server as the finished message is: replaces the content, and
+//     the transcript is scrolled to the bottom unless the user scrolled up
 //     (the LiveOutput hook's rule);
 //   assistant:reset  {turn}       — the turn's authoritative message row
 //     arrived and renders above: the streamed text is cleared;
@@ -33,8 +34,8 @@ export default {
     this.observer = new MutationObserver(() => this.scrollDown());
     this.observer.observe(this.scroller, { childList: true, subtree: true });
 
-    this.handleEvent("assistant:append", ({ text }) => {
-      this.el.insertAdjacentText("beforeend", text);
+    this.handleEvent("assistant:stream", ({ html }) => {
+      this.el.innerHTML = html;
       this.scrollDown();
     });
     this.handleEvent("assistant:reset", () => {

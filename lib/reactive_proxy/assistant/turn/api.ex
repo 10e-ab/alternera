@@ -45,6 +45,7 @@ defmodule ReactiveProxy.Assistant.Turn.Api do
 
   require Logger
 
+  alias ReactiveProxy.Assistant.ContextWindow
   alias ReactiveProxy.Assistant.McpClient
   alias ReactiveProxy.Assistant.Permissions
   alias ReactiveProxy.Assistant.ToolScope
@@ -206,7 +207,7 @@ defmodule ReactiveProxy.Assistant.Turn.Api do
            messages = history ++ [spec.adapter.user_message(spec.message)],
            :ok <- save(spec, messages, []) do
         tools = Enum.reject(tools, &(&1.name == "assistant_permission"))
-        send(turn, {:worker, {:init, %{session_id: spec.session_id}}})
+        send(turn, {:worker, {:init, %{session_id: spec.session_id, model: spec.config[:model]}}})
         loop(turn, spec, client, tools, messages, 1)
       end
 
@@ -237,7 +238,13 @@ defmodule ReactiveProxy.Assistant.Turn.Api do
               %{id: use.id, name: @prefix <> use.name, input: use.input || %{}}
             end)
 
-          send(turn, {:worker, {:assistant, %{text: answer.text, tool_uses: uses}}})
+          send(
+            turn,
+            {:worker,
+             {:assistant,
+              %{text: answer.text, tool_uses: uses, usage: ContextWindow.tokens(answer.usage)}}}
+          )
+
           after_answer(turn, spec, client, tools, messages, answer, step)
         end
 

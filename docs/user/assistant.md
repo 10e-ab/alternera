@@ -11,8 +11,9 @@ The assistant is a sidebar on every page where a super admin chats with
 an AI agent. The agent works through the proxy's tools, the same ones an
 API key reaches over MCP: it can list and explain pipelines, tests and
 settings, change a pipeline in its shared draft, and, when the tenant
-allows it, read the recorded traffic. Its answer shows as it arrives, and
-it asks you before it changes anything that matters.
+allows it, read the recorded traffic. Its answer shows as it arrives,
+formatted as it goes, and it asks you before it changes anything that
+matters.
 
 ## Backends
 
@@ -38,7 +39,17 @@ Each user picks a backend in their own
 and ready; with none picked, the installation's default is used. A
 conversation stays on the backend it started on, so a change applies to
 your next new conversation; the sidebar names the backend of the one you
-are in.
+are in. Beside it, **Context** shows how full the model's memory of the
+conversation was after the last answer: a percentage when the model's
+limit is known (the Anthropic models), otherwise the number of tokens. A
+conversation near its limit answers worse. When the installation lists
+models for the backend, **Model** in the same place picks the one the
+conversation uses, already before your first message; a change applies
+from your next message, and the agent keeps the conversation so far. **Clear context** makes the agent
+forget the conversation so far and start afresh, while you keep the
+messages: they stay above a "Context cleared" line, and what is below it
+is all the agent knows. **New conversation** starts over in a new one
+instead.
 
 ## Who sees it
 
@@ -147,7 +158,9 @@ may read anything its level allows, edit a pipeline's shared draft and
 suggest verdicts in the [test review](tests.md#reviewing-together),
 and each call shows as a card in the conversation once it has run, with
 the start of its result (a JSON result formatted and coloured, as a body
-in the monitor). These
+in the monitor; untick **Show tool calls** in the conversation's heading to
+hide these cards; your choice is kept, and cards that ask for your answer
+always show). These
 wait for your answer on a card first, like a file write: saving a
 pipeline, and creating or changing a test (mock or spy) or a variable,
 or carrying out a review verdict on one (each takes effect on live

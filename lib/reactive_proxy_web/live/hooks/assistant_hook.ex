@@ -13,15 +13,17 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHook do
     * `:assistant_info` (`handle_info`) — the conversation's events,
       `{:assistant, conversation_id, event}` from
       `ReactiveProxy.Assistant.ConversationServer.topic/1`. Streamed text
-      becomes `push_event("assistant:append", %{turn, text})` for the
+      (the answer so far) becomes `push_event("assistant:stream", %{turn,
+      html})`, rendered with `Assistant.Markdown` as the finished message is, for the
       `AssistantTranscript` JS hook; an `:assistant` row also pushes
       `"assistant:reset"` (the row replaces the streamed text); every event
       but text is forwarded to `ReactiveProxyWeb.Components.AssistantSidebar`
       with `send_update/3`.
-    * `:assistant_events` (`handle_event`) — the two events the LiveView
+    * `:assistant_events` (`handle_event`) — the three events the LiveView
       itself must answer: `"assistant_toggle"` (the navbar button: persists
       `assistant_sidebar_open` and replaces `@current_user`, so the layout
-      re-renders open or closed) and `"assistant_send"` (the sidebar's form,
+      re-renders open or closed), `"assistant_toggle_tools"` (the sidebar's
+      "Show tool calls", persisted as `assistant_show_tools` the same way) and `"assistant_send"` (the sidebar's form,
       sent untargeted so the page context comes from this LiveView's assigns,
       which a LiveComponent cannot read).
 
@@ -48,6 +50,7 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHook do
   alias ReactiveProxy.Assistant.Availability
   alias ReactiveProxy.Assistant.ConversationServer
   alias ReactiveProxy.Assistant.PageContext
+  alias ReactiveProxyWeb.Assistant.Markdown
   alias ReactiveProxyWeb.Components.AssistantSidebar
 
   @component_id "assistant-sidebar"
@@ -134,7 +137,14 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHook do
   # --- Hooks ---------------------------------------------------------------
 
   defp handle_info({:assistant, _conversation_id, {:text, turn_id, chunk}}, socket) do
-    {:halt, push_event(socket, "assistant:append", %{turn: turn_id, text: chunk})}
+    # The answer so far, rendered as the finished message will be, so the
+    # formatting builds up while it streams.
+    html =
+      chunk
+      |> Markdown.to_html(tenant_id(socket))
+      |> Phoenix.HTML.safe_to_string()
+
+    {:halt, push_event(socket, "assistant:stream", %{turn: turn_id, html: html})}
   end
 
   defp handle_info({:assistant, conversation_id, event}, socket) do
@@ -159,6 +169,10 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHook do
 
   defp handle_event("assistant_toggle", _params, socket) do
     {:halt, toggle(socket)}
+  end
+
+  defp handle_event("assistant_toggle_tools", _params, socket) do
+    {:halt, toggle_tools(socket)}
   end
 
   defp handle_event("assistant_send", %{"assistant" => %{"text" => text}}, socket)
@@ -203,5 +217,29 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHook do
     # Only the flag: the socket's user carries the tab's tenant, which the
     # stored record does not.
     assign(socket, :current_user, %{user | assistant_sidebar_open: stored})
+  end
+
+  # The sidebar's "Show tool calls", saved the same way.
+  defp toggle_tools(socket) do
+    user = socket.assigns.current_user
+    show? = user.assistant_show_tools == false
+
+    stored =
+      case Ash.update(user, %{assistant_show_tools: show?},
+             action: :update_assistant_preferences,
+             actor: user
+           ) do
+        {:ok, updated} ->
+          updated.assistant_show_tools
+
+        {:error, error} ->
+          Logger.warning(
+            "[Assistant] tool-call visibility of user #{user.id} not stored: #{inspect(error)}"
+          )
+
+          show?
+      end
+
+    assign(socket, :current_user, %{user | assistant_show_tools: stored})
   end
 end

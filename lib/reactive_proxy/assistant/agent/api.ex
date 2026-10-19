@@ -61,4 +61,10 @@ defmodule ReactiveProxy.Assistant.Agent.Api do
               %{system: String.t(), messages: [map()], tools: [tool()]},
               (String.t() -> any())
             ) :: {:ok, answer()} | {:error, term()}
+
+  @doc """
+  The ids of the models the provider offers with these settings, for the
+  System tab's **Fetch models**. Only `:api_key` and `:base_url` are read.
+  """
+  @callback list_models(config()) :: {:ok, [String.t()]} | {:error, term()}
 end

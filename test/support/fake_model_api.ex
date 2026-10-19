@@ -20,6 +20,9 @@ defmodule ReactiveProxy.FakeModelApi do
       connection leaves it;
     * `{:http, status, body}` — an error answer.
 
+  `GET /v1/models` and `GET /models` list two models, `model-new` and
+  `model-old`.
+
   It returns `%{url: base_url, requests: agent}`; `requests/1` lists the
   decoded request bodies.
   """
@@ -61,8 +64,22 @@ defmodule ReactiveProxy.FakeModelApi do
     respond(conn, :openai)
   end
 
+  # The model lists both APIs answer (`Agent.Api.list_models/1`).
+  get "/v1/models" do
+    models(conn)
+  end
+
+  get "/models" do
+    models(conn)
+  end
+
   match _ do
     send_resp(conn, 404, "not found")
+  end
+
+  defp models(conn) do
+    body = Jason.encode!(%{"data" => [%{"id" => "model-new"}, %{"id" => "model-old"}]})
+    conn |> put_resp_content_type("application/json") |> send_resp(200, body)
   end
 
   defp respond(conn, provider) do

@@ -968,6 +968,7 @@ defmodule ReactiveProxy.Accounts.User do
         :assistant_working_dir,
         :assistant_extra_dirs,
         :assistant_sidebar_open,
+        :assistant_show_tools,
         :assistant_backend
       ]
 
@@ -1520,6 +1521,13 @@ defmodule ReactiveProxy.Accounts.User do
     attribute :assistant_sidebar_open, :boolean do
       description "Whether the assistant sidebar is open when you load a page."
       default false
+      allow_nil? false
+      public? true
+    end
+
+    attribute :assistant_show_tools, :boolean do
+      description "Whether the assistant sidebar shows the agent's tool calls; permission cards always show."
+      default true
       allow_nil? false
       public? true
     end

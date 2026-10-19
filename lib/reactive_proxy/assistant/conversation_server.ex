@@ -34,7 +34,9 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   conversation_id, event}` on `topic/1`:
 
   * `{:turn_started, turn_id, row}` — the `:user` row
-  * `{:text, turn_id, chunk}` — streamed text, batched by the turn
+  * `{:text, turn_id, text}` — the answer streamed so far, whole, after each
+    batch the turn sends (a sidebar that opens mid-answer catches up on the
+    next one)
   * `{:message, turn_id, row}` / `{:message_updated, turn_id, row}`
   * `{:permission_requested, card}` / `{:permission_resolved, req_id, outcome, row}`
   * `{:turn_finished, turn_id, row}` — the `:result` or `:error` row
@@ -84,6 +86,7 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   alias ReactiveProxy.Assistant.Agent.Claude
   alias ReactiveProxy.Assistant.Availability
   alias ReactiveProxy.Assistant.Backends
+  alias ReactiveProxy.Assistant.ContextWindow
   alias ReactiveProxy.Assistant.Conversation
   alias ReactiveProxy.Assistant.ConversationKey
   alias ReactiveProxy.Assistant.Conversations
@@ -137,6 +140,24 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   @spec dismiss_draft(pid(), :pipeline | :test, String.t()) :: :ok
   def dismiss_draft(server, kind, document_id),
     do: GenServer.cast(server, {:dismiss_draft, kind, document_id})
+
+  @doc """
+  Clears the agent's context: the next turn starts a fresh agent session,
+  so the agent remembers nothing said before. The transcript stays and gets
+  a `:context_cleared` row, which the sidebar draws as a separator. An API
+  backend's history files go too. Refused during a turn
+  (`{:error, :turn_in_progress}`) and for anyone but the conversation's user.
+  """
+  @spec clear_context(pid(), struct()) :: :ok | {:error, term()}
+  def clear_context(server, user), do: GenServer.call(server, {:clear_context, user.id})
+
+  @doc """
+  Sets the model the conversation's next turns use: one the installation
+  lists for its backend (`Backends.models/1`), or nil for the backend's
+  default. Allowed during a turn; it applies from the next one.
+  """
+  @spec set_model(pid(), struct(), String.t() | nil) :: :ok | {:error, term()}
+  def set_model(server, user, model), do: GenServer.call(server, {:set_model, user.id, model})
 
   @doc "Stops the running turn, if any."
   @spec stop_turn(pid()) :: :ok
@@ -301,6 +322,71 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
           {:error, reason, state} ->
             {:reply, {:error, reason}, state}
         end
+    end
+  end
+
+  def handle_call({:set_model, user_id, model}, _from, state) do
+    model = if model in [nil, ""], do: nil, else: model
+    backend = state.conversation.backend
+
+    cond do
+      user_id != state.conversation.user_id ->
+        Logger.error(
+          "Assistant conversation #{state.conversation.id}: model change by user #{user_id}, not its owner"
+        )
+
+        {:reply, {:error, :not_owner}, state}
+
+      model != nil and model not in Backends.models(backend) ->
+        Logger.warning(
+          "Assistant conversation #{state.conversation.id}: model #{inspect(model)} is not offered for #{backend}"
+        )
+
+        {:reply, {:error, :model_not_offered}, state}
+
+      true ->
+        case Conversation.set_model(state.conversation, %{model: model}, actor: SystemActor.new()) do
+          {:ok, conversation} ->
+            state = %{state | conversation: conversation}
+            broadcast(state, {:conversation_changed, conversation})
+            {:reply, :ok, state}
+
+          {:error, error} ->
+            Logger.error(
+              "Assistant conversation #{state.conversation.id}: model not stored: #{inspect(error)}"
+            )
+
+            {:reply, {:error, error}, state}
+        end
+    end
+  end
+
+  def handle_call({:clear_context, _user_id}, _from, %{turn: %{}} = state),
+    do: {:reply, {:error, :turn_in_progress}, state}
+
+  def handle_call({:clear_context, user_id}, _from, state) do
+    if user_id != state.conversation.user_id do
+      Logger.error(
+        "Assistant conversation #{state.conversation.id}: context clear by user #{user_id}, not its owner"
+      )
+
+      {:reply, {:error, :not_owner}, state}
+    else
+      case File.rm_rf(Paths.history_dir(state.conversation.id)) do
+        {:ok, _removed} ->
+          :ok
+
+        {:error, reason, path} ->
+          Logger.error(
+            "Assistant conversation #{state.conversation.id}: history #{path} not removed on clear: #{inspect(reason)}"
+          )
+      end
+
+      state = set_session(state, nil)
+      row = append(state, %{kind: :context_cleared})
+      broadcast(state, {:message, nil, row})
+      Logger.info("Assistant conversation #{state.conversation.id}: context cleared")
+      {:reply, :ok, state}
     end
   end
 
@@ -520,6 +606,8 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
             streamed: [],
             tools: %{},
             draft_calls: %{},
+            model: nil,
+            context_tokens: nil,
             result: nil,
             stopping?: false
           }
@@ -581,7 +669,11 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
 
     spec = %{
       adapter: Backends.adapter(backend),
-      config: Map.merge(Backends.api_config(backend), state.api_config),
+      config:
+        backend
+        |> Backends.api_config()
+        |> put_model(Backends.effective_model(backend, state.conversation.model))
+        |> Map.merge(state.api_config),
       mcp_url: Paths.mcp_url(),
       key: state.plaintext,
       conversation_id: state.conversation.id,
@@ -599,6 +691,9 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
       Keyword.put(state.turn_opts, :label, "conversation #{state.conversation.id}")
     )
   end
+
+  defp put_model(config, nil), do: config
+  defp put_model(config, model), do: Map.put(config, :model, model)
 
   defp spawn_cli_turn(state, turn_id, text, page_context, session_id, resume?) do
     user = state.user
@@ -624,7 +719,8 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
       stderr_path: Paths.stderr_path(state.conversation.id),
       working_dir: working_dir,
       extra_dirs: (working_dir && user.assistant_extra_dirs) || [],
-      system_prompt: prompt
+      system_prompt: prompt,
+      model: Backends.effective_model("claude_code", state.conversation.model)
     }
 
     with :ok <- File.mkdir_p(Paths.scratch_dir()),
@@ -650,6 +746,8 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
   end
 
   defp handle_turn_event({:init, info}, state) do
+    state = put_in(state.turn.model, info[:model])
+
     # The agent confirmed the session: store the id we minted, so the next
     # turn resumes it.
     if state.turn.resume? or state.conversation.agent_session_id == info.session_id do
@@ -661,13 +759,20 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
 
   defp handle_turn_event({:text, chunk}, state) do
     state = update_in(state.turn.streamed, &[&1 | chunk])
-    broadcast(state, {:text, state.turn.id, chunk})
+    broadcast(state, {:text, state.turn.id, IO.iodata_to_binary(state.turn.streamed)})
     state
   end
 
   defp handle_turn_event({:tool_started, _started}, state), do: state
 
-  defp handle_turn_event({:assistant, %{text: text, tool_uses: uses}}, state) do
+  defp handle_turn_event({:assistant, %{text: text, tool_uses: uses} = message}, state) do
+    # The last model call's usage is how full the context is now.
+    state =
+      case message[:usage] do
+        n when is_integer(n) -> put_in(state.turn.context_tokens, n)
+        _ -> state
+      end
+
     state =
       if text != "" do
         row = append(state, %{turn_id: state.turn.id, kind: :assistant, text: text})
@@ -752,7 +857,9 @@ defmodule ReactiveProxy.Assistant.ConversationServer do
               stats: %{
                 duration_ms: info.result.duration_ms,
                 num_turns: info.result.num_turns,
-                total_cost_usd: info.result.total_cost_usd
+                total_cost_usd: info.result.total_cost_usd,
+                context_tokens: turn.context_tokens,
+                context_window: ContextWindow.size(turn.model)
               }
             })
 

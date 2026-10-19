@@ -199,6 +199,43 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
     {:noreply, assign_assistant_form(socket, params, assistant_errors(params))}
   end
 
+  # Fills a backend's "Models users may pick" from its provider's list, in
+  # the form only: nothing is saved until Save.
+  def handle_event("fetch_models", %{"backend" => backend}, socket)
+      when backend in ["claude_code", "anthropic_api", "openai_api"] do
+    user_id = socket.assigns.current_user.id
+
+    case Backends.fetch_models(backend) do
+      {:ok, []} ->
+        Logger.warning("[Admin.SystemTab] #{backend} model list was empty (#{user_id})")
+        {:noreply, notify_error(socket, "The provider listed no models.")}
+
+      {:ok, models} ->
+        Logger.info("[Admin.SystemTab] #{length(models)} #{backend} models fetched by #{user_id}")
+
+        params =
+          Map.put(
+            socket.assigns.assistant_form.params,
+            "#{backend}_models",
+            Enum.join(models, ", ")
+          )
+
+        {:noreply,
+         socket
+         |> assign_assistant_form(params, socket.assigns.assistant_errors)
+         |> notify_success(
+           "#{length(models)} models filled in. Remove the ones not to offer, then Save."
+         )}
+
+      {:error, reason} ->
+        Logger.warning(
+          "[Admin.SystemTab] #{backend} models not fetched for #{user_id}: #{inspect(reason)}"
+        )
+
+        {:noreply, notify_error(socket, "Models not fetched: " <> fetch_error(reason))}
+    end
+  end
+
   def handle_event("redetect_agent", _params, socket) do
     detection = Availability.redetect()
 
@@ -450,6 +487,9 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
         "default_backend" => saved.default_backend,
         "claude_code_enabled" => to_string(Backends.enabled?("claude_code")),
         "claude_code_executable" => string_value(claude["executable"]),
+        "claude_code_models" => Enum.join(Backends.models("claude_code"), ", "),
+        "anthropic_api_models" => Enum.join(Backends.models("anthropic_api"), ", "),
+        "openai_api_models" => Enum.join(Backends.models("openai_api"), ", "),
         "anthropic_api_enabled" => to_string(Backends.enabled?("anthropic_api")),
         "anthropic_api_model" => string_value(anthropic["model"]),
         "anthropic_api_effort" => string_value(anthropic["effort"]),
@@ -573,12 +613,14 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
       |> put_backend("anthropic_api", %{
         "enabled" => params["anthropic_api_enabled"] == "true",
         "model" => trimmed(params["anthropic_api_model"]),
-        "effort" => trimmed(params["anthropic_api_effort"])
+        "effort" => trimmed(params["anthropic_api_effort"]),
+        "models" => model_list(params["anthropic_api_models"])
       })
       |> put_backend("openai_api", %{
         "enabled" => params["openai_api_enabled"] == "true",
         "base_url" => trimmed(params["openai_api_base_url"]),
-        "model" => trimmed(params["openai_api_model"])
+        "model" => trimmed(params["openai_api_model"]),
+        "models" => model_list(params["openai_api_models"])
       })
 
     base = %{
@@ -600,13 +642,35 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
   # The path is left as stored when the field was not sent (the
   # configuration's path is in force and the field is disabled).
   defp claude_code_config(params) do
-    config = %{"enabled" => params["claude_code_enabled"] == "true"}
+    config = %{
+      "enabled" => params["claude_code_enabled"] == "true",
+      "models" => model_list(params["claude_code_models"])
+    }
 
     case Map.fetch(params, "claude_code_executable") do
       {:ok, path} -> Map.put(config, "executable", trimmed(path))
       :error -> config
     end
   end
+
+  # "opus, sonnet" -> ["opus", "sonnet"], duplicates and blanks dropped.
+  defp model_list(value) do
+    value
+    |> trimmed()
+    |> String.split(",")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
+  end
+
+  defp fetch_error(:no_key), do: "no API key is set"
+  defp fetch_error({:http, status, _body}), do: "the provider answered HTTP #{status}"
+  defp fetch_error({:unreachable, _error}), do: "the provider could not be reached"
+  defp fetch_error(other), do: inspect(other)
+
+  defp models_placeholder("claude_code"), do: "opus, sonnet"
+  defp models_placeholder("anthropic_api"), do: "claude-opus-5-5, claude-sonnet-5-5"
+  defp models_placeholder(_id), do: "the server's model names"
 
   defp put_backend(backends, id, fields) do
     Map.put(backends, id, Map.merge(Map.get(backends, id) || %{}, fields))

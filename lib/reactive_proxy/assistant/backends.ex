@@ -25,6 +25,7 @@ defmodule ReactiveProxy.Assistant.Backends do
   alias ReactiveProxy.Assistant.Agent.AnthropicApi
   alias ReactiveProxy.Assistant.Agent.OpenaiApi
   alias ReactiveProxy.Assistant.Availability
+  alias ReactiveProxy.Assistant.ContextWindow
   alias ReactiveProxy.SystemSettings
 
   @ids ~w(claude_code anthropic_api openai_api)
@@ -56,6 +57,55 @@ defmodule ReactiveProxy.Assistant.Backends do
   @doc "The installation's config of `id` (string keys), with nothing set as `%{}`."
   @spec config(String.t()) :: map()
   def config(id), do: Map.get(SystemSettings.assistant().backends, id) || %{}
+
+  @doc """
+  The models a user may pick for a conversation on `id` (the sidebar's
+  model picker), as the installation lists them (`backends[id]["models"]`):
+  a CLI agent's model names or aliases, or an API's model ids. Empty: no
+  picker, the backend's default only.
+  """
+  @spec models(String.t()) :: [String.t()]
+  def models(id) do
+    case config(id)["models"] do
+      list when is_list(list) -> Enum.filter(list, &(is_binary(&1) and String.trim(&1) != ""))
+      _ -> []
+    end
+  end
+
+  @doc """
+  The model a turn of a conversation on `id` runs with: the conversation's
+  pick while the installation still lists it, else nil (the backend's
+  default).
+  """
+  @spec effective_model(String.t(), String.t() | nil) :: String.t() | nil
+  def effective_model(id, model) do
+    if is_binary(model) and model in models(id), do: model, else: nil
+  end
+
+  @doc """
+  The models the provider of `id` offers, for the System tab's **Fetch
+  models**, read with the saved settings: an API backend asks its own API;
+  the coding agent, which has no list of its own but takes any full model
+  id, asks the Anthropic API when an Anthropic key is set, and otherwise
+  offers its short names and the current model ids the proxy knows.
+  """
+  @spec fetch_models(String.t()) :: {:ok, [String.t()]} | {:error, term()}
+  def fetch_models("claude_code") do
+    case SystemSettings.assistant_api_key("anthropic_api") do
+      # No API to ask: the CLI's short names and the model ids the proxy
+      # knows (`ContextWindow.known_models/0`).
+      nil -> {:ok, ~w(opus sonnet haiku) ++ ContextWindow.known_models()}
+      _key -> AnthropicApi.list_models(api_config("anthropic_api"))
+    end
+  end
+
+  def fetch_models(id) when id in ["anthropic_api", "openai_api"],
+    do: adapter(id).list_models(api_config(id))
+
+  @doc "What the backend's default model is, for the picker's first option."
+  @spec default_model_label(String.t()) :: String.t()
+  def default_model_label("claude_code"), do: "the agent's own"
+  def default_model_label(id), do: present(config(id)["model"]) || default_model(id) || "none set"
 
   @doc "Whether the installation has `id` switched on (Claude Code unless switched off)."
   @spec enabled?(String.t()) :: boolean()

@@ -118,7 +118,11 @@ with `scripts/assistant_spike.sh`:
 * `--session-id <uuid>` on a conversation's first turn, `--resume <uuid>`
   after; the server stores the id once the agent's `init` line confirms
   it. When the agent reports the session unknown, the id is cleared and a
-  `:system` row says the next message starts afresh.
+  `:system` row says the next message starts afresh. The sidebar's **Clear
+  context** (`ConversationServer.clear_context/2`, refused during a turn)
+  clears it on purpose, with an API backend's history files, and appends a
+  `:context_cleared` row that the sidebar draws as a separator; the
+  transcript above it stays.
 * `--permission-mode manual`, always: the machine's own settings may
   default to a mode that approves by itself. The init line reports the
   mode the agent actually runs in (`manual` shows as `default`); any other
@@ -198,7 +202,11 @@ message, a `:tool_call` row per tool use (finished with a preview of at
 most 2048 characters and the full size; a JSON result is indented before it
 is cut, and the sidebar shows it in the body viewer's
 `body_text_display`, coloured, without its buttons), a `:result` row at the
-end, or an
+end (its `stats` carry `context_tokens`, the last model call's usage as
+`Assistant.ContextWindow.tokens/1` sums it, and `context_window`, the
+model's window when `ContextWindow.size/1` knows it: a CLI model name with
+`[1m]`, or a current Claude model id; the sidebar's heading shows the share,
+or the tokens alone), or an
 `:error` row when the agent exited without a result, did not reach our
 server, or ran past the 30-minute ceiling.
 
@@ -234,6 +242,19 @@ key on every call and is the only way to it: `assistant/0` and its cache
 carry only whether each key is set, no tool returns one, and the CLI agent
 never gets one (its environment allowlist leaves out every key variable;
 the CLI uses its own sign-in).
+
+A conversation may also pick a model among those the installation lists
+for its backend (`backends[id]["models"]`, `Backends.models/1`), stored as
+`Conversation.model` through `ConversationServer.set_model/3` (the
+sidebar's picker; allowed during a turn, applied from the next one).
+`Backends.effective_model/2` uses it while the list still has it, else
+the backend's default: the CLI gets `--model <name>`, an API backend's
+request names it. The System tab's **Fetch models** fills the list from
+the provider (`Backends.fetch_models/1`: `Agent.Api.list_models/1`, a
+`GET` of the Anthropic API's `/v1/models` or an OpenAI-compatible
+`/models`, with no redirect followed; the coding agent uses the Anthropic
+list, as it takes any full model id, or without an Anthropic key its short
+names and `ContextWindow.known_models/0`), into the form only.
 
 A user picks a backend in their own settings (`User.assistant_backend`;
 nil means the installation's default). `Backends.for_user/1` gives a new
@@ -478,9 +499,13 @@ LiveView does both:
   unsubscribed when it switches or closes, through
   `AssistantHook.subscribe/1`, in the LiveView process. Events are
   `{:assistant, id, event}`: the turn's start, streamed text, new and
-  updated rows, the card and its outcome, the turn's end. Text becomes
-  `push_event("assistant:append", …)` for the `AssistantTranscript` JS hook
-  (`assets/js/hooks/assistant_transcript.js`), which appends it, and an
+  updated rows, the card and its outcome, the turn's end. The text event
+  carries the answer so far, whole; the hook renders it with
+  `Assistant.Markdown`, as the finished message is rendered, and pushes the
+  HTML as `push_event("assistant:stream", …)` to the `AssistantTranscript` JS
+  hook (`assets/js/hooks/assistant_transcript.js`), which puts it in place of
+  what it showed, so the formatting builds up while the answer streams; a
+  sidebar that opens mid-answer catches up on the next batch. An
   `:assistant` row also pushes `"assistant:reset"`, since the row replaces
   the streamed text. Every other event goes to the component by
   `send_update/3`. The same JS hook ticks the permission card's countdown.
