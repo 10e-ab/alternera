@@ -179,19 +179,43 @@ defmodule ReactiveProxy.Proxy.InternalHttpClient do
   # "target options leaked into the proxy connection" bug Mint 1.10.0 fixed.
   # `Mint.HTTP1` defaults mode to `:active` (`http1.ex:216`), so putting it in
   # the wrong bag silently yields an active conn and `recv/3` raises.
-  defp connect_opts(scheme, proxy_headers, timeout) do
-    base = [
+  #
+  # An https target goes the other way: `Mint.TunnelProxy` reads the CONNECT
+  # response with `receive` (`tunnel_proxy.ex`, `receive_response/3`), so the
+  # proxy connection must stay active until the tunnel is up; a passive one
+  # never delivers the `200` and every https request ends in
+  # `{:proxy, :tunnel_timeout}`. There the target's own opts, which
+  # `Negotiate.upgrade` builds the tunnelled connection from, carry
+  # `mode: :passive`. Its wait for the `200` is `tunnel_timeout` (30 s unless
+  # given), so the caller's timeout bounds it too.
+  #
+  # Public for its test only (`proxy_port` there is a stand-in proxy).
+  @doc false
+  @spec connect_opts(
+          :http | :https,
+          [{String.t(), String.t()}],
+          pos_integer(),
+          :inet.port_number()
+        ) ::
+          keyword()
+  def connect_opts(scheme, proxy_headers, timeout, proxy_port \\ HttpProxyServer.bound_port())
+
+  def connect_opts(:https, proxy_headers, timeout, proxy_port) do
+    [
       protocols: [:http1],
-      proxy:
-        {:http, @proxy_host, HttpProxyServer.bound_port(), [timeout: timeout, mode: :passive]},
+      mode: :passive,
+      transport_opts: [verify: :verify_none],
+      proxy: {:http, @proxy_host, proxy_port, [timeout: timeout, tunnel_timeout: timeout]},
       proxy_headers: proxy_headers
     ]
+  end
 
-    if scheme == :https do
-      Keyword.put(base, :transport_opts, verify: :verify_none)
-    else
-      base
-    end
+  def connect_opts(_scheme, proxy_headers, timeout, proxy_port) do
+    [
+      protocols: [:http1],
+      proxy: {:http, @proxy_host, proxy_port, [timeout: timeout, mode: :passive]},
+      proxy_headers: proxy_headers
+    ]
   end
 
   defp connect_and_run(
