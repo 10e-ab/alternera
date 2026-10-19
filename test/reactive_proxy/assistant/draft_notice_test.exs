@@ -8,7 +8,7 @@ defmodule ReactiveProxy.Assistant.DraftNoticeTest do
   The editing calls are fed to the server as turn events, the way
   `Assistant.Turn` reports the agent's tool calls, while a fake agent's
   turn holds the turn open; the calls themselves are not made (scenario 4
-  with the real endpoint is T036).
+  with the real endpoint is in `conversation_server_test.exs`).
   """
 
   # async: false — spawns the fake agent's OS process and sets the

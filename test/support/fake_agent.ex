@@ -13,8 +13,10 @@ defmodule ReactiveProxy.FakeAgent do
   whose init line reports permission mode "auto") and `propose_form`
   (`delete_call` made to `propose_form_values` for the rate-limit form,
   with one field the assistant may not fill, answered with `app:` links;
-  spec 058). The real agent wraps a proxy tool's arguments as
-  `{"input": {...}}`, and so do the fixtures.
+  spec 058) and `edit_pipeline` (joins the draft of the pipeline in the
+  `:document_id` option, sets its description, saves it: scenario 4).
+  The real agent wraps a proxy tool's arguments as `{"input": {...}}`,
+  and so do the fixtures.
   """
 
   @dir Path.expand("fake_agent", __DIR__)
@@ -37,7 +39,8 @@ defmodule ReactiveProxy.FakeAgent do
   The environment entries that make the script replay `name`, as
   `{charlist, charlist}` pairs for `Port.open/2`'s `:env`. `opts`:
   `:delay_ms` (pause between stream events), `:sleep_before_result`
-  (seconds), `:argv_log` (file the script appends its argv and stdin to).
+  (seconds), `:argv_log` (file the script appends its argv and stdin to),
+  `:document_id` (what `${DOCUMENT_ID}` in a fixture becomes).
   """
   @spec fixture_env(String.t(), keyword()) :: [{charlist(), charlist()}]
   def fixture_env(name, opts \\ []) do
@@ -47,7 +50,8 @@ defmodule ReactiveProxy.FakeAgent do
       {"FAKE_AGENT_SLEEP_BEFORE_RESULT",
        opts[:sleep_before_result] && to_string(opts[:sleep_before_result])},
       {"FAKE_AGENT_SLEEP_AT_END", opts[:sleep_at_end] && to_string(opts[:sleep_at_end])},
-      {"FAKE_AGENT_ARGV_LOG", opts[:argv_log]}
+      {"FAKE_AGENT_ARGV_LOG", opts[:argv_log]},
+      {"FAKE_AGENT_DOCUMENT_ID", opts[:document_id]}
     ]
     |> Enum.reject(fn {_key, value} -> is_nil(value) end)
     |> Enum.map(fn {key, value} -> {String.to_charlist(key), String.to_charlist(value)} end)
