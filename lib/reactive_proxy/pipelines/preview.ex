@@ -89,6 +89,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
   alias ReactiveProxy.DataMasker
   alias ReactiveProxy.Pipelines.{BodySample, Flow, Matcher, PreviewUpstream, Runner}
   alias ReactiveProxy.Pipelines.{SavedStepOutputs, StepVars, WireSecrets}
+  alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Proxy.HttpUtils
   alias ReactiveProxy.Proxy.OriginalRequest
   alias ReactiveProxy.Proxy.OriginalResponse
@@ -206,7 +207,13 @@ defmodule ReactiveProxy.Pipelines.Preview do
   (`Pipelines.PreviewInputs.values/2`), stand in for the pipelines the
   preview does not run: `start` are the variables the steps begin with,
   `inner` are merged in at a Continue whose response comes back, before
-  After, as the pipelines inside it would have left them.
+  After, as the pipelines inside it would have left them. `provided`
+  (name => value) are the values the pipelines inside a wrapper provide
+  (spec 059), put in with `inner`; `call` (name => value) the inputs a
+  caller passes, for a pipeline another calls: the preview then runs it
+  as a Call runs it (`as_call/3`), so the values are bound as a call binds
+  them (a failure is the Call's `input_error`), its result is the
+  response, and the steps listed are its own.
   """
   @spec run(map(), map(), keyword()) :: result()
   def run(pipeline, exchange, opts \\ []) do
@@ -220,7 +227,13 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   defp do_run(pipeline, exchange, opts) do
     tenant_id = Map.get(pipeline, :tenant_id) || Map.get(exchange, :tenant_id)
-    prepared = prepare(pipeline, tenant_id, Keyword.get(opts, :play))
+    inputs = Keyword.get(opts, :inputs) || %{}
+    call = Map.get(inputs, :call)
+
+    prepared =
+      pipeline
+      |> prepare(tenant_id, Keyword.get(opts, :play))
+      |> as_call(call, tenant_id)
 
     request_body = stored_body(exchange, :request)
 
@@ -228,8 +241,6 @@ defmodule ReactiveProxy.Pipelines.Preview do
     # for real, and "call upstream now", resolve what the steps stamped
     # with it.
     token = WireSecrets.new_token()
-
-    inputs = Keyword.get(opts, :inputs) || %{}
 
     request =
       exchange
@@ -240,14 +251,18 @@ defmodule ReactiveProxy.Pipelines.Preview do
     request_result = prepared |> Runner.run_request(request) |> flow_answer(prepared)
     after_request = Map.drop(request_result.message, [:pipeline_state])
     directives = request_result.directives
-    request_outcomes = request_result.outcomes
+    request_outcomes = called_outcomes(request_result.outcomes, call)
 
     body_opts = body_options(tenant_id, opts)
 
     # The phases in traffic order, sharing the exchange as the codecs do
     # (`Runner.exchange/1`): what a step writes besides its message (a
     # variable, a header from a body step) reaches the later ones.
-    shared = request_result.message |> Runner.exchange() |> answered_at(request_result, prepared)
+    shared =
+      request_result.message
+      |> Runner.exchange()
+      |> answered_at(request_result, prepared)
+
     request_type = header(after_request.headers, "content-type")
 
     {request_body_result, shared} =
@@ -287,7 +302,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
         opts
       )
 
-    shared = with_inner_vars(shared, prepared, source, Map.get(inputs, :inner))
+    shared = with_inner_vars(shared, prepared, source, inner_vars(inputs))
     {response, shared} = response(prepared, exchange, shared, source)
     response_type = response && header(response.after.headers, "content-type")
     response_input = response_input(exchange, source)
@@ -375,6 +390,81 @@ defmodule ReactiveProxy.Pipelines.Preview do
     do: Map.put(request, :pipeline_vars, vars)
 
   defp with_start_vars(request, _vars), do: request
+
+  # The preview of a pipeline another calls, run as a call (`:inputs`'
+  # `call`, spec 059 FR-009): a caller of one Call step, the pipeline as
+  # the editor holds it its callee (`:callee`, `Runner`) with the values
+  # as a script's call passes them (`:input_values`), and a To row that
+  # makes its result the response. The call binds the values
+  # (`Declarations.bind/3`: a missing required one is `input_error`) and
+  # runs Before, own Implementation steps and After, its pivot skipped, so
+  # the preview shows what a caller gets: a Return's value, else the last
+  # producing step's output.
+  @call_step_id "preview-call"
+
+  defp as_call(prepared, nil, _tenant_id), do: prepared
+
+  defp as_call(prepared, values, tenant_id) when is_map(values) do
+    step = %{
+      "id" => @call_step_id,
+      "plugin" => "call",
+      "settings" => %{
+        "pipeline_id" => to_string(Map.get(prepared, :id) || @call_step_id),
+        "targets" => [%{"output" => "body", "to" => %{"in" => "response_body"}}]
+      }
+    }
+
+    caller =
+      Runner.prepare(%{implementation: [step]}, %{
+        tenant_id: tenant_id,
+        pipeline_id: Map.get(prepared, :id),
+        pipeline_name: Map.get(prepared, :name),
+        dry_run?: true
+      })
+
+    prepared
+    |> Map.take([:id, :name, :tenant_id, :deadline_ms, :body_max_bytes, :over_limit])
+    |> Map.merge(caller)
+    |> with_callee(prepared, values)
+  end
+
+  defp with_callee(%{id: @call_step_id, opts: %{} = opts} = step, callee, values),
+    do: %{step | opts: Map.merge(opts, %{callee: callee, input_values: values})}
+
+  defp with_callee(%{} = map, callee, values) when not is_struct(map),
+    do: Map.new(map, fn {key, value} -> {key, with_callee(value, callee, values)} end)
+
+  defp with_callee(list, callee, values) when is_list(list),
+    do: Enum.map(list, &with_callee(&1, callee, values))
+
+  defp with_callee(other, _callee, _values), do: other
+
+  # Run as a call, the steps listed are the called pipeline's own, nested
+  # under the Call step that ran them.
+  defp called_outcomes(outcomes, nil), do: outcomes
+
+  defp called_outcomes(outcomes, _call) do
+    Enum.flat_map(outcomes, fn
+      %{id: @call_step_id} = outcome -> Map.get(outcome, :calls) || []
+      outcome -> [outcome]
+    end)
+  end
+
+  # The inner variables, with the values a wrapper's preview is given for
+  # what the pipelines inside it provide (`:inputs`' `provided`), held
+  # under the provided key as the run holds them (`Location.provided_key/0`).
+  defp inner_vars(inputs) do
+    inner = Map.get(inputs, :inner) || %{}
+
+    case Map.get(inputs, :provided) do
+      %{} = provided when map_size(provided) > 0 ->
+        key = Location.provided_key()
+        Map.update(inner, key, provided, &Map.merge(&1 || %{}, provided))
+
+      _none ->
+        inner
+    end
+  end
 
   # What the pipelines inside this one changed (`:inputs`' `inner`), put in
   # where they would have run: at a Continue whose response comes back
@@ -1089,7 +1179,9 @@ defmodule ReactiveProxy.Pipelines.Preview do
         deadline_ms: Map.get(pipeline, :deadline_ms),
         # The hold a body phase takes (`BodyRewrite.hold_cap/3`).
         body_max_bytes: Map.get(pipeline, :body_max_bytes),
-        over_limit: Map.get(pipeline, :over_limit)
+        over_limit: Map.get(pipeline, :over_limit),
+        # What a call binds when the preview runs it as one (`as_call/3`).
+        parameters: Map.get(pipeline, :parameters) || []
       },
       Runner.prepare(sections, %{
         tenant_id: tenant_id,

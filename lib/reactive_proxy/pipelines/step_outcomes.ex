@@ -161,7 +161,8 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
   a choice's `branch`, a try's `caught`, a call's nested `calls`, the
   entries a lenient load skipped, and the variables after a step that
   wrote (a value over `StepVars.recorded_bytes/0` cut, `StepVars.cut/1`;
-  redacted when the execution is recorded, `StepVars.redact_summary/3`).
+  redacted when the execution is recorded, `StepVars.redact_summary/3`),
+  and a Call step's `inputs` alike.
   The description is not recorded.
   """
   @spec summary(map()) :: map()
@@ -197,7 +198,8 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
     # The record keeps a cut copy of a large value (`StepVars.cut/1`): the
     # summary copies the variables after every step that wrote, and its
     # outputs (`Pipelines.StepOutputs`) are cut alike.
-    base |> put_cut(outcome, :vars) |> put_cut(outcome, :outputs)
+    # A Call step's inputs (spec 059) are values like the variables.
+    base |> put_cut(outcome, :vars) |> put_cut(outcome, :outputs) |> put_cut(outcome, :inputs)
   end
 
   defp put_cut(base, outcome, key) do

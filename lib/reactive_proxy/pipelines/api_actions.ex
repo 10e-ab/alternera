@@ -63,6 +63,8 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
     :implementation,
     :after,
     :on_error,
+    :parameters,
+    :expects,
     :deadline_ms,
     :body_max_bytes,
     :over_limit
@@ -110,7 +112,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
 
       if Keyword.get(opts, :outcomes_only, false),
         do: run_outcomes(pipeline, exchange, source),
-        else: run_preview(pipeline, exchange, source, actor, tenant_id)
+        else: run_preview(pipeline, exchange, source, actor, tenant_id, preview_inputs(arguments))
     end
   end
 
@@ -998,9 +1000,22 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   defp type_of(%{type: type}), do: type
   defp type_of(_error), do: nil
 
+  # The values the preview stands in for (spec 059): `inputs`, the
+  # parameters a caller passes a pipeline another calls, and `provided`,
+  # what the pipelines inside a wrapper provide.
+  defp preview_inputs(arguments) do
+    case {Map.get(arguments, :inputs), Map.get(arguments, :provided)} do
+      {nil, nil} -> nil
+      {call, provided} -> %{start: %{}, inner: %{}, call: call, provided: provided}
+    end
+  end
+
   # A preview that raises is a failed request, not a crashed caller.
-  defp run_preview(pipeline, exchange, source, actor, tenant_id) do
-    {:ok, pipeline |> Preview.run(exchange) |> shown(source, actor, tenant_id)}
+  defp run_preview(pipeline, exchange, source, actor, tenant_id, inputs \\ nil) do
+    {:ok,
+     pipeline
+     |> Preview.run(exchange, inputs: inputs)
+     |> shown(source, actor, tenant_id)}
   rescue
     error ->
       Logger.error(

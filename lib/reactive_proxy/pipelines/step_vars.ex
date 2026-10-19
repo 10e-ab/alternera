@@ -79,6 +79,7 @@ defmodule ReactiveProxy.Pipelines.StepVars do
     entry =
       entry
       |> redact_vars(tenant_id, marks)
+      |> redact_inputs(tenant_id, marks)
       |> redact_outputs(tenant_id)
       |> redact_error(tenant_id, marks)
       |> redact_calls(tenant_id, marks)
@@ -113,6 +114,13 @@ defmodule ReactiveProxy.Pipelines.StepVars do
     do: %{entry | vars: redact_vars_map(vars, tenant_id, marks)}
 
   defp redact_vars(entry, _tenant_id, _marks), do: entry
+
+  # The inputs a Call step gave the pipeline it called (spec 059): values
+  # like variables, redacted alike.
+  defp redact_inputs(%{inputs: %{} = inputs} = entry, tenant_id, marks),
+    do: %{entry | inputs: redact_vars_map(inputs, tenant_id, marks)}
+
+  defp redact_inputs(entry, _tenant_id, _marks), do: entry
 
   # A step's outputs (`Pipelines.StepOutputs`): its `headers` are headers,
   # each redacted by its own name, and its `body` is a body, redacted by the

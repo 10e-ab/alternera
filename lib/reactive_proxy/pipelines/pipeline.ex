@@ -445,6 +445,11 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       argument :body_max_bytes, :integer
       argument :over_limit, :string
 
+      argument :parameters, {:array, :map}
+      argument :expects, {:array, :map}
+      argument :inputs, :map
+      argument :provided, :map
+
       run fn input, context ->
         ApiActions.preview(input.arguments, context)
       end

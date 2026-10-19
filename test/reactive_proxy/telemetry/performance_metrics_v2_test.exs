@@ -733,8 +733,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsV2Test do
       assert flush!() >= 1
       assert length(tenant_rows(tenant.id)) == 1
 
-      # Window was reset, so the next flush has nothing to write.
-      assert flush!() == 0
+      # Window was reset, so the next flush writes nothing for this tenant.
+      # Its count is not asserted: it is every tenant's, and other tests'
+      # telemetry reaches the singleton between the two flushes.
+      flush!()
       assert length(tenant_rows(tenant.id)) == 1
     end
 

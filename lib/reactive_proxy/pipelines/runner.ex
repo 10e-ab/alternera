@@ -5021,7 +5021,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
          "pipeline calls nest deeper than #{@max_call_depth}"
        ), frame}
     else
-      case CallTargets.fetch(tenant_of(frame), callee_id) do
+      case callee(step, frame, callee_id) do
         {:ok, callee} ->
           run_callee(step, callee, frame, depth, context)
 
@@ -5036,6 +5036,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
       end
     end
   end
+
+  # The pipeline a call runs: one a Call step built in code carries
+  # (`:callee`, prepared: the preview of a pipeline run as a call, which
+  # runs the editor's version, saved or not), else the tenant's enabled
+  # pipeline by id or name (`CallTargets`).
+  defp callee(%{opts: %{callee: %{} = callee}}, _frame, _callee_id), do: {:ok, callee}
+  defp callee(_step, frame, callee_id), do: CallTargets.fetch(tenant_of(frame), callee_id)
 
   # Whether this is the first phase the Call step runs in on this side of
   # the exchange: the callee's phase-neutral steps run then, and only then.
@@ -5172,14 +5179,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
     case status do
       :cont ->
-        call_result(step, frame, sub.last_value, summary, calls)
+        call_result(step, frame, sub.last_value, summary, {calls, inputs})
 
       :return ->
-        call_result(step, frame, value, summary, calls)
+        call_result(step, frame, value, summary, {calls, inputs})
 
       :respond ->
         {:respond, value, frame,
-         outcome(step, frame, :called, summary, nil) |> Map.put(:calls, calls)}
+         outcome(step, frame, :called, summary, nil) |> with_calls({calls, inputs})}
 
       :error ->
         # The callee's failure is the calling step's (FR-072); its outcomes
@@ -5187,13 +5194,23 @@ defmodule ReactiveProxy.Pipelines.Runner do
         frame =
           record(
             frame,
-            outcome(step, frame, :called, summary, value.message) |> Map.put(:calls, calls)
+            outcome(step, frame, :called, summary, value.message) |> with_calls({calls, inputs})
           )
 
         # Its type, message and status stay; it is the calling step's.
         error = %{value | step_id: Map.get(step, :id), pipeline_id: pipeline_id(frame.pipeline)}
         {:failed, error, frame}
     end
+  end
+
+  # A Call step's outcome holds the called pipeline's outcomes (`calls`)
+  # and the inputs it gave it after binding (`inputs`, none when it gave
+  # none): the preview of the called pipeline starts its fields from them
+  # (`PreviewInputs.parameters/2`); the record cuts and redacts them as a
+  # step's variables (`StepOutcomes`, `StepVars`).
+  defp with_calls(outcome, {calls, inputs}) do
+    outcome = Map.put(outcome, :calls, calls)
+    if inputs == %{}, do: outcome, else: Map.put(outcome, :inputs, inputs)
   end
 
   # A call starts afresh: in the first phase its Call step runs in on its
@@ -5234,17 +5251,17 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # that read it, `keep_values/3`), written where its To rows say; among an
   # Implementation's own steps, without rows, as the response body
   # (`Plugins.Call`). No result writes nothing.
-  defp call_result(step, frame, result, summary, calls) do
+  defp call_result(step, frame, result, summary, nested) do
     # The result is the frame's last value too: a script's `pipeline.call`
     # reads it there (`lua_call/4`).
     frame = %{frame | last_value: result}
 
     called = fn {:applied, frame, out} ->
-      {:applied, frame, %{out | outcome: :called} |> Map.put(:calls, calls)}
+      {:applied, frame, %{out | outcome: :called} |> with_calls(nested)}
     end
 
     if is_nil(result) do
-      {:applied, frame, outcome(step, frame, :called, summary, nil) |> Map.put(:calls, calls)}
+      {:applied, frame, outcome(step, frame, :called, summary, nil) |> with_calls(nested)}
     else
       case result_for_rows(result, call_rows(step), step, frame) do
         {:ok, result} -> write_call_result(step, frame, result, summary, called)

@@ -3386,7 +3386,10 @@ A pipeline with a linked exchange or a match in the last hour shows
 column, beside the form (below it on a narrow screen), with **View Exchange** and **Refresh**.
 The MCP tool `preview_pipeline` and the API route `POST
 /tenants/:tenant_id/pipelines/preview` run the same preview against any
-exchange you name, or the linked one (its copy once it is gone).
+exchange you name, or the linked one (its copy once it is gone); they
+take `inputs`, the [parameters](#declared-parameters) a caller passes a
+pipeline another calls, and `provided`, the values the pipelines inside
+a wrapper [provide](#values-a-wrapper-expects-from-the-pipelines-inside-it).
 Above it, **Preview against:** names the exchange it runs on and offers
 the ones there are:
 
@@ -3768,10 +3771,27 @@ the preview, lists them:
   the inner pipelines, and these are left out then. The values the inner
   pipelines [provided](#values-a-wrapper-expects-from-the-pipelines-inside-it)
   are listed here too, each as `provided.<name>`.
+- **Parameters**: for a pipeline another calls, one field per
+  [declared parameter](#declared-parameters) (or, when it declares none,
+  per input its steps read), started from what a recorded call to it on
+  the exchange passed, else the parameter's default. With **Run as a
+  call** on (the default for a pipeline that declares parameters) the
+  preview runs the pipeline as a Call runs it: defaults fill empty
+  fields, values are converted to their types, a missing required one or
+  a value that does not convert stops the run with `input_error`, and
+  the preview's response is what the caller gets back: the
+  [Return](#the-return-plugin) step's value, else the last producing
+  step's output. An empty field passes nothing. A recorded value the
+  recording cut short or redacted is marked and not used, so the field
+  starts empty and the default applies. For a pipeline that declares
+  nothing every field is text and passes text: a script's
+  `pipeline.call` may pass a number instead, so declare the parameter
+  with its type to preview it as a call passes it.
 
 The values come from the exchange's [pipeline
 executions](recording.md#the-pipeline-executions), where each step that
-writes a variable records the variables as they stood after it. On an
+writes a variable records the variables as they stood after it, and a
+Call step records the inputs it passed, after the defaults were filled. On an
 exchange this pipeline did not run on (the one it was made from), it is
 placed among the others by its priority.
 

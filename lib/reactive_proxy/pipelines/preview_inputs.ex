@@ -40,6 +40,9 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
   require Logger
 
   alias ReactiveProxy.DataRedactor
+  alias ReactiveProxy.Pipelines.CallInputs
+  alias ReactiveProxy.Pipelines.Declarations
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.PipelineExecution
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Proxy.TrafficQuery
@@ -55,6 +58,8 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
 
   @empty %{start: [], inner: [], ran?: false}
   @provided Location.provided_key()
+  # A step entry's later phases, which hold entries of their own.
+  @phase_keys ~w(request_body response response_body)
 
   @doc "No inputs: a new pipeline, or an exchange with no executions."
   @spec none() :: t()
@@ -70,8 +75,20 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
   def load(nil, _pipeline_id, _priority, _actor, _tenant_id), do: @empty
 
   def load(exchange_id, pipeline_id, priority, actor, tenant_id) do
-    # `pipeline_executions` is partitioned: the exchange's own id is the
-    # floor, as an execution is written at or after its exchange.
+    case read_executions(exchange_id, actor, tenant_id) do
+      {:ok, executions} ->
+        executions
+        |> of_executions(pipeline_id, priority)
+        |> with_states(tenant_id)
+
+      :error ->
+        @empty
+    end
+  end
+
+  # `pipeline_executions` is partitioned: the exchange's own id is the
+  # floor, as an execution is written at or after its exchange.
+  defp read_executions(exchange_id, actor, tenant_id) do
     query =
       PipelineExecution
       |> Ash.Query.filter(id >= ^TrafficQuery.id_floor_for(exchange_id))
@@ -80,9 +97,7 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
 
     case Ash.read(query, actor: actor, tenant: tenant_id) do
       {:ok, executions} ->
-        executions
-        |> of_executions(pipeline_id, priority)
-        |> with_states(tenant_id)
+        {:ok, executions}
 
       {:error, error} ->
         Logger.error(
@@ -90,7 +105,175 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
             inspect(error)
         )
 
-        @empty
+        :error
+    end
+  end
+
+  @typedoc """
+  A field of the preview of a pipeline another calls (spec 059 FR-009):
+  a parameter, its value and where the value came from: `:recorded` (a
+  call on the exchange passed it), `:default` (the declaration's), or
+  `:none`.
+  """
+  @type parameter :: %{
+          name: String.t(),
+          value: term(),
+          source: :recorded | :default | :none | :cut | :redacted,
+          required?: boolean(),
+          type: String.t(),
+          description: String.t()
+        }
+
+  @doc """
+  `parameters/2` for `pipeline` on the exchange `exchange_id`, read as
+  `actor` in `tenant_id`; from the declaration alone without an exchange,
+  or when the executions cannot be read (logged).
+  """
+  @spec load_parameters(String.t() | nil, map(), term(), String.t()) :: [parameter()]
+  def load_parameters(nil, pipeline, _actor, _tenant_id), do: parameters(pipeline, [])
+
+  def load_parameters(exchange_id, pipeline, actor, tenant_id) do
+    case read_executions(exchange_id, actor, tenant_id) do
+      {:ok, executions} -> pipeline |> parameters(executions) |> with_parameter_states(tenant_id)
+      :error -> parameters(pipeline, [])
+    end
+  end
+
+  @doc """
+  The fields with a recorded value the record cut short or `tenant_id`
+  redacts marked as such (`source` `:cut` or `:redacted`) and emptied: as
+  the variables' are (`with_states/2`), such a value is never run, so the
+  field starts empty and the parameter's default applies.
+  """
+  @spec with_parameter_states([parameter()], String.t() | nil) :: [parameter()]
+  def with_parameter_states(fields, tenant_id) do
+    Enum.map(fields, fn
+      %{source: :recorded} = field ->
+        case state(field, tenant_id) do
+          :ok -> field
+          state -> %{field | source: state, value: nil}
+        end
+
+      field ->
+        field
+    end)
+  end
+
+  @doc """
+  The fields of the preview of `pipeline` when another calls it: one per
+  declared parameter, in order, or, for a pipeline that declares nothing,
+  a text field per input its steps read (`CallInputs.refs/1`). Each starts
+  from what a recorded call to it on the exchange passed (the last Call
+  step entry naming it, at any depth of `executions`' summaries, whose
+  `inputs` hold the values after binding), else the parameter's default.
+  """
+  @spec parameters(map(), [map()]) :: [parameter()]
+  def parameters(pipeline, executions) do
+    recorded = recorded_call_inputs(executions, to_string(Map.get(pipeline, :id)))
+
+    pipeline
+    |> declared_fields()
+    |> Enum.map(fn field ->
+      {value, source} =
+        cond do
+          is_map(recorded) and Map.has_key?(recorded, field.name) ->
+            {Map.get(recorded, field.name), :recorded}
+
+          Map.has_key?(field, :default) ->
+            {field.default, :default}
+
+          true ->
+            {nil, :none}
+        end
+
+      field |> Map.delete(:default) |> Map.merge(%{value: value, source: source})
+    end)
+  end
+
+  defp declared_fields(pipeline) do
+    case Map.get(pipeline, :parameters) || [] do
+      [] ->
+        pipeline
+        |> Map.take(Flow.keys())
+        |> CallInputs.refs()
+        |> Enum.map(&%{name: &1, required?: false, type: "text", description: ""})
+
+      parameters ->
+        for parameter <- Declarations.normalize(parameters) do
+          field = %{
+            name: parameter["name"],
+            required?: parameter["required"],
+            type: parameter["type"],
+            description: parameter["description"]
+          }
+
+          if Map.has_key?(parameter, "default"),
+            do: Map.put(field, :default, parameter["default"]),
+            else: field
+        end
+    end
+  end
+
+  # The inputs of the last Call step entry that called `pipeline_id`.
+  defp recorded_call_inputs(executions, pipeline_id) do
+    executions
+    |> Enum.flat_map(fn execution -> execution |> summary_steps() |> call_entries() end)
+    |> Enum.filter(&(called(&1) == pipeline_id))
+    |> Enum.map(&field(&1, "inputs"))
+    |> Enum.filter(&is_map/1)
+    |> List.last()
+  end
+
+  defp summary_steps(execution) do
+    case field(Map.get(execution, :summary) || %{}, "steps") do
+      steps when is_list(steps) -> steps
+      _none -> []
+    end
+  end
+
+  # Every entry, a Call's nested `calls` and a later phase's entries too.
+  defp call_entries(entries) when is_list(entries) do
+    Enum.flat_map(entries, fn
+      %{} = entry ->
+        nested =
+          ["calls" | @phase_keys]
+          |> Enum.map(&field(entry, &1))
+          |> Enum.flat_map(fn
+            list when is_list(list) -> call_entries(list)
+            %{} = phase -> call_entries([phase])
+            _none -> []
+          end)
+
+        [entry | nested]
+
+      _other ->
+        []
+    end)
+  end
+
+  defp called(entry) do
+    case field(entry, "summary") do
+      %{} = summary -> summary |> field("pipeline_id") |> then(&(&1 && to_string(&1)))
+      _none -> nil
+    end
+  end
+
+  # A stored summary has string keys, one built in memory atoms.
+  @field_atoms %{
+    "steps" => :steps,
+    "summary" => :summary,
+    "calls" => :calls,
+    "inputs" => :inputs,
+    "pipeline_id" => :pipeline_id,
+    "request_body" => :request_body,
+    "response" => :response,
+    "response_body" => :response_body
+  }
+
+  defp field(map, key) when is_map(map) do
+    case Map.fetch(map, key) do
+      {:ok, value} -> value
+      :error -> Map.get(map, Map.fetch!(@field_atoms, key))
     end
   end
 
