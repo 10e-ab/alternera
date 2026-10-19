@@ -503,9 +503,15 @@ review opens and leaves when both are closed; every event goes through
 from a session call is logged and the review carries on without one.
 `TestsLive` forwards `{:review, _, _}` and `{:review_decided, _}` to the
 active list tab with `send_update`. `open_ahead`/`open_behind` and
-`next_failure_index/2` pass over items another client is on, neither
-opening nor pruning them, and open the nearest claimed one only when
-nothing else is left in that direction. On a decision the tab restreams
+`step_failure_index/2` do not pick from the tab's copy of the client list:
+each step hands the items in that direction to `Session.claim_first/3`,
+which picks the first one no other client (on any instance) is on and
+makes it this client's focus in the same call, so two pages that open the
+same queue at once land on different items. Held items are passed over,
+neither opened nor pruned; when every one in that direction is held the
+session hands back the nearest anyway, as someone being on an item is a
+hint and not a lock. A tab reviewing alone picks from its own copy. On a
+decision the tab restreams
 the test's row when its page or tree shows it (a `stream_insert` of
 another row would append it), prunes a settled candidate from its queue
 and, when the item is the one on screen and the decision was another
