@@ -236,7 +236,10 @@ defmodule ReactiveProxy.SSL.CertificateActivationConcurrencyTest do
 
       task = activate_async(cert_b, actor: system(), tenant: tenant_id)
 
-      assert {:ok, {:ok, _}} = Task.yield(task, 5_000),
+      # The same 10 s as every other completion wait here: 5 s ran out on a
+      # loaded CI runner. A real contention would still fail it, because the
+      # lock is only released after this wait.
+      assert {:ok, {:ok, _}} = Task.yield(task, 10_000),
              "activation contended with an unrelated tenant's lock"
 
       release(holder)
