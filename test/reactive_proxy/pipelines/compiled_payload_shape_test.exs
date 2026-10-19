@@ -22,12 +22,14 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
     :body_max_bytes,
     :deadline_ms,
     :directives,
+    :expects,
     :flow,
     :id,
     :name,
     :on_error,
     :over_limit,
     :priority,
+    :provides,
     :result,
     :step_outcomes,
     :tenant_id
@@ -68,6 +70,44 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
         |> Map.fetch!(:on_receive),
       "implementation" => [%{"id" => "upstream", "plugin" => "upstream"}]
     }
+  end
+
+  test "a compiled wrapper carries its expects and an endpoint what it provides (spec 059)" do
+    tenant = Ecto.UUID.generate()
+    expects = [%{"name" => "health", "required" => true, "type" => "json"}]
+
+    wrapper =
+      stored_pipeline()
+      |> Map.merge(%{
+        "id" => Ecto.UUID.generate(),
+        "name" => "wrapper",
+        "priority" => 5,
+        "before" => [],
+        "expects" => expects,
+        "implementation" => [%{"id" => "next", "plugin" => "continue"}]
+      })
+
+    provide = %{
+      "id" => "provide",
+      "plugin" => "script",
+      "settings" => %{
+        "language" => "lua",
+        "source" => "return {ok = true}",
+        "targets" => [%{"output" => "body", "to" => %{"in" => "provided", "name" => "health"}}]
+      }
+    }
+
+    endpoint = Map.put(stored_pipeline(), "before", [provide])
+
+    {:ok, result} =
+      Pipelines.Compiler.compile_pipelines(tenant, [wrapper, endpoint], version: 1)
+
+    {_request, [outer, inner]} = result.module_name.evaluate_cascade(request())
+
+    assert outer.expects == expects
+    assert outer.provides == []
+    assert inner.expects == []
+    assert inner.provides == ["health"]
   end
 
   test "a module compiled now returns the evaluator's shape, passed through as it is" do

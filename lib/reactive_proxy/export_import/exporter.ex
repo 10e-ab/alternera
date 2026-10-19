@@ -115,13 +115,21 @@ defmodule ReactiveProxy.ExportImport.Exporter do
       "implementation" => with_call_names(Map.get(rule, :implementation) || [], names),
       "after" => with_call_names(Map.get(rule, :after) || [], names),
       "on_error" => with_call_names(Map.get(rule, :on_error) || [], names),
-      "parameters" => Map.get(rule, :parameters) || [],
       "deadline_ms" => Map.get(rule, :deadline_ms) || Pipelines.Runner.default_timeout_ms(),
       "body_max_bytes" => Map.get(rule, :body_max_bytes),
       "over_limit" => Map.get(rule, :over_limit) || "refuse",
       "labels" => export_map(rule.labels)
     }
+    |> Map.merge(declarations(rule))
   end
+
+  # What the pipeline declares (spec 059): its parameters and the values
+  # it expects from the pipelines inside it.
+  defp declarations(rule),
+    do: %{
+      "parameters" => Map.get(rule, :parameters) || [],
+      "expects" => Map.get(rule, :expects) || []
+    }
 
   @doc "The names of pipelines by id, for `export_pipeline/2`."
   @spec pipeline_names([map()]) :: %{String.t() => String.t()}

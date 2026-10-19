@@ -13,7 +13,9 @@ defmodule ReactiveProxy.Pipelines.VarRefs do
       `target` or a To row's `to` of `%{"in" => "vars", "name" => name}`.
 
   Both walk the whole tree: steps in a Try, its catches, a Choice's
-  branches and On error alike. The result is plain names, sorted.
+  branches and On error alike. The result is plain names, sorted; the key
+  the provided values are held under (`Location.provided_key/0`) is never
+  one.
 
   `step_reads/1` does the same for the outputs a pipeline's steps read of
   each other (`Pipelines.StepOutputs`): `{"in": "steps"}` locations,
@@ -26,6 +28,7 @@ defmodule ReactiveProxy.Pipelines.VarRefs do
 
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.StepOutputs
+  alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Plugins.Script.Reads
 
   @lua_dot ~r/\bvars\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)/
@@ -34,11 +37,13 @@ defmodule ReactiveProxy.Pipelines.VarRefs do
 
   @doc "The variable names `sections` (stored form, any nesting) read."
   @spec reads(term()) :: [String.t()]
-  def reads(sections), do: sections |> collect(&read_names/2, MapSet.new()) |> sorted()
+  def reads(sections),
+    do: sections |> collect(&read_names/2, MapSet.new()) |> without_reserved() |> sorted()
 
   @doc "The variable names `sections` (stored form, any nesting) write."
   @spec writes(term()) :: [String.t()]
-  def writes(sections), do: sections |> collect(&written_names/2, MapSet.new()) |> sorted()
+  def writes(sections),
+    do: sections |> collect(&written_names/2, MapSet.new()) |> without_reserved() |> sorted()
 
   @doc """
   The step outputs `sections` (stored form, any nesting) read, as
@@ -166,6 +171,10 @@ defmodule ReactiveProxy.Pipelines.VarRefs do
 
   defp add(acc, names), do: Enum.reduce(names, acc, &MapSet.put(&2, &1))
   defp sorted(set), do: set |> MapSet.to_list() |> Enum.sort()
+
+  # The key the provided values are held under in the variables
+  # (`Location.provided_key/0`) is no variable a step reads or writes.
+  defp without_reserved(set), do: MapSet.delete(set, Location.provided_key())
 
   defp get(map, key), do: Map.get(map, key) || Map.get(map, Atom.to_string(key))
 end

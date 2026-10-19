@@ -26,6 +26,11 @@ defmodule ReactiveProxy.Pipelines.Declarations do
   `errors/1` is the save's check of the declaration
   (`Changes.ValidateDeclarations`); `normalize/1` the form it is stored
   in.
+
+  A wrapper's expected values (`expects`, spec 059 part 2) have the same
+  shape without a default (`expects_errors/1`). `check_provided/4` holds
+  what the pipelines inside it provided to them when the response comes
+  back through its Continue.
   """
 
   alias ReactiveProxy.Pipelines.CallInputs
@@ -79,6 +84,30 @@ defmodule ReactiveProxy.Pipelines.Declarations do
   end
 
   def errors(_other), do: ["parameters must be a list"]
+
+  @doc """
+  What is wrong with a stored list of expected values, as `errors/1`
+  says it ("expected value <n> (<name>): …"); an expected value takes no
+  default: a missing optional one reads as missing.
+  """
+  @spec expects_errors(term()) :: [String.t()]
+  def expects_errors(nil), do: []
+
+  def expects_errors(list) when is_list(list) and length(list) > @max,
+    do: ["a pipeline expects at most #{@max} values"]
+
+  def expects_errors(list) when is_list(list) do
+    defaults =
+      for {entry, index} <- Enum.with_index(list, 1), is_map(entry), has?(entry, "default") do
+        "#{label(entry, index)}: an expected value takes no default; a missing optional one " <>
+          "reads as missing"
+      end
+
+    (errors(list) ++ defaults)
+    |> Enum.map(&String.replace(&1, ~r/\Aparameter /, "expected value "))
+  end
+
+  def expects_errors(_other), do: ["expects must be a list"]
 
   defp label(%{} = entry, index) do
     case get(entry, "name") do
@@ -258,6 +287,46 @@ defmodule ReactiveProxy.Pipelines.Declarations do
           true -> :omitted
         end
     end
+  end
+
+  @doc """
+  The values `provided` (name => value, what the pipelines inside wrote)
+  held to `expects`, the wrapper's declaration, when the response came
+  back from `endpoint` (its name): `{:ok, provided}` with each expected
+  value converted to its type, or `{:error, message}` for the first
+  required one missing or a value that does not convert. Names the
+  wrapper does not expect are kept as they are.
+  """
+  @spec check_provided(list() | nil, map(), String.t(), String.t()) ::
+          {:ok, map()} | {:error, String.t()}
+  def check_provided(expects, provided, _wrapper, _endpoint) when expects in [nil, []],
+    do: {:ok, provided}
+
+  def check_provided(expects, provided, wrapper, endpoint) do
+    Enum.reduce_while(expects, {:ok, provided}, fn entry, {:ok, acc} ->
+      name = entry |> get("name") |> trim()
+      type = get(entry, "type") || "text"
+
+      case Map.fetch(acc, name) do
+        {:ok, value} ->
+          case convert(value, type) do
+            {:ok, converted} ->
+              {:cont, {:ok, Map.put(acc, name, converted)}}
+
+            :error ->
+              {:halt,
+               {:error,
+                "#{name} must be a #{type} for #{wrapper}, got #{shown(value)} from #{endpoint}"}}
+          end
+
+        :error ->
+          if get(entry, "required") == true,
+            do:
+              {:halt,
+               {:error, "#{name} is expected by #{wrapper} and #{endpoint} did not provide it"}},
+            else: {:cont, {:ok, acc}}
+      end
+    end)
   end
 
   defp converted(name, value, type, callee) do

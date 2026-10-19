@@ -391,8 +391,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   (`Pipelines.PreviewInputs`), which the preview runs with since it runs
   this pipeline alone: those it began with (At the start) and those the
   pipelines inside its Continue added or changed (From the inner
-  pipelines, put in before After). A value recorded whole and shown
-  unmasked can be typed over, for this editor session only: a string as
+  pipelines, put in before After), with the values they provided, each
+  as `provided.<name>` (row id `…-provided-<name>`). A value recorded
+  whole and shown unmasked can be typed over, for this editor session only: a string as
   text, anything else as JSON; text that is not JSON is marked and the
   recorded value runs. A masked value runs as recorded and cannot be typed
   over; one the recording redacted or cut short is listed and not used.
@@ -447,13 +448,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           <div class="mt-1 space-y-1">
             <div
               :for={row <- Map.fetch!(@groups, group)}
-              id={"pipeline-preview-input-#{group}-#{row.name}"}
+              id={"pipeline-preview-input-#{group}-#{input_dom_name(row.name)}"}
               data-input-state={row.state}
               data-edited={to_string(row.edited?)}
               class="grid grid-cols-[minmax(0,10rem)_1fr] gap-2 items-start"
             >
               <label
-                for={"pipeline-preview-input-#{group}-#{row.name}-value"}
+                for={"pipeline-preview-input-#{group}-#{input_dom_name(row.name)}-value"}
                 class="pt-1 font-mono text-xs text-gray-700 dark:text-gray-300 break-all"
               >
                 {row.name}
@@ -462,7 +463,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
                 <input
                   :if={row.editable?}
                   type="text"
-                  id={"pipeline-preview-input-#{group}-#{row.name}-value"}
+                  id={"pipeline-preview-input-#{group}-#{input_dom_name(row.name)}-value"}
                   name={"inputs[#{group}][#{row.name}]"}
                   value={row.text}
                   phx-debounce="500"
@@ -478,7 +479,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
                 />
                 <p
                   :if={not row.editable?}
-                  id={"pipeline-preview-input-#{group}-#{row.name}-value"}
+                  id={"pipeline-preview-input-#{group}-#{input_dom_name(row.name)}-value"}
                   class="px-2 py-1 font-mono text-xs text-gray-600 dark:text-gray-300 break-all"
                 >
                   {row.text}
@@ -520,6 +521,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       {:inner, "From the inner pipelines",
        "Added or changed by the pipelines inside its Continue; put in before After runs."}
     ]
+
+  # A row's name in its DOM id: a provided value's `provided.<name>` with
+  # a dash for the dot, so the id needs no escaping in a selector.
+  defp input_dom_name(name), do: String.replace(name, ".", "-")
 
   defp input_note(%{invalid?: true}), do: "Not JSON: the recorded value runs."
   defp input_note(%{state: :redacted}), do: "Redacted in the recording: not used."

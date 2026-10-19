@@ -190,7 +190,7 @@ defmodule ReactiveProxy.Pipelines.Matcher do
     end
   end
 
-  @node_condition_types ~w(var step input response_status response_header error)
+  @node_condition_types ~w(var step input provided response_status response_header error)
 
   # What each head condition type reads and the operators its clause
   # below tells apart; any other operator is read as `equals`. Kept here,
@@ -367,6 +367,25 @@ defmodule ReactiveProxy.Pipelines.Matcher do
     found =
       CallInputs.fetch(
         Map.get(subject, :input),
+        Map.get(condition, "name"),
+        JsonPath.segments(Map.get(condition, "path"))
+      )
+
+    compare_value(condition, found)
+  end
+
+  # A value the pipelines inside a wrapper provided, held in the
+  # variables (`Plugins.Location`'s `:provided`).
+  defp evaluate_node_condition(%{"type" => "provided"} = condition, subject) do
+    provided =
+      case Map.get(subject, :vars) do
+        %{} = vars -> Map.get(vars, Location.provided_key())
+        _none -> nil
+      end
+
+    found =
+      CallInputs.fetch(
+        provided,
         Map.get(condition, "name"),
         JsonPath.segments(Map.get(condition, "path"))
       )

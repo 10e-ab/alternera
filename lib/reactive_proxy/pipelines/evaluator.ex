@@ -761,7 +761,11 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
       directives: get_pipeline_field(pipeline_map, :directives, %{}),
       step_outcomes: get_pipeline_field(pipeline_map, :step_outcomes, []),
       result: get_pipeline_field(pipeline_map, :result),
-      body_conditions: get_pipeline_field(pipeline_map, :body_conditions, false)
+      body_conditions: get_pipeline_field(pipeline_map, :body_conditions, false),
+      # Spec 059 part 2: an older payload expects and provides nothing, so
+      # no expected value is checked until the tenant recompiles.
+      expects: get_pipeline_field(pipeline_map, :expects, []),
+      provides: get_pipeline_field(pipeline_map, :provides, [])
     }
   end
 

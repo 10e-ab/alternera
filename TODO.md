@@ -165,22 +165,16 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [ ] Investigate: RFC 8441 "Bootstrapping WebSockets with HTTP/2"
 - [ ] Should we support http/2 for our outbound connections in Probes and Tests?
 - [ ] Add support to render a diagram of a pipeline
-- [ ] Investigate making a pipeline's parameters explicit. A nested pipeline
-  counts on variables other pipelines set, by name: the shared health
-  pipeline (`reactive-api · health`) reads `vars.health` from the inner
-  API pipeline and `vars.timestamp` from the outer one, and nothing but
-  its scripts says so. The editor's "Reads variables" line and the
-  preview's Inputs block show the contract; they do not declare it.
-  - Declared inputs and outputs per pipeline (names, maybe types), checked
-    when the pipelines are saved or compiled, so a missing or renamed
-    variable is caught before traffic finds it.
-  - All pipelines of an exchange share one variable namespace, so one
-    pipeline can overwrite another's variable without meaning to. Not
-    known to be a real problem yet, but worth making explicit: scoping,
-    a warning when two pipelines write the same name, or a declared
-    owner per variable.
-  - Spec 056 S4 (Call with inputs and a result) gives called pipelines
-    explicit inputs; see whether the same declaration fits nested ones.
+- [x] Investigate making a pipeline's parameters explicit. Done by spec
+  059: a called pipeline declares its parameters (`parameters`), and a
+  wrapper declares the values it expects from the pipelines inside it
+  (`expects`), which they provide with a To row to `provided`; both are
+  checked at save and at run time.
+- [ ] All pipelines of an exchange share one variable namespace, so one
+  pipeline can overwrite another's variable without meaning to. Not known
+  to be a real problem yet, but worth making explicit: scoping, a warning
+  when two pipelines write the same name, or a declared owner per
+  variable.
 
 ## Recording & Storage
 

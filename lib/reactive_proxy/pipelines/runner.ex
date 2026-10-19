@@ -2669,7 +2669,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
       answer: nil,
       summary: nil,
       error: nil,
-      boundary: nil
+      boundary: nil,
+      endpoint: endpoint(indexed, exchange)
     }
 
     st =
@@ -2724,11 +2725,98 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp unwind(_items, %{status: :error} = st), do: st
   defp unwind([], st), do: st
 
-  defp unwind([{pipeline, index} | rest], st) do
+  defp unwind([{pipeline, index} | rest] = items, st) do
     st = record_pivot(st, pipeline, index)
-    {status, value, frame} = walk_side(pipeline, st)
-    st = absorb(st, index, frame)
-    go_on(rest, st, status, value, {pipeline, index}, frame, nil)
+
+    case check_expects(st, pipeline, index) do
+      {:ok, st} ->
+        {status, value, frame} = walk_side(pipeline, st)
+        st = absorb(st, index, frame)
+        go_on(rest, st, status, value, {pipeline, index}, frame, nil)
+
+      # The wrapper's Continue failed: a catch around it, else On error from
+      # the wrapper outward, before its response side runs.
+      {:error, error} ->
+        surface(items, st, error, [])
+    end
+  end
+
+  # The endpoint that made the response (spec 059 FR-025): the pipeline
+  # whose own Implementation answered on the request side, or the
+  # innermost one when its Upstream answered. Nil for an answer from a
+  # step before a pivot or from On error, and for the site's upstream or
+  # the proxy's own answer behind a Continue.
+  defp endpoint(indexed, %{answered_at: id} = exchange) when is_binary(id) do
+    if Map.get(exchange, :answered_own) == true,
+      do: Enum.find(indexed, fn {pipeline, _index} -> pipeline_id(pipeline) == id end)
+  end
+
+  defp endpoint(indexed, _exchange) do
+    case List.last(indexed) do
+      {pipeline, _index} = last -> if match?(%{kind: :upstream}, pivot(pipeline)), do: last
+      nil -> nil
+    end
+  end
+
+  # When the response comes back through a wrapper's Continue from an
+  # endpoint inside it that provides any of the values the wrapper
+  # expects, each expected value is held to its declaration
+  # (`Declarations.check_provided/4`) in the response head phase, before
+  # the wrapper's response side runs: a required one missing or a value
+  # that does not convert fails the Continue with `input_error`; the
+  # converted values replace the provided ones. An endpoint that provides
+  # none of them (a catch-all) is not checked (Q9).
+  defp check_expects(%{phase: :response, endpoint: {endpoint, at}} = st, pipeline, index)
+       when at > index do
+    expects = Map.get(pipeline, :expects) || []
+
+    if expects != [] and match?(%{kind: :continue}, pivot(pipeline)) and
+         provides_any?(endpoint, expects),
+       do: hold_provided(st, pipeline, endpoint, expects),
+       else: {:ok, st}
+  end
+
+  defp check_expects(st, _pipeline, _index), do: {:ok, st}
+
+  defp hold_provided(st, pipeline, endpoint, expects) do
+    provided = Location.provided(%{vars: st.ex.vars}) || %{}
+    wrapper = name_of(pipeline)
+
+    case Declarations.check_provided(expects, provided, wrapper, name_of(endpoint)) do
+      {:ok, ^provided} ->
+        {:ok, st}
+
+      {:ok, converted} ->
+        vars = Map.put(st.ex.vars, Location.provided_key(), converted)
+        {:ok, %{st | ex: %{st.ex | vars: vars}}}
+
+      {:error, message} ->
+        Logger.warning("Pipeline #{wrapper}: #{message}")
+        {:error, continue_error(pipeline, message)}
+    end
+  end
+
+  defp name_of(pipeline), do: Map.get(pipeline, :name) || pipeline_id(pipeline)
+
+  defp provides_any?(endpoint, expects) do
+    provides = Map.get(endpoint, :provides) || []
+    Enum.any?(Declarations.names(expects), &(&1 in provides))
+  end
+
+  defp continue_error(pipeline, message) do
+    pivot = pivot(pipeline) || %{}
+
+    Error.new("input_error", message,
+      step_id: Map.get(pivot, :id),
+      pipeline_id: pipeline_id(pipeline),
+      step: %{
+        "id" => Map.get(pivot, :id),
+        "plugin" => "continue",
+        "description" => nil,
+        "pipeline_id" => pipeline_id(pipeline),
+        "pipeline_name" => Map.get(pipeline, :name)
+      }
+    )
   end
 
   defp go_on(rest, st, :cont, _value, _item, _frame, _error), do: unwind(rest, st)

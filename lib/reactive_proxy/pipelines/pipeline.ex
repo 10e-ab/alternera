@@ -130,6 +130,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         :after,
         :on_error,
         :parameters,
+        :expects,
         :deadline_ms,
         :body_max_bytes,
         :over_limit,
@@ -266,6 +267,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         :after,
         :on_error,
         :parameters,
+        :expects,
         :deadline_ms,
         :body_max_bytes,
         :over_limit,
@@ -402,6 +404,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       argument :after, {:array, :map}
       argument :on_error, {:array, :map}
       argument :parameters, {:array, :map}
+      argument :expects, {:array, :map}
       argument :deadline_ms, :integer
       argument :body_max_bytes, :integer
       argument :over_limit, :string
@@ -707,6 +710,16 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       public? true
 
       description ~s|The parameters a caller passes, like a function signature, in order: [{"name": a letter or _ first, then letters, digits and _ (at most 64), "required": true or false (default false), "type": "text" (default), "number", "boolean" or "json", "default": the value an omitted optional one gets (not on a required one; it must convert to the type), "description": text}], at most 32. Empty: nothing is declared, and a Call passes any input. Declared: a step may read only these inputs (save refuses another); a caller passing a name not declared is refused at save, one omitting a required one is warned about; at run time, before any step runs, an omitted optional one gets its default, each value is converted (number and boolean also take their text, json parses a text), and a missing required one, a value that does not convert or a name not declared fails the Call with input_error. Only an omitted input is missing: an empty text is a value.|
+    end
+
+    # The values a wrapper reads from the pipelines inside it
+    # (`Pipelines.Declarations`, spec 059 part 2).
+    attribute :expects, {:array, :map} do
+      allow_nil? false
+      default []
+      public? true
+
+      description ~s|The values this pipeline, a wrapper with a Continue, expects from the pipelines inside it, in order: [{"name": as a parameter's, "required": true or false (default false), "type": "text" (default), "number", "boolean" or "json", "description": text}], at most 32; no default (a missing optional one reads as missing). An inner pipeline fills one with a To row to {"in": "provided", "name": ...}; this pipeline reads it after its Continue (After, On error, a catch around the Continue) as the location {"in": "provided", "name": ...}, ${provided.<name>}, a provided condition and Lua provided.<name>. Save refuses reading a name not expected, reading it before the Continue, and an inner pipeline writing a name no wrapper around it expects; it warns about an endpoint that matches and does not provide a required value. At run time, when the response comes back through the Continue from an endpoint that provides any of these values, a required one missing or of the wrong type fails the Continue with input_error before the After runs. Empty: nothing expected, variables stay the channel.|
     end
 
     attribute :deadline_ms, :integer do

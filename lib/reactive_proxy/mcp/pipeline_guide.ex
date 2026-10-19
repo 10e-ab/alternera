@@ -359,6 +359,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     - set_label: key, value; remove_label: key
     - set_parameters: parameters (the whole declaration, as in the
       pipeline format's parameters)
+    - set_expects: expects (the whole list of expected values, as in the
+      pipeline format's expects)
     - set_linked_exchange: exchange_id (or null)
 
     Example: add a Script step at the end of Before and set a step's
@@ -417,6 +419,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     (an earlier step's output, see Step outputs; a step that did not run is absent),
     {"type": "input", "name": "<input>", "path": "<optional>", "operator": ..., "value": ...}
     (an input of the call the pipeline runs in; absent when not passed or outside a call),
+    {"type": "provided", "name": "<value>", "path": "<optional>", "operator": ..., "value": ...}
+    (in a wrapper after its Continue: a value it expects from the pipelines inside it; absent when not provided),
     {"type": "response_status", "operator": "#{ops(FlowCheck.status_operators())}", "value": "5xx"},
     {"type": "response_header", "name": "content-type", "operator": "#{ops(FlowCheck.var_operators())}", "value": "xml"}
     (on the response side and in On error only; a header condition reads the request) and
@@ -535,8 +539,15 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     unset one created as an object; a headers row writes a whole
     variable only),
     "response_status", "error" (read only:
-    the error a catch or On error handles), and "path" (read only, by
-    name: a value of the pipeline's path template, see Path templates). A variable lives for one
+    the error a catch or On error handles), "path" (read only, by
+    name: a value of the pipeline's path template, see Path templates),
+    and "provided" (by name: a value a pipeline gives the wrappers around
+    it; written whole by a To row of the inner pipeline, read, also with a
+    "path", only by a wrapper that lists the name in its "expects", after
+    its Continue: After, On error, a catch around the Continue; not a
+    variable; see the expects field; an execution's recorded variables,
+    as list_pipeline_executions returns them, hold the provided values
+    under the key "@provided", which no variable name can be). A variable lives for one
     exchange: set on the request, it is read on the response; at most
     #{Location.max_vars()} per exchange, each as large as the tenant's
     body_inspect_max_bytes as JSON (at least #{Location.max_var_bytes()} bytes), so a variable

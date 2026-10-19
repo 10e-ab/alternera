@@ -26,6 +26,14 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
   record keeps a value redacted (`DataRedactor`) or cut short
   (`StepVars.cut/1`) as it was stored: such a value is listed with its
   state and never put in.
+
+  The values the pipelines inside a wrapper provided (spec 059 FR-027)
+  are held in the variables under a key no variable can have
+  (`Location.provided_key/0`); they are never listed as a variable. In
+  `inner` each is an input of its own, `provided.<name>`, carrying its
+  name under `:provided`, and `values/2` puts it back under that key
+  (typed over too); `start` leaves them out, as only the pipelines inside
+  provide.
   """
 
   require Ash.Query
@@ -33,13 +41,20 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
 
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Pipelines.PipelineExecution
+  alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Proxy.TrafficQuery
 
   @type state :: :ok | :cut | :redacted
-  @type input :: %{name: String.t(), value: term(), state: state()}
+  @type input :: %{
+          required(:name) => String.t(),
+          required(:value) => term(),
+          required(:state) => state(),
+          optional(:provided) => String.t() | nil
+        }
   @type t :: %{start: [input()], inner: [input()], ran?: boolean()}
 
   @empty %{start: [], inner: [], ran?: false}
+  @provided Location.provided_key()
 
   @doc "No inputs: a new pipeline, or an exchange with no executions."
   @spec none() :: t()
@@ -134,7 +149,7 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
       |> Enum.reject(outer?)
       |> applied(place)
 
-    %{start: inputs(start), inner: inputs(inner), ran?: own != []}
+    %{start: inputs(Map.delete(start, @provided)), inner: inputs(inner), ran?: own != []}
   end
 
   # Every snapshot of the exchange, in the order it was recorded, as what
@@ -216,9 +231,38 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
   defp response_section?(_path), do: false
 
   defp inputs(vars) do
-    vars
-    |> Enum.map(fn {name, value} -> %{name: to_string(name), value: value, state: :ok} end)
-    |> Enum.sort_by(& &1.name)
+    {provided, vars} = Map.pop(vars, @provided)
+
+    variables =
+      vars
+      |> Enum.map(fn {name, value} -> %{name: to_string(name), value: value, state: :ok} end)
+      |> Enum.sort_by(& &1.name)
+
+    variables ++ provided_inputs(provided)
+  end
+
+  # One input per provided value, `provided.<name>`; all of them as one
+  # (`provided`, not put in) when the record cut them short together.
+  defp provided_inputs(nil), do: []
+
+  defp provided_inputs(%{} = provided) do
+    if cut?(provided) do
+      [%{name: "provided", provided: nil, value: provided, state: :ok}]
+    else
+      provided
+      |> Enum.map(fn {name, value} ->
+        %{name: "provided.#{name}", provided: to_string(name), value: value, state: :ok}
+      end)
+      |> Enum.sort_by(& &1.name)
+    end
+  end
+
+  defp provided_inputs(other) do
+    Logger.warning(
+      "PreviewInputs: the recorded provided values are not a map: #{inspect(other, limit: 5)}"
+    )
+
+    []
   end
 
   @doc """
@@ -234,7 +278,10 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
 
   @probe "probe"
 
-  defp state(%{name: name, value: value}, tenant_id) do
+  defp state(%{name: name, value: value} = input, tenant_id) do
+    # A provided value is redacted as a variable of its own name would be.
+    name = Map.get(input, :provided) || name
+
     cond do
       cut?(value) -> :cut
       DataRedactor.redact_headers(%{name => @probe}, tenant_id) != %{name => @probe} -> :redacted
@@ -247,7 +294,9 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
 
   @doc """
   The variables to run with (`Preview`'s `:inputs`): the values whose state
-  is `:ok`, by group, with `edits` (group => name => value) over them.
+  is `:ok`, by group, with `edits` (group => name => value) over them. A
+  provided value (and an edit of its `provided.<name>`) goes back under
+  `Location.provided_key/0`, by its own name.
   """
   @spec values(t(), map()) :: %{start: map(), inner: map()}
   def values(inputs, edits \\ %{}) do
@@ -258,10 +307,32 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
   end
 
   defp group_values(list, edits) do
-    list
-    |> Enum.filter(&(&1.state == :ok))
-    |> Map.new(&{&1.name, &1.value})
-    |> Map.merge(edits)
+    {provided, variables} =
+      list
+      |> Enum.filter(&(&1.state == :ok))
+      |> Enum.split_with(&is_binary(Map.get(&1, :provided)))
+
+    by_label =
+      for %{provided: name, name: label} when is_binary(name) <- list,
+          into: %{},
+          do: {label, name}
+
+    {provided_edits, variable_edits} =
+      Enum.split_with(edits, &Map.has_key?(by_label, elem(&1, 0)))
+
+    values =
+      variables
+      |> Map.new(&{&1.name, &1.value})
+      |> Map.merge(Map.new(variable_edits))
+
+    provided_values =
+      provided
+      |> Map.new(&{&1.provided, &1.value})
+      |> Map.merge(Map.new(provided_edits, fn {label, value} -> {by_label[label], value} end))
+
+    if provided_values == %{},
+      do: values,
+      else: Map.put(values, @provided, provided_values)
   end
 
   @doc "A value as the editor shows and edits it: a string as it is, anything else as JSON."

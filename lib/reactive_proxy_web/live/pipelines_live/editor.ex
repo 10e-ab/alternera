@@ -22,6 +22,27 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   (`#pipeline-parameters-errors`). The rows are one editing field,
   `{"meta", "parameters"}`, sent to the session whole (`set_parameters`).
 
+  ## Expected values and nesting
+
+  The **Expected values** panel (`#pipeline-expects`, spec 059 FR-020,
+  FR-027) edits the pipeline's `expects`: the values a wrapper (its
+  Implementation a Continue) reads from the pipelines inside it, one row
+  each (`pipeline-expect-<index>-<field>`: name, type, required,
+  description; no default). On a pipeline with no Continue the panel holds
+  a note instead (`#pipeline-expects-no-continue`) and nothing to add. A
+  save refusal on `expects` is shown under it
+  (`#pipeline-expects-errors`). One editing field, `{"meta", "expects"}`
+  (`set_expects`).
+
+  Under it, the nesting (`Pipelines.Nesting`) over the tenant's other
+  pipelines, read with the Call editor's list (`nesting_pipelines`): on a
+  wrapper, the endpoints inside it (`#pipeline-nesting-inner`, rows
+  `pipeline-nesting-inner-<id>`), each classed matches or may match, with
+  whether it provides each expected value; on any pipeline, the wrappers
+  around it (`#pipeline-nesting-wrappers`, rows
+  `pipeline-nesting-wrapper-<id>`) with what each expects and whether this
+  pipeline, as edited, provides it.
+
   ## The sections
 
   Before runs on the request (request targets only), After on the
@@ -327,6 +348,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Pipelines.Declarations
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.JsonPaths
+  alias ReactiveProxy.Pipelines.Nesting
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.PathParams
   alias ReactiveProxy.Pipelines.PreviewInputs
@@ -611,6 +633,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           labels: pipeline.labels || %{}
       }
       |> Map.put(:parameters, parameter_rows(Map.get(pipeline, :parameters)))
+      |> Map.put(:expects, expect_rows(Map.get(pipeline, :expects)))
 
     changeset = build_changeset(pipeline)
     socket_tenant_id = assigns[:tenant_id] || socket.assigns[:tenant_id]
@@ -628,6 +651,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign(:form_params, %{})
       |> assign(:form_error, nil)
       |> assign(:parameter_errors, [])
+      |> assign(:expect_errors, [])
       |> assign(:condition_types, ConditionEditor.match_types())
       |> assign_new(:proxy_user_options, fn ->
         ProxyUserCondition.options(assigns[:tenant_id], assigns[:current_user])
@@ -672,6 +696,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign_new(:unsaved_outputs, fn -> %{} end)
       |> assign(:step_outputs, read_step_outputs(pipeline, assigns, socket))
       |> assign_call_targets()
+      |> assign_new(:nesting_pipelines, fn -> [] end)
       |> assign_last_match()
       |> assign_preview_target()
       |> assign(:new_label_key, "")
@@ -908,7 +933,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     given
     |> Map.take(
       Enum.map(Document.meta_fields(), &String.to_existing_atom/1) ++
-        [:conditions, :labels, :parameters, :source_exchange_id | Flow.keys()]
+        [:conditions, :labels, :parameters, :expects, :source_exchange_id | Flow.keys()]
     )
     |> Map.reject(fn {_field, value} -> is_nil(value) end)
   end
@@ -956,6 +981,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> Map.put(:conditions, match_conditions(doc["conditions"], current.conditions))
       |> Map.put(:labels, doc["labels"] || %{})
       |> Map.put(:parameters, parameter_rows(doc["parameters"]))
+      |> Map.put(:expects, expect_rows(doc["expects"]))
 
     socket
     |> assign(:pipeline, pipeline)
@@ -1022,6 +1048,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         match_conditions: conditions,
         labels: socket.assigns.pipeline.labels,
         parameters: stored_parameters(Map.get(socket.assigns.pipeline, :parameters)),
+        expects: stored_expects(Map.get(socket.assigns.pipeline, :expects)),
         meta: form_meta(socket),
         linked_exchange_id: socket.assigns.linked_exchange_id,
         strip: &strip_direction/2
@@ -1695,52 +1722,82 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # The tenant's other pipelines a Call step may name, `%{id, name, calls,
   # inputs, parameters}` (`inputs`: the names each reads, `CallInputs.refs/1`,
   # `parameters`: its declaration, `Pipelines.Declarations`, for the Call
-  # editor's fields), read once, when the editor connects.
+  # editor's fields), read once, when the editor connects. The same read
+  # gives `nesting_pipelines`, what `Pipelines.Nesting` needs of each for
+  # the nesting lists (`nesting_entry/1`).
   defp assign_call_targets(socket) do
     cond do
       Map.has_key?(socket.assigns, :call_targets) ->
         socket
 
       not connected?(socket) ->
-        assign(socket, :call_targets, [])
+        socket
+        |> assign(:call_targets, [])
+        |> assign(:nesting_pipelines, [])
 
       true ->
-        assign(socket, :call_targets, read_call_targets(socket.assigns))
+        pipelines = read_tenant_pipelines(socket.assigns)
+
+        socket
+        |> assign(:call_targets, Enum.map(pipelines, &call_target/1))
+        |> assign(:nesting_pipelines, Enum.map(pipelines, &nesting_entry/1))
     end
   end
 
-  defp read_call_targets(%{tenant_id: tenant_id, current_user: user} = assigns) do
+  defp read_tenant_pipelines(%{tenant_id: tenant_id, current_user: user} = assigns) do
     own_id = assigns.pipeline.id
 
     Pipelines.Pipeline
-    |> Ash.Query.select([:id, :name, :parameters | Flow.keys()])
+    |> Ash.Query.select(
+      [:id, :name, :parameters, :expects, :host_pattern, :priority, :enabled, :conditions] ++
+        Flow.keys()
+    )
     |> Ash.Query.sort(name: :asc)
     |> Ash.read(actor: user, tenant: tenant_id)
     |> case do
       {:ok, pipelines} ->
-        pipelines
-        |> Enum.reject(&(&1.id == own_id))
-        |> Enum.map(fn pipeline ->
-          %{
-            id: pipeline.id,
-            name: pipeline.name,
-            calls: stored_calls(pipeline),
-            inputs: CallInputs.refs(pipeline),
-            parameters: pipeline.parameters || []
-          }
-        end)
+        Enum.reject(pipelines, &(&1.id == own_id))
 
       {:error, error} ->
         Logger.error(
           "PipelinesLive.Editor: failed to read the pipelines of tenant #{tenant_id} " <>
-            "for the Call editor: #{inspect(error)}"
+            "for the Call editor and the nesting lists: #{inspect(error)}"
         )
 
         []
     end
   end
 
-  defp read_call_targets(_assigns), do: []
+  defp read_tenant_pipelines(_assigns), do: []
+
+  defp call_target(pipeline) do
+    %{
+      id: pipeline.id,
+      name: pipeline.name,
+      calls: stored_calls(pipeline),
+      inputs: CallInputs.refs(pipeline),
+      parameters: pipeline.parameters || []
+    }
+  end
+
+  # What `Nesting.inner/2` and `Nesting.wrappers/2` read of another
+  # pipeline, and the names it provides worked out once
+  # (`Nesting.provides/1`). Only the Implementation's first node is kept:
+  # it is the pivot, all `Nesting.endpoint?/1` and `wrapper?/1` look at,
+  # and the sections are not held for every pipeline of the tenant.
+  defp nesting_entry(pipeline) do
+    %{
+      id: pipeline.id,
+      name: pipeline.name,
+      host_pattern: pipeline.host_pattern,
+      priority: pipeline.priority,
+      enabled: pipeline.enabled,
+      conditions: pipeline.conditions || [],
+      expects: pipeline.expects || [],
+      implementation: Enum.take(pipeline.implementation || [], 1),
+      provided: Nesting.provides(pipeline)
+    }
+  end
 
   # The pipeline ids a stored pipeline's Call steps name.
   defp stored_calls(pipeline) do
@@ -2672,6 +2729,58 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     {:noreply, socket}
   end
 
+  # ── expected values (spec 059 FR-020) ──────────────────────────────────
+
+  defp editor_event("add_expect", _params, socket) do
+    rows = Map.get(socket.assigns.pipeline, :expects) || []
+
+    cond do
+      not continue?(socket.assigns.sections) ->
+        Logger.warning(
+          "PipelinesLive.Editor ignored add_expect: the Implementation is not a Continue"
+        )
+
+        {:noreply, socket}
+
+      length(rows) >= Declarations.max() ->
+        Logger.warning(
+          "PipelinesLive.Editor ignored add_expect: #{Declarations.max()} expected already"
+        )
+
+        {:noreply, socket}
+
+      true ->
+        {:noreply, put_expects(socket, rows ++ [new_parameter("")])}
+    end
+  end
+
+  defp editor_event("remove_expect", %{"index" => index}, socket) do
+    rows = Map.get(socket.assigns.pipeline, :expects) || []
+
+    case parameter_index(index, rows) do
+      {:ok, at} ->
+        {:noreply, put_expects(socket, List.delete_at(rows, at))}
+
+      :error ->
+        Logger.warning("PipelinesLive.Editor ignored remove_expect #{inspect(index)}")
+        {:noreply, socket}
+    end
+  end
+
+  defp editor_event("expect_change", %{"expects" => submitted}, socket)
+       when is_map(submitted) do
+    pipeline = socket.assigns.pipeline
+    {:noreply, put_expects(socket, put_submitted_expects(pipeline, submitted).expects)}
+  end
+
+  defp editor_event("expect_change", params, socket) do
+    Logger.warning(
+      "PipelinesLive.Editor ignored an expected value change: #{inspect(Map.keys(params))}"
+    )
+
+    {:noreply, socket}
+  end
+
   defp editor_event("validate", %{"pipeline" => pipeline_params} = params, socket) do
     # Merge the current conditions with params
     pipeline = socket.assigns.pipeline
@@ -2765,7 +2874,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         # A parameter typed just before Save may not have arrived as its
         # own change yet; the submitted form carries it.
         pipeline =
-          put_submitted_parameters(socket.assigns.pipeline, Map.get(params, "parameters"))
+          socket.assigns.pipeline
+          |> put_submitted_parameters(Map.get(params, "parameters"))
+          |> put_submitted_expects(Map.get(params, "expects"))
 
         socket = assign(socket, :pipeline, pipeline)
 
@@ -2789,6 +2900,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           |> Map.put("sections", stored)
           |> Map.put("labels", pipeline.labels || %{})
           |> Map.put("parameters", stored_parameters(Map.get(pipeline, :parameters)))
+          |> Map.put("expects", stored_expects(Map.get(pipeline, :expects)))
 
         socket = assign(socket, :sections, sections)
 
@@ -4134,6 +4246,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           on_error: Map.get(sections, "on_error", []),
           labels: params["labels"] || %{},
           parameters: params["parameters"] || [],
+          expects: params["expects"] || [],
           # The Linked Exchange box (a seed from an exchange starts
           # linked to it), never from the form.
           source_exchange_id: socket.assigns.linked_exchange_id
@@ -4179,6 +4292,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       on_error: Map.get(sections, "on_error", []),
       labels: params["labels"] || %{},
       parameters: params["parameters"] || [],
+      expects: params["expects"] || [],
       # The Linked Exchange box; `ValidateSourceExchange` checks a new link.
       source_exchange_id: socket.assigns.linked_exchange_id
     }
@@ -4743,6 +4857,82 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp default_text(_row), do: ""
 
+  # The expected values as the panel edits them: a parameter's row without
+  # a default (`Declarations.expects_errors/1`).
+  defp expect_rows(expects),
+    do: expects |> parameter_rows() |> Enum.map(&Map.delete(&1, "default"))
+
+  defp stored_expects(rows) when is_list(rows), do: Enum.map(rows, &Map.delete(&1, "default"))
+  defp stored_expects(_rows), do: []
+
+  defp put_expects(socket, rows) do
+    socket
+    |> assign(:pipeline, Map.put(socket.assigns.pipeline, :expects, rows))
+    |> assign(:expect_errors, [])
+  end
+
+  # The fields the panel posts (`expects[<index>][<field>]`), as
+  # `put_submitted_parameters/2`; there is no default.
+  defp put_submitted_expects(pipeline, submitted) when is_map(submitted) do
+    rows = Map.get(pipeline, :expects) || []
+
+    rows =
+      Enum.reduce(submitted, rows, fn {index, fields}, rows ->
+        case {parameter_index(index, rows), fields} do
+          {{:ok, at}, %{} = fields} ->
+            List.update_at(rows, at, &put_expect_fields(&1, fields))
+
+          _other ->
+            Logger.warning(
+              "PipelinesLive.Editor ignored expected value fields #{inspect(index)}: " <>
+                "#{length(rows)} value(s) expected"
+            )
+
+            rows
+        end
+      end)
+
+    Map.put(pipeline, :expects, rows)
+  end
+
+  defp put_submitted_expects(pipeline, _submitted), do: pipeline
+
+  defp put_expect_fields(row, fields) do
+    ~w(name type required description)
+    |> Enum.filter(&Map.has_key?(fields, &1))
+    |> Enum.reduce(row, fn field, row -> put_parameter_field(row, field, fields[field]) end)
+  end
+
+  # Whether the Implementation, as edited, is a Continue: only then does
+  # the pipeline wrap the ones after it.
+  defp continue?(sections), do: Flow.pivot_kind(stored_sections(sections)) == :continue
+
+  # The pipeline as edited, as `Pipelines.Nesting` reads it: the form's
+  # match fields, the condition editor's conditions and the sections.
+  defp nesting_subject(pipeline, stored, form) do
+    changeset = form.source
+
+    %{
+      id: pipeline.id,
+      name: Ecto.Changeset.get_field(changeset, :name),
+      host_pattern: Ecto.Changeset.get_field(changeset, :host_pattern),
+      priority: Ecto.Changeset.get_field(changeset, :priority),
+      enabled: Ecto.Changeset.get_field(changeset, :enabled),
+      conditions: EditorTree.conditions_list(pipeline.conditions),
+      expects: stored_expects(Map.get(pipeline, :expects))
+    }
+    |> Map.merge(stored)
+  end
+
+  # The names an expected value list holds that can be one (a row still
+  # being typed may not), once each, in order.
+  defp expected_names(expects) do
+    expects |> Declarations.names() |> Enum.filter(&CallInputs.name?/1) |> Enum.uniq()
+  end
+
+  defp nesting_class(:matches), do: "matches"
+  defp nesting_class(:may_match), do: "may match"
+
   defp assign_save_error(socket, %Ash.Error.Invalid{errors: errors}) do
     info = node_info(socket.assigns.sections, previous_sections(socket.assigns))
 
@@ -4765,16 +4955,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       for %{field: :parameters, message: message} when is_binary(message) <- errors,
           do: message
 
+    expect_errors =
+      for %{field: :expects, message: message} when is_binary(message) <- errors,
+          do: message
+
     socket
     |> assign(:step_errors, step_errors)
     |> assign(:form_error, form_error)
     |> assign(:parameter_errors, parameter_errors)
+    |> assign(:expect_errors, expect_errors)
   end
 
   defp assign_save_error(socket, error) do
     socket
     |> assign(:step_errors, %{})
     |> assign(:parameter_errors, [])
+    |> assign(:expect_errors, [])
     |> assign(:form_error, format_error(error))
   end
 
@@ -4963,6 +5159,341 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         <p :for={message <- @errors}>{message}</p>
       </.callout>
     </div>
+    """
+  end
+
+  # The Expected values panel and, under it, the nesting lists (spec 059
+  # FR-020, FR-027), worked out here from the pipeline as edited so the
+  # parent's render does not redo it on every change.
+  attr :pipeline, :map, required: true
+  attr :sections, :any, required: true
+  attr :form, :any, required: true
+  attr :nesting_pipelines, :list, required: true
+  attr :errors, :list, required: true
+  attr :read_only, :boolean, required: true
+  attr :collab, :any, required: true
+  attr :myself, :any, required: true
+
+  defp expects_section(assigns) do
+    stored = stored_sections(assigns.sections)
+    subject = nesting_subject(assigns.pipeline, stored, assigns.form)
+    continue? = Flow.pivot_kind(stored) == :continue
+    pipelines = assigns.nesting_pipelines
+
+    inner =
+      if continue?,
+        do:
+          Enum.map(Nesting.inner(subject, pipelines), fn entry ->
+            %{entry | provides: entry.pipeline.provided}
+          end),
+        else: []
+
+    assigns =
+      assign(assigns,
+        expects: Map.get(assigns.pipeline, :expects) || [],
+        continue?: continue?,
+        inner: inner,
+        wrappers: Nesting.wrappers(subject, pipelines),
+        provides: Nesting.provides(stored)
+      )
+
+    ~H"""
+    <.expects_panel
+      expects={@expects}
+      continue?={@continue?}
+      errors={@errors}
+      read_only={@read_only}
+      collab={@collab}
+      myself={@myself}
+    />
+    <.nesting_panel
+      inner={@inner}
+      wrappers={@wrappers}
+      names={expected_names(@expects)}
+      provides={@provides}
+    />
+    """
+  end
+
+  # The values a wrapper expects from the pipelines inside it, one row
+  # each, `expects[<index>][<field>]`, each field its own change
+  # (`expect_change`). One editing field, `{"meta", "expects"}`: the rows
+  # travel to the session as one `set_expects`. Only a pipeline whose
+  # Implementation is a Continue has any; on another the panel says so,
+  # and rows left from before stay shown to be removed (save refuses
+  # them).
+  attr :expects, :list, required: true
+  attr :continue?, :boolean, required: true
+  attr :errors, :list, required: true
+  attr :read_only, :boolean, required: true
+  attr :collab, :any, required: true
+  attr :myself, :any, required: true
+
+  defp expects_panel(assigns) do
+    assigns =
+      assign(assigns,
+        types: Declarations.types(),
+        full?: length(assigns.expects) >= Declarations.max()
+      )
+
+    ~H"""
+    <div
+      id="pipeline-expects"
+      data-editing-node="meta"
+      data-editing-field="expects"
+      class="relative border-t border-gray-200 dark:border-gray-700 pt-4"
+    >
+      <div class="flex items-center justify-between gap-2 mb-1">
+        <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Expected values</h4>
+        <button
+          :if={not @read_only and @continue?}
+          type="button"
+          id="pipeline-expects-add"
+          phx-click="add_expect"
+          phx-target={@myself}
+          disabled={@full?}
+          class="inline-flex items-center px-3 py-1 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
+        </button>
+      </div>
+      <EditingPresence.in_field collab={@collab} node="meta" field="expects" />
+      <p
+        :if={not @continue?}
+        id="pipeline-expects-no-continue"
+        class="text-xs text-gray-500 dark:text-gray-300"
+      >
+        Only a wrapper, a pipeline whose Implementation is a Continue, expects values from the pipelines inside it.
+      </p>
+      <p :if={@continue?} class="mb-2 text-xs text-gray-500 dark:text-gray-300">
+        What the pipelines inside this one provide, each with a To row to Provided. This pipeline reads them after its Continue; a required one an endpoint that provides values leaves out fails the Continue.
+      </p>
+      <p
+        :if={@continue? and @expects == []}
+        id="pipeline-expects-empty"
+        class="text-xs text-gray-500 dark:text-gray-300"
+      >
+        None expected: the pipelines inside pass values in variables, and nothing is checked.
+      </p>
+      <div class="space-y-2">
+        <div
+          :for={{row, index} <- Enum.with_index(@expects)}
+          id={"pipeline-expect-#{index}-row"}
+          class="p-2 space-y-1.5 bg-gray-50 dark:bg-gray-800 rounded"
+        >
+          <div class="flex items-center gap-2">
+            <input
+              type="text"
+              id={"pipeline-expect-#{index}-name"}
+              name={"expects[#{index}][name]"}
+              value={row["name"]}
+              placeholder="name"
+              aria-label="Expected value name"
+              autocomplete="off"
+              spellcheck="false"
+              phx-change="expect_change"
+              phx-debounce="300"
+              phx-target={@myself}
+              class="flex-1 min-w-0 px-2 py-1 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            />
+            <select
+              id={"pipeline-expect-#{index}-type"}
+              name={"expects[#{index}][type]"}
+              aria-label="Expected value type"
+              phx-change="expect_change"
+              phx-target={@myself}
+              class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            >
+              {Phoenix.HTML.Form.options_for_select(@types, row["type"] || "text")}
+            </select>
+            <label class="inline-flex items-center gap-1 text-xs text-gray-700 dark:text-gray-300">
+              <input type="hidden" name={"expects[#{index}][required]"} value="false" />
+              <input
+                type="checkbox"
+                id={"pipeline-expect-#{index}-required"}
+                name={"expects[#{index}][required]"}
+                value="true"
+                checked={row["required"] == true}
+                phx-change="expect_change"
+                phx-target={@myself}
+                class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+              /> Required
+            </label>
+            <button
+              :if={not @read_only}
+              type="button"
+              id={"pipeline-expect-#{index}-remove"}
+              phx-click="remove_expect"
+              phx-value-index={index}
+              phx-target={@myself}
+              class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 flex-shrink-0"
+              aria-label={"Remove expected value #{row["name"]}"}
+            >
+              <.icon name="hero-trash" class="h-3 w-3" />
+            </button>
+          </div>
+          <input
+            type="text"
+            id={"pipeline-expect-#{index}-description"}
+            name={"expects[#{index}][description]"}
+            value={row["description"]}
+            placeholder="Description, shown to the pipelines inside"
+            aria-label="Expected value description"
+            autocomplete="off"
+            phx-change="expect_change"
+            phx-debounce="300"
+            phx-target={@myself}
+            class="w-full min-w-0 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          />
+        </div>
+      </div>
+      <.callout
+        :if={@errors != []}
+        id="pipeline-expects-errors"
+        kind={:error}
+        size={:sm}
+        class="mt-2"
+      >
+        <p :for={message <- @errors}>{message}</p>
+      </.callout>
+    </div>
+    """
+  end
+
+  # How this pipeline nests with the tenant's others (`Pipelines.Nesting`):
+  # on a wrapper, the endpoints inside it, each with whether it provides
+  # each expected value (`names`); on any pipeline, the wrappers around
+  # it, each with what it expects and whether this pipeline provides it
+  # (`provides`, from its sections as edited). Shown only when there is
+  # either.
+  attr :inner, :list, required: true
+  attr :wrappers, :list, required: true
+  attr :names, :list, required: true
+  attr :provides, :list, required: true
+
+  defp nesting_panel(assigns) do
+    ~H"""
+    <div
+      :if={@inner != [] or @wrappers != []}
+      id="pipeline-nesting"
+      class="mt-3 space-y-3"
+    >
+      <div :if={@inner != []} id="pipeline-nesting-inner">
+        <h5 class="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+          Endpoints inside this pipeline
+        </h5>
+        <ul class="space-y-1">
+          <li
+            :for={entry <- @inner}
+            id={"pipeline-nesting-inner-#{entry.pipeline.id}"}
+            class="flex flex-wrap items-center gap-2 text-xs"
+          >
+            <.link
+              navigate={~p"/pipelines/#{entry.pipeline.id}/edit"}
+              class="font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+            >
+              {entry.pipeline.name}
+            </.link>
+            <.nesting_class_badge
+              id={"pipeline-nesting-inner-#{entry.pipeline.id}-class"}
+              class={entry.class}
+            />
+            <.provided_mark
+              :for={name <- @names}
+              id={"pipeline-nesting-inner-#{entry.pipeline.id}-value-#{name}"}
+              name={name}
+              provides?={name in entry.provides}
+            />
+          </li>
+        </ul>
+      </div>
+      <div :if={@wrappers != []} id="pipeline-nesting-wrappers">
+        <h5 class="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+          Wrappers around this pipeline
+        </h5>
+        <ul class="space-y-1">
+          <li
+            :for={entry <- @wrappers}
+            id={"pipeline-nesting-wrapper-#{entry.pipeline.id}"}
+            class="flex flex-wrap items-center gap-2 text-xs"
+          >
+            <.link
+              navigate={~p"/pipelines/#{entry.pipeline.id}/edit"}
+              class="font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+            >
+              {entry.pipeline.name}
+            </.link>
+            <.nesting_class_badge
+              id={"pipeline-nesting-wrapper-#{entry.pipeline.id}-class"}
+              class={entry.class}
+            />
+            <span
+              :if={expected_names(entry.expects) == []}
+              class="text-gray-500 dark:text-gray-300"
+            >
+              expects nothing
+            </span>
+            <.provided_mark
+              :for={value <- entry.expects}
+              :if={CallInputs.name?(value["name"])}
+              id={"pipeline-nesting-wrapper-#{entry.pipeline.id}-value-#{value["name"]}"}
+              name={value["name"]}
+              required?={value["required"] == true}
+              provides?={value["name"] in @provides}
+            />
+          </li>
+        </ul>
+      </div>
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :class, :atom, required: true
+
+  defp nesting_class_badge(assigns) do
+    ~H"""
+    <span
+      id={@id}
+      data-class={@class}
+      class={[
+        "px-1.5 py-0.5 rounded",
+        if(@class == :matches,
+          do: "bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200",
+          else: "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300"
+        )
+      ]}
+    >
+      {nesting_class(@class)}
+    </span>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :name, :string, required: true
+  attr :provides?, :boolean, required: true
+  attr :required?, :boolean, default: false
+
+  defp provided_mark(assigns) do
+    ~H"""
+    <span
+      id={@id}
+      data-provides={to_string(@provides?)}
+      title={if(@provides?, do: "provides #{@name}", else: "does not provide #{@name}")}
+      class={[
+        "inline-flex items-center gap-0.5 font-mono",
+        if(@provides?,
+          do: "text-green-700 dark:text-green-300",
+          else: "text-gray-500 dark:text-gray-400"
+        )
+      ]}
+    >
+      <.icon
+        name={if(@provides?, do: "hero-check-circle", else: "hero-minus-circle")}
+        class="h-3.5 w-3.5"
+      />
+      {@name}{if(@required?, do: " (required)")}
+    </span>
     """
   end
 
@@ -8831,6 +9362,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     parameters={Map.get(@pipeline, :parameters) || []}
                     undeclared={undeclared_reads(@sections, Map.get(@pipeline, :parameters) || [])}
                     errors={@parameter_errors}
+                    read_only={@read_only}
+                    collab={@collab}
+                    myself={@myself}
+                  />
+
+                  <.expects_section
+                    pipeline={@pipeline}
+                    sections={@sections}
+                    form={@form}
+                    nesting_pipelines={@nesting_pipelines}
+                    errors={@expect_errors}
                     read_only={@read_only}
                     collab={@collab}
                     myself={@myself}

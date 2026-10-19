@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.ExportImport.ParametersRoundTripTest do
   @moduledoc """
-  A pipeline's declared parameters (spec 059 FR-040) survive export and
-  import; a document without them imports a pipeline that declares none.
+  A pipeline's declared parameters and expected values (spec 059
+  FR-040) survive export and import; a document without them imports a pipeline that declares none.
   An import does not check calls against declarations: callers land
   before callees.
   """
@@ -48,6 +48,16 @@ defmodule ReactiveProxy.ExportImport.ParametersRoundTripTest do
     assert {:ok, %{pipelines: %{created: 1}}} = Importer.apply_import(yaml, t.id, :create_only)
     assert [imported] = read_all(t)
     assert imported.parameters == original.parameters
+  end
+
+  test "export then import keeps a wrapper's expected values", %{source: s, target: t} do
+    expects = [%{"name" => "health", "required" => true, "type" => "json"}]
+    original = create_greeting(s, %{expects: expects})
+    yaml = original |> Exporter.export_pipeline() |> Exporter.to_yaml()
+
+    assert {:ok, %{pipelines: %{created: 1}}} = Importer.apply_import(yaml, t.id, :create_only)
+    assert [imported] = read_all(t)
+    assert imported.expects == original.expects
   end
 
   test "a document without parameters imports a pipeline that declares none", %{

@@ -116,7 +116,8 @@ defmodule ReactiveProxy.Plugins.Location do
     :error,
     :steps,
     :path,
-    :input
+    :input,
+    :provided
   ]
   @kind_names Enum.map(@kinds, &Atom.to_string/1)
   @bodies [:request_body, :response_body]
@@ -127,6 +128,11 @@ defmodule ReactiveProxy.Plugins.Location do
   @max_vars 64
   @max_var_bytes 65_536
   @error_names ~w(type message step_id status attempt step request response)
+  # Where the values the pipelines inside a wrapper provided are held
+  # (`:provided`): in the variables, under a key no variable name can be,
+  # so they travel and are recorded with them and no `vars` read reaches
+  # them.
+  @provided_key "@provided"
 
   @typedoc "A kind of location."
   @type kind ::
@@ -141,6 +147,7 @@ defmodule ReactiveProxy.Plugins.Location do
           | :steps
           | :path
           | :input
+          | :provided
 
   @typedoc """
   A parsed location: `name` for a query parameter, a header or a variable,
@@ -165,7 +172,7 @@ defmodule ReactiveProxy.Plugins.Location do
             }
           | %{in: :path, name: String.t()}
           | %{
-              required(:in) => :input,
+              required(:in) => :input | :provided,
               required(:name) => String.t(),
               optional(:path) => JsonPath.segments()
             }
@@ -182,6 +189,18 @@ defmodule ReactiveProxy.Plugins.Location do
           optional(:input) => map() | nil,
           optional(:limits) => %{var_bytes: pos_integer()}
         }
+
+  @doc """
+  The variables' key the provided values are held under (`:provided`):
+  not a variable name, so no variable read or write reaches it.
+  """
+  @spec provided_key() :: String.t()
+  def provided_key, do: @provided_key
+
+  @doc "The provided values a view holds (name => value), or nil."
+  @spec provided(view()) :: map() | nil
+  def provided(%{vars: %{@provided_key => %{} = provided}}), do: provided
+  def provided(_view), do: nil
 
   @doc "The kinds, as stored."
   @spec kinds() :: [String.t()]
@@ -265,7 +284,7 @@ defmodule ReactiveProxy.Plugins.Location do
     allowed_keys =
       cond do
         kind in @bodies -> ["in", "path"]
-        kind in [:vars, :input] -> ["in", "name", "path"]
+        kind in [:vars, :input, :provided] -> ["in", "name", "path"]
         true -> ["in", "name"]
       end
 
@@ -353,26 +372,27 @@ defmodule ReactiveProxy.Plugins.Location do
     end
   end
 
-  defp parse_address(:input, settings) do
+  defp parse_address(kind, settings) when kind in [:input, :provided] do
     name = Map.get(settings, "name")
     name = if is_binary(name), do: String.trim(name), else: name
+    what = if kind == :input, do: "an input", else: "a provided value"
 
     cond do
       not CallInputs.name?(name) ->
         {:error,
-         "an input needs a name: a letter or _ first, then letters, digits and _ (at most 64)"}
+         "#{what} needs a name: a letter or _ first, then letters, digits and _ (at most 64)"}
 
       is_nil(Map.get(settings, "path")) ->
-        {:ok, %{in: :input, name: name}}
+        {:ok, %{in: kind, name: name}}
 
       is_binary(Map.get(settings, "path")) ->
         case JsonPath.segments(Map.get(settings, "path")) do
-          [] -> {:ok, %{in: :input, name: name}}
-          segments -> {:ok, %{in: :input, name: name, path: segments}}
+          [] -> {:ok, %{in: kind, name: name}}
+          segments -> {:ok, %{in: kind, name: name, path: segments}}
         end
 
       true ->
-        {:error, "the path of input is not text"}
+        {:error, "the path of #{kind} is not text"}
     end
   end
 
@@ -423,8 +443,9 @@ defmodule ReactiveProxy.Plugins.Location do
     |> then(&if(location.path, do: Map.put(&1, "path", Enum.join(location.path, ".")), else: &1))
   end
 
-  def to_settings(%{in: kind, name: name, path: segments}) when kind in [:vars, :input],
-    do: %{"in" => Atom.to_string(kind), "name" => name, "path" => Enum.join(segments, ".")}
+  def to_settings(%{in: kind, name: name, path: segments})
+      when kind in [:vars, :input, :provided],
+      do: %{"in" => Atom.to_string(kind), "name" => name, "path" => Enum.join(segments, ".")}
 
   def to_settings(%{in: kind, path: nil}), do: %{"in" => Atom.to_string(kind)}
 
@@ -445,7 +466,7 @@ defmodule ReactiveProxy.Plugins.Location do
   def side(%{in: kind}) when kind in [:response_headers, :response_body, :response_status],
     do: :response
 
-  def side(%{in: kind}) when kind in [:vars, :error, :steps, :input], do: :exchange
+  def side(%{in: kind}) when kind in [:vars, :error, :steps, :input, :provided], do: :exchange
 
   @doc """
   Whether a step of an Implementation of own steps may write `location`
@@ -557,6 +578,11 @@ defmodule ReactiveProxy.Plugins.Location do
     do: "input #{name} at #{Enum.join(segments, ".")}"
 
   def describe(%{in: :input, name: name}), do: "input #{name}"
+
+  def describe(%{in: :provided, name: name, path: [_ | _] = segments}),
+    do: "provided value #{name} at #{Enum.join(segments, ".")}"
+
+  def describe(%{in: :provided, name: name}), do: "provided value #{name}"
   def describe(%{in: :response_status}), do: "response status"
   def describe(%{in: :error, name: name}), do: "error #{name}"
 
@@ -592,7 +618,9 @@ defmodule ReactiveProxy.Plugins.Location do
           "an optional `path` inside it (a write into an unset variable creates it as an object); " <>
           "for `steps` (read only), an earlier step's `id` and `output`, and an optional `key` " <>
           "(a header, a named output) or `path` inside it; for `input` (read only, in a called " <>
-          "pipeline), the input's `name` and an optional `path` inside it."
+          "pipeline), the input's `name` and an optional `path` inside it; for `provided` " <>
+          "(a value an inner pipeline gives the wrappers around it, which they read after " <>
+          "their Continue), its `name` and, when read, an optional `path` inside it."
     }
   end
 
@@ -621,6 +649,16 @@ defmodule ReactiveProxy.Plugins.Location do
     case StepOutputs.fetch(Map.get(view, :steps), {location.id, location.output}, segments) do
       {:ok, value} -> {:ok, value}
       :error -> :missing
+    end
+  end
+
+  def read(%{in: :provided, name: name} = location, view) do
+    with %{} = provided <- provided(view),
+         {:ok, value} <- Map.fetch(provided, name),
+         {:ok, value} <- JsonPath.dig(value, Map.get(location, :path, [])) do
+      {:ok, value}
+    else
+      _missing -> :missing
     end
   end
 
@@ -820,6 +858,20 @@ defmodule ReactiveProxy.Plugins.Location do
   def write(%{in: kind} = location, _value, _view) when kind in [:error, :steps, :path, :input],
     do: {:error, "the #{describe(location)} is read only"}
 
+  def write(%{in: :provided, path: [_ | _]} = location, _value, _view),
+    do: {:error, "the #{describe(location)} is written whole: leave out the path"}
+
+  # The whole set of provided values counts as one variable: held to the
+  # variable cap together.
+  def write(%{in: :provided, name: name}, value, view) do
+    updated = Map.put(provided(view) || %{}, name, value)
+
+    with {:ok, encoded} <- encode(updated),
+         :ok <- check_provided(view.vars, encoded, var_bytes(view)) do
+      {:ok, %{view | vars: Map.put(view.vars, @provided_key, updated)}}
+    end
+  end
+
   def write(%{in: :response_status}, value, view) do
     with {:ok, status} <- status_value(value) do
       case view.response do
@@ -973,6 +1025,19 @@ defmodule ReactiveProxy.Plugins.Location do
   # (`Runner.with_limits/2`); a view without one has the floor.
   defp var_bytes(%{limits: %{var_bytes: bytes}}) when is_integer(bytes), do: bytes
   defp var_bytes(_view), do: @max_var_bytes
+
+  defp check_provided(vars, encoded, max_bytes) do
+    case check_var(vars, @provided_key, encoded, max_bytes) do
+      :ok ->
+        :ok
+
+      {:error, _message} when byte_size(encoded) > max_bytes ->
+        {:error, "the provided values would hold #{byte_size(encoded)} bytes, over #{max_bytes}"}
+
+      error ->
+        error
+    end
+  end
 
   defp check_var(vars, name, encoded, max_bytes) do
     cond do

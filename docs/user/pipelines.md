@@ -2687,11 +2687,11 @@ the caller's, nor those of an earlier call to it, and the caller does not
 see the called pipeline's. The save of a called pipeline that declares
 nothing warns about an input that no Call step calling it passes.
 
-A Script with no To rows writes its side's whole body, so it waits for
-that body, and a request with none (a `GET`) never runs it. A Script
-meant to give a called pipeline its result needs a To row, to a variable
-for one: it then runs on the head, and what it returns is still the
-pipeline's result.
+A Script without a To list (no `targets`) writes its side's whole body,
+so it waits for that body, and a request with none (a `GET`) never runs
+it. A Script meant to give a called pipeline its result takes an empty
+To list (`"targets": []`): it then writes nothing, runs on the head, and
+what it returns is still the pipeline's result.
 
 ### Declared parameters
 
@@ -3035,6 +3035,84 @@ flowchart TB
   B2 --> A2[Outer pipeline: After]
   A2 --> C[Client]
 ```
+
+### Values a wrapper expects from the pipelines inside it
+
+A wrapper, a pipeline whose Implementation is a Continue, often builds
+one answer from what each endpoint inside it found: a shared health
+answer, a timing header, an audit record. Variables can carry such a
+value, but nothing then says which endpoint owes which value, and a
+typo in a name passes silently. Instead the wrapper can **expect** the
+value (`expects`), and the endpoint **provides** it:
+
+```json
+"expects": [
+  {"name": "health", "required": true, "type": "json",
+   "description": "the dependency checks this API made"}
+]
+```
+
+An expected value has a name, required or optional, a type (as a
+[parameter](#declared-parameters)'s) and a description, and no default:
+a missing optional one reads as missing. The pipeline inside writes it
+with a To row to the target `provided`:
+
+```json
+"targets": [{"output": "body", "to": {"in": "provided", "name": "health"}}]
+```
+
+and the wrapper reads it after its Continue (in After, On error, or a
+catch of a Try around the Continue) as the source `{"in": "provided",
+"name": "health"}`, as `${provided.health}` in a template, as a
+`provided` condition, and as `provided.health` in a script. A provided
+value is not a variable: `vars.health` is another value.
+
+The save checks both sides against the tenant's other pipelines. It
+compares the wrapper's match with each later pipeline's: hosts,
+methods, and a literal path against the wrapper's path conditions are
+decided; two regexes, a template with parameters, a header or query
+condition, or a pipeline with no path condition inside a wrapper that
+has one (a catch-all, such as a not-found pipeline) **may match**.
+
+- The wrapper's save refuses reading a value it does not expect
+  (`provided.helth`) and reading one before its Continue, and warns
+  about each endpoint that matches it and does not provide a required
+  value. Endpoints that may match are not warned about.
+- An inner pipeline's save refuses writing a value no wrapper that
+  matches or may match it expects, and writing it from an After step
+  that works on the response body, or one after such a step: by then
+  the response head has reached the wrapper. It warns when a wrapper
+  that matches it expects a required value it does not provide, and when
+  two wrappers expect one name as different types.
+
+At run time the check happens when the response comes back through the
+wrapper's Continue from an endpoint that provides any of the values the
+wrapper expects: each value is converted to its type, and a required
+one missing (a Choice skipped the step that writes it) or a value that
+does not convert fails the Continue with `input_error`, naming the value
+and the endpoint, before the wrapper's After runs. A Try around the
+Continue catches it; otherwise the wrapper's On error handles it. An
+endpoint that provides none of the values, a catch-all answering 404,
+is not checked: its answer passes and the values read as missing. So
+is an answer from the upstream behind a Continue, or from a step before
+a pivot, and a failure inside. Writing `""` gives a value; a script
+returning `nil` writes nothing.
+
+In the editor, the **Expected values** panel, below Parameters, holds
+the declaration, one row per value; it takes rows only when the
+Implementation is a Continue. Below it a wrapper lists the endpoints
+that can run inside it, each marked **matches** or **may match** with
+whether it provides each value, and every pipeline lists the wrappers
+around it and what they expect. The **Provided** condition and the
+**Provided value** place in a source or To row read and write it. In
+the preview's [Inputs from other pipelines](#inputs-from-other-pipelines),
+**From the inner pipelines** lists the provided values as
+`provided.<name>`.
+
+The [match tester](#the-match-tester)'s MCP tool says, for a sample
+request, which wrapper expects what and whether the endpoint the
+request reaches provides it; `get_pipeline` lists a wrapper's endpoints
+and an endpoint's wrappers with what each expects and provides.
 
 ### Restoring an earlier version of a pipeline
 
@@ -3687,7 +3765,9 @@ the preview, lists them:
   added or changed. They are put in after the Continue, before After
   runs, so a change to this pipeline's own Before steps still shows. An
   Upstream, or an answer a step gives before the Continue, never reaches
-  the inner pipelines, and these are left out then.
+  the inner pipelines, and these are left out then. The values the inner
+  pipelines [provided](#values-a-wrapper-expects-from-the-pipelines-inside-it)
+  are listed here too, each as `provided.<name>`.
 
 The values come from the exchange's [pipeline
 executions](recording.md#the-pipeline-executions), where each step that
