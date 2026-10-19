@@ -392,6 +392,14 @@ defmodule ReactiveProxyWeb.Router do
         :search_outbound_connections,
         :list_notifications,
         :acknowledge_notification,
+        # Saved-search tools
+        :describe_search_fields,
+        :list_saved_searches,
+        :get_saved_search,
+        :create_saved_search,
+        :update_saved_search,
+        :delete_saved_search,
+        :run_saved_search,
         # Metrics & Storage tools
         :get_pool_stats,
         :get_system_memory,

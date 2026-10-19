@@ -444,19 +444,7 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
               {:ok, errors} ->
                 {:ok,
                  %{
-                   certificate_errors:
-                     Enum.map(errors, fn e ->
-                       %{
-                         id: e.id,
-                         host: e.host,
-                         port: e.port,
-                         error_direction: safe_to_string(e.error_direction),
-                         error_type: safe_to_string(e.error_type),
-                         error_message: e.error_message,
-                         occurred_at: e.occurred_at,
-                         inserted_at: e.inserted_at
-                       }
-                     end),
+                   certificate_errors: Enum.map(errors, &format_certificate_error/1),
                    count: length(errors)
                  }}
 
@@ -1144,9 +1132,25 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
   defp safe_to_string(val) when is_atom(val), do: to_string(val)
   defp safe_to_string(val), do: val
 
-  # Formatters
+  # Formatters. Public (undocumented) so `SavedSearchTools.run_saved_search`
+  # returns exactly the shapes the search tools do.
 
-  defp format_ws_session(s, scope) do
+  @doc false
+  def format_certificate_error(e) do
+    %{
+      id: e.id,
+      host: e.host,
+      port: e.port,
+      error_direction: safe_to_string(e.error_direction),
+      error_type: safe_to_string(e.error_type),
+      error_message: e.error_message,
+      occurred_at: e.occurred_at,
+      inserted_at: e.inserted_at
+    }
+  end
+
+  @doc false
+  def format_ws_session(s, scope) do
     %{
       id: s.id,
       session_id: s.session_id,
@@ -1169,7 +1173,8 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
     }
   end
 
-  defp format_ws_message(m, scope) do
+  @doc false
+  def format_ws_message(m, scope) do
     %{
       id: m.id,
       session_id: m.session_id,
@@ -1186,7 +1191,8 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
     }
   end
 
-  defp format_inbound_connection(c) do
+  @doc false
+  def format_inbound_connection(c) do
     %{
       id: c.id,
       connection_id: c.connection_id,
@@ -1209,7 +1215,8 @@ defmodule ReactiveProxy.Mcp.ObservabilityTools do
     }
   end
 
-  defp format_outbound_connection(c) do
+  @doc false
+  def format_outbound_connection(c) do
     %{
       id: c.id,
       pool_type: safe_to_string(c.pool_type),

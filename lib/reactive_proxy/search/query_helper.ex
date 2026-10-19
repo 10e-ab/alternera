@@ -319,7 +319,10 @@ defmodule ReactiveProxy.Search.QueryHelper do
     operators |> List.first() |> to_string()
   end
 
-  defp generate_condition_id do
+  @doc """
+  A fresh condition id, as the condition rows the page adds carry.
+  """
+  def generate_condition_id do
     :erlang.unique_integer([:positive]) |> to_string()
   end
 end

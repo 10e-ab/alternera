@@ -118,6 +118,7 @@ The full list, with every argument, is generated from the code on
 | Group                     | Examples                                                                         | Role needed                                  |
 |---------------------------|----------------------------------------------------------------------------------|----------------------------------------------|
 | Proxy traffic             | `search_http_proxy_logs`, `get_http_exchange_body`                               | Any tenant role                              |
+| Saved searches            | `describe_search_fields`, `list_saved_searches`, `create_saved_search`, `run_saved_search` | Any tenant role; changes only your own searches |
 | Tests                     | `list_tests`, `create_test`, `create_test_from_exchange`                         | Writes need `test_admin` or above            |
 | Pipelines                 | `list_pipelines`, `describe_pipelines`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `compile_pipelines` | Reads any role; writes `tenant_admin`   |
 | Tenant settings           | `get_tenant_settings`, one `update_tenant_<group>` tool per settings group       | Reads any role; writes `tenant_admin`        |
@@ -144,6 +145,42 @@ The traffic and test tools, `preview_pipeline` and
 `preview_editing_draft`, return
 [masked](recording.md#masking) values masked unless the key acts as
 `tenant_admin`.
+
+### Saving a search
+
+The saved-search tools work on the same [saved searches](search.md#saved-searches)
+as the **Save** and **Load** buttons on [**Search History**](app:/search),
+so a search an assistant saves is listed under **Load** and runs there like
+one saved by hand. A search is the condition tree of the advanced filters,
+written as JSON:
+
+```json
+{"combinator": "and",
+ "conditions": [{"field": "status_code", "operator": "gte", "value": "500"}],
+ "groups": [{"combinator": "or",
+             "conditions": [{"field": "method", "operator": "eq", "value": "POST"},
+                            {"field": "method", "operator": "eq", "value": "PUT"}]}]}
+```
+
+`describe_search_fields` names, for one traffic type (`http`,
+`websocket_sessions`, `websocket_messages`, `inbound_connections`,
+`outbound_connections`, `ssl_errors`), every field, the operators it takes,
+the values an enum field allows and the shape its value has.
+`create_saved_search` and `update_saved_search` refuse a tree that names an
+unknown field, an operator the field does not take or a value outside the
+field's list, and the error names where in the tree the problem is (for example
+`groups.0.conditions.1`). The page itself accepts some of these mistakes and
+ignores the condition. Numbers are stored as text, as the page's inputs
+store them. `get_saved_search` returns the tree and a link that opens it on
+the page.
+
+Any tenant role may save a search; only the person who saved it may update
+or delete it, and `list_saved_searches` shows a key its user's own searches
+plus those shared in the tenant. `shared: true` needs the `multi_tenant`
+feature and is refused without it. A saved search does not keep a time
+range, so `run_saved_search` needs one (`hours`, or `date_from` and
+`date_to`) and returns the same rows, masked the same way, as the traffic
+type's own search tool.
 
 ### Building a pipeline from a program
 

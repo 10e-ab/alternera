@@ -190,6 +190,7 @@ through `ash_ai`; the tool implementations are grouped by area under
 | `SessionTools` | Listing tenants and switching the active one.
 | `VersionTools` | Version history, export and import.
 | `EditingTools` | Joining a pipeline's shared draft as a lease client: listing drafts, joining, reading changes, applying operations, committing, leaving.
+| `SavedSearchTools` | The Search page's saved searches: describing a search type's fields, listing, reading, creating, updating, deleting and running them.
 |===
 
 Declaring a tool in the domain is not enough to expose it. The router
@@ -200,7 +201,7 @@ a tool therefore means two edits, not one, and `McpToolAllowlistTest`
 holds the two lists together: it fails while a declared tool is neither
 routed nor named in its `@unrouted` map with a reason, while the router
 lists a tool the domain does not declare, and while a tool is both routed
-and listed as unrouted. Today the domain declares 150 tools and routes
+and listed as unrouted. Today the domain declares 170 tools and routes
 every one of them. Before the test existed 22 sat unrouted, among them
 the whole `ReverseProxyTools` and `VersionTools` groups, with policies and
 tests but no client able to call them. A tool's description and arguments
@@ -273,6 +274,33 @@ turns into a tool error. Either way, changing a resource policy does not
 change what MCP allows; the tool's own gate has to move with it. `ash_ai` also filters
 the tool listing through the same policies per actor, so a `log_viewer`
 key and a `tenant_admin` key are offered different tool sets.
+
+`SavedSearchTools` is the exception: its policy admits every tenant role,
+and it reads and writes `Search.SavedSearch` with the caller as actor and
+authorization on, so the resource's own policies decide what a key may
+touch: its own searches and those shared in the tenant for reading, its
+own only for update and delete, as on the Search page. A search saved here
+must load on that page exactly like one saved there, so
+`create_saved_search` and `update_saved_search` take the stored condition
+tree as is and check it with `Search.QueryValidator`, which is stricter
+than the `QueryBuilder.validate_query/2` the page runs. It walks every
+group, requires each field to be one `supported_fields/0` offers (not a
+retired alias), each operator to be one the field lists and each enum
+value to be one of its `:values`, and returns every error with its path
+(`groups.0.conditions.1: ...`). The lax check would accept a wrong operator,
+the catalogue would skip the condition, and the saved search would then match
+everything. The validator then fills in the defaults the page writes
+(`enabled`, `not`, empty lists, a condition `id` from
+`QueryHelper.generate_condition_id/0`) and turns numbers into the strings
+the page's inputs produce. `describe_search_fields` returns the same
+`supported_fields/0` facts as data. `run_saved_search` builds the
+tree as the page does (`QueryBuilder.gate_masked_search/2` with the
+caller's `MaskingAccess` scope, then `QueryBuilder.build_query/3`), needs
+a date interval from `QueryGuards` because a saved search stores no time
+range, refuses a tree that does not build rather than running it
+unfiltered, and returns rows through the type's own search tool's
+formatter (`ProxyTools.format_results/2`, the `ObservabilityTools`
+`format_*` functions), so both tools give the same shape.
 
 Three cross-cutting modules shape every tool. `QueryGuards` requires every
 traffic query to be bounded by a tenant plus either a date interval or an
