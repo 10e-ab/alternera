@@ -143,6 +143,53 @@ defmodule ReactiveProxy.Review.SessionTest do
     assert {:error, :unknown_item} = Session.propose(ctx.session, a, "candidate:x", "dismiss", "")
   end
 
+  describe "claim_first" do
+    test "two clients opening the same queue at once get different items", ctx do
+      gate(true)
+      {_pa, a, _snap} = join_as(ctx.session, ctx.ada, :a)
+      {_pb, b, _snap} = join_as(ctx.session, ctx.bob, :b)
+      queue = [item(), item(), item()]
+
+      claimed =
+        [a, b]
+        |> Enum.map(fn id ->
+          Task.async(fn -> Session.claim_first(ctx.session, id, queue) end)
+        end)
+        |> Task.await_many()
+        |> Enum.map(fn {:ok, claimed} -> claimed end)
+
+      assert Enum.sort(claimed) == Enum.sort(Enum.take(queue, 2))
+
+      foci = Session.snapshot(ctx.session).clients |> Map.new(&{&1.id, &1.focus})
+      assert Enum.sort([foci[a], foci[b]]) == Enum.sort(claimed)
+    end
+
+    test "passes over held items and takes the first when every one is held", ctx do
+      gate(true)
+      {_pa, a, _snap} = join_as(ctx.session, ctx.ada, :a)
+      {_pb, b, _snap} = join_as(ctx.session, ctx.bob, :b)
+      [c1, c2] = [item(), item()]
+
+      assert {:ok, ^c1} = Session.claim_first(ctx.session, a, [c1, c2])
+      assert {:ok, ^c2} = Session.claim_first(ctx.session, b, [c1, c2])
+      # Its own focus does not hold an item against itself.
+      assert {:ok, ^c1} = Session.claim_first(ctx.session, a, [c1, c2])
+      # Everything held by others: the first, as a hint and not a lock.
+      assert {:ok, ^c2} = Session.claim_first(ctx.session, a, [c2])
+      assert {:ok, nil} = Session.claim_first(ctx.session, a, [])
+
+      foci = Session.snapshot(ctx.session).clients |> Map.new(&{&1.id, &1.focus})
+      assert foci == %{a => c2, b => c2}
+    end
+
+    test "refuses unknown items and clients that are not joined", ctx do
+      gate(true)
+      {_pa, a, _snap} = join_as(ctx.session, ctx.ada, :a)
+      assert {:error, :unknown_item} = Session.claim_first(ctx.session, a, [item(), "test:1"])
+      assert {:error, :not_joined} = Session.claim_first(ctx.session, "lv:nobody", [item()])
+    end
+  end
+
   describe "agents" do
     test "join as lease clients, propose, and read what happened since", ctx do
       gate(true)

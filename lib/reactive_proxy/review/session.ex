@@ -130,6 +130,19 @@ defmodule ReactiveProxy.Review.Session do
     do: call(session, {:focus, client_id, item, note})
 
   @doc """
+  Puts a client on the first of `items` that no other client, on this
+  instance or another, is on, and returns it as `{:ok, item}`. When every
+  one is held it takes the first anyway — someone being on an item is a
+  hint, not a lock. `{:ok, nil}` for no items, focus untouched.
+
+  The pick and the focus are one call, so two clients opening the same
+  queue at once get different items: picking from a snapshot and focusing
+  afterwards let both see the first item free.
+  """
+  def claim_first(session, client_id, items) when is_list(items),
+    do: call(session, {:claim_first, client_id, items})
+
+  @doc """
   Proposes `verdict` (a string, as `Testing.Review` names them) on `item`
   with a `reason`, for a person to take with one click. One proposal per
   item; a newer one replaces it. A decision on the item clears it.
@@ -220,16 +233,24 @@ defmodule ReactiveProxy.Review.Session do
   def handle_call({:focus, client_id, item, note}, _from, state) do
     with :ok <- valid_item(item, allow_nil: true),
          {:ok, state} <- leased(state, client_id) do
-      client = state.clients[client_id]
+      {:reply, :ok, put_focus(state, client_id, item, note)}
+    else
+      {:error, reason} -> {:reply, {:error, reason}, state}
+    end
+  end
 
-      if client.focus == item and client.note == note do
-        {:reply, :ok, state}
-      else
-        client = %{client | focus: item, note: note}
-        state = put_in(state.clients[client_id], client)
-        upsert_row(state, client)
-        broadcast(state, {:presence, client_list(state)})
-        {:reply, :ok, state}
+  def handle_call({:claim_first, client_id, items}, _from, state) do
+    with :ok <- valid_items(items),
+         {:ok, state} <- leased(state, client_id) do
+      held =
+        state
+        |> client_list()
+        |> Enum.reject(&(&1.id == client_id))
+        |> MapSet.new(& &1.focus)
+
+      case Enum.find(items, List.first(items), &(not MapSet.member?(held, &1))) do
+        nil -> {:reply, {:ok, nil}, state}
+        item -> {:reply, {:ok, item}, put_focus(state, client_id, item, nil)}
       end
     else
       {:error, reason} -> {:reply, {:error, reason}, state}
@@ -448,6 +469,24 @@ defmodule ReactiveProxy.Review.Session do
       _ ->
         {:error, :not_joined}
     end
+  end
+
+  defp put_focus(state, client_id, item, note) do
+    client = state.clients[client_id]
+
+    if client.focus == item and client.note == note do
+      state
+    else
+      client = %{client | focus: item, note: note}
+      state = put_in(state.clients[client_id], client)
+      upsert_row(state, client)
+      broadcast(state, {:presence, client_list(state)})
+      state
+    end
+  end
+
+  defp valid_items(items) do
+    if Enum.all?(items, &item?/1), do: :ok, else: {:error, :unknown_item}
   end
 
   defp valid_item(item, opts \\ [])

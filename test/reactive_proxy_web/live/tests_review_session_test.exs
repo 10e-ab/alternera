@@ -123,6 +123,43 @@ defmodule ReactiveProxyWeb.TestsReviewSessionTest do
   defp stored(tenant, candidate),
     do: Ash.get!(TestUpdateCandidate, candidate.id, authorize?: false, tenant: tenant.id)
 
+  # Both clicks at the same moment, made a real race: the session is held
+  # until both views are blocked on it (their joins), so each view's join
+  # sees the other with no item yet. Picking from that snapshot let both
+  # land on the first item; the pick has to be the session's own.
+  defp click_both_at_once(tenant, views, selector) do
+    {:ok, session} = Sessions.open(tenant.id)
+    :ok = :sys.suspend(session)
+
+    tasks =
+      Enum.map(views, fn view ->
+        Task.async(fn -> view |> element(selector) |> render_click() end)
+      end)
+
+    wait_until(fn -> Process.info(session, :message_queue_len) == {:message_queue_len, 2} end)
+    :ok = :sys.resume(session)
+    Enum.each(tasks, &Task.await/1)
+    session
+  end
+
+  defp wait_until(check, tries \\ 200) do
+    cond do
+      check.() ->
+        :ok
+
+      tries == 0 ->
+        flunk("the views never reached the review session")
+
+      true ->
+        Process.sleep(5)
+        wait_until(check, tries - 1)
+    end
+  end
+
+  defp people_foci(session) do
+    session |> Session.snapshot() |> Map.fetch!(:clients) |> Enum.map(& &1.focus)
+  end
+
   test "two people in the update review see each other", ctx do
     candidates(ctx.tenant, ["AAA one", "BBB two"])
 
@@ -156,6 +193,27 @@ defmodule ReactiveProxyWeb.TestsReviewSessionTest do
     settle(view)
     assert has_element?(view, "[id^=tests-list-]", "AAA shown")
     refute render(view) =~ "ZZZ hidden"
+  end
+
+  test "two people opening the update review at once land on different items", ctx do
+    [one, two] = candidates(ctx.tenant, ["AAA one", "BBB two"])
+
+    {:ok, ada, _html} = live(ctx.ada, "/tests?tests_view=table")
+    {:ok, bob, _html} = live(ctx.bob, "/tests?tests_view=table")
+
+    session =
+      click_both_at_once(ctx.tenant, [ada, bob], ~s(button[phx-click="review_updates"]))
+
+    items = ["candidate:#{one.id}", "candidate:#{two.id}"]
+    assert Enum.sort(people_foci(session)) == Enum.sort(items)
+
+    shown =
+      for view <- [ada, bob],
+          item <- items,
+          has_element?(view, "[data-review-item='#{item}']"),
+          do: item
+
+    assert Enum.sort(shown) == Enum.sort(items)
   end
 
   test "Next passes over the item somebody else is on", ctx do
@@ -412,6 +470,28 @@ defmodule ReactiveProxyWeb.TestsReviewSessionTest do
       {:ok, view, _html} = live(conn, "/tests?tests_view=table")
       view |> element("button[phx-click=review_failures]") |> render_click()
       view
+    end
+
+    test "two people opening the failure review at once land on different failures", ctx do
+      first = failing_spy(ctx.tenant, "AAA failing")
+      second = failing_spy(ctx.tenant, "BBB failing")
+
+      {:ok, ada, _html} = live(ctx.ada, "/tests?tests_view=table")
+      {:ok, bob, _html} = live(ctx.bob, "/tests?tests_view=table")
+
+      session =
+        click_both_at_once(ctx.tenant, [ada, bob], "button[phx-click=review_failures]")
+
+      items = ["failure:#{first.id}", "failure:#{second.id}"]
+      assert Enum.sort(people_foci(session)) == Enum.sort(items)
+
+      shown =
+        for view <- [ada, bob],
+            item <- items,
+            has_element?(view, "[data-review-item='#{item}']"),
+            do: item
+
+      assert Enum.sort(shown) == Enum.sort(items)
     end
 
     test "both see each other, the second starts on a failure nobody holds, and a proposal is taken",

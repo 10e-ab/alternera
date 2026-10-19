@@ -5077,38 +5077,42 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   # {:none, socket} when nothing at or after `slot` opens; the prunes made
   # along the way survive either way.
   #
-  # In a shared review (spec 060) the walk prefers items nobody else is on:
-  # an entry another client has open (its `focus`) is passed over, neither
-  # opened nor pruned, so it keeps its slot. When only such entries are left
-  # ahead, the walk comes back for the nearest of them rather than
-  # dead-ending — someone being on an item is a hint, not a lock.
-  defp open_ahead(socket, slot), do: open_ahead(socket, slot, claimed_by_others(socket), nil)
+  # In a shared review (spec 060) each step asks the session which entry to
+  # open (`claim_first/2`): the first one nobody else is on, claimed in the
+  # same call, so two views opening the queue at once never land on the same
+  # item. Entries another client has open are passed over, neither opened
+  # nor pruned, so they keep their slots. When only such entries are left
+  # ahead the session hands back the nearest of them rather than dead-ending
+  # — someone being on an item is a hint, not a lock.
+  defp open_ahead(socket, slot) do
+    entries = Enum.drop(socket.assigns.review_queue, max(slot, 0))
+    items = Enum.map(entries, &candidate_item(&1.candidate_id))
 
-  # `passed` is the first claimed entry the walk passed over, if any.
-  defp open_ahead(socket, slot, claimed, passed) do
-    case Enum.at(socket.assigns.review_queue, slot) do
-      nil ->
-        open_claimed(socket, passed, &open_ahead/4)
+    case claim_first(socket, items) do
+      {nil, socket} ->
+        {:none, socket}
 
-      %{test_id: test_id, candidate_id: candidate_id} ->
-        if MapSet.member?(claimed, candidate_item(candidate_id)) do
-          open_ahead(socket, slot + 1, claimed, passed || candidate_id)
-        else
-          case open_diff(socket, test_id, candidate_id) do
-            # Queued ids are captured up front, so by the time we reach one it
-            # may have been removed by cleanup. Prune it rather than letting
-            # Ash.get! take the LiveView down mid-review.
-            :gone ->
-              open_ahead(prune_from_queue(socket, candidate_id), slot, claimed, passed)
+      {item, socket} ->
+        offset = Enum.find_index(items, &(&1 == item))
+        %{test_id: test_id, candidate_id: candidate_id} = Enum.at(entries, offset)
+        at = slot + offset
 
-            opened ->
-              if candidate_resolved?(opened.assigns.diff_candidate) do
-                # Pruning shifts the next entry down into this same slot.
-                open_ahead(prune_from_queue(opened, candidate_id), slot, claimed, passed)
-              else
-                {:ok, assign(opened, :review_index, slot)}
-              end
-          end
+        case open_diff(socket, test_id, candidate_id) do
+          # Queued ids are captured up front, so by the time we reach one it
+          # may have been removed by cleanup. Prune it rather than letting
+          # Ash.get! take the LiveView down mid-review. The entries between
+          # `slot` and it are held by others and keep their slots, so the
+          # walk asks again from `slot`.
+          :gone ->
+            open_ahead(prune_from_queue(socket, candidate_id), slot)
+
+          opened ->
+            if candidate_resolved?(opened.assigns.diff_candidate) do
+              # Pruning shifts the next entry down into this same slot.
+              open_ahead(prune_from_queue(opened, candidate_id), slot)
+            else
+              {:ok, assign(opened, :review_index, at)}
+            end
         end
     end
   end
@@ -5116,46 +5120,39 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   # The backward twin of `open_ahead/2`. Resolved items are never navigated
   # back to — they left the queue — so Previous lands on the nearest item
   # that is still pending. Pruning an entry BEHIND the current slot shifts
-  # the slot itself down, hence the index adjustment.
-  defp open_behind(socket, slot),
-    do: open_behind(socket, slot, claimed_by_others(socket), nil)
+  # the slot itself down, hence the index adjustment; the entries between it
+  # and `slot` shift down by one with it, so the walk asks again from
+  # `slot - 1`.
+  defp open_behind(socket, slot) when slot < 0, do: {:none, socket}
 
-  defp open_behind(socket, slot, _claimed, passed) when slot < 0,
-    do: open_claimed(socket, passed, &open_behind/4)
+  defp open_behind(socket, slot) do
+    slots = Range.new(slot, 0, -1)
+    queue = socket.assigns.review_queue
 
-  defp open_behind(socket, slot, claimed, passed) do
-    case Enum.at(socket.assigns.review_queue, slot) do
-      nil ->
-        open_claimed(socket, passed, &open_behind/4)
+    entries =
+      slots |> Enum.map(&{&1, Enum.at(queue, &1)}) |> Enum.reject(&is_nil(elem(&1, 1)))
 
-      %{test_id: test_id, candidate_id: candidate_id} ->
-        if MapSet.member?(claimed, candidate_item(candidate_id)) do
-          open_behind(socket, slot - 1, claimed, passed || candidate_id)
-        else
-          case open_diff(socket, test_id, candidate_id) do
-            :gone ->
-              open_behind(prune_behind(socket, candidate_id), slot - 1, claimed, passed)
+    items = Enum.map(entries, fn {_at, entry} -> candidate_item(entry.candidate_id) end)
 
-            opened ->
-              if candidate_resolved?(opened.assigns.diff_candidate) do
-                open_behind(prune_behind(opened, candidate_id), slot - 1, claimed, passed)
-              else
-                {:ok, assign(opened, :review_index, slot)}
-              end
-          end
+    case claim_first(socket, items) do
+      {nil, socket} ->
+        {:none, socket}
+
+      {item, socket} ->
+        {at, %{test_id: test_id, candidate_id: candidate_id}} =
+          Enum.find(entries, fn {_at, entry} -> candidate_item(entry.candidate_id) == item end)
+
+        case open_diff(socket, test_id, candidate_id) do
+          :gone ->
+            open_behind(prune_behind(socket, candidate_id), slot - 1)
+
+          opened ->
+            if candidate_resolved?(opened.assigns.diff_candidate) do
+              open_behind(prune_behind(opened, candidate_id), slot - 1)
+            else
+              {:ok, assign(opened, :review_index, at)}
+            end
         end
-    end
-  end
-
-  # Nothing unclaimed was left in that direction: open the claimed entry the
-  # walk passed over first (the nearest), wherever the prunes behind it moved
-  # it, walking on from there as usual if it no longer opens.
-  defp open_claimed(walked, nil, _walk), do: {:none, walked}
-
-  defp open_claimed(walked, candidate_id, walk) do
-    case Enum.find_index(walked.assigns.review_queue, &(&1.candidate_id == candidate_id)) do
-      nil -> {:none, walked}
-      slot -> walk.(walked, slot, MapSet.new(), nil)
     end
   end
 
@@ -5528,6 +5525,38 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     else
       socket
     end
+  end
+
+  # The first of `items` nobody else in the review is on (else the first),
+  # claimed in the same session call so two views opening at once never pick
+  # the same one. Alone (not joined, refused, session gone) it picks from the
+  # view's own copy of the clients, as before. The claimed item becomes
+  # `review_focus`: should the walk then fail to open it and the view show
+  # something else, `sync_review_focus/1` sees the difference and claims what
+  # is actually on screen.
+  defp claim_first(socket, []), do: {nil, socket}
+
+  defp claim_first(socket, items) do
+    case review_call(socket, "claim_first", &ReviewSession.claim_first(&1, &2, items)) do
+      {{:ok, {:ok, item}}, socket} ->
+        {item, assign(socket, :review_focus, item)}
+
+      {{:ok, {:error, reason}}, socket} ->
+        Logger.warning(
+          "[TestsListTab] Review session refused to claim one of #{length(items)} items: " <>
+            "#{inspect(reason)}; picking from the local copy"
+        )
+
+        {first_unclaimed(socket, items), socket}
+
+      {_none_or_exit, socket} ->
+        {first_unclaimed(socket, items), socket}
+    end
+  end
+
+  defp first_unclaimed(socket, items) do
+    claimed = claimed_by_others(socket)
+    Enum.find(items, hd(items), &(not MapSet.member?(claimed, &1)))
   end
 
   # A call to the joined session: `{{:ok, result}, socket}`, `{:none, socket}`
@@ -6339,8 +6368,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> join_review_session()
     |> assign(:failure_queue, test_ids)
     |> then(fn socket ->
-      claimed = claimed_by_others(socket)
-      first = Enum.find_index(test_ids, &(not MapSet.member?(claimed, failure_item(&1))))
+      {item, socket} = claim_first(socket, Enum.map(test_ids, &failure_item/1))
+      first = Enum.find_index(test_ids, &(failure_item(&1) == item))
       assign(socket, :failure_index, first || 0)
     end)
     |> assign(:failure_review_complete, false)
@@ -6379,24 +6408,28 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   defp advance_failure_review(socket) do
+    {index, socket} = step_failure_index(socket, 1)
+
     socket
-    |> assign(:failure_index, next_failure_index(socket, 1))
+    |> assign(:failure_index, index)
     |> open_current_failure()
   end
 
   defp rewind_failure_review(%{assigns: %{failure_index: 0}} = socket), do: socket
 
   defp rewind_failure_review(socket) do
+    {index, socket} = step_failure_index(socket, -1)
+
     socket
-    |> assign(:failure_index, next_failure_index(socket, -1))
+    |> assign(:failure_index, index)
     |> open_current_failure()
   end
 
   # The nearest failure in that direction nobody else in the shared review
-  # is on; the adjacent one when every failure there is claimed (or none is
-  # left: an index past the end ends the review, as before).
-  defp next_failure_index(socket, step) do
-    claimed = claimed_by_others(socket)
+  # is on, claimed in the same session call (`claim_first/2`); the adjacent
+  # one when every failure there is claimed (or none is left: an index past
+  # the end ends the review, as before).
+  defp step_failure_index(socket, step) do
     queue = socket.assigns.failure_queue
     index = socket.assigns.failure_index
 
@@ -6405,9 +6438,16 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         do: Range.new(index + 1, length(queue) - 1, 1),
         else: Range.new(index - 1, 0, -1)
 
-    Enum.find(slots, index + step, fn slot ->
-      not MapSet.member?(claimed, failure_item(Enum.at(queue, slot)))
-    end)
+    slotted = Enum.map(slots, &{&1, failure_item(Enum.at(queue, &1))})
+
+    case claim_first(socket, Enum.map(slotted, &elem(&1, 1))) do
+      {nil, socket} ->
+        {index + step, socket}
+
+      {item, socket} ->
+        {slot, _item} = Enum.find(slotted, &(elem(&1, 1) == item))
+        {slot, socket}
+    end
   end
 
   # Settling a queued failure steps to the next one; settling the LAST one ends
