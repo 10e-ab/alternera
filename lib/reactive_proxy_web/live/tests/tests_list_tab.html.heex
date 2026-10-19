@@ -915,6 +915,13 @@
     on_cancel_target={@myself}
     size={if @failure_queue != [], do: "4xl", else: "3xl"}
   >
+    <:title_extra>
+      <.review_clients
+        id="failure-review-presence-clients"
+        clients={if @failure_queue != [], do: @review_clients, else: []}
+        me={@review_client_id}
+      />
+    </:title_extra>
     <:body>
       <%!-- Reviewing the last failure lands here instead of the modal vanishing
             mid-click. --%>
@@ -1631,6 +1638,13 @@
     on_cancel_target={@myself}
     size="4xl"
   >
+    <:title_extra>
+      <.review_clients
+        id="diff-review-presence-clients"
+        clients={@review_clients}
+        me={@review_client_id}
+      />
+    </:title_extra>
     <:body>
       <%!-- Reached only by the user pressing Next once nothing remains in
             the queue — never automatically on resolution, so the resolved

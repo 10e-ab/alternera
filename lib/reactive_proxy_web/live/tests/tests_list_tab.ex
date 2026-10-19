@@ -6025,6 +6025,23 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
+  # Who is in the shared review, in the modal's heading as the editors show
+  # who is in a pipeline or a test.
+  attr :id, :string, required: true
+  attr :clients, :list, required: true
+  attr :me, :string, default: nil
+
+  defp review_clients(assigns) do
+    ~H"""
+    <div :if={@clients != []} id={@id} class="flex min-w-0 items-center">
+      <EditingPresence.header clients={@clients} me={@me} noun="review" />
+    </div>
+    """
+  end
+
+  # Who else is on this item, a decision made here by somebody else, and an
+  # agent's proposal for it. Shared by both review modals; who is in the
+  # review shows in the modal's heading (`review_clients/1`).
   attr :id, :string, required: true
   attr :item, :string, default: nil
   attr :clients, :list, required: true
@@ -6036,9 +6053,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   attr :take_blocked, :string, default: nil
   attr :myself, :any, required: true
 
-  # Who is in the shared review, who else is on this item, a decision made
-  # here by somebody else, and an agent's proposal for it. Shared by both
-  # review modals.
   defp review_presence(assigns) do
     ~H"""
     <div
@@ -6047,14 +6061,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       data-review-item={@item}
       class="space-y-2"
     >
-      <div
-        :if={@clients != []}
-        id={@id <> "-clients"}
-        class="flex min-w-0 items-center gap-2 text-xs text-gray-600 dark:text-gray-300"
-      >
-        <span class="shrink-0">In this review:</span>
-        <EditingPresence.header clients={@clients} me={@me} noun="review" />
-      </div>
       <p
         :if={@others != []}
         id={@id <> "-on-item"}
