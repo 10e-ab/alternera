@@ -62,6 +62,11 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
     default: nil,
     doc: "accessible name for modals that render no visible title of their own"
 
+  slot :title_extra,
+    doc:
+      "content beside the title, such as who else is in the document: one row, " <>
+        "cut off rather than wrapped"
+
   slot :body,
     required: true,
     doc: "modal body content; scrolls on its own when taller than the screen"
@@ -143,6 +148,13 @@ defmodule ReactiveProxyWeb.ReactiveCoreComponents do
                 >
                   {@title}
                 </h2>
+                <div
+                  :if={@title_extra != []}
+                  id={"#{@id}-title-extra"}
+                  class="flex h-6 min-w-0 flex-1 items-center overflow-hidden"
+                >
+                  {render_slot(@title_extra)}
+                </div>
                 <div class="ml-auto flex shrink-0 items-center gap-1">
                   <.modal_assistant_toggle id={@id} />
                   <button
