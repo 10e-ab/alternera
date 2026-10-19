@@ -57,6 +57,8 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     # Runs a pipeline against a recorded exchange and returns what it saw.
     :preview_pipeline,
     :preview_editing_draft,
+    # A review item's diffs and assertion results: recorded values.
+    :get_review_item,
     # Calls the real upstream and returns its answer, which may echo a
     # credential back.
     :run_pipeline_step,
@@ -141,6 +143,15 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     # A draft's preview without a recorded value: the match, each step's
     # outcome and error type, how each phase stopped.
     :preview_editing_draft_outcomes,
+    # The tenant's shared test review. Proposing only leaves a suggestion
+    # for a person to take; applying writes at once, so it asks first.
+    :list_review_items,
+    :join_review_session,
+    :get_review_changes,
+    :focus_review_item,
+    :propose_review_verdict,
+    :apply_review_verdict,
+    :leave_review_session,
     :list_pipeline_versions,
     :list_test_versions,
     :list_settings_versions,
@@ -299,6 +310,8 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     # a variable is read by live pipelines and auth profiles.
     :create_test,
     :update_test,
+    # A review verdict is the save: no draft, and a dismissal is final.
+    :apply_review_verdict,
     :create_variable,
     :update_variable,
     # The same, made from a recorded exchange: both create enabled records.

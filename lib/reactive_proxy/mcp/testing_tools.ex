@@ -114,7 +114,11 @@ defmodule ReactiveProxy.Mcp.TestingTools do
               [actor: ReactiveProxy.SystemActor.new()]
             end
 
-          case Ash.get(Test, input.arguments[:test_id], read_opts) do
+          case Ash.get(
+                 Test,
+                 input.arguments[:test_id],
+                 Keyword.put(read_opts, :load, [:last_execution_result])
+               ) do
             {:ok, nil} ->
               {:error, "Test not found"}
 
@@ -1115,6 +1119,8 @@ defmodule ReactiveProxy.Mcp.TestingTools do
     |> exclude_probes_unless_enabled()
     |> apply_enabled_filter(arguments[:enabled])
     |> sort(priority: :asc, inserted_at: :asc)
+    # One correlated lookup per returned test, as the Tests page does.
+    |> load(:last_execution_result)
     |> limit(limit)
   end
 
@@ -1201,10 +1207,22 @@ defmodule ReactiveProxy.Mcp.TestingTools do
       response_text_body: test.response_text_body,
       response_delay_ms: test.response_delay_ms,
       response_content_encoding: test.response_content_encoding,
+      update_available: test.update_available,
       inserted_at: test.inserted_at,
       updated_at: test.updated_at
     }
+    |> put_last_execution_result(test)
   end
+
+  # The aggregate is loaded where tests are read (list_tests, get_test); a
+  # test returned by a write does not carry it, and then the key is left out
+  # rather than answering nil, which would read as "no execution since the
+  # last save".
+  defp put_last_execution_result(formatted, %{last_execution_result: result})
+       when not is_struct(result, Ash.NotLoaded),
+       do: Map.put(formatted, :last_execution_result, result && to_string(result))
+
+  defp put_last_execution_result(formatted, _test), do: formatted
 
   defp format_execution(execution) do
     %{

@@ -217,6 +217,35 @@ are told the pipeline was saved elsewhere).
 it, which keep it from being deleted. The `create_pipeline` description
 is the whole pipeline format, built from the same code.
 
+### Working through the test review with the people in it
+
+The [**Tests**](app:/tests) page can review stale mocks and failing tests.
+An assistant can take part in the same review, under the name of its API
+key:
+
+1. `list_review_items` lists the update candidates (a newer exchange
+   suggests a mock is out of date) and the failing tests, by test ids or a
+   `key=value` label, with who is on each item. `list_tests` marks the same
+   tests with `update_available` and `last_execution_result`.
+2. `join_review_session` returns a token. `focus_review_item` says which
+   item the assistant is on, so the people's Next skips it.
+3. `get_review_item` reads an item: the candidate's diffs, or the failed
+   execution's assertions. These are recorded values, masked as the page
+   masks them unless the key may read them unmasked.
+4. `propose_review_verdict` leaves a suggestion that a person takes in
+   their review with one click. `apply_review_verdict` carries a verdict
+   out at once: accept the body, headers, status or everything into the
+   mock, dismiss, add an ignore rule to the test, or accept the observed
+   values of failed assertions. A candidate someone else decided first
+   (`already_settled`) and a test that changed after it was read (`stale`)
+   are refused; read the item again.
+5. `get_review_changes` returns what happened since a `seq`;
+   `leave_review_session` leaves.
+
+Applying a dismissal is final: that exchange is not offered again. Without
+the licence for collaborative editing one person is in the shared review
+and anyone else reviews on their own, unseen; an assistant always joins.
+
 A tool that belongs to a gated feature is refused without it, whatever
 the role: `compile_pipelines` and `activate_compiled_pipelines` with a
 version (`compiled_pipelines`), the variable tools (`variables`), the

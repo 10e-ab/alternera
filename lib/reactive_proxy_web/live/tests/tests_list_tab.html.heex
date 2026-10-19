@@ -1024,6 +1024,23 @@
               </button>
             </div>
           </div>
+          <% review_item = review_item(assigns)
+          review_proposal = shown_review_proposal(assigns) %>
+          <%!-- The shared review (spec 060): who is in it, who else is on
+                this item, a decision somebody else made on it, an agent's
+                proposal for it. --%>
+          <.review_presence
+            id="failure-review-presence"
+            item={review_item}
+            clients={@review_clients}
+            me={@review_client_id}
+            others={review_others_on(assigns, review_item)}
+            solo_with={@review_solo_with}
+            outside={@review_outside_decision}
+            proposal={review_proposal}
+            take_blocked={review_proposal && review_take_blocked(assigns, review_proposal)}
+            myself={@myself}
+          />
           <div
             :if={
               @failure_queue != [] and
@@ -1716,6 +1733,23 @@
               </button>
             </div>
           </div>
+          <% review_item = review_item(assigns)
+          review_proposal = shown_review_proposal(assigns) %>
+          <%!-- The shared review (spec 060): who is in it, who else is on
+                this item, a decision somebody else made on it, an agent's
+                proposal for it. --%>
+          <.review_presence
+            id="diff-review-presence"
+            item={review_item}
+            clients={@review_clients}
+            me={@review_client_id}
+            others={review_others_on(assigns, review_item)}
+            solo_with={@review_solo_with}
+            outside={@review_outside_decision}
+            proposal={review_proposal}
+            take_blocked={review_proposal && review_take_blocked(assigns, review_proposal)}
+            myself={@myself}
+          />
           <%!-- Why the checker paired this candidate's exchange with this mock.
                Read off the candidate, where the staleness run recorded it — the
                rebuilt diff view regenerates its summary and does not carry it. --%>

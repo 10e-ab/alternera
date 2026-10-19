@@ -1,0 +1,962 @@
+defmodule ReactiveProxy.Testing.Review do
+  @moduledoc """
+  The guarded writes of the test review: the update review (pending
+  `TestUpdateCandidate` rows against a mock) and the failure review (a failing
+  test's assertions). The Tests page and the MCP review tools both call this
+  module, so the guards exist once and nothing here needs a socket.
+
+  Every function takes `opts` with `actor:` and `tenant:` (the tenant id).
+
+  ## The guards
+
+    * A candidate settles once. `settle_candidate/3` is the only way the
+      review stamps one; the UPDATE itself only matches a still-pending row
+      (`Testing.Changes.SettleOnce`), so the loser of a race gets
+      `{:error, {:already_settled, fresh_candidate}}`.
+    * `write_test/3` copies values taken from an exchange into a test and
+      carries `expected_updated_at` of the test the caller looked at; if the
+      test moved since, the caller gets `{:error, {:stale, fresh_test, by}}`
+      and nothing is written.
+    * `edit_test/3` is for edits that merge (assertions, ignore rules): it
+      reads the fresh test, builds the edit from it and writes with that read's
+      `updated_at`, retrying from a new read when somebody wrote in between.
+
+  Every successful write calls `notify/2`.
+  """
+
+  require Logger
+  require Ash.Query
+
+  alias Ash.Resource.Info, as: ResourceInfo
+  alias ReactiveProxy.Accounts.ApiKey
+  alias ReactiveProxy.Licensing
+  alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.Proxy.TrafficQuery
+  alias ReactiveProxy.Testing.Errors.StaleTest
+  alias ReactiveProxy.Testing.IgnoreRuleMatcher
+  alias ReactiveProxy.Testing.Review.Assertions
+  alias ReactiveProxy.Testing.Test
+  alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxy.Testing.TestUpdateCandidate
+
+  @max_attempts 3
+  @drift_comparisons ["body_drift", "status_only"]
+
+  @type opts :: keyword()
+
+  # ---------------------------------------------------------------------------
+  # Who / notify
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  The name a review decision is shown under. An agent is named after its API
+  key, the assistant's conversation key reads "Assistant for <person>", a
+  person is shown by name, else email.
+  """
+  @spec actor_name(term()) :: String.t()
+  def actor_name(actor) do
+    case ApiKey.from_actor(actor) do
+      %{conversation_id: id} when is_binary(id) ->
+        "Assistant for " <> person_name(actor)
+
+      %{name: name} when is_binary(name) and name != "" ->
+        name
+
+      _ ->
+        person_name(actor)
+    end
+  end
+
+  defp person_name(%{name: name}) when is_binary(name) and name != "", do: name
+  defp person_name(%{email: email}) when not is_nil(email), do: to_string(email)
+  defp person_name(_actor), do: "someone"
+
+  @doc """
+  Tells everybody on the tenant's tests topic that a verdict was made:
+  `{:review_decided, event}` on `"tenant:<tenant_id>:tests"`. `event` is
+  `%{test_id, item, verdict, by, at}`; `item` is `"candidate:<id>"` or
+  `"failure:<test_id>"`.
+  """
+  @spec notify(String.t() | nil, map()) :: :ok
+  def notify(nil, event) do
+    Logger.warning("[Testing.Review] Not notifying, no tenant: #{inspect(event)}")
+    :ok
+  end
+
+  def notify(tenant_id, event) when is_map(event) do
+    event = Map.put_new(event, :at, DateTime.utc_now())
+
+    case Phoenix.PubSub.broadcast(
+           ReactiveProxy.PubSub,
+           "tenant:#{tenant_id}:tests",
+           {:review_decided, event}
+         ) do
+      :ok ->
+        :ok
+
+      {:error, error} ->
+        Logger.warning(
+          "[Testing.Review] Failed to broadcast #{inspect(event)}: #{inspect(error)}"
+        )
+
+        :ok
+    end
+  end
+
+  defp decided(test_id, item, verdict, opts) do
+    if Keyword.get(opts, :notify, true) do
+      notify(tenant(opts), %{
+        test_id: to_string(test_id),
+        item: item,
+        verdict: verdict,
+        by: actor_name(opts[:actor]),
+        at: DateTime.utc_now()
+      })
+    end
+
+    :ok
+  end
+
+  defp tenant(opts), do: Keyword.get(opts, :tenant)
+
+  defp item_for(test_id, opts) do
+    case opts[:candidate_id] do
+      nil -> "failure:#{test_id}"
+      candidate_id -> "candidate:#{candidate_id}"
+    end
+  end
+
+  defp ash_opts(opts), do: Keyword.take(opts, [:actor, :tenant])
+
+  # ---------------------------------------------------------------------------
+  # Errors
+  # ---------------------------------------------------------------------------
+
+  @doc "True when `error` is Ash's answer to an UPDATE that matched no row."
+  @spec stale_record?(term()) :: boolean()
+  def stale_record?(%Ash.Error.Changes.StaleRecord{}), do: true
+
+  def stale_record?(%{errors: errors}) when is_list(errors),
+    do: Enum.any?(errors, &match?(%Ash.Error.Changes.StaleRecord{}, &1))
+
+  def stale_record?(_error), do: false
+
+  defp stale_test_error(%StaleTest{} = error), do: error
+
+  defp stale_test_error(%{errors: errors}) when is_list(errors),
+    do: Enum.find(errors, &match?(%StaleTest{}, &1))
+
+  defp stale_test_error(_error), do: nil
+
+  # ---------------------------------------------------------------------------
+  # Candidates settle once
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  Settles a pending candidate as `:applied` or `{:dismissed, reason}`, once.
+
+  A candidate somebody else settled first answers
+  `{:error, {:already_settled, fresh_candidate}}` (re-read, so the caller can
+  show when). On success the test's `update_available` flag is refreshed and
+  `notify/2` called.
+  """
+  @spec settle_candidate(struct(), :applied | {:dismissed, String.t()}, opts()) ::
+          {:ok, struct()} | {:error, {:already_settled, struct()}} | {:error, term()}
+  def settle_candidate(candidate, verdict, opts) do
+    result =
+      case verdict do
+        :applied ->
+          TestUpdateCandidate.apply_update(candidate, ash_opts(opts))
+
+        {:dismissed, reason} ->
+          TestUpdateCandidate.dismiss_update(
+            candidate,
+            %{dismissed_reason: reason},
+            ash_opts(opts)
+          )
+      end
+
+    case result do
+      {:ok, settled} ->
+        refresh_update_available(settled.test_id, opts)
+
+        decided(
+          settled.test_id,
+          "candidate:#{settled.id}",
+          if(verdict == :applied, do: :applied, else: :dismissed),
+          opts
+        )
+
+        {:ok, settled}
+
+      {:error, error} ->
+        settle_failed(candidate, error, opts)
+    end
+  end
+
+  defp settle_failed(candidate, error, opts) do
+    if stale_record?(error) do
+      case Ash.get(TestUpdateCandidate, candidate.id, ash_opts(opts)) do
+        {:ok, %{} = fresh} ->
+          if pending?(fresh) do
+            Logger.error(
+              "[Testing.Review] Settling candidate #{candidate.id} matched no row " <>
+                "but it is still pending: #{inspect(error)}"
+            )
+
+            {:error, error}
+          else
+            Logger.warning(
+              "[Testing.Review] Candidate #{candidate.id} was already settled by someone else"
+            )
+
+            {:error, {:already_settled, fresh}}
+          end
+
+        other ->
+          Logger.error(
+            "[Testing.Review] Candidate #{candidate.id} could not be re-read after a lost " <>
+              "settle: #{inspect(other)}"
+          )
+
+          {:error, :not_found}
+      end
+    else
+      Logger.error(
+        "[Testing.Review] Failed to settle candidate #{candidate.id}: #{inspect(error)}"
+      )
+
+      {:error, error}
+    end
+  end
+
+  @doc "True while neither `applied_at` nor `dismissed_at` is set."
+  @spec pending?(struct() | nil) :: boolean()
+  def pending?(nil), do: false
+  def pending?(candidate), do: is_nil(candidate.applied_at) and is_nil(candidate.dismissed_at)
+
+  @doc """
+  Sets the test's `update_available` flag from whether it still has a pending
+  candidate. Returns what `Test.record_staleness_state/3` returns.
+  """
+  def refresh_update_available(test_id, opts) do
+    import Ecto.Query
+
+    tenant_id = tenant(opts)
+
+    has_pending =
+      ReactiveProxy.Repo.exists?(
+        from(c in TestUpdateCandidate,
+          where:
+            c.test_id == ^test_id and
+              c.tenant_id == ^tenant_id and
+              is_nil(c.applied_at) and
+              is_nil(c.dismissed_at)
+        )
+      )
+
+    case Ash.get(Test, test_id, ash_opts(opts)) do
+      {:ok, test} ->
+        Test.record_staleness_state(test, %{update_available: has_pending}, ash_opts(opts))
+
+      {:error, error} ->
+        Logger.error("Failed to get test #{test_id} for flag update: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Guarded test writes
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  Writes `attrs` to `base_test` (the test the caller looked at) with
+  `expected_updated_at: base_test.updated_at`.
+
+  A test that moved since answers `{:error, {:stale, fresh_test, by}}`.
+  Options: `verdict:` (default `:test_updated`) and `candidate_id:` shape the
+  notification; `notify: false` suppresses it.
+  """
+  @spec write_test(struct(), map(), opts()) ::
+          {:ok, struct()} | {:error, {:stale, struct(), String.t()}} | {:error, term()}
+  def write_test(base_test, attrs, opts), do: write_test(base_test, attrs, opts, false)
+
+  defp write_test(base_test, attrs, opts, bookkeeping_retried?) do
+    case Test.update(
+           base_test,
+           Map.put(attrs, :expected_updated_at, base_test.updated_at),
+           ash_opts(opts)
+         ) do
+      {:ok, updated} ->
+        decided(
+          updated.id,
+          item_for(updated.id, opts),
+          Keyword.get(opts, :verdict, :test_updated),
+          opts
+        )
+
+        {:ok, updated}
+
+      {:error, error} ->
+        case stale_test_error(error) do
+          %StaleTest{by: by} ->
+            stale_write(base_test, attrs, opts, by, bookkeeping_retried?)
+
+          nil ->
+            Logger.error(
+              "[Testing.Review] Failed to write test #{base_test.id}: #{inspect(error)}"
+            )
+
+            {:error, error}
+        end
+    end
+  end
+
+  # `updated_at` also moves for bookkeeping nobody reviews: the staleness
+  # flag refreshed after a settle or a sweep, a staleness check. A test whose
+  # content is what the caller looked at is not a conflict, so the write is
+  # made once more against it.
+  defp stale_write(base_test, attrs, opts, by, bookkeeping_retried?) do
+    with {:ok, fresh} <- get_test(base_test.id, opts) do
+      if not bookkeeping_retried? and same_content?(base_test, fresh) do
+        Logger.info(
+          "[Testing.Review] Test #{base_test.id} only had bookkeeping written since it was " <>
+            "read, writing against the current row"
+        )
+
+        write_test(fresh, attrs, opts, true)
+      else
+        Logger.warning(
+          "[Testing.Review] Test #{base_test.id} changed (by #{by}) after it was read, " <>
+            "write refused"
+        )
+
+        {:error, {:stale, fresh, by}}
+      end
+    end
+  end
+
+  @bookkeeping [
+    :updated_at,
+    :inserted_at,
+    :update_available,
+    :last_staleness_check_at,
+    :last_executed_at,
+    :last_execution_status
+  ]
+
+  defp same_content?(a, b) do
+    fields =
+      Test
+      |> ResourceInfo.attributes()
+      |> Enum.map(& &1.name)
+      |> Kernel.--(@bookkeeping)
+
+    Map.take(a, fields) == Map.take(b, fields)
+  end
+
+  @doc """
+  Read-modify-write of a mergeable edit. `fun` gets the FRESH test and returns
+  `{:ok, attrs}`, `:unchanged` (nothing written, `{:ok, fresh_test}`) or
+  `{:error, reason}`. A write that finds the test moved is retried from a new
+  read, three attempts in all, then `{:error, :busy}`.
+  """
+  @spec edit_test(String.t(), (struct() -> {:ok, map()} | :unchanged | {:error, term()}), opts()) ::
+          {:ok, struct()} | {:error, term()}
+  def edit_test(test_id, fun, opts), do: edit_test(test_id, fun, opts, 1)
+
+  defp edit_test(test_id, fun, opts, attempt) do
+    with {:ok, test} <- get_test(test_id, opts) do
+      case fun.(test) do
+        :unchanged ->
+          {:ok, test}
+
+        {:error, reason} ->
+          Logger.warning("[Testing.Review] Edit of test #{test_id} refused: #{inspect(reason)}")
+          {:error, reason}
+
+        {:ok, attrs} ->
+          case write_test(test, attrs, opts) do
+            {:ok, _} = ok ->
+              ok
+
+            {:error, {:stale, _fresh, by}} when attempt < @max_attempts ->
+              Logger.info(
+                "[Testing.Review] Test #{test_id} changed by #{by} during an edit, " <>
+                  "retrying (attempt #{attempt + 1})"
+              )
+
+              edit_test(test_id, fun, opts, attempt + 1)
+
+            {:error, {:stale, _fresh, by}} ->
+              Logger.error(
+                "[Testing.Review] Test #{test_id} kept changing (last by #{by}), giving up " <>
+                  "after #{@max_attempts} attempts"
+              )
+
+              {:error, :busy}
+
+            {:error, _} = error ->
+              error
+          end
+      end
+    end
+  end
+
+  defp get_test(test_id, opts) do
+    case Ash.get(Test, test_id, ash_opts(opts)) do
+      {:ok, %Test{} = test} ->
+        {:ok, test}
+
+      {:ok, nil} ->
+        Logger.error("[Testing.Review] Test #{test_id} not found")
+        {:error, :not_found}
+
+      {:error, error} ->
+        Logger.error("[Testing.Review] Failed to load test #{test_id}: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Attribute sets copied from an exchange
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  The attributes a verdict copies onto the test.
+
+    * `:all` - status, headers and body of `exchange`
+    * `:body` - body, content type and size
+    * `:headers` - the headers (`skip_headers` names stay as they are, the
+      rest of the candidate's header diff is applied); needs the candidate
+    * `:status` - the status code (`exchange.status_code`)
+  """
+  @spec attrs_for(:all | :body | :headers | :status, struct(), term(), term(), term()) :: map()
+  def attrs_for(part, exchange, test \\ nil, candidate \\ nil, skip_headers \\ [])
+
+  def attrs_for(:all, exchange, _test, _candidate, _skip) do
+    %{
+      status_code: exchange.status_code,
+      response_headers: exchange.response_headers,
+      response_text_body: exchange.response_text_body,
+      response_binary_body: exchange.response_binary_body,
+      response_content_type: exchange.response_content_type,
+      response_body_size: exchange.response_body_size,
+      last_updated_from_exchange_id: exchange.id
+    }
+  end
+
+  def attrs_for(:body, exchange, _test, _candidate, _skip) do
+    %{
+      response_text_body: exchange.response_text_body,
+      response_binary_body: exchange.response_binary_body,
+      response_content_type: exchange.response_content_type,
+      response_body_size: exchange.response_body_size,
+      last_updated_from_exchange_id: exchange.id
+    }
+  end
+
+  def attrs_for(:headers, exchange, test, candidate, skip_headers) do
+    %{
+      response_headers: build_new_headers(test, exchange, candidate, skip_headers),
+      last_updated_from_exchange_id: exchange.id
+    }
+  end
+
+  def attrs_for(:status, exchange, _test, _candidate, _skip),
+    do: status_attrs(exchange.status_code)
+
+  @doc "The attributes of a status-only verdict."
+  def status_attrs(status_code), do: %{status_code: status_code}
+
+  @doc """
+  The attributes of a drift sample: body, status and content type only. Response
+  headers are left alone, a drift sample answers a different request.
+  `Testing.Test` re-spills an over-threshold body to its own file, so the
+  nil-ing here only takes effect for a body that stays inline.
+  """
+  def drift_sample_attrs(exchange, body) when is_binary(body) do
+    %{
+      status_code: exchange.status_code,
+      response_text_body: body,
+      response_binary_body: nil,
+      response_body_file_path: nil,
+      response_body_size: byte_size(body),
+      response_content_type: exchange.response_content_type,
+      last_updated_from_exchange_id: exchange.id
+    }
+  end
+
+  @doc "The headers the test gets from the exchange, leaving `skip_headers` alone."
+  def build_new_headers(test, exchange, candidate, skip_headers) do
+    skipped = MapSet.new(skip_headers || [])
+
+    if MapSet.size(skipped) == 0 do
+      exchange.response_headers
+    else
+      Enum.reduce(
+        candidate.headers_diff || %{},
+        test.response_headers || %{},
+        fn {header_name, change}, acc ->
+          if MapSet.member?(skipped, header_name),
+            do: acc,
+            else: apply_header_change(acc, header_name, change)
+        end
+      )
+    end
+  end
+
+  defp apply_header_change(headers, header_name, change) do
+    case Map.get(change, "change") || Map.get(change, :change) do
+      "added" ->
+        Map.put(headers, header_name, Map.get(change, "value") || Map.get(change, :value))
+
+      "changed" ->
+        Map.put(headers, header_name, Map.get(change, "new") || Map.get(change, :new))
+
+      "removed" ->
+        Map.delete(headers, header_name)
+
+      _ ->
+        headers
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Verdicts (no socket)
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  Takes `part` (`:all | :body | :headers | :status`) of the candidate's exchange
+  into the mock.
+
+  Options: `base:` the test the caller looked at (default: a fresh read),
+  `skip_headers:` header names to leave alone (`:headers`). `:all` also settles
+  the candidate as applied; the partial parts leave it pending. Refused with
+  `{:error, :not_licensed}` without the staleness feature, with
+  `{:error, {:already_settled, candidate}}` for a settled candidate, and for
+  `:all` on a drift finding or a status-only comparison with
+  `{:error, {:not_allowed, message}}`.
+
+  Returns `{:ok, %{test: test, candidate: candidate}}`.
+  """
+  @spec accept_candidate(String.t(), :all | :body | :headers | :status, opts()) ::
+          {:ok, %{test: struct(), candidate: struct()}} | {:error, term()}
+  def accept_candidate(candidate_id, part, opts) when part in [:all, :body, :headers, :status] do
+    with :ok <- licensed(opts, "accept_candidate #{part} #{candidate_id}"),
+         {:ok, candidate} <- pending_candidate(candidate_id, opts),
+         :ok <- allowed_part(part, candidate),
+         {:ok, exchange} <- get_exchange(candidate, opts),
+         {:ok, base} <- base_test(candidate, opts) do
+      attrs =
+        attrs_for(part, exchange, base, candidate, Keyword.get(opts, :skip_headers, []))
+
+      write_opts =
+        opts
+        |> Keyword.put(:candidate_id, candidate.id)
+        |> Keyword.put(:verdict, accepted_verdict(part))
+        |> Keyword.put(:notify, part != :all)
+
+      with {:ok, updated} <- write_test(base, attrs, write_opts) do
+        finish_accept(part, candidate, updated, opts)
+      end
+    end
+  end
+
+  defp finish_accept(:all, candidate, updated, opts) do
+    case settle_candidate(candidate, :applied, opts) do
+      {:ok, settled} -> {:ok, %{test: updated, candidate: settled}}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp finish_accept(_part, candidate, updated, _opts),
+    do: {:ok, %{test: updated, candidate: candidate}}
+
+  defp accepted_verdict(:all), do: :applied
+  defp accepted_verdict(:body), do: :accepted_body
+  defp accepted_verdict(:headers), do: :accepted_headers
+  defp accepted_verdict(:status), do: :accepted_status
+
+  defp allowed_part(:all, candidate) do
+    if drift_finding?(candidate) do
+      message =
+        "Update mock with all changes is not available for a drift finding or a " <>
+          "status-only comparison: accept the body, headers or status separately, or " <>
+          "take the drift sample"
+
+      Logger.warning("[Testing.Review] Refused :all for candidate #{candidate.id}: #{message}")
+      {:error, {:not_allowed, message}}
+    else
+      :ok
+    end
+  end
+
+  defp allowed_part(_part, _candidate), do: :ok
+
+  @doc "True for a drift finding or a status-only comparison."
+  def drift_finding?(candidate),
+    do: Map.get(candidate.diff_summary || %{}, "comparison") in @drift_comparisons
+
+  @doc "Dismisses a pending candidate. Returns `{:ok, candidate}`."
+  @spec dismiss_candidate(String.t(), String.t(), opts()) :: {:ok, struct()} | {:error, term()}
+  def dismiss_candidate(candidate_id, reason \\ "User dismissed", opts) do
+    with :ok <- licensed(opts, "dismiss_candidate #{candidate_id}"),
+         {:ok, candidate} <- pending_candidate(candidate_id, opts) do
+      settle_candidate(candidate, {:dismissed, reason}, opts)
+    end
+  end
+
+  @doc "Settles a pending candidate as applied, after partial accepts."
+  @spec mark_applied(String.t(), opts()) :: {:ok, struct()} | {:error, term()}
+  def mark_applied(candidate_id, opts) do
+    with :ok <- licensed(opts, "mark_applied #{candidate_id}"),
+         {:ok, candidate} <- pending_candidate(candidate_id, opts) do
+      settle_candidate(candidate, :applied, opts)
+    end
+  end
+
+  defp licensed(opts, context) do
+    if Licensing.feature_enabled?(:test_staleness) do
+      :ok
+    else
+      Logger.warning(
+        "[Testing.Review] #{context} blocked: :test_staleness feature not licensed " <>
+          "(tenant #{tenant(opts)})"
+      )
+
+      {:error, :not_licensed}
+    end
+  end
+
+  defp pending_candidate(candidate_id, opts) do
+    case Ash.get(TestUpdateCandidate, candidate_id, ash_opts(opts)) do
+      {:ok, %{} = candidate} ->
+        if pending?(candidate) do
+          {:ok, candidate}
+        else
+          Logger.warning("[Testing.Review] Candidate #{candidate_id} is already settled")
+          {:error, {:already_settled, candidate}}
+        end
+
+      {:ok, nil} ->
+        Logger.error("[Testing.Review] Candidate #{candidate_id} not found")
+        {:error, :not_found}
+
+      {:error, error} ->
+        Logger.error(
+          "[Testing.Review] Failed to load candidate #{candidate_id}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  defp get_exchange(candidate, opts) do
+    case Ash.get(HttpExchange, candidate.exchange_id, ash_opts(opts)) do
+      {:ok, %{} = exchange} ->
+        {:ok, exchange}
+
+      {:ok, nil} ->
+        Logger.error("[Testing.Review] Exchange #{candidate.exchange_id} not found")
+        {:error, :exchange_not_found}
+
+      {:error, error} ->
+        Logger.error(
+          "[Testing.Review] Failed to load exchange #{candidate.exchange_id}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  defp base_test(candidate, opts) do
+    case Keyword.get(opts, :base) do
+      %Test{id: id} = base when id == candidate.test_id -> {:ok, base}
+      _ -> get_test(candidate.test_id, opts)
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Assertions (failure review)
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  Accepts the actual values of a failed execution into the test's assertions
+  (the value, or the opposite operator for an emptiness check). `assertion_ids`
+  is a list or `:all`. The edit is applied to the fresh test, so another
+  writer's assertion edits survive.
+
+  Returns `{:ok, %{test: test, accepted: [assertion_id]}}`.
+  """
+  @spec accept_assertions(String.t(), String.t(), [String.t()] | :all, opts()) ::
+          {:ok, %{test: struct(), accepted: [String.t()]}} | {:error, term()}
+  def accept_assertions(test_id, execution_id, assertion_ids, opts) do
+    with {:ok, execution} <- get_execution(test_id, execution_id, opts) do
+      pairs =
+        case assertion_ids do
+          :all ->
+            Assertions.acceptable(execution)
+
+          ids when is_list(ids) ->
+            Enum.filter(Assertions.acceptable(execution), fn {id, _} -> id in ids end)
+        end
+
+      accept_assertion_pairs(test_id, pairs, opts)
+    end
+  end
+
+  @doc """
+  Applies `pairs` (as `Review.Assertions.acceptable/1` returns them) to the
+  fresh test in one write.
+  """
+  def accept_assertion_pairs(test_id, [], _opts) do
+    Logger.info("[Testing.Review] Nothing to accept on test #{test_id}")
+    {:error, :nothing_to_accept}
+  end
+
+  def accept_assertion_pairs(test_id, pairs, opts) do
+    ids = Enum.map(pairs, fn {id, _edit} -> id end)
+
+    result =
+      edit_assertions(
+        test_id,
+        fn assertions ->
+          Enum.reduce(pairs, assertions, fn {id, edit}, acc ->
+            Assertions.apply_edit(acc, id, edit)
+          end)
+        end,
+        Keyword.put(opts, :verdict, :accepted_assertions)
+      )
+
+    with {:ok, test} <- result, do: {:ok, %{test: test, accepted: ids}}
+  end
+
+  @doc """
+  Rebuilds the fresh test's assertions with `fun` (assertions in, assertions
+  out) and writes them. `fun` returning the list unchanged answers
+  `{:error, :assertion_not_found}`. Options as for `edit_test/3`; `verdict:`
+  defaults to `:accepted_assertions`.
+  """
+  @spec edit_assertions(String.t(), ([map()] -> [map()]), opts()) ::
+          {:ok, struct()} | {:error, term()}
+  def edit_assertions(test_id, fun, opts) do
+    opts = Keyword.put_new(opts, :verdict, :accepted_assertions)
+
+    edit_test(
+      test_id,
+      fn test ->
+        current = test.assertions || %{}
+        updated = fun.(current)
+
+        if updated == current,
+          do: {:error, :assertion_not_found},
+          else: {:ok, %{assertions: updated}}
+      end,
+      opts
+    )
+  end
+
+  defp get_execution(test_id, execution_id, opts) do
+    query =
+      TestExecution
+      |> TrafficQuery.all_history("one execution of a test, for accepting its assertions")
+      |> Ash.Query.filter(id == ^execution_id and test_id == ^test_id)
+      |> Ash.Query.load([:test_name, :test_type])
+
+    case Ash.read_one(query, ash_opts(opts)) do
+      {:ok, %{} = execution} ->
+        {:ok, execution}
+
+      {:ok, nil} ->
+        Logger.error("[Testing.Review] Execution #{execution_id} of test #{test_id} not found")
+        {:error, :not_found}
+
+      {:error, error} ->
+        Logger.error(
+          "[Testing.Review] Failed to load execution #{execution_id} of test #{test_id}: " <>
+            "#{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Test-scoped ignore rules
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  Adds `rule` to the fresh test's ignore rules of `section` (`"body"`,
+  `"headers"` or `"status_code"`). Returns `{:ok, test}`.
+  """
+  def add_ignore_rule(test_id, section, rule, opts) do
+    edit_rules(test_id, opts, &IgnoreRuleMatcher.add_ignore_rule(&1, section, rule))
+  end
+
+  @doc "Removes the rule `identifier` of `section` from the fresh test."
+  def remove_ignore_rule(test_id, section, identifier, opts) do
+    edit_rules(test_id, opts, &IgnoreRuleMatcher.remove_ignore_rule(&1, section, identifier))
+  end
+
+  @doc "Ignores one header by name on the test."
+  def ignore_header(test_id, header_name, opts),
+    do: add_ignore_rule(test_id, "headers", %{"name" => header_name}, opts)
+
+  @doc """
+  Ignores header differences on the test: `"all"` (default) or
+  `"value_changes"`.
+  """
+  def ignore_header_diff(test_id, ignore_type, opts) do
+    rule =
+      case ignore_type do
+        "value_changes" -> %{"ignore_value_changes" => true}
+        _ -> %{"ignore_all" => true}
+      end
+
+    add_ignore_rule(test_id, "headers", rule, opts)
+  end
+
+  @doc "Ignores status code changes on the test."
+  def ignore_status_code_diff(test_id, opts),
+    do: add_ignore_rule(test_id, "status_code", %{"ignore_changes" => true}, opts)
+
+  @doc "Makes `codes` the status codes the test treats as the same outcome."
+  def allow_status_codes(test_id, codes, opts) when is_list(codes),
+    do: add_ignore_rule(test_id, "status_code", %{"set_allowed_status_codes" => codes}, opts)
+
+  @doc "Adds `codes` to the status codes the (fresh) test already allows."
+  def add_allowed_status_codes(test_id, codes, opts) when is_list(codes) do
+    edit_rules(test_id, opts, fn test ->
+      allowed =
+        (test.ignored_diff_patterns || %{})
+        |> Map.get("status_code", %{})
+        |> Map.get("allowed_status_codes", [])
+
+      IgnoreRuleMatcher.add_ignore_rule(test, "status_code", %{
+        "set_allowed_status_codes" => Enum.uniq(allowed ++ codes)
+      })
+    end)
+  end
+
+  @doc """
+  Toggles a body ignore rule on the fresh test: `rule_key` is one of
+  `"ignore_all"`, `"ignore_value_changes"`, `"ignore_structural_changes"`,
+  `"ignore_array_length_changes"`, `"ignore_whitespace"`.
+  """
+  def toggle_body_ignore(test_id, rule_key, opts) do
+    edit_rules(test_id, opts, fn test ->
+      body_rules = get_in(test.ignored_diff_patterns || %{}, ["body"]) || %{}
+
+      if body_rules[rule_key] == true,
+        do: IgnoreRuleMatcher.remove_ignore_rule(test, "body", rule_key),
+        else: IgnoreRuleMatcher.add_ignore_rule(test, "body", %{rule_key => true})
+    end)
+  end
+
+  @doc """
+  Ignores a body path on the test. The rule shape follows the fresh test's
+  response content type (JSON path, XML element path, `line:N` or a text
+  regex, see `build_body_rule/2`). An invalid regex answers
+  `{:error, {:invalid_rule, message}}`.
+  """
+  def ignore_body_path(test_id, path, opts) do
+    path = String.trim(path)
+
+    if path == "" do
+      {:error, {:invalid_rule, "Path cannot be empty"}}
+    else
+      edit_test(
+        test_id,
+        fn test ->
+          rule = build_body_rule(test.response_content_type, path)
+
+          case validate_body_rule(rule) do
+            :ok ->
+              {:ok,
+               %{ignored_diff_patterns: IgnoreRuleMatcher.add_ignore_rule(test, "body", rule)}}
+
+            {:error, message} ->
+              {:error, {:invalid_rule, message}}
+          end
+        end,
+        Keyword.put_new(opts, :verdict, :ignore_rule)
+      )
+    end
+  end
+
+  @doc ~s|Removes a body ignore path. `kind` is `"xml"`, `"text_line"`, `"text_regex"` or nil.|
+  def remove_body_ignore_path(test_id, path, kind, opts) do
+    identifier =
+      case kind do
+        "xml" -> "xml:" <> path
+        "text_line" -> "text_line:" <> path
+        "text_regex" -> "text_regex:" <> path
+        _ -> path
+      end
+
+    remove_ignore_rule(test_id, "body", identifier, opts)
+  end
+
+  defp edit_rules(test_id, opts, rules_fun) do
+    edit_test(
+      test_id,
+      fn test -> {:ok, %{ignored_diff_patterns: rules_fun.(test)}} end,
+      Keyword.put_new(opts, :verdict, :ignore_rule)
+    )
+  end
+
+  @doc """
+  The body ignore rule for `input` on a response of `content_type`: an XML
+  element path, a text line or regex, or a JSON path.
+  """
+  def build_body_rule(content_type, input) do
+    cond do
+      xml_content_type?(content_type) ->
+        %{"xml_path" => input, "reason" => "User ignored"}
+
+      text_content_type?(content_type) ->
+        case input do
+          "line:" <> rest ->
+            case Integer.parse(String.trim(rest)) do
+              {n, ""} -> %{"text_line" => n, "reason" => "User ignored"}
+              _ -> %{"text_regex" => input, "reason" => "User ignored"}
+            end
+
+          _ ->
+            %{"text_regex" => input, "reason" => "User ignored"}
+        end
+
+      true ->
+        %{"path" => input, "reason" => "User ignored"}
+    end
+  end
+
+  @doc "`:ok`, or `{:error, message}` for a rule that cannot be stored (a bad regex)."
+  def validate_body_rule(%{"text_regex" => regex}) when is_binary(regex) do
+    case Regex.compile(regex) do
+      {:ok, _} ->
+        :ok
+
+      {:error, {message, position}} ->
+        {:error, "Invalid regex at position #{position}: #{message}"}
+
+      {:error, reason} ->
+        {:error, "Invalid regex: #{inspect(reason)}"}
+    end
+  end
+
+  def validate_body_rule(_rule), do: :ok
+
+  defp xml_content_type?(content_type) when is_binary(content_type),
+    do: String.contains?(String.downcase(content_type), "xml")
+
+  defp xml_content_type?(_), do: false
+
+  defp text_content_type?(content_type) when is_binary(content_type) do
+    lower = String.downcase(content_type)
+    String.contains?(lower, "text/") or String.contains?(lower, "javascript")
+  end
+
+  defp text_content_type?(_), do: false
+end

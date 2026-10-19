@@ -95,6 +95,56 @@ per path (or tenant-wide, for a tenant admin), and **Accept all
 values**. The queue ends with **All failures handled** or **All updates
 handled**.
 
+### Reviewing together
+
+Everyone in a tenant who opens either review is in the same shared
+review, people and [assistants](mcp.md#working-through-the-test-review-with-the-people-in-it)
+alike. Each person keeps their own queue, built from their page or group
+as before; what is shared is who is in the review and on which item,
+and what each of them decides.
+
+- **In this review:** at the top of the modal names everyone in it, by
+  colour, with you marked **(you)**.
+- When someone else has the item you are looking at open, a line says
+  **Ben is on this**, with an assistant's note about what it is checking.
+  The review opens on an item nobody else is on, and **Next** and
+  **Previous** pass over items someone else is on, opening one only when
+  nothing else is left in that direction.
+- A decision reaches everyone at once. A candidate someone else
+  dismissed or accepted leaves your queue, the count moves, and if it is
+  the one on your screen the modal reloads with **Dismissed by Ben** or
+  **Updated by Ben**. In the failure review the test reloads with **Ben
+  changed this test**. The rows and the **Review N** counts of the list
+  follow.
+- An assistant can leave a suggestion on an item: **review-agent
+  suggests: Dismiss — only a request id changed**. **Take** does what the
+  modal's own button would, as you; **Decline** removes the suggestion.
+  When the modal does not offer that action (an **Update mock with all
+  changes** on a finding that held part of the response back, say) Take
+  is hidden and the box says why.
+
+Nothing is locked, but nothing is overwritten either. A candidate is
+settled once: when two people decide it at the same moment, the second
+is told it was already handled. Accepting values from an exchange into a
+mock that someone changed after you opened it is refused with "Ben
+changed this test after you opened it - the diff is reloaded; check it
+and try again"; ignore rules and accepted assertions are added to the
+test as it is now, so two people accepting different assertions keep
+both.
+
+Reviewing together is part of the licence for collaborative editing.
+Without it the first person in the review has it to themselves, with
+any number of assistants; anyone else sees "Ada is already reviewing.
+Reviewing together needs the collaborative editing licence; you are
+reviewing on your own." and reviews as before, unseen. The protections
+in the paragraph above hold either way.
+
+Across several instances of the proxy, who is in the review and on which
+item shows within about thirty seconds. A decision on another instance
+reaches your open modal only when the instances are clustered; otherwise
+your queue drops it when you get to it, and settling it a second time is
+refused as already handled.
+
 ### A test's details and actions
 
 Each table row expands into **Test Details** with the test's **ID**
