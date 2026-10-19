@@ -92,15 +92,15 @@ defmodule ReactiveProxyWeb.ImportLiveTest do
       assert has_element?(view, "#import-mode-help", "left untouched")
 
       view
-      |> element("#filter-mode")
-      |> render_change(%{"mode" => "overwrite_all"})
+      |> form("#import-mode-form", %{"mode" => "overwrite_all"})
+      |> render_change()
 
       assert has_element?(view, "#import-mode-help", "replaces matching ones")
       assert has_element?(view, "#import-mode-help", "reset to its default or cleared")
 
       view
-      |> element("#filter-mode")
-      |> render_change(%{"mode" => "update_existing"})
+      |> form("#import-mode-form", %{"mode" => "update_existing"})
+      |> render_change()
 
       assert has_element?(view, "#import-mode-help", "only the fields the file states")
     end

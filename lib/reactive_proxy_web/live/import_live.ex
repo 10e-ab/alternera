@@ -455,13 +455,14 @@ defmodule ReactiveProxyWeb.ImportLive do
               </div>
             <% end %>
 
-            <%!-- Import mode selector --%>
-            <div class="mb-6">
+            <%!-- Import mode selector. A phx-change select must sit in a form:
+                  outside one, LiveView's client refuses the event and the
+                  server never hears the change. --%>
+            <form id="import-mode-form" phx-change="set_import_mode" class="mb-6">
               <.reactive_filter_select
                 label="Import Mode"
                 name="mode"
                 value={@import_mode}
-                phx-change="set_import_mode"
                 options={[
                   {"Create only (skip existing)", "create_only"},
                   {"Update existing", "update_existing"},
@@ -471,7 +472,7 @@ defmodule ReactiveProxyWeb.ImportLive do
               <p id="import-mode-help" class="mt-2 text-xs text-gray-500 dark:text-gray-400">
                 {import_mode_help(@import_mode)}
               </p>
-            </div>
+            </form>
 
             <%!-- Actions --%>
             <div class="flex justify-between">
