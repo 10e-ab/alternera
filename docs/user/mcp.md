@@ -167,8 +167,8 @@ written as JSON:
 `outbound_connections`, `ssl_errors`), every field, the operators it takes,
 the values an enum field allows and the shape its value has.
 `create_saved_search` and `update_saved_search` refuse a tree that names an
-unknown field, an operator the field does not take or a value outside the
-field's list, and the error names where in the tree the problem is (for example
+unknown field, an operator the field does not take, a value outside the
+field's list or groups nested more than eight levels deep, and the error names where in the tree the problem is (for example
 `groups.0.conditions.1`). The page itself accepts some of these mistakes and
 ignores the condition. Numbers are stored as text, as the page's inputs
 store them. `get_saved_search` returns the tree and a link that opens it on

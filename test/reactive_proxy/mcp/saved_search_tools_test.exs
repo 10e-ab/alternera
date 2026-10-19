@@ -15,6 +15,7 @@ defmodule ReactiveProxy.Mcp.SavedSearchToolsTest do
   alias ReactiveProxy.Mcp.ProxyTools
   alias ReactiveProxy.Mcp.SavedSearchTools
   alias ReactiveProxy.Search.QueryEncoder
+  alias ReactiveProxy.Search.QueryValidator
   alias ReactiveProxy.Search.SavedSearch
 
   setup do
@@ -231,6 +232,34 @@ defmodule ReactiveProxy.Mcp.SavedSearchToolsTest do
 
       assert message(error) =~ "conditions must be a list"
       assert message(error) =~ "groups.0: must be an object"
+    end
+
+    test "groups nest at most max_depth levels", %{owner: owner, tenant: tenant} do
+      nest = fn levels ->
+        Enum.reduce(1..levels//1, %{"combinator" => "and"}, fn _, inner ->
+          %{"combinator" => "and", "groups" => [inner]}
+        end)
+      end
+
+      max = QueryValidator.max_depth()
+
+      assert {:ok, _} =
+               run(
+                 :create_saved_search,
+                 %{name: "Deep", search_type: "http", query: nest.(max)},
+                 owner,
+                 tenant
+               )
+
+      assert {:error, error} =
+               run(
+                 :create_saved_search,
+                 %{name: "Too deep", search_type: "http", query: nest.(max + 1)},
+                 owner,
+                 tenant
+               )
+
+      assert message(error) =~ "groups nest more than #{max} levels deep"
     end
 
     test "the abbreviated URL keys are not accepted", %{owner: owner, tenant: tenant} do

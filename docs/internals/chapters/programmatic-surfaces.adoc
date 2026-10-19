@@ -286,7 +286,8 @@ tree as is and check it with `Search.QueryValidator`, which is stricter
 than the `QueryBuilder.validate_query/2` the page runs. It walks every
 group, requires each field to be one `supported_fields/0` offers (not a
 retired alias), each operator to be one the field lists and each enum
-value to be one of its `:values`, and returns every error with its path
+value to be one of its `:values`, refuses groups nested more than
+`QueryValidator.max_depth/0` (8) levels below the root, and returns every error with its path
 (`groups.0.conditions.1: ...`). The lax check would accept a wrong operator,
 the catalogue would skip the condition, and the saved search would then match
 everything. The validator then fills in the defaults the page writes

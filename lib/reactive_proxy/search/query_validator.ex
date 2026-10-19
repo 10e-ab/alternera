@@ -26,6 +26,10 @@ defmodule ReactiveProxy.Search.QueryValidator do
       accepts), the operator one of THAT field's `:operators`, and a value of
       the shape the field's type takes (`value_shape/2`).
 
+  Groups nest at most `max_depth/0` levels below the root: the tree comes
+  from a client, and every walk over it (this one, the builder's, the
+  tools' condition counts) recurses once per level.
+
   Every problem is returned, each with its path (`groups.0.conditions.1`),
   so one round trip is enough to fix a tree.
 
@@ -41,6 +45,11 @@ defmodule ReactiveProxy.Search.QueryValidator do
   @group_keys ~w(combinator not enabled conditions groups)
   @condition_keys ~w(field operator value enabled id)
   @list_operators ["in", "not_in"]
+  @max_depth 8
+
+  @doc "How many levels of groups may nest below the root group."
+  @spec max_depth() :: pos_integer()
+  def max_depth, do: @max_depth
 
   @doc """
   Validates `query` against `catalogue` (a `ReactiveProxy.Search.FieldCatalogue`)
@@ -50,7 +59,7 @@ defmodule ReactiveProxy.Search.QueryValidator do
   def validate(query, catalogue) do
     fields = catalogue.supported_fields()
 
-    case validate_group(stringify(query), "", fields) do
+    case validate_group(stringify(query), "", fields, 0) do
       {normalised, []} -> {:ok, normalised}
       {_normalised, errors} -> {:error, Enum.reverse(errors)}
     end
@@ -83,10 +92,13 @@ defmodule ReactiveProxy.Search.QueryValidator do
 
   # -- groups --
 
-  defp validate_group(group, path, _fields) when not is_map(group),
+  defp validate_group(group, path, _fields, _depth) when not is_map(group),
     do: {group, [error(path, "must be an object with combinator, conditions and groups")]}
 
-  defp validate_group(group, path, fields) do
+  defp validate_group(group, path, _fields, depth) when depth > @max_depth,
+    do: {group, [error(path, "groups nest more than #{@max_depth} levels deep")]}
+
+  defp validate_group(group, path, fields, depth) do
     errors = unknown_keys(group, @group_keys, path)
 
     {combinator, errors} =
@@ -113,7 +125,7 @@ defmodule ReactiveProxy.Search.QueryValidator do
 
     {groups, errors} =
       list_of(group, "groups", path, errors, fn nested, nested_path, acc ->
-        {normalised, nested_errors} = validate_group(nested, nested_path, fields)
+        {normalised, nested_errors} = validate_group(nested, nested_path, fields, depth + 1)
         {normalised, nested_errors ++ acc}
       end)
 
