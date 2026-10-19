@@ -384,10 +384,12 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
     end
   end
 
-  # Build the Ash query with all filters applied using QueryBuilder
   # The timeline counts every match in the range, as the Search page's chart
   # does: no scan cap (each bucket is its own bounded COUNT) and no limit.
+  # One COUNT per bucket, run in the MCP request, so the number of buckets is
+  # capped: a fine resolution over a long range is refused, not walked.
   @timeline_resolutions ~w(one_second seconds minutes ten_minutes hours four_hours days)
+  @max_timeline_buckets 500
 
   defp timeline_resolution(nil), do: {:ok, nil}
 
@@ -404,16 +406,15 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
     tenant_id = context.tenant
     scope = MaskingAccess.scope(actor, tenant_id)
     {query, from, to} = build_filtered_query(arguments, tenant_id, scope, :timeline)
+    resolution = resolution || Timeline.calculate_resolution(from, to)
 
-    with {:ok, %{query: base_query}} <-
-           query
-           |> Ash.Query.for_read(:read, %{}, actor: actor, tenant: tenant_id)
-           |> Ash.data_layer_query(),
+    with :ok <- check_bucket_count(from, to, resolution),
+         {:ok, %{query: base_query}} <- timeline_base_query(query, actor, tenant_id),
          request = %{
            tenant_id: tenant_id,
            from: from,
            to: to,
-           resolution: resolution || Timeline.calculate_resolution(from, to),
+           resolution: resolution,
            base_query: base_query
          },
          {:ok, buckets} <- timeline_buckets(request, nil, []) do
@@ -430,9 +431,31 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
            |> Enum.map(&%{start: &1.bucket_start, count: &1.count})
        }}
     else
+      {:refused, message} ->
+        {:error, message}
+
       {:error, error} ->
         Logger.error("Failed to count HTTP traffic for the timeline: #{inspect(error)}")
         {:error, "Failed to count HTTP traffic: #{inspect(error)}"}
+    end
+  end
+
+  defp timeline_base_query(query, actor, tenant_id) do
+    query
+    |> Ash.Query.for_read(:read, %{}, actor: actor, tenant: tenant_id)
+    |> Ash.data_layer_query()
+  end
+
+  defp check_bucket_count(from, to, resolution) do
+    bucket_seconds = Timeline.bucket_duration_seconds(resolution)
+    buckets = div(max(DateTime.diff(to, from, :second), 0), bucket_seconds) + 1
+
+    if buckets <= @max_timeline_buckets do
+      :ok
+    else
+      {:refused,
+       "#{buckets} #{resolution} buckets is more than the #{@max_timeline_buckets} " <>
+         "this tool counts: pick a coarser resolution or a shorter range"}
     end
   end
 
@@ -451,6 +474,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
     query
   end
 
+  # Builds the Ash query with all filters applied (QueryBuilder).
   # `:search` lists at most `limit` rows, newest first, within the scan cap;
   # `:timeline` keeps every match in the range and returns the range with it.
   defp build_filtered_query(arguments, tenant_id, scope, purpose) do

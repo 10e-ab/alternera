@@ -70,6 +70,15 @@ defmodule ReactiveProxy.Mcp.TrafficTimelineTest do
     assert Exception.message(error) =~ "date"
   end
 
+  test "too many buckets are refused before anything is counted", ctx do
+    # A day at one-second buckets is 86,401 COUNT queries.
+    assert {:error, error} = run(%{hours: 24, resolution: "one_second"}, ctx)
+    assert Exception.message(error) =~ "more than the 500"
+
+    # The default resolution for a long range stays under the cap.
+    assert {:ok, %{resolution: "days"}} = run(%{hours: 24 * 400}, ctx)
+  end
+
   test "another tenant's traffic is not counted", ctx do
     other = TestHelpers.create_tenant()
     ListFixtures.create_http_exchange(other, %{url: "https://tidewave.ai/a"})
