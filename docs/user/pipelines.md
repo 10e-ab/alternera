@@ -3783,7 +3783,10 @@ the preview, lists them:
   [Return](#the-return-plugin) step's value, else the last producing
   step's output. An empty field passes nothing. A recorded value the
   recording cut short or redacted is marked and not used, so the field
-  starts empty and the default applies.
+  starts empty and the default applies. For a pipeline that declares
+  nothing every field is text and passes text: a script's
+  `pipeline.call` may pass a number instead, so declare the parameter
+  with its type to preview it as a call passes it.
 
 The values come from the exchange's [pipeline
 executions](recording.md#the-pipeline-executions), where each step that
