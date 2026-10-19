@@ -27,6 +27,7 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
   require Logger
 
   alias ReactiveProxy.ExportImport.VersionCompare
+  alias ReactiveProxy.Pipelines.WrapperUpgrade
   alias ReactiveProxyWeb.Components.VersionDiff
   alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
 
@@ -449,7 +450,7 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
         do: Map.put(changes, "parameters", resource.parameters || []),
         else: changes
 
-    ReactiveProxy.Pipelines.WrapperUpgrade.upgrade(changes)
+    WrapperUpgrade.upgrade(changes)
   end
 
   defp upgraded_changes(_resource_module, _resource, changes), do: changes
