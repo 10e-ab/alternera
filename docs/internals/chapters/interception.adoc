@@ -2706,8 +2706,8 @@ literal names in Lua's `store.get`, `store.put` and `store.update`.
 A `cache` node (spec 062 S2, `Pipelines.Node`) holds steps. On a miss
 the runner runs them and keeps what they did; on a hit it does it again
 without running them. It caches anything a pipeline does on one side of
-the exchange; around the upstream call it is refused for now
-(`FlowCheck`).
+the exchange; around the Upstream step it is the response cache
+(<<response-cache>>).
 
 *Preparing.* `Runner.prepare/2` hashes the stored sections
 (`:erlang.phash2/2`, written in base 36) into the pipeline's
@@ -2813,6 +2813,71 @@ template and store ref (`cache_target` in its options); the step
 resolves the key on its own exchange with its `inputs` in place of the
 placeholders they name (`CacheKey.resolve/3`) and deletes the entry. In
 a dry run it only looks.
+
+[[response-cache]]
+==== The response cache
+
+A cache whose only step is Upstream, alone in Implementation or alone in
+a Try there, is the pipeline's pivot (`Flow.pivot_cache?/1`, `split/1`'s
+`in_cache`): it is never walked. `prepare_pivot/2` gives the pivot its
+`cache` spec (`response_cache/3`: the container's settings and the
+response rules, `statuses`, `cache_authorized`, `allow_set_cookie`,
+`status_header`). A cache around Continue is refused (A2), as is a pivot
+in any other cache.
+
+*The request side.* Where the cascade ends on such a pipeline and the
+upstream would be called (`finish_unanswered/3`), `look_up_response/3`
+applies the request rules (GET or HEAD; no `Authorization` unless
+`cache_authorized`), resolves the key with the request's normalised
+`Accept-Encoding` after a line break (A4: lower case, spaces dropped,
+sorted), applies `skip_lookup_when` and looks the key up:
+
+* a hit, or a flight's entry, becomes the request's `pipeline_result`:
+  `status: :respond`, `own: true`, `answered_by: "cache"`, the stored
+  status, headers and body with `Age` (and `X-Cache-Status: hit` when
+  asked). The door serves it as any own answer (`LocalAnswer`,
+  `MockResponseSteps`), so the pipeline's After and the outer response
+  sides run on it (A1), and the row records `answered_by: "cache"` and
+  `upstream: "not_called"`;
+* a miss leads a flight (`Store.Flight`) and leaves
+  `{:response_fill, fill}` in the decisions under
+  `{pipeline_id, {:cache, id}}`; a dry run only looks.
+
+The cache outcome is added to the pipeline's request-phase outcomes.
+
+*The response head.* `needs_phase?/2` makes the response head phase run
+for a pipeline with a response cache. `record_pivot/3` calls
+`check_response_fill/3`: a 206, a status outside `statuses`, an event
+stream, a `Set-Cookie` the container does not allow, or a `store_when`
+that does not hold give the fill up (`bypass` with the reason) and the
+response goes on as it came; otherwise the fill is marked active and,
+with `status_header`, `X-Cache-Status: miss` is added.
+
+*The door.* While a fill is active the door holds the response body, as
+it does for a body step (H1: `recv_phase_continue/7` takes the held path;
+H2: `emit_or_hold_response/4` starts `begin_spy_buffering/4`). It keeps
+the upstream's head as it came, before the response steps
+(`cache_upstream_head`: the status and the headers in the upstream's
+case on HTTP/1.1, the lower-case names of HTTP/2). Where the held body
+has ended, before the response body steps change it, the door calls
+`Store.ResponseFill.store/2` with that head, the body and the trailers:
+`finalize_spy_body/7` on HTTP/1.1, `do_flush_spy_buffer/7` on HTTP/2
+(`finish_spy_buffering_with_trailers/3` hands it the trailers first). A
+body over the hold went out in part and is not kept. Every other end
+gives the fill up (`Runner.abandon_response_fills/1`): the held path's
+`after` on HTTP/1.1, `release_stream/3` on HTTP/2, a streamed response
+and the HTTP/1.1-to-HTTP/2 bridge before they start. A fill left by an
+exchange that ended before the response head is ended by its lead time
+(six deadlines, at least the wait).
+
+`ResponseFill.store/2` writes a `:response` entry of plain data,
+`%{"status", "headers" => [[name, value]], "body", "trailers"}`, unless
+the body is over `limits.max_body_bytes` (else the tenant's
+`cache_max_body_bytes`) or the store's value limit (`too_large`), and
+completes or abandons the flight. In this slice the body is kept in
+memory; a spooled held body is read. Spilling large bodies to disk,
+serving them as a stream, keeping streamed responses and replaying
+trailers come with the streamed bodies.
 
 [[host-field]]
 ==== The Host field

@@ -44,7 +44,9 @@ defmodule ReactiveProxy.Editing.Document do
   A cache container's own settings (spec 062) are set one field at a time
   with `set_cache` (`cache_fields/0`); a value of nil removes the field,
   so the container falls back to its default. Its condition lists
-  (`skip_lookup_when`, `store_when`) are set whole.
+  (`skip_lookup_when`, `store_when`) are set whole, and so is a response
+  cache's `response` object (its rules: `statuses`, `cache_authorized`,
+  `allow_set_cookie`, `status_header`); an empty one removes it.
 
   Conflicts: none are detected. A field set twice keeps the second value;
   an operation on something removed is refused as `:gone`.
@@ -63,7 +65,7 @@ defmodule ReactiveProxy.Editing.Document do
   @node_fields ~w(step_id description enabled on_error timeout_ms)
   @branch_fields ~w(step_id description)
   @catch_fields ~w(errors then)
-  @cache_fields ~w(key ttl store skip_lookup_when store_when wait_ms limits)
+  @cache_fields ~w(key ttl store skip_lookup_when store_when wait_ms limits response)
   @max_op_bytes 65_536
   @eid "_eid"
   @seq "_seq"
@@ -687,7 +689,11 @@ defmodule ReactiveProxy.Editing.Document do
   end
 
   defp cache_value(field, []) when field in ~w(skip_lookup_when store_when), do: nil
-  defp cache_value("limits", %{} = limits) when map_size(limits) == 0, do: nil
+
+  defp cache_value(field, %{} = object)
+       when field in ~w(limits response) and map_size(object) == 0,
+       do: nil
+
   defp cache_value(_field, value), do: value
 
   defp put_condition_field(condition, field, nil), do: Map.delete(condition, field)

@@ -115,5 +115,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.ActivityText do
   defp field_name("skip_lookup_when"), do: "skip-lookup conditions"
   defp field_name("store_when"), do: "keep conditions"
   defp field_name("wait_ms"), do: "wait"
+  defp field_name("response"), do: "response rules"
   defp field_name(field), do: to_string(field)
 end

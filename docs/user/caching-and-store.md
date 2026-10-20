@@ -171,6 +171,43 @@ A whole answer kept per customer, with a Respond inside:
  ]}
 ```
 
+### The response cache
+
+A cache whose only step is **Upstream**, standing alone in
+Implementation (or alone in a try there), caches the upstream's
+response. Continue cannot be cached.
+
+* A **GET** or **HEAD** whose key holds a stored response is answered
+  from it: the status, the headers and the body the upstream sent, with
+  an `Age` header saying how old it is. The upstream is not called, and
+  the recorded exchange says it was answered from the cache.
+* Before and After run on every request, hit or miss. The stored
+  response is the upstream's as it came, before After changed it; After
+  shapes it again for each request.
+* On a miss the upstream's response is kept when all of these hold
+  (the first three can be changed on the container):
+  * its status is one of 200, 203, 204, 301, 404 and 410;
+  * it has no `Set-Cookie` header;
+  * the request had no `Authorization` header;
+  * it is not a 206 Partial Content or an event stream;
+  * its body ends within the cache's body limit (default 50 MB).
+* The request's `Accept-Encoding` is part of the key, so a compressed
+  body never reaches a client that did not ask for it. The default key
+  holds the method, so a HEAD is never answered from a GET's entry.
+* **Add X-Cache-Status** adds `X-Cache-Status: hit` or `miss` to the
+  response.
+* The cache keeps entries for its own lifetime: it does not read
+  `Cache-Control`, `Vary` or `Expires`, and it never serves an expired
+  entry.
+
+Whatever the response cache does not keep reaches the client unchanged.
+In this version the response cache keeps responses whose body the
+proxy holds, in memory: it holds the body of a response it may keep, up
+to the tenant's body inspection limit, and keeps it when it also fits
+the store's largest value (1 MiB unless the container's limits or the
+store say otherwise). A larger body goes to the client as usual and is
+not kept.
+
 ### Invalidating an entry
 
 A Store step with the operation **invalidate** removes the entry a cache

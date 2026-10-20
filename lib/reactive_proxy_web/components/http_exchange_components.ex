@@ -3040,6 +3040,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
         [{:text, "Answered on the request by "}] ++
           who(answered, names) ++ [{:text, "."}]
 
+      # A response cache's hit (spec 062 S3): the stored response, no call.
+      Map.get(exchange, :answered_by) == "cache" ->
+        [{:text, "Answered from the response cache of "}] ++
+          who(answered, names) ++ [{:text, "; the upstream was not called."}]
+
       true ->
         capitalize_first(failure(stop)) ++
           [{:text, " and nothing answered, so the proxy answered 502."}]

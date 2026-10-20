@@ -22,7 +22,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
     * a cache: `%{kind: :cache, key, step_id, description, enabled,
       collapsed, steps: [node], cache_key, ttl, store, wait_ms (text as
       typed), limits: %{"max_entries" | "max_value_bytes" | "max_bytes" =>
-      text}, skip_lookup_when, store_when (conditions)}`. Its two condition
+      text}, skip_lookup_when, store_when (conditions), response:
+      %{"statuses" => text, "cache_authorized" | "allow_set_cookie" |
+      "status_header" => boolean}}`, the response rules stored only on a
+      cache around the Upstream step (`pivot_cache?/1`). Its two condition
       lists are edited like a branch's When, each under an owner key of
       its own (`cache_condition_owner/2`, `condition_parts/1`); unlike a
       branch's they are stored without editing ids, as `set_cache` sets
@@ -48,9 +51,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
   `"request"`, After `"response"`, On error `"on_error"`, and
   Implementation `"answer"` for its own steps (the request side that may
   write the response it makes, `Runner.side_direction/2`), or
-  `"response"` when it holds the pivot (a Continue or Upstream step, or a
-  Try whose only step is one, `Pipelines.Flow`): the pivot and the Try
-  around it, whose catches run on the response. `side_of/2` and
+  `"response"` when it holds the pivot (a Continue or Upstream step, a
+  cache whose only step is an Upstream, or a Try whose only step is
+  either, `Pipelines.Flow`): the pivot and the Try around it, whose
+  catches run on the response. `side_of/2` and
   `side_of_list/2` give a node's or a list's side as the editor hands it
   to a step's editor.
 
@@ -72,10 +76,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
   @pivot_plugins ~w(continue upstream)
   @cache_condition_lists [:skip_lookup_when, :store_when]
   @cache_limits ~w(max_entries max_value_bytes max_bytes)
+  # A response cache's yes/no rules (`"response"`), each false by default.
+  @cache_rules ~w(cache_authorized allow_set_cookie status_header)
 
   @doc "The limits a cache takes, as its `limits` object names them."
   @spec cache_limits() :: [String.t()]
   def cache_limits, do: @cache_limits
+
+  @doc "A response cache's yes/no rules, as its `response` object names them."
+  @spec cache_rules() :: [String.t()]
+  def cache_rules, do: @cache_rules
 
   @doc "The top-level list names, in order: `before`, `implementation`, `after`, `on_error`."
   @spec section_names() :: [String.t()]
@@ -389,8 +399,26 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
       wait_ms: timeout_text(node["wait_ms"]),
       limits: Map.new(@cache_limits, &{&1, timeout_text(Map.get(limits, &1))}),
       skip_lookup_when: conditions_map(node["skip_lookup_when"]),
-      store_when: conditions_map(node["store_when"])
+      store_when: conditions_map(node["store_when"]),
+      response: editor_response(node["response"])
     })
+  end
+
+  # A response cache's rules as the panel edits them: the statuses as
+  # comma-separated text (blank at the default), each yes/no rule a
+  # boolean.
+  defp editor_response(rules) do
+    rules = if is_map(rules), do: rules, else: %{}
+
+    statuses =
+      case rules["statuses"] do
+        list when is_list(list) -> Enum.map_join(list, ", ", &to_string/1)
+        _none -> ""
+      end
+
+    @cache_rules
+    |> Map.new(&{&1, rules[&1] == true})
+    |> Map.put("statuses", statuses)
   end
 
   defp container_base(node, kind) do
@@ -469,7 +497,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
       wait_ms: "",
       limits: Map.new(@cache_limits, &{&1, ""}),
       skip_lookup_when: %{},
-      store_when: %{}
+      store_when: %{},
+      response: editor_response(nil)
     }
   end
 
@@ -648,8 +677,44 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
     |> put_limits(Map.get(node, :limits) || %{})
     |> put_list("skip_lookup_when", conditions_list(Map.get(node, :skip_lookup_when), false))
     |> put_list("store_when", conditions_list(Map.get(node, :store_when), false))
+    |> put_response(node)
     |> identity(node, ids?)
   end
+
+  # A response cache's rules, only those away from their default; none
+  # (or a cache not around the Upstream step, where they do not apply and
+  # the panel hides them) leaves `response` absent. A status that is not
+  # a number is kept as typed, for the save to refuse by name.
+  defp put_response(stored, node) do
+    rules = Map.get(node, :response) || %{}
+
+    set =
+      if pivot_cache?(node) do
+        flags = for rule <- @cache_rules, rules[rule] == true, into: %{}, do: {rule, true}
+
+        case statuses_value(rules["statuses"]) do
+          [] -> flags
+          statuses -> Map.put(flags, "statuses", statuses)
+        end
+      else
+        %{}
+      end
+
+    if set == %{}, do: stored, else: Map.put(stored, "response", set)
+  end
+
+  defp statuses_value(text) when is_binary(text) do
+    text
+    |> String.split(~r/[\s,]+/, trim: true)
+    |> Enum.map(fn status ->
+      case Integer.parse(status) do
+        {integer, ""} -> integer
+        _ -> status
+      end
+    end)
+  end
+
+  defp statuses_value(_text), do: []
 
   defp put_number(stored, key, value) do
     case number_value(value) do
@@ -1055,8 +1120,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
   Moves the node `key` to `index` of the list `list_key`: `{:ok,
   sections}`, or `{:error, reason}` when there is no such node or list,
   the list lies inside the node itself, the node is the pivot (or the Try
-  around it) and the list is another, or the list is an Implementation
-  holding the pivot, or the body of the Try around it.
+  or cache around it) and the list is another, or the list holds the
+  pivot alone (`pivot_lists/1`).
   """
   @spec move(sections(), String.t(), String.t(), integer()) ::
           {:ok, sections()} | {:error, String.t()}
@@ -1079,7 +1144,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
       list_key in inner_list_keys(node) ->
         {:error, "a node cannot move into itself"}
 
-      (pivot?(node) or pivot_try?(node)) and list_key != from ->
+      pivot_node?(node) and list_key != from ->
         {:error, "the Continue or Upstream step stays in Implementation"}
 
       from != list_key and pivot_list?(sections, list_key) ->
@@ -1128,33 +1193,48 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
 
   @doc """
   The index of the pivot in Implementation: an enabled Continue or
-  Upstream step, or a Try whose only step is one, as its first node
+  Upstream step, a cache whose only step is an Upstream (the response
+  cache), or a Try whose only step is either, as its first node
   (`Pipelines.Flow.split/1`'s rule, on the editor's nodes); nil without
   one.
   """
   @spec pivot_index(sections()) :: non_neg_integer() | nil
   def pivot_index(sections) do
     case Map.get(sections, "implementation", []) do
-      [node | _rest] -> if pivot?(node) or pivot_try?(node), do: 0, else: nil
+      [node | _rest] -> if pivot_node?(node), do: 0, else: nil
       _empty -> nil
     end
   end
 
-  @doc "The key of the pivot step itself (inside its Try when it has one), or nil."
+  @doc "The key of the pivot step itself (inside its Try or cache when it has one), or nil."
   @spec pivot_key(sections()) :: String.t() | nil
   def pivot_key(sections) do
     case pivot_index(sections) && hd(Map.fetch!(sections, "implementation")) do
       nil -> nil
-      %{kind: :try, steps: [step]} -> step.key
-      step -> step.key
+      node -> innermost_pivot(node).key
     end
   end
+
+  defp innermost_pivot(%{kind: kind, steps: [inner]}) when kind in [:try, :cache],
+    do: innermost_pivot(inner)
+
+  defp innermost_pivot(step), do: step
 
   @doc "The Try around the pivot, or nil (no pivot, or one standing alone)."
   @spec pivot_try(sections()) :: node_map() | nil
   def pivot_try(sections) do
     case pivot_index(sections) && hd(Map.fetch!(sections, "implementation")) do
       %{kind: :try} = node -> node
+      _none -> nil
+    end
+  end
+
+  @doc "The cache around the pivot (the response cache, alone or inside its Try), or nil."
+  @spec pivot_cache(sections()) :: node_map() | nil
+  def pivot_cache(sections) do
+    case pivot_index(sections) && hd(Map.fetch!(sections, "implementation")) do
+      %{kind: :cache} = node -> node
+      %{kind: :try, steps: [%{kind: :cache} = node]} -> node
       _none -> nil
     end
   end
@@ -1175,26 +1255,43 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
 
   def pivot?(_node), do: false
 
+  @doc """
+  Whether an editor node is a cache whose only step is an Upstream: the
+  response cache (`Pipelines.Flow.pivot_cache?/1`). A disabled cache
+  still holds the pivot (its Upstream runs uncached); Continue never
+  stands in a cache.
+  """
+  @spec pivot_cache?(node_map()) :: boolean()
+  def pivot_cache?(%{kind: :cache, steps: [%{kind: :step, plugin: "upstream"}]}), do: true
+  def pivot_cache?(_node), do: false
+
   defp pivot_try?(%{kind: :try, steps: [step]} = node),
-    do: Map.get(node, :enabled, true) != false and pivot?(step)
+    do: Map.get(node, :enabled, true) != false and (pivot?(step) or pivot_cache?(step))
 
   defp pivot_try?(_node), do: false
 
-  # A list that holds the pivot alone: Implementation with a pivot, the
-  # body of the Try around it.
-  defp pivot_list?(sections, list_key) do
+  # The pivot, a response cache around it, or a Try around either.
+  defp pivot_node?(node), do: pivot?(node) or pivot_cache?(node) or pivot_try?(node)
+
+  @doc """
+  The list keys that hold the pivot alone: Implementation with a pivot,
+  the body of the Try around it and the body of the cache around it. No
+  picker adds there and no drop lands there.
+  """
+  @spec pivot_lists(sections()) :: [String.t()]
+  def pivot_lists(sections) do
     case pivot_index(sections) do
-      nil -> false
-      _index -> list_key == "implementation" or list_key == pivot_try_list(sections)
+      nil ->
+        []
+
+      _index ->
+        try_list = with %{key: key} <- pivot_try(sections), do: key <> "/try"
+        cache_list = with %{key: key} <- pivot_cache(sections), do: key <> "/cache"
+        Enum.reject(["implementation", try_list, cache_list], &is_nil/1)
     end
   end
 
-  defp pivot_try_list(sections) do
-    case pivot_try(sections) do
-      nil -> nil
-      node -> node.key <> "/try"
-    end
-  end
+  defp pivot_list?(sections, list_key), do: list_key in pivot_lists(sections)
 
   @doc """
   The side of a top-level list (see "Sides"): Before `"request"`,

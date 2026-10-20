@@ -3652,15 +3652,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     Ash.Query.filter(query, enabled == false)
   end
 
-  # The pivot is a step of Implementation, or the only step of a try
-  # there (`Pipelines.Flow`). `implementation` is a plain jsonb column but
-  # an `{:array, :map}` attribute, which Ash would cast to jsonb[]:
-  # `type(implementation, :map)` reads it as the one jsonb value it is.
-  # `!exists(@.enabled ? (@ == false))`, not `@.enabled != false`: a
-  # comparison with a missing key is unknown, which drops the step.
+  # The pivot is a step of Implementation, the only step of a try there,
+  # of a cache there (the response cache, enabled or not) or of a cache
+  # that is a try's only step (`Pipelines.Flow`). `implementation` is a
+  # plain jsonb column but an `{:array, :map}` attribute, which Ash would
+  # cast to jsonb[]: `type(implementation, :map)` reads it as the one
+  # jsonb value it is. `!exists(@.enabled ? (@ == false))`, not
+  # `@.enabled != false`: a comparison with a missing key is unknown,
+  # which drops the step.
   @enabled "!exists(@.enabled ? (@ == false))"
-  @pivot_path "$[*] ? (@.plugin == $kind && #{@enabled})"
-  @pivot_in_try_path "$[*] ? (@.type == \"try\" && #{@enabled}).steps[*] ? (@.plugin == $kind && #{@enabled})"
+  @pivot_step "steps[*] ? (@.plugin == $kind && #{@enabled})"
+  @pivot_paths [
+    "$[*] ? (@.plugin == $kind && #{@enabled})",
+    "$[*] ? (@.type == \"try\" && #{@enabled}).#{@pivot_step}",
+    "$[*] ? (@.type == \"cache\").#{@pivot_step}",
+    "$[*] ? (@.type == \"try\" && #{@enabled}).steps[*] ? (@.type == \"cache\").#{@pivot_step}"
+  ]
 
   defp maybe_filter_by_pivot(query, kind) when kind in ["continue", "upstream"] do
     vars = Jason.encode!(%{kind: kind})
@@ -3668,17 +3675,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     Ash.Query.filter(
       query,
       fragment(
-        "jsonb_path_exists(?, (?::text)::jsonpath, (?::text)::jsonb)",
+        "EXISTS (SELECT 1 FROM unnest((?)::text[]) AS p(path) WHERE jsonb_path_exists(?, p.path::jsonpath, (?::text)::jsonb))",
+        ^@pivot_paths,
         type(implementation, :map),
-        ^@pivot_path,
         ^vars
-      ) or
-        fragment(
-          "jsonb_path_exists(?, (?::text)::jsonpath, (?::text)::jsonb)",
-          type(implementation, :map),
-          ^@pivot_in_try_path,
-          ^vars
-        )
+      )
     )
   end
 
@@ -3696,17 +3697,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     Ash.Query.filter(
       query,
       not fragment(
-        "jsonb_path_exists(?, (?::text)::jsonpath, (?::text)::jsonb)",
+        "EXISTS (SELECT 1 FROM unnest((?)::text[]) AS p(path) WHERE jsonb_path_exists(?, p.path::jsonpath, (?::text)::jsonb))",
+        ^@pivot_paths,
         type(implementation, :map),
-        ^@pivot_path,
         ^vars
-      ) and
-        not fragment(
-          "jsonb_path_exists(?, (?::text)::jsonpath, (?::text)::jsonb)",
-          type(implementation, :map),
-          ^@pivot_in_try_path,
-          ^vars
-        )
+      )
     )
   end
 

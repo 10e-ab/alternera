@@ -28,6 +28,7 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
 
   `put_recording/2` puts what the recorder writes on the pipeline meta:
   `answered_by: "pipeline"` for an answer (`http_exchanges.answered_by`),
+  `"cache"` for a response cache's hit,
   and the stop on every applied pipeline's execution
   (`Pipelines.StepOutcomes.record_stop/2`).
   """
@@ -186,9 +187,13 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
   def put_recording(%ExchangeMetadata{} = meta, stop) do
     meta = ExchangeMetadata.update_pipelines(meta, &StepOutcomes.record_stop(&1, stop))
 
+    # A response cache's hit (spec 062 S3) says so: `answered_by: "cache"`.
     case stop do
-      %{status: :respond} -> ExchangeMetadata.put(meta, :answered_by, "pipeline")
-      _ -> meta
+      %{status: :respond} ->
+        ExchangeMetadata.put(meta, :answered_by, Map.get(stop, :answered_by, "pipeline"))
+
+      _ ->
+        meta
     end
   end
 

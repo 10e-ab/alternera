@@ -102,6 +102,51 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
       |> assert_has(~s(#{@form} select[name="filters[pivot]"] option[selected]), text: "Upstream")
     end
 
+    test "Pivot finds an Upstream inside a response cache, alone or in a Try", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      upstream = %{"id" => "upstream", "plugin" => "upstream"}
+      cache = %{"id" => "rc", "type" => "cache", "steps" => [upstream]}
+
+      try_node = %{
+        "id" => "t",
+        "type" => "try",
+        "steps" => [cache],
+        "catches" => [%{"steps" => [], "then" => "continue"}]
+      }
+
+      respond = %{"id" => "r", "plugin" => "respond", "settings" => %{"status" => 200}}
+
+      cached =
+        create_pipeline(tenant, "E cachey cached", "cachey.example.com",
+          priority: 30,
+          implementation: [cache]
+        )
+
+      in_try =
+        create_pipeline(tenant, "F cachey in try", "cachey.example.com",
+          priority: 40,
+          implementation: [try_node]
+        )
+
+      own =
+        create_pipeline(tenant, "G cachey own", "cachey.example.com",
+          priority: 50,
+          implementation: [respond]
+        )
+
+      filtered = fn pivot ->
+        conn
+        |> visit(@page <> "&pipelines_list_name=cachey&pipelines_list_pivot=#{pivot}")
+        |> rows()
+      end
+
+      assert filtered.("upstream") == [cached.id, in_try.id]
+      assert filtered.("continue") == []
+      assert filtered.("none") == [own.id]
+    end
+
     test "Clear brings every row back and drops the params", %{conn: conn, pipelines: r} do
       session =
         conn
@@ -333,12 +378,15 @@ defmodule ReactiveProxyWeb.Features.PipelinesListTest do
         priority: Keyword.fetch!(opts, :priority),
         enabled: Keyword.get(opts, :enabled, true),
         # Implementation's pivot: the old Continue Processing switch's two values.
-        implementation: [
-          if(Keyword.get(opts, :continue, false),
-            do: %{"id" => "continue", "plugin" => "continue"},
-            else: %{"id" => "upstream", "plugin" => "upstream"}
-          )
-        ],
+        implementation:
+          Keyword.get_lazy(opts, :implementation, fn ->
+            [
+              if(Keyword.get(opts, :continue, false),
+                do: %{"id" => "continue", "plugin" => "continue"},
+                else: %{"id" => "upstream", "plugin" => "upstream"}
+              )
+            ]
+          end),
         labels: Keyword.get(opts, :labels, %{}),
         conditions: []
       },

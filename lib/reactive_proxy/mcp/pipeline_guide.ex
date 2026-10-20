@@ -413,7 +413,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
       set_catch: id, catch, field (#{Enum.join(Document.catch_fields(), ", ")}), value
     - set_cache: id (the cache), field (#{Enum.join(Document.cache_fields(), ", ")}),
       value (null removes it: the default applies; the conditions are a
-      whole list)
+      whole list, and so is response, the rules object of a cache around
+      the Upstream step)
     - add_condition: owner ("match", a branch _eid or a catch _eid),
       condition; remove_condition: id; set_condition: id, field, value
     - set_meta: field (#{Enum.join(Document.meta_fields(), ", ")}), value
@@ -495,7 +496,17 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     would. Misses of the same key at once wait up to wait_ms for the first
     to fill it. Its outputs: ${steps.<cache id>.status} (hit, miss or
     bypass), .key, .age (on a hit), .reason (on a bypass). A cache holds
-    no continue or upstream yet. Entries are per proxy instance, lost on
+    no continue. With upstream as its only step, alone in implementation
+    (or alone in a try there), it is a response cache: a GET or HEAD whose
+    key (with the request's Accept-Encoding added) holds a stored response
+    is answered from it with Age, the upstream not called, and before and
+    after still run; on a miss the upstream's response is kept, as it
+    came, when its status is in "response": {"statuses": [...]} (default
+    200, 203, 204, 301, 404, 410), it has no Set-Cookie
+    ("allow_set_cookie"), the request had no Authorization
+    ("cache_authorized"), it is not a 206 or an event stream, and its body
+    is held within the body limit; "status_header": true adds
+    X-Cache-Status. Cache-Control, Vary and Expires are not read. Entries are per proxy instance, lost on
     restart. A Store step {"operation": "invalidate", "cache": "<cache
     id>", "inputs": {"path": "/rates/${var.cur}"}} removes the entry the
     container would use with those parts in place of the request's.

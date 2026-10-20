@@ -703,6 +703,208 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
     end
   end
 
+  describe "a response cache" do
+    @impl_cache "pipeline-step-implementation-0"
+
+    defp implementation(pipeline), do: Flow.get(pipeline, :implementation)
+
+    # Upstream taken out of Implementation, a cache put there, and
+    # Upstream picked in the cache's empty steps.
+    defp wrap_upstream_in_cache(view) do
+      click(view, "pipeline-step-implementation-0-remove")
+      add_step(view, "container:cache", "implementation", "implementation")
+
+      add_step(
+        view,
+        "upstream",
+        "implementation-0-cache",
+        list_key(view, "implementation-0-cache")
+      )
+    end
+
+    test "Upstream wraps in a cache and back out; the stored shape follows", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      click(view, "pipeline-step-implementation-0-remove")
+      add_step(view, "container:cache", "implementation", "implementation")
+
+      # The cache's empty steps offer Upstream, never Continue.
+      picker = "#pipeline-add-step-implementation-0-cache"
+      assert has_element?(view, "#{picker} option[value='upstream']")
+      refute has_element?(view, "#{picker} option[value='continue']")
+      # Not a response cache yet: no response rules.
+      refute has_element?(view, "##{@impl_cache}-cache-response")
+
+      add_step(
+        view,
+        "upstream",
+        "implementation-0-cache",
+        list_key(view, "implementation-0-cache")
+      )
+
+      # The cache holds the pivot: Implementation says Upstream, nothing
+      # else goes beside it or into the cache, and both stay pinned.
+      assert has_element?(view, "#pipeline-section-implementation[data-state='upstream']")
+      assert has_element?(view, "#pipeline-step-implementation-0-cache-0[data-plugin='upstream']")
+      assert has_element?(view, "#pipeline-step-implementation-0-cache-0 #pipeline-upstream-node")
+      refute has_element?(view, picker)
+      refute has_element?(view, "#pipeline-add-step-implementation")
+      assert has_element?(view, "##{@impl_cache}-cache-response")
+
+      save(view, pipeline)
+
+      assert [%{"type" => "cache", "steps" => [%{"plugin" => "upstream"}]} = cache] =
+               implementation(stored(pipeline, tenant))
+
+      refute Map.has_key?(cache, "response")
+      assert Flow.pivot_kind(stored(pipeline, tenant)) == :upstream
+
+      # Out again: the cache goes, Upstream comes back on its own.
+      click(view, "pipeline-step-implementation-0-remove")
+      add_step(view, "upstream", "implementation", "implementation")
+      save(view, pipeline)
+
+      assert [%{"plugin" => "upstream"}] = implementation(stored(pipeline, tenant))
+    end
+
+    test "its response rules are saved under response and shown on reload", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      wrap_upstream_in_cache(view)
+
+      key = attribute(view, "##{@impl_cache}", "data-node-key")
+
+      view
+      |> element("##{@impl_cache}-cache-statuses")
+      |> render_change(%{
+        "_target" => ["cache_field", key, "statuses"],
+        "cache_field" => %{key => %{"statuses" => "200, 404"}}
+      })
+
+      for rule <- ~w(cache_authorized status_header) do
+        view
+        |> element("##{@impl_cache}-cache-#{rule}")
+        |> render_change(%{
+          "_target" => ["cache_rule", key, rule],
+          "cache_rule" => %{key => %{rule => "true"}}
+        })
+      end
+
+      # The rules went to the editing session as one `set_cache` field.
+      session = Sessions.lookup(Sessions.key(tenant.id, :pipeline, pipeline.id))
+      %{document: document} = Session.snapshot(session)
+
+      assert [%{"type" => "cache", "response" => %{"statuses" => [200, 404]}}] =
+               document["implementation"]
+
+      save(view, pipeline)
+
+      assert [
+               %{
+                 "type" => "cache",
+                 "response" =>
+                   %{
+                     "statuses" => [200, 404],
+                     "cache_authorized" => true,
+                     "status_header" => true
+                   } = response
+               }
+             ] = implementation(stored(pipeline, tenant))
+
+      refute Map.has_key?(response, "allow_set_cookie")
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      assert has_element?(view, "##{@impl_cache}-cache-statuses[value='200, 404']")
+      assert has_element?(view, "##{@impl_cache}-cache-cache_authorized[checked]")
+      refute has_element?(view, "##{@impl_cache}-cache-allow_set_cookie[checked]")
+
+      # Back to the defaults: response is stored no more.
+      key = attribute(view, "##{@impl_cache}", "data-node-key")
+
+      view
+      |> element("##{@impl_cache}-cache-statuses")
+      |> render_change(%{
+        "_target" => ["cache_field", key, "statuses"],
+        "cache_field" => %{key => %{"statuses" => ""}}
+      })
+
+      for rule <- ~w(cache_authorized status_header) do
+        view
+        |> element("##{@impl_cache}-cache-#{rule}")
+        |> render_change(%{
+          "_target" => ["cache_rule", key, rule],
+          "cache_rule" => %{key => %{rule => "false"}}
+        })
+      end
+
+      save(view, pipeline)
+      assert [cache] = implementation(stored(pipeline, tenant))
+      refute Map.has_key?(cache, "response")
+    end
+
+    test "a Try around the cache around Upstream is the pivot too", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      click(view, "pipeline-step-implementation-0-remove")
+      add_step(view, "container:try", "implementation", "implementation")
+
+      add_step(
+        view,
+        "container:cache",
+        "implementation-0-try",
+        list_key(view, "implementation-0-try")
+      )
+
+      picker = "#pipeline-add-step-implementation-0-try-0-cache"
+      assert has_element?(view, "#{picker} option[value='upstream']")
+      refute has_element?(view, "#{picker} option[value='continue']")
+
+      add_step(
+        view,
+        "upstream",
+        "implementation-0-try-0-cache",
+        list_key(view, "implementation-0-try-0-cache")
+      )
+
+      assert has_element?(view, "#pipeline-section-implementation[data-state='upstream']")
+      assert has_element?(view, "#pipeline-step-implementation-0-try-0-cache-response")
+      refute has_element?(view, picker)
+      refute has_element?(view, "#pipeline-add-step-implementation-0-try")
+      # The catches still take steps.
+      assert has_element?(view, "#pipeline-add-step-implementation-0-catch-0")
+
+      save(view, pipeline)
+
+      assert [
+               %{
+                 "type" => "try",
+                 "steps" => [%{"type" => "cache", "steps" => [%{"plugin" => "upstream"}]}]
+               }
+             ] = implementation(stored(pipeline, tenant))
+    end
+
+    test "a cache around own steps shows no response rules and offers no pivot", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_container(view, :request, "cache")
+      add_step(view, "rewrite", "before-0-cache", list_key(view, "before-0-cache"))
+
+      refute has_element?(view, "#pipeline-step-before-0-cache-response")
+      refute has_element?(view, "#pipeline-add-step-before-0-cache option[value='continue']")
+    end
+  end
+
   test "a container collapses to its header; its body is kept", %{conn: conn, pipeline: pipeline} do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
     add_container(view, :request, "try")

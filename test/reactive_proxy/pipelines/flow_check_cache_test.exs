@@ -81,9 +81,11 @@ defmodule ReactiveProxy.Pipelines.FlowCheckCacheTest do
     assert message =~ "response"
   end
 
-  test "it does not wrap the pivot yet" do
-    assert [message] = messages(check(%{"implementation" => [cache([upstream()])]}))
-    assert message =~ "cache"
+  test "a pivot in a cache stands only alone in Implementation" do
+    assert [message] =
+             messages(check(%{"before" => [cache([upstream()])], "implementation" => []}))
+
+    assert message =~ "cache around Upstream"
   end
 
   test "the key, ttl, wait_ms and conditions are checked" do
