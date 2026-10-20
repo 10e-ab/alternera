@@ -3374,7 +3374,11 @@ the limit") for a pipeline's.
 The hold bounds what the steps leave too. `rewrite/7` hands the cap to
 `run_body/6` (`cap:`): in a refusing pipeline a step that leaves a body
 over it fails `body_too_large` as it runs, its policy, a try or On error
-deciding what follows. A bypassing pipeline's steps that made the body
+deciding what follows. The check comes after the step ran
+(`Runner.within_cap/3` reads its `{:applied, …}`): the walk goes on from
+the frame as it was before the step, so the body, the content type and
+the variables and head writes the step made are dropped, but what it did
+outside the exchange (a call it made) has happened. A bypassing pipeline's steps that made the body
 larger are undone, the original sent and the steps recorded as skipped
 ("rewritten body over the cap"). Two failures come only after every
 step ran, a request body over the cap once its secret references

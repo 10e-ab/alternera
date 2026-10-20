@@ -4704,7 +4704,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # it (`over_limit` not `"bypass"`) a step that leaves a larger one fails
   # `body_too_large`, so its policy, a try or On error decides what the
   # client gets. In a pipeline that bypasses, the codec sends the original
-  # body on (`Streaming.BodyRewrite`).
+  # body on (`Streaming.BodyRewrite`). The step has run by then: the walk
+  # goes on from the frame before it, dropping what it wrote to the
+  # exchange, but not what it did outside (a call it made).
   defp within_cap({:applied, %{body: body}, _out} = result, step, %{cap: cap} = frame)
        when is_integer(cap) do
     if Body.size(body) > cap and refuses_unheld?(frame.pipeline) do
