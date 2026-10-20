@@ -95,6 +95,23 @@ defmodule ReactiveProxyWeb.Assistant.MarkdownTest do
     refute out =~ ~s(onmouseover="alert)
   end
 
+  # The parser starts a table only after a blank line; agents often write
+  # one straight under a line of text.
+  test "a table right under a line of text still renders as a table" do
+    out = html("Request headers\n| Header | Value |\n|---|---|\n| accept | json |")
+
+    assert out =~ "<p>Request headers</p>"
+    assert out =~ "<table><thead><tr><th>Header</th><th>Value</th></tr></thead>"
+    refute out =~ "| Header"
+  end
+
+  test "a table-looking line inside a code block is left as written" do
+    text = "```\nshell output\n| a | b |\n|---|---|\n```"
+
+    assert Markdown.table_breaks(text) == text
+    refute html(text) =~ "<table>"
+  end
+
   test "no text, no markup" do
     assert html(nil) == ""
     assert html("") == ""

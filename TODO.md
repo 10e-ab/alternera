@@ -120,13 +120,9 @@ repositories"). Do them right after the visibility flip.
   is refused and nothing is saved), and a tenant at "Traffic, masked" (masked
   header and query values reach the agent as the mask) and "Traffic,
   unmasked" (they reach it in plain text).
-- [ ] At "Traffic, unmasked" the agent read plain-text values of masked
-  fields as "masking is not working". The data-access line of
-  `PageContext.system_prompt/2` could say that at this level masked fields
-  reach it unmasked on purpose.
-- [ ] A markdown table the agent writes straight after a line of text (no
-  blank line before it) shows as raw `|` pipes in the sidebar. Earlier
-  answers with the blank line render as a table.
+- Fixed on 2026-10-20: at "Traffic, unmasked" the prompt now says masked
+  values reach the agent in plain text on purpose, and a table written
+  straight under a line of text renders as a table.
 
 ## Code Quality & Refactoring
 - [ ] Upstream the `test_server` dispatch-timeout patch and drop the fork.

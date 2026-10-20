@@ -134,7 +134,9 @@ defmodule ReactiveProxy.Assistant.PageContext do
           "You may read this tenant's recorded traffic; masked values stay masked for you."
 
         :unmasked ->
-          "You may read this tenant's recorded traffic as the user may see it."
+          "You may read this tenant's recorded traffic as the user may see it: values the " <>
+            "tenant's masking rules cover reach you in plain text on purpose at this level, so " <>
+            "do not call that a masking failure."
 
         _ ->
           nil

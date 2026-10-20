@@ -20,6 +20,11 @@ defmodule ReactiveProxyWeb.Assistant.Markdown do
       its target on one line and cut at 120 characters;
     * an image is shown as its markdown, so nothing is fetched;
     * headings become bold paragraphs: the sidebar is narrow.
+
+  A table the agent writes straight after a line of text, with no blank
+  line between, is given one (`table_breaks/1`): the parser only starts a
+  table after a blank line and would otherwise show its rows as text with
+  `|` in them.
   """
 
   alias ReactiveProxyWeb.Assistant.AppLinks
@@ -39,12 +44,50 @@ defmodule ReactiveProxyWeb.Assistant.Markdown do
     # The parser reports problems (an unclosed fence, say) with the AST it
     # could still build; that AST is what the agent meant, so it is used.
     ast =
-      case EarmarkParser.as_ast(text, gfm: true, breaks: true) do
+      case text |> table_breaks() |> EarmarkParser.as_ast(gfm: true, breaks: true) do
         {:ok, ast, _messages} -> ast
         {:error, ast, _messages} -> ast
       end
 
     ast |> clean(tenant_id) |> Html.to_html() |> Phoenix.HTML.raw()
+  end
+
+  # A table row (`| … |`) that follows a line of text and is followed by
+  # the separator row (`|---|`) gets a blank line before it. Code fences
+  # are left as written.
+  @table_row ~r/\A\s{0,3}\|/
+  @separator_row ~r/\A\s{0,3}\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*\z/
+  @fence ~r/\A\s{0,3}(```|~~~)/
+
+  @doc false
+  @spec table_breaks(String.t()) :: String.t()
+  def table_breaks(text) do
+    lines = String.split(text, "\n")
+    nexts = tl(lines) ++ [nil]
+
+    {out, _previous, _fenced?} =
+      lines
+      |> Enum.zip(nexts)
+      |> Enum.reduce({[], nil, false}, fn {line, next}, {out, previous, fenced?} ->
+        fenced? = if Regex.match?(@fence, line), do: not fenced?, else: fenced?
+
+        out =
+          if not fenced? and table_start?(line, next, previous),
+            do: [line, "" | out],
+            else: [line | out]
+
+        {out, line, fenced?}
+      end)
+
+    out |> Enum.reverse() |> Enum.join("\n")
+  end
+
+  defp table_start?(_line, nil, _previous), do: false
+  defp table_start?(_line, _next, nil), do: false
+
+  defp table_start?(line, next, previous) do
+    Regex.match?(@table_row, line) and Regex.match?(@separator_row, next) and
+      String.trim(previous) != "" and not Regex.match?(@table_row, previous)
   end
 
   defp clean(nodes, tenant_id) when is_list(nodes), do: Enum.map(nodes, &clean(&1, tenant_id))

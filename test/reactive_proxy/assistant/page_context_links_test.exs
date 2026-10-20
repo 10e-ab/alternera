@@ -21,6 +21,12 @@ defmodule ReactiveProxy.Assistant.PageContextLinksTest do
     refute prompt =~ "exchange_id=<id>"
   end
 
+  # Unmasked values of masked fields once read as "masking is broken".
+  test "at Traffic, unmasked the prompt says masked values arrive unmasked on purpose" do
+    assert prompt(:unmasked) =~ "plain text on purpose"
+    refute prompt(:masked) =~ "on purpose"
+  end
+
   test "where traffic may be read: the exchange link too" do
     for level <- [:masked, :unmasked] do
       prompt = prompt(level)
