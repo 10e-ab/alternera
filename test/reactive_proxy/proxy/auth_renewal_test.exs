@@ -83,6 +83,13 @@ defmodule ReactiveProxy.Proxy.AuthRenewalTest do
                AuthRenewal.replace_in_block(block, "Bearer new")
     end
 
+    test "an obs-fold continuation goes with the line it continues" do
+      block = "Authorization: Bearer old\r\n  folded\r\nHost: a\r\n\r\n"
+
+      assert {:ok, "Authorization: Bearer new\r\nHost: a\r\n\r\n"} =
+               AuthRenewal.replace_in_block(block, "Bearer new")
+    end
+
     test "a block without the header says so" do
       assert AuthRenewal.replace_in_block("Host: a\r\n\r\n", "Bearer new") == :not_found
     end

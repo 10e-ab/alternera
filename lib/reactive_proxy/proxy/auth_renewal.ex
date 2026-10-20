@@ -152,13 +152,17 @@ defmodule ReactiveProxy.Proxy.AuthRenewal do
   # inject a header, so such a token is refused. The fetcher's error
   # details never hold token material (`Testing.AuthTokenFetcher`).
   defp renewed(headers, url, profile) do
-    value = authorization(headers)
+    case authorization(headers) do
+      value when is_binary(value) ->
+        if String.contains?(value, ["\r", "\n", <<0>>]),
+          do:
+            {:error,
+             "the token from auth profile #{inspect(profile.name)} holds a line break or a NUL"},
+          else: {:ok, headers, directive(url, value)}
 
-    if String.contains?(value, ["\r", "\n", <<0>>]),
-      do:
-        {:error,
-         "the token from auth profile #{inspect(profile.name)} holds a line break or a NUL"},
-      else: {:ok, headers, directive(url, value)}
+      nil ->
+        {:error, "auth profile #{inspect(profile.name)} wrote no Authorization header"}
+    end
   end
 
   @doc "The request went out again with the renewed token."
@@ -190,8 +194,10 @@ defmodule ReactiveProxy.Proxy.AuthRenewal do
   first `Authorization` line replaced by `value`, the line's name kept as
   it was, and any further `Authorization` lines dropped, as
   `Testing.AuthHeaderWriter` drops them from a header list: a stale
-  credential never rides along beside the new one. `:not_found` when it
-  has none.
+  credential never rides along beside the new one. An obs-fold
+  continuation of a replaced or dropped line (a line starting with a space
+  or a tab) goes with it; the head grammar refuses folds at both doors, so
+  this is a guard. `:not_found` when it has none.
   """
   @spec replace_in_block(binary(), String.t()) :: {:ok, binary()} | :not_found
   def replace_in_block(headers_block, value) do
@@ -200,12 +206,12 @@ defmodule ReactiveProxy.Proxy.AuthRenewal do
       |> :binary.split("\r\n", [:global])
       |> Enum.split_while(&(&1 != ""))
 
-    {kept, replaced?} =
-      Enum.reduce(lines, {[], false}, fn line, {kept, replaced?} ->
-        case {authorization_line_name(line), replaced?} do
-          {nil, _} -> {[line | kept], replaced?}
-          {name, false} -> {[name <> ": " <> value | kept], true}
-          {_name, true} -> {kept, true}
+    {kept, replaced?, _in_authorization?} =
+      Enum.reduce(lines, {[], false, false}, fn line, {kept, replaced?, in_auth?} ->
+        cond do
+          in_auth? and continuation?(line) -> {kept, replaced?, true}
+          name = authorization_line_name(line) -> authorization_line(kept, replaced?, name, value)
+          true -> {[line | kept], replaced?, false}
         end
       end)
 
@@ -213,6 +219,14 @@ defmodule ReactiveProxy.Proxy.AuthRenewal do
       do: {:ok, Enum.join(Enum.reverse(kept) ++ tail, "\r\n")},
       else: :not_found
   end
+
+  defp authorization_line(kept, false, name, value),
+    do: {[name <> ": " <> value | kept], true, true}
+
+  defp authorization_line(kept, true, _name, _value), do: {kept, true, true}
+
+  defp continuation?(<<c, _::binary>>) when c in [?\s, ?\t], do: true
+  defp continuation?(_line), do: false
 
   defp authorization_line_name(line) do
     case :binary.split(line, ":") do
