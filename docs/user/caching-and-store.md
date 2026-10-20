@@ -198,13 +198,17 @@ response. Continue cannot be cached.
   without the method it is answered from the GET's.
 * **Add X-Cache-Status** adds `X-Cache-Status: hit` or `miss` to the
   response.
-* The cache keeps entries for its own lifetime: it does not read
-  `Cache-Control`, `Vary` or `Expires`, and it never serves an expired
-  entry. The key decides who shares an entry: a response that differs
-  by a cookie or by `Accept-Language` needs that header in the key
-  (`${header.Cookie}`), and a response that must not be shared at all
-  (`Cache-Control: private` or `no-store`) belongs outside the cache, or
-  under a **Store when** condition that excludes it.
+* The cache keeps entries for its own lifetime and never serves an
+  expired entry.
+
+**The key alone decides who shares an entry.** The response cache does
+not read `Cache-Control`, `Vary` or `Expires`. A response marked
+`Cache-Control: private` or `no-store`, or one that varies by a header
+the key leaves out (`Vary: Cookie`, `Vary: Accept-Language`), is still
+kept and served to every request with the same key. Put such a header in
+the key (`${header.Accept-Language}`), keep responses that must not be
+shared out of the cache, or exclude them with a **Store when** condition
+on the response (`response_header` `cache-control` contains `private`).
 
 Whatever the response cache does not keep reaches the client unchanged.
 Trailers the upstream sent after the body are kept, but a hit does not

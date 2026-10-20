@@ -3184,7 +3184,9 @@ puts the stop on the applied pipelines' executions
 for an answer, which `Streaming.Recording` writes to the new
 `http_exchanges.answered_by` column (nil otherwise; mock-served rows keep
 their own flag). The row's `upstream` and `on_error` columns follow from
-the same facts (<<exchange-termination>> describes the rule). A HEAD request, a 1xx, a 204 and a 304 get no body.
+the same facts (<<exchange-termination>> describes the rule). A HEAD request, a 1xx, a 204 and a 304 get no body. On HTTP/1.1 a
+HEAD answer carries the `Content-Length` of the body its GET would get
+(`answer_bytes/6`, RFC 9110 §9.3.2); on HTTP/2 it carries none.
 The row's response headers are the answer's own, each name as the step
 or mock wrote it, plus the `Content-Type` `LocalAnswer.with_content_type/1`
 adds for an answer that names a content type and carries no such header:

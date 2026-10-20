@@ -218,6 +218,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseCacheTest do
     assert body == "hello world"
   end
 
+  test "a HEAD answered from a GET's entry is a head without a body", %{tenant: t} do
+    pipeline!(t, %{"key" => "${path}"})
+    up = upstream(@ok_head, "twelve bytes")
+
+    assert exchange(t, up) =~ "twelve bytes"
+    head = exchange(t, up, "HEAD /rates")
+    assert calls(up) == 1
+    assert head =~ "HTTP/1.1 200"
+    assert head =~ "Age:"
+    # The length the GET's body has, and no body.
+    assert head =~ "Content-Length: 12\r\n"
+    assert String.ends_with?(head, "\r\n\r\n")
+    refute head =~ "twelve bytes"
+  end
+
   test "After runs on a hit (A1)", %{tenant: t} do
     after_step = %{
       "id" => "tag",

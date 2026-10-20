@@ -1065,14 +1065,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {parsed, status, headers, served_body} = pipeline_answer_after_steps(state, parsed, stop)
       keep_alive? = parsed.keep_alive? and drain_outcome == :complete
       wire_body = if answer_has_body?(parsed.method, status), do: served_body, else: <<>>
-      response_bytes = build_mock_response_bytes(parsed, status, headers, wire_body, keep_alive?)
+
+      {response_bytes, sent_headers} =
+        answer_bytes(parsed, status, headers, served_body, wire_body, keep_alive?)
+
       sent = send_inbound(state, response_bytes)
 
       acc0
       |> Recording.capture_response_headers(
         status_pseudo(status) ++ mock_resp_headers_list(headers)
       )
-      |> Recording.put_response_sent_headers(mock_sent_headers(parsed, wire_body, keep_alive?))
+      |> Recording.put_response_sent_headers(sent_headers)
       |> Recording.capture_response_data(wire_body)
       |> emit_answer_recording(state, parsed)
 
@@ -3826,6 +3829,39 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp resolve_mock_body(other), do: to_string(other)
+
+  # A HEAD answer carries the `Content-Length` its GET would (RFC 9110
+  # §9.3.2), and no body: a response cache's hit of a GET's entry, or a
+  # Respond's answer. A status that has no body by the protocol keeps its
+  # empty framing.
+  defp answer_bytes(%{method: "HEAD"}, status, headers, served_body, _wire, keep_alive?)
+       when is_binary(served_body) and status not in 100..199 and status not in [204, 304] do
+    sent = [
+      {"Connection", if(keep_alive?, do: "keep-alive", else: "close")},
+      {"Content-Length", Integer.to_string(byte_size(served_body))}
+    ]
+
+    {head_only_bytes(status, headers, sent), sent}
+  end
+
+  defp answer_bytes(parsed, status, headers, _served_body, wire_body, keep_alive?),
+    do:
+      {build_mock_response_bytes(parsed, status, headers, wire_body, keep_alive?),
+       mock_sent_headers(parsed, wire_body, keep_alive?)}
+
+  defp head_only_bytes(status, headers, [{"Connection", conn}, {"Content-Length", length}]) do
+    header_block =
+      headers
+      |> mock_resp_headers_list()
+      |> Enum.reject(fn {k, _} ->
+        String.downcase(k) in ["content-length", "transfer-encoding", "connection"]
+      end)
+      |> reject_forbidden_octets()
+      |> Enum.map_join("", fn {k, v} -> "#{k}: #{v}\r\n" end)
+
+    "HTTP/1.1 #{status} #{http_status_reason(status)}\r\nConnection: #{conn}\r\n" <>
+      header_block <> "Content-Length: #{length}\r\n\r\n"
+  end
 
   defp build_mock_response_bytes(parsed, status, headers, body, keep_alive?) do
     headers_list = mock_resp_headers_list(headers)
