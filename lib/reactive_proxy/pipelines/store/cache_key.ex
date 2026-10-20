@@ -24,6 +24,18 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKey do
       is shown in the stores view and recorded.
 
   `${…}` values go in as text: a string as it is, any other value as JSON.
+
+  **One key, one request shape.** Values come from the client, so a value
+  must not be able to pass for the template's own text: with the key
+  `${header.a}:${header.b}`, `a: "x:y", b: "z"` and `a: "x", b: "y:z"`
+  would otherwise both make `x:y:z` and share an entry. So in each value
+  every character the template's literal text holds, and `%`, is
+  percent-encoded (`:` as `%3A`), and two placeholders need literal text
+  between them (`error/1`). The key then splits back into its parts one
+  way only, and a key whose values hold none of those characters (the
+  default `GET /rates?`) reads as it is. A tenant variable is part of the
+  literal text: it is expanded there only, never in a value, and its
+  value is never read as a placeholder.
   """
 
   alias ReactiveProxy.Pipelines.Body
@@ -47,7 +59,8 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKey do
 
   @doc """
   Why `template` is not a key, or nil: not text, empty, a placeholder
-  outside the grammar, or a secret reference.
+  outside the grammar, two placeholders with nothing between them, or a
+  secret reference.
   """
   @spec error(term()) :: String.t() | nil
   def error(template) when is_binary(template) do
@@ -61,6 +74,10 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKey do
 
       String.contains?(template, "{{secret.") ->
         "the key may not hold a secret reference: keys are shown and recorded"
+
+      adjacent?(template) ->
+        "the key's parts need text between them (`${a}:${b}`, not `${a}${b}`): " <>
+          "without it two requests can make the same key"
 
       true ->
         nil
@@ -97,10 +114,11 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKey do
   @spec resolve(String.t(), map(), %{String.t() => String.t()}) ::
           {:ok, String.t()} | :unresolved
   def resolve(template, data, overrides \\ %{}) do
-    with {:ok, text} <- resolve_tenant_vars(template, data) do
-      @placeholder
-      |> Regex.split(text, include_captures: true)
-      |> Enum.reduce_while([], &resolve_part(&1, &2, data, overrides))
+    with {:ok, parts} <- literal_parts(template, data) do
+      reserved = reserved(parts)
+
+      parts
+      |> Enum.reduce_while([], &resolve_part(&1, &2, data, overrides, reserved))
       |> case do
         :unresolved -> :unresolved
         parts -> {:ok, parts |> Enum.reverse() |> IO.iodata_to_binary()}
@@ -108,19 +126,69 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKey do
     end
   end
 
-  # One piece of the split template: text as it is, a placeholder by its
-  # override or its value; one that does not resolve stops the key.
-  defp resolve_part(part, acc, data, overrides) do
-    case Regex.run(@placeholder, part) do
-      [^part, inner] ->
-        case placeholder_value(inner, data, overrides) do
-          {:ok, value} -> {:cont, [value | acc]}
-          :error -> {:halt, :unresolved}
-        end
+  # The template split into `{:text, text}` (tenant variables expanded)
+  # and `{:placeholder, inner}`.
+  defp literal_parts(template, data) do
+    @placeholder
+    |> Regex.split(template, include_captures: true)
+    |> Enum.reduce_while({:ok, []}, fn part, {:ok, acc} ->
+      case Regex.run(@placeholder, part) do
+        [^part, inner] ->
+          {:cont, {:ok, [{:placeholder, inner} | acc]}}
 
-      _text ->
-        {:cont, [part | acc]}
+        _text ->
+          case resolve_tenant_vars(part, data) do
+            {:ok, text} -> {:cont, {:ok, [{:text, text} | acc]}}
+            :unresolved -> {:halt, :unresolved}
+          end
+      end
+    end)
+    |> case do
+      {:ok, parts} -> {:ok, Enum.reverse(parts)}
+      :unresolved -> :unresolved
     end
+  end
+
+  # The characters a value may not hold as they are: the literal text's,
+  # and `%`, the escape itself.
+  defp reserved(parts) do
+    for({:text, text} <- parts, char <- String.codepoints(text), into: MapSet.new(), do: char)
+    |> MapSet.put("%")
+  end
+
+  # One piece of the split template: text as it is, a placeholder by its
+  # override or its value, escaped; one that does not resolve stops the
+  # key.
+  defp resolve_part({:text, text}, acc, _data, _overrides, _reserved), do: {:cont, [text | acc]}
+
+  defp resolve_part({:placeholder, inner}, acc, data, overrides, reserved) do
+    case placeholder_value(inner, data, overrides) do
+      {:ok, value} -> {:cont, [escape(value, reserved) | acc]}
+      :error -> {:halt, :unresolved}
+    end
+  end
+
+  defp escape(value, reserved) do
+    value
+    |> String.codepoints()
+    |> Enum.map(fn char ->
+      if MapSet.member?(reserved, char),
+        do: for(<<byte <- char>>, into: "", do: "%" <> Base.encode16(<<byte>>)),
+        else: char
+    end)
+    |> IO.iodata_to_binary()
+  end
+
+  # Two placeholders with no text between them.
+  defp adjacent?(template) do
+    # Text and placeholders alternate, text first (possibly empty).
+    @placeholder
+    |> Regex.split(template, include_captures: true)
+    |> Enum.drop(1)
+    |> Enum.chunk_every(3, 2, :discard)
+    |> Enum.any?(fn [first, between, second] ->
+      between == "" and Regex.match?(@placeholder, first) and Regex.match?(@placeholder, second)
+    end)
   end
 
   defp placeholder_value(inner, data, overrides) do

@@ -109,6 +109,14 @@ kept. The save warns when the key reads a variable no step before the
 container writes. A key that reads `${body}` makes the container wait
 for the request body, like a choice after a body step.
 
+Two requests that differ never share a key. In a value, every character
+the key's own text holds, and `%`, is written as `%XX`: with the key
+`${header.a}:${header.b}`, the values `x:y` and `z` make `x%3Ay:z`,
+while `x` and `y:z` make `x:y%3Az`. The parts of a key need text between
+them, so `${header.a}${header.b}` is refused on save. A key whose values
+hold none of those characters, like the default's `GET /rates?`, reads
+as it is in the Stores tab and the record.
+
 Leave out of the key nothing that changes the answer. A cache whose key
 is only `${path}` around a Request step that sends the caller's token
 gives every caller the first caller's answer.

@@ -91,6 +91,7 @@ defmodule ReactiveProxy.Pipelines.FlowCheckCacheTest do
       {%{"key" => ""}, "key"},
       {%{"key" => 5}, "key"},
       {%{"key" => "${nope.x}"}, "key"},
+      {%{"key" => "${header.a}${header.b}"}, "key"},
       {%{"ttl" => -1}, "ttl"},
       {%{"wait_ms" => 60_001}, "wait_ms"},
       {%{"store" => "bad name!"}, "store"},

@@ -485,7 +485,9 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     ${header.<name>}, ${var.<name>}, ${steps.<id>.<output>},
     ${input.<name>}, ${path.<name>} and ${body} (which makes the cache wait
     for the body); a part that does not resolve (a variable no step set,
-    a header not sent) bypasses the cache. Without "store" the entries are
+    a header not sent) bypasses the cache. In a value, the key's own
+    characters and % are written as %XX, and two parts need text between
+    them, so two different requests never share a key. Without "store" the entries are
     the container's own, dropped when the pipeline's steps change; with
     one they live in that tenant-wide store. skip_lookup_when runs the
     steps and refreshes the entry; store_when (checked after the steps)
