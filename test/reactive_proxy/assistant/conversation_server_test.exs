@@ -69,7 +69,8 @@ defmodule ReactiveProxy.Assistant.ConversationServerTest do
   end
 
   defp open(ctx, fixture, opts \\ []) do
-    {fake_opts, server_opts} = Keyword.split(opts, [:sleep_before_result, :sleep_at_end])
+    {fake_opts, server_opts} =
+      Keyword.split(opts, [:sleep_before_result, :sleep_at_end, :document_id])
 
     {:ok, server} =
       Conversations.open(
@@ -348,6 +349,54 @@ defmodule ReactiveProxy.Assistant.ConversationServerTest do
     assert tool.result_preview =~ "pipelines"
     # A JSON result is indented before the preview is cut.
     assert tool.result_preview =~ ~r/^\{\n  "/
+  end
+
+  # Scenario 4 end to end: the fake agent joins the pipeline's shared draft,
+  # applies an operation and saves, each call made for real against the
+  # endpoint; only the save asks for a card.
+  test "the agent edits a pipeline through its draft and saves it after a card", ctx do
+    pipeline =
+      ReactiveProxy.Pipelines.Pipeline
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: ctx.tenant.id,
+        name: "Orders",
+        host_pattern: "api.example.com"
+      })
+      |> Ash.create!(actor: ctx.admin)
+
+    server = open(ctx, "edit_pipeline", document_id: pipeline.id)
+    :ok = ConversationServer.send_message(server, "describe the orders pipeline", ctx.admin)
+
+    # Joining and applying need no card; the draft is listed to review.
+    assert_receive {:assistant, _, {:drafts_changed, [%{document_id: document_id}]}}, 10_000
+    assert document_id == pipeline.id
+
+    assert_receive {:assistant, _, {:permission_requested, card}}, 10_000
+    assert card.tool == "mcp__reactive_proxy__commit_editing_session"
+    :ok = Permissions.answer(ctx.conversation.id, card.req_id, :allow, ctx.admin)
+
+    assert %{kind: :result} = await_turn()
+
+    tools = Enum.filter(rows(ctx.conversation), &(&1.kind == :tool_call))
+
+    assert Enum.map(tools, & &1.tool_name) == [
+             "mcp__reactive_proxy__join_editing_session",
+             "mcp__reactive_proxy__apply_editing_ops",
+             "mcp__reactive_proxy__commit_editing_session"
+           ]
+
+    refute Enum.any?(tools, & &1.is_error), inspect(Enum.map(tools, & &1.result_preview))
+
+    saved =
+      Ash.get!(ReactiveProxy.Pipelines.Pipeline, pipeline.id,
+        authorize?: false,
+        tenant: ctx.tenant.id
+      )
+
+    assert saved.description == "Set by the assistant"
+
+    # The save takes the draft off the list.
+    assert_receive {:assistant, _, {:drafts_changed, []}}, 5_000
   end
 
   test "a delete asks for a card first; a deny keeps it from running", ctx do

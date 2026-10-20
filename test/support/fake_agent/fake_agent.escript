@@ -8,7 +8,10 @@
 %% OTP's json module and httpc, no jq or curl on the CI image.
 %%
 %% Replays test/support/fake_agent/fixtures/<FAKE_AGENT_FIXTURE>.ndjson:
-%%   * SESSION_ID becomes the --session-id / --resume value;
+%%   * SESSION_ID becomes the --session-id / --resume value, ${DOCUMENT_ID}
+%%     the env FAKE_AGENT_DOCUMENT_ID and ${TOKEN} the "token" of the last
+%%     proxy tool answer that had one (join_editing_session's), so a
+%%     fixture can join a draft and work in it;
 %%   * a tool_use of an mcp__reactive_proxy__* tool is called for real
 %%     against the server in --mcp-config (a file or the JSON itself), and
 %%     the following tool_result carries the real answer;
@@ -32,11 +35,24 @@ main(Args) ->
         allowed => maps:get(allowed, Opts, all),
         mcp_session => undefined,
         answers => #{},
+        token => <<>>,
         delay => env_int("FAKE_AGENT_DELAY_MS", 5)
     },
     Lines = [L || L <- binary:split(Bin, <<"\n">>, [global]), L =/= <<>>],
+    DocumentId = list_to_binary(os:getenv("FAKE_AGENT_DOCUMENT_ID", "")),
     lists:foldl(
-        fun(Line, St) -> line(binary:replace(Line, <<"SESSION_ID">>, Session, [global]), St) end,
+        fun(Line, St) ->
+            Subst = lists:foldl(
+                fun({From, To}, Acc) -> binary:replace(Acc, From, To, [global]) end,
+                Line,
+                [
+                    {<<"SESSION_ID">>, Session},
+                    {<<"${DOCUMENT_ID}">>, DocumentId},
+                    {<<"${TOKEN}">>, maps:get(token, St)}
+                ]
+            ),
+            line(Subst, St)
+        end,
         State,
         Lines
     ),
@@ -167,7 +183,11 @@ decode_or_text(Text) ->
     try json:decode(Text) catch _:_ -> Text end.
 
 answer(Id, Text, IsError, St) ->
-    St#{answers := maps:put(Id, {Text, IsError}, maps:get(answers, St))}.
+    St1 = St#{answers := maps:put(Id, {Text, IsError}, maps:get(answers, St))},
+    case decode_or_text(Text) of
+        #{<<"token">> := Token} when is_binary(Token) -> St1#{token := Token};
+        _ -> St1
+    end.
 
 splice(#{<<"message">> := #{<<"content">> := Content} = Message} = Decoded, St) ->
     Answers = maps:get(answers, St),
