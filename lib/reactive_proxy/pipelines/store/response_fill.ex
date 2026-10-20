@@ -21,6 +21,12 @@ defmodule ReactiveProxy.Pipelines.Store.ResponseFill do
   (`Runner`'s `hit_answer/2` answers with status, headers and body): a
   hit of a response that had trailers comes without them until then.
 
+  The headers are kept without the ones that frame or belong to the
+  upstream's connection (`Connection`, `Keep-Alive`, `Transfer-Encoding`,
+  `Content-Length`, `TE`, `Trailer`, `Upgrade`, `Proxy-Connection`, and
+  any `Connection` names): the body is kept decoded, and the door that
+  serves a hit frames it itself, on HTTP/2 without connection headers.
+
   A container's own `max_body_bytes` never raises the tenant's
   `cache_max_body_bytes` (Q11): the smaller of the two applies.
   """
@@ -57,7 +63,7 @@ defmodule ReactiveProxy.Pipelines.Store.ResponseFill do
   defp put(fill, response) do
     value = %{
       "status" => response.status,
-      "headers" => pairs(response.headers),
+      "headers" => response.headers |> end_to_end() |> pairs(),
       "body" => read(response.body),
       "trailers" => pairs(Map.get(response, :trailers) || [])
     }
@@ -111,6 +117,20 @@ defmodule ReactiveProxy.Pipelines.Store.ResponseFill do
   defp read(body) when is_binary(body), do: body
   defp read(body) when Body.is_body(body), do: Body.read(body)
   defp read(_none), do: <<>>
+
+  @hop_by_hop ~w(connection keep-alive transfer-encoding content-length te trailer upgrade proxy-connection)
+
+  # The end-to-end headers: what `Connection` names goes with it.
+  defp end_to_end(headers) do
+    named =
+      for {name, value} <- headers,
+          String.downcase(to_string(name)) == "connection",
+          token <- value |> to_string() |> String.split(","),
+          do: token |> String.trim() |> String.downcase()
+
+    drop = @hop_by_hop ++ named
+    Enum.reject(headers, fn {name, _value} -> String.downcase(to_string(name)) in drop end)
+  end
 
   defp pairs(headers),
     do: Enum.map(headers, fn {name, value} -> [to_string(name), to_string(value)] end)

@@ -207,6 +207,8 @@ response. Continue cannot be cached.
   under a **Store when** condition that excludes it.
 
 Whatever the response cache does not keep reaches the client unchanged.
+Trailers the upstream sent after the body are kept, but a hit does not
+send them yet.
 In this version the response cache keeps responses whose body the
 proxy holds, in memory: it holds the body of a response it may keep, up
 to the tenant's body inspection limit, and keeps it when it also fits

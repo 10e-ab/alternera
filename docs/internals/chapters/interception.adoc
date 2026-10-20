@@ -2873,7 +2873,11 @@ exchange that ended before the response head is ended by its lead time
 (six deadlines, at least the wait).
 
 `ResponseFill.store/2` writes a `:response` entry of plain data,
-`%{"status", "headers" => [[name, value]], "body", "trailers"}`, unless
+`%{"status", "headers" => [[name, value]], "body", "trailers"}`, the
+headers without the hop-by-hop ones (`Connection` and what it names,
+`Keep-Alive`, `Transfer-Encoding`, `Content-Length`, `TE`, `Trailer`,
+`Upgrade`, `Proxy-Connection`: the body is kept decoded and the door
+frames a hit itself), unless
 the body is over `limits.max_body_bytes` (else the tenant's
 `cache_max_body_bytes`) or the store's value limit (`too_large`), and
 completes or abandons the flight. In this slice the body is kept in

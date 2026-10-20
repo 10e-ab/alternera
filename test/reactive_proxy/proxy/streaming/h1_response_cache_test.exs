@@ -107,6 +107,41 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseCacheTest do
     end
   end
 
+  # An upstream that answers with a chunked body and keep-alive framing.
+  defp chunked_upstream(chunks) do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+    counter = :counters.new(1, [])
+    spawn_link(fn -> serve_chunked(listener, counter, chunks) end)
+    {port, counter}
+  end
+
+  defp serve_chunked(listener, counter, chunks) do
+    case :gen_tcp.accept(listener, 10_000) do
+      {:ok, sock} ->
+        {:ok, _request} = :gen_tcp.recv(sock, 0, 5_000)
+        :counters.add(counter, 1, 1)
+
+        body =
+          Enum.map_join(chunks, fn chunk ->
+            Integer.to_string(byte_size(chunk), 16) <> "\r\n" <> chunk <> "\r\n"
+          end) <> "0\r\n\r\n"
+
+        :ok =
+          :gen_tcp.send(
+            sock,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n" <>
+              "Connection: keep-alive, X-Hop\r\nX-Hop: 1\r\nKeep-Alive: timeout=5\r\n\r\n" <> body
+          )
+
+        :gen_tcp.close(sock)
+        serve_chunked(listener, counter, chunks)
+
+      _closed ->
+        :ok
+    end
+  end
+
   defp calls({_port, counter}), do: :counters.get(counter, 1)
 
   defp exchange(tenant, {port, _counter}, request_line \\ "GET /rates", headers \\ "") do
@@ -160,6 +195,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseCacheTest do
     assert hit =~ ~r/\r\nAge: \d+\r\n/
     assert calls(up) == 1
     assert %{status: 200, answered_by: "cache", upstream: "not_called"} = last_row(t.id, 1)
+  end
+
+  test "a hit of a chunked response is framed by the door, not by the upstream's headers",
+       %{tenant: t} do
+    pipeline!(t)
+    up = chunked_upstream(["hello ", "world"])
+
+    assert exchange(t, up) =~ "hello"
+    hit = exchange(t, up)
+    [head, body] = String.split(hit, "\r\n\r\n", parts: 2)
+    header_lines = head |> String.split("\r\n") |> Enum.map(&String.downcase/1)
+
+    assert calls(up) == 1
+    assert hit =~ "Age:"
+    # One framing, the door's: a Content-Length matching the decoded body.
+    assert "content-length: 11" in header_lines
+    refute Enum.any?(header_lines, &String.starts_with?(&1, "transfer-encoding"))
+    refute Enum.any?(header_lines, &String.starts_with?(&1, "keep-alive"))
+    # A header the upstream's Connection named is the upstream connection's.
+    refute Enum.any?(header_lines, &String.starts_with?(&1, "x-hop"))
+    assert body == "hello world"
   end
 
   test "After runs on a hit (A1)", %{tenant: t} do
