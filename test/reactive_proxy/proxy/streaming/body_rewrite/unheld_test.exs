@@ -54,6 +54,13 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite.UnheldTest do
     assert Unheld.status(Unheld.transformations_off(), :request) == 502
   end
 
+  test "both wordings of a message without a body are absent, on either side" do
+    for reason <- ~w(request response),
+        wording <- ["#{reason} has no body", "the #{reason} has no body"] do
+      assert %Unheld{kind: :absent} = Unheld.from_reason(wording), wording
+    end
+  end
+
   test "an unknown wording is a body not held, never an absent one" do
     assert %Unheld{kind: :unavailable, cause: :other} = Unheld.from_reason("something else")
   end

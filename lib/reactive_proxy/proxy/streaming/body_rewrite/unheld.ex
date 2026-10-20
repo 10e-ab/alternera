@@ -139,6 +139,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite.Unheld do
   def from_reason("request has no body"), do: no_body(:request)
   def from_reason("the request has no body"), do: no_body(:request)
   def from_reason("response has no body"), do: no_body(:response)
+  def from_reason("the response has no body"), do: no_body(:response)
   def from_reason(@transformations_off), do: transformations_off()
   def from_reason("held-bytes budget"), do: budget()
   def from_reason("spool failed"), do: spool_failed()
