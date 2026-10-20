@@ -1,8 +1,9 @@
 // Separate esbuild entry (profile :lua_editor): the CodeMirror 6 editor
-// for the Script step's Lua source. CodeMirror is ~120 KB gzipped, so it
-// is not bundled into app.js; the LuaEditor hook (hooks/lua_editor.js)
-// injects this script the first time a Script step's editor mounts. It
-// publishes `window.ReactiveProxyLuaEditor.create` for the hook.
+// for the Script step's Lua source, and for a template that builds a JSON
+// body (a Respond step's Body: `language: "json_template"`). CodeMirror is
+// ~120 KB gzipped, so it is not bundled into app.js; the LuaEditor hook
+// (hooks/lua_editor.js) injects this script the first time an editor
+// mounts. It publishes `window.ReactiveProxyLuaEditor.create` for the hook.
 //
 // The editor is a view of the hook's textarea, which stays the source of
 // truth for the form: see hooks/lua_editor.js for the sync model.
@@ -17,6 +18,8 @@ import {
   drawSelection,
   hoverTooltip,
   Decoration,
+  MatchDecorator,
+  ViewPlugin,
   WidgetType,
 } from "@codemirror/view";
 import {
@@ -39,6 +42,7 @@ import {
 import { setDiagnostics, lintGutter } from "@codemirror/lint";
 import { tags } from "@lezer/highlight";
 import { lua } from "@codemirror/legacy-modes/mode/lua";
+import { json } from "@codemirror/legacy-modes/mode/javascript";
 import { luaCompletions, luaHover, buildFieldTree, SNIPPETS } from "./lua_editor/completions";
 
 // Marks a transaction that brings the textarea's value in, so the update
@@ -46,6 +50,8 @@ import { luaCompletions, luaHover, buildFieldTree, SNIPPETS } from "./lua_editor
 const remote = Annotation.define();
 
 const light = HighlightStyle.define([
+  { tag: tags.propertyName, color: "#1d4ed8" },
+  { tag: tags.atom, color: "#7c3aed" },
   { tag: tags.keyword, color: "#7c3aed" },
   { tag: tags.comment, color: "#6b7280", fontStyle: "italic" },
   { tag: tags.string, color: "#047857" },
@@ -54,6 +60,8 @@ const light = HighlightStyle.define([
 ]);
 
 const dark = HighlightStyle.define([
+  { tag: tags.propertyName, color: "#93c5fd" },
+  { tag: tags.atom, color: "#c4b5fd" },
   { tag: tags.keyword, color: "#c4b5fd" },
   { tag: tags.comment, color: "#9ca3af", fontStyle: "italic" },
   { tag: tags.string, color: "#6ee7b7" },
@@ -142,6 +150,78 @@ const darkChrome = EditorView.theme(
   },
   { dark: true },
 );
+
+// A JSON body template: the placeholders a template resolves, `${…}` and
+// the tenant variables `{{…}}`, marked as tokens of their own wherever
+// they stand (in a string or as a bare value), over the JSON colouring.
+const PLACEHOLDER = /\$\{[^}\n]*\}|\{\{[^}\n]*\}\}/g;
+
+const placeholderMark = Decoration.mark({ class: "cm-template-placeholder" });
+
+const placeholders = ViewPlugin.fromClass(
+  class {
+    constructor(view) {
+      this.decorator = new MatchDecorator({ regexp: PLACEHOLDER, decoration: placeholderMark });
+      this.decorations = this.decorator.createDeco(view);
+    }
+
+    update(update) {
+      this.decorations = this.decorator.updateDeco(update, this.decorations);
+    }
+  },
+  { decorations: (plugin) => plugin.decorations },
+);
+
+const placeholderTheme = EditorView.baseTheme({
+  ".cm-template-placeholder": { fontWeight: "600", borderRadius: "0.125rem" },
+  "&light .cm-template-placeholder": { color: "#be185d", backgroundColor: "#fce7f3" },
+  "&dark .cm-template-placeholder": { color: "#f9a8d4", backgroundColor: "rgba(131, 24, 67, 0.45)" },
+});
+
+// The template pretty-printed (two spaces), or null when it is not JSON
+// once its placeholders are set aside. A placeholder inside a string
+// stays in that string; one standing where a value goes (`${input.health}`)
+// is held as a string while the JSON is parsed and put back bare.
+export function formatJsonTemplate(text) {
+  const found = [];
+  let out = "";
+  let inString = false;
+
+  for (let i = 0; i < text.length; ) {
+    const rest = text.slice(i);
+    const match = /^(\$\{[^}\n]*\}|\{\{[^}\n]*\}\})/.exec(rest);
+
+    if (match) {
+      const token = `__rp_placeholder_${found.length}__`;
+      found.push({ token, text: match[0], bare: !inString });
+      out += inString ? token : `"${token}"`;
+      i += match[0].length;
+      continue;
+    }
+
+    const char = text[i];
+    if (inString && char === "\\") {
+      out += char + (text[i + 1] || "");
+      i += 2;
+      continue;
+    }
+    if (char === '"') inString = !inString;
+    out += char;
+    i += 1;
+  }
+
+  let formatted;
+  try {
+    formatted = JSON.stringify(JSON.parse(out), null, 2);
+  } catch (_err) {
+    return null;
+  }
+
+  for (const { token, text: original, bare } of found) {
+    formatted = formatted.split(bare ? `"${token}"` : token).join(original);
+  }
+  return formatted;
+}
 
 function themeExtension(isDark) {
   return isDark ? [darkChrome, syntaxHighlighting(dark)] : [lightChrome, syntaxHighlighting(light)];
@@ -304,11 +384,31 @@ const remoteCaretTheme = EditorView.baseTheme({
   ".cm-remote-caret-flag-below": { bottom: "auto", top: "100%", borderRadius: "0 3px 3px 3px" },
 });
 
+// What a language brings: Lua's colouring, completion and hover docs; or,
+// for a JSON body template, JSON's colouring with the placeholders marked,
+// in a shorter box (a body is usually a few lines).
+function languageExtensions(language, getFieldTree) {
+  if (language === "json_template") {
+    return [
+      StreamLanguage.define(json),
+      placeholders,
+      placeholderTheme,
+      EditorView.theme({ ".cm-scroller": { minHeight: "6.5rem" } }),
+    ];
+  }
+
+  return [
+    StreamLanguage.define(lua),
+    autocompletion({ override: [completionSource(getFieldTree)] }),
+    hoverDocs,
+  ];
+}
+
 // Opens an editor in `parent` holding `doc`. `onChange(doc)` hears every
 // change the user makes (not the ones `setDoc` brings in); `onCaret(offset)`
 // hears the caret's place while the editor has the focus, and null when it
-// loses it.
-function create({ parent, doc, readOnly, fields, isDark, onChange, onCaret, labelledBy }) {
+// loses it. `language` is "lua" (the default) or "json_template".
+function create({ parent, doc, readOnly, fields, isDark, onChange, onCaret, labelledBy, language }) {
   const readOnlyConf = new Compartment();
   const themeConf = new Compartment();
   let fieldTree = buildFieldTree(fields);
@@ -329,9 +429,7 @@ function create({ parent, doc, readOnly, fields, isDark, onChange, onCaret, labe
         closeBrackets(),
         highlightActiveLine(),
         EditorState.tabSize.of(2),
-        StreamLanguage.define(lua),
-        autocompletion({ override: [completionSource(() => fieldTree)] }),
-        hoverDocs,
+        ...languageExtensions(language, () => fieldTree),
         keymap.of([
           ...closeBracketsKeymap,
           ...defaultKeymap,
@@ -396,6 +494,20 @@ function create({ parent, doc, readOnly, fields, isDark, onChange, onCaret, labe
     },
     setReadOnly(flag) {
       view.dispatch({ effects: readOnlyConf.reconfigure(readOnlyExtension(flag)) });
+    },
+    // A JSON body template pretty-printed in place, as an edit of the
+    // user's (it reaches the textarea and the server, and undo takes it
+    // back); false, and nothing changed, when it is not JSON once its
+    // placeholders are set aside, or the editor is read only.
+    format() {
+      if (view.state.readOnly) return false;
+      const current = view.state.doc.toString();
+      const formatted = formatJsonTemplate(current);
+      if (formatted === null) return false;
+      if (formatted !== current) {
+        view.dispatch({ changes: { from: 0, to: current.length, insert: formatted } });
+      }
+      return true;
     },
     setDark(flag) {
       view.dispatch({ effects: themeConf.reconfigure(themeExtension(flag)) });

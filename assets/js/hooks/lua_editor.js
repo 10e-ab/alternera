@@ -90,6 +90,17 @@ export default {
       if (this.editor) this.editor.setRemoteCarets(Array.isArray(event.detail) ? event.detail : []);
     };
     this.el.addEventListener("editing:remote-carets", this.onRemoteCarets);
+
+    // "code-editor:format" (a Format button's JS.dispatch to the textarea):
+    // a JSON body template pretty-printed in the editor. The textarea's
+    // data-format-error names the element that says it could not be.
+    this.onFormat = () => {
+      if (!this.editor || !this.editor.format) return;
+      const formatted = this.editor.format();
+      const note = this.el.dataset.formatError && document.getElementById(this.el.dataset.formatError);
+      if (note) note.hidden = formatted;
+    };
+    this.el.addEventListener("code-editor:format", this.onFormat);
   },
 
   open(lib) {
@@ -103,6 +114,7 @@ export default {
       fields: parseFields(this.el),
       isDark: isDark(),
       labelledBy: this.el.dataset.labelledBy,
+      language: this.el.dataset.language || "lua",
       onChange: (doc) => {
         this.el.value = doc;
         this.dirty = true;
@@ -151,6 +163,7 @@ export default {
   destroyed() {
     this.gone = true;
     this.el.removeEventListener("editing:remote-carets", this.onRemoteCarets);
+    this.el.removeEventListener("code-editor:format", this.onFormat);
     if (this.themeObserver) this.themeObserver.disconnect();
     if (this.editor) this.editor.destroy();
     this.editor = null;

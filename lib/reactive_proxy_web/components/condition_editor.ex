@@ -808,9 +808,16 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
   # read as a variable is.
   defp fields(%{condition: %{"type" => "input"}} = assigns) do
     assigns = assign(assigns, :operators, @var_operators)
+    valueless? = valueless?(Map.get(assigns.condition, "operator", "equals"))
+    assigns = assign(assigns, :valueless?, valueless?)
 
+    # Name, path and operator on one line (and the value when the operator
+    # takes one), not wrapped over two.
     ~H"""
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+    <div class={[
+      "grid grid-cols-1 gap-2",
+      if(@valueless?, do: "sm:grid-cols-3", else: "sm:grid-cols-4")
+    ]}>
       <.field_input
         key={@key}
         field="name"
@@ -851,9 +858,16 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
 
   defp fields(%{condition: %{"type" => "var"}} = assigns) do
     assigns = assign(assigns, :operators, @var_operators)
+    valueless? = valueless?(Map.get(assigns.condition, "operator", "equals"))
+    assigns = assign(assigns, :valueless?, valueless?)
 
+    # Name, path and operator on one line (and the value when the operator
+    # takes one), not wrapped over two.
     ~H"""
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+    <div class={[
+      "grid grid-cols-1 gap-2",
+      if(@valueless?, do: "sm:grid-cols-3", else: "sm:grid-cols-4")
+    ]}>
       <.field_input
         key={@key}
         field="name"
