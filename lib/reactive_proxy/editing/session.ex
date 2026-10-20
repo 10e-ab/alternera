@@ -599,7 +599,8 @@ defmodule ReactiveProxy.Editing.Session do
   end
 
   # A write or a destroy of a stored document of this kind, outside the
-  # session (`Editing.Kind.outside/2`).
+  # session (`Editing.Kind.outside/3`). The topic carries every write of the
+  # kind in the tenant; only one of this session's own record is read again.
   def handle_info(message, state)
       when is_tuple(message) and
              elem(message, 0) in [
@@ -608,7 +609,7 @@ defmodule ReactiveProxy.Editing.Session do
                :test_changed,
                :tests_deleted
              ] do
-    case kind_of(state).outside(message, state.tenant_id) do
+    case kind_of(state).outside(message, state.tenant_id, stored_id(state)) do
       :changed -> {:noreply, follow_stored(state)}
       :deleted -> follow_deleted(state)
       :other -> {:noreply, state}
@@ -950,6 +951,19 @@ defmodule ReactiveProxy.Editing.Session do
     end
   end
 
+  # The save's changeset context: the caller's, plus the saving client's
+  # page as the change origin (`Changes.Meta`), so the list under that
+  # editor does not mark its own save as someone else's (spec 061). A lease
+  # (MCP) client has no page, and its save is marked everywhere.
+  defp save_context(client, opts) do
+    context = Keyword.get(opts, :context, %{})
+
+    case client.pid do
+      pid when is_pid(pid) -> Map.put_new(context, :change_origin, pid)
+      nil -> context
+    end
+  end
+
   defp create(state, client, opts) do
     # A field the draft leaves empty takes the action's default.
     attrs =
@@ -962,7 +976,7 @@ defmodule ReactiveProxy.Editing.Session do
     |> Ash.Changeset.for_create(:create, attrs,
       actor: client.actor,
       tenant: state.tenant_id,
-      context: Keyword.get(opts, :context, %{})
+      context: save_context(client, opts)
     )
     |> Ash.create()
     |> case do
@@ -991,7 +1005,7 @@ defmodule ReactiveProxy.Editing.Session do
       current
       |> Ash.Changeset.for_update(:update, attrs,
         actor: client.actor,
-        context: Keyword.get(opts, :context, %{})
+        context: save_context(client, opts)
       )
       |> Ash.update()
       |> case do
@@ -1752,6 +1766,10 @@ defmodule ReactiveProxy.Editing.Session do
 
   defp new_document?(%{document_id: "new:" <> _}), do: true
   defp new_document?(_state), do: false
+
+  # The id of the stored record the session edits; nil before its first save.
+  defp stored_id(%{document_id: "new:" <> _}), do: nil
+  defp stored_id(%{document_id: id}), do: to_string(id)
 
   defp latest_version(%{document_id: "new:" <> _}), do: nil
 

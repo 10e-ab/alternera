@@ -168,7 +168,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.CompileStatusBadgesTest do
       refute render(view) =~ "Pipelines changed"
       # The page listens on its own tenant's topic, so a write elsewhere costs
       # it nothing; the global topic delivered every tenant's writes.
-      refute_received {:trace, _, :receive, {:pipeline_changed, _}}
+      refute_received {:trace, _, :receive, {:pipeline_changed, _, _, _}}
     end
 
     test "a deletion, which updated_at cannot show", %{conn: conn, pipeline: pipeline} do

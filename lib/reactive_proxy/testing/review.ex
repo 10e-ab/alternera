@@ -5,7 +5,8 @@ defmodule ReactiveProxy.Testing.Review do
   test's assertions). The Tests page and the MCP review tools both call this
   module, so the guards exist once and nothing here needs a socket.
 
-  Every function takes `opts` with `actor:` and `tenant:` (the tenant id).
+  Every function takes `opts` with `actor:` and `tenant:` (the tenant id), and
+  optionally `context:` for the writes (a page's `:change_origin`).
 
   ## The guards
 
@@ -28,7 +29,7 @@ defmodule ReactiveProxy.Testing.Review do
   require Ash.Query
 
   alias Ash.Resource.Info, as: ResourceInfo
-  alias ReactiveProxy.Accounts.ApiKey
+  alias ReactiveProxy.Changes.Meta
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.TrafficQuery
@@ -51,25 +52,12 @@ defmodule ReactiveProxy.Testing.Review do
   @doc """
   The name a review decision is shown under. An agent is named after its API
   key, the assistant's conversation key reads "Assistant for <person>", a
-  person is shown by name, else email.
+  person is shown by name, else email, else "someone". The rule is
+  `Changes.Meta.actor_name/1`'s, so the review log and the lists' change
+  marks name an actor the same way.
   """
   @spec actor_name(term()) :: String.t()
-  def actor_name(actor) do
-    case ApiKey.from_actor(actor) do
-      %{conversation_id: id} when is_binary(id) ->
-        "Assistant for " <> person_name(actor)
-
-      %{name: name} when is_binary(name) and name != "" ->
-        name
-
-      _ ->
-        person_name(actor)
-    end
-  end
-
-  defp person_name(%{name: name}) when is_binary(name) and name != "", do: name
-  defp person_name(%{email: email}) when not is_nil(email), do: to_string(email)
-  defp person_name(_actor), do: "someone"
+  def actor_name(actor), do: Meta.actor_name(actor) || "someone"
 
   @doc """
   Tells everybody on the tenant's tests topic that a verdict was made:
@@ -126,7 +114,9 @@ defmodule ReactiveProxy.Testing.Review do
     end
   end
 
-  defp ash_opts(opts), do: Keyword.take(opts, [:actor, :tenant])
+  # `context` carries a caller's `:change_origin` to the write, so the Tests
+  # list a review was made from does not mark its own change (`Changes.Meta`).
+  defp ash_opts(opts), do: Keyword.take(opts, [:actor, :tenant, :context])
 
   # ---------------------------------------------------------------------------
   # Errors

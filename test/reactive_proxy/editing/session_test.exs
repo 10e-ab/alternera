@@ -298,6 +298,24 @@ defmodule ReactiveProxy.Editing.SessionTest do
     assert DateTime.compare(draft.base_updated_at, stored.updated_at) == :eq
   end
 
+  # Spec 061: the list page under the editor skips its own save's mark.
+  test "a save carries the saving client's process as the change origin", ctx do
+    Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "pipelines:#{ctx.tenant.id}")
+    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+
+    Session.apply(ctx.session, client, %{
+      "type" => "set_meta",
+      "field" => "description",
+      "value" => "From the page"
+    })
+
+    assert {:ok, _} = Session.commit(ctx.session, client)
+
+    me = self()
+    id = ctx.pipeline.id
+    assert_receive {:pipeline_changed, _, ^id, %{origin: ^me, actor_name: "Ada"}}
+  end
+
   test "an outside write with an API key names the key, not its user", ctx do
     {:ok, client, _} = Session.join(ctx.session, ctx.admin)
 

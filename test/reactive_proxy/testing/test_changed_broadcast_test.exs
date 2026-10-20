@@ -1,10 +1,12 @@
 defmodule ReactiveProxy.Testing.TestChangedBroadcastTest do
   @moduledoc """
-  A Test write tells the tenant's `"tests:<tenant_id>"` topic; destroying a
-  test also removes its editing draft.
+  A Test write tells the tenant's `"tests:<tenant_id>"` topic, with who made
+  it and from where (`Changes.Meta`, spec 061); destroying a test also removes
+  its editing draft.
   """
   use ReactiveProxy.DataCase, async: true
 
+  alias ReactiveProxy.Changes.Meta
   alias ReactiveProxy.Editing.Draft
   alias ReactiveProxy.SystemActor
   alias ReactiveProxy.TestHelpers
@@ -35,21 +37,54 @@ defmodule ReactiveProxy.Testing.TestChangedBroadcastTest do
     tid = t.id
     test = create_test(t)
     id = test.id
-    assert_receive {:test_changed, ^tid, ^id}
+    assert_receive {:test_changed, ^tid, ^id, %Meta{action: :created, name: "t"}}
 
-    test
-    |> Ash.Changeset.for_update(:update, %{name: "q"}, actor: SystemActor.new(), tenant: tid)
-    |> Ash.update!()
+    test =
+      test
+      |> Ash.Changeset.for_update(:update, %{name: "q"}, actor: SystemActor.new(), tenant: tid)
+      |> Ash.update!()
 
-    assert_receive {:test_changed, ^tid, ^id}
+    assert_receive {:test_changed, ^tid, ^id, %Meta{action: :updated, name: "q", via: :system}}
 
     Ash.destroy!(test, authorize?: false, tenant: tid)
-    assert_receive {:tests_deleted, ^tid, [^id]}
+    assert_receive {:tests_deleted, ^tid, [^id], %Meta{action: :destroyed, name: "q"}}
+  end
+
+  test "the event names the actor and carries the page that wrote", %{tenant: t} do
+    user = TestHelpers.create_user(%{name: "Bo"})
+    TestHelpers.create_membership(user, t, "tenant_admin")
+    test = create_test(t)
+    assert_receive {:test_changed, _, _, _}
+
+    test
+    |> Ash.Changeset.for_update(:update, %{name: "q"},
+      actor: user,
+      tenant: t.id,
+      context: %{change_origin: self()}
+    )
+    |> Ash.update!()
+
+    me = self()
+    user_id = user.id
+
+    assert_receive {:test_changed, _, _,
+                    %Meta{actor_id: ^user_id, actor_name: "Bo", via: :user, origin: ^me}}
+  end
+
+  test "recording staleness state broadcasts nothing", %{tenant: t} do
+    test = create_test(t)
+    assert_receive {:test_changed, _, _, _}
+
+    test
+    |> Ash.Changeset.for_update(:record_staleness_state, %{update_available: true}, tenant: t.id)
+    |> Ash.update!(authorize?: false)
+
+    refute_receive {:test_changed, _, _, _}, 100
   end
 
   test "a failed write broadcasts nothing", %{tenant: t} do
     test = create_test(t)
-    assert_receive {:test_changed, _, _}
+    assert_receive {:test_changed, _, _, _}
 
     assert {:error, _} =
              test
@@ -61,7 +96,7 @@ defmodule ReactiveProxy.Testing.TestChangedBroadcastTest do
              )
              |> Ash.update()
 
-    refute_receive {:test_changed, _, _}, 100
+    refute_receive {:test_changed, _, _, _}, 100
   end
 
   test "destroying a test removes its editing draft", %{tenant: t} do

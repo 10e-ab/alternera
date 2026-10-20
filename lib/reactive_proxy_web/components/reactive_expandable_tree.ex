@@ -193,7 +193,9 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTree do
       }
     >
       <%= if entry.kind == :group do %>
-        <div class="flex items-center group/node">
+        <%!-- data-tree-path: the live lists pulse a collapsed group when a
+             record under it changed (ListChangeMarks, spec 061). --%>
+        <div class="flex items-center group/node rounded-lg" data-tree-path={entry.path}>
           <button
             type="button"
             id={"#{@id_prefix}-group-toggle-#{dom_path(entry.path)}"}

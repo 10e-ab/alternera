@@ -1,9 +1,10 @@
 defmodule ReactiveProxy.Editing.Kinds.Test do
   @moduledoc """
   Tests in an editing session (`Editing.Kind`): `Editing.TestDocument`,
-  `Editing.TestDraftDiff`, and `{:test_changed, _, _}` /
-  `{:tests_deleted, _, _}` on `"tests:<tenant_id>"`
-  (`Testing.Changes.BroadcastTestChange`).
+  `Editing.TestDraftDiff`, and `{:test_changed, _, id, _}` /
+  `{:tests_deleted, _, ids, _}` on `"tests:<tenant_id>"`
+  (`Testing.Changes.BroadcastTestChange`), of which only the session's own
+  test is news.
 
   The live save check runs only checks without side effects: building a
   `Test` changeset spills a large response body to a file, so the
@@ -81,9 +82,13 @@ defmodule ReactiveProxy.Editing.Kinds.Test do
   def topic(tenant_id), do: "tests:#{tenant_id}"
 
   @impl true
-  def outside({:test_changed, tenant_id, _id}, tenant_id), do: :changed
-  def outside({:tests_deleted, tenant_id, _ids}, tenant_id), do: :deleted
-  def outside(_message, _tenant_id), do: :other
+  def outside({:test_changed, tenant_id, id, _meta}, tenant_id, id) when is_binary(id),
+    do: :changed
+
+  def outside({:tests_deleted, tenant_id, ids, _meta}, tenant_id, id) when is_binary(id),
+    do: if(id in ids, do: :deleted, else: :other)
+
+  def outside(_message, _tenant_id, _id), do: :other
 
   @impl true
   def noun, do: "test"

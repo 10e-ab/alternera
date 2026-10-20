@@ -33,6 +33,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   alias ReactiveProxyWeb.Components.ReactiveExpandableTree
   alias ReactiveProxyWeb.Components.TestExecutionComponents
   alias ReactiveProxyWeb.{JsonFormatter, XmlFormatter}
+  alias ReactiveProxyWeb.ListChanges
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
   alias ReactiveProxyWeb.Live.Shared.TreePaths
@@ -41,6 +42,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   alias ReactiveProxyWeb.TestWriteAccess
 
   import ReactiveProxyWeb.Components.ReactiveExpandableTree
+  import ReactiveProxyWeb.Components.ListChangeChip, only: [list_change_chip: 1, change_dot: 1]
 
   @page_size 20
 
@@ -141,6 +143,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
      |> assign(:available_scenarios, [])
      |> assign(:scenario_search, "")
      |> assign(:test_drafts, %{})
+     |> assign(:list_changes_shown, nil)
+     |> ListChanges.init()
      |> stream(:tests, [], reset: true)}
   end
 
@@ -152,6 +156,18 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   def update(%{review_decided: event}, socket),
     do: {:ok, socket |> handle_review_decided(event) |> sync_review_session()}
+
+  # Other people's writes (spec 061, `ListChanges`), forwarded by TestsLive: an
+  # event joins the pending batch; the gathering timer reloads and applies it;
+  # the prune timer ages the marks out.
+  def update(%{list_change: message}, socket),
+    do: {:ok, ListChanges.enqueue(socket, message)}
+
+  def update(%{list_changes: :apply_list_changes}, socket),
+    do: {:ok, apply_list_changes(socket)}
+
+  def update(%{list_changes: :prune_list_changes}, socket),
+    do: {:ok, ListChanges.handle_prune(socket, DateTime.utc_now())}
 
   def update(assigns, socket) do
     # Handle row expand/collapse forwarded from parent LiveView
@@ -262,6 +278,12 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     current_user = assigns.current_user
 
     url_params = assigns[:url_params] || %{}
+
+    # Another tenant's marks, chip and pending batch mean nothing here.
+    socket =
+      if Map.has_key?(socket.assigns, :tenant_id) and socket.assigns.tenant_id != tenant_id,
+        do: ListChanges.reset(socket),
+        else: socket
 
     socket
     |> assign(:id, assigns[:id])
@@ -840,6 +862,13 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     {:noreply, sync_review_session(socket)}
   end
 
+  # Live list (spec 061): the pointer left a change dot (the hook removed it).
+  defp do_handle_event("list_change_seen", %{"id" => id}, socket),
+    do: {:noreply, ListChanges.seen(socket, id)}
+
+  defp do_handle_event("dismiss_off_page_changes", _params, socket),
+    do: {:noreply, ListChanges.reset_off_page(socket)}
+
   defp do_handle_event("update_filters", %{"filters" => filters}, socket) do
     active_filter_count = count_active_filters(filters)
 
@@ -1217,7 +1246,10 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
       result =
         fresh_test
-        |> Ash.Changeset.for_update(:update, %{enabled: new_enabled}, actor: current_user)
+        |> Ash.Changeset.for_update(:update, %{enabled: new_enabled},
+          actor: current_user,
+          context: change_origin()
+        )
         |> Ash.update(tenant: tenant_id)
 
       case result do
@@ -1284,7 +1316,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     try do
       test = Ash.get!(Test, test_id, actor: current_user, tenant: tenant_id)
 
-      case Ash.destroy(test, actor: current_user, tenant: tenant_id) do
+      case Ash.destroy(test, actor: current_user, tenant: tenant_id, context: change_origin()) do
         :ok ->
           socket = load_tests(socket)
           send(self(), {:tests_list_tab_notify, :success, "Test deleted"})
@@ -3110,7 +3142,11 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
 
   # Options every `Testing.Review` call takes.
   defp review_opts(socket),
-    do: [actor: socket.assigns.current_user, tenant: socket.assigns.tenant_id]
+    do: [
+      actor: socket.assigns.current_user,
+      tenant: socket.assigns.tenant_id,
+      context: change_origin()
+    ]
 
   # The same, naming the candidate a verdict is about (for the notification).
   defp update_review_opts(socket, candidate, verdict) do
@@ -3364,7 +3400,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   end
 
   defp load_tests(socket) do
-    socket = load_drafts(socket)
+    socket = socket |> load_drafts() |> track_shown_list()
 
     if socket.assigns.view_mode == :labels do
       maybe_load_labels_view(socket)
@@ -3372,6 +3408,66 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       load_tests_table(socket)
     end
   end
+
+  # ── the live list (spec 061, `ListChanges`) ──────────────────────────────
+
+  # The gathering timer fired: reload what is shown, then mark, pulse, chip
+  # and toast the batch.
+  defp apply_list_changes(socket) do
+    ListChanges.reload_and_apply(socket,
+      noun: "test",
+      reload: &load_tests/1,
+      visible_ids: &on_page_test_ids/1,
+      tree: &shown_tree/1
+    )
+  end
+
+  # What the tab shows: the table's page, or every test in the tree.
+  defp on_page_test_ids(socket) do
+    case socket.assigns.view_mode do
+      :labels -> MapSet.new(socket.assigns.labels_view_tests, &to_string(&1.id))
+      _ -> socket.assigns.page_test_ids
+    end
+  end
+
+  # The labels tree, for the pulse of a collapsed group; nil in the table.
+  defp shown_tree(%{assigns: %{view_mode: :labels, labels_tree: tree}}), do: tree
+  defp shown_tree(_socket), do: nil
+
+  # The chip's link to a test: the editor on this page, with the list's own
+  # params (view, filters, a per-tab tenant) kept, as the row menu's Edit does.
+  defp edit_test_path(url_params, id),
+    do: "/tests/#{id}/edit?" <> URI.encode_query(Map.delete(url_params || %{}, "id"))
+
+  # The "not on this page" chip is about the list as it was shown: a load
+  # for another page, sort, filter or view starts it afresh. The batch's own
+  # reload shows the same list and keeps it.
+  defp track_shown_list(socket) do
+    shown =
+      Map.take(socket.assigns, [
+        :tenant_id,
+        :test_type,
+        :view_mode,
+        :sort_field,
+        :sort_direction,
+        :filters,
+        :label_filters,
+        :current_page,
+        :group_by_keys
+      ])
+
+    socket =
+      if socket.assigns.list_changes_shown in [nil, shown],
+        do: socket,
+        else: ListChanges.reset_off_page(socket)
+
+    assign(socket, :list_changes_shown, shown)
+  end
+
+  # What a write from this tab puts in its changeset context, so the tab does
+  # not mark its own change as someone else's (`Changes.Meta`). A component
+  # runs in its LiveView's process.
+  defp change_origin, do: %{change_origin: self()}
 
   # The tests with unsaved changes in a shared draft (feature 055), by id:
   # the Draft badge and its Discard.
@@ -3627,6 +3723,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     case socket.assigns.view_mode do
       :labels ->
         socket
+        |> track_shown_list()
         |> load_available_label_keys()
         |> maybe_set_default_group_keys()
         |> load_labels_view_tests()
@@ -3995,7 +4092,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     Ash.bulk_destroy(tests, :destroy, %{},
       actor: opts.current_user,
       tenant: opts.tenant_id,
-      context: %{matcher_refresh: :deferred},
+      context: %{matcher_refresh: :deferred, change_origin: opts.liveview_pid},
       strategy: :stream,
       return_errors?: true
     )
@@ -4005,7 +4102,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     Ash.bulk_update(tests, :update, %{enabled: action == :enable},
       actor: opts.current_user,
       tenant: opts.tenant_id,
-      context: %{matcher_refresh: :deferred},
+      context: %{matcher_refresh: :deferred, change_origin: opts.liveview_pid},
       strategy: :stream,
       return_records?: false,
       return_errors?: true
@@ -4217,6 +4314,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   attr :timezone, :string, default: "UTC"
   attr :masking_scope, :any, default: nil
   attr :test_drafts, :map, default: %{}
+  attr :change_marks, :map, default: %{}
 
   def labels_tree_nodes(assigns) do
     ~H"""
@@ -4228,7 +4326,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
           @node_bulk_running,
           @staleness_checking,
           @expanded_sections,
-          @test_executions
+          @test_executions,
+          @change_marks
         )
       }
       renderer={__MODULE__}
@@ -4255,7 +4354,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
          node_bulk_running,
          staleness_checking,
          expanded_sections,
-         test_executions
+         test_executions,
+         change_marks
        ) do
     ReactiveExpandableTree.entries(
       nodes,
@@ -4268,7 +4368,10 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         %{
           staleness_checking?: MapSet.member?(staleness_checking, test.id),
           expanded_sections: if(expanded?, do: Map.take(expanded_sections, [test.id]), else: %{}),
-          test_executions: if(expanded?, do: Map.take(test_executions, [test.id]), else: %{})
+          test_executions: if(expanded?, do: Map.take(test_executions, [test.id]), else: %{}),
+          # The live list's mark (spec 061): in the leaf's own state, not the
+          # shared ctx, so a mark re-sends only its leaf.
+          change_mark: change_marks[to_string(test.id)]
         }
       end
     )
@@ -4433,6 +4536,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       phx-target={@ctx.myself}
       phx-value-path={@path}
       phx-value-test-id={@item.id}
+      data-change-row={@item.id}
       data-tree-node="leaf"
       data-row-id={@path}
       data-expanded={@expanded? && "true"}
@@ -4472,6 +4576,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
             <span class="text-sm text-gray-900 dark:text-white truncate">
               {@item.name || "Unnamed Test"}
             </span>
+            <.change_dot id={to_string(@item.id)} mark={@state[:change_mark]} />
             <%!-- Unsaved edits in a shared draft (feature 055). --%>
             <span
               :if={draft = (@ctx[:drafts] || %{})[to_string(@item.id)]}
