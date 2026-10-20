@@ -182,6 +182,12 @@ defmodule ReactiveProxy.Pipelines.Store.Writer do
     end
   end
 
+  # Evicts until the new entry fits. Running out of rows while still over a
+  # limit cannot happen while the counters are right: `write/6` refused an
+  # entry larger than the store's or the tenant's byte budget, and every
+  # entry limit is at least 1. Should the counters ever drift, the write
+  # goes ahead rather than failing: the limits bound memory, they do not
+  # decide correctness.
   defp make_room(tenant, store_ref, bytes, limits) do
     evict_while(fn -> over_store?(tenant, store_ref, bytes, limits) end, fn ->
       oldest_in_store(tenant, store_ref)
