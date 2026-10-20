@@ -76,6 +76,13 @@ defmodule ReactiveProxy.Proxy.AuthRenewalTest do
                AuthRenewal.replace_in_block(block, "Bearer new")
     end
 
+    test "drops a second Authorization line, as the header writer does" do
+      block = "authorization: Bearer old\r\nHost: a\r\nAuthorization: Bearer older\r\n\r\n"
+
+      assert {:ok, "authorization: Bearer new\r\nHost: a\r\n\r\n"} =
+               AuthRenewal.replace_in_block(block, "Bearer new")
+    end
+
     test "a block without the header says so" do
       assert AuthRenewal.replace_in_block("Host: a\r\n\r\n", "Bearer new") == :not_found
     end
@@ -147,6 +154,24 @@ defmodule ReactiveProxy.Proxy.AuthRenewalTest do
 
       assert message =~ ~s(auth profile "ERP")
       refute message =~ "s3cret"
+    end
+
+    test "a token with a line break is refused, never written into a head", %{
+      tenant_id: tenant_id
+    } do
+      Stub.stub(fn _req ->
+        Stub.json(%{"access_token" => "tok\r\nX-Evil: 1", "expires_in" => 3600})
+      end)
+
+      entry = %{url: @url, value_hash: :crypto.hash(:sha256, "Bearer stale")}
+
+      {result, _log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          AuthRenewal.renew(tenant_id, entry, [{"authorization", "Bearer stale"}], [])
+        end)
+
+      assert {:error, message} = result
+      assert message =~ "line break"
     end
 
     test "no profile for the URL any more is an error", %{tenant_id: tenant_id} do

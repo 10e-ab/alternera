@@ -122,7 +122,7 @@ defmodule ReactiveProxy.Proxy.AuthRenewal do
                  trace_id: Keyword.get(opts, :trace_id)
                ) do
             {:ok, headers} ->
-              {:ok, headers, directive(url, authorization(headers))}
+              renewed(headers, url, profile)
 
             {:error, detail} ->
               {:error, "no token from auth profile #{inspect(profile.name)}: #{detail}"}
@@ -145,6 +145,20 @@ defmodule ReactiveProxy.Proxy.AuthRenewal do
     end
 
     result
+  end
+
+  # The value goes into a raw HTTP/1.1 head (`replace_in_block/2`): a token
+  # endpoint that answered with a line break or a NUL in its token would
+  # inject a header, so such a token is refused. The fetcher's error
+  # details never hold token material (`Testing.AuthTokenFetcher`).
+  defp renewed(headers, url, profile) do
+    value = authorization(headers)
+
+    if String.contains?(value, ["\r", "\n", <<0>>]),
+      do:
+        {:error,
+         "the token from auth profile #{inspect(profile.name)} holds a line break or a NUL"},
+      else: {:ok, headers, directive(url, value)}
   end
 
   @doc "The request went out again with the renewed token."
@@ -173,8 +187,11 @@ defmodule ReactiveProxy.Proxy.AuthRenewal do
 
   @doc """
   An H1 header block (`"Name: value\\r\\n…\\r\\n"`) with the value of its
-  `Authorization` line replaced by `value`, the line's name kept as it
-  was; `:not_found` when it has none.
+  first `Authorization` line replaced by `value`, the line's name kept as
+  it was, and any further `Authorization` lines dropped, as
+  `Testing.AuthHeaderWriter` drops them from a header list: a stale
+  credential never rides along beside the new one. `:not_found` when it
+  has none.
   """
   @spec replace_in_block(binary(), String.t()) :: {:ok, binary()} | :not_found
   def replace_in_block(headers_block, value) do
@@ -183,20 +200,25 @@ defmodule ReactiveProxy.Proxy.AuthRenewal do
       |> :binary.split("\r\n", [:global])
       |> Enum.split_while(&(&1 != ""))
 
-    {lines, replaced?} =
-      Enum.map_reduce(lines, false, fn line, replaced? ->
-        case :binary.split(line, ":") do
-          [name, _value] when not replaced? ->
-            if String.downcase(String.trim(name)) == "authorization",
-              do: {name <> ": " <> value, true},
-              else: {line, replaced?}
-
-          _other ->
-            {line, replaced?}
+    {kept, replaced?} =
+      Enum.reduce(lines, {[], false}, fn line, {kept, replaced?} ->
+        case {authorization_line_name(line), replaced?} do
+          {nil, _} -> {[line | kept], replaced?}
+          {name, false} -> {[name <> ": " <> value | kept], true}
+          {_name, true} -> {kept, true}
         end
       end)
 
-    if replaced?, do: {:ok, Enum.join(lines ++ tail, "\r\n")}, else: :not_found
+    if replaced?,
+      do: {:ok, Enum.join(Enum.reverse(kept) ++ tail, "\r\n")},
+      else: :not_found
+  end
+
+  defp authorization_line_name(line) do
+    case :binary.split(line, ":") do
+      [name, _value] -> if String.downcase(String.trim(name)) == "authorization", do: name
+      _other -> nil
+    end
   end
 
   @doc "The `Authorization` value in `headers` (a map or a tuple list), any case."

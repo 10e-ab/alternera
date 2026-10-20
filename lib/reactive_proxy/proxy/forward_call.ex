@@ -516,7 +516,10 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
 
   # Whether the forward side renewed the token of an Authorize step on the
   # call's host after a 401 (`:renewed`), or could not (`:failed`): the
-  # Request step does not renew it once more then.
+  # Request step does not renew it once more then. The handler sends it
+  # before it writes the response, and `finish/6` reads it only once the
+  # handler is down (or killed), so it is in the mailbox by then and
+  # `after 0` cannot miss it (`ForwardCallAuthRenewalTest`).
   defp auth_renewal(ref) do
     receive do
       {^ref, :auth_renewal, outcome} -> outcome
