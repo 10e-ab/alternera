@@ -29,6 +29,7 @@ defmodule ReactiveProxy.Pipelines.Store.Limits do
 
   @table :pipeline_store_limits
   @config_ttl_ms 30_000
+  @failure_ttl_ms 5_000
 
   @enforce_keys [
     :ttl_ms,
@@ -103,7 +104,7 @@ defmodule ReactiveProxy.Pipelines.Store.Limits do
     config = config_for(tenant_id, store_ref)
 
     pick = fn key, config_key, settings_value ->
-      first_set([override(overrides, key), config && Map.get(config, config_key), settings_value])
+      first_set([override(overrides, key), config_value(config, config_key), settings_value])
     end
 
     %__MODULE__{
@@ -113,7 +114,7 @@ defmodule ReactiveProxy.Pipelines.Store.Limits do
       max_bytes: pick.(:max_bytes, :max_bytes, settings.tenant_max_bytes),
       tenant_max_bytes: settings.tenant_max_bytes,
       tenant_max_entries: settings.tenant_max_entries,
-      secret: (config && config.secret) || false
+      secret: secret_config?(config)
     }
     |> normalise_ttl()
     |> clamp()
@@ -121,12 +122,14 @@ defmodule ReactiveProxy.Pipelines.Store.Limits do
 
   @doc "Whether the named store is marked secret (R14)."
   @spec secret?(binary(), term()) :: boolean()
-  def secret?(tenant_id, store_ref) do
-    case config_for(tenant_id, store_ref) do
-      %{secret: true} -> true
-      _other -> false
-    end
-  end
+  def secret?(tenant_id, store_ref), do: secret_config?(config_for(tenant_id, store_ref))
+
+  # A store whose configs could not be read counts as secret: the flag
+  # fails closed, so a value an admin marked secret is never shown or
+  # recorded because the database was briefly unreachable.
+  defp secret_config?(:unavailable), do: true
+  defp secret_config?(%{secret: true}), do: true
+  defp secret_config?(_config), do: false
 
   @doc "Drops this instance's cached StoreConfig rows of `tenant_id`."
   @spec invalidate(binary()) :: :ok
@@ -135,21 +138,34 @@ defmodule ReactiveProxy.Pipelines.Store.Limits do
     :ok
   end
 
-  # The StoreConfig row of a named store, through the cache; a private
+  # The StoreConfig row of a named store, through the cache: a row, nil
+  # (no row) or `:unavailable` (the rows could not be read). A private
   # (cache container) store has none.
-  defp config_for(tenant_id, {:named, name}), do: Map.get(configs(tenant_id), name)
+  defp config_for(tenant_id, {:named, name}) do
+    case configs(tenant_id) do
+      :unavailable -> :unavailable
+      configs -> Map.get(configs, name)
+    end
+  end
+
   defp config_for(_tenant_id, _store_ref), do: nil
 
   defp configs(tenant_id) do
     now = System.monotonic_time(:millisecond)
 
     case :ets.lookup(@table, tenant_id) do
-      [{^tenant_id, configs, at}] when now - at < @config_ttl_ms -> configs
-      _stale_or_none -> load(tenant_id, now)
+      [{^tenant_id, :unavailable, at}] when now - at < @failure_ttl_ms -> :unavailable
+      [{^tenant_id, configs, at}] when is_map(configs) and now - at < @config_ttl_ms -> configs
+      [{^tenant_id, stale, _at}] -> load(tenant_id, now, stale)
+      [] -> load(tenant_id, now, :unavailable)
     end
   end
 
-  defp load(tenant_id, now) do
+  # A failed read keeps the last good copy when there is one (its limits
+  # and secret flags were right a moment ago), else answers `:unavailable`.
+  # Either way the failure is remembered for #{@failure_ttl_ms} ms, so an
+  # outage does not send every write to the database and the log.
+  defp load(tenant_id, now, previous) do
     case StoreConfig.list_for_tenant(tenant_id, authorize?: false, tenant: tenant_id) do
       {:ok, rows} ->
         configs = Map.new(rows, &{&1.name, &1})
@@ -157,14 +173,25 @@ defmodule ReactiveProxy.Pipelines.Store.Limits do
         configs
 
       {:error, error} ->
-        # The defaults still bound every write; the next call tries again.
         Logger.error(
-          "Pipeline store: could not read the store configs of tenant #{tenant_id}: #{inspect(error)}"
+          "Pipeline store: could not read the store configs of tenant #{tenant_id} " <>
+            "(#{if is_map(previous), do: "keeping the last copy", else: "treating its stores as secret"}): " <>
+            inspect(error)
         )
 
-        %{}
+        if is_map(previous) do
+          # Served again for the failure's few seconds, then read anew.
+          :ets.insert(@table, {tenant_id, previous, now - @config_ttl_ms + @failure_ttl_ms})
+          previous
+        else
+          :ets.insert(@table, {tenant_id, :unavailable, now})
+          :unavailable
+        end
     end
   end
+
+  defp config_value(%{} = config, key), do: Map.get(config, key)
+  defp config_value(_none_or_unavailable, _key), do: nil
 
   defp override(overrides, key) do
     case Map.get(overrides, key, Map.get(overrides, Atom.to_string(key))) do

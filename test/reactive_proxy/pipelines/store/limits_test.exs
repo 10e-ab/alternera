@@ -4,6 +4,7 @@ defmodule ReactiveProxy.Pipelines.Store.LimitsTest do
   use ReactiveProxy.DataCase, async: true
 
   alias ReactiveProxy.Pipelines.Store.Limits
+  alias ReactiveProxy.Pipelines.Store.Ops
   alias ReactiveProxy.Pipelines.StoreConfig
   alias ReactiveProxy.Settings.Defaults
 
@@ -79,5 +80,26 @@ defmodule ReactiveProxy.Pipelines.Store.LimitsTest do
   test "a private cache store has no row: the tenant's values", %{tenant: t} do
     assert %{max_entries: max} = Limits.resolve(t.id, {:private, "p", "v1", "cache-1"})
     assert max == Defaults.store_max_entries()
+  end
+
+  describe "when the store configs cannot be read" do
+    # A tenant id that is not a uuid makes the read fail, as an outage does.
+    test "every store counts as secret, and the failure is remembered" do
+      bad = "not-a-uuid-#{System.unique_integer([:positive])}"
+
+      assert Limits.secret?(bad, {:named, "s"})
+      assert Limits.resolve(bad, {:named, "s"}).secret
+
+      # Remembered for a few seconds, so an outage does not read on every write.
+      assert [{^bad, :unavailable, _at}] = :ets.lookup(:pipeline_store_limits, bad)
+    end
+  end
+
+  test "an initial value of false is kept, not replaced by the default" do
+    assert {:error, :store_type_mismatch} =
+             Ops.apply(:none, {:increment, 1}, %{
+               create_if_missing: true,
+               initial: false
+             })
   end
 end

@@ -13,7 +13,7 @@ defmodule ReactiveProxy.Plugins.Script.StoreApi do
   `opts`: `ttl` (seconds, 0 never), `if_absent` (put); `mode` (`replace`,
   `increment`, `merge`), `value`, `by`, `create_if_missing`, `initial`,
   `ttl` (update); `prefix`, `limit` (list: at most 1000, default 100,
-  oldest written first; the second value says more matched).
+  roughly oldest written first; the second value says more matched).
 
   A miss is nil and a failed condition is `false, err`: a script handles
   them inline. Real failures (`store_value_too_large`,

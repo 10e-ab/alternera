@@ -30,7 +30,7 @@ defmodule ReactiveProxy.Plugins.Store do
       existing key keeps its expiry.
     * **delete** removes the key; a missing key is not an error
       (`deleted: false`).
-    * **list** returns the store's entries, oldest written first, as a
+    * **list** returns the store's entries, roughly oldest written first, as a
       list of `%{"key", "value", "age"}`: those whose key starts with
       `prefix` (a template) when one is given, at most `limit` (default
       100, up to 1000). `truncated` says more matched. It takes no key.
@@ -652,7 +652,7 @@ defmodule ReactiveProxy.Plugins.Store do
         required: false,
         range: {1, 1000},
         description:
-          "list: the most entries returned (default 100), oldest written first; `truncated` says whether more matched."
+          "list: the most entries returned (default 100), roughly oldest written first; `truncated` says whether more matched."
       },
       Targets.schema_field(outputs(), "`value` is the default output.")
     ]

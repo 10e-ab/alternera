@@ -22,8 +22,17 @@ defmodule ReactiveProxy.Pipelines.Store.Ops do
   defp base({:ok, value}, _mode, _opts), do: {:ok, value, false}
   defp base(:none, {:replace, _value}, _opts), do: {:error, :store_key_not_found}
   defp base(:none, _mode, %{create_if_missing: false}), do: {:error, :store_key_not_found}
-  defp base(:none, {:increment, _by}, opts), do: {:ok, Map.get(opts, :initial) || 0, true}
-  defp base(:none, {:merge, _map}, opts), do: {:ok, Map.get(opts, :initial) || %{}, true}
+  defp base(:none, {:increment, _by}, opts), do: {:ok, initial(opts, 0), true}
+  defp base(:none, {:merge, _map}, opts), do: {:ok, initial(opts, %{}), true}
+
+  # Only a missing initial takes the default: `false` is a value (and
+  # fails the update's type check), not "none given".
+  defp initial(opts, default) do
+    case Map.get(opts, :initial) do
+      nil -> default
+      value -> value
+    end
+  end
 
   defp apply_mode({:replace, value}, _current), do: {:ok, value}
 

@@ -271,7 +271,7 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     "initial"; without "ttl" a key keeps its expiry. delete: a missing
     key gives deleted false. list: optional "prefix" (template) and
     "limit" (1-1000, default 100); value is a list of {key, value, age},
-    oldest written first, plus count and truncated. Outputs value
+    roughly oldest written first, plus count and truncated. Outputs value
     (default), found, age, written, created, deleted, count, truncated,
     through "target" or "targets". Other
     errors: store_value_too_large, store_invalid_value,

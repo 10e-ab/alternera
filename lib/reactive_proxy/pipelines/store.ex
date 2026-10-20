@@ -312,7 +312,9 @@ defmodule ReactiveProxy.Pipelines.Store do
   @max_entries_listed 1000
 
   @doc """
-  The live entries of one store, oldest written first, for a Store step's
+  The live entries of one store, in the order eviction considers them
+  (oldest written first; an entry read while its store was full moves to
+  the back when it is given a second chance), for a Store step's
   `list` and Lua's `store.list`: `[%{key, value, age_s}]`. Options:
   `:prefix` (only keys that start with it; the readable key is compared,
   so a hashed long key matches on its first 4 KiB) and `:limit` (default

@@ -2629,7 +2629,10 @@ the store's `StoreConfig` row, the tenant's `store` settings group, then
 own values. StoreConfig rows are cached per tenant in
 `:pipeline_store_limits` for 30 s. Every change to a row drops the cache
 on that node at once; other nodes see the change when their copy ages
-out.
+out. A failed read keeps the last good copy for 5 s more, or, with no
+copy, treats every store of the tenant as secret for 5 s: the secret
+flag fails closed, and an outage does not send every write to the
+database.
 
 *Eviction.* Before inserting, the writer removes the key's current row.
 Then, while the store, or the tenant, would be over its entry count or
@@ -2644,7 +2647,8 @@ value limit.
 
 *Listing.* `Store.entries/3`, behind a Store step's `list` and Lua's
 `store.list`, walks the store's `:pipeline_store_by_store` index in
-order, so entries come oldest written first. It skips expired rows and
+order, the order eviction considers them: oldest written first, except
+that a row given a second chance has moved to the end. It skips expired rows and
 keys that do not start with the prefix (the readable key is compared),
 and stops at the limit, at most 1000; the caller learns whether more
 matched. A list counts as one hit.

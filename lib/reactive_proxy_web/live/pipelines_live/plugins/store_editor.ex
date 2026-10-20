@@ -626,7 +626,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor do
             class={@input_class}
           />
           <p class="md:col-span-3 text-xs text-gray-500 dark:text-gray-300">
-            The entries whose key starts with the prefix (a template), oldest written first, as a list of key, value and age; at most the limit (1 to 1000). Truncated says more matched.
+            The entries whose key starts with the prefix (a template), roughly oldest written first, as a list of key, value and age; at most the limit (1 to 1000). Truncated says more matched.
           </p>
         </div>
 
