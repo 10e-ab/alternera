@@ -1368,7 +1368,14 @@ to On error, from the failing pipeline outward; an upstream failure
 error's direction, in order, until one answers: a `:respond` ends it; a
 walk that ends `:cont` passes the same error on and is logged at warning
 ("On error of … did not answer"); one that fails passes its own error on
-with `cause` set, logged at error. When none answers the last error fails
+with `cause` set, logged at error. Either way the next handler starts
+from the variables the last one ended with (`frame_vars/1`, carried by
+`carry_vars/4`): on the request in the request head phase, in the
+exchange after it. That is how an inner pipeline's On error hands an
+outer one what it worked out, as a variable or as an inner parameter,
+which lives among the variables under `@outer`; the frame's other
+state (the message it may have rewritten, its step outputs) is not
+carried. When none answers the last error fails
 the exchange closed. It returns `%{summary, outcomes_by_handler: [{pipeline_id,
 outcomes}], handlers: [pipeline_id], handled_by}`: `handlers` every
 pipeline whose On error ran, in order, `handled_by` the one that
