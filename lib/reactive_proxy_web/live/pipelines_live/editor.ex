@@ -365,6 +365,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Pipelines.SavedStepOutputs
   alias ReactiveProxy.Pipelines.SiteUpstream
   alias ReactiveProxy.Pipelines.StepVars
+  alias ReactiveProxy.Pipelines.Store.CacheKey
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Pipelines.VarRefs
   alias ReactiveProxy.Plugins
@@ -7911,7 +7912,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           field="key"
           label="Key"
           value={@node.cache_key}
-          placeholder="${method} ${path}?${query}"
+          placeholder={
+            if EditorTree.pivot_cache?(@node),
+              do: CacheKey.response_default(),
+              else: CacheKey.default()
+          }
           wide
           mono
           ctx={@ctx}

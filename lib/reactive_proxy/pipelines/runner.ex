@@ -930,7 +930,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       path: path,
       disabled: Node.disabled?(node) or node_get(node, "disabled") == true,
       waits?: false,
-      key: node_get(node, "key") || CacheKey.default(),
+      key: node_get(node, "key") || CacheKey.response_default(),
       ttl: integer_setting(node_get(node, "ttl")),
       store: node_get(node, "store"),
       skip_lookup_when: List.wrap(node_get(node, "skip_lookup_when")),
@@ -4673,6 +4673,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
   Abandons every response-cache fill of an exchange that ended without a
   stored response: waiters run uncached.
   """
+  #
+  # Safe to call more than once and after a fill was stored: a flight ends
+  # only for the leader that leads it (`Flight`), so a second call, or one
+  # after `ResponseFill.store/2` completed it, changes nothing. The doors
+  # rely on that and call it on every way out.
   @spec abandon_response_fills(map() | nil) :: :ok
   def abandon_response_fills(%{decisions: decisions}) when is_map(decisions) do
     for {_key, {:response_fill, %{flight: {flight_key, leader}}}} <- decisions,

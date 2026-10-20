@@ -51,6 +51,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.PipelineFromExchange
   alias ReactiveProxy.Pipelines.Step
+  alias ReactiveProxy.Pipelines.Store.CacheKey
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Configuration.Overrides
   alias ReactiveProxy.Proxy.HttpExchange
@@ -4650,10 +4651,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     end
   end
 
+  # A response cache (around Upstream) keys on the host too by default.
+  defp default_cache_key(node) do
+    if Flow.pivot_cache?(node),
+      do: CacheKey.response_default(),
+      else: CacheKey.default()
+  end
+
   # A cache's settings, each at its default when not set.
   defp cache_lines(node) do
     [
-      {"Key", Map.get(node, "key") || "${method} ${path}?${query} (default)"},
+      {"Key", Map.get(node, "key") || "#{default_cache_key(node)} (default)"},
       {"TTL", cache_ttl(Map.get(node, "ttl"))},
       {"Store", Map.get(node, "store") || "its own entries"}
     ]

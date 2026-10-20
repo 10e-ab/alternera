@@ -194,6 +194,10 @@ response. Continue cannot be cached.
   * the request had no `Authorization` header;
   * it is not a 206 Partial Content or an event stream;
   * its body ends within the cache's body limit (default 50 MB).
+* Without a key of its own, the response cache keys on
+  `${method} ${host} ${path}?${query}`: the host is in it, so a pipeline
+  that matches several hosts never answers one host with another's
+  response. A key you set is used as it is.
 * The request's `Accept-Encoding` is part of the key, so a compressed
   body never reaches a client that did not ask for it. The default key
   holds the method, so a HEAD is never answered from a GET's entry. A

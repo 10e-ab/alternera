@@ -58,6 +58,15 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKey do
   def default, do: @default
 
   @doc """
+  The key a response cache (a cache around Upstream) uses when it sets
+  none: the default with the host, since one pipeline may match many
+  hosts (the forward proxy, a wildcard site) and each host's response is
+  its own.
+  """
+  @spec response_default() :: String.t()
+  def response_default, do: "${method} ${host} ${path}?${query}"
+
+  @doc """
   Why `template` is not a key, or nil: not text, empty, a placeholder
   outside the grammar, two placeholders with nothing between them, or a
   secret reference.

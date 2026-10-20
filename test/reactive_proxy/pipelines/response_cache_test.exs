@@ -138,6 +138,20 @@ defmodule ReactiveProxy.Pipelines.ResponseCacheTest do
     assert {%{pipeline_result: %{answered_by: "cache"}}, _} = request_side(p, head)
   end
 
+  test "the default key holds the host: two hosts never share an entry", %{tenant: t} do
+    p = pipeline(t)
+    {a, _} = request_side(p, %{@request | host: "a.example"})
+    fill(p, a, response(), "from a")
+
+    {b, [applied]} = request_side(p, %{@request | host: "b.example"})
+    refute Map.has_key?(b, :pipeline_result)
+    assert %{outcome: :miss} = cache_outcome([applied])
+    Runner.abandon_response_fills(Runner.exchange(b))
+
+    assert {%{pipeline_result: %{answer: %{body: "from a"}}}, _} =
+             request_side(p, %{@request | host: "a.example"})
+  end
+
   test "an authorized request is cached when the container allows it", %{tenant: t} do
     p = pipeline(t, %{"response" => %{"cache_authorized" => true}})
     request = %{@request | headers: %{"Authorization" => "Bearer x"}}

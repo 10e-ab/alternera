@@ -2828,7 +2828,9 @@ in any other cache.
 *The request side.* Where the cascade ends on such a pipeline and the
 upstream would be called (`finish_unanswered/3`), `look_up_response/3`
 applies the request rules (GET or HEAD; no `Authorization` unless
-`cache_authorized`), resolves the key with the request's normalised
+`cache_authorized`), resolves the key (without one of its own,
+`CacheKey.response_default/0`, which adds `${host}` to the container's
+default: a pipeline may match many hosts) with the request's normalised
 `Accept-Encoding` after a line break (A4: lower case, spaces dropped,
 sorted), applies `skip_lookup_when` and looks the key up:
 

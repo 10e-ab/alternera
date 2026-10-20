@@ -3836,12 +3836,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # empty framing.
   defp answer_bytes(%{method: "HEAD"}, status, headers, served_body, _wire, keep_alive?)
        when is_binary(served_body) and status not in 100..199 and status not in [204, 304] do
-    sent = [
-      {"Connection", if(keep_alive?, do: "keep-alive", else: "close")},
-      {"Content-Length", Integer.to_string(byte_size(served_body))}
-    ]
-
-    {head_only_bytes(status, headers, sent), sent}
+    conn = if keep_alive?, do: "keep-alive", else: "close"
+    length = Integer.to_string(byte_size(served_body))
+    sent = [{"Connection", conn}, {"Content-Length", length}]
+    {head_only_bytes(status, headers, conn, length), sent}
   end
 
   defp answer_bytes(parsed, status, headers, _served_body, wire_body, keep_alive?),
@@ -3849,7 +3847,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {build_mock_response_bytes(parsed, status, headers, wire_body, keep_alive?),
        mock_sent_headers(parsed, wire_body, keep_alive?)}
 
-  defp head_only_bytes(status, headers, [{"Connection", conn}, {"Content-Length", length}]) do
+  defp head_only_bytes(status, headers, conn, length) do
     header_block =
       headers
       |> mock_resp_headers_list()
