@@ -1089,6 +1089,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
       pipeline =
         insert_pipeline(ctx.tenant, %{
           source_exchange_id: ctx.exchange.id,
+          # The body is not held for the tenant here: Bypass skips the
+          # Transform, so the Fail after it is what fails.
+          over_limit: "bypass",
           on_send: [
             %{
               "id" => "grow",

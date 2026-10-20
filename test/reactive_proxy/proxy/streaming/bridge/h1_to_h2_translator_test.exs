@@ -625,13 +625,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       :gen_tcp.close(sock)
     end
 
-    test "a body the held-bytes budget cannot take is not held" do
+    test "with Bypass, a body the held-bytes budget cannot take is not held" do
       tenant = transforming_tenant()
       before = HeldBytesBudget.set_limit(4)
       on_exit(fn -> HeldBytesBudget.set_limit(before) end)
 
       {sock, ref} =
-        start_rewriting_translator(tenant, [%{"action" => "replace", "value" => "rewritten"}])
+        start_rewriting_translator(tenant, [%{"action" => "replace", "value" => "rewritten"}],
+          fields: %{over_limit: "bypass"}
+        )
 
       assert_receive {:h1_to_h2_translator, ^ref,
                       {:exchange_done, %{response_body_rewrite: {:skipped, "held-bytes budget"}}}},
@@ -747,7 +749,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
 
       {sock, ref} =
         start_rewriting_translator(tenant, [%{"action" => "replace", "value" => "rewritten"}],
-          spy_info: spy_info
+          spy_info: spy_info,
+          fields: %{over_limit: "bypass"}
         )
 
       raw = recv_until(sock, "0\r\n\r\n", 5_000)
@@ -761,11 +764,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       :gen_tcp.close(sock)
     end
 
-    test "with the setting off the body streams untouched and the skip is reported" do
+    test "with the setting off and Bypass the body streams untouched and the skip is reported" do
       {sock, ref} =
-        start_rewriting_translator(ReactiveProxy.TestHelpers.create_tenant(), [
-          %{"action" => "replace", "value" => "rewritten"}
-        ])
+        start_rewriting_translator(
+          ReactiveProxy.TestHelpers.create_tenant(),
+          [%{"action" => "replace", "value" => "rewritten"}],
+          fields: %{over_limit: "bypass"}
+        )
 
       raw = recv_until(sock, "h2-upstream-echoed:", 5_000)
       refute raw =~ "rewritten"
@@ -775,6 +780,24 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
                      5_000
 
       assert reason =~ "off"
+      :gen_tcp.close(sock)
+    end
+
+    test "with the setting off and Refuse the body step fails body_unavailable" do
+      {sock, ref} =
+        start_rewriting_translator(ReactiveProxy.TestHelpers.create_tenant(), [
+          %{"action" => "replace", "value" => "rewritten"}
+        ])
+
+      raw = recv_until(sock, "pipeline_failed", 5_000)
+      assert raw =~ ~r/^HTTP\/1.1 502/
+
+      assert_receive {:h1_to_h2_translator, ^ref,
+                      {:exchange_done, %{response_body_rewrite: {:unchanged, outcomes}}}},
+                     5_000
+
+      assert Enum.any?(List.flatten(outcomes), &(&1[:error_type] == "body_unavailable"))
+
       :gen_tcp.close(sock)
     end
   end
@@ -848,16 +871,15 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       :gen_tcp.close(sock)
     end
 
-    test "a spool that cannot write bypasses the steps and sends the bytes untouched", %{
-      scratch: scratch
-    } do
+    test "with Bypass, a spool that cannot write bypasses the steps and sends the bytes untouched",
+         %{scratch: scratch} do
       tenant = transforming_tenant()
       break_storage(scratch)
 
       {sock, ref} =
         start_rewriting_translator(tenant, [%{"action" => "append", "value" => "!"}],
           plug: {SpoolSizedPlug, kind: :text},
-          fields: limit_fields(),
+          fields: %{limit_fields() | over_limit: "bypass"},
           spool: spool(tenant)
         )
 

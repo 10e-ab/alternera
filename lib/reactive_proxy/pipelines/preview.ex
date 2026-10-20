@@ -36,12 +36,16 @@ defmodule ReactiveProxy.Pipelines.Preview do
       request or response shows it as a changed header. A body the exchange did
       not store, recorded only in part, stored still compressed, whose file
       cannot be read or lies outside the tenant's storage
-      (`Proxy.RecordedBody`), or over the cap is reported as skipped with
-      the reason, unless a step must run without it (a Respond or Fail
-      after a body step, a Validate: `Runner.runs_unheld?/3`): the phase
-      then runs as the codecs run it (`BodyRewrite.unheld/5`), and the
-      result names the reason (`:unheld`) beside the steps' outcomes and
-      the stop a step set. The body of an answer the request side gave
+      (`Proxy.RecordedBody`) is reported as skipped with the reason,
+      unless a step must run without it (a Respond or Fail after a body
+      step, a Validate: `Runner.runs_unheld?/3`). A body traffic would not
+      hold (body transformations off, over the cap, a 206, an event
+      stream, a coding the proxy cannot decode, or none at all) runs the
+      phase as the codecs run it (`BodyRewrite.unheld/5`): a refusing
+      pipeline's body step fails with `body_too_large` or
+      `body_unavailable`, a bypassing one's is skipped. The result names
+      the reason (`:unheld`) beside the steps' outcomes and the stop a
+      step set. The body of an answer the request side gave
       (a Respond, the fail-closed 502), or an On error's answer to an
       upstream failure as the exchange recorded it, that no response body
       step runs on is shown as it is, marked `answer?`. A response step
@@ -95,6 +99,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
   alias ReactiveProxy.Proxy.OriginalResponse
   alias ReactiveProxy.Proxy.RecordedBody
   alias ReactiveProxy.Proxy.Streaming.BodyRewrite
+  alias ReactiveProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias ReactiveProxy.Proxy.Streaming.LocalAnswer
   alias ReactiveProxy.Settings
 
@@ -267,7 +272,14 @@ defmodule ReactiveProxy.Pipelines.Preview do
     request_type = header(after_request.headers, "content-type")
 
     {request_body_result, shared} =
-      body(prepared, :request_body, request_body, request_type, body_opts, shared)
+      body(
+        prepared,
+        :request_body,
+        request_body,
+        request_type,
+        Map.put(body_opts, :head_unheld, request_unheld(exchange, request_body)),
+        shared
+      )
 
     shared = keep_request_body(shared, prepared, request_body, request_body_result)
 
@@ -597,7 +609,20 @@ defmodule ReactiveProxy.Pipelines.Preview do
         else: response_input(exchange, source)
 
     content_type = side_content_type(prepared, exchange, tenant_id, side, source)
-    result = body(prepared, phase, stored, content_type, body_options(tenant_id, opts))
+
+    head_unheld =
+      case {side, source} do
+        {:request, _source} -> request_unheld(exchange, stored)
+        {:response, :recorded} -> response_unheld(exchange)
+        {:response, {:played, played}} -> played_unheld(played)
+      end
+
+    body_opts =
+      tenant_id
+      |> body_options(opts)
+      |> Map.put(:head_unheld, head_unheld)
+
+    result = body(prepared, phase, stored, content_type, body_opts)
     {stored, content_type, result}
   end
 
@@ -1373,12 +1398,21 @@ defmodule ReactiveProxy.Pipelines.Preview do
        when kind in [:fail_closed, :no_upstream],
        do: {answer_body(answer), shared}
 
-  defp response_body(prepared, _exchange, {:played, _played}, input, type, opts, shared),
-    do: body(prepared, :response_body, input, type, opts, shared)
+  defp response_body(prepared, _exchange, {:played, played}, input, type, opts, shared),
+    do:
+      body(
+        prepared,
+        :response_body,
+        input,
+        type,
+        Map.put(opts, :head_unheld, played_unheld(played)),
+        shared
+      )
 
   defp response_body(prepared, _exchange, {:respond, %{body: <<>>}}, _input, type, opts, shared) do
     stored = {:error, "the answer has no body"}
-    body(prepared, :response_body, stored, type, Map.put(opts, :bodiless?, true), shared)
+    opts = Map.merge(opts, %{bodiless?: true, head_unheld: Unheld.no_body(:response)})
+    body(prepared, :response_body, stored, type, opts, shared)
   end
 
   defp response_body(prepared, _exchange, {:respond, answer}, _input, type, opts, shared) do
@@ -1387,7 +1421,12 @@ defmodule ReactiveProxy.Pipelines.Preview do
   end
 
   defp response_body(prepared, exchange, :recorded, input, type, opts, shared) do
-    opts = Map.put(opts, :bodiless?, bodiless_response?(exchange))
+    opts =
+      Map.merge(opts, %{
+        bodiless?: bodiless_response?(exchange),
+        head_unheld: response_unheld(exchange)
+      })
+
     {result, shared} = body(prepared, :response_body, input, type, opts, shared)
     {result || recorded_answer_body(exchange, input), shared}
   end
@@ -1486,6 +1525,61 @@ defmodule ReactiveProxy.Pipelines.Preview do
   defp bodiless_response?(exchange) do
     status = Map.get(exchange, :status_code)
     Map.get(exchange, :method) == "HEAD" or status in [204, 304] or status in 100..199
+  end
+
+  # Why traffic would not hold the recorded request's body, from its head,
+  # as the codecs tell it (`BodyRewrite.Unheld`): a request that has none.
+  # nil when it has one, or when what it had was not recorded.
+  defp request_unheld(exchange, stored) do
+    headers =
+      case OriginalRequest.of_exchange(exchange) do
+        %{headers: headers} when is_map(headers) -> headers
+        _ -> Map.get(exchange, :request_headers) || %{}
+      end
+
+    has_body? =
+      match?({:ok, <<_, _::binary>>}, stored) or
+        (Map.get(exchange, :request_body_size) || 0) > 0 or
+        header(headers, "transfer-encoding") != nil or
+        declared_length(header(headers, "content-length")) > 0
+
+    if has_body?, do: nil, else: Unheld.no_body(:request)
+  end
+
+  defp declared_length(nil), do: 0
+
+  defp declared_length(value) do
+    case Integer.parse(String.trim(to_string(value))) do
+      {n, ""} -> n
+      _ -> 0
+    end
+  end
+
+  # Why traffic would not hold the recorded response's body, from its head
+  # (`BodyRewrite.Unheld`): none by the protocol, a 206, an event stream, a
+  # coding the proxy cannot decode; nil otherwise.
+  defp response_unheld(exchange) do
+    headers =
+      OriginalResponse.headers_of_exchange(exchange) || Map.get(exchange, :response_headers) ||
+        %{}
+
+    head_unheld(bodiless_response?(exchange), Map.get(exchange, :status_code), headers)
+  end
+
+  defp played_unheld(played) do
+    headers = Map.new(played.headers)
+    head_unheld(played.status in [204, 304] or played.status in 100..199, played.status, headers)
+  end
+
+  defp head_unheld(true, _status, _headers), do: Unheld.no_body(:response)
+  defp head_unheld(_bodiless?, 206, _headers), do: Unheld.partial()
+
+  defp head_unheld(_bodiless?, _status, headers) do
+    content_type = header(headers, "content-type")
+
+    if String.starts_with?(String.downcase(to_string(content_type || "")), "text/event-stream"),
+      do: Unheld.event_stream(content_type),
+      else: BodyRewrite.undecodable_coding(header(headers, "content-encoding"))
   end
 
   # The response head as the response body steps left it (a header they
@@ -1595,17 +1689,48 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   # A body phase within the shared exchange: `{result, shared}`, the
   # exchange as the steps left it (as it was when they did not run).
+  #
+  # What traffic would not hold is not held here either, in the codecs'
+  # order (`BodyRewrite.unheld/5`, which refuses a refusing pipeline's body
+  # steps): a message without a body, the tenant's body transformations
+  # off, then what the recorded head says (a 206, an event stream, a coding
+  # the proxy cannot decode). A body the recording does not give in full
+  # is a gap of the preview's own, never of traffic's: it is not previewed
+  # and refuses nothing.
   defp body(prepared, phase, stored, content_type, opts, shared) do
+    head_unheld = Map.get(opts, :head_unheld)
+
     cond do
       not Runner.needs_phase?([prepared], phase) ->
         {nil, shared}
 
+      match?(%Unheld{kind: :absent}, head_unheld) ->
+        unheld_body(prepared, phase, head_unheld, content_type, shared)
+
       not opts.enabled? ->
-        reason = "body transformations are off for this tenant"
-        without_body(prepared, phase, reason, content_type, opts, shared)
+        unheld_body(prepared, phase, Unheld.transformations_off(), content_type, shared)
+
+      head_unheld != nil ->
+        unheld_body(prepared, phase, head_unheld, content_type, shared)
 
       true ->
         run_body(prepared, phase, stored, content_type, opts, shared)
+    end
+  end
+
+  # A body traffic would not hold: the phase as the codecs run it
+  # (`BodyRewrite.unheld/5`), shown as `%{unheld: reason, outcomes, stop}`,
+  # or `{:skipped, reason}` when no step had to run.
+  defp unheld_body(prepared, phase, %Unheld{} = unheld, content_type, shared) do
+    side = if phase == :request_body, do: :request, else: :response
+
+    case BodyRewrite.unheld([prepared], side, unheld, content_type, shared) do
+      {:skip, reason} ->
+        {{:skipped, reason}, shared}
+
+      {:unchanged, [outcomes], new_shared} ->
+        stop = new_shared |> Runner.stop() |> refused_stop()
+        {%{unheld: unheld.reason, outcomes: outcomes, stop: stop}, new_shared}
     end
   end
 
@@ -1643,9 +1768,16 @@ defmodule ReactiveProxy.Pipelines.Preview do
         {%{unheld: over_hold(hold, "recorded body is"), outcomes: outcomes, stop: stop},
          new_shared}
 
+      # Over the tenant's cap: traffic does not hold it, so a refusing
+      # pipeline's body steps fail (`BodyRewrite.unheld/5`).
       true ->
-        reason = over_hold(hold, "recorded body is")
-        without_body(prepared, phase, reason, content_type, opts, shared)
+        case unheld_body(prepared, phase, Unheld.over_hold(hold, side), content_type, shared) do
+          {%{} = result, new_shared} ->
+            {%{result | unheld: over_hold(hold, "recorded body is")}, new_shared}
+
+          {{:skipped, _reason}, new_shared} ->
+            {{:skipped, over_hold(hold, "recorded body is")}, new_shared}
+        end
     end
   end
 
@@ -1676,10 +1808,14 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   defp sampled_note(sampled), do: " (on a sample: #{BodySample.describe(sampled)})"
 
+  # A step of a refusing pipeline that leaves a body over the cap fails as
+  # on traffic (`Runner.run_body/6`'s `cap:`); a bypassing pipeline's result
+  # over it is shown as not previewed, since traffic sends the original.
   defp held_body(prepared, phase, body, content_type, hold, shared) do
     cap = BodyRewrite.cap_bytes(hold)
+    run_cap = if is_integer(cap), do: cap
 
-    case Runner.run_body([prepared], phase, body, content_type, shared) do
+    case Runner.run_body([prepared], phase, body, content_type, shared, cap: run_cap) do
       %{body: new_body} when byte_size(new_body) > cap ->
         {{:skipped, over_hold(hold, "rewritten body would be")}, shared}
 

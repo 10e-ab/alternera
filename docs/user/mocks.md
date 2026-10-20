@@ -135,7 +135,12 @@ an upstream body —
 a body within the **Body inspection cap**, not a `206`, an event stream
 or the answer to a `HEAD`. A compressed answer is decompressed, rewritten and
 compressed again, and the client is told the new length. The status and
-the response delay are the mock's.
+the response delay are the mock's. When the body cannot be held (body
+transformations off, over the cap, an event stream, a `206`), a
+pipeline set to Refuse fails its body step, and its On error's answer,
+or the fail-closed `502`, goes to the client in place of the mock's
+([When the body cannot be held](pipelines.md#when-the-body-cannot-be-held));
+so does a Respond or Fail step that answers or fails after a body step.
 
 The exchange shows the mock's own body as the response body and the
 rewritten one beside it, and the headers before the steps, as for an

@@ -30,6 +30,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   require Logger
 
   alias Plug.Conn.Status
+  alias ReactiveProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias ReactiveProxy.Proxy.Streaming.Bridge.{HeaderTranslator, TrailerTranslator}
 
   alias ReactiveProxy.Proxy.Streaming.{
@@ -2124,7 +2125,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       {:error, :spool_failed, recovered} when is_binary(recovered) ->
         held = byte_size(recovered) - byte_size(bytes)
         <<prefix::binary-size(^held), _::binary>> = recovered
-        sb = %{sb | spool: nil, buf: [prefix], skip_reason: "spool failed"}
+        sb = %{sb | spool: nil, buf: [prefix], skip_reason: Unheld.spool_failed()}
         spy_flush_over_cap(state, bytes, end_stream?, sb, new_size)
 
       {:error, :spool_failed, nil} ->
@@ -2189,13 +2190,13 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         refused_response(state, state.response_rewrite, hold, sb.h1_headers)
 
       skip_reason ->
-        reason = skip_reason || BodyRewrite.over_body_reason(hold || sb.cap)
-        Logger.info("[H1ToH2Translator] response body not held: #{reason}")
+        unheld = skip_reason || Unheld.over_hold(hold || sb.cap, :response)
+        Logger.info("[H1ToH2Translator] response body not held: #{unheld.reason}")
 
         response_without_body(
           state,
           state.response_rewrite,
-          reason,
+          unheld,
           sb.h1_headers,
           &BodyRewrite.unheld/5
         )
@@ -2425,20 +2426,20 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
             state
 
           # Nothing to check; only a Respond or Fail after a body step runs.
-          "response has no body" = reason ->
+          %Unheld{kind: :absent} = unheld ->
             response_without_body(
               state,
               transformations,
-              reason,
+              unheld,
               h1_headers,
               &BodyRewrite.bodiless/5
             )
 
-          reason ->
+          unheld ->
             response_without_body(
               state,
               transformations,
-              reason,
+              unheld,
               h1_headers,
               &BodyRewrite.unheld/5
             )
@@ -2478,7 +2479,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         response_without_body(
           state,
           transformations,
-          BodyRewrite.budget_reason(),
+          Unheld.budget(),
           h1_headers,
           &BodyRewrite.unheld/5
         )
@@ -2535,26 +2536,32 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     end
   end
 
-  # Why a response is not rewritten, `:interim` for a 1xx head (the final
-  # response follows and decides), or nil.
+  # Why a response is not rewritten (`BodyRewrite.Unheld`), `:interim` for
+  # a 1xx head (the final response follows and decides), or nil. A response
+  # without a body comes before the setting: it has nothing to hold and is
+  # never refused.
   defp response_rewrite_skip(state, status, h1_headers, end_stream?) do
     {method, _target, _version} = state.request_line
 
     cond do
-      not ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) ->
-        "body transformations are off for this tenant"
-
       status in 100..199 ->
         :interim
 
       end_stream? or String.upcase(method) == "HEAD" or status in [204, 304] ->
-        "response has no body"
+        Unheld.no_body(:response)
+
+      not ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) ->
+        Unheld.transformations_off()
 
       status == 206 ->
-        "partial content"
+        Unheld.partial()
 
       event_stream?(h1_headers) ->
-        "event stream"
+        Unheld.event_stream(
+          Enum.find_value(h1_headers, fn {k, v} ->
+            if String.downcase(to_string(k)) == "content-type", do: to_string(v)
+          end)
+        )
 
       true ->
         nil

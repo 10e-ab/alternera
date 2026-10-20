@@ -380,8 +380,22 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
       assert :zlib.gunzip(body) == "hello!"
     end
 
-    test "body transformations off: the mock's body goes out as stored", ctx do
+    test "body transformations off, with Refuse: the mock's response body step fails, 502",
+         ctx do
       response_steps(ctx.tenant, [body_op("json_set", %{"field" => "b", "value" => "2"})])
+      create_mock(ctx.tenant)
+
+      {head, body} = h1_fetch(ctx.tenant, ctx.authority)
+      assert head =~ ~r/^HTTP\/1.1 502/
+      assert body == ~s({"error":"pipeline_failed"})
+    end
+
+    test "body transformations off, with Bypass: the mock's body goes out as stored", ctx do
+      create_pipeline(ctx.tenant, %{
+        response_transformations: [body_op("json_set", %{"field" => "b", "value" => "2"})],
+        over_limit: "bypass"
+      })
+
       create_mock(ctx.tenant)
 
       assert {_head, ~s({"a":1})} = h1_fetch(ctx.tenant, ctx.authority)
@@ -412,6 +426,14 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
   end
 
   describe "H2" do
+    test "body transformations off, with Refuse: the mock's response body step fails, 502",
+         ctx do
+      response_steps(ctx.tenant, [body_op("json_set", %{"field" => "b", "value" => "2"})])
+      create_mock(ctx.tenant)
+
+      assert {"502", _headers, ~s({"error":"pipeline_failed"})} = h2_fetch(ctx)
+    end
+
     test "a Script's second value replaces the mock's content type", ctx do
       script_steps(ctx.tenant, @shout)
       allow_transformations(ctx.tenant)

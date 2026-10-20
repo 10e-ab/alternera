@@ -46,6 +46,8 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteSpoolTest do
     ]
   end
 
+  defp bypassing(pipelines), do: Enum.map(pipelines, &Map.put(&1, :over_limit, "bypass"))
+
   defp hold(cap) do
     %{
       cap: cap,
@@ -115,10 +117,19 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteSpoolTest do
     assert decoded_files() == []
   end
 
-  test "a body that decodes past the cap is skipped, its spool removed", %{scratch: scratch} do
+  test "a body that decodes past the cap is not held, its spool removed", %{scratch: scratch} do
     entity = file_body(scratch, :zlib.gzip(:binary.copy("a", 50_000)))
 
     assert {:skip, "body over the cap"} =
+             BodyRewrite.rewrite(
+               entity,
+               "gzip",
+               hold(10_000),
+               bypassing(pipelines(@append)),
+               :request
+             )
+
+    assert {:unchanged, [[%{error_type: "body_too_large"}]]} =
              BodyRewrite.rewrite(entity, "gzip", hold(10_000), pipelines(@append), :request)
 
     assert decoded_files() == []
@@ -129,6 +140,15 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteSpoolTest do
     entity = file_body(scratch, binary_part(gzipped, 0, div(byte_size(gzipped), 2)))
 
     assert {:skip, "body cannot be decoded" <> _} =
+             BodyRewrite.rewrite(
+               entity,
+               "gzip",
+               hold(100_000),
+               bypassing(pipelines(@append)),
+               :request
+             )
+
+    assert {:unchanged, [[%{error_type: "body_unavailable"}]]} =
              BodyRewrite.rewrite(entity, "gzip", hold(100_000), pipelines(@append), :request)
 
     assert decoded_files() == []

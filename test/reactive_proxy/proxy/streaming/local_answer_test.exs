@@ -44,6 +44,11 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswerTest do
       assert {:fail_closed, %{status: 502}} = LocalAnswer.for_stop(stop)
     end
 
+    test "an unanswered body_unavailable fails closed 502 on either side" do
+      stop = %{status: :error, error: %{type: "body_unavailable", status: 502}}
+      assert {:fail_closed, %{status: 502}} = LocalAnswer.for_stop(stop)
+    end
+
     test "another error's status does not reach the wire" do
       stop = %{status: :error, error: %{type: "failed", status: 418}}
       assert {:fail_closed, %{status: 502}} = LocalAnswer.for_stop(stop)

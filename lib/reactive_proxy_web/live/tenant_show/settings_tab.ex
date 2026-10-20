@@ -25,6 +25,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   alias Ash.Resource.Info, as: ResourceInfo
   alias ReactiveProxy.Accounts.EffectiveRole
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.BodySteps
   alias ReactiveProxy.Proxy.PoolManager
   alias ReactiveProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder}
   alias ReactiveProxy.Search.MaskedSearch
@@ -131,6 +133,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       |> assign(:defaults, all_defaults)
       |> assign(:assistant_filled, nil)
       |> assign(:assistant_refs, MapSet.new())
+      |> assign(:body_off_confirm, nil)
 
     {:ok, socket}
   end
@@ -257,6 +260,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
         |> assign(:editing_section, section)
         |> assign(:form_data, form_data)
         |> assign(:error, nil)
+        |> assign(:body_off_confirm, nil)
         |> assign(:masking_access, masking_access?())
 
       {:noreply, socket}
@@ -270,6 +274,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       |> assign(:editing_section, nil)
       |> assign(:form_data, %{})
       |> assign(:error, nil)
+      |> assign(:body_off_confirm, nil)
 
     {:noreply, socket}
   end
@@ -299,11 +304,41 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     current_user = socket.assigns.current_user
     section = socket.assigns.editing_section
 
-    if pro_only_section?(section) and not section_feature_enabled?(section) do
-      {:noreply, assign(socket, :error, "This feature requires a PRO license")}
-    else
-      save_section(socket, tenant, current_user, section, form_params)
+    cond do
+      pro_only_section?(section) and not section_feature_enabled?(section) ->
+        {:noreply, assign(socket, :error, "This feature requires a PRO license")}
+
+      turns_body_transformations_off?(section, tenant, form_params) ->
+        confirm_body_transformations_off(socket, tenant, current_user, section, form_params)
+
+      true ->
+        save_section(socket, tenant, current_user, section, form_params)
     end
+  end
+
+  # The confirmation's Turn off: the save the dialog held back, as submitted.
+  def handle_event("confirm_body_transformations_off", _params, socket) do
+    case socket.assigns.body_off_confirm do
+      %{section: section, params: form_params} ->
+        socket = assign(socket, :body_off_confirm, nil)
+
+        save_section(
+          socket,
+          socket.assigns.tenant,
+          socket.assigns.current_user,
+          section,
+          form_params
+        )
+
+      nil ->
+        {:noreply, socket}
+    end
+  end
+
+  # The confirmation's Cancel (or Escape, or the backdrop): nothing is saved
+  # and the form keeps what was typed into it.
+  def handle_event("cancel_body_transformations_off", _params, socket) do
+    {:noreply, assign(socket, :body_off_confirm, nil)}
   end
 
   # A write that moves a gated field back to its free-tier default is never
@@ -408,6 +443,64 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
         Logger.warning("Invalid section requested for load_defaults: #{inspect(section)}")
         {:noreply, assign(socket, :error, "Invalid section")}
     end
+  end
+
+  # A Proxy Settings save that turns body transformations off while the
+  # tenant has them on: no body step runs after it, so the save asks first.
+  defp turns_body_transformations_off?("proxy", tenant, form_params) do
+    tenant.body_transformations_enabled == true and
+      form_params["body_transformations_enabled"] != "true"
+  end
+
+  defp turns_body_transformations_off?(_section, _tenant, _form_params), do: false
+
+  # Holds the save and opens the confirmation when an enabled pipeline has a
+  # body step that holds a body; saves at once when none has. A failed read
+  # still asks, saying the pipelines could not be listed.
+  defp confirm_body_transformations_off(socket, tenant, current_user, section, form_params) do
+    case Pipelines.list_enabled_pipelines_by_tenant(tenant.id,
+           actor: current_user,
+           tenant: tenant.id
+         ) do
+      {:ok, pipelines} ->
+        affected = BodySteps.would_affect(tenant.id, pipelines)
+
+        if map_size(affected) == 0 do
+          save_section(socket, tenant, current_user, section, form_params)
+        else
+          {:noreply,
+           assign(socket, :body_off_confirm, %{
+             section: section,
+             params: form_params,
+             refuse: affected_pipelines(pipelines, affected, :refuse),
+             bypass: affected_pipelines(pipelines, affected, :bypass),
+             list_failed?: false
+           })}
+        end
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read the pipelines of tenant #{tenant.id} before turning body " <>
+            "transformations off: #{inspect(error)}"
+        )
+
+        {:noreply,
+         assign(socket, :body_off_confirm, %{
+           section: section,
+           params: form_params,
+           refuse: [],
+           bypass: [],
+           list_failed?: true
+         })}
+    end
+  end
+
+  # `{id, name}` of each pipeline with `effect`, in the read's order.
+  defp affected_pipelines(pipelines, affected, effect) do
+    for pipeline <- pipelines,
+        id = to_string(pipeline.id),
+        Map.get(affected, id) == effect,
+        do: {id, pipeline.name}
   end
 
   defp save_section(socket, tenant, current_user, section, form_params) do

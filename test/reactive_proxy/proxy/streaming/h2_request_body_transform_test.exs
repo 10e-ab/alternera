@@ -266,13 +266,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
     end
   end
 
-  test "body transformations off: the body goes through untouched", ctx do
+  test "body transformations off, with Bypass: the body goes through untouched", ctx do
+    create_pipeline(
+      ctx.tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"})],
+      %{over_limit: "bypass"}
+    )
+
+    assert {"200", "upstream"} = post(ctx.tenant, ctx.authority, "/orders", "hello")
+    assert upstream_hit().body == "hello"
+  end
+
+  test "body transformations off, with Refuse: the request fails closed 502", ctx do
     create_pipeline(ctx.tenant, [path_condition("/orders")], [
       body_op("append", %{"value" => "!"})
     ])
 
-    assert {"200", "upstream"} = post(ctx.tenant, ctx.authority, "/orders", "hello")
-    assert upstream_hit().body == "hello"
+    assert {"502", ~s({"error":"pipeline_failed"})} =
+             post(ctx.tenant, ctx.authority, "/orders", "hello")
+
+    refute_receive {:upstream_hit, _}, 100
   end
 
   test "a text transformation reaches the upstream with its new length", ctx do
@@ -306,17 +320,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
     assert :zlib.gunzip(hit.body) == ~s({"kind":"new"})
   end
 
-  test "a body over the cap goes through untouched", ctx do
-    create_pipeline(ctx.tenant, [path_condition("/orders")], [
-      body_op("append", %{"value" => "!"}),
-      @holds
-    ])
+  test "with Bypass, a body over the cap goes through untouched", ctx do
+    create_pipeline(
+      ctx.tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"}), @holds],
+      %{over_limit: "bypass"}
+    )
 
     allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
     body = String.duplicate("x", 32)
 
     assert {"200", "upstream"} = post(ctx.tenant, ctx.authority, "/orders", body)
     assert upstream_hit().body == body
+  end
+
+  test "with Refuse, a body over the tenant's cap is answered 413", ctx do
+    create_pipeline(ctx.tenant, [path_condition("/orders")], [
+      body_op("append", %{"value" => "!"}),
+      @holds
+    ])
+
+    allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
+
+    assert {"413", ~s({"error":"pipeline_failed"})} =
+             post(ctx.tenant, ctx.authority, "/orders", String.duplicate("x", 32))
   end
 
   test "a body over the tenant's cap but under a pipeline's limit is rewritten", ctx do

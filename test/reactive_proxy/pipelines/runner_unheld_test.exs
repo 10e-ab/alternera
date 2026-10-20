@@ -161,6 +161,35 @@ defmodule ReactiveProxy.Pipelines.RunnerUnheldTest do
       assert Runner.stop(result.exchange) == nil
     end
 
+    test "a body not held for another reason fails with the refusal's type and status" do
+      pipelines = [prepared_as("p", %{on_send: [@append]})]
+
+      result =
+        Runner.run_body(pipelines, :response_body, <<>>, nil, nil,
+          unheld: "body transformations are off for this tenant",
+          refused: %{
+            type: "body_unavailable",
+            message: "body transformations are off for this tenant",
+            status: 502,
+            pipelines: ["p"]
+          }
+        )
+
+      assert result.error.type == "body_unavailable"
+      assert result.error.status == 502
+      assert result.error.message =~ "body transformations are off"
+      assert [[%{outcome: :failed, error_type: "body_unavailable"}]] = result.outcomes
+    end
+
+    test "a Respond after the refusing pipeline's body step is not refused" do
+      append = Map.put(@append, "on_error", "continue")
+      pipelines = [prepared_as("p", %{on_receive: [append, @respond]})]
+      result = Runner.run_body(pipelines, :request_body, <<>>, nil, nil, refusal(["p"]))
+
+      assert [[%{outcome: :failed}, %{outcome: :responded}]] = result.outcomes
+      assert %{status: :respond} = Runner.stop(result.exchange)
+    end
+
     test "under continue, each body step of the refusing pipeline fails and the walk goes on" do
       append = Map.put(@append, "on_error", "continue")
       pipelines = [prepared_as("p", %{on_receive: [append, append]})]
@@ -169,6 +198,72 @@ defmodule ReactiveProxy.Pipelines.RunnerUnheldTest do
       assert result.status == :cont
       assert [[%{outcome: :failed}, %{outcome: :failed}]] = result.outcomes
       assert Runner.stop(result.exchange) == nil
+    end
+  end
+
+  describe "holds_body?/2 and holding_body_steps?/2" do
+    test "a body step holds its side's body; Respond, Fail and head steps do not" do
+      assert Runner.holding_body_steps?([prepared(:on_receive, [@append])], :request_body)
+      refute Runner.holding_body_steps?([prepared(:on_receive, [@append])], :response_body)
+      assert Runner.holding_body_steps?([prepared(:on_send, [@validate])], :response_body)
+      refute Runner.holding_body_steps?([prepared(:on_receive, [@respond])], :request_body)
+      refute Runner.holding_body_steps?([prepared(:on_receive, [@fail])], :request_body)
+    end
+
+    test "a Respond placed in the body phase after a body step does not hold the body" do
+      pipeline = prepared(:on_receive, [@append, @respond])
+      [append, respond] = Runner.section_steps(pipeline, :request_body)
+
+      assert Runner.holds_body?(append, :request_body)
+      refute Runner.holds_body?(respond, :request_body)
+    end
+  end
+
+  describe "run_body/6 with cap:" do
+    defp grow(value),
+      do: %{
+        "plugin" => "transform",
+        "settings" => %{"actions" => [%{"action" => "append", "value" => value}]}
+      }
+
+    defp capped(over_limit, steps) do
+      Runner.prepare_pipeline(
+        %{
+          id: "p",
+          name: "p",
+          on_receive: steps,
+          on_send: [],
+          on_error: [],
+          over_limit: over_limit
+        },
+        %{tenant_id: "t", pipeline_id: "p", pipeline_name: "p"}
+      )
+    end
+
+    test "a refusing pipeline's step that leaves a body over the cap fails body_too_large" do
+      pipelines = [capped("refuse", [grow("0123456789")])]
+      result = Runner.run_body(pipelines, :request_body, "abc", nil, nil, cap: 8)
+
+      assert result.error.type == "body_too_large"
+      assert result.error.status == 413
+      assert result.error.message =~ "over the 8-byte cap"
+      assert [[%{outcome: :failed, error_type: "body_too_large"}]] = result.outcomes
+    end
+
+    test "a bypassing pipeline's step is not checked against the cap" do
+      pipelines = [capped("bypass", [grow("0123456789")])]
+      result = Runner.run_body(pipelines, :request_body, "abc", nil, nil, cap: 8)
+
+      assert result.status == :cont
+      assert result.body == "abc0123456789"
+    end
+
+    test "a body within the cap goes on" do
+      pipelines = [capped("refuse", [grow("!")])]
+      result = Runner.run_body(pipelines, :request_body, "abc", nil, nil, cap: 8)
+
+      assert result.status == :cont
+      assert result.body == "abc!"
     end
   end
 end

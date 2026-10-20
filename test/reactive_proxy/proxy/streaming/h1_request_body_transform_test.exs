@@ -220,6 +220,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
     end
   end
 
+  # A POST whose body steps are refused: the head and body of the answer.
+  defp refused_post(tenant, body) do
+    request(
+      tenant,
+      "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nContent-Length: #{byte_size(body)}\r\n" <>
+        "Connection: close\r\n\r\n" <> body,
+      full: true
+    )
+  end
+
   defp post(tenant, path, body) do
     request(
       tenant,
@@ -279,13 +289,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
   end
 
   describe "body transformations off (the default)" do
-    test "the body goes through untouched; the pipeline's other transformations apply", %{
-      tenant: tenant
-    } do
-      create_pipeline(tenant, [path_condition("/orders")], [
-        %{"type" => "headers", "add" => %{"x-pipelined" => "yes"}},
-        body_op("append", %{"value" => "!"})
-      ])
+    test "with Bypass the body goes through untouched; the pipeline's other transformations apply",
+         %{tenant: tenant} do
+      create_pipeline(
+        tenant,
+        [path_condition("/orders")],
+        [
+          %{"type" => "headers", "add" => %{"x-pipelined" => "yes"}},
+          body_op("append", %{"value" => "!"})
+        ],
+        %{over_limit: "bypass"}
+      )
 
       assert post(tenant, "/orders", "hello") == "upstream"
 
@@ -293,6 +307,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       assert head =~ "x-pipelined: yes"
       assert body == "hello"
       refute_receive {:buffered, _}, 50
+    end
+
+    test "with Refuse (the default) the body step fails body_unavailable and the request fails closed",
+         %{tenant: tenant} do
+      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+
+      {head, answer} = refused_post(tenant, "hello")
+
+      assert head =~ ~r/^HTTP\/1.1 502/
+      assert answer == ~s({"error":"pipeline_failed"})
+      refute_receive {:upstream_request, _}, 100
+
+      assert {%{"status" => "failed"}, summary, false} = await_body_outcome(tenant.id, :request)
+
+      assert [%{"request_body" => %{"outcome" => "failed", "error_type" => "body_unavailable"}}] =
+               summary["steps"]
+    end
+
+    test "a request without a body is not refused", %{tenant: tenant} do
+      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+
+      assert request(
+               tenant,
+               "GET /orders HTTP/1.1\r\nHost: {upstream}\r\nConnection: close\r\n\r\n"
+             ) == "upstream"
     end
   end
 
@@ -368,11 +407,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       assert :zlib.gunzip(body) == ~s({"keep":1})
     end
 
-    test "a body over the cap goes through untouched", %{tenant: tenant} do
-      create_pipeline(tenant, [path_condition("/orders")], [
-        body_op("append", %{"value" => "!"}),
-        @holds
-      ])
+    test "with Bypass, a body over the cap goes through untouched", %{tenant: tenant} do
+      create_pipeline(
+        tenant,
+        [path_condition("/orders")],
+        [body_op("append", %{"value" => "!"}), @holds],
+        %{over_limit: "bypass"}
+      )
 
       tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
       body = String.duplicate("x", 32)
@@ -382,6 +423,31 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       {head, forwarded} = split(upstream_request())
       assert forwarded == body
       assert declared_length(head) == 32
+    end
+
+    test "with Refuse, a body over the tenant's cap is answered 413 before it is read", %{
+      tenant: tenant
+    } do
+      create_pipeline(tenant, [path_condition("/orders")], [
+        body_op("append", %{"value" => "!"}),
+        @holds
+      ])
+
+      tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
+
+      {head, answer} = refused_post(tenant, String.duplicate("x", 32))
+
+      assert head =~ ~r/^HTTP\/1.1 413/
+      assert answer == ~s({"error":"pipeline_failed"})
+      refute_receive {:upstream_request, _}, 100
+
+      assert {%{"status" => "failed", "error" => message}, summary, false} =
+               await_body_outcome(tenant.id, :request)
+
+      assert message == "the request body is over the tenant's body inspection cap of 8 bytes"
+
+      assert [%{"request_body" => %{"outcome" => "failed", "error_type" => "body_too_large"}} | _] =
+               summary["steps"]
     end
 
     test "a body over the tenant's cap but under a pipeline's limit is rewritten", %{
@@ -548,13 +614,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       assert answer == "too big: body_too_large"
     end
 
-    test "a body the held-bytes budget cannot take goes through, recorded as such", %{
-      tenant: tenant
-    } do
-      create_pipeline(tenant, [path_condition("/orders")], [
-        body_op("append", %{"value" => "!"}),
-        @holds
-      ])
+    test "with Bypass, a body the held-bytes budget cannot take goes through, recorded as such",
+         %{tenant: tenant} do
+      create_pipeline(
+        tenant,
+        [path_condition("/orders")],
+        [body_op("append", %{"value" => "!"}), @holds],
+        %{over_limit: "bypass"}
+      )
 
       tenant = allow_transformations(tenant)
       with_held_bytes_limit(4)
@@ -615,10 +682,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       spool_storage()
     end
 
-    defp spooling_pipeline(tenant, transformations) do
+    defp spooling_pipeline(tenant, transformations, over_limit \\ "refuse") do
       create_pipeline(tenant, [path_condition("/orders")], transformations ++ [@holds], %{
         body_max_bytes: 1_048_576,
-        over_limit: "refuse"
+        over_limit: over_limit
       })
 
       allow_transformations(tenant, %{spool_threshold_bytes: 65_536})
@@ -779,11 +846,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       assert_no_held_files(scratch)
     end
 
-    test "a spool that cannot write bypasses the steps and sends the bytes untouched", %{
-      tenant: tenant,
-      scratch: scratch
-    } do
-      tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})])
+    test "with Bypass, a spool that cannot write bypasses the steps and sends the bytes untouched",
+         %{tenant: tenant, scratch: scratch} do
+      tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})], "bypass")
       break_storage(scratch)
       body = :binary.copy("x", 200_000)
 

@@ -1343,7 +1343,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     ~H"""
     <div id={@id} class="space-y-2 text-xs">
       <p id={"#{@id}-unheld"} class="text-amber-700 dark:text-amber-400">
-        No body to run on: {@body.unheld}. The steps that must still run did.
+        Not held: {@body.unheld}. {unheld_note(@body)}
       </p>
       <PipelineExecutionComponents.step_outcomes
         :if={@body.outcomes != []}
@@ -2073,6 +2073,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
 
   defp output_origin("recorded"), do: "from live traffic"
   defp output_origin(_run), do: "ran"
+
+  # What became of the body steps of a body traffic would not hold: refused
+  # by a pipeline whose Over the limit is Refuse (`BodyRewrite.unheld/5`),
+  # or skipped, with the steps that must run without a body run.
+  defp unheld_note(%{stop: %{error: %{type: type}}})
+       when type in ["body_too_large", "body_unavailable"],
+       do: "The pipeline refuses it: its body step fails with #{type}."
+
+  defp unheld_note(_body), do: "The body steps are skipped; the steps that must still run did."
 
   defp body_shown?(%{passed: _passed}), do: true
   defp body_shown?({:skipped, _reason}), do: true

@@ -352,9 +352,20 @@ give such a pipeline or test a method, host and path that are as narrow as
 possible.
 
 **Allow body transformations** is off by default, and it is the more
-expensive of the two. While it is off, a pipeline's body transformations are
-skipped, every body streams as it arrives, and the pipeline's other
-transformations still apply. While it is on, a request or response that
+expensive of the two. While it is off, no pipeline body step runs: a
+pipeline whose [Over the limit](pipelines.md#body-size) is Refuse (the
+default) fails its first body step with `body_unavailable`, so its On
+error answers or the exchange fails closed, and one set to Bypass skips
+its body steps and lets every body stream as it arrives
+([When the body cannot be held](pipelines.md#when-the-body-cannot-be-held)).
+The pipelines' other transformations still apply. Saving the card with
+the box unticked while it was ticked asks first when an enabled pipeline
+has a body step: the dialog lists the pipelines whose body steps will
+fail (Over the limit: Refuse) and those that will skip them (Bypass),
+each linking to its editor. **Turn off** saves the card, **Cancel**
+saves nothing and leaves the form as you edited it. Disabled pipelines
+do not run and are not listed; with no pipeline to list, the card saves
+at once. While it is on, a request or response that
 a pipeline with a body transformation applies to is held, up to
 the body inspection cap or the pipeline's own body limit, in memory up
 to the spool threshold and on disk past it, decoded (gzip, deflate, br, zstd), rewritten,
@@ -393,7 +404,8 @@ It limits four things:
 - the largest request or response body a pipeline's body transformations
   rewrite, decoded size included, unless the pipeline's own
   [body limit](pipelines.md#body-size) is larger; a body over the cap
-  that no limit covers goes through untouched.
+  fails the body steps of a pipeline set to Refuse with `body_too_large`
+  and goes through untouched for one set to Bypass.
 
 Emptying the box writes the default back. A value of 0 or less does not
 turn the cap off: the inline storage threshold is used in its place.

@@ -546,11 +546,16 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     pipeline's "body_max_bytes" raises that for the exchanges it matches
     (0 is no limit); the largest among the matched pipelines applies. Past
     the tenant's spool threshold a held body is written to disk while the
-    steps run; each step still gets it whole, in memory. Over the limit,
-    "over_limit": "refuse" (default) fails the body phase with
-    body_too_large (413 for a request body, 502 for a response body; a
-    catch or On error can answer instead), "bypass" sends the body on
-    untouched; a limit above 16 MiB must refuse. A body step whose working memory passes its limit fails with
+    steps run; each step still gets it whole, in memory. "over_limit"
+    says what the body steps do with a body the proxy cannot hold, over
+    the limit or the tenant's cap or for any other reason (body
+    transformations off, a coding it cannot decode, an event stream, a
+    206): "refuse" (default) fails the first body step the walk reaches
+    with body_too_large for a size (413 for a request body, 502 for a
+    response body) or body_unavailable otherwise (502), which a catch or
+    On error can answer; "bypass" skips the body steps and sends the body
+    on untouched; a limit above 16 MiB must refuse. A message without a
+    body (a request without one, HEAD/204/304) is never refused. A body step whose working memory passes its limit fails with
     memory_limit. A side whose body steps all stream (a Transform step on
     its own body with only append, prepend and replace) is not held: the
     body passes through as it arrives, re-framed (chunked on HTTP/1.1, no
@@ -703,10 +708,13 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     tenant has body_transformations_enabled on, and then cost something:
     the request or response is held in memory, up to
     body_inspect_max_bytes, decoded, rewritten, re-compressed with its own
-    coding and sent with a new Content-Length. A body over that cap, a
-    coding the proxy cannot decode, a 206, a HEAD/204/304 or
-    text/event-stream response, or a request without a body is forwarded
-    untouched. Tests and the recording see the body as the client or
+    coding and sent with a new Content-Length. With the setting off, a body
+    over that cap, a coding the proxy cannot decode, a 206 or a
+    text/event-stream response, a pipeline's body steps fail
+    (body_unavailable, body_too_large for a size) unless its over_limit is
+    bypass, which forwards the body untouched. A HEAD/204/304 response or
+    a request without a body is forwarded as it is, its body steps
+    skipped. Tests and the recording see the body as the client or
     upstream sent it.
     """
   end

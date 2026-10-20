@@ -88,6 +88,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     WebSocketUpgrade
   }
 
+  alias ReactiveProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias ReactiveProxy.Proxy.Streaming.Bridge.{H1ToH2Translator, HeaderTranslator}
 
   alias ReactiveProxy.Testing.{AutoMockDispatch, BodyMatch, TestExecutor}
@@ -1445,14 +1446,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         resolve_forward_call_body(state, parsed)
 
       pipelines ->
-        if ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) do
-          case stream_request(state, parsed, pipelines) do
-            {:stream, plan} -> {:ok, state, put_streamed_request(state, parsed, plan)}
-            {:hold, _reason} -> rewrite_request_body(state, parsed, pipelines)
-          end
-        else
-          reason = "body transformations are off for this tenant"
-          {:ok, state, unheld_request_body(parsed, pipelines, reason)}
+        cond do
+          # A request without a body has nothing to hold, whatever the
+          # setting: its body steps are skipped, never refused
+          # (`BodyRewrite.unheld/5`).
+          parsed.body_mode == :none ->
+            {:ok, state, unheld_request_body(parsed, pipelines, Unheld.no_body(:request))}
+
+          ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) ->
+            case stream_request(state, parsed, pipelines) do
+              {:stream, plan} -> {:ok, state, put_streamed_request(state, parsed, plan)}
+              {:hold, _reason} -> rewrite_request_body(state, parsed, pipelines)
+            end
+
+          true ->
+            {:ok, state, unheld_request_body(parsed, pipelines, Unheld.transformations_off())}
         end
     end
   end
@@ -1538,7 +1546,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         end
 
       {:error, :budget_exhausted} ->
-        {:ok, state, unheld_request_body(parsed, pipelines, BodyRewrite.budget_reason())}
+        {:ok, state, unheld_request_body(parsed, pipelines, Unheld.budget())}
     end
   end
 
@@ -1605,7 +1613,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         |> put_exchange(new_exchange)
 
       {:skip, reason} ->
-        skip_request_body_rewrite(parsed, reason)
+        skip_request_body_rewrite(parsed, nil, reason)
     end
   end
 
@@ -1677,34 +1685,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp resolve_forward_call_body(state, parsed), do: {:ok, state, parsed}
 
-  # A request body the forwarder did not hold for the steps (`reason`). A
+  # A request body the forwarder did not hold for the steps (`unheld`, a
+  # `BodyRewrite.Unheld`). A
   # step that requires it (Validate) fails instead of being skipped, and a
   # Respond or Fail placed after a body step answers or fails
   # (`BodyRewrite.unheld/5`); the caller then answers from the exchange's
   # stop. The connection closes after the answer, since the body may still
   # be on the socket, unread, unless the request has none.
-  defp unheld_request_body(parsed, pipelines, reason) do
+  defp unheld_request_body(parsed, pipelines, %Unheld{} = unheld) do
     content_type = header_value(parsed.headers, "content-type")
 
-    case BodyRewrite.unheld(pipelines, :request, reason, content_type, exchange_of(parsed)) do
+    case BodyRewrite.unheld(pipelines, :request, unheld, content_type, exchange_of(parsed)) do
       {:skip, reason} ->
-        skip_request_body_rewrite(parsed, reason)
+        skip_request_body_rewrite(parsed, unheld, reason)
 
       {:unchanged, outcomes, exchange} ->
         parsed
-        |> close_unless_bodiless(reason)
+        |> close_unless_bodiless(unheld)
         |> record_request_body_outcome({:unchanged, outcomes})
         |> put_exchange(exchange)
     end
   end
 
-  defp close_unless_bodiless(parsed, "request has no body"), do: parsed
-  defp close_unless_bodiless(parsed, _reason), do: %{parsed | keep_alive?: false}
+  defp close_unless_bodiless(parsed, %Unheld{kind: :absent}), do: parsed
+  defp close_unless_bodiless(parsed, _unheld), do: %{parsed | keep_alive?: false}
 
-  defp skip_request_body_rewrite(parsed, "request has no body" = reason),
+  defp skip_request_body_rewrite(parsed, %Unheld{kind: :absent}, reason),
     do: record_request_body_outcome(parsed, {:skipped, reason})
 
-  defp skip_request_body_rewrite(parsed, reason) do
+  defp skip_request_body_rewrite(parsed, _unheld, reason) do
     Logger.info(
       "[H1PoolForwarder] request body transformation skipped " <>
         "(#{parsed.method} #{parsed.host}): #{reason}"
@@ -1807,7 +1816,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # request without one a body (the H2 codec could not, without reframing
   # a stream the client already ended).
   defp read_request_entity(state, %{body_mode: :none}, _hold),
-    do: {:skip, state, "request has no body"}
+    do: {:skip, state, Unheld.no_body(:request)}
 
   defp read_request_entity(
          state,
@@ -1815,7 +1824,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
          %{cap: cap} = hold
        )
        when is_integer(n) and n > cap,
-       do: {:over_hold, state, BodyRewrite.over_body_reason(hold)}
+       do: {:over_hold, state, Unheld.over_hold(hold, :request)}
 
   # The body is read into a spool (`Proxy.BodySpool`): in memory up to the
   # exchange's spool threshold, past it in a file in the body storage
@@ -1845,12 +1854,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         prefix_raw = spooled_bytes(spool)
 
         {:over_hold, %{state | recv_buffer: prefix_raw <> state.recv_buffer},
-         BodyRewrite.over_body_reason(hold)}
+         Unheld.over_hold(hold, :request)}
 
       {:spool_failed, state, recovered} when is_binary(recovered) ->
         # The spool could not take the body; what was read goes back, and
         # the body streams on untouched.
-        {:skip, %{state | recv_buffer: recovered <> state.recv_buffer}, "spool failed"}
+        {:skip, %{state | recv_buffer: recovered <> state.recv_buffer}, Unheld.spool_failed()}
 
       {:spool_failed, state, nil} ->
         # Bytes written to the spool's file before it failed are lost: the
@@ -2705,7 +2714,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         label: "H1PoolForwarder"
       )
 
-    {Map.put(parsed, :metadata, meta), status, headers, served_body, mock_body}
+    # A response step that answered or failed (a body step refused for a
+    # body not held, a Respond or Fail after a body step) ends the mock's
+    # answer, as it ends an upstream's: its answer, or the fail-closed one,
+    # is what the client gets and what is recorded.
+    stop =
+      case meta do
+        %ExchangeMetadata{} -> Runner.stop(ExchangeMetadata.exchange(meta))
+        _none -> nil
+      end
+
+    case LocalAnswer.for_stop(stop) do
+      nil ->
+        {Map.put(parsed, :metadata, meta), status, headers, served_body, mock_body}
+
+      {_kind, answer} ->
+        {Map.put(parsed, :metadata, LocalAnswer.put_recording(meta, stop)), answer.status,
+         answer.headers, answer.body, answer.body}
+    end
   end
 
   # Drain the request body into a recording accumulator for a mock-served
@@ -8777,13 +8803,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         refused_response_body(parsed, pipelines, hold, resp_headers)
 
       {hold, pipelines} ->
-        reason = skip_reason || BodyRewrite.over_body_reason(hold)
+        unheld = skip_reason || Unheld.over_hold(hold, :response)
 
         Logger.info(
-          "[H1PoolForwarder] response body not held (#{parsed.method} #{parsed.host}): #{reason}"
+          "[H1PoolForwarder] response body not held (#{parsed.method} #{parsed.host}): " <>
+            unheld.reason
         )
 
-        unheld_response_body(parsed, pipelines, reason, resp_headers)
+        unheld_response_body(parsed, pipelines, unheld, resp_headers)
     end
   end
 
@@ -8836,7 +8863,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
          }}
 
       {:error, :spool_failed, recovered} when is_binary(recovered) ->
-        fold = %{fold | spool: nil, buf: [], skip_reason: "spool failed"}
+        fold = %{fold | spool: nil, buf: [], skip_reason: Unheld.spool_failed()}
         spy_overflow(state, parsed, resp_headers, status, recovered, fold)
 
       {:error, :spool_failed, nil} ->
@@ -9193,11 +9220,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
           # A response without a body by the protocol has nothing to check;
           # only a Respond or Fail after a body step runs.
-          "response has no body" = reason ->
-            {bodiless_response_body(parsed, pipelines, reason, resp_headers), []}
+          %Unheld{kind: :absent} = unheld ->
+            {bodiless_response_body(parsed, pipelines, unheld, resp_headers), []}
 
-          reason ->
-            {unheld_response_body(parsed, pipelines, reason, resp_headers), []}
+          unheld ->
+            {unheld_response_body(parsed, pipelines, unheld, resp_headers), []}
         end
     end
   end
@@ -9253,7 +9280,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
          pipelines}
 
       {:error, :budget_exhausted} ->
-        {unheld_response_body(parsed, pipelines, BodyRewrite.budget_reason(), resp_headers), []}
+        {unheld_response_body(parsed, pipelines, Unheld.budget(), resp_headers), []}
     end
   end
 
@@ -9269,19 +9296,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     |> settle_response_without_body(parsed)
   end
 
+  # Why the response body is not held (`BodyRewrite.Unheld`), or nil. A
+  # response without a body by the protocol comes first: it has nothing to
+  # hold, whatever the setting, and is never refused.
   defp response_skip_reason(state, parsed, conn, status, resp_headers) do
     cond do
-      not ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) ->
-        "body transformations are off for this tenant"
-
       not response_carries_body?(conn, status, parsed.method) ->
-        "response has no body"
+        Unheld.no_body(:response)
+
+      not ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) ->
+        Unheld.transformations_off()
 
       status == 206 ->
-        "partial content"
+        Unheld.partial()
 
       event_stream?(resp_headers) ->
-        "event stream"
+        Unheld.event_stream(header_value(resp_headers, "content-type"))
 
       true ->
         nil
@@ -9292,19 +9322,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # (Validate) fails instead of being skipped (`BodyRewrite.unheld/5`), and
   # `recv_phase_continue/7` answers from the exchange's stop before the
   # head goes out.
-  defp unheld_response_body(parsed, pipelines, reason, resp_headers) do
+  defp unheld_response_body(parsed, pipelines, %Unheld{} = unheld, resp_headers) do
     content_type = header_value(resp_headers, "content-type")
 
     pipelines
-    |> BodyRewrite.unheld(:response, reason, content_type, exchange_of(parsed))
+    |> BodyRewrite.unheld(:response, unheld, content_type, exchange_of(parsed))
     |> settle_response_without_body(parsed)
   end
 
-  defp bodiless_response_body(parsed, pipelines, reason, resp_headers) do
+  defp bodiless_response_body(parsed, pipelines, %Unheld{} = unheld, resp_headers) do
     content_type = header_value(resp_headers, "content-type")
 
     pipelines
-    |> BodyRewrite.bodiless(:response, reason, content_type, exchange_of(parsed))
+    |> BodyRewrite.bodiless(:response, unheld.reason, content_type, exchange_of(parsed))
     |> settle_response_without_body(parsed)
   end
 

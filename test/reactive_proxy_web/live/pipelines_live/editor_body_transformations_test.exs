@@ -40,11 +40,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
 
   # A pipeline with a request Transform step in Before, Upstream in
   # Implementation and a response Transform step in After, holding the lists `by_side` names.
-  defp create_pipeline(tenant, by_side) do
+  # `extra` adds pipeline attributes (`body_max_bytes`, `over_limit`).
+  defp create_pipeline(tenant, by_side, extra \\ %{}) do
     Pipeline
     |> Ash.Changeset.for_create(
       :create,
-      PipelineFactory.to_flow(%{
+      %{
         tenant_id: tenant.id,
         name: "Body Tx Pipeline #{System.unique_integer([:positive])}",
         host_pattern: "api.example.com",
@@ -62,7 +63,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
             "settings" => %{"actions" => Map.get(by_side, "response", [])}
           }
         ]
-      }),
+      }
+      |> Map.merge(extra)
+      |> PipelineFactory.to_flow(),
       authorize?: false,
       tenant: tenant.id
     )
@@ -329,10 +332,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       end
     end
 
-    test "with body transformations off, says they are skipped and links to the setting", %{
-      conn: conn,
-      tenant: tenant
-    } do
+    test "with body transformations off and Refuse, says the body steps fail and links to the setting",
+         %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{"response" => [@append]})
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
@@ -341,7 +342,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
 
       note = view |> element("#pipeline-step-after-0-body-transformation-off-note") |> render()
       assert note =~ "Body transformations are off for this tenant"
-      assert note =~ "skipped"
+      assert note =~ "body steps fail with body_unavailable (Over the limit: Refuse)"
       assert note =~ "Allow body transformations"
 
       assert has_element?(
@@ -366,6 +367,31 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       assert has_element?(view, "#pipeline-step-after-0-body-transformation-off-note")
     end
 
+    test "with Bypass, says the body steps are skipped", %{conn: conn, tenant: tenant} do
+      pipeline = create_pipeline(tenant, %{"request" => [@append]}, %{over_limit: "bypass"})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      note = view |> element("#pipeline-step-before-0-body-transformation-off-note") |> render()
+
+      assert note =~
+               "body steps are skipped and the body goes on unchanged (Over the limit: Bypass)"
+
+      refute note =~ "body_unavailable"
+    end
+
+    test "follows the Over the limit select before it is saved", %{conn: conn, tenant: tenant} do
+      pipeline = create_pipeline(tenant, %{"request" => [@append]})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      view
+      |> form("#pipeline-editor-form", %{"pipeline" => %{"over_limit" => "bypass"}})
+      |> render_change()
+
+      assert view
+             |> element("#pipeline-step-before-0-body-transformation-off-note")
+             |> render() =~ "(Over the limit: Bypass)"
+    end
+
     test "appears as soon as a body transformation is added", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{})
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
@@ -384,7 +410,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
         view |> element("#pipeline-step-before-0-body-transformation-off-note") |> render()
 
       assert note =~ "Body transformations are off for this tenant"
-      assert note =~ "skipped"
+      assert note =~ "body_unavailable"
     end
 
     test "a Script step that neither reads nor writes a body does not", %{
@@ -413,6 +439,55 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
 
       refute has_element?(view, "#pipeline-step-before-0-body-transformation-off-note")
       refute render(view) =~ "holds it in memory"
+    end
+  end
+
+  describe "Over the limit" do
+    test "is shown with an empty limit and with 0, with its hint", %{conn: conn, tenant: tenant} do
+      for limit <- [nil, 0] do
+        pipeline = create_pipeline(tenant, %{}, %{body_max_bytes: limit})
+        {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+        assert has_element?(
+                 view,
+                 "#pipeline_over_limit[aria-describedby='pipeline_over_limit-hint']"
+               )
+
+        assert has_element?(view, "#pipeline_over_limit-hint", "a body the proxy cannot hold")
+        assert has_element?(view, "#pipeline_over_limit-hint", "body transformations off")
+      end
+    end
+
+    test "saving without touching it keeps the stored value", %{conn: conn, tenant: tenant} do
+      pipeline = create_pipeline(tenant, %{}, %{over_limit: "bypass"})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      assert has_element?(view, "#pipeline_over_limit option[value='bypass'][selected]")
+
+      save(view, pipeline)
+
+      assert Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id).over_limit ==
+               "bypass"
+    end
+
+    test "changing it to Bypass without a limit saves it", %{conn: conn, tenant: tenant} do
+      pipeline = create_pipeline(tenant, %{})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      view
+      |> form("#pipeline-editor-form", %{
+        "pipeline" => %{
+          "name" => pipeline.name,
+          "host_pattern" => pipeline.host_pattern,
+          "priority" => "50",
+          "over_limit" => "bypass"
+        }
+      })
+      |> render_submit()
+
+      stored = Ash.get!(Pipeline, pipeline.id, authorize?: false, tenant: tenant.id)
+      assert stored.over_limit == "bypass"
+      assert stored.body_max_bytes == nil
     end
   end
 

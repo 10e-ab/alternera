@@ -4398,8 +4398,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       deadline_ms: params["deadline_ms"],
       # Always present: nil (the field cleared) unsets the limit.
       body_max_bytes: params["body_max_bytes"],
-      # The select is shown only with a limit; without one the stored
-      # policy is kept.
+      # The select is always posted; a submit without it (an API-shaped
+      # params map) keeps the stored policy.
       over_limit: params["over_limit"] || socket.assigns.given_pipeline.over_limit || "refuse",
       conditions: params["conditions"] || [],
       before: Map.get(sections, "before", []),
@@ -5965,6 +5965,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   attr :call_targets, :list, default: []
   attr :granted_proxy_users, :list, default: []
   attr :pipeline_id, :string, default: nil
+
+  attr :over_limit, :string,
+    default: nil,
+    doc: "the form's Over the limit: what the body steps make of a body not held"
+
   attr :collapsed_sections, :any, required: true
   attr :variables_licensed?, :boolean, default: false
   attr :site, :atom, default: :forward
@@ -6011,6 +6016,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       streaming: streaming_cues(sections),
       as_recorded: as_recorded_keys(sections),
       body_transformations?: Settings.body_transformations_enabled?(assigns.tenant_id),
+      over_limit: assigns.over_limit,
       available: Plugins.available(),
       proxy_user_options: assigns.proxy_user_options,
       call_targets:
@@ -7316,6 +7322,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           :if={@node.key == @ctx.body_note_key and not @ctx.body_transformations?}
           dom={@dom}
           tenant_id={@ctx.tenant_id}
+          over_limit={@ctx.over_limit}
         />
         <.skipped_entries dom={@dom} skipped={step_skipped(@node)} />
       <% {:unlicensed, plugin} -> %>
@@ -8309,11 +8316,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     """
   end
 
-  # Under a step that works on a body while the tenant has body
-  # transformations off: traffic skips that work (the execution records the
-  # step as skipped), and the setting that turns it on.
+  # Under the first step that works on a body while the tenant has body
+  # transformations off: the proxy holds no body for it, so the pipeline's
+  # Over the limit decides (`Runner.refuses_unheld?/1`) whether the body
+  # steps fail with body_unavailable or are skipped, and the setting that
+  # turns transformations on.
   attr :dom, :string, required: true
   attr :tenant_id, :string, default: nil
+  attr :over_limit, :string, default: nil
 
   defp body_transformations_off_note(assigns) do
     ~H"""
@@ -8326,7 +8336,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       class="mt-3"
     >
       <:title>
-        Body transformations are off for this tenant, so what this step does with a body is skipped: the execution records it as skipped and the body goes through untouched.
+        <%= if @over_limit == "bypass" do %>
+          Body transformations are off for this tenant, so this pipeline's body steps are skipped and the body goes on unchanged (Over the limit: Bypass).
+        <% else %>
+          Body transformations are off for this tenant, so this pipeline's body steps fail with body_unavailable (Over the limit: Refuse).
+        <% end %>
       </:title>
       Turn on
       <.link
@@ -9286,25 +9300,39 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     </p>
                   </div>
 
-                  <%!-- The policy applies only to a limit: none while the
-                       field is empty (the tenant's cap) or 0 (no limit). --%>
-                  <div :if={@form[:body_max_bytes].value not in [nil, "", 0, "0"]}>
-                    <label
-                      for="pipeline_over_limit"
-                      class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-                    >
-                      Over the limit
-                    </label>
+                  <%!-- Shown with or without a limit: the policy also
+                       decides a body the proxy cannot hold for other
+                       reasons (the tenant's cap, transformations off, an
+                       undecodable coding, an event stream, a 206). --%>
+                  <div class="relative">
+                    <div class="flex items-center gap-1 mb-1">
+                      <label
+                        for="pipeline_over_limit"
+                        class="text-sm font-medium text-gray-700 dark:text-gray-300"
+                      >
+                        Over the limit
+                      </label>
+                      <.field_hint id="pipeline_over_limit-hint" align="right">
+                        What the body steps do with a body the proxy cannot hold: over this limit or the tenant's cap, body transformations off, a coding it cannot decode, an event stream or a 206.
+                      </.field_hint>
+                    </div>
                     <select
                       id="pipeline_over_limit"
                       name="pipeline[over_limit]"
+                      data-editing-node="meta"
+                      data-editing-field="over_limit"
+                      aria-describedby="pipeline_over_limit-hint"
                       class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
                     >
                       {Phoenix.HTML.Form.options_for_select(
-                        [{"Refuse (413 / 502)", "refuse"}, {"Bypass (send on untouched)", "bypass"}],
+                        [
+                          {"Refuse — fail the body step", "refuse"},
+                          {"Bypass — send the body on unchanged", "bypass"}
+                        ],
                         @form[:over_limit].value || "refuse"
                       )}
                     </select>
+                    <EditingPresence.in_field collab={@collab} node="meta" field="over_limit" />
                     <p
                       :for={{message, _opts} <- Keyword.get_values(@form.errors, :over_limit)}
                       id="pipeline_over_limit-error"
@@ -9502,6 +9530,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     call_targets={@call_targets}
                     granted_proxy_users={@granted_proxy_users}
                     pipeline_id={@pipeline.id}
+                    over_limit={@form[:over_limit].value}
                     collapsed_sections={@collapsed_sections}
                     variables_licensed?={@variables_licensed?}
                     site={@site}

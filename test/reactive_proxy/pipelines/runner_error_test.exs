@@ -16,7 +16,8 @@ defmodule ReactiveProxy.Pipelines.RunnerErrorTest do
     assert Enum.all?(Error.types(), &(is_binary(&1.description) and &1.description != ""))
 
     for type <- ~w(timeout deadline script_error crashed invalid_result write_refused
-                   not_found depth_exceeded failed connection tls unavailable) do
+                   not_found depth_exceeded failed connection tls unavailable
+                   body_too_large body_unavailable) do
       assert type in types, type
     end
   end

@@ -8,12 +8,26 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTabBodyTransformationsTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Accounts.Tenant
+  alias ReactiveProxy.Pipelines.Pipeline
+  alias ReactiveProxy.Settings
+  alias ReactiveProxy.SettingsCache
 
   setup %{conn: conn} do
     tenant = create_tenant()
     user = create_user(%{current_tenant_id: tenant.id})
-    {:ok, conn: log_in_user(conn, user), tenant: tenant}
+    {:ok, conn: log_in_user(conn, user), user: user, tenant: tenant}
   end
+
+  @body_step %{
+    "id" => "append",
+    "plugin" => "transform",
+    "settings" => %{"actions" => [%{"action" => "append", "value" => "!"}]}
+  }
+  @head_step %{
+    "id" => "tag",
+    "plugin" => "rewrite",
+    "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"x-tag" => "1"}}]}
+  }
 
   @params %{
     "allowed_inbound_protocols" => ["http1", "https1"],
@@ -74,5 +88,144 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTabBodyTransformationsTest do
   test "the read-only card shows the switch", %{conn: conn, tenant: tenant} do
     {:ok, _view, html} = live(conn, ~p"/tenants/#{tenant.id}")
     assert html =~ "Body transformations"
+  end
+
+  describe "turning body transformations off" do
+    setup %{tenant: tenant} do
+      {:ok, tenant: update_tenant_and_sync(tenant, %{body_transformations_enabled: true})}
+    end
+
+    defp create_pipeline(user, tenant, attrs) do
+      Pipeline
+      |> Ash.Changeset.for_create(
+        :create,
+        Map.merge(
+          %{
+            tenant_id: tenant.id,
+            name: "Body Off #{System.unique_integer([:positive])}",
+            host_pattern: "body-off.example.com"
+          },
+          attrs
+        )
+      )
+      |> Ash.create!(actor: user)
+    end
+
+    defp submit_off(view) do
+      render_submit(with_target(view, "#settings-tab"), "save_section", %{"form" => @params})
+    end
+
+    test "asks first, listing Refuse and Bypass pipelines apart", ctx do
+      %{conn: conn, user: user, tenant: tenant} = ctx
+      refuse = create_pipeline(user, tenant, %{before: [@body_step]})
+      bypass = create_pipeline(user, tenant, %{after: [@body_step], over_limit: "bypass"})
+      head = create_pipeline(user, tenant, %{before: [@head_step]})
+
+      view = open_proxy_form(conn, tenant)
+      submit_off(view)
+
+      assert has_element?(view, "#body-transformations-off-confirm")
+
+      assert has_element?(
+               view,
+               "#body-transformations-off-refuse #body-transformations-off-refuse-#{refuse.id} a[href='/pipelines/#{refuse.id}/edit']",
+               refuse.name
+             )
+
+      assert has_element?(
+               view,
+               "#body-transformations-off-bypass #body-transformations-off-bypass-#{bypass.id} a[href='/pipelines/#{bypass.id}/edit']",
+               bypass.name
+             )
+
+      refute has_element?(view, "#body-transformations-off-refuse-#{bypass.id}")
+      refute has_element?(view, "#body-transformations-off-bypass-#{refuse.id}")
+      refute has_element?(view, "#body-transformations-off-refuse-#{head.id}")
+      refute has_element?(view, "#body-transformations-off-bypass-#{head.id}")
+
+      assert stored(tenant).body_transformations_enabled == true
+      assert has_element?(view, "#edit-proxy-form")
+    end
+
+    test "a list with Refuse pipelines only leaves the Bypass heading out", ctx do
+      create_pipeline(ctx.user, ctx.tenant, %{before: [@body_step]})
+
+      view = open_proxy_form(ctx.conn, ctx.tenant)
+      submit_off(view)
+
+      assert has_element?(view, "#body-transformations-off-refuse")
+      refute has_element?(view, "#body-transformations-off-bypass")
+    end
+
+    test "Turn off saves", %{conn: conn, user: user, tenant: tenant} do
+      create_pipeline(user, tenant, %{before: [@body_step]})
+
+      view = open_proxy_form(conn, tenant)
+      submit_off(view)
+
+      view |> element("#body-transformations-off-confirm-button") |> render_click()
+
+      assert stored(tenant).body_transformations_enabled == false
+      # The view writes the application-wide settings cache (this test
+      # process reads its own instance): a Task, which has none, reads that
+      # one, after a call that waits for the save's cast to land.
+      cached =
+        Task.async(fn ->
+          _ = :sys.get_state(SettingsCache.server_name())
+          Settings.body_transformations_enabled?(tenant.id)
+        end)
+        |> Task.await()
+
+      assert cached == false
+      refute has_element?(view, "#body-transformations-off-confirm")
+      refute has_element?(view, "#edit-proxy-form")
+    end
+
+    test "Cancel saves nothing and keeps the form", %{conn: conn, user: user, tenant: tenant} do
+      create_pipeline(user, tenant, %{before: [@body_step]})
+
+      view = open_proxy_form(conn, tenant)
+      submit_off(view)
+
+      view |> element("#body-transformations-off-cancel-button") |> render_click()
+
+      refute has_element?(view, "#body-transformations-off-confirm")
+      assert has_element?(view, "#edit-proxy-form")
+      assert stored(tenant).body_transformations_enabled == true
+    end
+
+    test "with no affected pipeline it saves at once", %{conn: conn, user: user, tenant: tenant} do
+      create_pipeline(user, tenant, %{before: [@head_step]})
+      # A disabled pipeline does not run, so it is not asked about.
+      create_pipeline(user, tenant, %{before: [@body_step], enabled: false})
+
+      view = open_proxy_form(conn, tenant)
+      submit_off(view)
+
+      refute has_element?(view, "#body-transformations-off-confirm")
+      assert stored(tenant).body_transformations_enabled == false
+    end
+  end
+
+  test "turning it on saves at once, whatever the pipelines", ctx do
+    %{conn: conn, user: user, tenant: tenant} = ctx
+
+    Pipeline
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      name: "Body On",
+      host_pattern: "body-on.example.com",
+      before: [@body_step]
+    })
+    |> Ash.create!(actor: user)
+
+    view = open_proxy_form(conn, tenant)
+
+    render_submit(with_target(view, "#settings-tab"), "save_section", %{
+      "form" => Map.put(@params, "body_transformations_enabled", "true")
+    })
+
+    refute has_element?(view, "#body-transformations-off-confirm")
+    assert stored(tenant).body_transformations_enabled == true
   end
 end

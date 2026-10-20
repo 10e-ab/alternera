@@ -126,11 +126,22 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteWireSecretsTest do
     create_variable(tenant.id, "LONG", String.duplicate("x", 200), secret: true)
 
     # The stamped reference fits the cap; the value in its place does not.
+    # With Bypass the original goes on; with Refuse, the default, the step
+    # that made the change fails and the exchange fails closed.
+    bypassing =
+      Enum.map(pipelines("request", "{{secret.LONG}}"), &Map.put(&1, :over_limit, "bypass"))
+
     assert {:unchanged, [[%{outcome: :skipped}]], _exchange} =
+             rewrite(~s({"id":1}), tenant, token, cap: 100, pipelines: bypassing)
+
+    assert {:unchanged, [[%{outcome: :failed, error_type: "body_too_large"}]], exchange} =
              rewrite(~s({"id":1}), tenant, token,
                cap: 100,
                pipelines: pipelines("request", "{{secret.LONG}}")
              )
+
+    assert %{status: :error, error: %{type: "body_too_large", status: 413}} =
+             Runner.stop(exchange)
   end
 
   test "a response body carries the reference toward the client, without the token", %{

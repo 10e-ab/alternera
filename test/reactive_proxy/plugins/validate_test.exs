@@ -124,11 +124,12 @@ defmodule ReactiveProxy.Plugins.ValidateTest do
   end
 
   describe "a body the codec could not hold" do
-    defp pipeline(steps) do
+    defp pipeline(steps, over_limit \\ "refuse") do
       %{
         id: "p",
         name: "x",
         tenant_id: nil,
+        over_limit: over_limit,
         on_receive:
           steps
           |> Enum.with_index()
@@ -145,26 +146,50 @@ defmodule ReactiveProxy.Plugins.ValidateTest do
                   "actions" => [%{"action" => "append", "value" => "!"}]
                 }}
 
-    test "with a Validate step: the phase runs without the body and the exchange stops" do
+    test "with Bypass and a Validate step: the phase runs without the body and the exchange stops" do
       validate = {Validate, %{"direction" => "request", "schema" => @schema}}
-      pipelines = [pipeline([@transform, validate])]
+      pipelines = [pipeline([@transform, validate], "bypass")]
 
       assert Runner.requires_body?(pipelines, :request_body)
 
       assert {:unchanged, [[transform, failed]], exchange} =
-               BodyRewrite.unheld(pipelines, :request, "over the cap")
+               BodyRewrite.unheld(pipelines, :request, "body over the cap")
 
       assert transform.outcome == :skipped
-      assert transform.summary.reason == "over the cap"
+      assert transform.summary.reason == "body over the cap"
       assert failed.outcome == :failed
       assert failed.error_type == "validation"
       assert %{status: :error} = Runner.stop(exchange)
     end
 
-    test "without one: skipped as before" do
-      pipelines = [pipeline([@transform])]
+    test "with Bypass and without one: skipped as before" do
+      pipelines = [pipeline([@transform], "bypass")]
       refute Runner.requires_body?(pipelines, :request_body)
-      assert {:skip, "over the cap"} = BodyRewrite.unheld(pipelines, :request, "over the cap")
+
+      assert {:skip, "body over the cap"} =
+               BodyRewrite.unheld(pipelines, :request, "body over the cap")
+    end
+
+    test "with Refuse: the first body step fails body_too_large before the Validate runs" do
+      validate = {Validate, %{"direction" => "request", "schema" => @schema}}
+      pipelines = [pipeline([@transform, validate])]
+
+      assert {:unchanged, [[failed]], exchange} =
+               BodyRewrite.unheld(pipelines, :request, "body over the cap")
+
+      assert failed.error_type == "body_too_large"
+      assert %{status: :error, error: %{status: 413}} = Runner.stop(exchange)
+    end
+
+    test "a request without a body is not refused: the Validate still fails validation" do
+      validate = {Validate, %{"direction" => "request", "schema" => @schema}}
+      pipelines = [pipeline([@transform, validate])]
+
+      assert {:unchanged, [[transform, failed]], _exchange} =
+               BodyRewrite.unheld(pipelines, :request, "request has no body")
+
+      assert transform.outcome == :skipped
+      assert failed.error_type == "validation"
     end
 
     test "rewrite/7 on a coding it cannot decode reaches the Validate step" do

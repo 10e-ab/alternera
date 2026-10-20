@@ -39,6 +39,7 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
   alias ReactiveProxy.Proxy.ExchangeMetadata
   alias ReactiveProxy.Proxy.OriginalResponse
   alias ReactiveProxy.Proxy.Streaming.BodyRewrite
+  alias ReactiveProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias ReactiveProxy.Proxy.Streaming.ExchangeHeads
   alias ReactiveProxy.Proxy.Streaming.ResponsePipelineTransforms
 
@@ -108,13 +109,13 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
 
           # Nothing to check; only a Respond or Fail after a body step runs,
           # and the caller answers from the exchange's stop.
-          "response has no body" = reason ->
-            without_body(meta, pipelines, headers, body, reason, &BodyRewrite.bodiless/5)
+          %Unheld{kind: :absent} = unheld ->
+            without_body(meta, pipelines, headers, body, unheld, &BodyRewrite.bodiless/5)
 
           # A step that requires the body (Validate) fails instead of being
           # skipped; the caller answers from the exchange's stop.
-          reason ->
-            without_body(meta, pipelines, headers, body, reason, &BodyRewrite.unheld/5)
+          unheld ->
+            without_body(meta, pipelines, headers, body, unheld, &BodyRewrite.unheld/5)
         end
     end
   end
@@ -140,17 +141,19 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
     status = Keyword.get(opts, :status)
 
     cond do
-      not ReactiveProxy.Settings.body_transformations_enabled?(Keyword.get(opts, :tenant_id)) ->
-        "body transformations are off for this tenant"
-
+      # A response without a body has nothing to hold, whatever the
+      # setting: its body steps are skipped, never refused.
       Keyword.get(opts, :method) == "HEAD" or status in [204, 304] or body == <<>> ->
-        "response has no body"
+        Unheld.no_body(:response)
+
+      not ReactiveProxy.Settings.body_transformations_enabled?(Keyword.get(opts, :tenant_id)) ->
+        Unheld.transformations_off()
 
       status == 206 ->
-        "partial content"
+        Unheld.partial()
 
       event_stream?(headers) ->
-        "event stream"
+        Unheld.event_stream(header_value(headers, "content-type"))
 
       true ->
         nil

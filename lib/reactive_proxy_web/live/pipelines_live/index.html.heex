@@ -376,6 +376,20 @@
                   >
                     Draft
                   </span>
+                  <%!-- Body transformations off (`BodySteps.affected/2`). A
+                     literal span: a stream row. --%>
+                  <span
+                    :if={effect = @pipeline_body_steps[to_string(pipeline.id)]}
+                    id={"pipeline-body-steps-#{pipeline.id}"}
+                    data-body-steps={effect}
+                    title={body_steps_title(effect)}
+                    class={[
+                      "ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
+                      body_steps_class(effect)
+                    ]}
+                  >
+                    {body_steps_label(effect)}
+                  </span>
                   <%!-- Asks in place, client-side: a stream row keeps no
                      server state, and data-confirm is cancelled at once by
                      a browser that suppresses dialogs. --%>

@@ -3123,30 +3123,75 @@ both recorded as `upstream_timeout`.
 A side whose body steps all stream is not held at all (<<streaming-steps>>);
 everything below is about a body the codec holds.
 
-A body step whose plugin says the body is required (`body_required?/1`,
-the Validate plugin) is never skipped silently, and neither is a Respond
-or Fail step placed in the body phase (`any_phase?/1`). Wherever a codec
-would skip the body phase because it does not hold the body (body
-transformations off, a body over the cap, a coding it cannot decode, a
-request without a body, a `206`, an event stream), it calls
-`BodyRewrite.unheld/5` instead, and `rewrite/7` does so for its own
-decode skips. When no step of the phase must run without the body
-(`Runner.runs_unheld?/3`) that is `{:skip, reason}` as before;
-otherwise it runs the phase with an empty body and `unheld: reason`
-(`Runner.run_body/6`): the other body steps are recorded as skipped with
-the reason, a required step runs with `:unheld` in its context and
-fails, a Respond or Fail answers or fails, the runner's error handling
-decides, and the result is `{:unchanged, outcomes, exchange}` with the
-exchange's stop set when a step stopped, which every codec already serves
-as a stopped body step. On the request side the upstream is never
-contacted, and the H1 forwarder closes the connection after the answer,
-since the body may still be unread on the socket, unless the request has
-no body; on the response side the answer replaces the upstream's
-response before its head is sent. A response without a body by the
-protocol (`HEAD`, `204`, `304`, and on HTTP/2 a final HEADERS with
-END_STREAM) goes through `BodyRewrite.bodiless/5` (`run_body/6`'s
-`bodiless: true`): only a Respond or Fail runs, a Validate is not
-checked.
+A step the pipeline's author wrote runs or fails visibly: it is never
+skipped because of where the body came from or how big it was, unless
+the pipeline's `over_limit` is `"bypass"`. Wherever a codec does not
+hold a side's body for the pipelines asking for it, it calls
+`BodyRewrite.unheld/5`, and `rewrite/7` does so for its own decode
+skips. The codec says why with a `BodyRewrite.Unheld`, built by its
+constructors (`no_body/1`, `transformations_off/0`, `over_hold/2`,
+`matching_cap/1`, `coding/1`, `undecodable/1`, `event_stream/1`,
+`partial/0`, `budget/0`, `spool_failed/0`), whose `reason` is the wording
+the execution records and whose `message` the error's, naming the cap
+or limit in bytes, the coding or the content type; a bare reason string
+is classified by `Unheld.from_reason/1`. Every codec decides that a
+message has no body before it reads the tenant's setting, so a request
+without a body, or a `HEAD`, `204` or `304` response, on a tenant whose
+body transformations are off is never refused. The kinds:
+
+* `:absent`, the message has no body: a request without one, and a
+  response without one by the protocol (`HEAD`, `204`, `304`, and on
+  HTTP/2 a final HEADERS with END_STREAM), which goes through
+  `BodyRewrite.bodiless/5`. Nothing is refused. When no step of the
+  phase must run without the body (`Runner.runs_unheld?/3`) that is
+  `{:skip, reason}`; otherwise the phase runs with an empty body and
+  `unheld: reason` (`Runner.run_body/6`): the body steps are recorded as
+  skipped with the reason, a Respond or Fail placed in the body phase
+  (`any_phase?/1`) answers or fails, and on the request side a step whose
+  plugin says the body is required (`body_required?/1`, Validate) runs
+  with `:unheld` in its context and fails. A bodiless response
+  (`run_body/6`'s `bodiless: true`) does not check a Validate.
+* `:size`, a body over the tenant's `body_inspect_max_bytes` or a
+  pipeline's `body_max_bytes` ("body over the cap", "body over the
+  limit", "body over the body matching cap"), and `:unavailable`, every
+  other reason: body transformations off for the tenant, a coding the
+  proxy cannot decode or a body that does not decode, an event stream, a
+  `206`, the held-bytes budget, a spool that failed with every byte
+  still in memory. Each applied pipeline that refuses
+  (`Runner.refuses_unheld?/1`: its `over_limit` is not `"bypass"`) and
+  has a step that holds the body (`Runner.holding_body_steps?/2`) is
+  named in `run_body/6`'s `refused:`, and the first such step the walk
+  reaches fails: `body_too_large` (413 for a request body, 502 for a
+  response body) for a size, `body_unavailable` (502) otherwise, the
+  message naming the reason (`Unheld`'s `message`: the cap or limit in
+  bytes where the codec passes the hold, the coding, the content type).
+  Its policy, a try or On error decides what the client gets, as for any
+  failed step; a refusal that ended the steps is logged as a warning. A
+  step holds the body (`Runner.holds_body?/2`) when it asks for that
+  phase's body and is neither phase-free (Respond, Fail, a phase-neutral
+  step) nor one that follows the body step before it (`follows?`); a
+  step that streams the body counts, since nothing streams a body the
+  proxy does not hold. A step in a branch the walk does not take never
+  fails. A bypassing pipeline runs as for an absent body, its Validate
+  still failing, and when no pipeline refuses and no step must run the
+  result is `{:skip, reason}`, the body going on as it came.
+
+Whatever ran, the result is `{:unchanged, outcomes, exchange}` with the
+exchange's stop set when a step stopped, which every codec already
+serves as a stopped body step. On the request side the upstream is
+never contacted, and the H1 forwarder closes the connection after the
+answer, since the body may still be unread on the socket, unless the
+request has no body; on the response side the answer replaces the
+upstream's response before its head is sent. The decision is made
+before any of the body goes out at every site below.
+
+Take the health check that motivated the rule: a wrapper pipeline whose
+After has a head step setting 200 or 503 and a body step swapping the
+dependency list for its own body. With the tenant's body
+transformations off, the body step fails `body_unavailable` ("body
+transformations are off for this tenant") and the outer pipeline's On
+error answers; before, the step was skipped and the client got the
+right status with the wrong body, and nothing said why.
 
 A held body that crosses its hold while it arrives (no declared length,
 or a declared length the hold took) goes the same way at the moment it
@@ -3173,13 +3218,27 @@ out cannot fail: its head is out.
 
 The editor's preview (`Pipelines.Preview`) runs the same: it holds a
 side's body by `BodyRewrite.hold_cap/3` over the pipeline it previews
-and the tenant's cap, so a `body_max_bytes` above the cap raises it; a
-body it cannot hold runs the phase without it when `runs_unheld?/3` says
-so, and the result is `%{unheld: reason, outcomes, stop}`, whose stop
-answers the request as a head step's would. A body over a refusing
+and the tenant's cap, so a `body_max_bytes` above the cap raises it, and
+hands `run_body/6` the hold's cap. What traffic would not hold it does
+not hold either, in the codecs' order, through `BodyRewrite.unheld/5`
+with the same `Unheld` (`Preview.body/6`): a message without a body (a
+recorded request with no body, no `request_body_size`, no
+`Content-Length` above 0 and no `Transfer-Encoding`; a bodiless response
+by the protocol; a Respond answer without a body), the tenant's body
+transformations off, then what the recorded or played head says (a
+`206`, `text/event-stream`, a `Content-Encoding` the proxy cannot decode,
+`BodyRewrite.undecodable_coding/1`), and a body over the tenant's cap.
+The result is `%{unheld: reason, outcomes, stop}`, whose stop carries a
+refusal's `body_too_large` or `body_unavailable` (or the On error answer)
+as traffic gets it and answers the request as a head step's would, or
+`{:skipped, reason}` when no step had to run. A body over a refusing
 pipeline's limit goes through `BodyRewrite.refused/5`, so the preview
 shows the `body_too_large` failure and the 413 or 502 (or the On error
-answer) traffic gets. `ApiActions.preview/3` refuses an `over_limit`
+answer) traffic gets. A gap of the recording's own (no body stored, one
+recorded in part, stored compressed, unreadable, or over the preview's
+in-memory bound under a limit of 0) is never traffic's: it refuses
+nothing, and the phase runs without the body only for the steps that
+must (`runs_unheld?/3`), else is `{:skipped, reason}`. `ApiActions.preview/3` refuses an `over_limit`
 other than `refuse` or `bypass` and a `body_max_bytes` outside the
 attribute's range, since `hold_cap/3` reads anything but `"bypass"` as a
 refusal. The body of an answer the request side
@@ -3238,10 +3297,12 @@ know about transformations: they hold a body when
 or, for the request, a step that reads the request body in a response
 phase (`Runner.keep_request_body?/1`, <<the-exchange>>).
 Rewriting a body means holding it, which a streaming proxy otherwise never
-does, so nothing happens unless the tenant's
+does, so no body step runs unless the tenant's
 `body_transformations_enabled` is on (default `false`). With it off the
-body phase is skipped and the body streams, unless a step requires the
-body (below). With it on, the codec holds
+body is neither held nor streamed through steps: `unheld/5` fails a
+refusing pipeline's body steps with `body_unavailable`, and a bypassing
+pipeline's are skipped while the body goes on as it came (above). With
+it on, the codec holds
 the body up to `body_inspect_max_bytes` (default 1 MiB), and
 `Streaming.BodyRewrite.rewrite/7` decodes its `Content-Encoding`
 (identity, gzip, x-gzip, deflate, br, zstd), runs the body phase through
@@ -3299,10 +3360,28 @@ against the atom. A limit at or below the tenant's cap leaves the
 tenant's.
 The hold refuses (`over_limit: :refuse`) when any pipeline whose limit
 raised it says `"refuse"`, and bypasses when all of them say `"bypass"`;
-a hold that is the tenant's cap always bypasses, as before pipelines had
-limits. The reasons name which hold a body was over: "body over the cap"
-for the tenant's, "body over the limit" (and "rewritten body over the
-limit") for a pipeline's.
+a hold that is the tenant's cap bypasses. That flag decides only what a
+pipeline's own limit costs before the body is read: a body whose steps
+could stream is held so it can be measured (`stream_or_hold/6`), and a
+declared length over it is refused at the head. It is not what a body
+over the tenant's cap gets: there each pipeline's own `over_limit`
+decides (`unheld/5`, above), so a pipeline without a limit of its own
+refuses a body over the tenant's cap and still streams one whose steps
+all stream. The reasons name which hold a body was over: "body over the
+cap" for the tenant's, "body over the limit" (and "rewritten body over
+the limit") for a pipeline's.
+
+The hold bounds what the steps leave too. `rewrite/7` hands the cap to
+`run_body/6` (`cap:`): in a refusing pipeline a step that leaves a body
+over it fails `body_too_large` as it runs, its policy, a try or On error
+deciding what follows. A bypassing pipeline's steps that made the body
+larger are undone, the original sent and the steps recorded as skipped
+("rewritten body over the cap"). Two failures come only after every
+step ran, a request body over the cap once its secret references
+resolve and a body that cannot be encoded again: when a refusing
+pipeline's step made the last change, `fail_after_steps/5` fails that
+step and the exchange closed (no On error runs, as for a secret that
+cannot be resolved), and otherwise the original goes on.
 
 A held body is kept in memory up to the exchange's spool threshold and
 past it in a file (`Proxy.BodySpool`, below), so a hold's size is not
@@ -3408,9 +3487,10 @@ window still fills.
 A spool that cannot write (a full disk, an unwritable directory) fails
 the `feed/2` that hit it, logged with `Logger.error`, its partial file
 removed. When the failure came at the spill, every byte fed is still in
-memory: `feed/2` returns them (`{:error, :spool_failed, recovered}`), the
-codec sends them on untouched and the steps are bypassed with the reason
-"spool failed". When a write to the open file failed, the bytes already
+memory: `feed/2` returns them (`{:error, :spool_failed, recovered}`) and
+the body is not held for the reason "spool failed": a refusing
+pipeline's body steps fail `body_unavailable`, a bypassing pipeline's are
+skipped and the codec sends the bytes on untouched. When a write to the open file failed, the bytes already
 written are lost (`recovered` is nil): the H1 request is answered 503 and
 recorded as `{:proxy_error, :internal_error}` (`fail_request_body_read/4`
 with `:spool_failed`), the H1 response fails with 502 before its head is
@@ -3423,20 +3503,19 @@ the bridge: its cap is the response hold (`response_hold/2` in each
 codec), so a spy on an exchange whose pipeline raised the hold evaluates
 the body the pipeline held.
 
-Over a refusing hold the body is not sent on. `BodyRewrite.refused/5`
-runs the side's body phase without it (`Runner.run_body/6` with
-`refused:` and `unheld:`): in each pipeline that sets a `body_max_bytes`
-and does not say `"bypass"`, including one whose limit is at or below the
-tenant's cap and so did not set the hold (the body is over its limit
-too), every body step but an any-phase one fails with `body_too_large`, status 413
-for a request body and 502 for a response body, so the step's policy, a
-try or On error decides what the client gets; the other pipelines run as
+Over a refusing hold the body is not sent on. `BodyRewrite.refused/5` is
+`unheld/5` for a body over that hold (`Unheld.over_hold/2`, its message
+naming the limit in bytes), over `pipelines_for/2`, and always runs the
+phase: every refusing pipeline with a step that holds the body is over
+its own limit or the tenant's cap too, since the hold is the largest of
+them, and its body steps fail with `body_too_large`, status 413 for a
+request body and 502 for a response body; a bypassing pipeline runs as
 for a body not held. An unanswered refusal fails closed through
 `LocalAnswer.for_stop/1`, which keeps the 413 or 502 of a
-`body_too_large` error (any other error's status stays in the execution
-record and the wire gets 502). When every refusing step is under
-`continue` the refusal leaves no stop and the body goes on as for a
-bypass. Where each codec refuses:
+`body_too_large` error (any other error's status, `body_unavailable`'s
+502 included, stays in the execution record and the wire gets 502). When
+every refusing step is under `continue` the refusal leaves no stop and
+the body goes on as for a bypass. Where each codec refuses:
 
 * A declared `Content-Length` over the hold is refused before a byte of
   the body is read: H1 `read_request_entity/3` (`{:over_hold, …}`) and
@@ -3873,15 +3952,17 @@ secret references resolved as it leaves the proxy (`wire_body/2`), a
 streamed one would not.
 
 [[body-rewrite-outcomes]]
-A body is forwarded untouched when it is over the cap or a bypassing
-limit, or the transformations would make it so, when the held-bytes
-budget refused the hold ("held-bytes budget"), when the spool could
-not write it and every byte read was still in memory ("spool failed",
-<<body-hold>>), when its
-coding cannot be decoded (an unknown coding or several), when it is not a
-complete encoded stream, for a request without a body, and for a 206, a
-HEAD, 204 or 304 response or a `text/event-stream` response, each time
-unless a step must run without it (`unheld/5`, <<body-transformations>>). A JSON
+A body the proxy does not hold fails a refusing pipeline's body steps
+and is forwarded untouched through a bypassing one (`unheld/5`,
+<<body-transformations>>): over the cap or a limit, or with a result the
+transformations would make so (a bypassing pipeline's), when the
+held-bytes budget refused the hold ("held-bytes budget"), when the spool
+could not write it and every byte read was still in memory ("spool
+failed", <<body-hold>>), when its coding cannot be decoded (an unknown
+coding or several), when it is not a complete encoded stream, and for a
+206 or a `text/event-stream` response. A request without a body and a
+HEAD, 204 or 304 response are forwarded as they are, their body steps
+skipped, unless a step must run without the body. A JSON
 operation on a body that is not a JSON object is skipped on its own and
 the others still run. What became of a side's body is written, for each
 pipeline with a step that asked for it, into that pipeline's execution
@@ -5222,16 +5303,23 @@ CONNECT island (`Proxy.Connect`) runs no pipelines.
 The header phase runs first, through
 `ResponsePipelineTransforms.apply_recorded/2`, as on an upstream head. The
 body phase follows, for a pipeline with a step that asks for the response
-body, under the gates an upstream body passes: the tenant's
-`body_transformations_enabled`, a body at all (not `HEAD`, not `204` or
-`304`, not empty), not a `206`, not `text/event-stream`. `BodyRewrite.rewrite/6`
+body, under the gates an upstream body passes, in this order: a body at
+all (not `HEAD`, not `204` or `304`, not empty; otherwise
+`BodyRewrite.bodiless/5`, nothing refused), the tenant's
+`body_transformations_enabled`, not a `206`, not `text/event-stream`
+(otherwise `BodyRewrite.unheld/5`, which refuses a refusing pipeline's
+body steps, <<body-transformations>>). `BodyRewrite.rewrite/6`
 then decodes the body's `content-encoding` within `body_inspect_max_bytes`,
 runs the steps and encodes the result with the same coding, so a mock
 served gzip-compressed is rewritten and compressed again. The H1 door
 frames the result from its own length (`build_mock_response_bytes/4`);
 the H2 door sends DATA frames, with a `content-length` for the result on
 a head with content (`answer_length/2`). The status and
-the response delay are the mock's.
+the response delay are the mock's. A response step that answered or
+failed, a refused body step included, leaves a stop on the exchange the
+meta carries: both doors then send what `LocalAnswer.for_stop/1` makes of
+it in place of the mock's answer, and record that answer
+(`LocalAnswer.put_recording/2`), as on an upstream's response.
 
 The returned pipeline meta carries what an upstream exchange records: the
 steps' outcomes on each execution (`StepOutcomes.record/3`,

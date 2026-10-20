@@ -736,7 +736,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       default "refuse"
       public? true
 
-      description "What happens to a body over body_max_bytes: refuse (default) fails the body phase with body_too_large, 413 for a request body and 502 for a response body, which an On error section can catch; bypass sends the body on untouched without running the body steps. Has no effect without body_max_bytes. bypass is only allowed with a body_max_bytes of at most 16777216 bytes (16 MiB): bypassing sends on what was read of the body from memory."
+      description "What this pipeline's body steps do with a body the proxy cannot hold: one over body_max_bytes or the tenant's body inspection cap, or one it cannot hold for another reason (body transformations off for the tenant, a coding it cannot decode, an event stream, a 206, the held-bytes budget, a failed spool). refuse (default) fails the first body step the walk reaches, with body_too_large for a size (413 for a request body, 502 for a response body) and body_unavailable otherwise (502), which a catch or On error can answer; bypass skips the body steps and sends the body on untouched. A message without a body (a request without one, a HEAD, 204 or 304 response) is never refused. bypass is only allowed with a body_max_bytes of at most 16777216 bytes (16 MiB): bypassing sends on what was read of the body from memory."
     end
 
     # Key-value labels for organizing and filtering pipelines
