@@ -108,27 +108,25 @@ repositories"). Do them right after the visibility flip.
     machine only).
 
 ## Assistant sidebar (spec 057)
-- The sidebar is built (licensing gate `:assistant`, super admins only): the
-  proxy runs the machine's coding agent once per turn, serves it the MCP
-  tools through a per-conversation key and shows permission cards. Design
-  and the spike's findings: `specs/057-assistant-sidebar/` (git-ignored,
-  this machine only; DECISIONS D1–D6) and
-  `docs/internals/chapters/assistant.adoc`.
-- [ ] Still open from `tasks.md`: a fake-agent fixture that edits a draft
-  through the editing tools (T036) and the final pass over the spec's
-  contracts (T046). The live system test against the real agent (T044)
-  is dropped (Johan, 2026-10-18).
-- [ ] Not tried in the browser yet: **Deny** on a permission card, and a
-  tenant at "Traffic, masked" / "Traffic, unmasked".
-- [ ] Analyse letting the agent control the UI. Johan wants all of these
-  (2026-10-18): open a page, select an exchange or a step, open the
-  pipeline editor, scroll to what it talks about, and fill in a form for
-  the user to confirm. Today it only reads where the user is
-  (`PageContext`, ids only) and acts through MCP tools. To work out: how
-  the agent asks for an action (likely an MCP tool the sidebar's LiveView
-  carries out, as with the permission card), which actions need the
-  user's confirmation, and how each stays inside the tenant's data-access
-  level and the user's role.
+- The sidebar is built and merged (licensing gate `:assistant`, super admins
+  only): the coding agent or an API backend per conversation, MCP tools
+  through a per-conversation key, permission cards, drafts to review,
+  form proposals and links (spec 058), a model picker, Clear context and the
+  context share. Design: `specs/057-assistant-sidebar/` (git-ignored, this
+  machine only; DECISIONS D1–D7) and `docs/internals/chapters/assistant.adoc`.
+  Every task is done except T044 (the live system test against the real
+  agent), dropped by Johan on 2026-10-18.
+- Tried in the browser on 2026-10-20: **Deny** on a permission card (the call
+  is refused and nothing is saved), and a tenant at "Traffic, masked" (masked
+  header and query values reach the agent as the mask) and "Traffic,
+  unmasked" (they reach it in plain text).
+- [ ] At "Traffic, unmasked" the agent read plain-text values of masked
+  fields as "masking is not working". The data-access line of
+  `PageContext.system_prompt/2` could say that at this level masked fields
+  reach it unmasked on purpose.
+- [ ] A markdown table the agent writes straight after a line of text (no
+  blank line before it) shows as raw `|` pipes in the sidebar. Earlier
+  answers with the blank line render as a table.
 
 ## Code Quality & Refactoring
 - [ ] Upstream the `test_server` dispatch-timeout patch and drop the fork.
