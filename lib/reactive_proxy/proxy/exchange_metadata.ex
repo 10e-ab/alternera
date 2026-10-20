@@ -22,6 +22,7 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
   | `secrets` | set of `t:secret_part/0` | union | yes | `Pipelines.Runner` (`Pipelines.SecretParts`): each part a step that ran could write a tenant secret reference into, stamped with `secret_token`; a ForwardCall child starts with its call's |
   | `body` | set of `t:body_fact/0` | union | yes | `Streaming.BodyRewrite.record_on/3`, with each body phase's outcome; `:spooled` the door, when it records an exchange whose held body went to a file |
   | `test_kind` | `:mock` or `:spy` | last | yes | the door, when a mock answered or a spy was selected |
+  | `auth_renewal` | `:renewed` or `:failed` | last | yes | the door, when the upstream answered an Authorize step's token with a `401` and the door renewed it and sent the request again, or could not renew it and passed the `401` on (`Proxy.AuthRenewal`) |
   | `pipeline_time` | `t:pipeline_time/0` | last | yes | `put_pipeline_time/1`, when the exchange is recorded and a pipeline applied |
   | `pipeline_phase_us` | `t:Pipelines.Runner.phase_us/0` | last | no (goes into `pipeline_time`) | `put_exchange/2`, from the runner's exchange; the H1 door from the bridge translator's summary |
   | `pipelines_applied` | boolean | last | its column | `from_engine/3` |
@@ -116,6 +117,7 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
     secrets: %{type: {:set, @secret_parts}, merge: :union, persist: true},
     body: %{type: {:set, @body_facts}, merge: :union, persist: true},
     test_kind: %{type: {:enum, [:mock, :spy]}, merge: :last, persist: true},
+    auth_renewal: %{type: {:enum, [:renewed, :failed]}, merge: :last, persist: true},
     pipeline_time: %{
       type: {:map, [:match, :request, :response, :outbound]},
       merge: :last,
@@ -140,6 +142,7 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
   defstruct secrets: [],
             body: [],
             test_kind: nil,
+            auth_renewal: nil,
             pipeline_time: nil,
             pipeline_phase_us: nil,
             pipelines_applied: false,

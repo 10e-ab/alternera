@@ -142,7 +142,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
   `section`. A pipeline's directives merge earliest first, and
   `merge_directives/1` merges pipelines the same way, so the first step to
   set a key wins, except the redaction lists, which are the union of every
-  step's (`merge_directives/1`).
+  step's, and `authorization_renewal`, which the last step to set it wins:
+  it describes the `Authorization` value on the wire, which the last
+  Authorize step wrote (`Proxy.AuthRenewal`).
   """
 
   require Logger
@@ -1707,10 +1709,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
     :redact_response_body
   ]
 
+  # The directives the last step to set them wins: what they describe is
+  # the request as it leaves, which the last writer made.
+  @last_wins_directive_keys [:authorization_renewal]
+
   @doc """
   Merges directives in order: the first to set a key wins, except the
   redaction lists, which are unioned, earlier entries first, without
-  duplicates.
+  duplicates, and `authorization_renewal`, where the last wins.
   """
   @spec merge_directives([map()]) :: map()
   def merge_directives(list) when is_list(list),
@@ -1721,6 +1727,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
     Map.merge(later, earlier, fn
       key, later_list, earlier_list when key in @union_directive_keys ->
         Enum.uniq(earlier_list ++ later_list)
+
+      key, later_value, _earlier_value when key in @last_wins_directive_keys ->
+        later_value
 
       _key, _later_value, earlier_value ->
         earlier_value

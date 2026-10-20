@@ -46,6 +46,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.StepOutcomes
+  alias ReactiveProxy.Proxy.AuthRenewal
   alias ReactiveProxy.Proxy.BodySpool
   alias ReactiveProxy.Proxy.HeldBytesBudget
   alias ReactiveProxy.SSL.ClientIdentityStore
@@ -142,6 +143,11 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     # Feature 026: skip the client-SSRF guard on a reverse site's fixed upstream
     # (key-isolated in H2ConnectionHolder). false on the forward path.
     reverse_trusted? = Keyword.get(opts, :reverse_trusted?, false)
+    # The directive of the Authorize step whose token the request carries
+    # (`Proxy.AuthRenewal`), when a 401 to it is to be renewed for; nil
+    # otherwise.
+    auth_renewal = Keyword.get(opts, :auth_renewal)
+    trace_id = Keyword.get(opts, :trace_id)
     # Idle timeout for the response loop. Mirrors `H2ToH1Translator`'s
     # per-tenant `recv_timeout_ms` so a tenant can tune the bridged H1→H2
     # path the same way; defaults to 60s to preserve prior behavior.
@@ -274,6 +280,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               # One refused-stream retry per exchange — a second refusal
               # finalizes like today (best-effort 502).
               refused_stream_retried?: false,
+              # A 401 to an Authorize step's token (`hold_for_renewal/2`):
+              # the step's directive, the request body as sent (kept while
+              # the directive is there, up to `AuthRenewal.body_bytes/0`;
+              # `:unreplayable` past it or once trailers went), the 401's
+              # events while the token is renewed, and what became of it.
+              auth_renewal: auth_renewal,
+              trace_id: trace_id,
+              renewal_body: if(auth_renewal, do: {0, []}, else: :unreplayable),
+              renewal_hold: nil,
+              auth_renewal_outcome: nil,
               request_line: request_line,
               h1_request_headers: h1_request_headers,
               response_framing: :unset,
@@ -745,7 +761,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         {:cont, state}
 
       {:h2_stream, ref, event} when ref == state.stream_handle.ref ->
-        {:cont, handle_outbound_event(state, event)}
+        {:cont, outbound_event(state, event)}
 
       # Events for a PREVIOUS stream (a refused-stream retry swapped
       # `stream_handle`) — e.g. the old holder's synthetic
@@ -756,7 +772,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       # can only be a holder mis-dispatch bug and must not vanish traceless
       # (no-silent-errors rule).
       {:h2_stream, stale_ref, stale_event} ->
-        unless state.refused_stream_retried? do
+        unless state.refused_stream_retried? or state.auth_renewal_outcome == :renewed do
           Logger.warning(
             "[H1ToH2Translator] dropping stream event with unknown ref " <>
               "#{inspect(stale_ref)} (no retry occurred — possible holder " <>
@@ -855,6 +871,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   defp forward_request_body(%{request_done?: true} = state, _bytes, _end?), do: state
 
   defp forward_request_body(state, bytes, false = _end_stream?) do
+    state = keep_for_renewal(state, bytes)
     # Non-final chunks ride the async cast: the sync call buys nothing — the
     # holder never blocks it either (window-blocked bytes buffer into
     # `pending`, bounded by its `@max_pending_send_per_stream`, identically
@@ -872,6 +889,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   end
 
   defp forward_request_body(state, bytes, true = _end_stream?) do
+    state = keep_for_renewal(state, bytes)
     # The FINAL frame stays on the synchronous call: the holder has no
     # request-side completion event, so the sync `:ok` is the only positive
     # confirmation END_STREAM was accepted before `request_done?` flips —
@@ -1020,6 +1038,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   defp forward_request_trailers(state, h1_trailers) do
     h2_trailers = TrailerTranslator.chunked_trailers_to_h2(h1_trailers)
+    # Trailers are not kept: a request that sent them cannot go out again.
+    state = %{state | renewal_body: :unreplayable}
 
     case H2ConnectionHolder.send_trailers(state.stream_handle, h2_trailers) do
       :ok ->
@@ -1044,6 +1064,200 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   end
 
   ## ── handle outbound H2 events → write H1 to inbound socket ───────────
+
+  # The upstream's events for the stream, with a 401 to an Authorize
+  # step's token held back: the token is renewed and the request sent once
+  # more on a new stream, or, when that fails, the 401's events go on as
+  # they came (`hold_for_renewal/2`).
+  defp outbound_event(%{renewal_hold: %{}} = state, event), do: hold_event(state, event)
+
+  defp outbound_event(state, {:headers, decoded_h2_headers, end_stream?} = event) do
+    cond do
+      renewal_candidate?(state, decoded_h2_headers) ->
+        hold_for_renewal(state, event, end_stream?)
+
+      # A final head that is not held ends the chance of a renewal: the
+      # kept request body goes.
+      final_head?(decoded_h2_headers) ->
+        handle_outbound_event(%{state | renewal_body: :unreplayable}, event)
+
+      true ->
+        handle_outbound_event(state, event)
+    end
+  end
+
+  defp outbound_event(state, event), do: handle_outbound_event(state, event)
+
+  # Once per exchange, only before anything went to the client, and only a
+  # request that is whole in hand: it ended, without trailers, and its body
+  # was kept.
+  defp renewal_candidate?(state, decoded_h2_headers) do
+    is_map(state.auth_renewal) and is_nil(state.auth_renewal_outcome) and
+      state.response_framing == :unset and state.request_done? and
+      state.renewal_body != :unreplayable and not state.inbound_closed? and
+      response_status(decoded_h2_headers) == 401 and
+      AuthRenewal.renewable(
+        %{AuthRenewal.key() => state.auth_renewal},
+        state.decoded_h2_headers,
+        401
+      ) != :none
+  end
+
+  defp final_head?(decoded_h2_headers) do
+    case response_status(decoded_h2_headers) do
+      status when is_integer(status) -> status >= 200
+      nil -> false
+    end
+  end
+
+  defp response_status(decoded_h2_headers) do
+    case List.keyfind(decoded_h2_headers, ":status", 0) do
+      {_, status} -> String.to_integer(status)
+      nil -> nil
+    end
+  rescue
+    ArgumentError -> nil
+  end
+
+  defp keep_for_renewal(%{renewal_body: {size, parts}} = state, bytes) do
+    size = size + IO.iodata_length(bytes)
+
+    if size > AuthRenewal.body_bytes(),
+      do: %{state | renewal_body: :unreplayable},
+      else: %{state | renewal_body: {size, [parts | bytes]}}
+  end
+
+  defp keep_for_renewal(state, _bytes), do: state
+
+  defp hold_for_renewal(state, event, end_stream?) do
+    state = %{state | renewal_hold: %{events: [event], size: 0}}
+    if end_stream?, do: renew_held(state), else: state
+  end
+
+  defp hold_event(state, {:data, bytes, end_stream?} = event) do
+    hold = state.renewal_hold
+    size = hold.size + IO.iodata_length(bytes)
+
+    cond do
+      size > AuthRenewal.hold_bytes() ->
+        state |> renewal_hold_exceeded() |> handle_outbound_event(event)
+
+      end_stream? ->
+        renew_held(%{state | renewal_hold: %{hold | events: [event | hold.events], size: size}})
+
+      true ->
+        %{state | renewal_hold: %{hold | events: [event | hold.events], size: size}}
+    end
+  end
+
+  defp hold_event(state, {:trailers, _trailers} = event) do
+    hold = state.renewal_hold
+    renew_held(%{state | renewal_hold: %{hold | events: [event | hold.events]}})
+  end
+
+  # Flow control and send acknowledgements are the request side's.
+  defp hold_event(state, event) when event in [:flow_paused, :flow_resumed],
+    do: handle_outbound_event(state, event)
+
+  defp hold_event(state, {:data_sent, _nbytes} = event), do: handle_outbound_event(state, event)
+
+  # The stream ended otherwise (a reset, a send error): the 401's events go
+  # on as they came, then this one.
+  defp hold_event(state, event) do
+    state
+    |> release_held()
+    |> handle_outbound_event(event)
+  end
+
+  # The 401 is larger than a hold: it goes on as it came, without a
+  # renewal.
+  defp renewal_hold_exceeded(state) do
+    AuthRenewal.not_resent(
+      state.tenant_id,
+      state.auth_renewal,
+      "its body is over #{AuthRenewal.hold_bytes()} bytes; the client gets the 401 unrenewed"
+    )
+
+    release_held(%{state | auth_renewal_outcome: :failed})
+  end
+
+  # The whole 401 is in hand: renew the token and send the request again on
+  # a new stream, or pass the 401 on.
+  defp renew_held(state) do
+    trace_id = state.trace_id
+
+    with {:ok, headers, directive} <-
+           AuthRenewal.renew(state.tenant_id, state.auth_renewal, state.decoded_h2_headers,
+             trace_id: trace_id
+           ),
+         {:ok, state} <- resend_renewed(state, headers, directive) do
+      state
+    else
+      _failed -> release_held(%{state | auth_renewal_outcome: :failed})
+    end
+  end
+
+  defp resend_renewed(state, headers, directive) do
+    {_size, parts} = state.renewal_body
+    body = IO.iodata_to_binary(parts)
+    end_stream_on_headers? = body == <<>>
+
+    with {:ok, handle} <-
+           acquire_and_open_stream(
+             state.tenant_id,
+             state.host,
+             state.port,
+             state.scheme,
+             state.connect_timeout,
+             headers,
+             end_stream_on_headers?,
+             state.reverse_trusted?
+           ),
+         :ok <- send_renewed_body(handle, body) do
+      AuthRenewal.resent(state.tenant_id, state.auth_renewal)
+
+      {:ok,
+       %{
+         state
+         | stream_handle: handle,
+           decoded_h2_headers: headers,
+           end_stream_on_headers?: end_stream_on_headers?,
+           auth_renewal: Map.get(directive, AuthRenewal.key()),
+           renewal_hold: nil,
+           auth_renewal_outcome: :renewed
+       }}
+    else
+      {:error, reason} = error ->
+        AuthRenewal.not_resent(
+          state.tenant_id,
+          state.auth_renewal,
+          "the request could not be sent again with the renewed token (#{inspect(reason)}); " <>
+            "the client gets the 401"
+        )
+
+        error
+    end
+  end
+
+  defp send_renewed_body(_handle, <<>>), do: :ok
+
+  defp send_renewed_body(handle, body) do
+    case H2ConnectionHolder.send_data(handle, body, true) do
+      :ok ->
+        :ok
+
+      {:error, _reason} = error ->
+        _ = H2ConnectionHolder.reset_stream(handle, @h2_cancel)
+        error
+    end
+  end
+
+  # The held events go through as if they had just arrived.
+  defp release_held(%{renewal_hold: %{events: events}} = state) do
+    events
+    |> Enum.reverse()
+    |> Enum.reduce(%{state | renewal_hold: nil}, &handle_outbound_event(&2, &1))
+  end
 
   defp handle_outbound_event(state, {:headers, decoded_h2_headers, end_stream?}) do
     {status, h1_headers} = HeaderTranslator.response_h2_to_h1(decoded_h2_headers)
@@ -2835,6 +3049,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       # no spy matched or when the response never reached the headers-emit
       # handler (e.g. translator aborted before upstream replied).
       spy_result: state.spy_result,
+      # `:renewed` or `:failed` when the upstream answered the request's
+      # Authorize token with a 401 (`hold_for_renewal/2`), nil otherwise.
+      auth_renewal: state.auth_renewal_outcome,
       # `nil`, or what became of the rules' response body transformations
       # (`BodyRewrite.outcome()`), for the owner's pipeline executions.
       response_body_rewrite: state.response_rewrite_outcome,

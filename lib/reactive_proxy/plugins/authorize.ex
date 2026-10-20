@@ -17,6 +17,12 @@ defmodule ReactiveProxy.Plugins.Authorize do
   without its token: the step's error policy, a try or On error decides
   what the client gets.
 
+  When the upstream answers the request with a `401`, the door renews the
+  token and sends the request once more (`Proxy.AuthRenewal`, by the
+  `authorization_renewal` directive this step leaves): once, and only a
+  request the door still has whole. The token fetch joins the exchange's
+  trace.
+
   The header it writes is added to the exchange's `redact_headers`
   (the directive a Configuration step sets, applied whether or not the
   tenant redacts), so the recording keeps the redaction marker, never the
@@ -30,9 +36,10 @@ defmodule ReactiveProxy.Plugins.Authorize do
     id: "authorize",
     name: "Authorize",
     description:
-      "Sends the request with the token of the tenant's auth profile for the host it goes to, the profile a replay to that URL would use, in its Authorization header; fails with auth_failed when no profile applies or its token cannot be fetched.",
+      "Sends the request with the token of the tenant's auth profile for the host it goes to, the profile a replay to that URL would use, in its Authorization header, and once more with a new token when the upstream answers 401; fails with auth_failed when no profile applies or its token cannot be fetched.",
     feature: :auth_profiles
 
+  alias ReactiveProxy.Proxy.AuthRenewal
   alias ReactiveProxy.Testing.AuthHeaderWriter
   alias ReactiveProxy.Testing.AuthHostMatcher
   alias ReactiveProxy.Testing.AuthTokenCache
@@ -71,11 +78,15 @@ defmodule ReactiveProxy.Plugins.Authorize do
       {:ok, profile} ->
         headers = Map.get(request, :headers) || %{}
 
-        case token_headers(headers, tenant_id, profile, context) do
+        case token_headers(headers, tenant_id, profile, request, context) do
           {:ok, headers} ->
             {:cont, Map.put(request, :headers, headers),
              %{
-               directives: %{redact_headers: [authorization_key(headers)]},
+               directives:
+                 Map.merge(
+                   %{redact_headers: [authorization_key(headers)]},
+                   renewal(url, headers, context)
+                 ),
                summary: %{auth_profile: profile.name}
              }}
 
@@ -92,7 +103,7 @@ defmodule ReactiveProxy.Plugins.Authorize do
   # A preview (`dry_run?`) describes the header instead of fetching a token:
   # it names the profile, so the editor shows which one applies and never
   # a token.
-  defp token_headers(headers, _tenant_id, profile, %{dry_run?: true}),
+  defp token_headers(headers, _tenant_id, profile, _request, %{dry_run?: true}),
     do:
       {:ok,
        AuthHeaderWriter.put_authorization(
@@ -100,8 +111,20 @@ defmodule ReactiveProxy.Plugins.Authorize do
          "(token of auth profile #{inspect(profile.name)})"
        )}
 
-  defp token_headers(headers, tenant_id, profile, _context),
-    do: AuthTokenCache.authorize(headers, tenant_id, profile, nil)
+  # The fetch, when the token is not cached, joins the exchange's trace
+  # (`Proxy.TraceContext`): the request's, else its own id.
+  defp token_headers(headers, tenant_id, profile, request, _context),
+    do:
+      AuthTokenCache.authorize(headers, tenant_id, profile, nil,
+        trace_id: Map.get(request, :trace_id) || Map.get(request, :id)
+      )
+
+  # What the door renews the token by when the upstream answers 401
+  # (`Proxy.AuthRenewal`). A preview sends nothing, so it leaves none.
+  defp renewal(_url, _headers, %{dry_run?: true}), do: %{}
+
+  defp renewal(url, headers, _context),
+    do: AuthRenewal.directive(url, AuthRenewal.authorization(headers))
 
   # Where the request goes: on a reverse site its upstream (`upstream_url`,
   # set by the door), elsewhere the URL as the request stands at the step,

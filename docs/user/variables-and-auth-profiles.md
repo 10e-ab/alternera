@@ -151,7 +151,10 @@ with the token of the profile for the call's URL, and makes one more call
 with a new token on a `401`; an
 [Authorize](pipelines.md#the-authorize-plugin) step puts the token of the
 profile for the request's host on your clients' own traffic through the
-proxy. Both fail the step with `auth_failed` when no profile applies or
+proxy, and sends the request once more with a new token when the service
+answers `401`
+([When the service answers 401](pipelines.md#when-the-service-answers-401)).
+Both fail the step with `auth_failed` when no profile applies or
 no token can be had. Otherwise proxied traffic from your own clients is
 not touched, and neither are staleness checks, which send nothing. When
 the token cannot be obtained the request is not sent at all — the

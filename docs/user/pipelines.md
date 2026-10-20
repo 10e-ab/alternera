@@ -2535,12 +2535,46 @@ names the profile it used. The editor's preview fetches no token: there
 the header reads `(token of auth profile "<name>")`, so you see which
 profile applies without a token on the screen.
 
-The step runs before the upstream answers, so it cannot renew a token
-the service rejects with a `401`; that response goes to the client.
-Where a pipeline makes the call itself, a
-[Request](#the-request-plugin) step's
-[Authorize](#authorizing-the-call-with-an-auth-profile) is the one to
-use: it makes one more call with a new token on a `401`.
+### When the service answers 401
+
+The service may revoke a token before it expires. When it answers a
+request that carries the step's token with a `401`, the proxy holds that
+answer back, fetches a new token and sends the request once more with
+it; the client gets the answer to the second request and never sees the
+`401`. This happens once per request: a `401` to the new token goes to
+the client. Requests that get a `401` at the same time share one new
+token. When the new token cannot be fetched, the client gets the
+service's `401` as it came, with the pipeline's After steps run on it as
+on any answer.
+
+A request can only go again when the proxy still has all of it:
+
+- a request without a body (a `GET`, a `DELETE`, a WebSocket handshake);
+- an HTTP/2 request with a body, to an HTTP/2 service, up to 1 MiB, when
+  no step holds the body;
+- an HTTP/1.1 request with a body, to an HTTP/2 service, up to 1 MiB;
+- an HTTP/1.1 request to an HTTP/1.1 service whose body the proxy held
+  whole anyway: a call a [Request](#the-request-plugin) step makes, or a
+  request whose body a step reads.
+
+An HTTP/1.1 request whose body went on to an HTTP/1.1 service as it
+arrived, an HTTP/2 request with a body to an HTTP/1.1 service, an HTTP/2
+request whose body a step holds, a request that ended with trailers, and
+a CONNECT tunnel the proxy does not intercept cannot go again; their
+`401` goes to the client. So does a `401` whose body is larger than
+64 KiB; from an HTTP/1.1 service the client gets a `502` instead, since
+part of the `401` has been read by then.
+
+The exchange is recorded once, with the answer the client got; its
+**Timing** section says **Auth token: renewed after a 401, request sent
+again**, or **Auth token: rejected with a 401 and not renewed**, and the
+new token's fetch is an exchange of its own in the same trace. A step
+that writes `Authorization` after the Authorize step takes the header
+over: its `401` is the client's.
+
+A pipeline's [Request](#the-request-plugin) step whose call reaches a
+service through a pipeline with an Authorize step gets the same: the
+call is sent again with the new token before the step sees the answer.
 
 ## The Respond plugin
 
@@ -3030,8 +3064,11 @@ with `auth_failed` saying so.
 
 To add a profile's token to your clients' own traffic rather than to a
 call a pipeline makes, use the
-[Authorize plugin](#the-authorize-plugin) instead; it cannot renew a token
-on a `401`.
+[Authorize plugin](#the-authorize-plugin) instead; it renews the token on a
+`401` too ([When the service answers 401](#when-the-service-answers-401)).
+When a call the step makes with **Authorize** reaches a pipeline with an
+Authorize step for the same service, the proxy renews there, and the
+step does not renew a second time.
 
 ### Statuses, errors and retries
 

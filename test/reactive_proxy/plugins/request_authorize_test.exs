@@ -26,8 +26,9 @@ defmodule ReactiveProxy.Plugins.RequestAuthorizeTest do
     @behaviour ReactiveProxy.Proxy.ForwardCall
 
     # Answers each call with the next status the Agent holds (the last one
-    # repeats), or `{status, location}` for a redirect, telling the test
-    # what it was asked.
+    # repeats), `{status, location}` for a redirect, or `{:renewed, status}`
+    # for an answer the forward side already renewed an Authorize step's
+    # token for, telling the test what it was asked.
     @impl true
     def request(call, _opts) do
       [test | _] = Process.get(:"$callers")
@@ -39,19 +40,23 @@ defmodule ReactiveProxy.Plugins.RequestAuthorizeTest do
           [next | rest] -> {next, rest}
         end)
 
-      {status, extra_headers} =
+      {status, extra_headers, renewal} =
         case answer do
-          {status, location} -> {status, [{"location", location}]}
-          status -> {status, []}
+          {:renewed, status} -> {status, [], %{auth_renewal: :renewed}}
+          {status, location} -> {status, [{"location", location}], %{}}
+          status -> {status, [], %{}}
         end
 
       {:ok,
-       %{
-         status: status,
-         headers: [{"content-type", "application/json"} | extra_headers],
-         body: ~s({"PartNo":"P1"}),
-         exchange_id: "call-#{status}"
-       }}
+       Map.merge(
+         %{
+           status: status,
+           headers: [{"content-type", "application/json"} | extra_headers],
+           body: ~s({"PartNo":"P1"}),
+           exchange_id: "call-#{status}"
+         },
+         renewal
+       )}
     end
   end
 
@@ -201,6 +206,22 @@ defmodule ReactiveProxy.Plugins.RequestAuthorizeTest do
     assert_received {:called, _first}
     assert_received {:called, _second}
     refute_received {:called, _third}
+
+    assert [%{id: "item", outcome: :failed, error_type: "http_status"} | _] =
+             applied.step_outcomes
+  end
+
+  test "a 401 the forward side already renewed for is not renewed again", %{
+    tenant_id: tenant_id
+  } do
+    answers([{:renewed, 401}])
+    p = pipeline(tenant_id, "https://erp.example.test/PartCatalogSet")
+
+    {_request, applied, _continue?} =
+      with_log(fn -> Runner.cascade_step(p, request(tenant_id)) end) |> elem(0)
+
+    assert_received {:called, _first}
+    refute_received {:called, _second}
 
     assert [%{id: "item", outcome: :failed, error_type: "http_status"} | _] =
              applied.step_outcomes

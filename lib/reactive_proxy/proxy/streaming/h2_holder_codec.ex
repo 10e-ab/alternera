@@ -47,6 +47,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     Termination
   }
 
+  alias ReactiveProxy.Proxy.AuthRenewal
   alias ReactiveProxy.Proxy.BodySpool
   alias ReactiveProxy.Proxy.BridgePolicy
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
@@ -859,6 +860,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {:h2_stream, ref, event} ->
         {:cont, handle_holder_stream_event(state, ref, event)}
+
+      {:auth_renewal, sid, token, result} ->
+        {:cont, renewal_result(state, sid, token, result)}
 
       {:h2_holder, holder_pid, holder_event} ->
         {:cont, handle_holder_event(state, holder_pid, holder_event)}
@@ -1709,14 +1713,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       if entry.rec,
         do: BodySpool.open(spool_opts(state, sid, "streamed-request", decoded))
 
+    # The body goes through the steps' filters, not the hot path: a 401 to
+    # it is not renewed for.
     state
     |> update_stream_entry(
       sid,
-      &Map.merge(&1, %{
-        request_filters: filters,
-        request_plan: Map.put(plan, :recorded_type, recorded_type),
-        streamed_request_spool: spool
-      })
+      &(&1
+        |> Map.merge(%{
+          request_filters: filters,
+          request_plan: Map.put(plan, :recorded_type, recorded_type),
+          streamed_request_spool: spool
+        })
+        |> unreplayable())
     )
     |> send_streamed_request_piece(sid, first, false)
   end
@@ -6023,6 +6031,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           %{entry | rec: new_rec}
           |> progress_body_floor(byte_size(payload), end_stream?)
           |> hold_stream_credit(byte_size(payload))
+          |> keep_for_renewal(payload)
 
         %{state | streams: Map.put(state.streams, sid, entry)}
 
@@ -6157,7 +6166,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         do: entry.rec,
         else: Recording.append_request_headers(entry.rec, decoded)
 
-    %{state | streams: Map.put(state.streams, sid, %{entry | rec: new_rec})}
+    # Trailers are not kept: a request that sent them is not sent again.
+    entry = unreplayable(%{entry | rec: new_rec})
+    %{state | streams: Map.put(state.streams, sid, entry)}
   end
 
   defp forwardable_trailers(decoded) do
@@ -6917,8 +6928,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # slot was claimed when the stream was held (`hold_stream/5`) and is
   # carried over, not claimed a second time. HEADERS only: the buffered body
   # follows.
+  #
+  # Its body goes from the hold, not the hot path, so a 401 to it is not
+  # renewed for: only a stream opened for live forwarding keeps its body
+  # (`renewal_for/4`).
   defp open_held_upstream_stream(state, inbound_sid, decoded_headers) do
-    do_open_upstream_stream(state, inbound_sid, decoded_headers, false, _claimed? = true)
+    state
+    |> do_open_upstream_stream(inbound_sid, decoded_headers, false, _claimed? = true)
+    |> update_stream_entry(inbound_sid, &unreplayable/1)
   end
 
   defp do_open_upstream_stream(state, inbound_sid, decoded_headers, end_stream?, claimed?) do
@@ -7518,6 +7535,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             spy_info: spy_info,
             original_decoded: original_decoded,
             outbound_connection_id: Map.get(handle, :outbound_record_id),
+            renewal:
+              renewal_for(metadata, decoded_headers, upstream_headers, {host, port, scheme}),
             head_timer:
               head_timer(
                 state,
@@ -8140,7 +8159,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
                  # Throughput floor on the inbound request body (bytes/sec, 0 = off);
                  # the translator reads the bridged body itself, so it owns the
                  # floor for this stream (see `arm_body_floor/4` for the rest).
-                 min_body_rate_bytes_per_sec: state.body_min_rate
+                 min_body_rate_bytes_per_sec: state.body_min_rate,
+                 # A 401 to an Authorize step's token is renewed for in the
+                 # translator (`Proxy.AuthRenewal`); the fetch joins the trace.
+                 auth_renewal:
+                   AuthRenewal.entry(
+                     stream_directives(state, inbound_sid),
+                     decoded_headers
+                   ),
+                 trace_id: stream_trace_id(state, inbound_sid)
                ]
            ) do
       %{
@@ -9068,12 +9095,298 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   ## ── holder events (upstream → inbound) ──────────────────────────────────
 
+  # ── renewing an Authorize step's token on a 401 ──────────────────────
+  #
+  # A stream whose request carries the token an Authorize step wrote
+  # (`Proxy.AuthRenewal`) and was opened for live forwarding
+  # (`open_upstream_stream/4`) keeps what it needs to go out again: the head
+  # as sent and the body, as the hot path forwards it, up to
+  # `AuthRenewal.body_bytes/0`. A stream opened from a hold
+  # (`open_held_upstream_stream/3`) or whose body streams through steps
+  # (`start_streamed_request/8`), a body past that size, and trailers make
+  # it `:unreplayable`; a final head that is not held drops what was kept.
+  # A 401 head is held with what follows it, up to
+  # `AuthRenewal.hold_bytes/0`; the token is renewed
+  # in a task, off this loop (one connection carries many streams); the
+  # request goes out once more on a new upstream stream, whose response is
+  # the client's. When the renewal fails, or the 401 is too large to hold,
+  # its events go on as they came. Once per stream.
+
+  defp renewal_for(%ExchangeMetadata{} = metadata, decoded_headers, upstream_headers, target) do
+    case AuthRenewal.entry(metadata.directives, decoded_headers) do
+      nil ->
+        nil
+
+      entry ->
+        %{
+          entry: entry,
+          headers: upstream_headers,
+          target: target,
+          body: {0, []},
+          hold: nil,
+          outcome: nil
+        }
+    end
+  end
+
+  defp renewal_for(_metadata, _decoded_headers, _upstream_headers, _target), do: nil
+
+  defp stream_directives(state, sid) do
+    case Map.get(pending_meta_for(state, sid), :metadata) do
+      %ExchangeMetadata{directives: directives} -> directives
+      _none -> %{}
+    end
+  end
+
+  defp put_renewal_fact(%ExchangeMetadata{} = metadata, outcome),
+    do: ExchangeMetadata.put(metadata, :auth_renewal, outcome)
+
+  defp put_renewal_fact(metadata, _outcome), do: metadata
+
+  defp keep_for_renewal(%{renewal: %{body: {size, parts}} = renewal} = entry, bytes) do
+    size = size + byte_size(bytes)
+
+    body = if size > AuthRenewal.body_bytes(), do: :unreplayable, else: {size, [parts | bytes]}
+    %{entry | renewal: %{renewal | body: body}}
+  end
+
+  defp keep_for_renewal(entry, _bytes), do: entry
+
+  defp unreplayable(%{renewal: %{} = renewal} = entry),
+    do: %{entry | renewal: %{renewal | body: :unreplayable}}
+
+  defp unreplayable(entry), do: entry
+
+  defp route_upstream_event(state, sid, event) do
+    case Map.get(state.streams, sid) do
+      %{renewal: %{hold: %{}}} ->
+        hold_upstream_event(state, sid, event)
+
+      %{renewal: %{} = renewal} when elem(event, 0) == :headers ->
+        {:headers, decoded, end_stream?} = event
+
+        cond do
+          renewal_candidate?(state, sid, renewal, decoded) ->
+            state
+            |> update_renewal(sid, &%{&1 | hold: %{events: [event], size: 0, token: nil}})
+            |> then(&if(end_stream?, do: start_renewal(&1, sid), else: &1))
+
+          # A final head that is not held: there is nothing left to renew
+          # for, and the kept body goes.
+          not interim_response_head?(decoded) ->
+            state
+            |> update_stream_entry(sid, &Map.put(&1, :renewal, nil))
+            |> dispatch_to_inbound(sid, event)
+
+          true ->
+            dispatch_to_inbound(state, sid, event)
+        end
+
+      _ ->
+        dispatch_to_inbound(state, sid, event)
+    end
+  end
+
+  # The final head, a 401, to a request that ended and was kept whole.
+  defp renewal_candidate?(state, sid, renewal, decoded) do
+    is_nil(renewal.outcome) and is_tuple(renewal.body) and inbound_done?(state, sid) and
+      h2_header_value(decoded, ":status") == "401"
+  end
+
+  defp update_renewal(state, sid, fun),
+    do: update_stream_entry(state, sid, fn entry -> %{entry | renewal: fun.(entry.renewal)} end)
+
+  defp hold_upstream_event(state, sid, {:data, bytes, end_stream?} = event) do
+    renewal = get_in(state.streams, [sid, :renewal])
+    size = renewal.hold.size + byte_size(bytes)
+
+    cond do
+      size > AuthRenewal.hold_bytes() ->
+        AuthRenewal.not_resent(
+          state.tenant_id,
+          renewal.entry,
+          "its body is over #{AuthRenewal.hold_bytes()} bytes (stream #{sid}); " <>
+            "the client gets the 401 unrenewed"
+        )
+
+        state |> release_held(sid, :failed) |> dispatch_to_inbound(sid, event)
+
+      end_stream? ->
+        state
+        |> update_renewal(sid, &%{&1 | hold: hold_with(&1.hold, event, size)})
+        |> start_renewal(sid)
+
+      true ->
+        update_renewal(state, sid, &%{&1 | hold: hold_with(&1.hold, event, size)})
+    end
+  end
+
+  defp hold_upstream_event(state, sid, {:trailers, _decoded} = event) do
+    state
+    |> update_renewal(sid, &%{&1 | hold: hold_with(&1.hold, event, &1.hold.size)})
+    |> start_renewal(sid)
+  end
+
+  # Upload acknowledgements and flow signals are the request side's.
+  defp hold_upstream_event(state, sid, {:data_sent, _nbytes} = event),
+    do: dispatch_to_inbound(state, sid, event)
+
+  defp hold_upstream_event(state, sid, event) when event in [:flow_paused, :flow_resumed],
+    do: dispatch_to_inbound(state, sid, event)
+
+  # The stream ended otherwise (a reset, a send error): the 401 goes on as
+  # it came, then this event.
+  defp hold_upstream_event(state, sid, event) do
+    state |> release_held(sid, :failed) |> dispatch_to_inbound(sid, event)
+  end
+
+  defp hold_with(hold, event, size), do: %{hold | events: [event | hold.events], size: size}
+
+  # The whole 401 is held: the token is renewed in a task, which reports
+  # back to this loop (`renewal_result/4`).
+  defp start_renewal(state, sid) do
+    renewal = get_in(state.streams, [sid, :renewal])
+    token = make_ref()
+    codec = self()
+    tenant_id = state.tenant_id
+    trace_id = stream_trace_id(state, sid)
+
+    renew = fn ->
+      result =
+        try do
+          AuthRenewal.renew(tenant_id, renewal.entry, renewal.headers, trace_id: trace_id)
+        rescue
+          e ->
+            Logger.error("[H2HolderCodec] token renewal crashed: #{Exception.message(e)}")
+            {:error, "the renewal crashed"}
+        end
+
+      send(codec, {:auth_renewal, sid, token, result})
+    end
+
+    # The loop serves every stream of the connection: a renewal that cannot
+    # start passes this stream's 401 on rather than take the loop down.
+    case Task.Supervisor.start_child(ReactiveProxy.TaskSupervisor, renew) do
+      {:ok, _pid} ->
+        update_renewal(state, sid, &%{&1 | hold: %{&1.hold | token: token}})
+
+      {:error, reason} ->
+        Logger.error("[H2HolderCodec] could not start the token renewal: #{inspect(reason)}")
+
+        AuthRenewal.not_resent(
+          tenant_id,
+          renewal.entry,
+          "the renewal could not start; the client gets the 401"
+        )
+
+        release_held(state, sid, :failed)
+    end
+  end
+
+  defp renewal_result(state, sid, token, result) do
+    case get_in(state.streams, [sid, :renewal]) do
+      %{hold: %{token: ^token}} = renewal ->
+        case result do
+          {:ok, headers, directive} -> resend_renewed(state, sid, renewal, headers, directive)
+          {:error, _detail} -> release_held(state, sid, :failed)
+        end
+
+      # The stream went, or timed out, while the token was renewed.
+      _gone ->
+        state
+    end
+  end
+
+  # The request once more, with the renewed token, on a new upstream
+  # stream that takes the old one's place.
+  defp resend_renewed(state, sid, renewal, headers, directive) do
+    {host, port, scheme} = renewal.target
+    {_size, parts} = renewal.body
+    body = IO.iodata_to_binary(parts)
+
+    with {:ok, acquire_opts} <- holder_acquire_opts(state, host, port, scheme),
+         {:ok, holder} <-
+           H2ConnectionHolder.acquire(state.tenant_id, host, port, scheme, acquire_opts),
+         {:ok, handle} <-
+           H2ConnectionHolder.open_stream(holder, headers, body == <<>>, ack_sends: true) do
+      if body != <<>>, do: :ok = H2ConnectionHolder.send_data_async(handle, body, true)
+
+      AuthRenewal.resent(state.tenant_id, renewal.entry)
+      state = monitor_holder(state, holder)
+      entry = Map.fetch!(state.streams, sid)
+
+      # The old stream's acknowledgements stop here: the credit it still
+      # holds goes to the client now, and the resent body takes none.
+      {entry, credit} = release_stream_credit(entry, Map.get(entry, :held_bytes, 0))
+
+      entry =
+        entry
+        |> Map.merge(%{
+          handle: handle,
+          ref: handle.ref,
+          outbound_connection_id: Map.get(handle, :outbound_record_id),
+          response_length: nil,
+          precredited_bytes: Map.get(entry, :precredited_bytes, 0) + byte_size(body),
+          metadata: put_renewal_fact(entry.metadata, :renewed)
+        })
+        |> Map.put(:renewal, %{
+          renewal
+          | entry: Map.get(directive, AuthRenewal.key()),
+            headers: headers,
+            hold: nil,
+            outcome: :renewed
+        })
+
+      stream_by_ref =
+        state.stream_by_ref |> Map.delete(renewal_old_ref(state, sid)) |> Map.put(handle.ref, sid)
+
+      state = %{state | streams: Map.put(state.streams, sid, entry), stream_by_ref: stream_by_ref}
+
+      if credit > 0 do
+        state = %{state | flow: H2FlowControl.credit_held(state.flow, sid, credit)}
+        maybe_send_window_update(state, sid)
+      else
+        state
+      end
+    else
+      other ->
+        AuthRenewal.not_resent(
+          state.tenant_id,
+          renewal.entry,
+          "the request could not be sent again with the renewed token (#{inspect(other)}); " <>
+            "the client gets the 401"
+        )
+
+        release_held(state, sid, :failed)
+    end
+  end
+
+  defp renewal_old_ref(state, sid), do: get_in(state.streams, [sid, :ref])
+
+  # The held events go through as if they had just arrived.
+  defp release_held(state, sid, outcome) do
+    renewal = get_in(state.streams, [sid, :renewal])
+
+    state =
+      update_stream_entry(state, sid, fn entry ->
+        %{
+          entry
+          | renewal: %{renewal | hold: nil, outcome: outcome},
+            metadata: put_renewal_fact(entry.metadata, outcome)
+        }
+      end)
+
+    renewal.hold.events
+    |> Enum.reverse()
+    |> Enum.reduce(state, &dispatch_to_inbound(&2, sid, &1))
+  end
+
   defp handle_holder_stream_event(state, ref, event) do
     case Map.fetch(state.stream_by_ref, ref) do
       {:ok, sid} ->
         case track_response_length(state, sid, event) do
           {:ok, state} ->
-            dispatch_to_inbound(state, sid, event)
+            route_upstream_event(state, sid, event)
 
           {:malformed, state, reason, upstream_open?} ->
             refuse_malformed_response(state, sid, reason, upstream_open?)
@@ -9503,6 +9816,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # bypass window-queued response DATA — defer until the queue drains.
     send_trailers_respecting_drain(state, sid, decoded)
   end
+
+  # The translator renewed the token of an Authorize step on a 401, or
+  # could not; it says so before the response it sends.
+  defp dispatch_translator_event_to_inbound(state, sid, {:auth_renewal, outcome}),
+    do: update_stream_entry(state, sid, &%{&1 | metadata: put_renewal_fact(&1.metadata, outcome)})
 
   defp dispatch_translator_event_to_inbound(state, sid, {:exchange_done, _status, _summary}) do
     :telemetry.execute(

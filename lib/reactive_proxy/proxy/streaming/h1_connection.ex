@@ -440,6 +440,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
     }
   end
 
+  @doc """
+  A response read off the wire, as a connection to read it from once more:
+  `conn` as it stood when its head was read (`recv_response_head/2`), with
+  the body's wire bytes `body` in its buffer and no socket, so reading the
+  body takes it from the buffer and closing it closes nothing (`close/1`
+  of a conn without a socket leaves its outbound row alone; the id stays
+  for the recording). The H1 door answers a 401 it held for a token
+  renewal from it when the renewal fails (`Proxy.AuthRenewal`).
+  """
+  @spec held(t(), binary()) :: t()
+  def held(%__MODULE__{} = conn, body) when is_binary(body),
+    do: %{conn | socket: nil, recv_buffer: body}
+
   ## ── drain semantics ──────────────────────────────────────────────────
 
   # A drained response with bytes still in `recv_buffer` means the upstream
@@ -1401,6 +1414,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
   defp do_send(%__MODULE__{socket: s, transport: :tcp}, data), do: :gen_tcp.send(s, data)
   defp do_send(%__MODULE__{socket: s, transport: :tls}, data), do: :ssl.send(s, data)
 
+  # A held response (`held/2`) has no socket: what it has is in the buffer,
+  # and its end is the close.
+  defp do_recv_raw(%__MODULE__{socket: nil}, _n, _t), do: {:error, :closed}
   defp do_recv_raw(%__MODULE__{socket: s, transport: :tcp}, n, t), do: :gen_tcp.recv(s, n, t)
   defp do_recv_raw(%__MODULE__{socket: s, transport: :tls}, n, t), do: :ssl.recv(s, n, t)
 
