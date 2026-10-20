@@ -20,6 +20,12 @@ defmodule ReactiveProxy.Pipelines.StepVars do
   or a view holds, since a variable outlives the step and the pipeline
   that wrote it.
 
+  A variable a Store step wrote from a store marked secret (spec 062,
+  `Pipelines.StoreConfig`) carries the mark `"$secret"` instead of a
+  header name: its value is recorded and shown as `#{"[secret store value]"}`
+  whatever the tenant's rules, and so is the `value` output of a step
+  whose summary says `secret_outputs: true`.
+
   `redact_summary/3` also redacts the query of every URL a step's summary
   names (a Request step's `calls`, `DataRedactor.redact_url_queries/2`),
   as the recording redacts the exchange's own URL.
@@ -29,6 +35,16 @@ defmodule ReactiveProxy.Pipelines.StepVars do
   alias ReactiveProxy.DataRedactor
 
   @phases [:response, :request_body, :response_body]
+  @secret_mark "$secret"
+  @secret_value "[secret store value]"
+
+  @doc "The mark a Store step puts on a variable it wrote from a secret store."
+  @spec secret_mark() :: String.t()
+  def secret_mark, do: @secret_mark
+
+  @doc "What a value from a secret store is recorded and shown as."
+  @spec secret_value() :: String.t()
+  def secret_value, do: @secret_value
 
   @doc """
   The header marks in `term` (summaries, outcomes, lists of them): every
@@ -129,6 +145,7 @@ defmodule ReactiveProxy.Pipelines.StepVars do
   defp redact_outputs(%{outputs: %{} = outputs} = entry, tenant_id) do
     outputs =
       outputs
+      |> secret_outputs(entry)
       |> update_present_value("headers", &redact_output_headers(&1, tenant_id))
       |> update_present_value("body", &redact_output_body(&1, tenant_id))
 
@@ -136,6 +153,11 @@ defmodule ReactiveProxy.Pipelines.StepVars do
   end
 
   defp redact_outputs(entry, _tenant_id), do: entry
+
+  defp secret_outputs(outputs, %{summary: %{secret_outputs: true}}),
+    do: update_present_value(outputs, "value", fn _value -> @secret_value end)
+
+  defp secret_outputs(outputs, _entry), do: outputs
 
   defp update_present_value(map, key, fun) do
     case Map.fetch(map, key) do
@@ -226,6 +248,7 @@ defmodule ReactiveProxy.Pipelines.StepVars do
   end
 
   defp redact_marked(value, nil, _tenant_id), do: value
+  defp redact_marked(_value, @secret_mark, _tenant_id), do: @secret_value
 
   defp redact_marked(%{} = value, "*", tenant_id),
     do: DataRedactor.redact_headers(value, tenant_id)
@@ -263,6 +286,7 @@ defmodule ReactiveProxy.Pipelines.StepVars do
   end
 
   defp shown_marked(value, nil, _tenant_id, _scope), do: text(value)
+  defp shown_marked(_value, @secret_mark, _tenant_id, _scope), do: @secret_value
 
   defp shown_marked(%{} = value, "*", tenant_id, scope) do
     value

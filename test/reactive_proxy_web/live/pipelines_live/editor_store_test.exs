@@ -1,0 +1,228 @@
+defmodule ReactiveProxyWeb.PipelinesLive.EditorStoreTest do
+  @moduledoc """
+  The Store step editor (spec 062, T026): Operation, Store and Key, then
+  the fields of the operation (get: Default; put: Value or From, TTL,
+  Only if absent; update: Mode with Value, By, Create if missing and
+  Initial; delete: nothing) and the To list of the plugin's outputs. A
+  switch of operation drops the settings the new one does not take.
+  """
+
+  use ReactiveProxyWeb.ConnCase, async: true
+  import Phoenix.LiveViewTest
+  import ReactiveProxy.TestHelpers
+
+  alias ReactiveProxy.Pipelines.Flow
+  alias ReactiveProxy.Pipelines.Pipeline
+
+  setup %{conn: conn} do
+    tenant = create_tenant(%{name: "Store Tenant #{System.unique_integer([:positive])}"})
+    user = create_user(%{current_tenant_id: tenant.id})
+
+    pipeline =
+      Pipeline
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          name: "Main #{System.unique_integer([:positive])}",
+          host_pattern: "main.example.com",
+          priority: 50,
+          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+        },
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.create!(tenant: tenant.id)
+
+    {:ok, conn: log_in_user(conn, user), tenant: tenant, pipeline: pipeline}
+  end
+
+  @card "pipeline-step-before-0"
+
+  defp add_step(view) do
+    view
+    |> element("#pipeline-add-step-before")
+    |> render_change(%{
+      "_target" => ["add_step", "before"],
+      "add_step" => %{"before" => "store"}
+    })
+  end
+
+  defp request_steps(ctx) do
+    Pipeline
+    |> Ash.get!(ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id)
+    |> Flow.split()
+    |> Map.fetch!(:request)
+  end
+
+  defp set(view, field, value) do
+    name = "#{@card}-#{field}"
+    view |> element("##{name}") |> render_change(%{"_target" => [name], name => value})
+  end
+
+  defp save(view, pipeline) do
+    view
+    |> form("#pipeline-editor-form", %{
+      "pipeline" => %{
+        "name" => pipeline.name,
+        "host_pattern" => pipeline.host_pattern,
+        "priority" => "50"
+      }
+    })
+    |> render_submit()
+  end
+
+  test "a get with a default and a To row is saved and reloads", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    add_step(view)
+
+    assert has_element?(view, "[data-step-editor=store]")
+    assert has_element?(view, "##{@card}-operation option[selected][value='get']")
+    refute has_element?(view, "##{@card}-value")
+
+    set(view, "store", "tokens")
+    set(view, "key", "${path}")
+    set(view, "default", "none")
+    view |> element("##{@card}-to-add") |> render_click()
+    assert has_element?(view, "##{@card}-to-0[data-output='value']")
+
+    save(view, ctx.pipeline)
+
+    assert [%{"plugin" => "store", "settings" => settings}] = request_steps(ctx)
+
+    assert settings == %{
+             "operation" => "get",
+             "store" => "tokens",
+             "key" => "${path}",
+             "default" => "none",
+             "targets" => [%{"output" => "value", "to" => %{"in" => "vars", "name" => "value"}}]
+           }
+
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    assert has_element?(view, "##{@card}-store[value='tokens']")
+    assert has_element?(view, "##{@card}-default[value='none']")
+  end
+
+  test "a put with a JSON value, TTL and only if absent", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    add_step(view)
+
+    set(view, "store", "seen")
+    set(view, "key", "k")
+    set(view, "default", "dropped by the switch")
+    set(view, "operation", "put")
+
+    refute has_element?(view, "##{@card}-default")
+    assert has_element?(view, "##{@card}-value")
+    assert has_element?(view, "##{@card}-if-absent")
+
+    set(view, "value-as", "json")
+    set(view, "value", "{not json")
+    assert has_element?(view, "##{@card}-value-error", "not JSON")
+
+    set(view, "value", ~s({"seen": true, "n": 2}))
+    refute has_element?(view, "##{@card}-value-error")
+
+    set(view, "ttl", "60")
+    set(view, "if-absent", "true")
+
+    save(view, ctx.pipeline)
+
+    assert [%{"settings" => settings}] = request_steps(ctx)
+
+    assert settings == %{
+             "operation" => "put",
+             "store" => "seen",
+             "key" => "k",
+             "value" => %{"seen" => true, "n" => 2},
+             "ttl" => 60,
+             "if_absent" => true
+           }
+  end
+
+  test "an update increment with create if missing", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    add_step(view)
+
+    set(view, "store", "counters")
+    set(view, "key", "hits")
+    set(view, "operation", "update")
+
+    assert has_element?(view, "##{@card}-mode option[selected][value='replace']")
+    assert has_element?(view, "##{@card}-value")
+
+    set(view, "mode", "increment")
+    refute has_element?(view, "##{@card}-value")
+    assert has_element?(view, "##{@card}-by")
+
+    set(view, "by", "2.5")
+    set(view, "create-if-missing", "true")
+    set(view, "initial", "10")
+
+    save(view, ctx.pipeline)
+
+    assert [%{"settings" => settings}] = request_steps(ctx)
+
+    assert settings == %{
+             "operation" => "update",
+             "store" => "counters",
+             "key" => "hits",
+             "mode" => "increment",
+             "by" => 2.5,
+             "create_if_missing" => true,
+             "initial" => 10
+           }
+  end
+
+  test "an update replace from a location, and a delete", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    add_step(view)
+
+    set(view, "store", "bodies")
+    set(view, "key", "last")
+    set(view, "operation", "update")
+    set(view, "source", "from")
+
+    assert has_element?(view, "##{@card}-locations")
+    refute has_element?(view, "##{@card}-value")
+
+    save(view, ctx.pipeline)
+    assert [%{"settings" => settings}] = request_steps(ctx)
+    assert settings["mode"] == "replace"
+    assert %{"in" => _} = settings["from"]
+    refute Map.has_key?(settings, "value")
+
+    set(view, "operation", "delete")
+    refute has_element?(view, "##{@card}-locations")
+    refute has_element?(view, "##{@card}-ttl")
+
+    save(view, ctx.pipeline)
+
+    assert [%{"settings" => settings}] = request_steps(ctx)
+    assert settings == %{"operation" => "delete", "store" => "bodies", "key" => "last"}
+  end
+
+  test "a list with a prefix and a limit takes no key", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    add_step(view)
+
+    set(view, "store", "users")
+    set(view, "operation", "list")
+
+    refute has_element?(view, "##{@card}-key")
+    assert has_element?(view, "##{@card}-prefix")
+
+    set(view, "prefix", "user:")
+    set(view, "limit", "20")
+    save(view, ctx.pipeline)
+
+    assert [%{"settings" => settings}] = request_steps(ctx)
+
+    assert settings == %{
+             "operation" => "list",
+             "store" => "users",
+             "prefix" => "user:",
+             "limit" => 20
+           }
+  end
+end

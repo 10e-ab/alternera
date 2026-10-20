@@ -37,6 +37,8 @@ defmodule ReactiveProxy.Pipelines do
       define :update_compilation_status, action: :update
     end
 
+    resource ReactiveProxy.Pipelines.StoreConfig
+
     resource ReactiveProxy.Pipelines.CompiledModule do
       define :create_compiled_module, action: :create
       define :get_module_by_version, action: :by_tenant_and_version, args: [:tenant_id, :version]

@@ -46,6 +46,10 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     :search_certificate_errors,
     # Runs a saved search over recorded traffic.
     :run_saved_search,
+    # The pipeline store's keys and values hold what pipelines kept of
+    # requests and responses.
+    :get_store_entry,
+    :list_store_keys,
     :list_pipeline_executions,
     :search_pipeline_executions,
     :list_test_executions,
@@ -176,6 +180,7 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     :update_tenant_basic,
     :update_tenant_connection_quota,
     :update_tenant_monitor,
+    :update_tenant_store,
     :update_tenant_pool,
     :update_tenant_protocol,
     :update_tenant_rate_limits,
@@ -185,6 +190,12 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     :update_tenant_storage,
     :update_tenant_testing,
     :update_tenant_tree_views,
+    # The pipeline store (spec 062): settings and housekeeping; reading
+    # keys and values is a traffic tool
+    :list_stores,
+    :delete_store_entry,
+    :clear_store,
+    :update_store_config,
     # Variables, auth profiles and proxy users (secrets masked in reads)
     :list_variables,
     :get_variable,
@@ -275,10 +286,14 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     :delete_reverse_site,
     :delete_server_certificate,
     :delete_saved_search,
+    :delete_store_entry,
+    :clear_store,
     # Tenant settings
+    :update_store_config,
     :update_tenant_basic,
     :update_tenant_connection_quota,
     :update_tenant_monitor,
+    :update_tenant_store,
     :update_tenant_pool,
     :update_tenant_protocol,
     :update_tenant_rate_limits,

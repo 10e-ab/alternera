@@ -620,6 +620,8 @@ defmodule ReactiveProxy.Plugins.Script do
   defp stream_error({:error, {:unresolved_variable, message}}),
     do: {:unresolved_variable, message}
 
+  defp stream_error({:error, {:store_error, type, message}}), do: {type, message}
+
   defp stream_error(:timeout), do: :timeout
   defp stream_error(:memory_limit), do: :memory_limit
 
@@ -1063,6 +1065,11 @@ defmodule ReactiveProxy.Plugins.Script do
 
       {:error, {:unresolved_variable, message}} ->
         {:error, "unresolved_variable", message}
+
+      # A raised `store.*` failure keeps the store's error type, so a try
+      # catches it by name (`Script.StoreApi`).
+      {:error, {:store_error, type, message}} ->
+        {:error, type, message}
     end
   end
 
@@ -1192,9 +1199,21 @@ defmodule ReactiveProxy.Plugins.Script do
       error: error_table(Map.get(context, :error)),
       # `tenant.var` / `tenant.secret`; the latter gives the reference text.
       tenant_vars: Map.get(context, :tenant_vars),
-      allow_secret?: true
+      allow_secret?: true,
+      # `store.*`: the tenant's stores; writes skipped in a dry run.
+      store: store_access(context)
     }
     |> Map.merge(exchange_tables(view))
+  end
+
+  defp store_access(context) do
+    case Map.get(context, :tenant_id) do
+      tenant when is_binary(tenant) ->
+        %{tenant_id: tenant, dry_run?: Map.get(context, :dry_run?) == true}
+
+      _none ->
+        nil
+    end
   end
 
   # What the script reads of the exchange beyond its messages: the

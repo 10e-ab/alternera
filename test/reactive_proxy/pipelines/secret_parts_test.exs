@@ -134,6 +134,13 @@ defmodule ReactiveProxy.Pipelines.SecretPartsTest do
       "authorize" => %{},
       "call" => %{},
       "return" => %{"value" => "{{secret.TOKEN}}"},
+      # Refuses a secret in its templates (`Plugins.Store`).
+      "store" => %{
+        "operation" => "put",
+        "store" => "s",
+        "key" => "k",
+        "value" => "{{secret.TOKEN}}"
+      },
       # The pivots take no settings.
       "continue" => %{},
       "upstream" => %{}

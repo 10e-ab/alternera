@@ -68,6 +68,8 @@ defmodule ReactiveProxyWeb.RouteProtectionTest do
                     {:get, "/api/certificates/tenant/:tenant_id/cert/:cert_id/bundle"},
                     {:get, "/tests/:id/response-body"},
                     {:post, "/switch-tenant/:tenant_id"},
+                    # Moved page: redirects to its new address (MovedPageController)
+                    {:get, "/stores"},
                     # Browser export downloads (session auth, not API key)
                     {:get, "/export/all"},
                     {:get, "/export/tests"},

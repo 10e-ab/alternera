@@ -287,6 +287,16 @@ defmodule ReactiveProxy.ExportImport.Exporter do
         "monitor_max_scan_rows" => tenant.monitor_max_scan_rows,
         "search_sort_row_threshold" => tenant.search_sort_row_threshold
       },
+      "store" => %{
+        "store_default_ttl_seconds" => tenant.store_default_ttl_seconds,
+        "store_max_entries" => tenant.store_max_entries,
+        "store_max_value_bytes" => tenant.store_max_value_bytes,
+        "store_tenant_max_bytes" => tenant.store_tenant_max_bytes,
+        "store_tenant_max_entries" => tenant.store_tenant_max_entries,
+        "cache_max_body_bytes" => tenant.cache_max_body_bytes,
+        "cache_spill_threshold_bytes" => tenant.cache_spill_threshold_bytes,
+        "cache_wait_ms" => tenant.cache_wait_ms
+      },
       "connection_quota" => %{
         "max_concurrent_connections" => tenant.max_concurrent_connections
       },

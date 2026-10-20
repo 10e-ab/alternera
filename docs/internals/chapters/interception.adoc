@@ -2583,6 +2583,108 @@ step text. The recorder unstamps the response's headers as well
 entries and broadcasts `{:variables_changed, tenant_id}` on
 `"pipelines:changes"`; every node's `Pipelines.Engine` clears its own.
 
+[[pipeline-store]]
+==== The pipeline store
+
+`Pipelines.Store` holds named key-value stores per tenant in memory on
+the node. Store steps (`Plugins.Store`), Lua's `store` table
+(`Plugins.Script.StoreApi`), the Stores tab of the Pipelines page
+(`PipelinesLive.StoresTab`) and the MCP store tools (`Mcp.StoreTools`)
+all call it; nothing else touches its tables. The entries are not in the database: they are per node and gone
+after a restart. The stores' settings are (`Pipelines.StoreConfig`, below).
+
+*Tables.* `Store.Table.init/0` runs in `Application.start/2`, so the
+tables outlive the processes that write them:
+
+* `:pipeline_store` (set) holds one row per entry,
+  `{{tenant_id, store_ref, key}, entry, last_read, seq, expires_at, indexed_at}`.
+  `store_ref` is `{:named, name}` for a tenant-wide store. A key over 1024
+  bytes is stored as `"sha256:" <> hex`, with its first 4 KiB kept
+  readable in the entry. `expires_at` is a millisecond monotonic time or
+  the atom `:infinity`, which sorts above every number.
+* `:pipeline_store_by_store` and `:pipeline_store_by_tenant` (ordered
+  sets) index the rows by `{tenant_id, store_ref, seq}` and
+  `{tenant_id, seq}`, oldest first.
+* `:pipeline_store_stats` (set) counts entries, bytes, disk bytes,
+  evictions, hits, misses and bypasses per store and per tenant.
+
+*Reads* run in the caller's process: one ETS lookup, with the expiry
+checked inline, so an entry is absent from the moment it expires. A read
+refreshes the row's `last_read` only when the row was not read since it
+was indexed, or more than a second ago, and counts a hit or a miss.
+
+*Writes* go to `Store.Writer`, one of the GenServers under the
+`PartitionSupervisor` `Pipelines.Store.Writers`, chosen by tenant id. One
+writer owns all of a tenant's writes. That is what makes put-if-absent,
+replace-if-present, increment and merge atomic without a lock
+(`Store.Ops` holds the arithmetic), and it lets one process keep the
+tenant's counters and evict. A call waits at most 5 s; an exit is logged
+and answered `:store_unavailable`.
+
+*Limits.* `Store.Limits.resolve/3` runs in the caller and takes each
+limit from the first layer that sets it: a cache container's overrides,
+the store's `StoreConfig` row, the tenant's `store` settings group, then
+`Settings.Defaults` (300 s, 10 000 entries, 1 MiB per value, 64 MiB and
+100 000 entries per tenant). The tenant's two caps bound every store's
+own values. StoreConfig rows are cached per tenant in
+`:pipeline_store_limits` for 30 s. Every change to a row drops the cache
+on that node at once; other nodes see the change when their copy ages
+out.
+
+*Eviction.* Before inserting, the writer removes the key's current row.
+Then, while the store, or the tenant, would be over its entry count or
+bytes, it takes the oldest indexed row of the store (or of the tenant).
+A row read since it was indexed gets a second chance, moved to the end
+of the order, at most 64 times per eviction; otherwise it is removed and
+counted as an eviction. This is CLOCK, an approximation of
+least-recently-used whose only cost on a read is that one
+`update_element`. A value larger than the whole budget is refused with
+`:store_value_too_large`, and so is a `:value` entry over the store's
+value limit.
+
+*Listing.* `Store.entries/3`, behind a Store step's `list` and Lua's
+`store.list`, walks the store's `:pipeline_store_by_store` index in
+order, so entries come oldest written first. It skips expired rows and
+keys that do not start with the prefix (the readable key is compared),
+and stops at the limit, at most 1000; the caller learns whether more
+matched. A list counts as one hit.
+
+*Expiry and files.* `Store.Sweeper` asks each tenant's writer every 10 s
+to remove the rows whose time has passed. An entry whose value holds a
+`Pipelines.Body` file under `"body"` (a cached response, spec 062 S3)
+releases the file when it is replaced, evicted, expired, deleted or
+cleared. When the sweeper starts it removes every `tenants/*/cache`
+directory under the body storage root: the files of entries that died
+with the previous run. Tenant deletion runs `Store.drop_tenant/1`
+(`Accounts.TenantDeletion.invalidate_caches/2`), and the database
+cascade removes the tenant's StoreConfig rows.
+
+*Store steps and Lua.* The Store step resolves its key and value as
+templates. In a dry run (`context.dry_run?`) it computes what a write
+would return without writing: `Store.preview_update/5` for an update. It
+is not a `side_effect?` plugin, because a played saved output would
+replace a get's real read. Its errors are the store's types
+(`store_key_not_found`, `store_key_exists`, `store_value_too_large`,
+`store_invalid_value`, `store_type_mismatch`, `store_unavailable`, in
+`Runner.Error.types/0`), so a try catches them by name. Lua's functions run in
+the script's sandbox process, so the reads are ETS reads and the writes
+writer calls within the script's time limit. A miss is `nil` and a
+failed condition is `false, err`. A real failure raises
+`{:store_error, type, message}`, which `Plugins.Script` turns into a
+step error of that type. `env_state/4` gives each run
+`%{tenant_id, dry_run?}` through a private slot.
+
+*Secret stores.* A get from a store whose StoreConfig says `secret`
+marks the variables it writes with `"$secret"` in `header_vars` and sets
+`secret_outputs: true` in its summary. `StepVars` then records and shows
+those variables and the step's `value` output as `[secret store value]`.
+A Lua read is not marked.
+
+*Save warning.* `Changes.ValidateSections` warns about a store that the
+pipeline reads and that no pipeline of the tenant writes and no
+StoreConfig names (`Pipelines.StoreRefs`). It sees Store steps and
+literal names in Lua's `store.get`, `store.put` and `store.update`.
+
 [[host-field]]
 ==== The Host field
 

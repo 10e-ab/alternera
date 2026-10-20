@@ -1,0 +1,467 @@
+defmodule ReactiveProxy.Plugins.StoreTest do
+  @moduledoc """
+  The Store step (spec 062, contracts/store-step.md): get, put, update,
+  delete against a tenant-wide store, run through the runner, with its
+  outputs, its named errors (catchable by a try) and the dry-run rule.
+
+  Each test has a tenant of its own, so the shared store tables need no
+  reset; the database is only read for the tenant's limits (none set:
+  the defaults apply).
+  """
+  use ReactiveProxy.DataCase, async: true
+
+  import ExUnit.CaptureLog
+
+  alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Pipelines.StepVars
+  alias ReactiveProxy.Pipelines.Store
+  alias ReactiveProxy.Pipelines.StoreConfig
+  alias ReactiveProxy.Plugins
+  alias ReactiveProxy.TestHelpers
+
+  @request %{method: "GET", host: "h", url: "http://h/", path: "/orders", headers: %{}}
+
+  setup do
+    %{tenant: Ecto.UUID.generate()}
+  end
+
+  defp pipeline(tenant, on_receive) do
+    %{id: "p", name: "p", tenant_id: tenant}
+    |> Map.merge(
+      Runner.prepare(%{on_receive: on_receive}, %{tenant_id: tenant, pipeline_id: "p"})
+    )
+  end
+
+  defp run(tenant, steps, request \\ @request) do
+    {result, _log} = with_log(fn -> Runner.run_request(pipeline(tenant, steps), request) end)
+    result
+  end
+
+  defp step(id, settings), do: %{"id" => id, "plugin" => "store", "settings" => settings}
+
+  defp to_var(settings, name), do: Map.put(settings, "target", %{"in" => "vars", "name" => name})
+
+  defp vars(result), do: result.message.pipeline_vars || %{}
+
+  defp outcome(result, id), do: Enum.find(result.outcomes, &(&1[:id] == id))
+
+  defp rows(settings, pairs),
+    do:
+      Map.put(
+        settings,
+        "targets",
+        Enum.map(pairs, fn {output, var} ->
+          %{"output" => output, "to" => %{"in" => "vars", "name" => var}}
+        end)
+      )
+
+  defp init(settings) do
+    {:ok, plugin} = Plugins.fetch("store")
+    plugin.init(settings)
+  end
+
+  describe "settings" do
+    test "the plugin is shipped, free, with id store" do
+      {:ok, plugin} = Plugins.fetch("store")
+      assert plugin.__plugin__().id == "store"
+      assert plugin.__plugin__().feature == nil
+    end
+
+    test "each operation takes its own fields" do
+      assert {:ok, _} = init(%{"operation" => "get", "store" => "s", "key" => "k"})
+
+      assert {:ok, _} =
+               init(%{"operation" => "get", "store" => "s", "key" => "k", "default" => "d"})
+
+      assert {:ok, _} =
+               init(%{
+                 "operation" => "put",
+                 "store" => "s",
+                 "key" => "k",
+                 "value" => "v",
+                 "ttl" => 60
+               })
+
+      assert {:ok, _} =
+               init(%{
+                 "operation" => "put",
+                 "store" => "s",
+                 "key" => "k",
+                 "from" => %{"in" => "vars", "name" => "x"}
+               })
+
+      assert {:ok, _} =
+               init(%{
+                 "operation" => "update",
+                 "store" => "s",
+                 "key" => "k",
+                 "mode" => "increment",
+                 "by" => 2
+               })
+
+      assert {:ok, _} =
+               init(%{
+                 "operation" => "update",
+                 "store" => "s",
+                 "key" => "k",
+                 "mode" => "merge",
+                 "value" => %{"a" => 1}
+               })
+
+      assert {:ok, _} = init(%{"operation" => "delete", "store" => "s", "key" => "k"})
+    end
+
+    test "bad settings are refused" do
+      assert {:error, [_ | _]} = init(%{"operation" => "explode", "store" => "s", "key" => "k"})
+
+      assert {:error, [_ | _]} =
+               init(%{"operation" => "get", "store" => "bad name", "key" => "k"})
+
+      assert {:error, [_ | _]} = init(%{"operation" => "get", "store" => "s"})
+      assert {:error, [_ | _]} = init(%{"operation" => "put", "store" => "s", "key" => "k"})
+
+      assert {:error, [_ | _]} =
+               init(%{
+                 "operation" => "put",
+                 "store" => "s",
+                 "key" => "k",
+                 "value" => "v",
+                 "mode" => "merge"
+               })
+
+      assert {:error, [_ | _]} =
+               init(%{"operation" => "update", "store" => "s", "key" => "k", "mode" => "double"})
+
+      assert {:error, [_ | _]} =
+               init(%{
+                 "operation" => "update",
+                 "store" => "s",
+                 "key" => "k",
+                 "mode" => "increment",
+                 "by" => "1"
+               })
+
+      assert {:error, [_ | _]} =
+               init(%{"operation" => "get", "store" => "s", "key" => "k", "ttl" => -1})
+    end
+  end
+
+  describe "put and get" do
+    test "a put then a get in a later request", %{tenant: t} do
+      put =
+        step("put", %{
+          "operation" => "put",
+          "store" => "s",
+          "key" => "${path}",
+          "value" => "seen ${method}"
+        })
+
+      assert run(t, [put]).status == :cont
+
+      get =
+        step("get", to_var(%{"operation" => "get", "store" => "s", "key" => "/orders"}, "got"))
+
+      result = run(t, [get])
+
+      assert result.status == :cont
+      assert vars(result)["got"] == "seen GET"
+    end
+
+    test "a JSON value and a value read from a variable keep their shape", %{tenant: t} do
+      run(t, [
+        step("put", %{
+          "operation" => "put",
+          "store" => "s",
+          "key" => "j",
+          "value" => %{"a" => [1, 2]}
+        })
+      ])
+
+      assert {:ok, %{"a" => [1, 2]}, _} = Store.get(t, {:named, "s"}, "j")
+
+      request = Map.put(@request, :pipeline_vars, %{"order" => %{"id" => 7}})
+
+      run(
+        t,
+        [
+          step("put", %{
+            "operation" => "put",
+            "store" => "s",
+            "key" => "o",
+            "from" => %{"in" => "vars", "name" => "order"}
+          })
+        ],
+        request
+      )
+
+      assert {:ok, %{"id" => 7}, _} = Store.get(t, {:named, "s"}, "o")
+    end
+
+    test "a get with a default returns it and writes nothing", %{tenant: t} do
+      get =
+        step(
+          "get",
+          to_var(
+            %{"operation" => "get", "store" => "s", "key" => "nope", "default" => "none"},
+            "got"
+          )
+        )
+
+      result = run(t, [get])
+
+      assert vars(result)["got"] == "none"
+      assert :miss = Store.get(t, {:named, "s"}, "nope")
+    end
+
+    test "a get of a missing key without a default fails with store_key_not_found", %{tenant: t} do
+      result = run(t, [step("get", %{"operation" => "get", "store" => "s", "key" => "nope"})])
+
+      assert result.status == :error
+      assert result.error.type == "store_key_not_found"
+    end
+
+    test "a try catches store_key_not_found by name", %{tenant: t} do
+      try_node = %{
+        "id" => "try-1",
+        "type" => "try",
+        "steps" => [step("get", %{"operation" => "get", "store" => "s", "key" => "nope"})],
+        "catches" => [
+          %{
+            "errors" => ["store_key_not_found"],
+            "then" => "continue",
+            "steps" => [
+              %{
+                "plugin" => "rewrite",
+                "settings" => %{
+                  "rewrites" => [%{"type" => "headers", "set" => %{"X-Missing" => "1"}}]
+                }
+              }
+            ]
+          }
+        ]
+      }
+
+      result = run(t, [try_node])
+      assert result.status == :cont
+      assert result.message.headers["X-Missing"] == "1"
+    end
+
+    test "the step's outputs: value, found and age", %{tenant: t} do
+      :ok = Store.put(t, {:named, "s"}, "k", "v", limits: Store.Limits.new(%{}))
+
+      get =
+        step(
+          "get",
+          rows(%{"operation" => "get", "store" => "s", "key" => "k"}, [
+            {"value", "v"},
+            {"found", "f"},
+            {"age", "a"}
+          ])
+        )
+
+      assert %{"v" => "v", "f" => true, "a" => 0} = vars(run(t, [get]))
+
+      miss =
+        step(
+          "get",
+          rows(%{"operation" => "get", "store" => "s", "key" => "x", "default" => "d"}, [
+            {"found", "f"}
+          ])
+        )
+
+      assert %{"f" => false} = vars(run(t, [miss]))
+    end
+
+    test "if_absent fails with store_key_exists the second time", %{tenant: t} do
+      put =
+        step("put", %{
+          "operation" => "put",
+          "store" => "s",
+          "key" => "lock",
+          "value" => "x",
+          "if_absent" => true
+        })
+
+      assert run(t, [put]).status == :cont
+
+      result = run(t, [put])
+      assert result.status == :error
+      assert result.error.type == "store_key_exists"
+    end
+  end
+
+  describe "update and delete" do
+    test "increment with create_if_missing writes the new value to the target", %{tenant: t} do
+      inc =
+        step(
+          "inc",
+          to_var(
+            %{
+              "operation" => "update",
+              "store" => "c",
+              "key" => "hits",
+              "mode" => "increment",
+              "by" => 1,
+              "create_if_missing" => true
+            },
+            "hits"
+          )
+        )
+
+      assert vars(run(t, [inc]))["hits"] == 1
+      assert vars(run(t, [inc]))["hits"] == 2
+    end
+
+    test "replace on a missing key fails with store_key_not_found", %{tenant: t} do
+      result =
+        run(t, [
+          step("u", %{
+            "operation" => "update",
+            "store" => "c",
+            "key" => "x",
+            "mode" => "replace",
+            "value" => "2"
+          })
+        ])
+
+      assert result.error.type == "store_key_not_found"
+    end
+
+    test "increment on text fails with store_type_mismatch", %{tenant: t} do
+      :ok = Store.put(t, {:named, "c"}, "x", "text", limits: Store.Limits.new(%{}))
+
+      result =
+        run(t, [
+          step("u", %{
+            "operation" => "update",
+            "store" => "c",
+            "key" => "x",
+            "mode" => "increment",
+            "by" => 1
+          })
+        ])
+
+      assert result.error.type == "store_type_mismatch"
+    end
+
+    test "delete of a missing key succeeds with deleted false", %{tenant: t} do
+      result =
+        run(t, [
+          step(
+            "d",
+            rows(%{"operation" => "delete", "store" => "s", "key" => "nope"}, [
+              {"deleted", "deleted"}
+            ])
+          )
+        ])
+
+      assert result.status == :cont
+      assert vars(result)["deleted"] == false
+    end
+  end
+
+  describe "dry run" do
+    test "writes are skipped and say so; a get reads real data", %{tenant: t} do
+      :ok = Store.put(t, {:named, "s"}, "k", "real", limits: Store.Limits.new(%{}))
+      request = Map.put(@request, :pipeline_dry_run, true)
+
+      result =
+        run(
+          t,
+          [
+            step("put", %{"operation" => "put", "store" => "s", "key" => "new", "value" => "x"}),
+            step("del", %{"operation" => "delete", "store" => "s", "key" => "k"}),
+            step("get", to_var(%{"operation" => "get", "store" => "s", "key" => "k"}, "got"))
+          ],
+          request
+        )
+
+      assert result.status == :cont
+      assert :miss = Store.get(t, {:named, "s"}, "new")
+      assert {:ok, "real", _} = Store.get(t, {:named, "s"}, "k")
+      assert vars(result)["got"] == "real"
+      assert outcome(result, "put").summary.skipped == "dry_run"
+      assert outcome(result, "del").summary.skipped == "dry_run"
+    end
+  end
+
+  describe "secret stores" do
+    test "a get from a secret store marks its variables and output", %{tenant: _t} do
+      tenant = TestHelpers.create_tenant()
+
+      {:ok, _} =
+        StoreConfig.upsert(tenant.id, "tokens", %{secret: true},
+          authorize?: false,
+          tenant: tenant.id
+        )
+
+      :ok =
+        Store.put(tenant.id, {:named, "tokens"}, "partner", "s3cr3t",
+          limits: Store.Limits.new(%{})
+        )
+
+      result =
+        run(tenant.id, [
+          step(
+            "get",
+            to_var(%{"operation" => "get", "store" => "tokens", "key" => "partner"}, "tok")
+          )
+        ])
+
+      # The step still gets the value...
+      assert vars(result)["tok"] == "s3cr3t"
+      # ...and its record says it is a secret.
+      summary = outcome(result, "get").summary
+      assert summary.secret_outputs
+      assert summary.header_vars == %{"tok" => StepVars.secret_mark()}
+    end
+
+    test "the record keeps a placeholder for marked variables and outputs" do
+      entry = %{
+        summary: %{
+          secret_outputs: true,
+          header_vars: %{"tok" => StepVars.secret_mark()}
+        },
+        vars: %{"tok" => "s3cr3t", "other" => "plain"},
+        outputs: %{"value" => "s3cr3t", "found" => true}
+      }
+
+      %{steps: [redacted]} =
+        StepVars.redact_summary(%{steps: [entry]}, nil)
+
+      secret = StepVars.secret_value()
+      assert redacted.vars == %{"tok" => secret, "other" => "plain"}
+      assert redacted.outputs == %{"value" => secret, "found" => true}
+    end
+  end
+
+  describe "list" do
+    test "writes the entries, count and truncated", %{tenant: t} do
+      for k <- ["a:1", "a:2", "b:1"],
+          do: :ok = Store.put(t, {:named, "s"}, k, k, limits: Store.Limits.new(%{}))
+
+      list =
+        step(
+          "list",
+          rows(%{"operation" => "list", "store" => "s", "prefix" => "a:", "limit" => 1}, [
+            {"value", "entries"},
+            {"count", "n"},
+            {"truncated", "more"}
+          ])
+        )
+
+      assert %{
+               "entries" => [%{"key" => "a:1", "value" => "a:1", "age" => 0}],
+               "n" => 1,
+               "more" => true
+             } =
+               vars(run(t, [list]))
+    end
+
+    test "takes no key, and refuses a bad limit" do
+      assert {:ok, _} = init(%{"operation" => "list", "store" => "s"})
+      assert {:error, [_ | _]} = init(%{"operation" => "list", "store" => "s", "limit" => 0})
+      assert {:error, [_ | _]} = init(%{"operation" => "list", "store" => "s", "ttl" => 5})
+    end
+  end
+end

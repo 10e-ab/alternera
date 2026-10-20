@@ -274,7 +274,9 @@ defmodule ReactiveProxy.Mcp.SettingsToolsTest do
       http1_idle_timeout_ms: 30_000,
       http2_idle_timeout_ms: 30_000,
       read_timeout_ms: 30_000,
-      upstream_connect_timeout_ms: 5_000
+      upstream_connect_timeout_ms: 5_000,
+      store_max_value_bytes: 2_048,
+      store_tenant_max_bytes: 2_097_152
     }
 
     defp clearable_fields(fields) do
@@ -309,7 +311,7 @@ defmodule ReactiveProxy.Mcp.SettingsToolsTest do
         end
 
       assert Enum.sort(cleared) ==
-               [:connection_quota, :monitor, :pool, :rate_limits, :retention, :storage]
+               [:connection_quota, :monitor, :pool, :rate_limits, :retention, :storage, :store]
     end
 
     test "an argument left out is not touched, a null one next to it is cleared", %{

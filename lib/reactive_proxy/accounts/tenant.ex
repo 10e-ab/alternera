@@ -190,6 +190,19 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :max_concurrent_connections
   ]
 
+  # Pipeline Store and cache limits (spec 062). Nil means the default in
+  # `Settings.Defaults`; read through `Settings.store_settings/1`.
+  @store_fields [
+    :store_default_ttl_seconds,
+    :store_max_entries,
+    :store_max_value_bytes,
+    :store_tenant_max_bytes,
+    :store_tenant_max_entries,
+    :cache_max_body_bytes,
+    :cache_spill_threshold_bytes,
+    :cache_wait_ms
+  ]
+
   # Feature 026: reverse-proxy gating layer 3 (tenant-level enable switch) +
   # per-tenant site cap. `reverse_proxy_enabled` additionally requires the
   # `:reverse_proxy` licensed feature to be flipped true->true — enforced in
@@ -235,6 +248,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
                             @storage_tuning_fields ++
                             @monitor_fields ++
                             @connection_quota_fields ++
+                            @store_fields ++
                             @testing_fields ++
                             @tree_view_fields ++
                             @reverse_proxy_fields
@@ -464,6 +478,12 @@ defmodule ReactiveProxy.Accounts.Tenant do
       accept @monitor_fields
       require_atomic? false
       description "Update monitor scan-cap settings"
+    end
+
+    update :update_store do
+      accept @store_fields
+      require_atomic? false
+      description "Update pipeline Store and cache limits"
     end
 
     update :update_testing do
@@ -1410,6 +1430,63 @@ defmodule ReactiveProxy.Accounts.Tenant do
       constraints min: 1_000, max: 10_000_000
     end
 
+    # Pipeline Store and cache settings (spec 062)
+    attribute :store_default_ttl_seconds, :integer do
+      description "Default time to live of a Store or cache entry in seconds, when the write names none (nil = 300; 0 = never expires)"
+      allow_nil? true
+      public? true
+      constraints min: 0, max: 31_536_000
+    end
+
+    attribute :store_max_entries, :integer do
+      description "Most entries one named store holds (nil = 10,000)"
+      allow_nil? true
+      public? true
+      constraints min: 1, max: 1_000_000
+    end
+
+    attribute :store_max_value_bytes, :integer do
+      description "Largest single Store value in bytes (nil = 1 MiB)"
+      allow_nil? true
+      public? true
+      constraints min: 1024, max: 16_777_216
+    end
+
+    attribute :store_tenant_max_bytes, :integer do
+      description "Most memory all stores of the tenant hold together on one proxy instance, in bytes (nil = 64 MiB)"
+      allow_nil? true
+      public? true
+      constraints min: 1_048_576, max: 4_294_967_296
+    end
+
+    attribute :store_tenant_max_entries, :integer do
+      description "Most entries all stores of the tenant hold together (nil = 100,000)"
+      allow_nil? true
+      public? true
+      constraints min: 1, max: 10_000_000
+    end
+
+    attribute :cache_max_body_bytes, :integer do
+      description "Largest response body a cache will keep in bytes (nil = 50 MiB; 0 = no response caching)"
+      allow_nil? true
+      public? true
+      constraints min: 0, max: 2_147_483_648
+    end
+
+    attribute :cache_spill_threshold_bytes, :integer do
+      description "Cached response bodies above this size go to a file instead of memory, in bytes (nil = 256 KiB)"
+      allow_nil? true
+      public? true
+      constraints min: 0, max: 16_777_216
+    end
+
+    attribute :cache_wait_ms, :integer do
+      description "How long a request waits for another request already filling the same cache entry, in milliseconds (nil = 5000; 0 = do not wait)"
+      allow_nil? true
+      public? true
+      constraints min: 0, max: 60_000
+    end
+
     # Connection quota settings
     attribute :max_concurrent_connections, :integer do
       description "Maximum concurrent proxy connections for this tenant (nil = unlimited, minimum 1)"
@@ -1934,6 +2011,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
       {:storage, :update_storage_settings, @storage_tuning_fields},
       {:monitor, :update_monitor, @monitor_fields},
       {:connection_quota, :update_connection_quota, @connection_quota_fields},
+      {:store, :update_store, @store_fields},
       {:testing, :update_testing, @testing_fields},
       {:tree_views, :update_tree_views, @tree_view_fields},
       {:reverse_proxy, :update_reverse_proxy, @reverse_proxy_fields}

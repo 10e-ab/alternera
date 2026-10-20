@@ -24,8 +24,9 @@ defmodule ReactiveProxy.PluginContractTest do
 
   defp cont?({:cont, %{}}), do: true
 
+  # `values` are the step's outputs (`ReactiveProxy.Plugin`, "The exchange").
   defp cont?({:cont, %{}, %{} = extras}),
-    do: Map.keys(extras) -- [:directives, :summary, :writes] == []
+    do: Map.keys(extras) -- [:directives, :summary, :writes, :values] == []
 
   defp cont?({:skip, reason}) when is_binary(reason) or is_atom(reason), do: true
   defp cont?(other), do: stops?(other)
@@ -70,6 +71,16 @@ defmodule ReactiveProxy.PluginContractTest do
   @fixtures %{
     "call" => [%{"pipeline_id" => "00000000-0000-0000-0000-000000000002"}],
     "return" => [%{"value" => "x"}, %{"direction" => "response", "value" => "x"}],
+    "store" => [
+      %{"operation" => "get", "store" => "s", "key" => "k"},
+      %{
+        "direction" => "response",
+        "operation" => "put",
+        "store" => "s",
+        "key" => "k",
+        "value" => "v"
+      }
+    ],
     "validate" => [
       %{"direction" => "request", "schema" => %{"type" => "object"}},
       %{"direction" => "response", "schema" => %{"type" => "object"}}

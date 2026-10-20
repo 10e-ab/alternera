@@ -175,6 +175,10 @@ defmodule ReactiveProxyWeb.Router do
     # this pipeline's `protect_from_forgery` is what covers it. The switcher
     # footer submits a real form to it; there is deliberately no GET companion.
     post "/switch-tenant/:tenant_id", TenantSwitchController, :switch
+
+    # Pages that moved: the old address answers with a redirect to the new
+    # one, so bookmarks and links in old notes keep working.
+    get "/stores", MovedPageController, :stores
   end
 
   # Browser-authenticated export routes (session auth, not API key)
@@ -319,6 +323,13 @@ defmodule ReactiveProxyWeb.Router do
         :add_tenant_member,
         :update_member_role,
         :remove_tenant_member,
+        # Pipeline store tools (spec 062)
+        :list_stores,
+        :get_store_entry,
+        :list_store_keys,
+        :delete_store_entry,
+        :clear_store,
+        :update_store_config,
         # Admin tools - Variables
         :list_variables,
         :get_variable,
@@ -348,6 +359,7 @@ defmodule ReactiveProxyWeb.Router do
         :update_tenant_testing,
         :update_tenant_tree_views,
         :update_tenant_monitor,
+        :update_tenant_store,
         # Certificate tools
         :list_tenant_certificates,
         :get_tenant_certificate,

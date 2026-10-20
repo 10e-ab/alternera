@@ -36,6 +36,7 @@ defmodule ReactiveProxy.Plugins do
     ReactiveProxy.Plugins.Call,
     ReactiveProxy.Plugins.Return,
     ReactiveProxy.Plugins.Validate,
+    ReactiveProxy.Plugins.Store,
     ReactiveProxy.Plugins.Request,
     ReactiveProxy.Plugins.Continue,
     ReactiveProxy.Plugins.Upstream

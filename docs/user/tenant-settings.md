@@ -103,6 +103,7 @@ form. Some groups are edited on other tabs:
 | Connection pool  | **Connection Pool Tuning** card                 |
 | Storage          | **Storage & Buffer Tuning** card                |
 | Monitor          | **Monitor & Search** card                       |
+| Pipeline store   | **Store and cache** card; a store's own settings on the [**Stores**](app:/pipelines?pipelines_tab=stores) tab of Pipelines |
 | Connection quota | No card; the `update_tenant_connection_quota` MCP tool or the API |
 | Testing          | **Testing & Auto-Mock** card; the tests default on the **Tree views** card |
 | Tree views       | **Tree views** card                             |
@@ -573,6 +574,34 @@ installation's `sort_row_threshold`) is the largest result set the
 id index; any other order sorts the whole set in the database first, so
 raise it only as far as those sorts stay quick on the tenant's traffic.
 Fields: [Monitor](reference-settings.md#monitor).
+
+## Store and cache
+
+The [**Store and cache**](app:/tenants/{tenant}?tenants_tab=settings)
+card sets the limits of the [pipeline store](caching-and-store.md)
+and of response caching. Store entries are kept in memory on each proxy
+instance, are not shared with other instances and are lost when the
+instance restarts; the limits apply on each instance separately. An
+empty field uses the default, shown as the field's placeholder and in
+the card as "(default)".
+
+| Field | Range | Default | What it bounds |
+|-------|-------|---------|----------------|
+| **Default time to live** (seconds) | 0 to 31,536,000 | 300 | Lifetime of an entry whose write names no TTL. 0 keeps the entry until it is evicted, deleted or the instance restarts. |
+| **Entries per store** | 1 to 1,000,000 | 10,000 | Entries one named store holds. A write past it evicts the entries read least recently. |
+| **Largest value** (bytes) | 1,024 to 16,777,216 | 1,048,576 (1 MiB) | One value. A larger write fails with `store_value_too_large`. |
+| **Tenant memory** (bytes) | 1,048,576 to 4,294,967,296 | 67,108,864 (64 MiB) | Memory all of the tenant's stores hold together. |
+| **Tenant entries** | 1 to 10,000,000 | 100,000 | Entries all of the tenant's stores hold together. |
+| **Largest cached body** (bytes) | 0 to 2,147,483,648 | 52,428,800 (50 MiB) | A response body a cache keeps. 0 turns response caching off. |
+| **Spill to file above** (bytes) | 0 to 16,777,216 | 262,144 (256 KiB) | A cached response body above this size is kept in a file instead of memory. |
+| **Fill wait** (milliseconds) | 0 to 60,000 | 5,000 | How long a request waits for another request already filling the same cache entry. 0 does not wait. |
+
+The two tenant caps bound every store: a store whose own limit, set on
+the [**Stores**](app:/pipelines?pipelines_tab=stores) tab of the
+Pipelines page, asks for more gets the cap. A store's own settings come
+first, then these, then the defaults
+([limits and eviction](caching-and-store.md#limits-and-eviction)).
+Fields: [Pipeline store and cache](reference-settings.md#pipeline-store-and-cache).
 
 ## Connection quota
 

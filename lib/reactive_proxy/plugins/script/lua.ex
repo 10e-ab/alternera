@@ -104,6 +104,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Plugins.Script.Limits
   alias ReactiveProxy.Plugins.Script.Omit
+  alias ReactiveProxy.Plugins.Script.StoreApi
   alias ReactiveProxy.Plugins.Script.Xml
   alias ReactiveProxy.Plugins.XmlRecordStream
   alias ReactiveProxy.Proxy.HttpUtils
@@ -306,6 +307,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
       |> then(&:luerl.put_private(@own, nil, &1))
       |> then(&:luerl.put_private(@incoming, nil, &1))
       |> then(&:luerl.put_private(@tenant_vars, nil, &1))
+      |> StoreApi.install()
 
     case :luerl.load(source, st) do
       {:ok, chunk, st} -> {:ok, %{state: st, chunk: chunk, markers: markers}}
@@ -400,8 +402,15 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
         st
       )
 
-    st
+    # `store.*`: the tenant and whether this run may write (`StoreApi`).
+    StoreApi.put_access(st, Map.get(env, :store))
   end
+
+  @doc false
+  # The JSON markers of a prepared state, for helpers outside this module
+  # that convert values (`Script.StoreApi`).
+  @spec markers(tuple()) :: markers()
+  def markers(st), do: :luerl.get_private(@markers, st)
 
   # `steps`: the outputs the earlier steps of the pipeline left
   # (`Pipelines.StepOutputs`), by step id, each step's outputs by name.
@@ -575,6 +584,9 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
 
       {:lua_error, {:unresolved_variable, message}, _st} ->
         {:error, {:unresolved_variable, message}}
+
+      {:lua_error, {:store_error, type, message}, _st} ->
+        {:error, {:store_error, type, message}}
 
       {:lua_error, error, st} ->
         {:error, {:lua, error_message(error, st)}}
@@ -885,6 +897,9 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
       {:lua_error, {:unresolved_variable, message}, _st} ->
         {:error, {:unresolved_variable, message}}
 
+      {:lua_error, {:store_error, type, message}, _st} ->
+        {:error, {:store_error, type, message}}
+
       {:lua_error, error, st} ->
         {:error, {:lua, error_message(error, st)}}
     end
@@ -991,6 +1006,9 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
 
       {:lua_error, {:unresolved_variable, message}, _st} ->
         {:error, {:unresolved_variable, message}}
+
+      {:lua_error, {:store_error, type, message}, _st} ->
+        {:error, {:store_error, type, message}}
 
       {:lua_error, error, st} ->
         {:error, {:lua, error_message(error, st)}}

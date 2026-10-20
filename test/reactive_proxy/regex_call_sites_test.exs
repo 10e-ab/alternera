@@ -23,6 +23,7 @@ defmodule ReactiveProxy.RegexCallSitesTest do
     "lib/reactive_proxy/testing/endpoint_template.ex" => "a list held in a module attribute",
     "lib/reactive_proxy/pipelines/wire_secrets.ex" => "module attributes, passed to a helper",
     "lib/reactive_proxy/pipelines/var_refs.ex" => "module attributes, passed to a helper",
+    "lib/reactive_proxy/pipelines/store_refs.ex" => "module attributes, passed to a helper",
     "lib/reactive_proxy/observatory/" => "parses the output of the project's own test runs",
     "lib/reactive_proxy/conformance/" => "parses the output of the conformance suites",
     "lib/mix/" => "build tooling"

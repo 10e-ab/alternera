@@ -2238,6 +2238,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp initial_settings("respond", _section), do: %{"status" => 200}
   defp initial_settings("return", _section), do: %{"value" => ""}
   defp initial_settings("validate", _section), do: %{"schema" => %{"type" => "object"}}
+
+  # A Store step starts as a get that works as it stands: a missing key
+  # gives the empty default instead of failing the request.
+  defp initial_settings("store", _section),
+    do: %{"operation" => "get", "store" => "default", "key" => "${path}", "default" => ""}
+
   defp initial_settings(_id, _section), do: %{}
 
   # Whether a timeout interrupts a step of this plugin (`stoppable?/1`):

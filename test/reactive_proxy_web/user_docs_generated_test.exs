@@ -63,7 +63,7 @@ defmodule ReactiveProxyWeb.UserDocsGeneratedTest do
     test "has one h2 per settings group, in settings_field_groups/0 order" do
       page = page!("reference-settings")
       groups = Tenant.settings_field_groups()
-      assert length(groups) == 13
+      assert length(groups) == 14
 
       assert h2_texts(page) ==
                Enum.map(groups, fn {group, _, _} -> Generated.Settings.group_title(group) end)

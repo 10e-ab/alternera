@@ -1,0 +1,192 @@
+defmodule ReactiveProxy.Pipelines.Store.Limits do
+  @moduledoc """
+  The limits a write to the pipeline store obeys (spec 062, FR-003, Q11),
+  resolved per store from four layers, the first that sets a value
+  winning:
+
+    1. the overrides of the caller: a cache container's `limits`;
+    2. the store's `Pipelines.StoreConfig` row, when an admin set one;
+    3. the tenant's `store` settings group (`Settings.store_settings/1`);
+    4. `Settings.Defaults`.
+
+  The tenant's caps (`tenant_max_bytes`, `tenant_max_entries`) bound
+  every store's own: a store or container asking for more gets the cap.
+
+  Resolution runs in the caller's process, never in a `Store.Writer`, so
+  the database reads it may do happen where the request is (and where a
+  test's sandbox is). The StoreConfig rows of a tenant are cached in ETS
+  for #{30} seconds; `invalidate/1`, called by every change to a row,
+  drops them at once on this instance. Another instance sees a change
+  when its copy ages out: limits are not on any request's critical
+  correctness path.
+  """
+
+  require Logger
+
+  alias ReactiveProxy.Pipelines.StoreConfig
+  alias ReactiveProxy.Settings
+  alias ReactiveProxy.Settings.Defaults
+
+  @table :pipeline_store_limits
+  @config_ttl_ms 30_000
+
+  @enforce_keys [
+    :ttl_ms,
+    :max_entries,
+    :max_value_bytes,
+    :max_bytes,
+    :tenant_max_bytes,
+    :tenant_max_entries
+  ]
+  defstruct [
+    :ttl_ms,
+    :max_entries,
+    :max_value_bytes,
+    :max_bytes,
+    :tenant_max_bytes,
+    :tenant_max_entries,
+    secret: false
+  ]
+
+  @typedoc "`ttl_ms` is `:infinity` for a store whose entries never expire."
+  @type t :: %__MODULE__{
+          ttl_ms: pos_integer() | :infinity,
+          max_entries: pos_integer(),
+          max_value_bytes: pos_integer(),
+          max_bytes: pos_integer(),
+          tenant_max_bytes: pos_integer(),
+          tenant_max_entries: pos_integer(),
+          secret: boolean()
+        }
+
+  @doc "Creates the cache table. Called once from `Application.start/2`."
+  @spec init() :: :ok
+  def init do
+    if :ets.whereis(@table) == :undefined do
+      :ets.new(@table, [:set, :public, :named_table, read_concurrency: true])
+    end
+
+    :ok
+  end
+
+  @doc """
+  The limits built from the defaults with `overrides` on top, no database
+  read: what tests use, and the base of `resolve/3`. Overrides use the
+  struct's keys (`ttl_ms`, `max_entries`, …); a `ttl_ms` of 0 means never
+  expires.
+  """
+  @spec new(map()) :: t()
+  def new(overrides) when is_map(overrides) do
+    base = %__MODULE__{
+      ttl_ms: Defaults.store_default_ttl_seconds() * 1000,
+      max_entries: Defaults.store_max_entries(),
+      max_value_bytes: Defaults.store_max_value_bytes(),
+      max_bytes: Defaults.store_tenant_max_bytes(),
+      tenant_max_bytes: Defaults.store_tenant_max_bytes(),
+      tenant_max_entries: Defaults.store_tenant_max_entries()
+    }
+
+    base
+    |> struct(Map.take(overrides, Map.keys(base)))
+    |> normalise_ttl()
+    |> clamp()
+  end
+
+  @doc """
+  The limits of `store_ref` in `tenant_id`, with a cache container's
+  `overrides` (string or atom keys `ttl`, `max_entries`,
+  `max_value_bytes`, `max_bytes`; `ttl` in seconds) on top.
+  """
+  @spec resolve(binary(), term(), map()) :: t()
+  def resolve(tenant_id, store_ref, overrides \\ %{}) do
+    settings = Settings.store_settings(tenant_id)
+    config = config_for(tenant_id, store_ref)
+
+    pick = fn key, config_key, settings_value ->
+      first_set([override(overrides, key), config && Map.get(config, config_key), settings_value])
+    end
+
+    %__MODULE__{
+      ttl_ms: seconds_to_ms(pick.(:ttl, :default_ttl_seconds, settings.default_ttl_seconds)),
+      max_entries: pick.(:max_entries, :max_entries, settings.max_entries),
+      max_value_bytes: pick.(:max_value_bytes, :max_value_bytes, settings.max_value_bytes),
+      max_bytes: pick.(:max_bytes, :max_bytes, settings.tenant_max_bytes),
+      tenant_max_bytes: settings.tenant_max_bytes,
+      tenant_max_entries: settings.tenant_max_entries,
+      secret: (config && config.secret) || false
+    }
+    |> normalise_ttl()
+    |> clamp()
+  end
+
+  @doc "Whether the named store is marked secret (R14)."
+  @spec secret?(binary(), term()) :: boolean()
+  def secret?(tenant_id, store_ref) do
+    case config_for(tenant_id, store_ref) do
+      %{secret: true} -> true
+      _other -> false
+    end
+  end
+
+  @doc "Drops this instance's cached StoreConfig rows of `tenant_id`."
+  @spec invalidate(binary()) :: :ok
+  def invalidate(tenant_id) do
+    if :ets.whereis(@table) != :undefined, do: :ets.delete(@table, tenant_id)
+    :ok
+  end
+
+  # The StoreConfig row of a named store, through the cache; a private
+  # (cache container) store has none.
+  defp config_for(tenant_id, {:named, name}), do: Map.get(configs(tenant_id), name)
+  defp config_for(_tenant_id, _store_ref), do: nil
+
+  defp configs(tenant_id) do
+    now = System.monotonic_time(:millisecond)
+
+    case :ets.lookup(@table, tenant_id) do
+      [{^tenant_id, configs, at}] when now - at < @config_ttl_ms -> configs
+      _stale_or_none -> load(tenant_id, now)
+    end
+  end
+
+  defp load(tenant_id, now) do
+    case StoreConfig.list_for_tenant(tenant_id, authorize?: false, tenant: tenant_id) do
+      {:ok, rows} ->
+        configs = Map.new(rows, &{&1.name, &1})
+        :ets.insert(@table, {tenant_id, configs, now})
+        configs
+
+      {:error, error} ->
+        # The defaults still bound every write; the next call tries again.
+        Logger.error(
+          "Pipeline store: could not read the store configs of tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        %{}
+    end
+  end
+
+  defp override(overrides, key) do
+    case Map.get(overrides, key, Map.get(overrides, Atom.to_string(key))) do
+      value when is_integer(value) -> value
+      _other -> nil
+    end
+  end
+
+  defp first_set(values), do: Enum.find(values, &is_integer/1)
+
+  defp seconds_to_ms(0), do: 0
+  defp seconds_to_ms(seconds), do: seconds * 1000
+
+  defp normalise_ttl(%{ttl_ms: 0} = limits), do: %{limits | ttl_ms: :infinity}
+  defp normalise_ttl(limits), do: limits
+
+  defp clamp(limits) do
+    %{
+      limits
+      | max_entries: min(limits.max_entries, limits.tenant_max_entries),
+        max_bytes: min(limits.max_bytes, limits.tenant_max_bytes),
+        max_value_bytes: min(limits.max_value_bytes, limits.tenant_max_bytes)
+    }
+  end
+end

@@ -107,6 +107,15 @@ defmodule ReactiveProxy.ExportImport.SettingsRoundTripTest do
     # monitor
     monitor_max_scan_rows: 250_000,
     search_sort_row_threshold: 50_000,
+    # store
+    store_default_ttl_seconds: 600,
+    store_max_entries: 5_000,
+    store_max_value_bytes: 2_048,
+    store_tenant_max_bytes: 2_097_152,
+    store_tenant_max_entries: 50_000,
+    cache_max_body_bytes: 1_000_000,
+    cache_spill_threshold_bytes: 100_000,
+    cache_wait_ms: 2_500,
     # connection quota
     max_concurrent_connections: 321,
     # testing

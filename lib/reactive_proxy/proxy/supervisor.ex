@@ -26,6 +26,7 @@ defmodule ReactiveProxy.Proxy.Supervisor do
   """
   use Supervisor
 
+  alias ReactiveProxy.Pipelines.Store
   alias ReactiveProxy.Proxy.Streaming.H1Dialer
 
   def start_link(init_arg) do
@@ -96,6 +97,12 @@ defmodule ReactiveProxy.Proxy.Supervisor do
           # load-bearing; kept next to InternalAuth as it serves the same
           # probe/replay executors.
           ReactiveProxy.Testing.AuthTokenCache,
+          # The pipeline store's writers (one partition owns a tenant's
+          # writes) and its sweeper (expired rows; at start, the cached
+          # bodies an earlier run spilled). Spec 062; the tables are the
+          # application's.
+          Store.writers_child_spec(),
+          Store.Sweeper,
           # Reaps per-connection handler processes for ConnectionTracker cleanup.
           # Must start before AcceptWorkerSupervisor so workers can hand off
           # handler monitoring to it instead of blocking their own accept loops.

@@ -474,6 +474,52 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       end
     end
 
+    action :update_tenant_store, :map do
+      description """
+      Update the limits of the pipeline Store and the response cache.
+
+      Entries live in memory on each proxy instance and are lost when the
+      instance restarts; the limits apply per instance. Set any value to null
+      for the default.
+      """
+
+      argument :store_default_ttl_seconds, :integer do
+        description "Time to live of an entry in seconds when the write names none (0-31,536,000; 0 = never expires; null = 300)"
+      end
+
+      argument :store_max_entries, :integer do
+        description "Most entries one named store holds (1-1,000,000; null = 10,000)"
+      end
+
+      argument :store_max_value_bytes, :integer do
+        description "Largest single Store value in bytes (1,024-16,777,216; null = 1 MiB)"
+      end
+
+      argument :store_tenant_max_bytes, :integer do
+        description "Most bytes all stores of the tenant hold together on one instance (1,048,576-4,294,967,296; null = 64 MiB)"
+      end
+
+      argument :store_tenant_max_entries, :integer do
+        description "Most entries all stores of the tenant hold together (1-10,000,000; null = 100,000)"
+      end
+
+      argument :cache_max_body_bytes, :integer do
+        description "Largest response body a cache keeps in bytes (0-2,147,483,648; 0 = no response caching; null = 50 MiB)"
+      end
+
+      argument :cache_spill_threshold_bytes, :integer do
+        description "Cached response bodies above this size go to a file, in bytes (0-16,777,216; null = 256 KiB)"
+      end
+
+      argument :cache_wait_ms, :integer do
+        description "Milliseconds a request waits for another one filling the same cache entry (0-60,000; 0 = do not wait; null = 5,000)"
+      end
+
+      run fn input, context ->
+        do_update(context, input.arguments, :update_store)
+      end
+    end
+
     action :update_tenant_testing, :map do
       description """
       Update testing and auto-mock settings: test-list organization, auto-mock
@@ -611,6 +657,7 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
              :update_tenant_pool,
              :update_tenant_storage,
              :update_tenant_monitor,
+             :update_tenant_store,
              :update_tenant_connection_quota,
              :update_tenant_testing,
              :update_tenant_tree_views,

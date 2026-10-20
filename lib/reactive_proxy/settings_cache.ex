@@ -650,6 +650,7 @@ defmodule ReactiveProxy.SettingsCache do
     |> Map.merge(rate_limit_settings(tenant))
     |> Map.merge(rate_limit_persist_settings(tenant))
     |> Map.merge(monitor_settings(tenant))
+    |> Map.merge(store_settings(tenant))
     |> Map.merge(pool_tuning_settings(tenant))
     |> Map.merge(storage_tuning_settings(tenant))
     |> Map.merge(testing_settings(tenant))
@@ -813,6 +814,19 @@ defmodule ReactiveProxy.SettingsCache do
     %{
       monitor_max_scan_rows: tenant.monitor_max_scan_rows,
       search_sort_row_threshold: tenant.search_sort_row_threshold
+    }
+  end
+
+  defp store_settings(tenant) do
+    %{
+      store_default_ttl_seconds: tenant.store_default_ttl_seconds,
+      store_max_entries: tenant.store_max_entries,
+      store_max_value_bytes: tenant.store_max_value_bytes,
+      store_tenant_max_bytes: tenant.store_tenant_max_bytes,
+      store_tenant_max_entries: tenant.store_tenant_max_entries,
+      cache_max_body_bytes: tenant.cache_max_body_bytes,
+      cache_spill_threshold_bytes: tenant.cache_spill_threshold_bytes,
+      cache_wait_ms: tenant.cache_wait_ms
     }
   end
 

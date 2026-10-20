@@ -266,6 +266,14 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
       :pipelines_executions,
       "pipelines_live/executions_tab.html.heex"
     ),
+    tab.(
+      :stores,
+      @pipelines_bar,
+      "stores",
+      "/pipelines?pipelines_tab=stores",
+      :stores,
+      "pipelines_live/stores_tab.html.heex"
+    ),
 
     # ── tests tabs ─────────────────────────────────────────────────────
     tab.(
@@ -542,6 +550,13 @@ defmodule ReactiveProxyWeb.UserDocs.Coverage do
       :monitor,
       "tenant.settings.monitor",
       :settings_monitor,
+      "tenant_show/settings_tab.html.heex"
+    ),
+    group.(
+      :group_store,
+      :store,
+      "tenant.settings.store",
+      :settings_store,
       "tenant_show/settings_tab.html.heex"
     ),
     group.(
