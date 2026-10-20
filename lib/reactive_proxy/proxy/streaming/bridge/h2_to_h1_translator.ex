@@ -52,6 +52,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.AuthRenewal
   alias ReactiveProxy.Proxy.StreamBudget
   alias ReactiveProxy.Proxy.Streaming.{BodyRateFloor, H1Connection, H1ConnectionPool}
   alias ReactiveProxy.Proxy.Streaming.Bridge.{HeaderTranslator, TrailerTranslator}
@@ -315,24 +316,38 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
       try do
         case HeaderTranslator.validate_request_pseudo(decoded_request_headers) do
           :ok ->
-            run_transaction(
-              pool_pid,
-              scheme,
-              opts,
-              fn
-                conn ->
-                  exchange(
-                    owner_pid,
-                    ref,
-                    conn,
-                    decoded_request_headers,
-                    scheme,
-                    end_stream?,
-                    recv_timeout,
-                    min_body_rate
-                  )
-              end
-            )
+            attempt = fn headers, renewal ->
+              run_transaction(
+                pool_pid,
+                scheme,
+                opts,
+                fn
+                  conn ->
+                    exchange(
+                      owner_pid,
+                      ref,
+                      conn,
+                      headers,
+                      {end_stream?, renewal},
+                      recv_timeout,
+                      min_body_rate
+                    )
+                end
+              )
+            end
+
+            # Only a request without a body is sent again: the body the
+            # client streamed is not kept.
+            # The tenant rides along for the outcome's report.
+            renewal =
+              with true <- end_stream?,
+                   %{} = entry <- Keyword.get(opts, :auth_renewal),
+                   do: Map.put(entry, :tenant_id, Keyword.get(opts, :tenant_id)),
+                   else: (_ -> nil)
+
+            decoded_request_headers
+            |> attempt.(renewal)
+            |> renewed_or_held(owner_pid, ref, decoded_request_headers, opts, attempt)
 
           {:error, reason} ->
             {:error, {:malformed_request, reason}}
@@ -384,8 +399,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
          ref,
          conn,
          decoded_request_headers,
-         _scheme,
-         end_stream?,
+         {end_stream?, renewal},
          recv_timeout,
          min_body_rate
        ) do
@@ -422,8 +436,40 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
          {:ok, status, h1_response_headers, conn} <-
            step_recv_response_head(owner_pid, ref, conn, recv_timeout),
          conn = force_no_body_for_method(conn, method),
-         no_body? = response_has_no_body?(status, conn),
-         :ok <- send_response_headers(owner_pid, ref, status, h1_response_headers, conn),
+         :pass <-
+           hold_for_renewal(
+             {owner_pid, ref},
+             renewal,
+             status,
+             h1_response_headers,
+             conn,
+             recv_timeout
+           ) do
+      respond(owner_pid, ref, conn, status, h1_response_headers, recv_timeout)
+    else
+      # The 401 is held for the renewal, the connection drained.
+      {:held, held, conn} ->
+        case H1Connection.confirm_drain(conn) do
+          :ok -> {:ok, {:renew_authorization, held}, conn}
+          _discard -> {:close, {:renew_authorization, held}, conn}
+        end
+
+      # NOTE: do NOT notify the owner here. `transaction/3` propagates this
+      # `{:error, reason}` back to `run/6`, which is the single point that
+      # sends `{:exchange_failed, reason}`. Sending here too produced a
+      # duplicate failure notification (double RST_STREAM / stale stream-map
+      # cleanup) for every error path.
+      {:error, reason, conn} ->
+        {:error, reason, conn}
+    end
+  end
+
+  # The response from its head on, to the owner. A 401 held for a renewal
+  # that failed comes here too, its body read from the buffer.
+  defp respond(owner_pid, ref, conn, status, h1_response_headers, recv_timeout) do
+    no_body? = response_has_no_body?(status, conn)
+
+    with :ok <- send_response_headers(owner_pid, ref, status, h1_response_headers, conn),
          {:ok, total_resp_bytes, conn} <-
            maybe_recv_response_body(owner_pid, ref, conn, status, recv_timeout, no_body?),
          {:ok, summary, conn_result} <-
@@ -435,16 +481,93 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
         :ok -> {:ok, summary, conn}
         :close -> {:close, summary, conn}
       end
-    else
-      # NOTE: do NOT notify the owner here. `transaction/3` propagates this
-      # `{:error, reason}` back to `run/6`, which is the single point that
-      # sends `{:exchange_failed, reason}`. Sending here too produced a
-      # duplicate failure notification (double RST_STREAM / stale stream-map
-      # cleanup) for every error path.
-      {:error, reason, conn} ->
-        {:error, reason, conn}
     end
   end
+
+  # A 401 to the token an Authorize step wrote (`Proxy.AuthRenewal`): read
+  # whole, up to `@renewal_hold_bytes`, before anything goes to the owner,
+  # so the token can be renewed outside the pool checkout and the request
+  # sent again (`renewed_or_held/6`). Once per exchange.
+  defp hold_for_renewal(
+         {owner_pid, ref},
+         renewal,
+         401 = status,
+         h1_response_headers,
+         conn,
+         recv_timeout
+       )
+       when is_map(renewal) do
+    sink = fn bytes, {size, parts} ->
+      size = size + byte_size(bytes)
+
+      if size > AuthRenewal.hold_bytes(),
+        do: {:error, :renewal_hold_exceeded},
+        else: {:ok, {size, [parts | bytes]}}
+    end
+
+    conn =
+      if response_has_no_body?(status, conn),
+        do: H1Connection.mark_response_bodyless(conn),
+        else: conn
+
+    case H1Connection.recv_body_to(conn, sink, {0, []}, timeout_ms: recv_timeout) do
+      {:ok, _total, {_size, parts}, drained} ->
+        held = %{
+          entry: renewal,
+          status: status,
+          headers: h1_response_headers,
+          conn: H1Connection.held(conn, IO.iodata_to_binary(parts))
+        }
+
+        {:held, held, drained}
+
+      {:error, reason, _acc, conn} ->
+        AuthRenewal.not_resent(
+          renewal.tenant_id,
+          renewal,
+          "its response could not be held for the renewal (#{inspect(reason)}); " <>
+            "the client gets an error"
+        )
+
+        send(owner_pid, {:translator, ref, {:auth_renewal, :failed}})
+        {:error, {:auth_renewal_failed, reason}, %{conn | discard?: true}}
+    end
+  end
+
+  defp hold_for_renewal(_owner, _renewal, _status, _headers, _conn, _recv_timeout), do: :pass
+
+  # The token renewed, the request goes once more on a fresh checkout;
+  # not, the owner gets the held 401. The owner is told which first, so the
+  # exchange it records says so.
+  defp renewed_or_held(
+         {:ok, {:renew_authorization, held}},
+         owner_pid,
+         ref,
+         decoded_request_headers,
+         opts,
+         attempt
+       ) do
+    tenant_id = Keyword.get(opts, :tenant_id)
+    trace_id = Keyword.get(opts, :trace_id)
+
+    case AuthRenewal.renew(tenant_id, held.entry, decoded_request_headers, trace_id: trace_id) do
+      {:ok, headers, _directive} ->
+        send(owner_pid, {:translator, ref, {:auth_renewal, :renewed}})
+        AuthRenewal.resent(tenant_id, held.entry)
+        attempt.(headers, nil)
+
+      {:error, _detail} ->
+        send(owner_pid, {:translator, ref, {:auth_renewal, :failed}})
+
+        case respond(owner_pid, ref, held.conn, held.status, held.headers, 1_000) do
+          {:ok, summary, _conn} -> {:ok, summary}
+          {:close, summary, _conn} -> {:ok, summary}
+          {:error, reason, _conn} -> {:error, reason}
+        end
+    end
+  end
+
+  defp renewed_or_held(result, _owner_pid, _ref, _headers, _opts, _attempt), do: result
 
   # Split a leading `Expect: 100-continue` out of the H1 request headers.
   # Returns `{client_expects_continue?, headers_without_expect}`. Only touches

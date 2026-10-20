@@ -80,8 +80,15 @@ defmodule ReactiveProxy.Plugins.AuthorizeTest do
 
     assert request.headers["Authorization"] == "Bearer tok-1"
     assert request.headers["accept"] == "application/json"
-    assert extras.directives == %{redact_headers: ["Authorization"]}
+    assert extras.directives.redact_headers == ["Authorization"]
     assert extras.summary == %{auth_profile: "ERP"}
+
+    # What the door renews the token by on a 401 (`Proxy.AuthRenewal`): the
+    # URL's origin and a hash of the value, never the token.
+    assert %{url: "https://erp.example.test:443/", value_hash: hash} =
+             extras.directives.authorization_renewal
+
+    assert hash == :crypto.hash(:sha256, "Bearer tok-1")
   end
 
   test "keeps the case of an Authorization header the request already has", %{
@@ -97,7 +104,7 @@ defmodule ReactiveProxy.Plugins.AuthorizeTest do
              )
 
     assert request.headers == %{"authorization" => "Bearer tok-2"}
-    assert extras.directives == %{redact_headers: ["authorization"]}
+    assert extras.directives.redact_headers == ["authorization"]
   end
 
   test "a host no profile applies to fails with auth_failed", %{tenant_id: tenant_id} do
@@ -133,6 +140,8 @@ defmodule ReactiveProxy.Plugins.AuthorizeTest do
 
     assert request.headers["Authorization"] == ~s{(token of auth profile "ERP")}
     assert extras.summary == %{auth_profile: "ERP"}
+    # A preview sends nothing, so there is nothing to renew.
+    refute Map.has_key?(extras.directives, :authorization_renewal)
   end
 
   test "on a reverse site it uses the site's upstream, not the public host", %{

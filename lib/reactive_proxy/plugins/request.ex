@@ -1041,7 +1041,8 @@ defmodule ReactiveProxy.Plugins.Request do
     with :ok <- licensed(request),
          {:ok, profile} <- profile_for(request) do
       case AuthTokenCache.authorize(request.headers, request.tenant_id, profile, nil,
-             renew: rejected
+             renew: rejected,
+             trace_id: Map.get(request, :trace_id)
            ) do
         {:ok, headers} ->
           {:ok, %{request | headers: headers} |> Map.put(:redact_credentials, true), profile}
@@ -1081,7 +1082,19 @@ defmodule ReactiveProxy.Plugins.Request do
   # revoked before it expired, so the call is made once more with a new one
   # (`renew`, the rejected value), as an OAuth client refreshes on a 401.
   # The renewed call is a fresh round of the step's retry policy; a 401 to
-  # it is the step's `http_status` failure.
+  # it is the step's `http_status` failure. A 401 the forward side already
+  # renewed for, its Authorize step on the call's host having sent the call
+  # once more (`auth_renewal`, `Proxy.ForwardCall`), is not renewed again.
+  defp renewed(
+         {{:error, "http_status", _message, 401, %{auth_renewal: _outcome}}, _calls} = first,
+         _request,
+         _sent,
+         _opts,
+         _profile,
+         _deadline
+       ),
+       do: first
+
   defp renewed(
          {{:error, "http_status", _message, 401, _response}, calls} = first,
          request,

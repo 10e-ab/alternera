@@ -294,6 +294,16 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
                %{timeout_ms: 1000, retry_policy: :safe}
     end
 
+    test "merge_directives/1 lets the last Authorize step's renewal directive win" do
+      first = %{url: "https://a.test:443/", value_hash: "a"}
+      last = %{url: "https://a.test:443/", value_hash: "b"}
+
+      assert Runner.merge_directives([
+               %{authorization_renewal: first, timeout_ms: 1000},
+               %{authorization_renewal: last, timeout_ms: 5000}
+             ]) == %{authorization_renewal: last, timeout_ms: 1000}
+    end
+
     test "merge_directives/1 unions the redaction lists, earliest entries first" do
       assert Runner.merge_directives([
                %{record_exchange: false, redact_headers: ["a", "b"]},

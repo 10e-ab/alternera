@@ -31,6 +31,16 @@ defmodule ReactiveProxy.SystemTest.PipelineUpstream do
       bytes, so a test can tell a streamed body from a held one.
     * `truncate=N` — on a chunked `gen`, only the first `N` bytes, ended
       properly: a JSON body cut off mid-document.
+    * `token=V` — on the echo, the request body is read and a request
+      whose `Authorization` is not `V` is answered `401` with the body
+      `expired`, as a service that rejects a revoked token does.
+
+  And a token endpoint, for an auth profile's `token_url`:
+
+    * `…/tokens/<key>` — `{"access_token": "tok-<n>"}`, `n` counting the
+      fetches for `key` from 1;
+    * `…/tokens-down/<key>/<n>` — the same for the first `n` fetches, a
+      `500` after.
 
   `seen/2` lists the requests by test id with the peer port (a new port is
   a new connection) and the HTTP version they came in; `timing/2` gives when the request body's first and last
@@ -164,11 +174,36 @@ defmodule ReactiveProxy.SystemTest.PipelineUpstream do
       {["gen", bytes, seed, kind], _} ->
         generated(conn, log, bytes, seed, kind)
 
+      {_, ["tokens", key]} ->
+        token(conn, log, key, nil)
+
+      {[_, "tokens-down", key, up_to], _} ->
+        token(conn, log, key, String.to_integer(up_to))
+
       {_, ["status", code]} ->
         Plug.Conn.send_resp(conn, String.to_integer(code), "status #{code}")
 
       _ ->
         echo(conn, log)
+    end
+  end
+
+  # Each fetch leaves an entry under `{:token, key}`; their count numbers
+  # the token.
+  defp token(conn, log, key, up_to) do
+    {:ok, _form, conn} = Plug.Conn.read_body(conn)
+    :ets.insert(log, {{:token, key}, make_ref()})
+    n = log |> :ets.lookup({:token, key}) |> length()
+
+    if up_to && n > up_to do
+      Plug.Conn.send_resp(conn, 500, "token endpoint down")
+    else
+      conn
+      |> Plug.Conn.put_resp_content_type("application/json")
+      |> Plug.Conn.send_resp(
+        200,
+        Jason.encode!(%{access_token: "tok-#{n}", token_type: "Bearer", expires_in: 3600})
+      )
     end
   end
 
@@ -178,6 +213,19 @@ defmodule ReactiveProxy.SystemTest.PipelineUpstream do
     {conn, size, hash, kept} =
       read_body(conn, log, reset_after, 0, :crypto.hash_init(:sha256), [])
 
+    case conn.query_params["token"] do
+      nil -> echo_reply(conn, log, size, hash, kept)
+      token -> token_reply(conn, log, token, size, hash, kept)
+    end
+  end
+
+  defp token_reply(conn, log, token, size, hash, kept) do
+    if Plug.Conn.get_req_header(conn, "authorization") == [token],
+      do: echo_reply(conn, log, size, hash, kept),
+      else: Plug.Conn.send_resp(conn, 401, "expired")
+  end
+
+  defp echo_reply(conn, log, size, hash, kept) do
     mark(log, conn, :body_done_at)
 
     reply = %{

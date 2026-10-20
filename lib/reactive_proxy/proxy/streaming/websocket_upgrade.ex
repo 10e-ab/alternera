@@ -53,6 +53,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   require Logger
 
   alias ReactiveProxy.Pipelines.WireSecrets
+  alias ReactiveProxy.Proxy.AuthRenewal
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
   alias ReactiveProxy.Proxy.ExchangeMetadata
   alias ReactiveProxy.Proxy.HeaderUtils
@@ -284,8 +285,84 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
           err
       end
     else
+      # A 401 to an Authorize step's token: renewed, the handshake is made
+      # once more on a new upstream connection; not, the client gets the
+      # 401 as below.
+      {:error, {:upstream_status, 401, _head, _rest}} = error ->
+        case renew_token(state, parsed) do
+          {:renewed, parsed} ->
+            do_upgrade_and_relay(state, parsed, requested_at, started_us)
+
+          {:passed, parsed} ->
+            handle_upgrade_error(error, state, parsed, requested_at, started_us)
+        end
+
       {:error, _} = error ->
         handle_upgrade_error(error, state, parsed, requested_at, started_us)
+    end
+  end
+
+  # The handshake carries the token an Authorize step wrote and the
+  # upstream rejected it (`Proxy.AuthRenewal`): the token is renewed and
+  # written into the head, once per handshake. The upgrade request has no
+  # body, so it can always go again.
+  defp renew_token(state, parsed) do
+    directives =
+      case Map.get(parsed, :metadata) do
+        %ExchangeMetadata{directives: directives} -> directives
+        _none -> %{}
+      end
+
+    with nil <- Map.get(parsed, :auth_renewal),
+         {:ok, entry, _rejected} <- AuthRenewal.renewable(directives, parsed.headers, 401) do
+      trace_id = Map.get(parsed, :trace_id) || Map.get(parsed, :exchange_record_id)
+
+      with {:ok, headers, directive} <-
+             AuthRenewal.renew(state.tenant_id, entry, parsed.headers, trace_id: trace_id),
+           {:ok, block} <-
+             AuthRenewal.replace_in_block(
+               parsed.headers_block,
+               AuthRenewal.authorization(headers)
+             ) do
+        AuthRenewal.resent(state.tenant_id, entry)
+        {:renewed, renewed_parsed(parsed, headers, block, directive)}
+      else
+        # The renewed token cannot go in the head the handshake is sent from.
+        :not_found ->
+          AuthRenewal.not_resent(
+            state.tenant_id,
+            entry,
+            "the handshake head has no Authorization line to renew; the client gets the 401"
+          )
+
+          {:passed, put_renewal(parsed, :failed)}
+
+        {:error, _detail} ->
+          {:passed, put_renewal(parsed, :failed)}
+      end
+    else
+      _not_renewed -> {:passed, parsed}
+    end
+  end
+
+  defp renewed_parsed(parsed, headers, block, directive) do
+    parsed
+    |> Map.merge(%{headers: headers, headers_block: block})
+    |> put_renewal(:renewed)
+    |> Map.update!(:metadata, fn meta ->
+      %{meta | directives: Map.merge(meta.directives, directive)}
+    end)
+  end
+
+  defp put_renewal(parsed, outcome) do
+    parsed = Map.put(parsed, :auth_renewal, outcome)
+
+    case Map.get(parsed, :metadata) do
+      %ExchangeMetadata{} = meta ->
+        Map.put(parsed, :metadata, ExchangeMetadata.put(meta, :auth_renewal, outcome))
+
+      _none ->
+        parsed
     end
   end
 

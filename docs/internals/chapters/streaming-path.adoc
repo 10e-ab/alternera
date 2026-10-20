@@ -531,6 +531,80 @@ termination beside the answer (<<interception>>).
   response.
 * Anything else from the upstream: 502 naming the concrete failure.
 
+A 401 is not a failure the proxy makes, but one kind is answered by
+sending the request again. An Authorize step (`Plugins.Authorize`) leaves
+the directive `authorization_renewal` (`Proxy.AuthRenewal.directive/2`:
+the profile's URL reduced to scheme, host and port, and a SHA-256 of the
+`Authorization` value it wrote, never the token). Every door asks
+`AuthRenewal.renewable/3` of a response head it has not passed on: a 401,
+the directive there, and the request still carrying that value (a later
+step that replaced the header takes it over). Then the door holds the
+401, `AuthRenewal.renew/4` picks the profile again and calls
+`AuthTokenCache.authorize/5` with `renew:` the rejected value, and the
+request goes once more with the new token; when the renewal fails the
+held 401 goes through the response path as if it had just arrived, After
+steps and recording included. Once per exchange, never under the retry
+policy (a 401 says the upstream refused the request, not that it may have
+acted on it), and only for a request the door still has whole:
+
+** `H1PoolForwarder`: `hold_for_renewal/7` at the top of `recv_phase/4`,
+   before `maybe_apply_response_transformations/4`, for a request without
+   a body or with `prebuffered_body` (a ForwardCall body under the hold
+   cap, a body a step held). It reads the 401's body into memory, at most
+   `AuthRenewal.hold_bytes/0` (64 KiB, the cap every door uses), keeps it as `H1Connection.held/2` (a
+   conn with no socket and the body in its buffer) and returns
+   `{:renew_authorization, held, state}` with the drained worker, which
+   goes back to the pool. `transaction_result/6` renews outside the
+   checkout (a token endpoint behind the same pool must not wait for a
+   worker this exchange holds) and runs `run_transaction/5` again with
+   the header replaced in `headers` and `headers_block`, or answers the
+   held 401 through `on_response_head/7` (`answer_held_response/3`). A 401
+   over the cap has had part of it read: 502 `auth_failed`. A
+   `forward_call` handler reports the outcome to `Proxy.ForwardCall`
+   (`{ref, :auth_renewal, outcome}`), which puts `auth_renewal` on the
+   response, and a Request step with `authorize` does not renew again.
+** `Bridge.H1ToH2Translator`: `outbound_event/2` holds the 401's events
+   (`hold_for_renewal/3`, at most 64 KiB of DATA), renews in the
+   translator's process and opens a new stream with the renewed headers
+   (`resend_renewed/3`), sending the request body again from
+   `renewal_body`, which `keep_for_renewal/2` keeps as it goes out, up to
+   `AuthRenewal.body_bytes/0` (1 MiB; trailers make it `:unreplayable`,
+   and a final head that is not held drops it).
+** `H2HolderCodec`, HTTP/2 upstream: the stream entry's `renewal`
+   (`renewal_for/4`) keeps the head as sent and the body the hot path
+   forwards (`keep_for_renewal/2`, 1 MiB). Only a stream opened for live
+   forwarding keeps it: `open_held_upstream_stream/3` (a body sent from a
+   hold or the inspection buffer) and `start_streamed_request/8` (a body
+   streamed through steps) make it `:unreplayable`, as do trailers, and a
+   final head that is not held drops it. `route_upstream_event/3` holds the
+   401's events, and the token is renewed in a task under
+   `ReactiveProxy.TaskSupervisor` that reports
+   `{:auth_renewal, sid, token, result}` to the loop, which serves many
+   streams and must not wait on a token endpoint; a task that cannot start
+   passes the 401 on.
+   `resend_renewed/5` opens a new upstream stream in the old one's place
+   (`stream_by_ref` moved, the credit the old stream still held given to
+   the client, the resent body `precredited_bytes`).
+** `Bridge.H2ToH1Translator`: a request without a body only (the client's
+   body is not kept); `hold_for_renewal/6` reads the 401 as the H1 door
+   does and `renewed_or_held/6` renews and runs the transaction again or
+   answers the held 401, telling the codec first
+   (`{:auth_renewal, outcome}`), which puts the fact on the stream's
+   metadata.
+** `WebSocketUpgrade`: a handshake has no body, so a 401 to it is always
+   renewed for (`renew_token/2`) and the handshake made again on a new
+   upstream connection.
+
+The exchange is recorded once, as the client's answer, with the fact
+`auth_renewal` (`:renewed` or `:failed`) in its metadata. The outcome is
+reported once, as `[:reactive_proxy, :auth, :renewal]` with `outcome` and a
+log line: `AuthRenewal.renew/4` reports a renewal that got no token, the
+door `AuthRenewal.resent/2` once the request went out again with the new
+one, or `AuthRenewal.not_resent/3` when it could not. With two Authorize
+steps on one exchange the last one's directive stands
+(`Runner.merge_directives/1` lets the last writer win
+`authorization_renewal`), since its token is the one on the wire.
+
 Every one of these answers carries `Connection: close`, and many leave the
 request body unread: a `Content-Length` over a refusing pipeline's
 `body_max_bytes` is answered 413 at the head, before a byte of the body is

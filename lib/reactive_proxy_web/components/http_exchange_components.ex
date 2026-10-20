@@ -2227,10 +2227,21 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       metadata_pipeline_time_line(complete_pipeline_time(metadata)),
       metadata_secrets_line(ExchangeMetadata.get(metadata, :secrets)),
       metadata_body_line(ExchangeMetadata.get(metadata, :body)),
-      metadata_test_kind_line(ExchangeMetadata.get(metadata, :test_kind))
+      metadata_test_kind_line(ExchangeMetadata.get(metadata, :test_kind)),
+      metadata_auth_renewal_line(ExchangeMetadata.get(metadata, :auth_renewal))
     ]
     |> Enum.reject(&is_nil/1)
   end
+
+  # The upstream answered an Authorize step's token with a 401
+  # (`Proxy.AuthRenewal`).
+  defp metadata_auth_renewal_line(:renewed),
+    do: "Auth token: renewed after a 401, request sent again"
+
+  defp metadata_auth_renewal_line(:failed),
+    do: "Auth token: rejected with a 401 and not renewed"
+
+  defp metadata_auth_renewal_line(_none), do: nil
 
   defp metadata_secrets_line([]), do: nil
 

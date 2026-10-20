@@ -37,7 +37,11 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
     * `report` — where the handler sends the error type when it fails the
       request with nothing to answer, so a timeout or a refused dial reaches
       the step as such and not as a 502 (FR-055). The forward retry policy is
-      off for a call: the step retries (one level).
+      off for a call: the step retries (one level). The same channel says
+      whether the forward side renewed an Authorize step's token after a
+      `401` (`Proxy.AuthRenewal`); the response carries it as
+      `auth_renewal`, and a Request step with `authorize` does not renew
+      the token once more.
 
   The handler serves one request and closes, because it was started with
   `:forward_call`. The call carries no `Connection` header: the forward door
@@ -83,10 +87,11 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
         }
 
   @type response :: %{
-          status: 100..599,
-          headers: [{String.t(), String.t()}],
-          body: binary(),
-          exchange_id: String.t()
+          required(:status) => 100..599,
+          required(:headers) => [{String.t(), String.t()}],
+          required(:body) => binary(),
+          required(:exchange_id) => String.t(),
+          optional(:auth_renewal) => :renewed | :failed
         }
 
   @type error_type :: String.t()
@@ -490,6 +495,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
         0 -> nil
       end
 
+    renewal = auth_renewal(ref)
     flush_reports(ref)
 
     case {report, result} do
@@ -501,12 +507,28 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
         error
 
       {nil, {:read, spool}} ->
-        read_response(spool, exchange_id, method, read)
+        spool |> read_response(exchange_id, method, read) |> with_auth_renewal(renewal)
 
       {nil, error} ->
         error
     end
   end
+
+  # Whether the forward side renewed the token of an Authorize step on the
+  # call's host after a 401 (`:renewed`), or could not (`:failed`): the
+  # Request step does not renew it once more then.
+  defp auth_renewal(ref) do
+    receive do
+      {^ref, :auth_renewal, outcome} -> outcome
+    after
+      0 -> nil
+    end
+  end
+
+  defp with_auth_renewal({:ok, response}, outcome) when not is_nil(outcome),
+    do: {:ok, Map.put(response, :auth_renewal, outcome)}
+
+  defp with_auth_renewal(result, _outcome), do: result
 
   # With the response read, the handler should have closed: still running,
   # it may be mid-recording, and killing it can leave the call's exchange
@@ -528,6 +550,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
   defp flush_reports(ref) do
     receive do
       {^ref, :forward_failure, _type, _message} -> flush_reports(ref)
+      {^ref, :auth_renewal, _outcome} -> flush_reports(ref)
     after
       0 -> :ok
     end

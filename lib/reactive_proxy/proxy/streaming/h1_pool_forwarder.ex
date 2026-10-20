@@ -44,6 +44,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.StepOutcomes
   alias ReactiveProxy.Pipelines.WireSecrets
+  alias ReactiveProxy.Proxy.AuthRenewal
   alias ReactiveProxy.Proxy.BodySpool
   alias ReactiveProxy.Proxy.BridgePolicy
   alias ReactiveProxy.Proxy.CertificateErrorRecorder
@@ -1235,6 +1236,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp report_failure(_state, _type, _message), do: :ok
+
+  # Whether the door renewed the token of the call's forward-side Authorize
+  # step on a 401 (`hold_for_renewal/7`): the Request step that made the
+  # call then does not renew it once more. A no-op on a client connection.
+  defp report_auth_renewal(%{forward_call: %{report: {pid, ref}}}, outcome) do
+    send(pid, {ref, :auth_renewal, outcome})
+    :ok
+  end
+
+  defp report_auth_renewal(_state, _outcome), do: :ok
 
   # Each On error that ran keeps its outcomes on its own pipeline.
   defp handler_outcomes(applied, handled), do: StepOutcomes.by_handler(applied, handled)
@@ -5833,7 +5844,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
            # (`Pipelines.Runner.exchange/1`), after the request body phase.
            exchange: exchange_of(parsed),
            # Where a response body the steps hold spools (`Proxy.BodySpool`).
-           spool: spool_opts(state, parsed, :response)
+           spool: spool_opts(state, parsed, :response),
+           # A 401 to an Authorize step's token is renewed for in the
+           # translator (`Proxy.AuthRenewal`); the fetch joins the trace.
+           auth_renewal: AuthRenewal.entry(meta_of(parsed).directives, headers),
+           trace_id: Map.get(parsed, :trace_id) || Map.get(parsed, :exchange_record_id)
          ) do
       {:ok, handle} ->
         if has_body? do
@@ -6573,6 +6588,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  # The translator renewed the token of an Authorize step on a 401, or
+  # could not (`Proxy.AuthRenewal`).
+  defp put_bridge_auth_renewal(parsed, state, summary) do
+    case Map.get(summary, :auth_renewal) do
+      nil ->
+        parsed
+
+      outcome ->
+        report_auth_renewal(state, outcome)
+        update_meta(parsed, &ExchangeMetadata.put(&1, :auth_renewal, outcome))
+    end
+  end
+
   defp emit_bridge_recording(state, parsed, rec_acc, summary) do
     # The upstream spoke HTTP/2, whose header names are lowercase by spec:
     # there is no wire casing to restore (`restore_response_header_case/2`,
@@ -6617,6 +6645,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       end
 
     parsed = put_bridge_stop(parsed, summary)
+
+    parsed = put_bridge_auth_renewal(parsed, state, summary)
 
     # nil when the client left before any head existed (feature 038): the
     # translator sent nothing, so nothing is recorded as sent.
@@ -7138,19 +7168,55 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp run_transaction(state, pool, parsed, started_us, pool_key_scheme) do
-    result =
-      H1ConnectionPool.transaction(
-        pool,
-        fn %H1Connection{} = conn -> do_proxy_exchange(state, conn, parsed) end,
-        # Honor the tenant's `http1_pool_timeout_ms` for the worker checkout
-        # (was always the 5s default).
-        tenant_pool_checkout_timeout_ms(state.tenant_id),
-        # The pool can be torn down between `acquire/5` and the checkout
-        # (`stop_tenant/1` on a settings save); the pool re-acquires once
-        # through this and runs the exchange exactly once.
-        reacquire: fn -> acquire_pool(state, parsed, pool_key_scheme) end
-      )
+    pool
+    |> transact(state, parsed, pool_key_scheme)
+    |> transaction_result(state, pool, parsed, started_us, pool_key_scheme)
+  end
 
+  defp transact(pool, state, parsed, pool_key_scheme) do
+    H1ConnectionPool.transaction(
+      pool,
+      fn %H1Connection{} = conn -> do_proxy_exchange(state, conn, parsed) end,
+      # Honor the tenant's `http1_pool_timeout_ms` for the worker checkout
+      # (was always the 5s default).
+      tenant_pool_checkout_timeout_ms(state.tenant_id),
+      # The pool can be torn down between `acquire/5` and the checkout
+      # (`stop_tenant/1` on a settings save); the pool re-acquires once
+      # through this and runs the exchange exactly once.
+      reacquire: fn -> acquire_pool(state, parsed, pool_key_scheme) end
+    )
+  end
+
+  # The upstream rejected an Authorize step's token: renewed, the request
+  # goes out once more on a transaction of its own (with its own pre-send
+  # retry); not, the client gets the held 401 (`hold_for_renewal/7`).
+  defp transaction_result(
+         {:ok, {:renew_authorization, held, state}},
+         _state,
+         pool,
+         parsed,
+         started_us,
+         pool_key_scheme
+       ) do
+    trace_id = Map.get(parsed, :trace_id) || Map.get(parsed, :exchange_record_id)
+
+    case AuthRenewal.renew(state.tenant_id, held.entry, parsed.headers, trace_id: trace_id) do
+      {:ok, headers, directive} ->
+        report_auth_renewal(state, :renewed)
+        AuthRenewal.resent(state.tenant_id, held.entry)
+        parsed = with_renewed_token(parsed, headers, directive)
+        run_transaction(state, pool, parsed, started_us, pool_key_scheme)
+
+      {:error, _detail} ->
+        report_auth_renewal(state, :failed)
+
+        state
+        |> answer_held_response(parsed, held)
+        |> transaction_result(state, pool, parsed, started_us, pool_key_scheme)
+    end
+  end
+
+  defp transaction_result(result, state, _pool, parsed, started_us, _pool_key_scheme) do
     case result do
       {:ok, {decision, state, status}} ->
         emit_request_stop(state, parsed, started_us, status, :ok)
@@ -7931,33 +7997,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # generic error leg below records a 502 and the worker is dropped.
     case H1Connection.recv_response_head_skipping_interim(conn, response_recv_timeout(state)) do
       {:ok, status, resp_headers, raw_resp_head, conn} ->
-        # `resp_headers` names are lowercased by the parse; the recording,
-        # and a head rebuilt from them, take the upstream's own casing back
-        # from this map.
-        parsed = Map.put(parsed, :response_header_case, response_header_case_map(raw_resp_head))
-
-        # T102 (response side): apply rule response-header transformations
-        # before capture so the recording AND every response path (spy
-        # buffered + streaming) see the transformed headers.
-        upstream_headers = resp_headers
-
-        upstream_status = status
-
-        {parsed, status, resp_headers, raw_resp_head} =
-          maybe_apply_response_transformations(parsed, status, resp_headers, raw_resp_head)
-
-        acc =
-          Recording.capture_response_headers(
-            acc,
-            status_pseudo(status) ++ restore_response_header_case(parsed, resp_headers)
-          )
-
-        case Runner.stop(exchange_of(parsed)) do
-          nil ->
-            recv_phase_continue(state, conn, parsed, acc, status, resp_headers, raw_resp_head)
-
-          stop ->
-            answer_response(state, conn, parsed, acc, upstream_status, upstream_headers, stop)
+        # A 401 to an Authorize step's token is held, before a step or the
+        # client sees it, so the token can be renewed (`hold_for_renewal/7`).
+        case hold_for_renewal(state, conn, parsed, acc, status, resp_headers, raw_resp_head) do
+          :pass -> on_response_head(state, conn, parsed, acc, status, resp_headers, raw_resp_head)
+          held -> held
         end
 
       {:error, :timeout, conn} ->
@@ -7965,6 +8009,187 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       {:error, reason, conn} ->
         handle_recv_head_error(state, conn, parsed, acc, reason)
+    end
+  end
+
+  # The response from its head on: the response steps, the recording, and
+  # the body to the client. A 401 held for a renewal that failed comes
+  # here from `answer_held_response/3`, its body read from the buffer.
+  defp on_response_head(state, conn, parsed, acc, status, resp_headers, raw_resp_head) do
+    # `resp_headers` names are lowercased by the parse; the recording,
+    # and a head rebuilt from them, take the upstream's own casing back
+    # from this map.
+    parsed = Map.put(parsed, :response_header_case, response_header_case_map(raw_resp_head))
+
+    # T102 (response side): apply rule response-header transformations
+    # before capture so the recording AND every response path (spy
+    # buffered + streaming) see the transformed headers.
+    upstream_headers = resp_headers
+
+    upstream_status = status
+
+    {parsed, status, resp_headers, raw_resp_head} =
+      maybe_apply_response_transformations(parsed, status, resp_headers, raw_resp_head)
+
+    acc =
+      Recording.capture_response_headers(
+        acc,
+        status_pseudo(status) ++ restore_response_header_case(parsed, resp_headers)
+      )
+
+    case Runner.stop(exchange_of(parsed)) do
+      nil ->
+        recv_phase_continue(state, conn, parsed, acc, status, resp_headers, raw_resp_head)
+
+      stop ->
+        answer_response(state, conn, parsed, acc, upstream_status, upstream_headers, stop)
+    end
+  end
+
+  # A 401 to the token an Authorize step wrote (`Proxy.AuthRenewal`) is
+  # read whole into memory, up to `AuthRenewal.hold_bytes/0`, and handed to
+  # `run_transaction/5` with the connection, drained, back to the pool:
+  # the token is renewed outside the checkout (a token endpoint behind the
+  # same pool must not wait for a worker this exchange holds), and the
+  # request goes out again. When the renewal fails the client gets this
+  # 401, read from memory through the same response path
+  # (`answer_held_response/3`). Once per exchange, and only for a request
+  # that can go out again unchanged: no body, or its body held whole.
+  defp hold_for_renewal(state, conn, parsed, acc, 401 = status, resp_headers, raw_resp_head) do
+    with true <- renewal_replayable?(parsed),
+         {:ok, entry, _rejected} <-
+           AuthRenewal.renewable(meta_of(parsed).directives, parsed.headers, status) do
+      hold_rejected(state, conn, parsed, acc, entry, {status, resp_headers, raw_resp_head})
+    else
+      _ -> :pass
+    end
+  end
+
+  defp hold_for_renewal(_state, _conn, _parsed, _acc, _status, _headers, _raw), do: :pass
+
+  defp renewal_replayable?(parsed) do
+    is_nil(Map.get(parsed, :auth_renewal)) and
+      (Map.has_key?(parsed, :prebuffered_body) or
+         (parsed.body_mode == :none and not Map.has_key?(parsed, :streamed_request)))
+  end
+
+  defp hold_rejected(state, conn, parsed, acc, entry, {status, resp_headers, raw_head} = head) do
+    # A HEAD response has no body whatever its framing says.
+    conn = if parsed.method == "HEAD", do: H1Connection.mark_response_bodyless(conn), else: conn
+
+    sink = fn bytes, {size, parts} ->
+      size = size + byte_size(bytes)
+
+      if size > AuthRenewal.hold_bytes(),
+        do: {:error, :renewal_hold_exceeded},
+        else: {:ok, {size, [parts | bytes]}}
+    end
+
+    case H1Connection.recv_body_to(conn, sink, {0, []}, timeout_ms: response_recv_timeout(state)) do
+      {:ok, _total, {_size, parts}, drained} ->
+        held = %{
+          entry: entry,
+          conn: H1Connection.held(conn, IO.iodata_to_binary(parts)),
+          status: status,
+          headers: resp_headers,
+          raw_head: raw_head
+        }
+
+        result = {:renew_authorization, held, state}
+
+        case H1Connection.confirm_drain(drained) do
+          :ok -> {:ok, result, drained}
+          _discard -> {:close, result, drained}
+        end
+
+      {:error, reason, _acc, conn} ->
+        renewal_hold_failed(state, conn, parsed, acc, entry, head, reason)
+    end
+  end
+
+  # The 401 could not be held: too large, or its body did not arrive. Part
+  # of it has been read, so it cannot be passed on: the exchange is a 502.
+  defp renewal_hold_failed(state, conn, parsed, acc, entry, {status, _headers, _raw}, reason) do
+    AuthRenewal.not_resent(
+      state.tenant_id,
+      entry,
+      "its response could not be held for the renewal (#{inspect(reason)}); the client gets a 502"
+    )
+
+    report_auth_renewal(state, :failed)
+
+    parsed = update_meta(parsed, &ExchangeMetadata.put(&1, :auth_renewal, :failed))
+
+    failure_body =
+      "Bad gateway - the upstream rejected the request's token (#{status}) and its " <>
+        "response could not be held to renew the token"
+
+    case on_error_answer(state, parsed, acc, "auth_failed", 502, failure_body, reason) do
+      {:answered, status} ->
+        {:close, {:close, state, status}, conn}
+
+      {:none, parsed} ->
+        emit_failure_recording(state, parsed, acc, 502, failure_body,
+          termination: termination_for_status(502)
+        )
+
+        send_error(state, 502, failure_body)
+        {:close, {:close, state, 502}, conn}
+    end
+  end
+
+  # The request with a renewed token: its `Authorization` replaced in the
+  # head the door sends (`headers_block`) and in the one the steps and the
+  # recording read, and the directive moved to the new value.
+  defp with_renewed_token(parsed, headers, directive) do
+    value = AuthRenewal.authorization(headers)
+
+    block =
+      case AuthRenewal.replace_in_block(parsed.headers_block, value) do
+        {:ok, block} -> block
+        :not_found -> rebuild_headers_block(headers)
+      end
+
+    parsed
+    |> Map.merge(%{headers: headers, headers_block: block, auth_renewal: :renewed})
+    |> update_meta(fn meta ->
+      %{meta | directives: Map.merge(meta.directives, directive)}
+      |> ExchangeMetadata.put(:auth_renewal, :renewed)
+    end)
+  end
+
+  # The renewal failed: the client gets the 401 the upstream sent, through
+  # the response steps and the recording like any response, its body read
+  # from memory. Runs outside the pool: the connection it came on is back
+  # there.
+  defp answer_held_response(state, parsed, held) do
+    parsed =
+      parsed
+      |> Map.put(:auth_renewal, :failed)
+      |> update_meta(&ExchangeMetadata.put(&1, :auth_renewal, :failed))
+
+    acc = start_recording(state, parsed)
+    Recording.emit_pending(acc, pending_recording_ctx(state, parsed))
+
+    acc =
+      case parsed do
+        %{prebuffered_body: raw_body} ->
+          capture_request_body(
+            acc,
+            recordable_request_body(parsed, raw_body),
+            Map.get(parsed, :body_received_mono)
+          )
+
+        _bodyless ->
+          acc
+      end
+
+    state
+    |> on_response_head(held.conn, parsed, acc, held.status, held.headers, held.raw_head)
+    |> case do
+      {:ok, result, _conn} -> {:ok, result}
+      {:close, result, _conn} -> {:ok, result}
+      {:error, reason, _conn} -> {:error, reason}
     end
   end
 

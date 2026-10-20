@@ -179,8 +179,9 @@ defmodule ReactiveProxy.SystemTest.PipelineMatrix do
     case ReverseSite.start(ctx, "#{slug}-#{ctx.mode}", upstream) do
       {:ok, site} ->
         ExUnit.Callbacks.on_exit(fn -> ReverseSite.stop(site) end)
-        pattern = "^" <> Regex.escape(site.host) <> "(:\\d+)?$"
-        %{ctx | site: site, host_pattern: pattern}
+        # A host pattern is a host, `*.suffix` or `*` (no regular
+        # expression); it matches the host whatever the port.
+        %{ctx | site: site, host_pattern: site.host}
 
       {:skip, reason} ->
         raise """
