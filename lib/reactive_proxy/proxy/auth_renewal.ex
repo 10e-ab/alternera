@@ -78,7 +78,7 @@ defmodule ReactiveProxy.Proxy.AuthRenewal do
   def renewable(directives, headers, 401) when is_map(directives) do
     with %{url: _, value_hash: value_hash} = entry <- Map.get(directives, @directive),
          value when is_binary(value) <- authorization(headers),
-         true <- hash(value) == value_hash do
+         true <- same_hash?(hash(value), value_hash) do
       {:ok, entry, value}
     else
       _ -> :none
@@ -244,6 +244,12 @@ defmodule ReactiveProxy.Proxy.AuthRenewal do
   end
 
   defp hash(value), do: :crypto.hash(:sha256, value)
+
+  # Constant time, though both sides are hashes the proxy made.
+  defp same_hash?(a, b) when is_binary(b) and byte_size(a) == byte_size(b),
+    do: :crypto.hash_equals(a, b)
+
+  defp same_hash?(_a, _b), do: false
 
   defp origin(url) when is_binary(url) do
     case URI.parse(url) do
