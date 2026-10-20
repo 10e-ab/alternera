@@ -3260,6 +3260,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
     * one that fails passes its own error on, with the error it was
       handling as `cause`.
 
+  Either way the next handler sees the variables the last one wrote (on
+  `current` in the request head phase, in `exchange` after it), so an
+  inner pipeline's On error can hand an outer one what it worked out (an
+  API's own status and codes for a shared error answer).
+
   When none answers the last error fails the exchange closed. Returns
   `%{summary, outcomes_by_handler, handlers, handled_by}`: `summary` is the
   stop the codec acts on (`status: :respond` with the answer, or `:error`
@@ -3272,10 +3277,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
   def handle_error(candidates, %Error{} = error, phase, current, exchange) do
     direction = if phase in [:request, :request_body], do: :request, else: :response
 
+    start = %{error: error, by_handler: [], handlers: [], current: current, exchange: exchange}
+
     candidates
     |> Enum.filter(&(on_error_nodes(&1, direction) != []))
-    |> Enum.reduce_while(%{error: error, by_handler: [], handlers: []}, fn handler, acc ->
-      case run_on_error(handler, acc.error, phase, direction, current, exchange) do
+    |> Enum.reduce_while(start, fn handler, acc ->
+      case run_on_error(handler, acc.error, phase, direction, acc.current, acc.exchange) do
         {:respond, summary, outcomes} ->
           {:halt,
            %{
@@ -3285,18 +3292,31 @@ defmodule ReactiveProxy.Pipelines.Runner do
            }
            |> Map.put(:answered, summary)}
 
-        {:error, next_error, outcomes} ->
+        {:error, next_error, outcomes, vars} ->
+          {current, exchange} = carry_vars(phase, acc.current, acc.exchange, vars)
+
           {:cont,
            %{
              acc
              | error: next_error,
                by_handler: [{pipeline_id(handler), outcomes} | acc.by_handler],
-               handlers: [pipeline_id(handler) | acc.handlers]
+               handlers: [pipeline_id(handler) | acc.handlers],
+               current: current,
+               exchange: exchange
            }}
       end
     end)
     |> handled()
   end
+
+  # The variables a handler that did not answer ended with, where the next
+  # handler's frame reads them: on the request in the request head phase,
+  # in the exchange after it (`frame_vars/1`).
+  defp carry_vars(:request, %{} = request, exchange, vars),
+    do: {put_vars(request, vars), exchange}
+
+  defp carry_vars(_phase, current, exchange, vars),
+    do: {current, %{normalize_exchange(exchange) | vars: vars}}
 
   defp handled(acc) do
     handlers = Enum.reverse(acc.handlers)
@@ -3324,8 +3344,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   # `{:respond, summary, outcomes}` when the handler answered, else
-  # `{:error, error, outcomes}`: the error the next handler gets (its own,
-  # with `cause`, when it failed).
+  # `{:error, error, outcomes, vars}`: the error the next handler gets (its
+  # own, with `cause`, when it failed) and the variables as the handler left
+  # them.
   defp run_on_error(handler, error, phase, direction, current, exchange) do
     exchange = normalize_exchange(exchange)
     budget_key = {pipeline_id(handler), :on_error}
@@ -3361,7 +3382,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
             "#{value.type}: #{value.message}; the error goes on outward"
         )
 
-        {:error, with_cause(value, error), outcomes}
+        {:error, with_cause(value, error), outcomes, frame_vars(frame)}
 
       :cont ->
         Logger.warning(
@@ -3370,7 +3391,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
             "#{inspect(error.step_id)}; the error goes on outward"
         )
 
-        {:error, error, outcomes}
+        {:error, error, outcomes, frame_vars(frame)}
     end
   end
 

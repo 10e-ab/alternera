@@ -620,7 +620,11 @@ then outward, pipeline by pipeline:
   response sides of the pipelines outside it run on the answer (never
   its own);
 - an On error that finishes without answering passes the same error to
-  the next outer pipeline's;
+  the next outer pipeline's, together with the variables it wrote, so an
+  inner pipeline can work out part of the answer (its own status or
+  codes) and leave the rest to a shared On error further out; a
+  [inner parameter](#inner-parameters) the outer pipeline declares
+  makes that hand-over explicit;
 - an On error that fails passes its own error on, with the one it was
   handling as `${error.cause.type}` (`err.cause` in a script).
 

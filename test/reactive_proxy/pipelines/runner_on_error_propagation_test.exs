@@ -6,7 +6,8 @@ defmodule ReactiveProxy.Pipelines.RunnerOnErrorPropagationTest do
   answering passes the same error on; one that fails passes its own error
   with the original as `cause`. The exchange fails closed only when none
   answers. `handle_error/5` reports every handler tried (`handlers`) and
-  the one that answered (`handled_by`, nil when none did).
+  the one that answered (`handled_by`, nil when none did). The variables a
+  handler writes, inner parameters among them, reach the next one.
   """
   # async: false — one test asserts on a log line, which needs the Runner's
   # module log level lowered, and that level is global.
@@ -54,6 +55,14 @@ defmodule ReactiveProxy.Pipelines.RunnerOnErrorPropagationTest do
       "id" => id,
       "plugin" => "rewrite",
       "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"x-#{id}" => "1"}}]}
+    }
+
+  # A Script that writes `value` to `to` and does not answer.
+  defp write(id, to, value),
+    do: %{
+      "id" => id,
+      "plugin" => "script",
+      "settings" => %{"language" => "lua", "source" => "return #{inspect(value)}", "target" => to}
     }
 
   defp cascade(pipelines) do
@@ -148,6 +157,52 @@ defmodule ReactiveProxy.Pipelines.RunnerOnErrorPropagationTest do
              } = request.pipeline_result
     end
 
+    test "the outer On error reads the variables an inner one wrote without answering" do
+      a =
+        pipeline("A", 10, %{
+          flow: [continue()],
+          on_error: [respond("a", 404, "A ${var.status_from_b}")]
+        })
+
+      b =
+        pipeline("B", 40, %{
+          flow: [continue()],
+          on_error: [write("b", %{"in" => "vars", "name" => "status_from_b"}, "own")]
+        })
+
+      c = pipeline("C", 100, %{flow: [fail("bad", "teapot")]})
+
+      {request, _applied} = quiet(fn -> cascade([a, b, c]) end)
+
+      assert %{answer: %{status: 404, body: "A own"}, handlers: ["B", "A"]} =
+               request.pipeline_result
+    end
+
+    test "an inner On error fills an inner parameter the outer On error reads as input" do
+      a =
+        %{
+          "id" => "a",
+          "plugin" => "respond",
+          "settings" => %{"status" => 404, "body" => "A ${input.own}"}
+        }
+        |> then(&pipeline("A", 10, %{flow: [continue()], on_error: [&1]}))
+        |> Map.put(:parameters, [
+          %{"name" => "own", "kind" => "inner", "type" => "text", "required" => false}
+        ])
+
+      b =
+        pipeline("B", 40, %{
+          flow: [continue()],
+          on_error: [write("b", %{"in" => "outer", "name" => "own"}, "from B")]
+        })
+
+      c = pipeline("C", 100, %{flow: [fail("bad", "teapot")]})
+
+      {request, _applied} = quiet(fn -> cascade([a, b, c]) end)
+
+      assert %{answer: %{body: "A from B"}, handled_by: "A"} = request.pipeline_result
+    end
+
     test "each handler that did not answer is logged" do
       a = pipeline("A", 10, %{flow: [continue()], on_error: [respond("a", 503, "A")]})
       c = pipeline("C", 100, %{flow: [fail("bad", "teapot")], on_error: [set_header("c")]})
@@ -196,6 +251,27 @@ defmodule ReactiveProxy.Pipelines.RunnerOnErrorPropagationTest do
       assert result.status == :error
 
       assert %{status: :error, handlers: ["A"], handled_by: nil} = Runner.stop(result.exchange)
+    end
+
+    test "the outer On error reads the variables an inner one wrote without answering" do
+      a =
+        pipeline("A", 10, %{
+          flow: [continue()],
+          on_error: [respond("a", 404, "A ${var.status_from_b}")]
+        })
+
+      b =
+        pipeline("B", 40, %{
+          flow: [continue(), fail("bad", "teapot")],
+          on_error: [write("b", %{"in" => "vars", "name" => "status_from_b"}, "own")]
+        })
+
+      {request, applied} = cascade([a, b])
+
+      result =
+        quiet(fn -> Runner.run_response(applied, @response, Runner.exchange(request)) end)
+
+      assert %{status: 404, body: "A own"} = result.answer
     end
 
     test "case 7: cause in the response phase" do
