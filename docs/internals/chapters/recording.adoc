@@ -873,7 +873,8 @@ between the two kinds of viewer only in the scope it passes.
 The surfaces and where each applies the scope:
 
 * the MCP traffic tools (`search_http_proxy_logs`,
-  `get_http_exchange_body`, `search_websocket_sessions`,
+  `get_http_traffic_timeline`, `get_http_exchange_body`,
+  `search_websocket_sessions`,
   `search_websocket_messages`) compute it from the tool's actor and pass
   it to the search gate and to the formatters;
 * the JSON:API reads of `HttpExchange`, `WebSocketMessage` and

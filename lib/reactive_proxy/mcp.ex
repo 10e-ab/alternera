@@ -27,6 +27,14 @@ defmodule ReactiveProxy.Mcp do
       """
     end
 
+    tool :get_http_traffic_timeline, ReactiveProxy.Mcp.ProxyTools, :get_http_traffic_timeline do
+      description """
+      Count the HTTP exchanges that match a search, in total and per time bucket: the
+      Search page's timeline. Same filters as search_http_proxy_logs, without its limit, so
+      it answers "how many calls to X last week" exactly. Needs date_from/date_to or hours.
+      """
+    end
+
     tool :get_http_exchange_body, ReactiveProxy.Mcp.ProxyTools, :get_http_exchange_body do
       description """
       Download the full body content for a specific HTTP exchange.

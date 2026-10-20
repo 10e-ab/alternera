@@ -11,6 +11,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
   alias ReactiveProxy.Mcp.QueryGuards
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.TraceContext
+  alias ReactiveProxy.Search.Timeline
   require Ash.Query
   require Logger
 
@@ -177,6 +178,112 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       end
     end
 
+    action :get_http_traffic_timeline, :map do
+      description """
+      Count the HTTP exchanges that match a search, in total and per time bucket: the Search
+      page's timeline. Takes the filters of search_http_proxy_logs (no limit, no request_id)
+      and counts every match in the range, so it answers "how many" where a search stops at
+      its limit.
+
+      REQUIRED: a date range (date_from/date_to) or hours. At most 500 buckets.
+      A text filter (body_contains, headers_contain, all) reads every exchange in the
+      range, so keep the range short with one.
+
+      Returns `total`, the range counted (`from`, `to`), the bucket size (`resolution`,
+      `bucket_seconds`; chosen from the range as the page does unless `resolution` is
+      given) and `buckets`, oldest first, each `start` and `count`; empty buckets are left
+      out.
+      """
+
+      argument :methods, {:array, :string} do
+        description "Filter by HTTP methods (e.g., ['GET', 'POST'])"
+        default []
+      end
+
+      argument :status, :string do
+        description "Filter by status code or range (e.g., '200', '2xx', '4xx')"
+      end
+
+      argument :url_contains, :string do
+        description "Filter by URL content, ignoring the query string; use query_params_contain for that (supports | for OR: 'google|microsoft')"
+      end
+
+      argument :query_params_contain, :string do
+        description "Filter by query parameters (supports | for OR)"
+      end
+
+      argument :headers_contain, :string do
+        description "Filter by headers content (supports | for OR)"
+      end
+
+      argument :body_contains, :string do
+        description "Filter by body content (supports | for OR)"
+      end
+
+      argument :all, :string do
+        description "Case-insensitive substring match over method, URL (and the URL a pipeline forwarded the request to), request and response headers, and request and response text bodies (supports | for OR)"
+      end
+
+      argument :date_from, :string do
+        description "Filter requests from this date (ISO 8601 format)"
+      end
+
+      argument :date_to, :string do
+        description "Filter requests until this date (ISO 8601 format)"
+      end
+
+      argument :response_time_min, :integer do
+        description "Minimum response time in milliseconds"
+      end
+
+      argument :response_time_max, :integer do
+        description "Maximum response time in milliseconds"
+      end
+
+      argument :request_body_size, :string do
+        description "Filter request body size (e.g., '>100KB', '<1MB')"
+      end
+
+      argument :response_body_size, :string do
+        description "Filter response body size (e.g., '>100KB', '<1MB')"
+      end
+
+      argument :client_protocol, :string do
+        description "Filter by client protocol (e.g., 'HTTP/1.1', 'HTTP/2')"
+      end
+
+      argument :parent_exchange_id, :string do
+        description "Only the calls made by this exchange's pipeline through Request steps (the exchange UUID)"
+      end
+
+      argument :trace_id, :string do
+        description "Only the exchanges of this trace: 32 hex digits, a UUID or a whole traceparent " <>
+                      "(the client's exchange and every call its pipelines made, at any depth)"
+      end
+
+      argument :termination, :string do
+        description "Filter by how the exchange ended: 'delivered' (includes rows recorded " <>
+                      "before terminations existed), 'client_aborted', 'upstream_aborted', " <>
+                      "'proxy_refused', 'proxy_error', or 'terminated' (any of the four)"
+      end
+
+      argument :hours, :integer do
+        description "Convenience: count the last N hours (alternative to date_from/date_to)"
+      end
+
+      argument :resolution, :string do
+        description "Bucket size: one_second, seconds (10 s), minutes, ten_minutes, hours, " <>
+                      "four_hours or days; default from the range, as the Search page picks it"
+      end
+
+      run fn input, context ->
+        with :ok <- QueryGuards.validate_bounded_query(input.arguments, []),
+             {:ok, resolution} <- timeline_resolution(input.arguments[:resolution]) do
+          traffic_timeline(input.arguments, resolution, context)
+        end
+      end
+    end
+
     action :get_http_exchange_body, :map do
       description """
       Download the full body content for a specific HTTP exchange.
@@ -279,8 +386,129 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
     end
   end
 
-  # Build the Ash query with all filters applied using QueryBuilder
+  # The timeline counts every match in the range, as the Search page's chart
+  # does: no scan cap (each bucket is its own bounded COUNT) and no limit.
+  # One COUNT per bucket, run in the MCP request, so the number of buckets is
+  # capped: a fine resolution over a long range is refused, not walked.
+  @timeline_resolutions ~w(one_second seconds minutes ten_minutes hours four_hours days)
+  @max_timeline_buckets 500
+  # And the walk as a whole has a deadline: a text filter scans every exchange
+  # in each bucket, so 500 cheap buckets can still add up. Past it the tool
+  # refuses rather than return a count that is short.
+  @timeline_budget_ms 60_000
+
+  defp timeline_resolution(nil), do: {:ok, nil}
+
+  defp timeline_resolution(value) when value in @timeline_resolutions,
+    do: {:ok, String.to_existing_atom(value)}
+
+  defp timeline_resolution(value),
+    do:
+      {:error,
+       "resolution must be one of #{Enum.join(@timeline_resolutions, ", ")}, not #{inspect(value)}"}
+
+  defp traffic_timeline(arguments, resolution, context) do
+    actor = Map.get(context, :actor)
+    tenant_id = context.tenant
+    scope = MaskingAccess.scope(actor, tenant_id)
+    {query, from, to} = build_filtered_query(arguments, tenant_id, scope, :timeline)
+    resolution = resolution || Timeline.calculate_resolution(from, to)
+
+    with :ok <- check_bucket_count(from, to, resolution),
+         {:ok, %{query: base_query}} <- timeline_base_query(query, actor, tenant_id),
+         request = %{
+           tenant_id: tenant_id,
+           from: from,
+           to: to,
+           resolution: resolution,
+           base_query: base_query
+         },
+         {:ok, buckets} <- timeline_buckets(request, nil, [], deadline()) do
+      {:ok,
+       %{
+         total: buckets |> Enum.map(& &1.count) |> Enum.sum(),
+         from: from,
+         to: to,
+         resolution: to_string(request.resolution),
+         bucket_seconds: Timeline.bucket_duration_seconds(request.resolution),
+         buckets:
+           buckets
+           |> Enum.filter(&(&1.count > 0))
+           |> Enum.map(&%{start: &1.bucket_start, count: &1.count})
+       }}
+    else
+      {:refused, message} ->
+        {:error, message}
+
+      {:error, error} ->
+        Logger.error("Failed to count HTTP traffic for the timeline: #{inspect(error)}")
+        {:error, "Failed to count HTTP traffic: #{inspect(error)}"}
+    end
+  end
+
+  defp timeline_base_query(query, actor, tenant_id) do
+    query
+    |> Ash.Query.for_read(:read, %{}, actor: actor, tenant: tenant_id)
+    |> Ash.data_layer_query()
+  end
+
+  defp check_bucket_count(from, to, resolution) do
+    # Buckets are aligned to multiples of their size (`Timeline`), so count
+    # the aligned buckets the range touches, not the range divided by one.
+    bucket_seconds = Timeline.bucket_duration_seconds(resolution)
+
+    buckets =
+      div(DateTime.to_unix(to), bucket_seconds) - div(DateTime.to_unix(from), bucket_seconds) + 1
+
+    if buckets <= @max_timeline_buckets do
+      :ok
+    else
+      {:refused,
+       "#{buckets} #{resolution} buckets is more than the #{@max_timeline_buckets} " <>
+         "this tool counts: pick a coarser resolution or a shorter range"}
+    end
+  end
+
+  # `Timeline` walks from the newest bucket back; prepending each older one
+  # leaves the list oldest first.
+  # `:mcp_timeline_budget_ms` overrides the budget, for the test of the refusal.
+  defp timeline_budget_ms,
+    do: Application.get_env(:reactive_proxy, :mcp_timeline_budget_ms, @timeline_budget_ms)
+
+  defp deadline, do: System.monotonic_time(:millisecond) + timeline_budget_ms()
+
+  defp timeline_buckets(request, continuation, acc, deadline) do
+    if System.monotonic_time(:millisecond) > deadline do
+      Logger.warning(
+        "[ProxyTools] get_http_traffic_timeline stopped after #{timeline_budget_ms()} ms " <>
+          "(#{length(acc)} bucket(s) counted)"
+      )
+
+      {:refused,
+       "Counting took longer than #{timeline_budget_ms()} ms: " <>
+         "shorten the range or drop a text filter"}
+    else
+      timeline_bucket(request, continuation, acc, deadline)
+    end
+  end
+
+  defp timeline_bucket(request, continuation, acc, deadline) do
+    case Timeline.load_timeline_batch(request, continuation) do
+      {:ok, buckets, nil} -> {:ok, buckets ++ acc}
+      {:ok, buckets, next} -> timeline_buckets(request, next, buckets ++ acc, deadline)
+      {:error, _} = error -> error
+    end
+  end
+
   defp build_filtered_query(arguments, tenant_id, scope) do
+    {query, _from, _to} = build_filtered_query(arguments, tenant_id, scope, :search)
+    query
+  end
+
+  # Builds the Ash query with all filters applied (QueryBuilder).
+  # `:search` lists at most `limit` rows, newest first, within the scan cap;
+  # `:timeline` keeps every match in the range and returns the range with it.
+  defp build_filtered_query(arguments, tenant_id, scope, purpose) do
     import Ash.Query
     alias ReactiveProxy.Search.QueryBuilder
 
@@ -319,32 +547,53 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         val != nil and val != "" and val != []
       end)
 
+    # A search may leave `to_date` open (no upper bound on the query); the
+    # timeline cannot: its buckets are laid out back from `to`, so an open end
+    # means now.
     {from_date, to_date} =
-      QueryGuards.apply_scan_cap(from_date, to_date, tenant_id, "http_exchanges", filter_count)
+      if purpose == :search,
+        do:
+          QueryGuards.apply_scan_cap(
+            from_date,
+            to_date,
+            tenant_id,
+            "http_exchanges",
+            filter_count
+          ),
+        else: {from_date, to_date || DateTime.utc_now()}
 
-    HttpExchange
-    |> QueryBuilder.gate_masked_search(scope)
-    |> apply_request_id_filter(arguments[:request_id])
-    |> QueryBuilder.apply_date_range_filter(from_date, to_date)
-    |> sort(id: :desc)
-    |> limit(limit)
-    |> QueryBuilder.apply_method_filter(arguments[:methods])
-    |> QueryBuilder.apply_url_filter(arguments[:url_contains])
-    |> QueryBuilder.apply_query_params_filter(arguments[:query_params_contain])
-    |> QueryBuilder.apply_headers_filter(arguments[:headers_contain])
-    |> QueryBuilder.apply_body_filter(arguments[:body_contains])
-    |> QueryBuilder.apply_response_time_filter(
-      arguments[:response_time_min],
-      arguments[:response_time_max]
-    )
-    |> QueryBuilder.apply_body_size_filter(:request_body_size, arguments[:request_body_size])
-    |> QueryBuilder.apply_body_size_filter(:response_body_size, arguments[:response_body_size])
-    |> QueryBuilder.apply_status_filter(arguments[:status])
-    |> QueryBuilder.apply_client_protocol_filter(arguments[:client_protocol])
-    |> QueryBuilder.apply_parent_exchange_filter(arguments[:parent_exchange_id])
-    |> QueryBuilder.apply_trace_filter(arguments[:trace_id])
-    |> QueryBuilder.apply_termination_filter(arguments[:termination])
-    |> QueryBuilder.apply_all_filter(arguments[:all])
+    base =
+      HttpExchange
+      |> QueryBuilder.gate_masked_search(scope)
+      |> apply_request_id_filter(arguments[:request_id])
+      |> QueryBuilder.apply_date_range_filter(from_date, to_date)
+
+    base =
+      if purpose == :search,
+        do: base |> sort(id: :desc) |> limit(limit),
+        else: base
+
+    query =
+      base
+      |> QueryBuilder.apply_method_filter(arguments[:methods])
+      |> QueryBuilder.apply_url_filter(arguments[:url_contains])
+      |> QueryBuilder.apply_query_params_filter(arguments[:query_params_contain])
+      |> QueryBuilder.apply_headers_filter(arguments[:headers_contain])
+      |> QueryBuilder.apply_body_filter(arguments[:body_contains])
+      |> QueryBuilder.apply_response_time_filter(
+        arguments[:response_time_min],
+        arguments[:response_time_max]
+      )
+      |> QueryBuilder.apply_body_size_filter(:request_body_size, arguments[:request_body_size])
+      |> QueryBuilder.apply_body_size_filter(:response_body_size, arguments[:response_body_size])
+      |> QueryBuilder.apply_status_filter(arguments[:status])
+      |> QueryBuilder.apply_client_protocol_filter(arguments[:client_protocol])
+      |> QueryBuilder.apply_parent_exchange_filter(arguments[:parent_exchange_id])
+      |> QueryBuilder.apply_trace_filter(arguments[:trace_id])
+      |> QueryBuilder.apply_termination_filter(arguments[:termination])
+      |> QueryBuilder.apply_all_filter(arguments[:all])
+
+    {query, from_date, to_date}
   end
 
   # Apply exact request ID filter (MCP uses exact match, not partial)

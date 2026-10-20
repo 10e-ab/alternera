@@ -249,6 +249,7 @@ defmodule ReactiveProxyWeb.Router do
       tools: [
         # Proxy monitoring tools
         :search_http_proxy_logs,
+        :get_http_traffic_timeline,
         :get_http_exchange_body,
         # Testing tools
         :list_tests,

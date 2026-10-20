@@ -611,6 +611,9 @@ can be shared with the whole tenant.
 
 Scripts can search too: the MCP tool `search_http_proxy_logs` takes the
 text, method, status, size, response-time and date filters of simple
-search, and exchanges are readable through the JSON:API — see
+search, and `get_http_traffic_timeline` counts what the same filters
+match, in total and per time bucket, as the timeline does (every match in
+the range, where a search stops at its limit). Exchanges are readable
+through the JSON:API — see
 [the MCP tools reference](reference-mcp-tools.md) and
 [the JSON:API reference](reference-json-api.md).
