@@ -2662,8 +2662,9 @@ In the editor the **Body** is a code editor, as a Script's source is:
 JSON is coloured and the placeholders, `${…}` and `{{…}}`, stand out
 wherever they are. **Format** pretty-prints the body, with the
 placeholders set aside while the JSON is read, so
-`"dependencies": ${input.health}` stays as it is; a body that is not JSON
-is left alone, and a line under it says so.
+`"dependencies": ${input.health}` stays as it is. Only the spaces and line
+breaks change: keys keep their order and numbers stay as typed. A body
+that is not JSON is left alone, and a line under it says so.
 
 ## The Fail plugin
 

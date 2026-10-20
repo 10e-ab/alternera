@@ -178,49 +178,120 @@ const placeholderTheme = EditorView.baseTheme({
   "&dark .cm-template-placeholder": { color: "#f9a8d4", backgroundColor: "rgba(131, 24, 67, 0.45)" },
 });
 
+const PLACEHOLDER_AT = /^(\$\{[^}\n]*\}|\{\{[^}\n]*\}\})/;
+
 // The template pretty-printed (two spaces), or null when it is not JSON
-// once its placeholders are set aside. A placeholder inside a string
-// stays in that string; one standing where a value goes (`${input.health}`)
-// is held as a string while the JSON is parsed and put back bare.
+// once its placeholders are set aside. Only the whitespace between tokens
+// changes: keys keep their order, a duplicate key stays, and a number is
+// written as it was typed (`1.0`, `12345678901234567890`), since the text
+// is re-indented token by token and never turned into JS values. A
+// placeholder (`${…}`, `{{…}}`) is one token, in a string or as a value.
 export function formatJsonTemplate(text) {
-  const found = [];
+  if (!jsonTemplate(text)) return null;
+
   let out = "";
-  let inString = false;
+  let depth = 0;
+  const newline = () => "\n" + "  ".repeat(depth);
 
   for (let i = 0; i < text.length; ) {
-    const rest = text.slice(i);
-    const match = /^(\$\{[^}\n]*\}|\{\{[^}\n]*\}\})/.exec(rest);
-
-    if (match) {
-      const token = `__rp_placeholder_${found.length}__`;
-      found.push({ token, text: match[0], bare: !inString });
-      out += inString ? token : `"${token}"`;
-      i += match[0].length;
-      continue;
-    }
-
     const char = text[i];
-    if (inString && char === "\\") {
-      out += char + (text[i + 1] || "");
-      i += 2;
+
+    if (char === '"') {
+      const end = stringEnd(text, i);
+      out += text.slice(i, end);
+      i = end;
       continue;
     }
-    if (char === '"') inString = !inString;
-    out += char;
+
+    const placeholder = PLACEHOLDER_AT.exec(text.slice(i));
+    if (placeholder) {
+      out += placeholder[0];
+      i += placeholder[0].length;
+      continue;
+    }
+
+    if (/\s/.test(char)) {
+      i += 1;
+      continue;
+    }
+
+    if (char === "{" || char === "[") {
+      const close = char === "{" ? "}" : "]";
+      const next = nextToken(text, i + 1);
+      if (text[next] === close) {
+        out += char + close;
+        i = next + 1;
+      } else {
+        depth += 1;
+        out += char + newline();
+        i += 1;
+      }
+    } else if (char === "}" || char === "]") {
+      depth -= 1;
+      out += newline() + char;
+      i += 1;
+    } else if (char === ",") {
+      out += "," + newline();
+      i += 1;
+    } else if (char === ":") {
+      out += ": ";
+      i += 1;
+    } else {
+      out += char;
+      i += 1;
+    }
+  }
+
+  return out;
+}
+
+// Whether the text is JSON once each placeholder stands for a string, as
+// it does when the template resolves.
+function jsonTemplate(text) {
+  let probe = "";
+
+  for (let i = 0; i < text.length; ) {
+    if (text[i] === '"') {
+      const end = stringEnd(text, i);
+      probe += text.slice(i, end).replace(/\$\{[^}\n]*\}|\{\{[^}\n]*\}\}/g, "x");
+      i = end;
+      continue;
+    }
+
+    const placeholder = PLACEHOLDER_AT.exec(text.slice(i));
+    if (placeholder) {
+      probe += '"x"';
+      i += placeholder[0].length;
+      continue;
+    }
+
+    probe += text[i];
     i += 1;
   }
 
-  let formatted;
   try {
-    formatted = JSON.stringify(JSON.parse(out), null, 2);
+    JSON.parse(probe);
+    return true;
   } catch (_err) {
-    return null;
+    return false;
   }
+}
 
-  for (const { token, text: original, bare } of found) {
-    formatted = formatted.split(bare ? `"${token}"` : token).join(original);
+// The index just past the string that opens at `start` (its closing quote
+// included), escapes skipped; the text's end for one never closed.
+function stringEnd(text, start) {
+  for (let i = start + 1; i < text.length; i += 1) {
+    if (text[i] === "\\") i += 1;
+    else if (text[i] === '"') return i + 1;
   }
-  return formatted;
+  return text.length;
+}
+
+// The index of the next character that is not whitespace, from `from`.
+function nextToken(text, from) {
+  let i = from;
+  while (i < text.length && /\s/.test(text[i])) i += 1;
+  return i;
 }
 
 function themeExtension(isDark) {
