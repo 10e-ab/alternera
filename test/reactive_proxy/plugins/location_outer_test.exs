@@ -1,9 +1,10 @@
-defmodule ReactiveProxy.Plugins.LocationWrapperTest do
+defmodule ReactiveProxy.Plugins.LocationOuterTest do
   @moduledoc """
-  The `wrapper` location (spec 059 FR-021, Q3, Q10): a wrapper parameter
-  of the wrappers around a pipeline, which an inner pipeline writes with a
-  To row. It is write only: the values are held beside the variables
-  (`Location.wrapper_key/0`, read back with `Location.wrapper_values/1`)
+  The `outer` location, an Outer pipeline parameter (spec 059 FR-021, Q3,
+  Q10; named `wrapper` until spec 063 D6): an inner parameter of the
+  wrappers around a pipeline, which an inner pipeline writes with a To
+  row. It is write only: the values are held beside the variables
+  (`Location.outer_key/0`, read back with `Location.outer_values/1`)
   and the wrapper reads them as `input.<name>`. A variable of the same
   name is another value, and `""` is a value (FR-010).
   """
@@ -13,27 +14,33 @@ defmodule ReactiveProxy.Plugins.LocationWrapperTest do
   alias ReactiveProxy.Plugins.Template
 
   defp location(name) do
-    {:ok, location} = Location.parse(%{"in" => "wrapper", "name" => name})
+    {:ok, location} = Location.parse(%{"in" => "outer", "name" => name})
     location
   end
 
-  defp written(view), do: Location.wrapper_values(view)
+  defp written(view), do: Location.outer_values(view)
 
   describe "parse/1" do
     test "a name, the input name rule, no path" do
-      assert {:ok, %{in: :wrapper, name: "health"}} =
-               Location.parse(%{"in" => "wrapper", "name" => "health"})
+      assert {:ok, %{in: :outer, name: "health"}} =
+               Location.parse(%{"in" => "outer", "name" => "health"})
 
-      assert {:error, _} = Location.parse(%{"in" => "wrapper", "name" => "1st"})
-      assert {:error, _} = Location.parse(%{"in" => "wrapper"})
-      assert {:error, _} = Location.parse(%{"in" => "wrapper", "name" => "a", "id" => "x"})
-      assert {:error, _} = Location.parse(%{"in" => "wrapper", "name" => "a", "path" => "b"})
-      assert "wrapper" in Location.kinds()
+      assert {:error, _} = Location.parse(%{"in" => "outer", "name" => "1st"})
+      assert {:error, _} = Location.parse(%{"in" => "outer"})
+      assert {:error, _} = Location.parse(%{"in" => "outer", "name" => "a", "id" => "x"})
+      assert {:error, _} = Location.parse(%{"in" => "outer", "name" => "a", "path" => "b"})
+      assert "outer" in Location.kinds()
       refute "provided" in Location.kinds()
     end
 
+    test "spec 059's name, wrapper, is refused, naming the new one (spec 063 K2)" do
+      assert {:error, message} = Location.parse(%{"in" => "wrapper", "name" => "health"})
+      assert message =~ "wrapper is now outer"
+      refute "wrapper" in Location.kinds()
+    end
+
     test "round-trips to its stored form" do
-      assert Location.to_settings(location("health")) == %{"in" => "wrapper", "name" => "health"}
+      assert Location.to_settings(location("health")) == %{"in" => "outer", "name" => "health"}
     end
   end
 
@@ -42,8 +49,8 @@ defmodule ReactiveProxy.Plugins.LocationWrapperTest do
       {:ok, view} = Location.write(location("health"), [%{"ok" => true}], Location.empty_view())
 
       assert written(view) == %{"health" => [%{"ok" => true}]}
-      assert view.vars[Location.wrapper_key()] == %{"health" => [%{"ok" => true}]}
-      assert Location.wrapper_key() == "@wrapper"
+      assert view.vars[Location.outer_key()] == %{"health" => [%{"ok" => true}]}
+      assert Location.outer_key() == "@outer"
       assert {:error, message} = Location.read(location("health"), view)
       assert message =~ "write only"
     end

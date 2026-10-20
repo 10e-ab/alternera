@@ -220,8 +220,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     are resolved here, before the call; the called pipeline reads them as
     {"in": "input", "name": ...}, ${input.<name>}, an input condition and
     Lua's input; an input not passed is missing. A pipeline that declares
-    parameters (its "parameters" field) takes only its call parameters
-    (kind "call"): passing another name, or a wrapper parameter, is refused
+    parameters (its "parameters" field) takes only its input parameters
+    (kind "input"): passing another name, or an inner parameter, is refused
     when the caller is saved, omitting a required one is
     a warning there, and at run time, before any of its steps runs, an
     omitted optional one gets its default, values are converted to their
@@ -438,7 +438,7 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     {"type": "step", "id": "<an earlier step's id>", "output": "body", "key" | "path": "<optional>", "operator": ..., "value": ...}
     (an earlier step's output, see Step outputs; a step that did not run is absent),
     {"type": "input", "name": "<input>", "path": "<optional>", "operator": ..., "value": ...}
-    (an input of the call the pipeline runs in, or a wrapper's wrapper parameter after its Continue; absent when not passed, not written and without a default),
+    (an input of the call the pipeline runs in, or a wrapper's inner parameter after its Continue; absent when not passed, not written and without a default),
     {"type": "response_status", "operator": "#{ops(FlowCheck.status_operators())}", "value": "5xx"},
     {"type": "response_header", "name": "content-type", "operator": "#{ops(FlowCheck.var_operators())}", "value": "xml"}
     (on the response side and in On error only; a header condition reads the request) and
@@ -559,13 +559,13 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     "response_status", "error" (read only:
     the error a catch or On error handles), "path" (read only, by
     name: a value of the pipeline's path template, see Path templates),
-    and "wrapper" (write only, by name: a wrapper parameter of the
-    wrappers around this pipeline, written whole by a To row; each
-    wrapper that declares it, a parameter of kind "wrapper", reads it as
+    and "outer" (write only, by name: an Outer pipeline parameter, an inner
+    parameter of the pipelines around this one, written whole by a To row;
+    each wrapper that declares it, a parameter of kind "inner", reads it as
     "input" after its Continue: After, On error, a catch around the
     Continue; not a variable; an execution's recorded variables, as
     list_pipeline_executions returns them, hold what was written under
-    the key "@wrapper", which no variable name can be). A variable lives for one
+    the key "@outer", which no variable name can be). A variable lives for one
     exchange: set on the request, it is read on the response; at most
     #{Location.max_vars()} per exchange, each as large as the tenant's
     body_inspect_max_bytes as JSON (at least #{Location.max_var_bytes()} bytes), so a variable

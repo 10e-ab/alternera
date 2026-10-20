@@ -1,6 +1,6 @@
-defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPickerWrapperTest do
+defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPickerOuterTest do
   @moduledoc """
-  `LocationPicker`'s wrapper parameters (spec 059 Q10): a target only,
+  `LocationPicker`'s inner parameters (spec 059 Q10): a target only,
   offered on every side and never as a source, a name and no path, and
   saved back through `changed/4`.
   """
@@ -32,18 +32,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPickerWrapperTest do
 
   test "offered as a target on every side, never as a source" do
     for side <- ~w(request answer response) do
-      assert {"wrapper", "Wrapper parameter"} in LocationPicker.kinds("target", side), side
-      refute Enum.any?(LocationPicker.kinds("source", side), &(elem(&1, 0) == "wrapper")), side
+      assert {"outer", "Outer pipeline parameter"} in LocationPicker.kinds("target", side), side
+      refute Enum.any?(LocationPicker.kinds("source", side), &(elem(&1, 0) == "outer")), side
     end
   end
 
-  test "a stored wrapper parameter shows its name and no path field" do
+  test "a stored inner parameter shows its name and no path field" do
     doc =
       render_picker("target", "request", %{
-        "target" => %{"in" => "wrapper", "name" => "health"}
+        "target" => %{"in" => "outer", "name" => "health"}
       })
 
-    assert values(doc, "#p-loc-target-in option[selected]") == ["wrapper"]
+    assert values(doc, "#p-loc-target-in option[selected]") == ["outer"]
     assert values(doc, "#p-loc-target-address") == ["health"]
     assert Enum.empty?(LazyHTML.query(doc, "#p-loc-target-path"))
   end
@@ -51,13 +51,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPickerWrapperTest do
   test "picking it, then typing a name, stores them" do
     {:ok, picked} =
       LocationPicker.changed(
-        %{"_target" => ["p-loc-target-in"], "p-loc-target-in" => "wrapper"},
+        %{"_target" => ["p-loc-target-in"], "p-loc-target-in" => "outer"},
         "p",
         %{},
         "request"
       )
 
-    assert picked["target"] == %{"in" => "wrapper", "name" => ""}
+    assert picked["target"] == %{"in" => "outer", "name" => ""}
 
     {:ok, named} =
       LocationPicker.changed(
@@ -67,6 +67,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPickerWrapperTest do
         "request"
       )
 
-    assert named["target"] == %{"in" => "wrapper", "name" => "health"}
+    assert named["target"] == %{"in" => "outer", "name" => "health"}
   end
 end

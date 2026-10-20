@@ -14,8 +14,8 @@ defmodule ReactiveProxy.Pipelines.VarRefs do
 
   Both walk the whole tree: steps in a Try, its catches, a Choice's
   branches and On error alike. The result is plain names, sorted; the key
-  the values written to wrapper parameters are held under
-  (`Location.wrapper_key/0`) is never one.
+  the values written to Outer pipeline parameters are held under
+  (`Location.outer_key/0`) is never one.
 
   `step_reads/1` does the same for the outputs a pipeline's steps read of
   each other (`Pipelines.StepOutputs`): `{"in": "steps"}` locations,
@@ -172,10 +172,10 @@ defmodule ReactiveProxy.Pipelines.VarRefs do
   defp add(acc, names), do: Enum.reduce(names, acc, &MapSet.put(&2, &1))
   defp sorted(set), do: set |> MapSet.to_list() |> Enum.sort()
 
-  # The key the values written to wrapper parameters are held under in
-  # the variables (`Location.wrapper_key/0`) is no variable a step reads
+  # The key the values written to Outer pipeline parameters are held under in
+  # the variables (`Location.outer_key/0`) is no variable a step reads
   # or writes.
-  defp without_reserved(set), do: MapSet.delete(set, Location.wrapper_key())
+  defp without_reserved(set), do: MapSet.delete(set, Location.outer_key())
 
   defp get(map, key), do: Map.get(map, key) || Map.get(map, Atom.to_string(key))
 end

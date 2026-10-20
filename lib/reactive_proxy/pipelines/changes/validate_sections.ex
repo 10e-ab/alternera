@@ -204,12 +204,12 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
       |> Node.steps_in()
       |> Enum.any?(&(&1["plugin"] == "return"))
 
-    # A wrapper parameter is read as an input too, and the pipelines
+    # An inner parameter is read as an input too, and the pipelines
     # inside the wrapper fill it, not a caller (spec 059 Q10).
     wrapper =
       changeset
       |> Ash.Changeset.get_attribute(:parameters)
-      |> Declarations.wrapper_parameters()
+      |> Declarations.inner_parameters()
       |> Declarations.names()
 
     reads = CallInputs.refs(lists) -- wrapper
@@ -333,9 +333,9 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
     do: changeset
 
   defp check_call_parameters(changeset, section, step, target, callee) do
-    calls = Declarations.call_parameters(callee.parameters)
+    calls = Declarations.input_parameters(callee.parameters)
     declared = Declarations.names(calls)
-    wrapper = Declarations.names(Declarations.wrapper_parameters(callee.parameters))
+    wrapper = Declarations.names(Declarations.inner_parameters(callee.parameters))
     callee_label = "#{callee.name} (#{target})"
 
     passes =
@@ -350,7 +350,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
         message =
           if input in wrapper,
             do:
-              "#{section} step #{step["id"]}: #{input} is a wrapper parameter of " <>
+              "#{section} step #{step["id"]}: #{input} is an inner parameter of " <>
                 "#{callee_label}: the pipelines inside it fill it, not a caller",
             else:
               "#{section} step #{step["id"]}: #{callee_label} takes no parameter #{input} " <>

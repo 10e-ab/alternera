@@ -27,11 +27,11 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
   (`StepVars.cut/1`) as it was stored: such a value is listed with its
   state and never put in.
 
-  The values the pipelines inside a wrapper wrote to its wrapper
+  The values the pipelines inside a wrapper wrote to its inner
   parameters (spec 059 FR-027, Q10) are held in the variables under a key
-  no variable can have (`Location.wrapper_key/0`); they are never listed
+  no variable can have (`Location.outer_key/0`); they are never listed
   as a variable. In `inner` each is an input of its own,
-  `wrapper.<name>`, carrying its name under `:wrapper`, and `values/2`
+  `outer.<name>`, carrying its name under `:outer`, and `values/2`
   puts it back under that key (typed over too); `start` leaves them out,
   as only the pipelines inside write them.
   """
@@ -52,12 +52,12 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
           required(:name) => String.t(),
           required(:value) => term(),
           required(:state) => state(),
-          optional(:wrapper) => String.t() | nil
+          optional(:outer) => String.t() | nil
         }
   @type t :: %{start: [input()], inner: [input()], ran?: boolean()}
 
   @empty %{start: [], inner: [], ran?: false}
-  @wrapper Location.wrapper_key()
+  @outer Location.outer_key()
   # A step entry's later phases, which hold entries of their own.
   @phase_keys ~w(request_body response response_body)
 
@@ -199,7 +199,7 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
         |> Enum.map(&%{name: &1, required?: false, type: "text", description: ""})
 
       parameters ->
-        for parameter <- parameters |> Declarations.normalize() |> Declarations.call_parameters() do
+        for parameter <- parameters |> Declarations.normalize() |> Declarations.input_parameters() do
           field = %{
             name: parameter["name"],
             required?: parameter["required"],
@@ -332,7 +332,7 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
       |> Enum.reject(outer?)
       |> applied(place)
 
-    %{start: inputs(Map.delete(start, @wrapper)), inner: inputs(inner), ran?: own != []}
+    %{start: inputs(Map.delete(start, @outer)), inner: inputs(inner), ran?: own != []}
   end
 
   # Every snapshot of the exchange, in the order it was recorded, as what
@@ -414,7 +414,7 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
   defp response_section?(_path), do: false
 
   defp inputs(vars) do
-    {wrapper, vars} = Map.pop(vars, @wrapper)
+    {wrapper, vars} = Map.pop(vars, @outer)
 
     variables =
       vars
@@ -424,18 +424,18 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
     variables ++ wrapper_inputs(wrapper)
   end
 
-  # One input per value written to a wrapper parameter, `wrapper.<name>`;
-  # all of them as one (`wrapper`, not put in) when the record cut them
+  # One input per value written to an inner parameter, `outer.<name>`;
+  # all of them as one (`outer`, not put in) when the record cut them
   # short together.
   defp wrapper_inputs(nil), do: []
 
   defp wrapper_inputs(%{} = wrapper) do
     if cut?(wrapper) do
-      [%{name: "wrapper", wrapper: nil, value: wrapper, state: :ok}]
+      [%{name: "outer", outer: nil, value: wrapper, state: :ok}]
     else
       wrapper
       |> Enum.map(fn {name, value} ->
-        %{name: "wrapper.#{name}", wrapper: to_string(name), value: value, state: :ok}
+        %{name: "outer.#{name}", outer: to_string(name), value: value, state: :ok}
       end)
       |> Enum.sort_by(& &1.name)
     end
@@ -443,7 +443,7 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
 
   defp wrapper_inputs(other) do
     Logger.warning(
-      "PreviewInputs: the recorded wrapper parameter values are not a map: #{inspect(other, limit: 5)}"
+      "PreviewInputs: the recorded inner parameter values are not a map: #{inspect(other, limit: 5)}"
     )
 
     []
@@ -463,9 +463,9 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
   @probe "probe"
 
   defp state(%{name: name, value: value} = input, tenant_id) do
-    # A wrapper parameter's value is redacted as a variable of its own
+    # An inner parameter's value is redacted as a variable of its own
     # name would be.
-    name = Map.get(input, :wrapper) || name
+    name = Map.get(input, :outer) || name
 
     cond do
       cut?(value) -> :cut
@@ -480,8 +480,8 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
   @doc """
   The variables to run with (`Preview`'s `:inputs`): the values whose state
   is `:ok`, by group, with `edits` (group => name => value) over them. A
-  value written to a wrapper parameter (and an edit of its
-  `wrapper.<name>`) goes back under `Location.wrapper_key/0`, by its own
+  value written to an inner parameter (and an edit of its
+  `outer.<name>`) goes back under `Location.outer_key/0`, by its own
   name.
   """
   @spec values(t(), map()) :: %{start: map(), inner: map()}
@@ -496,10 +496,10 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
     {wrapper, variables} =
       list
       |> Enum.filter(&(&1.state == :ok))
-      |> Enum.split_with(&is_binary(Map.get(&1, :wrapper)))
+      |> Enum.split_with(&is_binary(Map.get(&1, :outer)))
 
     by_label =
-      for %{wrapper: name, name: label} when is_binary(name) <- list,
+      for %{outer: name, name: label} when is_binary(name) <- list,
           into: %{},
           do: {label, name}
 
@@ -511,14 +511,14 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
       |> Map.new(&{&1.name, &1.value})
       |> Map.merge(Map.new(variable_edits))
 
-    wrapper_values =
+    outer_values =
       wrapper
-      |> Map.new(&{&1.wrapper, &1.value})
+      |> Map.new(&{&1.outer, &1.value})
       |> Map.merge(Map.new(wrapper_edits, fn {label, value} -> {by_label[label], value} end))
 
-    if wrapper_values == %{},
+    if outer_values == %{},
       do: values,
-      else: Map.put(values, @wrapper, wrapper_values)
+      else: Map.put(values, @outer, outer_values)
   end
 
   @doc "A value as the editor shows and edits it: a string as it is, anything else as JSON."

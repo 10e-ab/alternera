@@ -309,7 +309,7 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   optional key or JSON path after it
   (`${steps.langs.headers.etag}`, `${steps.part.body.value.0.No}`), read
   as a variable is; and `${input.<name>}`, an input of the call the
-  pipeline runs in or a wrapper's wrapper parameter, from
+  pipeline runs in or a wrapper's inner parameter, from
   `data[:pipeline_input]` (`Pipelines.CallInputs`), with an optional path
   after it, read the same way; these substituted last, so no other
   placeholder's value is read as one. A value without `${` or `{{` is returned as it
@@ -394,7 +394,7 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   @input ~r/\$\{input\.([A-Za-z_][A-Za-z0-9_]{0,63})(?:\.([^}]*))?\}/
 
   # An earlier step's output (`Pipelines.StepOutputs`) and an input of the
-  # call the pipeline runs in or a wrapper parameter
+  # call the pipeline runs in or an inner parameter
   # (`Pipelines.CallInputs`), read as a variable is: a string as it is,
   # any other value as JSON, nothing when missing. All in one pass, so no
   # value is read as another's template.

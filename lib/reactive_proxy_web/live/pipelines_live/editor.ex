@@ -13,17 +13,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   Q10) edits the pipeline's `parameters` (`Pipelines.Declarations`): one
   row per parameter (`pipeline-parameter-<index>-<field>`: name, kind,
   type, required, default, description; a required one has no default
-  field), **Add** and a row's remove. A row's kind is `call`, a value a
-  Call step passes, or `wrapper`, a value the pipelines inside this one
-  fill with a To row to Wrapper parameter and this one reads as
-  `input.<name>` after its Continue. A new row is `call`; the kind select
-  offers `wrapper` only while the Implementation is a Continue, and a
-  wrapper row left on a pipeline without one stays shown (save refuses
-  it). **Declare from the steps** adds every input the steps read
-  (`CallInputs.refs/1`) that is not declared, as an optional text
-  parameter: of kind `wrapper` on a wrapper when it is read only once the
-  pipelines inside have answered (`CallInputs.read_after_continue_only/1`),
-  else `call`. While the declaration is not empty, a line names the inputs
+  field), **Add** and a row's remove. A row's kind (spec 063 D5, D7) is
+  `input`, "From the caller", a value a Call step
+  passes, or `inner`, "From the inner pipelines", a value the pipelines
+  inside this one fill with a To row to Outer pipeline parameter and this
+  one reads as `input.<name>` after its Continue. A new row is `input`;
+  the kind select offers `inner` only while the Implementation is a
+  Continue, and an inner row left on a pipeline without one stays shown
+  (save refuses it). **Declare from the steps** adds every input the
+  steps read (`CallInputs.refs/1`) that is not declared, as an optional
+  text parameter: of kind `inner` on a wrapper when it is read only once
+  the pipelines inside have answered
+  (`CallInputs.read_after_continue_only/1`), else `input`. While the
+  declaration is not empty, a line names the inputs
   the steps read that it lacks (`#pipeline-parameters-undeclared`); save
   refuses those. A save refusal on `parameters` is shown under the panel
   too (`#pipeline-parameters-errors`). The rows are one editing field,
@@ -33,9 +35,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   pipelines, read with the Call editor's list (`nesting_pipelines`): on a
   wrapper, the endpoints inside it (`#pipeline-nesting-inner`, rows
   `pipeline-nesting-inner-<id>`), each classed matches or may match, with
-  whether it fills each wrapper parameter; on any pipeline, the wrappers
+  whether it fills each inner parameter; on any pipeline, the wrappers
   around it (`#pipeline-nesting-wrappers`, rows
-  `pipeline-nesting-wrapper-<id>`) with their wrapper parameters and
+  `pipeline-nesting-wrapper-<id>`) with their inner parameters and
   whether this pipeline, as edited, fills each.
 
   ## The sections
@@ -1781,8 +1783,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   # What `Nesting.inner/2` and `Nesting.wrappers/2` read of another
-  # pipeline, and the wrapper parameters it fills worked out once
-  # (`Nesting.fills/1`). Only the Implementation's first node is kept:
+  # pipeline, and the inner parameters it fills worked out once
+  # (`Nesting.outer_fills/1`). Only the Implementation's first node is kept:
   # it is the pivot, all `Nesting.endpoint?/1` and `wrapper?/1` look at,
   # and the sections are not held for every pipeline of the tenant.
   defp nesting_entry(pipeline) do
@@ -1795,7 +1797,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       conditions: pipeline.conditions || [],
       parameters: pipeline.parameters || [],
       implementation: Enum.take(pipeline.implementation || [], 1),
-      fills: Nesting.fills(pipeline)
+      outer_fills: Nesting.outer_fills(pipeline)
     }
   end
 
@@ -2716,7 +2718,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     rows = Map.get(socket.assigns.pipeline, :parameters) || []
 
     # On a wrapper, a name read only once the pipelines inside have
-    # answered is one they fill: a wrapper parameter.
+    # answered is one they fill: an inner parameter.
     wrapper =
       if continue?(sections),
         do: sections |> stored_sections() |> CallInputs.read_after_continue_only(),
@@ -2725,7 +2727,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     added =
       for name <- undeclared_reads(sections, rows) do
         if name in wrapper,
-          do: Map.put(new_parameter(name), "kind", "wrapper"),
+          do: Map.put(new_parameter(name), "kind", "inner"),
           else: new_parameter(name)
       end
 
@@ -4831,7 +4833,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         "name" => to_string(Map.get(row, "name") || ""),
         "required" => Map.get(row, "required") == true,
         "type" => Map.get(row, "type") || "text",
-        "kind" => Map.get(row, "kind") || "call",
+        "kind" => Map.get(row, "kind") || "input",
         "description" => to_string(Map.get(row, "description") || "")
       }
 
@@ -4848,7 +4850,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       "name" => name,
       "required" => false,
       "type" => "text",
-      "kind" => "call",
+      "kind" => "input",
       "description" => ""
     }
 
@@ -5003,11 +5005,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     |> Map.merge(stored)
   end
 
-  # The wrapper parameters' names that can be one (a row still being
+  # The inner parameters' names that can be one (a row still being
   # typed may not), once each, in order.
   defp wrapper_names(parameters) do
     parameters
-    |> Declarations.wrapper_parameters()
+    |> Declarations.inner_parameters()
     |> Declarations.names()
     |> Enum.filter(&CallInputs.name?/1)
     |> Enum.uniq()
@@ -5134,7 +5136,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # row each, `parameters[<index>][<field>]`, each field its own change
   # (`parameter_change`). One editing field, `{"meta", "parameters"}`: the
   # rows travel to the session as one `set_parameters`. The kind select
-  # offers Wrapper only while the Implementation is a Continue
+  # offers From the inner pipelines only while the Implementation is a Continue
   # (`continue?`); a wrapper row on another pipeline keeps its kind shown,
   # and save refuses it.
   attr :parameters, :list, required: true
@@ -5187,7 +5189,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       <EditingPresence.in_field collab={@collab} node="meta" field="parameters" />
       <p id="pipeline-parameters-kinds" class="mb-2 text-xs text-gray-500 dark:text-gray-300">
         What this pipeline takes, like a function's arguments, each read as <code class="font-mono">input.&lt;name&gt;</code>.
-        A Call parameter is passed by a Call step.<span :if={@continue?}> A Wrapper parameter is filled by the pipelines inside this one with a To row to Wrapper parameter, and read once they have answered: in After, On error, or a catch around the Continue.</span>
+        A parameter from the caller is passed by a Call step.<span :if={@continue?}> A parameter from the inner pipelines is filled by the pipelines inside this one with a To row to Outer pipeline parameter, and read once they have answered: in After, On error, or a catch around the Continue.</span>
         Once one is declared, the steps may read only the declared names, an omitted optional one gets its default, and each value is converted to its type.
       </p>
       <p
@@ -5228,7 +5230,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             >
               {Phoenix.HTML.Form.options_for_select(
                 kind_options(@continue?, row["kind"]),
-                row["kind"] || "call"
+                row["kind"] || "input"
               )}
             </select>
             <select
@@ -5289,7 +5291,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               name={"parameters[#{index}][description]"}
               value={row["description"]}
               placeholder={
-                if(row["kind"] == "wrapper",
+                if(row["kind"] == "inner",
                   do: "Description, shown to the pipelines inside",
                   else: "Description, shown to callers"
                 )
@@ -5326,11 +5328,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     """
   end
 
-  # The kinds a parameter row's select offers: Wrapper only on a wrapper,
-  # or on a row that already is one (kept shown; save refuses it).
+  # The kinds a parameter row's select offers (spec 063 D7): From the
+  # inner pipelines only on a wrapper, or on a row that already is one
+  # (kept shown; save refuses it).
   defp kind_options(continue?, kind) do
-    wrapper? = continue? or kind == "wrapper"
-    [{"Call", "call"}] ++ if(wrapper?, do: [{"Wrapper", "wrapper"}], else: [])
+    inner? = continue? or kind == "inner"
+
+    [{"From the caller", "input"}] ++
+      if(inner?, do: [{"From the inner pipelines", "inner"}], else: [])
   end
 
   # The nesting lists under the Parameters panel (spec 059 FR-027),
@@ -5350,7 +5355,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       if Flow.pivot_kind(stored) == :continue,
         do:
           Enum.map(Nesting.inner(subject, pipelines), fn entry ->
-            %{entry | fills: entry.pipeline.fills}
+            %{entry | outer_fills: entry.pipeline.outer_fills}
           end),
         else: []
 
@@ -5359,7 +5364,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         inner: inner,
         wrappers: Nesting.wrappers(subject, pipelines),
         names: wrapper_names(Map.get(assigns.pipeline, :parameters) || []),
-        fills: Nesting.fills(stored)
+        fills: Nesting.outer_fills(stored)
       )
 
     ~H"""
@@ -5369,8 +5374,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   # How this pipeline nests with the tenant's others (`Pipelines.Nesting`):
   # on a wrapper, the endpoints inside it, each with whether it fills each
-  # of this pipeline's wrapper parameters (`names`); on any pipeline, the
-  # wrappers around it, each with its wrapper parameters and whether this
+  # of this pipeline's inner parameters (`names`); on any pipeline, the
+  # wrappers around it, each with its inner parameters and whether this
   # pipeline fills each (`fills`, from its sections as edited). Shown only
   # when there is either.
   attr :inner, :list, required: true
@@ -5409,7 +5414,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               :for={name <- @names}
               id={"pipeline-nesting-inner-#{entry.pipeline.id}-value-#{name}"}
               name={name}
-              fills?={name in entry.fills}
+              fills?={name in entry.outer_fills}
             />
           </li>
         </ul>
@@ -5439,7 +5444,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               id={"pipeline-nesting-wrapper-#{entry.pipeline.id}-none"}
               class="text-gray-500 dark:text-gray-300"
             >
-              no wrapper parameters
+              no inner parameters
             </span>
             <.fills_mark
               :for={value <- entry.parameters}

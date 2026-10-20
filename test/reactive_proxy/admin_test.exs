@@ -1,7 +1,12 @@
 defmodule ReactiveProxy.AdminTest do
   # Only *reads* the :pro flag; the modules that flip it either scope the
   # override to their own process tree or stay sync.
-  use ReactiveProxy.DataCase, async: true
+  #
+  # async: false — `reset_admin_password/0` empties the node-wide sign-in
+  # throttle table (`SignInThrottle.clear_all/0`), which erased an address
+  # block an async `SignInThrottleTest` had just built up (CI on PR #348).
+  # ExUnit never runs a sync module beside the async ones.
+  use ReactiveProxy.DataCase, async: false
 
   import ExUnit.CaptureIO
   import ReactiveProxy.TestHelpers

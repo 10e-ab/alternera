@@ -35,9 +35,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   does; any other output an optional JSON path in the address field.
   A target never offers them: step outputs are read only.
 
-  A wrapper parameter (`{"in": "wrapper", "name": …}`, spec 059 Q10) is
-  a target only, a name and no path: an inner pipeline writes it for the
-  wrappers around it, which declare it as a parameter of kind `wrapper`
+  An Outer pipeline parameter (`{"in": "outer", "name": …}`, spec 059
+  Q10, spec 063 D6) is a target only, a name and no path: an inner
+  pipeline writes it for the wrappers around it, which declare it as a
+  parameter of kind `inner`
   and read it as `input.<name>` after their Continue. It is offered as a
   target on every side and never as a source (`Location.allowed/3`
   refuses reading it); the save refuses a write no wrapper declares
@@ -54,17 +55,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
     {"response_headers", "Response header"},
     {"response_body", "Response body"},
     {"vars", "Variable"},
-    {"wrapper", "Wrapper parameter"},
+    {"outer", "Outer pipeline parameter"},
     {"path", "Path parameter"}
   ]
 
-  @request_kinds ~w(query request_headers request_body vars wrapper path)
+  @request_kinds ~w(query request_headers request_body vars outer path)
   # The kinds named like a variable: a name and a path inside it.
   @named_values ["vars"]
   # The kinds a step reads only, and the ones it writes only
   # (`Plugins.Location.allowed/3`).
   @read_only ["path"]
-  @write_only ["wrapper"]
+  @write_only ["outer"]
   # The kinds that keep a name while it is empty (`put/6`).
   @nameless_ok @named_values ++ @write_only
   @bodies ["request_body", "response_body"]
@@ -82,7 +83,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   def kinds("source", "request"), do: readable(only(@request_kinds))
   def kinds(_target, "answer"), do: writable(@kinds)
   def kinds(_target, "request"), do: writable(only(@request_kinds))
-  def kinds("target", "response"), do: only(~w(response_headers response_body vars wrapper))
+  def kinds("target", "response"), do: only(~w(response_headers response_body vars outer))
 
   @doc """
   The kind a role names when nothing is stored: the side's whole body, and
@@ -232,7 +233,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
           %{"in" => kind, "path" => address}
 
         # The query or the headers without a name: all of them (a source).
-        # A wrapper parameter is a name only, kept while it is typed.
+        # An Outer pipeline parameter is a name only, kept while it is typed.
         kind not in @nameless_ok and String.trim(address) == "" ->
           %{"in" => kind}
 
@@ -271,7 +272,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
       "request_body" => encode.(Map.get(json_paths, :request, [])),
       "response_body" => encode.(Map.get(json_paths, :response, [])),
       "vars" => nil,
-      "wrapper" => nil,
+      "outer" => nil,
       "path" => encode.(names.(:path))
     }
   end
@@ -346,7 +347,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   defp placeholder("response_status", _role), do: nil
   defp placeholder(kind, _role) when kind in @bodies, do: "JSON path (empty: the whole body)"
   defp placeholder("vars", _role), do: "Variable name"
-  defp placeholder("wrapper", _role), do: "Wrapper parameter name"
+  defp placeholder("outer", _role), do: "Outer pipeline parameter name"
   defp placeholder("path", _role), do: "Parameter of the path template, e.g. id"
   defp placeholder("query", "source"), do: "Parameter name (empty: all of them)"
   defp placeholder("query", _role), do: "Parameter name"
@@ -358,7 +359,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   defp kind_icon(kind) when kind in ["request_headers", "response_headers"], do: "hero-queue-list"
   defp kind_icon(kind) when kind in @bodies, do: "hero-document-text"
   defp kind_icon("vars"), do: "hero-variable"
-  defp kind_icon("wrapper"), do: "hero-arrow-up-on-square"
+  defp kind_icon("outer"), do: "hero-arrow-up-on-square"
   defp kind_icon("response_status"), do: "hero-hashtag"
   defp kind_icon("steps:" <> _rest), do: "hero-arrow-down-on-square"
   defp kind_icon("path"), do: "hero-slash"

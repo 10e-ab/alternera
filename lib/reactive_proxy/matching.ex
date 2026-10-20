@@ -56,10 +56,12 @@ defmodule ReactiveProxy.Matching do
   wrapper's expected values go unchecked; 8, a module embeds each
   pipeline's `wrapper_parameters` and `fills` instead (spec 059 Q10:
   expected values became wrapper parameters, read as `input`, and the
-  `provided` location became `wrapper`).
+  `provided` location became `wrapper`); 9, the same as
+  `inner_parameters` and `outer_fills` (spec 063: kind `wrapper` became
+  `inner`, the location `wrapper` became `outer`).
   """
   @spec semantics_version() :: pos_integer()
-  def semantics_version, do: 8
+  def semantics_version, do: 9
 
   @doc """
   The facts a compiled clause head may prove for `conditions` and a

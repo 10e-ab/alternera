@@ -54,17 +54,18 @@ defmodule ReactiveProxy.Plugins.Location do
     * `input` — an input the Call step that runs this pipeline passed
       (`Pipelines.CallInputs`), read only, by `name`, with an optional
       `path` inside it, read as a variable is. An input not passed, and
-      every input outside a call, reads as missing. In a wrapper, a
-      wrapper parameter (spec 059 Q10) reads what the pipelines inside it
-      wrote, or its default (`Pipelines.Declarations.wrapper_input/2`).
+      every input outside a call, reads as missing. In a wrapper, an
+      inner parameter (spec 059 Q10) reads what the pipelines inside it
+      wrote, or its default (`Pipelines.Declarations.inner_input/2`).
 
           {"in": "input", "name": "item_number"}
 
-    * `wrapper` — a wrapper parameter of the wrappers around this
-      pipeline, write only, by `name`: held in the variables under
-      `wrapper_key/0`, all of them together counted as one variable.
+    * `outer` — an inner parameter of the pipelines around this one (an
+      Outer pipeline parameter, spec 063 D6), write only, by `name`: held
+      in the variables under `outer_key/0`, all of them together counted
+      as one variable. `wrapper`, its name in spec 059, is refused.
 
-          {"in": "wrapper", "name": "health"}
+          {"in": "outer", "name": "health"}
 
   ## Directions
 
@@ -125,7 +126,7 @@ defmodule ReactiveProxy.Plugins.Location do
     :steps,
     :path,
     :input,
-    :wrapper
+    :outer
   ]
   @kind_names Enum.map(@kinds, &Atom.to_string/1)
   @bodies [:request_body, :response_body]
@@ -136,11 +137,11 @@ defmodule ReactiveProxy.Plugins.Location do
   @max_vars 64
   @max_var_bytes 65_536
   @error_names ~w(type message step_id status attempt step request response)
-  # Where the values the pipelines inside a wrapper wrote to its wrapper
-  # parameters are held (`:wrapper`): in the variables, under a key no
+  # Where the values the pipelines inside a wrapper wrote to its inner
+  # parameters are held (`:outer`): in the variables, under a key no
   # variable name can be, so they travel and are recorded with them and
   # no `vars` read reaches them.
-  @wrapper_key "@wrapper"
+  @outer_key "@outer"
 
   @typedoc "A kind of location."
   @type kind ::
@@ -155,7 +156,7 @@ defmodule ReactiveProxy.Plugins.Location do
           | :steps
           | :path
           | :input
-          | :wrapper
+          | :outer
 
   @typedoc """
   A parsed location: `name` for a query parameter, a header or a variable,
@@ -180,7 +181,7 @@ defmodule ReactiveProxy.Plugins.Location do
             }
           | %{in: :path, name: String.t()}
           | %{
-              required(:in) => :input | :wrapper,
+              required(:in) => :input | :outer,
               required(:name) => String.t(),
               optional(:path) => JsonPath.segments()
             }
@@ -199,20 +200,20 @@ defmodule ReactiveProxy.Plugins.Location do
         }
 
   @doc """
-  The variables' key the values written to wrapper parameters are held
-  under (`:wrapper`): not a variable name, so no variable read or write
+  The variables' key the values written to Outer pipeline parameters are
+  held under (`:outer`): not a variable name, so no variable read or write
   reaches it.
   """
-  @spec wrapper_key() :: String.t()
-  def wrapper_key, do: @wrapper_key
+  @spec outer_key() :: String.t()
+  def outer_key, do: @outer_key
 
   @doc """
-  The values the pipelines inside a wrapper wrote to wrapper parameters
+  The values the pipelines inside a wrapper wrote to its inner parameters
   that a view holds (name => value), or nil.
   """
-  @spec wrapper_values(view()) :: map() | nil
-  def wrapper_values(%{vars: %{@wrapper_key => %{} = written}}), do: written
-  def wrapper_values(_view), do: nil
+  @spec outer_values(view()) :: map() | nil
+  def outer_values(%{vars: %{@outer_key => %{} = written}}), do: written
+  def outer_values(_view), do: nil
 
   @doc "The kinds, as stored."
   @spec kinds() :: [String.t()]
@@ -296,7 +297,7 @@ defmodule ReactiveProxy.Plugins.Location do
     allowed_keys =
       cond do
         kind in @bodies -> ["in", "path"]
-        kind == :wrapper -> ["in", "name"]
+        kind == :outer -> ["in", "name"]
         kind in [:vars, :input] -> ["in", "name", "path"]
         true -> ["in", "name"]
       end
@@ -306,6 +307,10 @@ defmodule ReactiveProxy.Plugins.Location do
       extra -> {:error, "#{kind} takes no #{Enum.join(Enum.sort(extra), ", ")}"}
     end
   end
+
+  # Spec 059's name for the Outer pipeline parameter (spec 063 D6).
+  def parse(%{"in" => "wrapper"}),
+    do: {:error, "wrapper is now outer: an Outer pipeline parameter is {\"in\": \"outer\"}"}
 
   def parse(%{"in" => kind}) when is_binary(kind),
     do: {:error, "unknown location #{inspect(kind)} (one of #{Enum.join(@kind_names, ", ")})"}
@@ -385,10 +390,10 @@ defmodule ReactiveProxy.Plugins.Location do
     end
   end
 
-  defp parse_address(kind, settings) when kind in [:input, :wrapper] do
+  defp parse_address(kind, settings) when kind in [:input, :outer] do
     name = Map.get(settings, "name")
     name = if is_binary(name), do: String.trim(name), else: name
-    what = if kind == :input, do: "an input", else: "a wrapper parameter"
+    what = if kind == :input, do: "an input", else: "an outer pipeline parameter"
 
     cond do
       not CallInputs.name?(name) ->
@@ -479,7 +484,7 @@ defmodule ReactiveProxy.Plugins.Location do
   def side(%{in: kind}) when kind in [:response_headers, :response_body, :response_status],
     do: :response
 
-  def side(%{in: kind}) when kind in [:vars, :error, :steps, :input, :wrapper], do: :exchange
+  def side(%{in: kind}) when kind in [:vars, :error, :steps, :input, :outer], do: :exchange
 
   @doc """
   Whether a step of an Implementation of own steps may write `location`
@@ -511,7 +516,7 @@ defmodule ReactiveProxy.Plugins.Location do
       when kind in [:error, :steps, :path, :input],
       do: {:error, "the #{describe(location)} is read only"}
 
-  def allowed(%{in: :wrapper, name: name} = location, _direction, :read),
+  def allowed(%{in: :outer, name: name} = location, _direction, :read),
     do:
       {:error,
        "the #{describe(location)} is written by the pipelines inside a wrapper; the wrapper " <>
@@ -598,7 +603,7 @@ defmodule ReactiveProxy.Plugins.Location do
 
   def describe(%{in: :input, name: name}), do: "input #{name}"
 
-  def describe(%{in: :wrapper, name: name}), do: "wrapper parameter #{name}"
+  def describe(%{in: :outer, name: name}), do: "outer pipeline parameter #{name}"
   def describe(%{in: :response_status}), do: "response status"
   def describe(%{in: :error, name: name}), do: "error #{name}"
 
@@ -634,9 +639,9 @@ defmodule ReactiveProxy.Plugins.Location do
           "an optional `path` inside it (a write into an unset variable creates it as an object); " <>
           "for `steps` (read only), an earlier step's `id` and `output`, and an optional `key` " <>
           "(a header, a named output) or `path` inside it; for `input` (read only: a parameter " <>
-          "of the pipeline, passed by a caller or, for a wrapper parameter, written by the " <>
+          "of the pipeline, passed by a caller or, for an inner parameter, written by the " <>
           "pipelines inside it), the parameter's `name` and an optional `path` inside it; for " <>
-          "`wrapper` (write only: a wrapper parameter of the wrappers around this pipeline, " <>
+          "`outer` (write only: an inner parameter of the pipelines around this one, " <>
           "which they read as `input` after their Continue), the parameter's `name`."
     }
   end
@@ -669,7 +674,7 @@ defmodule ReactiveProxy.Plugins.Location do
     end
   end
 
-  def read(%{in: :wrapper} = location, _view),
+  def read(%{in: :outer} = location, _view),
     do: {:error, "the #{describe(location)} is write only"}
 
   def read(%{in: :input, name: name} = location, view) do
@@ -868,14 +873,14 @@ defmodule ReactiveProxy.Plugins.Location do
   def write(%{in: kind} = location, _value, _view) when kind in [:error, :steps, :path, :input],
     do: {:error, "the #{describe(location)} is read only"}
 
-  # The values written to wrapper parameters count as one variable
+  # The values written to Outer pipeline parameters count as one variable
   # together: held to the variable cap together.
-  def write(%{in: :wrapper, name: name}, value, view) do
-    updated = Map.put(wrapper_values(view) || %{}, name, value)
+  def write(%{in: :outer, name: name}, value, view) do
+    updated = Map.put(outer_values(view) || %{}, name, value)
 
     with {:ok, encoded} <- encode(updated),
-         :ok <- check_wrapper(view.vars, encoded, var_bytes(view)) do
-      {:ok, %{view | vars: Map.put(view.vars, @wrapper_key, updated)}}
+         :ok <- check_outer(view.vars, encoded, var_bytes(view)) do
+      {:ok, %{view | vars: Map.put(view.vars, @outer_key, updated)}}
     end
   end
 
@@ -1033,14 +1038,14 @@ defmodule ReactiveProxy.Plugins.Location do
   defp var_bytes(%{limits: %{var_bytes: bytes}}) when is_integer(bytes), do: bytes
   defp var_bytes(_view), do: @max_var_bytes
 
-  defp check_wrapper(vars, encoded, max_bytes) do
-    case check_var(vars, @wrapper_key, encoded, max_bytes) do
+  defp check_outer(vars, encoded, max_bytes) do
+    case check_var(vars, @outer_key, encoded, max_bytes) do
       :ok ->
         :ok
 
       {:error, _message} when byte_size(encoded) > max_bytes ->
         {:error,
-         "the wrapper parameters written would hold #{byte_size(encoded)} bytes, over " <>
+         "the outer pipeline parameters written would hold #{byte_size(encoded)} bytes, over " <>
            "#{max_bytes}"}
 
       error ->

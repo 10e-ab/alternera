@@ -13,12 +13,12 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
     * warnings, added to the ones `ValidateSections` put in the context
       (`ValidateSections.warnings_key/0`): a declared parameter no step
       reads, and each Call step of another pipeline that omits a required
-      call parameter or passes a name not declared (`Pipelines.Callers`).
+      input parameter or passes a name not declared (`Pipelines.Callers`).
       A callee's save is never refused for its callers; the caller's own
       save checks its calls (`ValidateSections`).
 
-  Wrapper parameters (kind `wrapper`, spec 059 part 2 and Q10), which the
-  pipelines inside a wrapper fill with a To row to `{"in": "wrapper"}`,
+  Inner parameters (kind `inner`, spec 059 part 2 and Q10), which the
+  pipelines inside a wrapper fill with a To row to `{"in": "outer"}`,
   are checked on a write that changes the parameters, a section or the
   match, and on every save of a pipeline that declares any (its endpoints
   change without it):
@@ -26,13 +26,13 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
     * only on a pipeline whose Implementation is a Continue;
     * read only after the Continue (After, On error, a catch around the
       Continue);
-    * an After step that writes a wrapper parameter not on or after one
+    * an After step that writes an inner parameter not on or after one
       that works on the response body (the response head has reached the
       wrappers);
     * against the tenant's other pipelines (`Pipelines.Nesting`): a
       written name some wrapper that matches or may match this one
       declares, else refused; warnings for a wrapper that matches this
-      endpoint and has a required wrapper parameter it does not fill, for
+      endpoint and has a required inner parameter it does not fill, for
       two wrappers declaring one name as different types, and, on a
       wrapper, for each endpoint that matches it and does not fill a
       required one.
@@ -76,11 +76,11 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
 
         # A wrapper's endpoints change without it: its save always checks
         # them. A change of the match only matters to a pipeline that
-        # declares or fills wrapper parameters (an enable toggle of any
+        # declares or fills inner parameters (an enable toggle of any
         # other reads nothing).
-        wrapper_parameters(changeset) != [] or
+        inner_parameters(changeset) != [] or
             (Enum.any?(@match_attributes, &Ash.Changeset.changing_attribute?(changeset, &1)) and
-               Nesting.fills(lists(changeset)) != []) ->
+               Nesting.outer_fills(lists(changeset)) != []) ->
           validate_wrapper(changeset)
 
         true ->
@@ -106,11 +106,11 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
     end
   end
 
-  defp wrapper_parameters(changeset) do
+  defp inner_parameters(changeset) do
     parameters = parameters(changeset)
 
     if is_list(parameters) and Declarations.errors(parameters) == [],
-      do: Declarations.wrapper_parameters(parameters),
+      do: Declarations.inner_parameters(parameters),
       else: []
   end
 
@@ -189,12 +189,12 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
     end)
   end
 
-  # -- wrapper parameters (spec 059 part 2, Q10) -----------------------------
+  # -- inner parameters (spec 059 part 2, Q10) -----------------------------
 
   defp validate_wrapper(%{valid?: false} = changeset), do: changeset
 
   defp validate_wrapper(changeset) do
-    wrapper = wrapper_parameters(changeset)
+    wrapper = inner_parameters(changeset)
     lists = lists(changeset)
     continue? = Flow.pivot_kind(lists) == :continue
 
@@ -220,12 +220,12 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
   defp continue_errors(wrapper, false),
     do: [
       {:parameters,
-       "wrapper parameter(s) #{Enum.join(Declarations.names(wrapper), ", ")}: only a pipeline " <>
-         "whose Implementation is a Continue has wrapper parameters, which the pipelines " <>
+       "inner parameter(s) #{Enum.join(Declarations.names(wrapper), ", ")}: only a pipeline " <>
+         "whose Implementation is a Continue has inner parameters, which the pipelines " <>
          "inside it fill"}
     ]
 
-  # A wrapper reads a wrapper parameter after its Continue only (After, On
+  # A wrapper reads an inner parameter after its Continue only (After, On
   # error, a catch around the Continue): before it nothing inside has run.
   defp read_errors(_lists, [], _continue?), do: []
   defp read_errors(_lists, _wrapper, false), do: []
@@ -239,18 +239,18 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
         early != [],
         not CallInputs.after_continue?(section, path) do
       {section,
-       "#{section} step #{id}: reads wrapper parameter #{Enum.join(early, ", ")} before the " <>
+       "#{section} step #{id}: reads inner parameter #{Enum.join(early, ", ")} before the " <>
          "pipelines inside have run: it is read once they have answered, in After, On " <>
          "error, or a catch around the Continue"}
     end
   end
 
-  # A wrapper parameter must be written before the response head reaches
+  # An inner parameter must be written before the response head reaches
   # the wrappers: not by an After step that works on the response body,
   # nor by one after such a step.
   defp timing_errors(lists) do
     after_nodes = Map.get(lists, :after, [])
-    writers = Nesting.wrapper_writes(after_nodes, :after)
+    writers = Nesting.outer_writes(after_nodes, :after)
 
     if writers == [] do
       []
@@ -263,7 +263,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
           first != nil,
           (Enum.find_index(order, &(&1 == id)) || -1) >= first do
         {:after,
-         "after step #{id}: writes wrapper parameter #{Enum.join(names, ", ")} after the " <>
+         "after step #{id}: writes inner parameter #{Enum.join(names, ", ")} after the " <>
            "response head has reached the wrappers (this or an earlier After step works on the " <>
            "response body); write it before the body is read"}
       end
@@ -302,11 +302,11 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
 
         errors =
           for {section, nodes} <- lists,
-              {id, names} <- Nesting.wrapper_writes(nodes, section),
+              {id, names} <- Nesting.outer_writes(nodes, section),
               name <- names,
               name not in declared do
             {section,
-             "#{section} step #{id}: no pipeline that may wrap this one has a wrapper " <>
+             "#{section} step #{id}: no pipeline that may wrap this one has an inner " <>
                "parameter #{name}, so nothing reads it"}
           end
 
@@ -327,15 +327,15 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
   end
 
   # This one is an endpoint inside a wrapper that matches it and has a
-  # required wrapper parameter it does not fill.
+  # required inner parameter it does not fill.
   defp endpoint_warnings(me, wrappers) do
     if Nesting.endpoint?(me) do
-      fills = Nesting.fills(me)
+      fills = Nesting.outer_fills(me)
 
       for %{class: :matches, pipeline: wrapper, parameters: parameters} <- wrappers,
           name <- Declarations.required(parameters),
           name not in fills do
-        "#{wrapper.name} (#{wrapper.id}) has a required wrapper parameter #{name}, and this " <>
+        "#{wrapper.name} (#{wrapper.id}) has a required inner parameter #{name}, and this " <>
           "pipeline does not fill it: it reads as missing there"
       end
     else
@@ -345,7 +345,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
 
   # Two wrappers around this one declare a name it fills as different types.
   defp type_warnings(me, wrappers) do
-    for name <- Nesting.fills(me),
+    for name <- Nesting.outer_fills(me),
         typed =
           for(
             %{pipeline: wrapper, parameters: parameters} <- wrappers,
@@ -354,7 +354,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
             do: {entry["type"] || "text", wrapper.name}
           ),
         typed |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> length() > 1 do
-      "wrapper parameter #{name} is declared " <>
+      "inner parameter #{name} is declared " <>
         Enum.map_join(typed, " and ", fn {type, wrapper} -> "as #{type} by #{wrapper}" end)
     end
   end
@@ -364,10 +364,10 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
   defp wrapper_warnings(me, wrapper, others) do
     required = Declarations.required(wrapper)
 
-    for %{class: :matches, pipeline: endpoint, fills: fills} <- Nesting.inner(me, others),
+    for %{class: :matches, pipeline: endpoint, outer_fills: fills} <- Nesting.inner(me, others),
         name <- required,
         name not in fills do
-      "#{endpoint.name} (#{endpoint.id}) matches this pipeline and does not fill wrapper " <>
+      "#{endpoint.name} (#{endpoint.id}) matches this pipeline and does not fill inner " <>
         "parameter #{name}: it reads as missing when that pipeline answers"
     end
   end
@@ -401,7 +401,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
 
       {:error, error} ->
         Logger.error(
-          "Could not read the pipelines of tenant #{tenant_id} to check wrapper parameters: " <>
+          "Could not read the pipelines of tenant #{tenant_id} to check inner parameters: " <>
             inspect(error)
         )
 
@@ -411,7 +411,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
 
   defp add_errors(changeset, errors) do
     Logger.warning(
-      "Pipeline wrapper parameters refused: #{Enum.map_join(errors, "; ", &elem(&1, 1))}"
+      "Pipeline inner parameters refused: #{Enum.map_join(errors, "; ", &elem(&1, 1))}"
     )
 
     Enum.reduce(errors, changeset, fn {field, message}, acc ->
@@ -454,7 +454,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
 
       case Callers.call_sites(pipeline) do
         {:ok, callers} ->
-          calls = Declarations.call_parameters(parameters)
+          calls = Declarations.input_parameters(parameters)
           declared = Declarations.names(calls)
           required = Declarations.required(calls)
 
@@ -475,6 +475,6 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
     unknown = for name <- passes, name not in declared, do: name
 
     Enum.map(missing, &"does not pass #{&1}, which this pipeline requires: the call fails") ++
-      Enum.map(unknown, &"passes #{&1}, which is not a call parameter of this pipeline")
+      Enum.map(unknown, &"passes #{&1}, which is not an input parameter of this pipeline")
   end
 end

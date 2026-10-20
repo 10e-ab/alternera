@@ -28,8 +28,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
   the optional ones, each group in declared order, a default as the
   field's placeholder and the description as the hint under it
   (`<prefix>-input-<name>-hint`). A stored input it does not declare is
-  shown too, marked, so it can be cleared. Only its call parameters are
-  fields: a wrapper parameter (spec 059 Q10) is filled by the pipelines
+  shown too, marked, so it can be cleared. Only its input parameters are
+  fields: an inner parameter (spec 059 Q10) is filled by the pipelines
   inside it, never by a caller, and a callee that declares only wrapper
   parameters takes no input.
 
@@ -263,12 +263,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
     id && Enum.find(pipelines, &(&1.id == id))
   end
 
-  # The chosen pipeline's declared call parameters, required ones first,
+  # The chosen pipeline's declared input parameters, required ones first,
   # each group in declared order; [] when it declares none.
   defp callee_parameters(settings, pipelines) do
     parameters =
       for %{} = p <- declared_parameters(settings, pipelines),
-          (param(p, "kind") || "call") == "call",
+          (param(p, "kind") || "input") == "input",
           do: p
 
     {required, optional} = Enum.split_with(parameters, &(param(&1, "required") == true))
@@ -283,10 +283,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.CallEditor do
   end
 
   # Whether the chosen pipeline declares any parameter, of either kind: it
-  # then takes only its call parameters.
+  # then takes only its input parameters.
   defp declares?(settings, pipelines), do: declared_parameters(settings, pipelines) != []
 
-  # The names the chosen pipeline takes: its declared call parameters,
+  # The names the chosen pipeline takes: its declared input parameters,
   # else the names it reads (computed when the pipeline editor read the
   # list).
   defp callee_inputs(settings, pipelines) do

@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.ExportImport.ParametersRoundTripTest do
   @moduledoc """
-  A pipeline's declared parameters, call and wrapper ones (spec 059
+  A pipeline's declared parameters, input and inner ones (spec 059
   FR-040, Q10), survive export and import; the export writes only
   `parameters`. A document without them imports a pipeline that declares
   none.
@@ -52,8 +52,8 @@ defmodule ReactiveProxy.ExportImport.ParametersRoundTripTest do
     assert imported.parameters == original.parameters
   end
 
-  test "export then import keeps a wrapper's wrapper parameters", %{source: s, target: t} do
-    wrapper = [%{"name" => "health", "required" => true, "type" => "json", "kind" => "wrapper"}]
+  test "export then import keeps a wrapper's inner parameters", %{source: s, target: t} do
+    wrapper = [%{"name" => "health", "required" => true, "type" => "json", "kind" => "inner"}]
     original = create_greeting(s, %{parameters: @parameters ++ wrapper})
     exported = Exporter.export_pipeline(original)
 
@@ -63,7 +63,25 @@ defmodule ReactiveProxy.ExportImport.ParametersRoundTripTest do
     assert {:ok, %{pipelines: %{created: 1}}} = Importer.apply_import(yaml, t.id, :create_only)
     assert [imported] = read_all(t)
     assert imported.parameters == original.parameters
-    assert [%{"name" => "health", "kind" => "wrapper"}] = Enum.drop(imported.parameters, 2)
+    assert [%{"name" => "health", "kind" => "inner"}] = Enum.drop(imported.parameters, 2)
+  end
+
+  test "a document with spec 059's kind names is refused (spec 063 K1)", %{
+    source: s,
+    target: t
+  } do
+    document =
+      s
+      |> create_greeting(%{parameters: @parameters})
+      |> Exporter.export_pipeline()
+      |> Map.put("parameters", [%{"name" => "health", "kind" => "wrapper"}])
+      |> Exporter.to_yaml()
+
+    # The message, "kind wrapper is now inner", is Declarations' (its test).
+    assert {:ok, %{pipelines: %{failed: 1, created: 0}}} =
+             Importer.apply_import(document, t.id, :create_only)
+
+    assert read_all(t) == []
   end
 
   test "a document without parameters imports a pipeline that declares none", %{

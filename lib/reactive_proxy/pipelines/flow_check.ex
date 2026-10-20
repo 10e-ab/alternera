@@ -890,7 +890,7 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
     end
   end
 
-  # An input of the call or a wrapper parameter: a name, then as a
+  # An input of the call or an inner parameter: a name, then as a
   # variable condition.
   defp named_value_condition_error(type, condition) do
     if CallInputs.name?(condition["name"]),

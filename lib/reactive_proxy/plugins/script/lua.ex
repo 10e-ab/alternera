@@ -373,7 +373,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
     {steps, st} = steps_table(Map.get(env, :steps) || %{}, st, markers)
     {:ok, st} = :luerl.set_table_keys(["steps"], steps, st)
     # `input`: the inputs of the call the pipeline runs in
-    # (`Pipelines.CallInputs`), or a wrapper's wrapper parameters; empty
+    # (`Pipelines.CallInputs`), or a wrapper's inner parameters; empty
     # when none.
     {input, st} = to_lua(json_object(Map.get(env, :input) || %{}), st, markers)
     {:ok, st} = :luerl.set_table_keys(["input"], input, st)
@@ -930,7 +930,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
     {res, st} = if env.res, do: message_table(env.res, st, markers), else: {nil, st}
     {:ok, st} = :luerl.set_table_keys(["res"], res, st)
     vars = env.vars || %{}
-    {lua_vars, st} = to_lua(json_object(Map.delete(vars, Location.wrapper_key())), st, markers)
+    {lua_vars, st} = to_lua(json_object(Map.delete(vars, Location.outer_key())), st, markers)
     {:ok, st} = :luerl.set_table_keys(["vars"], lua_vars, st)
     put_incoming(env, st)
   end

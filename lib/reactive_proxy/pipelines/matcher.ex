@@ -298,7 +298,7 @@ defmodule ReactiveProxy.Pipelines.Matcher do
       inside it, then `operator` and `value` as for `var`; a step that did
       not run is absent;
     * `input` — an input of the call the pipeline runs in
-      (`Pipelines.CallInputs`), or a wrapper's wrapper parameter: `name`,
+      (`Pipelines.CallInputs`), or a wrapper's inner parameter: `name`,
       an optional `path` inside it, then `operator` and `value` as for
       `var`; an input not passed, and every input outside a call, is
       absent;

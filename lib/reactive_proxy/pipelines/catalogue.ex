@@ -84,13 +84,12 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
        "name" => "the input: letters, digits and _, at most 64, not starting with a digit",
        "path" => "optional: a JSON dot path inside it"
      },
-     "A parameter of the pipeline (read only): one the Call step that runs it passed, missing when not passed and outside a call; or, in a wrapper after its Continue, a wrapper parameter as the pipelines inside it wrote it, or its default."},
-    {"wrapper", %{in: :wrapper, name: "w"},
+     "A parameter of the pipeline (read only): one the Call step that runs it passed, missing when not passed and outside a call; or, in a wrapper after its Continue, an inner parameter as the pipelines inside it wrote it, or its default."},
+    {"outer", %{in: :outer, name: "w"},
      %{
-       "name" =>
-         "the wrapper parameter: letters, digits and _, at most 64, not starting with a digit"
+       "name" => "the parameter: letters, digits and _, at most 64, not starting with a digit"
      },
-     "A wrapper parameter of the wrappers around this pipeline (write only, by a To row or a step's target): each wrapper that declares it reads it as input after its Continue."}
+     "An Outer pipeline parameter: an inner parameter of the pipelines around this one (write only, by a To row or a step's target); each wrapper that declares it reads it as input after its Continue."}
   ]
 
   @doc "The plugins and the vocabulary: what `describe_pipelines` returns."
@@ -310,7 +309,7 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
       type: "input",
       operators: FlowCheck.var_operators(),
       keys: %{
-        "name" => "an input of the call the pipeline runs in, or a wrapper parameter",
+        "name" => "an input of the call the pipeline runs in, or an inner parameter",
         "path" => "optional: a JSON path inside the input",
         "value" => "compared as text; a JSON value as its JSON; absent when not passed"
       },
