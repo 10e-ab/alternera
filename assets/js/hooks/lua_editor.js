@@ -93,14 +93,18 @@ export default {
 
     // "code-editor:format" (a Format button's JS.dispatch to the textarea):
     // a JSON body template pretty-printed in the editor. The textarea's
-    // data-format-error names the element that says it could not be.
+    // data-format-error names the element that says it could not be; the
+    // next edit hides it again.
     this.onFormat = () => {
       if (!this.editor || !this.editor.format) return;
-      const formatted = this.editor.format();
-      const note = this.el.dataset.formatError && document.getElementById(this.el.dataset.formatError);
-      if (note) note.hidden = formatted;
+      this.showFormatError(!this.editor.format());
     };
     this.el.addEventListener("code-editor:format", this.onFormat);
+  },
+
+  showFormatError(shown) {
+    const note = this.el.dataset.formatError && document.getElementById(this.el.dataset.formatError);
+    if (note) note.hidden = !shown;
   },
 
   open(lib) {
@@ -118,6 +122,7 @@ export default {
       onChange: (doc) => {
         this.el.value = doc;
         this.dirty = true;
+        this.showFormatError(false);
         this.el.dispatchEvent(new Event("input", { bubbles: true }));
       },
       onCaret: (offset) => {

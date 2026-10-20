@@ -178,7 +178,15 @@ const placeholderTheme = EditorView.baseTheme({
   "&dark .cm-template-placeholder": { color: "#f9a8d4", backgroundColor: "rgba(131, 24, 67, 0.45)" },
 });
 
-const PLACEHOLDER_AT = /^(\$\{[^}\n]*\}|\{\{[^}\n]*\}\})/;
+// Sticky: matched at an index (`placeholderAt/2`), the text never sliced.
+const PLACEHOLDER_AT = /\$\{[^}\n]*\}|\{\{[^}\n]*\}\}/y;
+
+// The placeholder that starts at `i`, or null.
+function placeholderAt(text, i) {
+  PLACEHOLDER_AT.lastIndex = i;
+  const match = PLACEHOLDER_AT.exec(text);
+  return match ? match[0] : null;
+}
 
 // The template pretty-printed (two spaces), or null when it is not JSON
 // once its placeholders are set aside. Only the whitespace between tokens
@@ -203,10 +211,10 @@ export function formatJsonTemplate(text) {
       continue;
     }
 
-    const placeholder = PLACEHOLDER_AT.exec(text.slice(i));
+    const placeholder = placeholderAt(text, i);
     if (placeholder) {
-      out += placeholder[0];
-      i += placeholder[0].length;
+      out += placeholder;
+      i += placeholder.length;
       continue;
     }
 
@@ -258,10 +266,10 @@ function jsonTemplate(text) {
       continue;
     }
 
-    const placeholder = PLACEHOLDER_AT.exec(text.slice(i));
+    const placeholder = placeholderAt(text, i);
     if (placeholder) {
       probe += '"x"';
-      i += placeholder[0].length;
+      i += placeholder.length;
       continue;
     }
 
@@ -569,10 +577,12 @@ function create({ parent, doc, readOnly, fields, isDark, onChange, onCaret, labe
     // A JSON body template pretty-printed in place, as an edit of the
     // user's (it reaches the textarea and the server, and undo takes it
     // back); false, and nothing changed, when it is not JSON once its
-    // placeholders are set aside, or the editor is read only.
+    // placeholders are set aside, or the editor is read only. A blank body
+    // has nothing to format: true, and nothing changed.
     format() {
       if (view.state.readOnly) return false;
       const current = view.state.doc.toString();
+      if (current.trim() === "") return true;
       const formatted = formatJsonTemplate(current);
       if (formatted === null) return false;
       if (formatted !== current) {
