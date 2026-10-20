@@ -2734,7 +2734,9 @@ and `FlowCheck` refuses two placeholders with no text between them. The
 key then splits back into its parts one way only: `x:y` and `z` under
 `${header.a}:${header.b}` give `x%3Ay:z`, never the `x:y:z` that `x`
 and `y:z` would. Tenant variables are expanded in the literal text only,
-so a variable's value is never read as a placeholder.
+so a variable's value is never read as a placeholder; one that expands to
+nothing between two placeholders leaves the key unresolved, as does a
+value JSON cannot encode.
 `FlowCheck` refuses a placeholder outside the grammar and a secret
 reference, and warns when the key reads a variable no earlier node writes
 (`VarRefs.writes/1`).

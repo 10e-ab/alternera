@@ -144,9 +144,22 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKey do
       end
     end)
     |> case do
-      {:ok, parts} -> {:ok, Enum.reverse(parts)}
+      {:ok, parts} -> parts |> Enum.reverse() |> separated()
       :unresolved -> :unresolved
     end
+  end
+
+  # `error/1` refuses two placeholders with nothing between them; a tenant
+  # variable that expands to nothing can still leave them so. Such a key
+  # does not resolve: two requests could otherwise make the same one.
+  defp separated(parts) do
+    adjacent? =
+      parts
+      |> Enum.reject(&match?({:text, ""}, &1))
+      |> Enum.chunk_every(2, 1, :discard)
+      |> Enum.any?(&match?([{:placeholder, _}, {:placeholder, _}], &1))
+
+    if adjacent?, do: :unresolved, else: {:ok, parts}
   end
 
   # The characters a value may not hold as they are: the literal text's,
@@ -346,5 +359,12 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKey do
 
   defp text(nil), do: :error
   defp text(value) when is_binary(value), do: {:ok, value}
-  defp text(value), do: {:ok, Jason.encode!(value)}
+  # A value JSON cannot hold (a tuple, a struct without an encoder) does
+  # not resolve, so the container bypasses rather than fails.
+  defp text(value) do
+    case Jason.encode(value) do
+      {:ok, json} -> {:ok, json}
+      {:error, _reason} -> :error
+    end
+  end
 end

@@ -46,6 +46,23 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKeyTest do
     assert key("{{PREFIX}}:${path}", %{}, %{tenant_vars: scope}) == {:ok, "${method}:/r"}
   end
 
+  test "a tenant variable that expands to nothing between two parts leaves the key unresolved" do
+    scope = %{
+      tenant_id: "t",
+      environment: nil,
+      values: %{"EMPTY" => ""},
+      secret_keys: MapSet.new()
+    }
+
+    assert key("${header.a}{{EMPTY}}${header.b}", %{"a" => "x", "b" => "y"}, %{tenant_vars: scope}) ==
+             :unresolved
+  end
+
+  test "a value JSON cannot hold leaves the key unresolved" do
+    assert CacheKey.resolve("k:${var.v}", %{request: %{}, vars: %{"v" => {:a, :tuple}}}) ==
+             :unresolved
+  end
+
   test "two placeholders need text between them" do
     assert CacheKey.error("${header.a}${header.b}") =~ "text between them"
     assert CacheKey.error("${header.a}${header.b}:${path}") =~ "text between them"
