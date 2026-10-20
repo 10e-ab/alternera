@@ -43,8 +43,8 @@ defmodule ReactiveProxy.Pipelines.StepVars do
   def secret_mark, do: @secret_mark
 
   @doc "What a value from a secret store is recorded and shown as."
-  @spec secret_value() :: String.t()
-  def secret_value, do: @secret_value
+  @spec secret_placeholder() :: String.t()
+  def secret_placeholder, do: @secret_value
 
   @doc """
   The header marks in `term` (summaries, outcomes, lists of them): every

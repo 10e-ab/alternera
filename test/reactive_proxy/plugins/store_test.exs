@@ -429,7 +429,7 @@ defmodule ReactiveProxy.Plugins.StoreTest do
       %{steps: [redacted]} =
         StepVars.redact_summary(%{steps: [entry]}, nil)
 
-      secret = StepVars.secret_value()
+      secret = StepVars.secret_placeholder()
       assert redacted.vars == %{"tok" => secret, "other" => "plain"}
       assert redacted.outputs == %{"value" => secret, "found" => true}
     end
