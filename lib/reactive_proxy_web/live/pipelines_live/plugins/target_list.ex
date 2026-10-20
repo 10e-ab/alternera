@@ -265,13 +265,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TargetList do
 
     case {output_of(row, outputs), row["key"]} do
       {%{kind: :status}, _key} ->
-        only.(["vars", "wrapper"]) ++ status
+        only.(["vars", "outer"]) ++ status
 
       {%{kind: :headers}, key} when is_binary(key) and key != "" ->
-        only.(headers_kinds(side) ++ ["vars", "wrapper"])
+        only.(headers_kinds(side) ++ ["vars", "outer"])
 
       {%{kind: :headers}, _no_key} ->
-        only.(["vars", "wrapper"])
+        only.(["vars", "outer"])
 
       _body_or_value ->
         target_kinds ++ status

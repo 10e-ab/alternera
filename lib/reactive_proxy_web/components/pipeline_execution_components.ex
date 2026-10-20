@@ -2368,7 +2368,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       |> Enum.filter(&is_map/1)
       |> List.last()
 
-    case vars && with_wrapper(vars) do
+    case vars && with_outer(vars) do
       nil ->
         []
 
@@ -2381,37 +2381,37 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     end
   end
 
-  # The values the pipelines inside a wrapper wrote to its wrapper
+  # The values the pipelines inside a wrapper wrote to its inner
   # parameters are held in the variables under a key no variable can have
-  # (`Location.wrapper_key/0`, spec 059 FR-021, Q10): shown each as
-  # `wrapper.<name>`, never as a variable of that name; as `wrapper` when
+  # (`Location.outer_key/0`, spec 059 FR-021, Q10): shown each as
+  # `outer.<name>`, never as a variable of that name; as `outer` when
   # the record cut them short together.
   # A preview's step record holds them as JSON text.
-  defp with_wrapper(vars) do
-    case Map.pop(vars, Location.wrapper_key()) do
+  defp with_outer(vars) do
+    case Map.pop(vars, Location.outer_key()) do
       {nil, vars} ->
         vars
 
       {%{"$cut" => true} = cut, vars} ->
-        Map.put(vars, "wrapper", cut)
+        Map.put(vars, "outer", cut)
 
       {%{} = written, vars} ->
-        put_wrapper(vars, written)
+        put_outer(vars, written)
 
       {text, vars} when is_binary(text) ->
         case Jason.decode(text) do
-          {:ok, %{} = written} -> put_wrapper(vars, written)
-          _not_an_object -> Map.put(vars, "wrapper", text)
+          {:ok, %{} = written} -> put_outer(vars, written)
+          _not_an_object -> Map.put(vars, "outer", text)
         end
 
       {other, vars} ->
-        Map.put(vars, "wrapper", other)
+        Map.put(vars, "outer", other)
     end
   end
 
-  defp put_wrapper(vars, written) do
+  defp put_outer(vars, written) do
     Enum.reduce(written, vars, fn {name, value}, vars ->
-      Map.put(vars, "wrapper.#{name}", value)
+      Map.put(vars, "outer.#{name}", value)
     end)
   end
 

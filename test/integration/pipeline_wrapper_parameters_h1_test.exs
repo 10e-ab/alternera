@@ -1,13 +1,13 @@
 defmodule ReactiveProxy.Integration.PipelineWrapperParametersH1Test do
   @moduledoc """
-  A wrapper's wrapper parameters at the HTTP/1.1 reverse door (spec 059
+  A wrapper's inner parameters at the HTTP/1.1 reverse door (spec 059
   FR-021, FR-025, scenarios 10, 15 and 16, Q4, Q9, Q10): the health onion.
 
   `health` (priority 50, GET and a path ending in /health, Continue)
-  declares the wrapper parameter `health` (required, JSON) and reads
+  declares the inner parameter `health` (required, JSON) and reads
   `input.health` in its After into the header `x-health` (`missing` when
   it reads nothing). The endpoints at priority 100 fill it with a To row
-  to `{"in": "wrapper"}`, unless the request says `?skip`.
+  to `{"in": "outer"}`, unless the request says `?skip`.
 
     * An endpoint that filled it: the wrapper's After reads it (10), also
       through an `input` condition.
@@ -17,7 +17,7 @@ defmodule ReactiveProxy.Integration.PipelineWrapperParametersH1Test do
     * No endpoint pipeline (the site's upstream answers), or a catch-all
       that fills nothing: not checked, the value reads as missing (16,
       Q9).
-    * An optional wrapper parameter with a default reads as its default
+    * An optional inner parameter with a default reads as its default
       when the endpoint did not write it.
     * A Call to the wrapper skips its Continue, so nothing inside fills
       it: the called wrapper reads it as missing (it has no default).
@@ -47,7 +47,7 @@ defmodule ReactiveProxy.Integration.PipelineWrapperParametersH1Test do
   defp respond(id, status, body),
     do: %{"id" => id, "plugin" => "respond", "settings" => %{"status" => status, "body" => body}}
 
-  # Fills the wrapper parameter `health` with what `source` returns, unless
+  # Fills the inner parameter `health` with what `source` returns, unless
   # `?skip`.
   defp provide_unless_skip(source),
     do: %{
@@ -67,14 +67,14 @@ defmodule ReactiveProxy.Integration.PipelineWrapperParametersH1Test do
             "language" => "lua",
             "source" => source,
             "targets" => [
-              %{"output" => "body", "to" => %{"in" => "wrapper", "name" => "health"}}
+              %{"output" => "body", "to" => %{"in" => "outer", "name" => "health"}}
             ]
           }
         }
       ]
     }
 
-  @health [%{"name" => "health", "required" => true, "type" => "json", "kind" => "wrapper"}]
+  @health [%{"name" => "health", "required" => true, "type" => "json", "kind" => "inner"}]
 
   @read_health %{
     "id" => "health-status",
@@ -293,7 +293,7 @@ defmodule ReactiveProxy.Integration.PipelineWrapperParametersH1Test do
         %{
           "name" => "health",
           "type" => "json",
-          "kind" => "wrapper",
+          "kind" => "inner",
           "default" => ~s({"db":"assumed"})
         }
       ])
@@ -311,7 +311,7 @@ defmodule ReactiveProxy.Integration.PipelineWrapperParametersH1Test do
   end
 
   describe "a Call to the wrapper" do
-    test "skips its Continue: the called wrapper reads its wrapper parameter as missing", ctx do
+    test "skips its Continue: the called wrapper reads its inner parameter as missing", ctx do
       health = wrapper(ctx)
 
       add(ctx, %{

@@ -1001,12 +1001,12 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
 
   # The values the preview stands in for (spec 059): `inputs`, the
   # parameters a caller passes a pipeline another calls, and
-  # `wrapper_values`, what the pipelines inside a wrapper write to its
-  # wrapper parameters.
+  # `outer_values`, what the pipelines inside a wrapper write to its
+  # inner parameters.
   defp preview_inputs(arguments) do
-    case {Map.get(arguments, :inputs), Map.get(arguments, :wrapper_values)} do
+    case {Map.get(arguments, :inputs), Map.get(arguments, :outer_values)} do
       {nil, nil} -> nil
-      {call, written} -> %{start: %{}, inner: %{}, call: call, wrapper_values: written}
+      {call, written} -> %{start: %{}, inner: %{}, call: call, outer_values: written}
     end
   end
 

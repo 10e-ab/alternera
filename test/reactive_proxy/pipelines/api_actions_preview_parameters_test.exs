@@ -4,8 +4,8 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPreviewParametersTest do
   preview route) with the values a preview stands in for (spec 059
   FR-044): `inputs`, the parameters of a pipeline another calls, bound as
   a call binds them (a missing required one is `input_error`), and
-  `wrapper_values`, what the pipelines inside a wrapper write to its
-  wrapper parameters (spec 059 Q10), put in at its Continue and read by
+  `outer_values`, what the pipelines inside a wrapper write to its
+  inner parameters (spec 059 Q10), put in at its Continue and read by
   the wrapper as `input`, a default standing in for one not given.
   """
   use ReactiveProxy.DataCase, async: true
@@ -80,7 +80,7 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPreviewParametersTest do
       exchange_id: exchange.id,
       host_pattern: "preview.example.test",
       parameters: [
-        Map.merge(%{"name" => "health", "type" => "json", "kind" => "wrapper"}, parameter)
+        Map.merge(%{"name" => "health", "type" => "json", "kind" => "inner"}, parameter)
       ],
       implementation: [%{"id" => "next", "plugin" => "continue"}],
       after: [
@@ -98,20 +98,20 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPreviewParametersTest do
       ]
     }
 
-  test "wrapper_values: a wrapper's After reads the values given as input", %{
+  test "outer_values: a wrapper's After reads the values given as input", %{
     exchange: exchange,
     context: context
   } do
     args =
       exchange
       |> wrapper(%{})
-      |> Map.put(:wrapper_values, %{"health" => [%{"name" => "db", "ok" => true}]})
+      |> Map.put(:outer_values, %{"health" => [%{"name" => "db", "ok" => true}]})
 
     assert {:ok, result} = ApiActions.preview(args, context)
     assert result.response.after.headers["x-health"] == ~s([{"name":"db","ok":true}])
   end
 
-  test "wrapper_values: a wrapper parameter not given reads as its default", %{
+  test "outer_values: an inner parameter not given reads as its default", %{
     exchange: exchange,
     context: context
   } do

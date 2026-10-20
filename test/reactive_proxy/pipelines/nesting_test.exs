@@ -5,9 +5,9 @@ defmodule ReactiveProxy.Pipelines.NestingTest do
   (host patterns, methods, a literal or template path against a path
   condition) and calls the rest "may match"; a catch-all with no path
   condition inside a wrapper that has one is at most "may match".
-  `endpoint?/1` tells the pipelines that make the response; `fills/1`
-  and `wrapper_writes/2` the wrapper parameters a pipeline's To rows
-  write (`{"in": "wrapper"}`); `wrapper_parameters/1` the parameters of
+  `endpoint?/1` tells the pipelines that make the response; `outer_fills/1`
+  and `outer_writes/2` the inner parameters a pipeline's To rows
+  write (`{"in": "outer"}`); `inner_parameters/1` the parameters of
   kind `wrapper` a pipeline declares; `inner/2` and `wrappers/2` put them
   together in cascade order.
   """
@@ -45,7 +45,7 @@ defmodule ReactiveProxy.Pipelines.NestingTest do
   defp respond(id),
     do: [%{"id" => id, "plugin" => "respond", "settings" => %{"status" => 200, "body" => "ok"}}]
 
-  # A Script whose result goes to the wrapper parameter `<name>`.
+  # A Script whose result goes to the inner parameter `<name>`.
   defp fill(name),
     do: %{
       "id" => "fill-#{name}",
@@ -53,7 +53,7 @@ defmodule ReactiveProxy.Pipelines.NestingTest do
       "settings" => %{
         "language" => "lua",
         "source" => "return {ok = true}",
-        "targets" => [%{"output" => "body", "to" => %{"in" => "wrapper", "name" => name}}]
+        "targets" => [%{"output" => "body", "to" => %{"in" => "outer", "name" => name}}]
       }
     }
 
@@ -62,8 +62,8 @@ defmodule ReactiveProxy.Pipelines.NestingTest do
     do:
       pipeline("health", 50, [path("regex", "/health$"), method("GET")], @continue, %{
         parameters: [
-          %{"name" => "region", "kind" => "call"},
-          %{"name" => "health", "required" => true, "type" => "json", "kind" => "wrapper"}
+          %{"name" => "region", "kind" => "input"},
+          %{"name" => "health", "required" => true, "type" => "json", "kind" => "inner"}
         ]
       })
 
@@ -143,8 +143,8 @@ defmodule ReactiveProxy.Pipelines.NestingTest do
     end
   end
 
-  describe "fills/1 and wrapper_writes/2" do
-    test "the wrapper parameters a pipeline's To rows write, in any section and depth" do
+  describe "outer_fills/1 and outer_writes/2" do
+    test "the inner parameters a pipeline's To rows write, in any section and depth" do
       choice = %{
         "id" => "only-sometimes",
         "type" => "choice",
@@ -153,16 +153,16 @@ defmodule ReactiveProxy.Pipelines.NestingTest do
       }
 
       endpoint = %{pipeline("e", 100, [], respond("r")) | before: [choice, fill("timing")]}
-      assert Nesting.fills(endpoint) == ["health", "timing"]
-      assert Nesting.fills(pipeline("none", 100, [], respond("r"))) == []
+      assert Nesting.outer_fills(endpoint) == ["health", "timing"]
+      assert Nesting.outer_fills(pipeline("none", 100, [], respond("r"))) == []
 
-      assert Nesting.wrapper_writes(endpoint.before, :before) == [
+      assert Nesting.outer_writes(endpoint.before, :before) == [
                {"fill-health", ["health"]},
                {"fill-timing", ["timing"]}
              ]
     end
 
-    test "a write to a variable or a header is not a wrapper parameter" do
+    test "a write to a variable or a header is not an inner parameter" do
       step = %{
         "id" => "elsewhere",
         "plugin" => "script",
@@ -176,14 +176,14 @@ defmodule ReactiveProxy.Pipelines.NestingTest do
         }
       }
 
-      assert Nesting.wrapper_writes([step], :before) == []
+      assert Nesting.outer_writes([step], :before) == []
     end
   end
 
-  describe "wrapper_parameters/1" do
+  describe "inner_parameters/1" do
     test "only the parameters of kind wrapper, in order" do
-      assert [%{"name" => "health"}] = Nesting.wrapper_parameters(health_wrapper())
-      assert Nesting.wrapper_parameters(pipeline("none", 100, [])) == []
+      assert [%{"name" => "health"}] = Nesting.inner_parameters(health_wrapper())
+      assert Nesting.inner_parameters(pipeline("none", 100, [])) == []
     end
   end
 
@@ -228,14 +228,14 @@ defmodule ReactiveProxy.Pipelines.NestingTest do
          %{all: all} do
       inner = Nesting.inner(health_wrapper(), all)
 
-      assert Enum.map(inner, &{&1.pipeline.name, &1.class, &1.endpoint?, &1.fills}) == [
+      assert Enum.map(inner, &{&1.pipeline.name, &1.class, &1.endpoint?, &1.outer_fills}) == [
                {"orders-api · GET /health", :matches, true, ["health"]},
                {"stock-api · health", :may_match, true, []},
                {"not found", :may_match, true, []}
              ]
     end
 
-    test "wrappers/2: the pipelines before it with a Continue that can wrap it, with their wrapper parameters",
+    test "wrappers/2: the pipelines before it with a Continue that can wrap it, with their inner parameters",
          %{all: all} do
       orders = Enum.find(all, &(&1.name == "orders-api · GET /health"))
 

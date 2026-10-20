@@ -208,8 +208,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
   preview does not run: `start` are the variables the steps begin with,
   `inner` are merged in at a Continue whose response comes back, before
   After, as the pipelines inside it would have left them.
-  `wrapper_values` (name => value) are the values the pipelines inside a
-  wrapper write to its wrapper parameters (spec 059 Q10), put in with
+  `outer_values` (name => value) are the values the pipelines inside a
+  wrapper write to its inner parameters (spec 059 Q10), put in with
   `inner`; `call` (name => value) the inputs a caller passes, for a
   pipeline another calls: the preview then runs it as a Call runs it
   (`as_call/3`), so the values are bound as a call binds them (a failure
@@ -452,15 +452,15 @@ defmodule ReactiveProxy.Pipelines.Preview do
   end
 
   # The inner variables, with the values a wrapper's preview is given for
-  # what the pipelines inside it write to its wrapper parameters
-  # (`:inputs`' `wrapper_values`), held under the key the run holds them
-  # under (`Location.wrapper_key/0`).
+  # what the pipelines inside it write to its inner parameters
+  # (`:inputs`' `outer_values`), held under the key the run holds them
+  # under (`Location.outer_key/0`).
   defp inner_vars(inputs) do
     inner = Map.get(inputs, :inner) || %{}
 
-    case Map.get(inputs, :wrapper_values) do
+    case Map.get(inputs, :outer_values) do
       %{} = written when map_size(written) > 0 ->
-        key = Location.wrapper_key()
+        key = Location.outer_key()
         Map.update(inner, key, written, &Map.merge(&1 || %{}, written))
 
       _none ->

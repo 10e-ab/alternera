@@ -1,11 +1,11 @@
 defmodule ReactiveProxy.Mcp.PipelinesToolsWrapperParametersTest do
   @moduledoc """
-  The MCP tools and a wrapper's wrapper parameters (spec 059 FR-040,
+  The MCP tools and a wrapper's inner parameters (spec 059 FR-040,
   FR-044, Q10): `create_pipeline` takes them in `parameters` with kind
   `wrapper` (there is no `expects` argument any more); `get_pipeline`
   returns them and, for a wrapper, its endpoints classed matches or may
-  match with the wrapper parameters each fills, for an inner pipeline the
-  wrappers around it with their wrapper parameters; `match_test_pipelines`
+  match with the inner parameters each fills, for an inner pipeline the
+  wrappers around it with their inner parameters; `match_test_pipelines`
   says, for a sample request, which matched wrapper has which wrapper
   parameter and whether the endpoint that answers fills it;
   `validate_pipeline` returns the refusals keyed by section and node.
@@ -17,7 +17,7 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsWrapperParametersTest do
 
   @host "health.example.com"
   @continue %{"id" => "next", "plugin" => "continue"}
-  @health [%{"name" => "health", "required" => true, "type" => "json", "kind" => "wrapper"}]
+  @health [%{"name" => "health", "required" => true, "type" => "json", "kind" => "inner"}]
 
   setup do
     tenant = TestHelpers.create_tenant()
@@ -43,7 +43,7 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsWrapperParametersTest do
       "settings" => %{
         "language" => "lua",
         "source" => "return {ok = true}",
-        "targets" => [%{"output" => "body", "to" => %{"in" => "wrapper", "name" => name}}]
+        "targets" => [%{"output" => "body", "to" => %{"in" => "outer", "name" => name}}]
       }
     }
 
@@ -101,16 +101,16 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsWrapperParametersTest do
     %{wrapper: wrapper, orders: orders, stock: stock}
   end
 
-  test "create_pipeline stores wrapper parameters; the endpoint that does not fill one gets a warning",
+  test "create_pipeline stores inner parameters; the endpoint that does not fill one gets a warning",
        ctx do
     %{wrapper: wrapper, stock: stock} = onion(ctx)
 
-    assert [%{"name" => "health", "required" => true, "type" => "json", "kind" => "wrapper"}] =
+    assert [%{"name" => "health", "required" => true, "type" => "json", "kind" => "inner"}] =
              wrapper.parameters
 
     assert Enum.any?(
              stock.warnings,
-             &(&1 =~ "has a required wrapper parameter health" and &1 =~ wrapper.id)
+             &(&1 =~ "has a required inner parameter health" and &1 =~ wrapper.id)
            )
   end
 
@@ -141,7 +141,7 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsWrapperParametersTest do
            ]
   end
 
-  test "get_pipeline on an endpoint lists the wrappers around it with their wrapper parameters",
+  test "get_pipeline on an endpoint lists the wrappers around it with their inner parameters",
        ctx do
     %{wrapper: wrapper, orders: orders} = onion(ctx)
 
@@ -151,10 +151,10 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsWrapperParametersTest do
              got.wrappers
 
     assert id == wrapper.id
-    assert [%{"name" => "health", "kind" => "wrapper"}] = parameters
+    assert [%{"name" => "health", "kind" => "inner"}] = parameters
   end
 
-  test "match_test_pipelines says which wrapper has which wrapper parameter and whether the endpoint fills it",
+  test "match_test_pipelines says which wrapper has which inner parameter and whether the endpoint fills it",
        ctx do
     %{wrapper: wrapper, orders: orders, stock: stock} = onion(ctx)
 
@@ -165,7 +165,7 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsWrapperParametersTest do
       {:ok, result} =
         run(:match_test_pipelines, %{method: "GET", url: "http://#{@host}#{path}"}, ctx)
 
-      assert [parameter] = result.wrapper_parameters
+      assert [parameter] = result.inner_parameters
 
       refute Map.has_key?(result, :expectations)
       assert parameter.wrapper_id == wrapper.id
@@ -197,6 +197,6 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsWrapperParametersTest do
 
     refute result.valid
     assert [%{section: "before", node: "fill-helth", message: message}] = result.errors
-    assert message =~ "no pipeline that may wrap this one has a wrapper parameter helth"
+    assert message =~ "no pipeline that may wrap this one has an inner parameter helth"
   end
 end

@@ -100,7 +100,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
   ]
 
   # The node types that read the response, which the request side has not
-  # got. A wrapper reads its wrapper parameters with the Input type.
+  # got. A wrapper reads its inner parameters with the Input type.
   @response_types ~w(response_status response_header)
 
   # Types a stored condition can carry that no picker offers under this

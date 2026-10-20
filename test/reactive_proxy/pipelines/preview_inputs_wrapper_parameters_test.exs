@@ -1,8 +1,8 @@
 defmodule ReactiveProxy.Pipelines.PreviewInputsWrapperParametersTest do
   @moduledoc """
   `PreviewInputs` and `VarRefs` with the values the pipelines inside a
-  wrapper wrote to its wrapper parameters (spec 059 FR-027, Q10), held in
-  the variables under `Location.wrapper_key/0`: never listed or read as a
+  wrapper wrote to its inner parameters (spec 059 FR-027, Q10), held in
+  the variables under `Location.outer_key/0`: never listed or read as a
   variable; in the inner group one input per value, `wrapper.<name>`, put
   back under the key by `values/2`, an edit included.
   """
@@ -12,7 +12,7 @@ defmodule ReactiveProxy.Pipelines.PreviewInputsWrapperParametersTest do
   alias ReactiveProxy.Pipelines.VarRefs
   alias ReactiveProxy.Plugins.Location
 
-  @key Location.wrapper_key()
+  @key Location.outer_key()
 
   defp execution(pipeline_id, order, steps, priority) do
     %{
@@ -45,14 +45,14 @@ defmodule ReactiveProxy.Pipelines.PreviewInputsWrapperParametersTest do
   test "the inner group lists each written value as wrapper.<name>" do
     inputs = PreviewInputs.of_executions(cascade(), "own", 50)
 
-    assert Enum.map(inputs.inner, & &1.name) == ["visit", "wrapper.health", "wrapper.region"]
+    assert Enum.map(inputs.inner, & &1.name) == ["visit", "outer.health", "outer.region"]
     refute Enum.any?(inputs.inner ++ inputs.start, &(&1.name == @key))
 
-    assert %{wrapper: "region", value: %{"name" => "eu"}, state: :ok} =
-             Enum.find(inputs.inner, &(&1.name == "wrapper.region"))
+    assert %{outer: "region", value: %{"name" => "eu"}, state: :ok} =
+             Enum.find(inputs.inner, &(&1.name == "outer.region"))
   end
 
-  test "an outer pipeline's wrapper parameter values are not inputs at the start" do
+  test "an outer pipeline's inner parameter values are not inputs at the start" do
     executions = [
       execution("outer", 0, [step("before/0", %{"a" => 1, @key => %{"x" => 1}})], 10),
       execution("own", 1, [], 50)
@@ -71,7 +71,7 @@ defmodule ReactiveProxy.Pipelines.PreviewInputsWrapperParametersTest do
            }
 
     edited =
-      PreviewInputs.values(inputs, %{inner: %{"wrapper.health" => "down", "visit" => "v-2"}})
+      PreviewInputs.values(inputs, %{inner: %{"outer.health" => "down", "visit" => "v-2"}})
 
     assert edited.inner == %{
              "visit" => "v-2",
@@ -79,7 +79,7 @@ defmodule ReactiveProxy.Pipelines.PreviewInputsWrapperParametersTest do
            }
   end
 
-  test "wrapper parameter values cut short together are one input, not put in" do
+  test "inner parameter values cut short together are one input, not put in" do
     executions = [
       execution("own", 0, [], 50),
       execution("inner", 1, [step("before/0", %{@key => %{"$cut" => true, "bytes" => 9}})], 100)
@@ -88,7 +88,7 @@ defmodule ReactiveProxy.Pipelines.PreviewInputsWrapperParametersTest do
     inputs =
       executions |> PreviewInputs.of_executions("own", 50) |> PreviewInputs.with_states(nil)
 
-    assert [%{name: "wrapper", state: :cut}] = inputs.inner
+    assert [%{name: "outer", state: :cut}] = inputs.inner
     assert PreviewInputs.values(inputs).inner == %{}
   end
 

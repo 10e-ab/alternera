@@ -28,7 +28,7 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
   set `steps_unknown`: the script may read any step's output. It does not
   make the result `unknown`: reading a step output reads no body.
   `input.<name>` and `input["<name>"]`, an input of a called pipeline
-  (`Pipelines.CallInputs`) or a wrapper's wrapper parameter, are
+  (`Pipelines.CallInputs`) or a wrapper's inner parameter, are
   recorded as `"input.<name>"`.
 
   The result is plain data, part of the step's prepared settings: the

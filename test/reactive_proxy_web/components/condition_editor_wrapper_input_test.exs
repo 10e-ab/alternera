@@ -1,6 +1,6 @@
 defmodule ReactiveProxyWeb.Components.ConditionEditorWrapperInputTest do
   @moduledoc """
-  A wrapper reads its wrapper parameters with the `input` condition of a
+  A wrapper reads its inner parameters with the `input` condition of a
   branch or catch (`ConditionEditor`, spec 059 Q10): the `provided` type
   is gone, and `input` is offered on every side, the response side
   included.

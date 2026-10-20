@@ -5,14 +5,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.WrapperParametersPanelTest do
 
     * a row's Kind select offers Call and, on a wrapper (its
       Implementation a Continue), Wrapper; a wrapper row is stored with
-      `"kind" => "wrapper"` and may keep a default;
+      `"kind" => "inner"` and may keep a default;
     * on a pipeline with no Continue the select offers Call only, a
       wrapper row stays shown, and save refuses it under the panel;
     * on a wrapper, the endpoints inside it (`Pipelines.Nesting.inner/2`),
       each classed matches or may match, and whether it fills each
-      wrapper parameter;
+      inner parameter;
     * on any pipeline, the wrappers around it (`Nesting.wrappers/2`) with
-      their wrapper parameters and whether this pipeline fills each.
+      their inner parameters and whether this pipeline fills each.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
@@ -29,7 +29,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.WrapperParametersPanelTest do
       "name" => "health",
       "required" => true,
       "type" => "json",
-      "kind" => "wrapper",
+      "kind" => "inner",
       "description" => ""
     }
   ]
@@ -57,7 +57,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.WrapperParametersPanelTest do
   defp respond(id),
     do: %{"id" => id, "plugin" => "respond", "settings" => %{"status" => 200, "body" => "ok"}}
 
-  # A Script whose result goes to the wrapper parameter `name`.
+  # A Script whose result goes to the inner parameter `name`.
   defp fill(name),
     do: %{
       "id" => "fill-#{name}",
@@ -65,7 +65,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.WrapperParametersPanelTest do
       "settings" => %{
         "language" => "lua",
         "source" => "return {ok = true}",
-        "targets" => [%{"output" => "body", "to" => %{"in" => "wrapper", "name" => name}}]
+        "targets" => [%{"output" => "body", "to" => %{"in" => "outer", "name" => name}}]
       }
     }
 
@@ -133,26 +133,40 @@ defmodule ReactiveProxyWeb.PipelinesLive.WrapperParametersPanelTest do
       pipeline = wrapper(tenant, [])
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-      assert has_element?(view, "#pipeline-parameters-kinds", "A Wrapper parameter is filled")
+      assert has_element?(
+               view,
+               "#pipeline-parameters-kinds",
+               "A parameter from the inner pipelines is filled"
+             )
 
       view |> element("#pipeline-parameters-add") |> render_click()
       view |> element("#pipeline-parameters-add") |> render_click()
 
-      # A new row is a call parameter.
-      assert has_element?(view, "#pipeline-parameter-0-kind option[value='call'][selected]")
-      assert has_element?(view, "#pipeline-parameter-0-kind option[value='wrapper']")
+      # A new row is an input parameter; the kinds are named for who fills
+      # them (spec 063 D21).
+      assert has_element?(
+               view,
+               "#pipeline-parameter-0-kind option[value='input'][selected]",
+               "From the caller"
+             )
+
+      assert has_element?(
+               view,
+               "#pipeline-parameter-0-kind option[value='inner']",
+               "From the inner pipelines"
+             )
 
       set_field(view, 0, "name", "health")
-      set_field(view, 0, "kind", "wrapper")
+      set_field(view, 0, "kind", "inner")
       set_field(view, 0, "type", "json")
       set_field(view, 0, "required", "true")
       set_field(view, 0, "description", "the upstream's health")
       set_field(view, 1, "name", "region")
-      set_field(view, 1, "kind", "wrapper")
+      set_field(view, 1, "kind", "inner")
       set_field(view, 1, "default", "eu")
 
-      assert has_element?(view, "#pipeline-parameter-0-kind option[value='wrapper'][selected]")
-      # A wrapper parameter keeps a default field.
+      assert has_element?(view, "#pipeline-parameter-0-kind option[value='inner'][selected]")
+      # An inner parameter keeps a default field.
       assert has_element?(view, "#pipeline-parameter-1-default[value='eu']")
 
       save(view, pipeline)
@@ -162,14 +176,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.WrapperParametersPanelTest do
                  "name" => "health",
                  "required" => true,
                  "type" => "json",
-                 "kind" => "wrapper",
+                 "kind" => "inner",
                  "description" => "the upstream's health"
                },
                %{
                  "name" => "region",
                  "required" => false,
                  "type" => "text",
-                 "kind" => "wrapper",
+                 "kind" => "inner",
                  "default" => "eu",
                  "description" => ""
                }
@@ -182,14 +196,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.WrapperParametersPanelTest do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       view |> element("#pipeline-parameters-add") |> render_click()
-      assert has_element?(view, "#pipeline-parameter-0-kind option[value='call'][selected]")
-      refute has_element?(view, "#pipeline-parameter-0-kind option[value='wrapper']")
+      assert has_element?(view, "#pipeline-parameter-0-kind option[value='input'][selected]")
+      refute has_element?(view, "#pipeline-parameter-0-kind option[value='inner']")
 
       # A wrapper row on a pipeline with no Continue (another client's
       # edit, or one left from before the Implementation changed).
       set_field(view, 0, "name", "health")
-      set_field(view, 0, "kind", "wrapper")
-      assert has_element?(view, "#pipeline-parameter-0-kind option[value='wrapper'][selected]")
+      set_field(view, 0, "kind", "inner")
+      assert has_element?(view, "#pipeline-parameter-0-kind option[value='inner'][selected]")
 
       save(view, pipeline)
 
@@ -199,7 +213,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.WrapperParametersPanelTest do
   end
 
   describe "Declare from the steps" do
-    test "on a wrapper, a name read only after the Continue is declared a wrapper parameter",
+    test "on a wrapper, a name read only after the Continue is declared an inner parameter",
          %{conn: conn, tenant: tenant} do
       reads = fn id, name ->
         %{
@@ -241,7 +255,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.WrapperParametersPanelTest do
           {name, kind}
         end
 
-      assert kinds == %{"health" => "wrapper", "region" => "call"}
+      assert kinds == %{"health" => "inner", "region" => "input"}
     end
   end
 

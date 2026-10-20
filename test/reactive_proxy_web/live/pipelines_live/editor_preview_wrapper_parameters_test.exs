@@ -1,9 +1,9 @@
 defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
   @moduledoc """
-  The editor of a wrapper whose inner pipeline filled a wrapper parameter
+  The editor of a wrapper whose inner pipeline filled an inner parameter
   on the previewed exchange (spec 059 FR-027, Q10): the preview's Inputs
   block lists it in the inner group as `wrapper.<name>`, never the
-  reserved key the values are held under (`Location.wrapper_key/0`) as a
+  reserved key the values are held under (`Location.outer_key/0`) as a
   variable; the preview runs After with it (read as `input.<name>`), and
   with what is typed over it; a step's variables show it as
   `wrapper.<name>` too; the Reads variables line does not name the
@@ -44,7 +44,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
     wrapper =
       create(tenant, 50, %{
         parameters: [
-          %{"name" => "health", "required" => false, "type" => "text", "kind" => "wrapper"}
+          %{"name" => "health", "required" => false, "type" => "text", "kind" => "inner"}
         ],
         implementation: [%{"id" => "continue", "plugin" => "continue", "settings" => %{}}],
         after: [
@@ -62,7 +62,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
       create(tenant, 100, %{
         before: [
           script("check", "return 'up'", %{
-            "target" => %{"in" => "wrapper", "name" => "health"}
+            "target" => %{"in" => "outer", "name" => "health"}
           })
         ],
         implementation: [
@@ -80,7 +80,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
       %{
         "path" => "before/0",
         "outcome" => "applied",
-        "vars" => %{"visit" => "v-1", "@wrapper" => %{"health" => "up"}}
+        "vars" => %{"visit" => "v-1", "@outer" => %{"health" => "up"}}
       }
     ])
 
@@ -134,17 +134,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
     view
   end
 
-  test "the inner group lists the wrapper parameter by its name, not the reserved key", ctx do
+  test "the inner group lists the inner parameter by its name, not the reserved key", ctx do
     view = open(ctx)
 
     assert has_element?(view, "#pipeline-preview-input-inner-visit-value[value='v-1']")
-    assert has_element?(view, "#pipeline-preview-input-inner-wrapper-health-value[value='up']")
-    assert has_element?(view, "#pipeline-preview-input-inner-wrapper-health", "wrapper.health")
+    assert has_element?(view, "#pipeline-preview-input-inner-outer-health-value[value='up']")
+    assert has_element?(view, "#pipeline-preview-input-inner-outer-health", "outer.health")
     refute has_element?(view, "[id*='@wrapper']")
-    refute render(view) =~ "@wrapper"
+    refute render(view) =~ "@outer"
   end
 
-  test "the preview runs After with the wrapper parameter, and with what is typed over it",
+  test "the preview runs After with the inner parameter, and with what is typed over it",
        ctx do
     view = open(ctx)
 
@@ -153,19 +153,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
 
     view
     |> form("#pipeline-preview-inputs-form", %{
-      "inputs" => %{"inner" => %{"wrapper.health" => "down"}}
+      "inputs" => %{"inner" => %{"outer.health" => "down"}}
     })
     |> render_change()
 
-    assert has_element?(view, "#pipeline-preview-input-inner-wrapper-health[data-edited='true']")
+    assert has_element?(view, "#pipeline-preview-input-inner-outer-health[data-edited='true']")
     assert has_element?(view, "#pipeline-preview", "down")
-    refute render(view) =~ "@wrapper"
+    refute render(view) =~ "@outer"
   end
 
-  test "a step's variables in the preview show the wrapper parameter by its name", ctx do
+  test "a step's variables in the preview show the inner parameter by its name", ctx do
     view = open(ctx)
 
-    assert has_element?(view, "#pipeline-preview [data-var='wrapper.health']", "up")
+    assert has_element?(view, "#pipeline-preview [data-var='outer.health']", "up")
     refute has_element?(view, "#pipeline-preview [data-var='@wrapper']")
   end
 

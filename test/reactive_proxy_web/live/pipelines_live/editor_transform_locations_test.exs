@@ -113,11 +113,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTransformLocationsTest do
              "#pipeline-step-before-0-loc-target-in option[selected][value='request_body']"
            )
 
-    # A path parameter is read only (spec 056 S3); a wrapper parameter is
+    # A path parameter is read only (spec 056 S3); an inner parameter is
     # written only, on every side (spec 059 Q10).
     assert kind_options(view, "source") == ~w(query request_headers request_body vars path)
 
-    assert kind_options(view, "target") == ~w(query request_headers request_body vars wrapper)
+    assert kind_options(view, "target") == ~w(query request_headers request_body vars outer)
   end
 
   test "a picked source and target are stored; the default is not", %{
@@ -202,12 +202,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTransformLocationsTest do
     {outputs, places} =
       view |> kind_options("source", card) |> Enum.split_with(&String.starts_with?(&1, "steps:"))
 
-    # Every kind but the wrapper parameter, which is written only.
+    # Every kind but the inner parameter, which is written only.
     assert length(places) == 7
     # The pivot before it leaves its outputs to read (`Pipelines.StepOutputs`).
     assert outputs != []
 
     assert kind_options(view, "target", card) ==
-             ~w(response_headers response_body vars wrapper)
+             ~w(response_headers response_body vars outer)
   end
 end

@@ -22,17 +22,17 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
     :body_max_bytes,
     :deadline_ms,
     :directives,
-    :fills,
     :flow,
     :id,
+    :inner_parameters,
     :name,
     :on_error,
+    :outer_fills,
     :over_limit,
     :priority,
     :result,
     :step_outcomes,
-    :tenant_id,
-    :wrapper_parameters
+    :tenant_id
   ]
 
   setup do
@@ -72,12 +72,12 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
     }
   end
 
-  test "a compiled wrapper carries its wrapper parameters and an endpoint what it fills (spec 059 Q10)" do
+  test "a compiled wrapper carries its inner parameters and an endpoint what it fills (spec 059 Q10)" do
     tenant = Ecto.UUID.generate()
-    call = %{"name" => "region", "required" => false, "type" => "text", "kind" => "call"}
+    call = %{"name" => "region", "required" => false, "type" => "text", "kind" => "input"}
 
-    wrapper_parameters = [
-      %{"name" => "health", "required" => true, "type" => "json", "kind" => "wrapper"}
+    inner_parameters = [
+      %{"name" => "health", "required" => true, "type" => "json", "kind" => "inner"}
     ]
 
     wrapper =
@@ -87,7 +87,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
         "name" => "wrapper",
         "priority" => 5,
         "before" => [],
-        "parameters" => [call | wrapper_parameters],
+        "parameters" => [call | inner_parameters],
         "implementation" => [%{"id" => "next", "plugin" => "continue"}]
       })
 
@@ -97,7 +97,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
       "settings" => %{
         "language" => "lua",
         "source" => "return {ok = true}",
-        "targets" => [%{"output" => "body", "to" => %{"in" => "wrapper", "name" => "health"}}]
+        "targets" => [%{"output" => "body", "to" => %{"in" => "outer", "name" => "health"}}]
       }
     }
 
@@ -108,10 +108,10 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
 
     {_request, [outer, inner]} = result.module_name.evaluate_cascade(request())
 
-    assert outer.wrapper_parameters == wrapper_parameters
-    assert outer.fills == []
-    assert inner.wrapper_parameters == []
-    assert inner.fills == ["health"]
+    assert outer.inner_parameters == inner_parameters
+    assert outer.outer_fills == []
+    assert inner.inner_parameters == []
+    assert inner.outer_fills == ["health"]
     refute Map.has_key?(outer, :expects)
     refute Map.has_key?(inner, :provides)
   end

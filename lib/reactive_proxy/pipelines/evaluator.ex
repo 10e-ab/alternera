@@ -762,10 +762,10 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
       step_outcomes: get_pipeline_field(pipeline_map, :step_outcomes, []),
       result: get_pipeline_field(pipeline_map, :result),
       body_conditions: get_pipeline_field(pipeline_map, :body_conditions, false),
-      # Spec 059 Q10: an older payload has no wrapper parameters and fills
+      # Spec 059 Q10, spec 063: an older payload has no inner parameters and fills
       # none, so none is checked or read until the tenant recompiles.
-      wrapper_parameters: get_pipeline_field(pipeline_map, :wrapper_parameters, []),
-      fills: get_pipeline_field(pipeline_map, :fills, [])
+      inner_parameters: get_pipeline_field(pipeline_map, :inner_parameters, []),
+      outer_fills: get_pipeline_field(pipeline_map, :outer_fills, [])
     }
   end
 

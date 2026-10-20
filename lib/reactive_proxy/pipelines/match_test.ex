@@ -53,7 +53,7 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
               steps: [map()]
             }
           ],
-          wrapper_parameters: [map()]
+          inner_parameters: [map()]
         }
 
   @doc """
@@ -82,29 +82,29 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
          matched: if(pipeline_id, do: Enum.any?(pipelines, &(&1.id == to_string(pipeline_id)))),
          allowed_methods: allowed_methods(built, transformed),
          pipelines: pipelines,
-         wrapper_parameters: wrapper_parameters(applied)
+         inner_parameters: inner_parameters(applied)
        }}
     end
   end
 
-  # For each matched wrapper's wrapper parameter (spec 059 part 2, Q10):
+  # For each matched wrapper's inner parameter (spec 059 part 2, Q10):
   # whether the endpoint the request reaches, the innermost matched
   # pipeline when its Implementation is its own steps or an Upstream, fills
   # it (its To rows write it). The request side only: whether a step that
   # writes it runs on this request is the run time's to say.
-  defp wrapper_parameters(applied) do
+  defp inner_parameters(applied) do
     endpoint =
       case List.last(applied) do
         nil -> nil
         last -> if implementation_kind(last) == :continues, do: nil, else: last
       end
 
-    fills = (endpoint && Map.get(endpoint, :fills)) || []
+    fills = (endpoint && Map.get(endpoint, :outer_fills)) || []
 
     for wrapper <- applied,
         wrapper != endpoint,
         implementation_kind(wrapper) == :continues,
-        entry <- Nesting.wrapper_parameters(wrapper) do
+        entry <- Nesting.inner_parameters(wrapper) do
       Map.merge(
         %{
           wrapper_id: wrapper |> Map.get(:id) |> to_string(),

@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Editing.WrapperParametersDraftTest do
   @moduledoc """
-  A wrapper's wrapper parameters (spec 059 part 2, Q10) in an editing
+  A wrapper's inner parameters (spec 059 part 2, Q10) in an editing
   session: they are declared parameters of kind `wrapper`, held under
   `"parameters"` with the call ones and replaced whole by
   `set_parameters`. The document has no `"expects"` and there is no
@@ -16,7 +16,7 @@ defmodule ReactiveProxy.Editing.WrapperParametersDraftTest do
       "name" => "health",
       "required" => true,
       "type" => "json",
-      "kind" => "wrapper",
+      "kind" => "inner",
       "description" => ""
     }
   ]
@@ -26,7 +26,7 @@ defmodule ReactiveProxy.Editing.WrapperParametersDraftTest do
     refute Map.has_key?(Document.to_stored(Document.new(%{"name" => "w"})), :expects)
   end
 
-  test "a stored pipeline's wrapper parameters are in its parameters" do
+  test "a stored pipeline's inner parameters are in its parameters" do
     doc = Document.from_stored(%{name: "w", parameters: @health})
     assert doc["parameters"] == @health
   end
@@ -44,7 +44,7 @@ defmodule ReactiveProxy.Editing.WrapperParametersDraftTest do
     assert message =~ "set_expects"
   end
 
-  test "the diff sends set_parameters for a changed wrapper parameter, never set_expects" do
+  test "the diff sends set_parameters for a changed inner parameter, never set_expects" do
     doc = Document.new(%{"name" => "w"})
     %{ops: ops} = Diff.diff(doc, Map.put(doc, "parameters", @health))
 

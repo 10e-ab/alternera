@@ -5,7 +5,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.CallEditorParametersTest do
   required first, each with its default as the placeholder and its
   description as the hint; a stored input row has "Leave out when empty",
   stored as `"omit_empty": true`; an undeclared callee keeps the inferred
-  list (056 S4); a wrapper parameter (spec 059 Q10) is no field.
+  list (056 S4); an inner parameter (spec 059 Q10) is no field.
   """
 
   use ReactiveProxyWeb.ConnCase, async: true
@@ -142,14 +142,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.CallEditorParametersTest do
     refute has_element?(view, "##{@card}-input-lang-unread")
   end
 
-  test "a callee's wrapper parameters are no fields: the pipelines inside it fill them",
+  test "a callee's inner parameters are no fields: the pipelines inside it fill them",
        %{conn: conn, tenant: tenant} do
     callee =
       create_pipeline(tenant, "Wrapper", %{
         after: [stamp("${input.name} ${input.health}")],
         parameters: [
           %{"name" => "name", "required" => true},
-          %{"name" => "health", "kind" => "wrapper", "type" => "json"}
+          %{"name" => "health", "kind" => "inner", "type" => "json"}
         ]
       })
 

@@ -281,11 +281,11 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       # (`BodyRewrite.hold_cap/3`); nil keeps the tenant's cap.
       body_max_bytes: pipeline["body_max_bytes"],
       over_limit: pipeline["over_limit"] || "refuse",
-      # Its wrapper parameters, which the pipelines inside it fill and it
-      # reads as `input` after its Continue, and the wrapper parameters
+      # Its inner parameters, which the pipelines inside it fill and it
+      # reads as `input` after its Continue, and the inner parameters
       # this one fills (`Runner`'s check, spec 059 FR-025, Q10).
-      wrapper_parameters: Declarations.wrapper_parameters(pipeline["parameters"]),
-      fills: Nesting.fills(pipeline),
+      inner_parameters: Declarations.inner_parameters(pipeline["parameters"]),
+      outer_fills: Nesting.outer_fills(pipeline),
       # Whether the pipeline reads the request body, so a codec that matched
       # with the body assumed knows from the fired pipelines alone whether the
       # body decides (`Pipelines.BodyMatch`).

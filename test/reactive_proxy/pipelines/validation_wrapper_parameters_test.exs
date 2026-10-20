@@ -1,25 +1,25 @@
 defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
   @moduledoc """
-  The save checks for a wrapper's wrapper parameters (spec 059 FR-020 to
+  The save checks for a wrapper's inner parameters (spec 059 FR-020 to
   FR-024, scenarios 11 to 14 and 17, Q10), through `Pipelines.Validation`
   as the editor, the JSON:API and the MCP tools reach them:
 
     * the declaration (`parameters` entries of kind `wrapper`): only on a
       pipeline whose Implementation is a Continue; a default is allowed;
-    * the wrapper reads a wrapper parameter as `input.<name>` only after
+    * the wrapper reads an inner parameter as `input.<name>` only after
       its Continue, and only the names it declares (scenario 11); a call
       parameter is still read anywhere;
-    * an inner pipeline may write (`{"in": "wrapper"}`) only a name some
+    * an inner pipeline may write (`{"in": "outer"}`) only a name some
       wrapper that matches or may match it declares (scenario 14), and
       not from a step that runs after the response head reached the
       wrapper (scenario 17);
-    * a Call passing a wrapper parameter of its callee is refused: the
+    * a Call passing an inner parameter of its callee is refused: the
       pipelines inside the callee fill it, not a caller;
     * warnings: a wrapper names each endpoint that matches and does not
-      fill a required wrapper parameter (scenario 13), an endpoint each
+      fill a required inner parameter (scenario 13), an endpoint each
       wrapper that matches it and has a required one it does not fill
       (scenario 12); "may match" is not warned about (Q5, Q9);
-    * a wrapper with no wrapper parameters behaves as before (FR-026).
+    * a wrapper with no inner parameters behaves as before (FR-026).
   """
   use ReactiveProxy.DataCase, async: true
 
@@ -29,7 +29,7 @@ defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
 
   @host "health.example.com"
   @continue %{"id" => "next", "plugin" => "continue"}
-  @health [%{"name" => "health", "required" => true, "type" => "json", "kind" => "wrapper"}]
+  @health [%{"name" => "health", "required" => true, "type" => "json", "kind" => "inner"}]
 
   setup do
     tenant = ReactiveProxy.TestHelpers.create_tenant()
@@ -44,7 +44,7 @@ defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
   defp respond(id),
     do: %{"id" => id, "plugin" => "respond", "settings" => %{"status" => 200, "body" => "ok"}}
 
-  # A Script whose result goes to the wrapper parameter `<name>`.
+  # A Script whose result goes to the inner parameter `<name>`.
   defp fill(name, id \\ nil),
     do: %{
       "id" => id || "fill-#{name}",
@@ -52,7 +52,7 @@ defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
       "settings" => %{
         "language" => "lua",
         "source" => "return {ok = true}",
-        "targets" => [%{"output" => "body", "to" => %{"in" => "wrapper", "name" => name}}]
+        "targets" => [%{"output" => "body", "to" => %{"in" => "outer", "name" => name}}]
       }
     }
 
@@ -122,7 +122,7 @@ defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
                  "name" => "health",
                  "required" => true,
                  "type" => "json",
-                 "kind" => "wrapper"
+                 "kind" => "inner"
                }
              ] = wrapper(t).parameters
     end
@@ -139,17 +139,17 @@ defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
       assert Enum.any?(
                result.errors,
                &(&1.field == "parameters" and
-                   &1.message =~ "wrapper parameter(s) health: only a pipeline whose " and
+                   &1.message =~ "inner parameter(s) health: only a pipeline whose " and
                    &1.message =~ "Continue")
              )
     end
 
-    test "a wrapper parameter may take a default", %{tenant_id: t} do
+    test "an inner parameter may take a default", %{tenant_id: t} do
       result =
         Validation.validate(
           %{
             parameters: [
-              %{"name" => "health", "type" => "json", "kind" => "wrapper", "default" => "[]"}
+              %{"name" => "health", "type" => "json", "kind" => "inner", "default" => "[]"}
             ]
           },
           tenant_id: t,
@@ -187,12 +187,12 @@ defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
       assert Enum.any?(
                result.errors,
                &(&1.node == "early" and
-                   &1.message =~ "reads wrapper parameter health before the pipelines inside" and
+                   &1.message =~ "reads inner parameter health before the pipelines inside" and
                    &1.message =~ "once they have answered")
              )
     end
 
-    test "reading a wrapper parameter is no uncalled input: no pipeline needs to call it", %{
+    test "reading an inner parameter is no uncalled input: no pipeline needs to call it", %{
       tenant_id: t
     } do
       result =
@@ -202,7 +202,7 @@ defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
       refute Enum.any?(result.warnings, &(&1 =~ "no pipeline calls this one"))
     end
 
-    test "a call parameter is read before the Continue as before", %{tenant_id: t} do
+    test "an input parameter is read before the Continue as before", %{tenant_id: t} do
       parameters = @health ++ [%{"name" => "region", "default" => "eu"}]
 
       result =
@@ -215,7 +215,7 @@ defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
       assert result.valid
     end
 
-    test "a wrapper with no wrapper parameters keeps variables as the channel (FR-026)", %{
+    test "a wrapper with no inner parameters keeps variables as the channel (FR-026)", %{
       tenant_id: t
     } do
       read_var = %{
@@ -254,11 +254,11 @@ defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
       assert error.node == "fill-helth"
 
       assert error.message =~
-               "no pipeline that may wrap this one has a wrapper parameter helth, so nothing reads it"
+               "no pipeline that may wrap this one has an inner parameter helth, so nothing reads it"
     end
 
-    test "a call parameter of a wrapper is not a name to write", %{tenant_id: t} do
-      wrapper(t, %{parameters: [%{"name" => "health", "kind" => "call"}], after: []})
+    test "an input parameter of a wrapper is not a name to write", %{tenant_id: t} do
+      wrapper(t, %{parameters: [%{"name" => "health", "kind" => "input"}], after: []})
 
       result =
         Validation.validate(
@@ -267,7 +267,7 @@ defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
         )
 
       refute result.valid
-      assert Enum.any?(result.errors, &(&1.message =~ "has a wrapper parameter health"))
+      assert Enum.any?(result.errors, &(&1.message =~ "has an inner parameter health"))
     end
 
     test "a name a wrapper that only may match declares is accepted", %{tenant_id: t} do
@@ -291,7 +291,7 @@ defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
         "settings" => %{
           "language" => "lua",
           "source" => "return json.decode(res.body)",
-          "targets" => [%{"output" => "body", "to" => %{"in" => "wrapper", "name" => "health"}}]
+          "targets" => [%{"output" => "body", "to" => %{"in" => "outer", "name" => "health"}}]
         }
       }
 
@@ -306,13 +306,13 @@ defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
       assert Enum.any?(
                result.errors,
                &(&1.node == "from-body" and
-                   &1.message =~ "writes wrapper parameter health after the response head")
+                   &1.message =~ "writes inner parameter health after the response head")
              )
     end
   end
 
   describe "a Call to a wrapper" do
-    test "passing a wrapper parameter is refused: the pipelines inside fill it", %{tenant_id: t} do
+    test "passing an inner parameter is refused: the pipelines inside fill it", %{tenant_id: t} do
       w = wrapper(t)
 
       result =
@@ -331,11 +331,11 @@ defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
       assert error.node == "check"
 
       assert error.message =~
-               "health is a wrapper parameter of platform · health (#{w.id}): the pipelines " <>
+               "health is an inner parameter of platform · health (#{w.id}): the pipelines " <>
                  "inside it fill it, not a caller"
     end
 
-    test "passing another name names that it declares no call parameters", %{tenant_id: t} do
+    test "passing another name names that it declares no input parameters", %{tenant_id: t} do
       w = wrapper(t)
 
       result =
@@ -353,11 +353,11 @@ defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
       assert [error] = result.errors
 
       assert error.message =~
-               "takes no parameter region (it declares no call parameters, only wrapper " <>
+               "takes no parameter region (it declares no input parameters, only inner " <>
                  "parameters)"
     end
 
-    test "passing nothing is accepted: a required wrapper parameter is no call's", %{
+    test "passing nothing is accepted: a required inner parameter is no call's", %{
       tenant_id: t
     } do
       w = wrapper(t)
@@ -395,7 +395,7 @@ defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
       assert Enum.any?(
                result.warnings,
                &(&1 =~
-                   "platform · health (#{w.id}) has a required wrapper parameter health, and " <>
+                   "platform · health (#{w.id}) has a required inner parameter health, and " <>
                      "this pipeline does not fill it: it reads as missing there")
              )
     end
@@ -414,7 +414,7 @@ defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
                result.warnings,
                &(&1 =~
                    "stock-api · GET /health (#{stock.id}) matches this pipeline and does not " <>
-                     "fill wrapper parameter health")
+                     "fill inner parameter health")
              )
 
       refute Enum.any?(result.warnings, &(&1 =~ "orders-api"))
@@ -446,7 +446,7 @@ defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
       wrapper(t, %{
         name: "edge · health",
         priority: 40,
-        parameters: [%{"name" => "health", "type" => "text", "kind" => "wrapper"}],
+        parameters: [%{"name" => "health", "type" => "text", "kind" => "inner"}],
         after: [read_input("health", "platform-status")]
       })
 
@@ -460,7 +460,7 @@ defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
 
       assert Enum.any?(
                result.warnings,
-               &(&1 =~ "wrapper parameter health is declared as" and &1 =~ "json" and
+               &(&1 =~ "inner parameter health is declared as" and &1 =~ "json" and
                    &1 =~ "text")
              )
     end

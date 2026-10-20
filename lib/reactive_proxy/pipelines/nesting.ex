@@ -2,7 +2,7 @@ defmodule ReactiveProxy.Pipelines.Nesting do
   @moduledoc """
   How a tenant's matched pipelines nest, as the save sees it (spec 059
   part 2, FR-022, Q5, Q9, Q10): which pipelines can run inside a
-  wrapper's Continue, which wrap a pipeline, and which wrapper parameters
+  wrapper's Continue, which wrap a pipeline, and which inner parameters
   each fills.
 
   `classify/2` compares a wrapper's match with a candidate's, pair by
@@ -24,9 +24,9 @@ defmodule ReactiveProxy.Pipelines.Nesting do
   authority (`Pipelines.Runner`); the save warns only about `:matches`.
 
   `endpoint?/1` says whether a pipeline makes the response (its own
-  Implementation, or an Upstream), not a Continue. `fills/1` and
-  `wrapper_writes/2` are the wrapper parameters a pipeline's To rows (and
-  a step's `target`) write, `{"in": "wrapper", "name": …}`. A wrapper
+  Implementation, or an Upstream), not a Continue. `outer_fills/1` and
+  `outer_writes/2` are the inner parameters a pipeline's To rows (and
+  a step's `target`) write, `{"in": "outer", "name": …}`. A wrapper
   reads its own as `input` (`Pipelines.CallInputs`).
   """
 
@@ -202,7 +202,7 @@ defmodule ReactiveProxy.Pipelines.Nesting do
   @doc """
   The endpoints among `pipelines` that can run inside `wrapper`'s
   Continue (enabled, after it in cascade order, not `:never`), in cascade
-  order, each `%{pipeline, class, endpoint?: true, fills}`.
+  order, each `%{pipeline, class, endpoint?: true, outer_fills}`.
   """
   @spec inner(map(), [map()]) :: [map()]
   def inner(wrapper, pipelines) do
@@ -215,7 +215,14 @@ defmodule ReactiveProxy.Pipelines.Nesting do
           []
 
         class ->
-          [%{pipeline: candidate, class: class, endpoint?: true, fills: fills(candidate)}]
+          [
+            %{
+              pipeline: candidate,
+              class: class,
+              endpoint?: true,
+              outer_fills: outer_fills(candidate)
+            }
+          ]
       end
     end)
   end
@@ -223,7 +230,7 @@ defmodule ReactiveProxy.Pipelines.Nesting do
   @doc """
   The pipelines among `pipelines` with a Continue that can wrap
   `pipeline` (enabled, before it in cascade order, not `:never`), in
-  cascade order, each `%{pipeline, class, parameters}` (its wrapper
+  cascade order, each `%{pipeline, class, parameters}` (its inner
   parameters).
   """
   @spec wrappers(map(), [map()]) :: [map()]
@@ -234,20 +241,20 @@ defmodule ReactiveProxy.Pipelines.Nesting do
     |> Enum.flat_map(fn wrapper ->
       case classify(wrapper, pipeline) do
         :never -> []
-        class -> [%{pipeline: wrapper, class: class, parameters: wrapper_parameters(wrapper)}]
+        class -> [%{pipeline: wrapper, class: class, parameters: inner_parameters(wrapper)}]
       end
     end)
   end
 
   @doc """
-  A pipeline's wrapper parameters (kind `wrapper`), in order: the ones
-  the compiler embedded (`:wrapper_parameters`, a compiled pipeline has no
+  A pipeline's inner parameters (kind `inner`), in order: the ones
+  the compiler embedded (`:inner_parameters`, a compiled pipeline has no
   `:parameters`), else read from its declaration.
   """
-  @spec wrapper_parameters(map()) :: [map()]
-  def wrapper_parameters(pipeline) do
-    Map.get(pipeline, :wrapper_parameters) ||
-      Declarations.wrapper_parameters(Map.get(pipeline, :parameters))
+  @spec inner_parameters(map()) :: [map()]
+  def inner_parameters(pipeline) do
+    Map.get(pipeline, :inner_parameters) ||
+      Declarations.inner_parameters(Map.get(pipeline, :parameters))
   end
 
   defp enabled?(pipeline), do: Map.get(pipeline, :enabled) != false
@@ -267,32 +274,39 @@ defmodule ReactiveProxy.Pipelines.Nesting do
 
   defp order(pipeline), do: {Map.get(pipeline, :priority) || 100, Map.get(pipeline, :name) || ""}
 
-  # -- wrapper parameters written ------------------------------------------------
+  # -- parameters written for other pipelines ----------------------------------
 
-  @doc "The wrapper parameters `pipeline`'s nodes write, sorted."
-  @spec fills(map()) :: [String.t()]
-  def fills(pipeline) do
+  @doc "The Outer pipeline parameters `pipeline`'s nodes write, sorted."
+  @spec outer_fills(map()) :: [String.t()]
+  def outer_fills(pipeline), do: place_fills(pipeline, "outer")
+
+  @doc """
+  The Outer pipeline parameters each node of `nodes` writes itself (a To
+  row's `to`, a step's `target`), as `{node, names}` for the nodes that
+  write any, depth first; `node` is the node's id or its path under
+  `section`.
+  """
+  @spec outer_writes([map()], atom() | String.t()) :: [{String.t(), [String.t()]}]
+  def outer_writes(nodes, section), do: place_writes(nodes, section, "outer")
+
+  # The names written to the write-only place `place` (`"outer"`), over all
+  # of a pipeline's sections or node by node.
+  defp place_fills(pipeline, place) do
     Flow.keys()
-    |> Enum.flat_map(&wrapper_writes(Flow.get(pipeline, &1), &1))
+    |> Enum.flat_map(&place_writes(Flow.get(pipeline, &1), &1, place))
     |> Enum.flat_map(fn {_node, names} -> names end)
     |> Enum.uniq()
     |> Enum.sort()
   end
 
-  @doc """
-  The wrapper parameters each node of `nodes` writes itself (a To row's
-  `to`, a step's `target`), as `{node, names}` for the nodes that write
-  any, depth first; `node` is the node's id or its path under `section`.
-  """
-  @spec wrapper_writes([map()], atom() | String.t()) :: [{String.t(), [String.t()]}]
-  def wrapper_writes(nodes, section) when is_list(nodes) do
+  defp place_writes(nodes, section, place) when is_list(nodes) do
     nodes
     |> Node.walk(section, fn node, path -> {Node.id(node) || path, own(node)} end)
-    |> Enum.map(fn {id, own} -> {id, own |> writes() |> Enum.uniq() |> Enum.sort()} end)
+    |> Enum.map(fn {id, own} -> {id, own |> writes(place) |> Enum.uniq() |> Enum.sort()} end)
     |> Enum.reject(fn {_id, names} -> names == [] end)
   end
 
-  def wrapper_writes(_other, _section), do: []
+  defp place_writes(_other, _section, _place), do: []
 
   # What a node holds itself: a step whole, a container's conditions.
   defp own(node) when is_map(node) do
@@ -308,17 +322,17 @@ defmodule ReactiveProxy.Pipelines.Nesting do
 
   defp without_steps(_other), do: []
 
-  defp writes(%{} = map) when not is_struct(map) do
+  defp writes(%{} = map, place) when not is_struct(map) do
     Enum.flat_map(map, fn
-      {key, %{"in" => "wrapper", "name" => name}}
+      {key, %{"in" => ^place, "name" => name}}
       when key in ["to", "target"] and is_binary(name) ->
         [String.trim(name)]
 
       {_key, value} ->
-        writes(value)
+        writes(value, place)
     end)
   end
 
-  defp writes(list) when is_list(list), do: Enum.flat_map(list, &writes/1)
-  defp writes(_other), do: []
+  defp writes(list, place) when is_list(list), do: Enum.flat_map(list, &writes(&1, place))
+  defp writes(_other, _place), do: []
 end
