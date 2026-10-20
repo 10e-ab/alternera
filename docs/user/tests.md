@@ -182,6 +182,43 @@ Log Viewer is not offered the controls that create one
 ([who may create a test](#who-may-create-a-test)), and gets "Failed to
 toggle test" or "Failed to delete test".
 
+### When someone else changes a test
+
+The list follows the tenant's tests while it is open. When a test is
+created, saved or deleted anywhere else (another member, an assistant
+using the MCP tools, the JSON:API, an import, a version restore), the
+list reloads what it shows, with its sort, filters, grouping and page
+kept, and marks what changed. Writes that come close together are
+gathered into one reload, which follows within a second. Executions,
+staleness checks and match counts are not changes here: they already
+update the row on their own.
+
+- **A changed row** pulses once and keeps an amber dot beside its name.
+  Point at the dot for who and how long ago ("Changed by Bo · 12 s
+  ago", "Created by Bo · just now", "Changed by you (assistant)",
+  "Changed by you (another tab)", "Changed by the system"). The dot goes
+  when the pointer leaves it, and after five minutes on its own.
+- **In the tree**, a changed test inside a collapsed group pulses the
+  deepest group you can see; expand it to find the dot.
+- **Changes the list does not show** (another page, or filtered out)
+  are counted in a chip above the list,
+  "1 changed — not on this page". Click it for the tests, newest first,
+  each with who, when and a link that opens it in the editor; a deleted
+  one is struck through. The ✕ dismisses the chip, and changing the page,
+  sort, filters, grouping or view starts it afresh.
+- **A deleted test you could see** leaves the list with a notification,
+  "Bo deleted 'GET /orders'" (or "Bo deleted 3 tests"), shown only on
+  the open list and kept nowhere.
+- **More than 20 tests at once** reload the list once and show one
+  notification, "300 tests changed by Bo", instead of marking each row.
+
+Your own work on the list is not marked there: the toggles, deletes and
+group actions, a review verdict, and saving in the editor opened over
+the list. Your other tabs mark it, as "you (another tab)". With the
+operating system set to reduce motion, the row is outlined instead of
+pulsing. The [Pipelines](pipelines.md#when-someone-else-changes-a-pipeline)
+list behaves the same way.
+
 ### Which test wins
 
 Priority decides which test wins when several match: lower numbers

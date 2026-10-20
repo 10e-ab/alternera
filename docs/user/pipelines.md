@@ -291,6 +291,47 @@ do, and it saves as any editor does. It does not count against the
 one-editor limit: one person and their assistants can edit together
 without the licence.
 
+## When someone else changes a pipeline
+
+The [**Pipelines**](app:/pipelines?pipelines_tab=pipelines) list follows
+the tenant's pipelines while it is open. When a pipeline is created,
+saved or deleted anywhere else (another member, an assistant using the
+MCP tools, the JSON:API, an import, a version restore), the list reloads
+the page you are on, with its sort, filters, grouping and page kept, and
+shows what changed. Writes that come close together are gathered into
+one reload, which follows within a second.
+
+- **A changed row on the page** pulses once and keeps an amber dot
+  beside its name. Point at the dot for who and how long ago: "Changed
+  by Bo · 12 s ago", "Created by Bo · just now", "Changed by you
+  (assistant)" for your own assistant, "Changed by you (another tab)"
+  for a save of yours from another tab, "Changed by the system" when no
+  person is behind it. The dot goes when the pointer leaves it, and
+  after five minutes on its own.
+- **In the tree**, a changed pipeline inside a collapsed group pulses the
+  deepest group you can see; expand it to find the dot.
+- **Changes the page does not show** (on another page, or filtered out)
+  are counted in a chip above the list, "2 changed — not on this page".
+  Click it for the list of them, newest first: the name, who and when,
+  and a link that opens the pipeline in the editor. A deleted pipeline is
+  listed struck through, without a link. A pipeline changed twice counts
+  once. The chip's ✕ dismisses it, and a change of page, sort, filter,
+  grouping or view starts it afresh.
+- **A deleted pipeline you could see** leaves the list, and a
+  notification says who deleted it ("Bo deleted 'orders'", or "Bo
+  deleted 3 pipelines"). It is shown only on the open list: nothing is
+  kept, and nobody on another page is told.
+- **Many changes at once.** More than 20 pipelines in one go (an import,
+  a group action) reload the list once and show a single notification,
+  "300 pipelines changed by Bo", instead of marking each row.
+
+What you do on the page yourself is not marked there: toggling,
+deleting, the group actions and saving in the editor opened from the
+list. Your other tabs mark it, as "you (another tab)". While the
+**Executions** tab is shown the list waits, and catches up when you go
+back to it. The pulse respects the operating system's reduced-motion
+setting: the row is outlined instead.
+
 ## The sections
 
 A pipeline's steps are in three sections, top to bottom, plus **On
