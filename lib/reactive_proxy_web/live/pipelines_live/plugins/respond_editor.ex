@@ -7,6 +7,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RespondEditor do
   to read the body from, `Plugins.Location`; none: the **Body** text, a
   template) and **Content type**.
 
+  The Body is edited in the code editor the Script step uses (the
+  `LuaEditor` hook, CodeMirror), in its `json_template` language: JSON
+  colouring with the placeholders (`${…}`, `{{…}}`) marked, and **Format**,
+  which pretty-prints the body with the placeholders set aside
+  (`"code-editor:format"` on the textarea; a line says so when it is not
+  JSON). The textarea stays the form's field; without JavaScript, or until
+  the bundle has loaded, it is shown and used as it is.
+
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
   `settings`, `errors`, `read_only` and `notify` (it ignores the others the
@@ -365,7 +373,27 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RespondEditor do
         </div>
 
         <div :if={@kind == ""}>
-          <label for={"#{@prefix}-body"} class={label_class()}>Body</label>
+          <div class="flex items-center justify-between mb-1">
+            <label id={"#{@prefix}-body-label"} for={"#{@prefix}-body"} class={label_class()}>
+              Body
+            </label>
+            <%!-- Pretty-prints the body in the editor; the placeholders
+              (`${…}`, `{{…}}`) are set aside while the JSON is parsed. --%>
+            <button
+              :if={not @read_only}
+              type="button"
+              id={"#{@prefix}-body-format"}
+              phx-click={JS.dispatch("code-editor:format", to: "##{@prefix}-body")}
+              title="Format the JSON body"
+              class="text-xs px-2 py-0.5 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
+            >
+              <.icon name="hero-sparkles" class="w-3 h-3 inline mr-1" /> Format
+            </button>
+          </div>
+          <%!-- The code editor (LuaEditor in its json_template language,
+            CodeMirror) draws into this element and hides the textarea, which
+            stays the form's field: JSON colouring, the placeholders marked. --%>
+          <div id={"#{@prefix}-body-cm"} phx-update="ignore"></div>
           <textarea
             id={"#{@prefix}-body"}
             name={"#{@prefix}-body"}
@@ -374,9 +402,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.RespondEditor do
             phx-change="change"
             phx-debounce="300"
             phx-target={@myself}
+            phx-hook="LuaEditor"
+            data-language="json_template"
+            data-editor-parent={"#{@prefix}-body-cm"}
+            data-editor-src={~p"/assets/js/lua_editor.js"}
+            data-labelled-by={"#{@prefix}-body-label"}
+            data-read-only={to_string(@read_only)}
+            data-format-error={"#{@prefix}-body-format-error"}
             placeholder={body_placeholder()}
             class={[@input_class, "font-mono text-xs"]}
           >{Phoenix.HTML.Form.normalize_value("textarea", text(@values["body"]))}</textarea>
+          <p
+            id={"#{@prefix}-body-format-error"}
+            hidden
+            class="mt-1 text-xs text-amber-700 dark:text-amber-300"
+          >
+            Not JSON, so it was left as it is.
+          </p>
         </div>
       </div>
     </div>
