@@ -65,17 +65,35 @@ defmodule ReactiveProxy.LicenseFixtures do
   restores the no-key state, and a tick that queued meanwhile reads the
   same empty store.
   """
-  def pause_loader do
+  #
+  # A loader caught mid-reload in a database checkout whose owner (a test
+  # that just ended) has exited dies, and its supervisor starts a new one:
+  # the suspend then exits with it, so it is tried again on the new one.
+  def pause_loader(attempts \\ 5) do
     case Process.whereis(ReactiveProxy.Licensing.Loader) do
       nil ->
         :ok
 
       loader ->
-        :ok = :sys.suspend(loader)
+        case suspend(loader) do
+          :ok ->
+            ExUnit.Callbacks.on_exit(fn ->
+              if Process.alive?(loader), do: :sys.resume(loader)
+            end)
 
-        ExUnit.Callbacks.on_exit(fn ->
-          if Process.alive?(loader), do: :sys.resume(loader)
-        end)
+          :exited when attempts > 1 ->
+            Process.sleep(50)
+            pause_loader(attempts - 1)
+
+          :exited ->
+            raise "Licensing.Loader could not be suspended"
+        end
     end
+  end
+
+  defp suspend(loader) do
+    :sys.suspend(loader)
+  catch
+    :exit, _reason -> :exited
   end
 end
