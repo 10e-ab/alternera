@@ -196,13 +196,14 @@ defmodule ReactiveProxy.Pipelines.Store.Flight do
   defp lead(state, key, {pid, _ref} = leader, lead_ms) do
     monitor = Process.monitor(pid)
     token = make_ref()
-    Process.send_after(self(), {:lead_timeout, key, token}, lead_ms)
+    timer = Process.send_after(self(), {:lead_timeout, key, token}, lead_ms)
     :ets.insert(@leaders, {leader, key})
 
     flight = %{
       leader: leader,
       monitor: monitor,
       token: token,
+      timer: timer,
       waiters: [],
       started_at: System.monotonic_time(:millisecond)
     }
@@ -216,6 +217,8 @@ defmodule ReactiveProxy.Pipelines.Store.Flight do
 
   defp end_flight(state, key, answer) do
     {flight, flights} = Map.pop(state.flights, key)
+    # The token makes a late timeout harmless; cancelling frees the timer.
+    Process.cancel_timer(flight.timer)
     Enum.each(flight.waiters, &GenServer.reply(&1, answer))
     Process.demonitor(flight.monitor, [:flush])
     %{state | flights: flights, monitors: Map.delete(state.monitors, flight.monitor)}
