@@ -63,6 +63,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.Pipelines.BodyMatch, as: PipelinesBodyMatch
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.StepOutcomes
+  alias ReactiveProxy.Pipelines.Store.Flight
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.HeldBytesBudget
   alias ReactiveProxy.Proxy.OriginalRequest
@@ -2456,6 +2457,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # The exchange id minted with the stream (`do_dispatch_new_stream/4`), or
   # nil for a stream that never got that far.
   defp stream_record_id(state, sid), do: pending_meta_for(state, sid).record_id
+
+  defp release_cache_flights(nil), do: :ok
+  defp release_cache_flights(record_id), do: Flight.release({self(), record_id})
 
   # The stream's exchange id, secret token and trace, for the request its
   # pipelines see (`pipeline_request_for/4`).
@@ -10927,6 +10931,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         state
 
       {stream, streams} ->
+        # A cache container this stream was filling (spec 062 R6): this
+        # process serves other streams and lives on, so the flight's
+        # waiters are sent on here rather than when it dies.
+        release_cache_flights(stream_record_id(state, sid))
         opts = with_answered_failure(opts, stream)
         stop_head_timer(stream)
         release_held_claims(stream)

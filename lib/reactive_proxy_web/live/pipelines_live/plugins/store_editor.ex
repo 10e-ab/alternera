@@ -22,12 +22,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor do
       **Initial** value (`initial`, JSON when it parses, else text), and
       every mode a TTL.
     * delete: nothing more.
+    * invalidate: no store and no key; **Cache** (`cache`, the id of a
+      cache container of this pipeline, a select of `cache_ids` when the
+      pipeline editor hands them, else text) and **Inputs** (`inputs`, a
+      JSON object of key placeholder to template, e.g.
+      `{"path": "/rates/${var.cur}"}`). Inputs that do not parse, or are
+      not an object of text, show the problem under the field and the step
+      keeps its last valid inputs.
     * **To** (`targets`), the `TargetList` of `Plugins.Store.outputs/0`.
 
   Booleans are stored only when true, blank fields are left out. Assigns
   from the pipeline editor: `id`, `prefix`, `node_key`, `settings` (with
   the step's side in `direction`), `errors`, `read_only`, `json_paths`,
-  `name_hints`, `steps_before`, `tenant_id` and `notify`. Fields report
+  `name_hints`, `steps_before`, `cache_ids` (nil when unknown),
+  `tenant_id` and `notify`. Fields report
   through `change` (`_target` naming the field), From through
   `location`, the To list through `targets`, `add_target` and
   `remove_target`; the settings go to the pipeline editor with
@@ -48,7 +56,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor do
     {"Put", "put"},
     {"Update", "update"},
     {"Delete", "delete"},
-    {"List", "list"}
+    {"List", "list"},
+    {"Invalidate a cache", "invalidate"}
   ]
   @modes [{"Replace", "replace"}, {"Increment", "increment"}, {"Merge", "merge"}]
   @sources [{"Value", "value"}, {"From", "from"}]
@@ -60,7 +69,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor do
     "put" => ~w(value from ttl if_absent),
     "update" => ~w(mode value from by create_if_missing initial ttl),
     "delete" => [],
-    "list" => ~w(prefix limit)
+    "list" => ~w(prefix limit),
+    "invalidate" => ~w(cache inputs)
   }
   @all_keys @common ++ Enum.uniq(Enum.flat_map(Map.values(@op_keys), & &1))
 
@@ -83,6 +93,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor do
       |> assign_new(:value_as, fn -> nil end)
       |> assign_new(:value_draft, fn -> nil end)
       |> assign_new(:value_error, fn -> nil end)
+      |> assign_new(:inputs_draft, fn -> nil end)
+      |> assign_new(:inputs_error, fn -> nil end)
+      |> assign_new(:cache_ids, fn -> nil end)
       |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])
 
     {:ok, assign_new(socket, :store_names, fn -> store_names(socket.assigns.tenant_id) end)}
@@ -260,8 +273,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor do
 
   defp change(socket, settings, "operation", op) when is_map_key(@op_keys, op) do
     kept = Map.take(settings, @common ++ Map.fetch!(@op_keys, op))
-    # A list reads the whole store: it takes no key.
-    kept = if op == "list", do: Map.delete(kept, "key"), else: kept
+    # A list reads the whole store: it takes no key. An invalidate names a
+    # cache, whose store and key template it uses: neither.
+    kept =
+      case op do
+        "list" -> Map.delete(kept, "key")
+        "invalidate" -> Map.drop(kept, ["store", "key"])
+        _other -> kept
+      end
 
     settings =
       case op do
@@ -270,7 +289,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor do
         _other -> kept
       end
 
-    socket |> reset_value_draft() |> put_settings(Map.put(settings, "operation", op))
+    socket
+    |> reset_value_draft()
+    |> assign(inputs_draft: nil, inputs_error: nil)
+    |> put_settings(Map.put(settings, "operation", op))
   end
 
   defp change(socket, settings, "store", text) when is_binary(text),
@@ -327,6 +349,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor do
     end
   end
 
+  defp change(socket, settings, "cache", text) when is_binary(text),
+    do: put_settings(socket, put_present(settings, "cache", String.trim(text)))
+
+  defp change(socket, settings, "inputs", text) when is_binary(text) do
+    case inputs(text) do
+      {:ok, inputs} ->
+        socket
+        |> assign(inputs_draft: nil, inputs_error: nil)
+        |> put_settings(put_inputs(settings, inputs))
+
+      {:error, message} ->
+        {:noreply, assign(socket, inputs_draft: text, inputs_error: message)}
+    end
+  end
+
   defp change(socket, settings, "prefix", text) when is_binary(text),
     do: put_settings(socket, put_present(settings, "prefix", text))
 
@@ -370,6 +407,44 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor do
          |> assign(:value_draft, text)
          |> assign(:value_error, "not JSON: " <> Exception.message(error))}
     end
+  end
+
+  # An invalidate's inputs: blank is none; else a JSON object of
+  # placeholder to text.
+  defp inputs(text) do
+    case String.trim(text) do
+      "" ->
+        {:ok, %{}}
+
+      trimmed ->
+        case Jason.decode(trimmed) do
+          {:ok, %{} = inputs} ->
+            if Enum.all?(inputs, fn {_name, value} -> is_binary(value) end),
+              do: {:ok, inputs},
+              else: {:error, "each input must be text (a template)"}
+
+          {:ok, _other} ->
+            {:error, ~s(not an object: write {"path": "/rates/${var.cur}"})}
+
+          {:error, %Jason.DecodeError{} = error} ->
+            {:error, "not JSON: " <> Exception.message(error)}
+        end
+    end
+  end
+
+  defp put_inputs(settings, inputs) when map_size(inputs) == 0, do: Map.delete(settings, "inputs")
+  defp put_inputs(settings, inputs), do: Map.put(settings, "inputs", inputs)
+
+  defp inputs_text(%{} = inputs) when map_size(inputs) > 0,
+    do: Jason.encode!(inputs, pretty: true)
+
+  defp inputs_text(_none), do: ""
+
+  # The caches a Cache select offers: the pipeline's, and the one the step
+  # names when the pipeline has it no more.
+  defp cache_options(ids, current) do
+    ids = if current in [nil, ""] or current in ids, do: ids, else: ids ++ [current]
+    [{"Pick a cache", ""} | Enum.map(ids, &{&1, &1})]
   end
 
   defp reset_value_draft(socket) do
@@ -523,6 +598,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor do
         initial: field_text(settings["initial"]),
         if_absent: settings["if_absent"] == true,
         create_if_missing: settings["create_if_missing"] == true,
+        cache: field_text(settings["cache"]),
+        cache_select?: is_list(assigns.cache_ids) and assigns.cache_ids != [],
+        cache_options: cache_options(assigns.cache_ids || [], settings["cache"]),
+        inputs_text: assigns.inputs_draft || inputs_text(settings["inputs"]),
         takes_value?: operation == "put" or (operation == "update" and mode in ~w(replace merge)),
         picker_settings: %{"source" => settings["from"]},
         rows: rows(settings),
@@ -543,6 +622,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor do
           Reads or writes one key of a tenant store. Stores are kept in memory on each proxy instance, shared by the tenant's pipelines and scripts, and empty after a restart.
         </p>
 
+        <p :if={@operation == "invalidate"} class="text-xs text-gray-500 dark:text-gray-300">
+          Removes the entry a cache container of this pipeline would use: its key template is resolved on this exchange, with the inputs in place of what the exchange has. It takes no store and no key. Outputs deleted and key.
+        </p>
+
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
           <.store_field
             type="select"
@@ -557,6 +640,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor do
             class={@select_class}
           />
           <.store_field
+            :if={@operation != "invalidate"}
             type="text"
             id={"#{@prefix}-store"}
             name={"#{@prefix}-store"}
@@ -573,7 +657,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor do
             class={@input_class <> " font-mono"}
           />
           <.store_field
-            :if={@operation != "list"}
+            :if={@operation not in ~w(list invalidate)}
             type="text"
             id={"#{@prefix}-key"}
             name={"#{@prefix}-key"}
@@ -627,6 +711,63 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor do
           />
           <p class="md:col-span-3 text-xs text-gray-500 dark:text-gray-300">
             The entries whose key starts with the prefix (a template), roughly oldest written first, as a list of key, value and age; at most the limit (1 to 1000). Truncated says more matched.
+          </p>
+        </div>
+
+        <div :if={@operation == "invalidate"} class="space-y-2">
+          <.store_field
+            :if={@cache_select?}
+            type="select"
+            id={"#{@prefix}-cache"}
+            name={"#{@prefix}-cache"}
+            label="Cache"
+            options={@cache_options}
+            value={@cache}
+            phx-change="change"
+            phx-target={@myself}
+            disabled={@read_only}
+            class={@select_class}
+          />
+          <.store_field
+            :if={not @cache_select?}
+            type="text"
+            id={"#{@prefix}-cache"}
+            name={"#{@prefix}-cache"}
+            label="Cache"
+            value={@cache}
+            placeholder="the id of a cache container in this pipeline"
+            autocomplete="off"
+            spellcheck="false"
+            phx-change="change"
+            phx-debounce="300"
+            phx-target={@myself}
+            disabled={@read_only}
+            class={@input_class <> " font-mono"}
+          />
+          <.store_field
+            type="textarea"
+            id={"#{@prefix}-inputs"}
+            name={"#{@prefix}-inputs"}
+            label="Inputs"
+            value={@inputs_text}
+            rows="3"
+            placeholder={~s({"path": "/rates/${var.cur}"})}
+            spellcheck="false"
+            phx-change="change"
+            phx-debounce="400"
+            phx-target={@myself}
+            disabled={@read_only}
+            class={@input_class <> " font-mono"}
+          />
+          <p
+            :if={@inputs_error}
+            id={"#{@prefix}-inputs-error"}
+            class="text-xs text-red-600 dark:text-red-400"
+          >
+            {@inputs_error}; the step keeps its last valid inputs.
+          </p>
+          <p class="text-xs text-gray-500 dark:text-gray-300">
+            A JSON object of key placeholder (method, path, query, header.&lt;name&gt;, var.&lt;name&gt; …) to a template, used in place of what the exchange has; blank, the exchange's own.
           </p>
         </div>
 

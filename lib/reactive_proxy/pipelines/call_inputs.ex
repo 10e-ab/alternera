@@ -332,6 +332,9 @@ defmodule ReactiveProxy.Pipelines.CallInputs do
 
         :try ->
           settings_refs(without_steps(Map.get(node, "catches") || Map.get(node, :catches)))
+
+        :cache ->
+          settings_refs(Map.take(node, ["key", "skip_lookup_when", "store_when"]))
       end
 
     names |> Enum.uniq() |> Enum.sort()

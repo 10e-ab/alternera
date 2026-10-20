@@ -75,6 +75,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSync do
         {steps, taken} = Enum.map_reduce(node.steps, taken, &node_ids/2)
         {catches, taken} = Enum.map_reduce(node.catches, taken, &part_ids(&1, "c", &2))
         {%{node | steps: steps, catches: catches}, taken}
+
+      # A cache's conditions are set whole (`set_cache`): no editing ids.
+      :cache ->
+        {steps, taken} = Enum.map_reduce(node.steps, taken, &node_ids/2)
+        {%{node | steps: steps}, taken}
     end
   end
 

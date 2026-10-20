@@ -24,6 +24,14 @@ defmodule ReactiveProxy.Editing.FieldsTest do
              "field" => "errors"
            }) == [{"c-1", "errors"}]
 
+    # A cache's setting, one field each.
+    assert Fields.keys_of(%{
+             "type" => "set_cache",
+             "id" => "rates-cache",
+             "field" => "ttl",
+             "value" => 300
+           }) == [{"rates-cache", "ttl"}]
+
     # A condition row is one field, whichever of its fields changed.
     assert Fields.keys_of(%{"type" => "set_condition", "id" => "cond-1", "field" => "value"}) ==
              [{"cond-1", "condition"}]

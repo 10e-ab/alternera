@@ -425,10 +425,19 @@ defmodule ReactiveProxy.Pipelines.TenantVars do
       :step -> step_templates(node, direction)
       :choice -> node |> get(:branches) |> List.wrap() |> when_templates()
       :try -> node |> get(:catches) |> List.wrap() |> when_templates()
+      :cache -> cache_templates(node)
     end
   end
 
   defp node_templates(_node, _direction), do: []
+
+  # A cache's key, and its conditions as a branch's are.
+  defp cache_templates(node) do
+    key = if is_binary(get(node, :key)), do: [{get(node, :key), :plain}], else: []
+
+    key ++
+      when_templates([%{when: get(node, :skip_lookup_when)}, %{when: get(node, :store_when)}])
+  end
 
   defp when_templates(entries) do
     Enum.flat_map(entries, fn

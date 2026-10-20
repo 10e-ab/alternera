@@ -18,15 +18,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
       [node]}`;
     * a try: `%{kind: :try, key, step_id, description, enabled, collapsed,
       steps: [node], catches: [%{key, errors (text), conditions, steps,
-      then}]}`.
+      then}]}`;
+    * a cache: `%{kind: :cache, key, step_id, description, enabled,
+      collapsed, steps: [node], cache_key, ttl, store, wait_ms (text as
+      typed), limits: %{"max_entries" | "max_value_bytes" | "max_bytes" =>
+      text}, skip_lookup_when, store_when (conditions)}`. Its two condition
+      lists are edited like a branch's When, each under an owner key of
+      its own (`cache_condition_owner/2`, `condition_parts/1`); unlike a
+      branch's they are stored without editing ids, as `set_cache` sets
+      them whole (`ReactiveProxy.Editing.Document`).
 
   Conditions are held as the condition editor edits them, a map of key to
   condition (`ReactiveProxyWeb.Components.ConditionEditor`); their keys are
   unique across the editor, so an event names a condition by its key alone.
 
   A list of nodes is named by a list key: a top-level list's name
-  (`before`, `implementation`, `after`, `on_error`), a branch's key, `<choice key>/otherwise`, `<try key>/try` or a catch's
-  key. `drop` and `insert` take one.
+  (`before`, `implementation`, `after`, `on_error`), a branch's key, `<choice key>/otherwise`, `<try key>/try`, `<cache key>/cache` or a
+  catch's key. `drop` and `insert` take one.
 
   `info/2` gives every node the step id it has or will get on save
   (`Pipelines.Step.assign_flow_ids/2`, the rule the resource applies)
@@ -62,6 +70,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
   @type sections :: %{String.t() => [node_map()]}
 
   @pivot_plugins ~w(continue upstream)
+  @cache_condition_lists [:skip_lookup_when, :store_when]
+  @cache_limits ~w(max_entries max_value_bytes max_bytes)
+
+  @doc "The limits a cache takes, as its `limits` object names them."
+  @spec cache_limits() :: [String.t()]
+  def cache_limits, do: @cache_limits
 
   @doc "The top-level list names, in order: `before`, `implementation`, `after`, `on_error`."
   @spec section_names() :: [String.t()]
@@ -125,6 +139,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
         id -> Map.put(acc, {:node, id}, Map.take(node, [:key, :collapsed, :generated]))
       end
 
+    acc = collect_cache_condition_keys(node, acc)
+
     acc = collect_container_lists(node, acc)
 
     node
@@ -140,6 +156,19 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
       Enum.reduce(part_nodes(kind, part), acc, &collect_keys/2)
     end)
   end
+
+  # A cache's conditions carry no editing id: their keys are kept by
+  # position, per list.
+  defp collect_cache_condition_keys(%{kind: :cache, doc_id: id} = node, acc)
+       when is_binary(id) do
+    Enum.reduce(@cache_condition_lists, acc, fn list, acc ->
+      Map.put(acc, {:cache_conditions, id, list}, ordered_keys(Map.fetch!(node, list)))
+    end)
+  end
+
+  defp collect_cache_condition_keys(_node, acc), do: acc
+
+  defp ordered_keys(conditions), do: conditions |> Map.keys() |> Enum.sort_by(&key_order/1)
 
   defp collect_condition_keys(conditions, acc) do
     Enum.reduce(conditions, acc, fn {key, condition}, acc ->
@@ -174,7 +203,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
           | steps: Enum.map(node.steps, &rekey(&1, known)),
             catches: Enum.map(node.catches, &rekey_part(&1, :catch, known))
         }
+
+      :cache ->
+        node = %{node | steps: Enum.map(node.steps, &rekey(&1, known))}
+
+        Enum.reduce(@cache_condition_lists, node, fn list, node ->
+          kept = Map.get(known, {:cache_conditions, node.doc_id, list}, [])
+          Map.put(node, list, rekey_by_position(Map.fetch!(node, list), kept))
+        end)
     end
+  end
+
+  defp rekey_by_position(conditions, kept) do
+    conditions
+    |> Enum.sort_by(fn {key, _condition} -> key_order(key) end)
+    |> Enum.with_index()
+    |> Map.new(fn {{key, condition}, index} -> {Enum.at(kept, index) || key, condition} end)
   end
 
   defp rekey_part(part, kind, known) do
@@ -221,7 +265,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
   defp collect_container_lists(%{kind: :choice, otherwise: list}, acc) when is_list(list),
     do: Enum.reduce(list, acc, &collect_keys/2)
 
-  defp collect_container_lists(%{kind: :try, steps: steps}, acc),
+  defp collect_container_lists(%{kind: kind, steps: steps}, acc) when kind in [:try, :cache],
     do: Enum.reduce(steps, acc, &collect_keys/2)
 
   defp collect_container_lists(_node, acc), do: acc
@@ -244,6 +288,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
       :step -> editor_step(node, section, skipped)
       :choice -> editor_choice(node, section, skipped)
       :try -> editor_try(node, section, skipped)
+      :cache -> editor_cache(node, section, skipped)
     end
   end
 
@@ -328,6 +373,26 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
     |> Map.merge(%{steps: editor_nodes(get(node, "steps"), section, skipped), catches: catches})
   end
 
+  # A cache's settings as the panel edits them: text as typed, numbers as
+  # text, conditions as the condition editor holds them. Read with string
+  # keys only: a stored node has no atom keys for these.
+  defp editor_cache(node, section, skipped) do
+    limits = if is_map(node["limits"]), do: node["limits"], else: %{}
+
+    node
+    |> container_base(:cache)
+    |> Map.merge(%{
+      steps: editor_nodes(node["steps"], section, skipped),
+      cache_key: text_value(node["key"]),
+      ttl: timeout_text(node["ttl"]),
+      store: text_value(node["store"]),
+      wait_ms: timeout_text(node["wait_ms"]),
+      limits: Map.new(@cache_limits, &{&1, timeout_text(Map.get(limits, &1))}),
+      skip_lookup_when: conditions_map(node["skip_lookup_when"]),
+      store_when: conditions_map(node["store_when"])
+    })
+  end
+
   defp container_base(node, kind) do
     %{
       kind: kind,
@@ -358,8 +423,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
     }
   end
 
-  @doc "A new choice (one branch, with `condition` as its condition) or a new try (one catch)."
-  @spec new_container(:choice | :try, String.t(), map() | nil) :: node_map()
+  @doc """
+  A new choice (one branch, with `condition` as its condition), a new try
+  (one catch) or a new cache (no steps, every setting its default).
+  """
+  @spec new_container(:choice | :try | :cache, String.t(), map() | nil) :: node_map()
   def new_container(:choice, step_id, condition) do
     %{
       kind: :choice,
@@ -383,6 +451,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
       collapsed: false,
       steps: [],
       catches: [new_catch()]
+    }
+  end
+
+  def new_container(:cache, step_id, _condition) do
+    %{
+      kind: :cache,
+      key: new_key("n"),
+      step_id: step_id,
+      description: "",
+      enabled: true,
+      collapsed: false,
+      steps: [],
+      cache_key: "",
+      ttl: "",
+      store: "",
+      wait_ms: "",
+      limits: Map.new(@cache_limits, &{&1, ""}),
+      skip_lookup_when: %{},
+      store_when: %{}
     }
   end
 
@@ -547,6 +634,57 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
     |> identity(node, ids?)
   end
 
+  # A cache's settings as `Editing.Document`'s `set_cache` keeps them, so
+  # the document and the editor agree on an unchanged field: text when not
+  # blank, a number as an integer when it is one (else trimmed, for the
+  # save to refuse by name), conditions without editing ids, a field left
+  # at its default absent.
+  defp stored_node(%{kind: :cache} = node, strip, ids?) do
+    %{"type" => "cache", "steps" => stored_nodes(node.steps, strip, ids?)}
+    |> put_typed("key", Map.get(node, :cache_key))
+    |> put_number("ttl", Map.get(node, :ttl))
+    |> put_typed("store", Map.get(node, :store))
+    |> put_number("wait_ms", Map.get(node, :wait_ms))
+    |> put_limits(Map.get(node, :limits) || %{})
+    |> put_list("skip_lookup_when", conditions_list(Map.get(node, :skip_lookup_when), false))
+    |> put_list("store_when", conditions_list(Map.get(node, :store_when), false))
+    |> identity(node, ids?)
+  end
+
+  defp put_number(stored, key, value) do
+    case number_value(value) do
+      nil -> stored
+      number -> Map.put(stored, key, number)
+    end
+  end
+
+  defp number_value(value) when is_binary(value) do
+    case String.trim(value) do
+      "" ->
+        nil
+
+      trimmed ->
+        case Integer.parse(trimmed) do
+          {integer, ""} -> integer
+          _ -> trimmed
+        end
+    end
+  end
+
+  defp number_value(value) when is_integer(value), do: value
+  defp number_value(_value), do: nil
+
+  defp put_limits(stored, limits) do
+    set =
+      for field <- @cache_limits,
+          value = number_value(Map.get(limits, field)),
+          not is_nil(value),
+          into: %{},
+          do: {field, value}
+
+    if set == %{}, do: stored, else: Map.put(stored, "limits", set)
+  end
+
   defp put_eid(stored, part, true), do: Map.put(stored, "_eid", Map.get(part, :eid))
   defp put_eid(stored, _part, false), do: stored
 
@@ -687,6 +825,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
   def child_lists(%{kind: :try} = node),
     do: [{node.key <> "/try", node.steps} | Enum.map(node.catches, &{&1.key, &1.steps})]
 
+  def child_lists(%{kind: :cache} = node), do: [{node.key <> "/cache", node.steps}]
+
   def child_lists(_step), do: []
 
   @doc "Every list key of `sections`."
@@ -814,6 +954,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
     }
   end
 
+  defp map_node_lists(%{kind: :cache} = node, fun),
+    do: %{node | steps: map_list(node.key <> "/cache", node.steps, fun)}
+
   defp map_node_lists(node, _fun), do: node
 
   @doc "`fun` applied to the node with `key`."
@@ -838,19 +981,59 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTree do
         %{kind: :try} = node ->
           %{node | catches: Enum.map(node.catches, &if(&1.key == key, do: fun.(&1), else: &1))}
 
+        %{kind: :cache} = node ->
+          update_cache_conditions(node, key, fun)
+
         node ->
           node
       end)
     end)
   end
 
+  # A cache's condition list is a part only to the condition editor: `fun`
+  # gets `%{key, conditions}` and its conditions are kept.
+  defp update_cache_conditions(node, key, fun) do
+    Enum.reduce(@cache_condition_lists, node, fn list, node ->
+      if cache_condition_owner(node, list) == key do
+        %{conditions: conditions} = fun.(%{key: key, conditions: Map.fetch!(node, list)})
+        Map.put(node, list, conditions)
+      else
+        node
+      end
+    end)
+  end
+
+  @doc """
+  The owner key of a cache's condition list (`:skip_lookup_when`,
+  `:store_when`): what the condition editor's picker names, as it names
+  a branch or catch.
+  """
+  @spec cache_condition_owner(node_map(), atom()) :: String.t()
+  def cache_condition_owner(node, list) when list in @cache_condition_lists,
+    do: "#{node.key}/#{list}"
+
+  @doc """
+  The condition holders of a node, each `%{key, conditions}` or a branch
+  or catch: a choice's branches, a try's catches, a cache's two lists.
+  """
+  @spec condition_parts(node_map()) :: [map()]
+  def condition_parts(%{kind: :choice} = node), do: node.branches
+  def condition_parts(%{kind: :try} = node), do: node.catches
+
+  def condition_parts(%{kind: :cache} = node),
+    do:
+      Enum.map(
+        @cache_condition_lists,
+        &%{key: cache_condition_owner(node, &1), conditions: Map.fetch!(node, &1)}
+      )
+
+  def condition_parts(_step), do: []
+
   @doc "Whether a branch or catch with `key` exists."
   @spec part?(sections(), String.t()) :: boolean()
   def part?(sections, key) do
-    Enum.any?(walk(sections), fn
-      {%{kind: :choice} = node, _list, _index} -> Enum.any?(node.branches, &(&1.key == key))
-      {%{kind: :try} = node, _list, _index} -> Enum.any?(node.catches, &(&1.key == key))
-      _ -> false
+    Enum.any?(walk(sections), fn {node, _list, _index} ->
+      Enum.any?(condition_parts(node), &(&1.key == key))
     end)
   end
 

@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.Observatory.LiveOutput
   alias ReactiveProxy.Observatory.LocalTargetSeeder
   alias ReactiveProxy.Observatory.TestRun, as: ObservatoryTestRun
+  alias ReactiveProxy.Pipelines.Store.Flight, as: StoreFlight
   alias ReactiveProxy.Pipelines.Store.Limits, as: StoreLimits
   alias ReactiveProxy.Pipelines.Store.Table, as: StoreTable
   alias ReactiveProxy.Proxy.Authenticator
@@ -119,6 +120,7 @@ defmodule ReactiveProxy.Application do
     # here so the entries outlive a restart of the writers that fill them.
     StoreTable.init()
     StoreLimits.init()
+    StoreFlight.init_table()
     ResultCache.init_cache()
 
     # Settings ETS table owned here so cached settings survive SettingsCache

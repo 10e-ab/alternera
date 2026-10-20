@@ -89,7 +89,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   **Otherwise**, a try's **Try**, a catch's steps) has an **Add step...**
   picker (`ReactiveProxy.Plugins.available/0`, each plugin only on the
   sides its `sides/0` names: Configuration on the request only)
-  whose last entries, **Choice** and **Try**, add a container: a
+  whose last entries, **Choice**, **Try** and **Cache**, add a container: a
   section's in its header, which stays in view while the section scrolls,
   a nested list's under it. A section folds to its header
   (`toggle_section_collapsed` from the chevron or a click on the
@@ -120,6 +120,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   removed again. A try holds its **Try** list and catches, each with
   **Errors** (error types, comma separated; empty: any), **When**
   conditions, its steps and **Then** (**Continue** or **Propagate**).
+  A cache holds its steps and its settings (`set_cache_field`, one field
+  per input: **Key**, **TTL**, **Store**, **Wait** and the three
+  **Limits**, each blank at its default) and two condition lists edited
+  like a branch's When, **Skip the lookup when** and **Keep the result
+  only when**; in an editing session each setting travels as a
+  `set_cache` operation (`Editing.Diff`).
 
   ## A node's card
 
@@ -472,6 +478,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # here too so the select shows it before Save).
   @in_memory_hold_max_bytes ReactiveProxy.Settings.Defaults.in_memory_hold_max_bytes()
   @over_limit_values ["refuse", "bypass"]
+  # The containers an Add step... picker adds (`container:<type>`).
+  @container_types ["choice", "try", "cache"]
+  # A cache's settings its panel edits, as `set_cache_field` names them.
+  # (`EditorTree.cache_limits/0` names the three limits.)
+  @cache_fields ~w(key ttl store wait_ms max_entries max_value_bytes max_bytes)
 
   @doc """
   Called by a step editor (a plugin's LiveComponent) with the step's new
@@ -2861,6 +2872,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           |> with_typed(:description, submitted(params, "step_description"))
           |> with_typed(:timeout_ms, submitted(params, "step_timeout"))
           |> with_typed_parts(:errors, submitted(params, "catch_errors"))
+          |> with_typed_cache(submitted(params, "cache_field"))
 
         stored =
           sections
@@ -2913,7 +2925,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # a change event carries only the input's name and value. Only an
   # installed plugin this installation may use is added: the picker offers
   # no other, so anything else came from outside the page. Its last two
-  # entries, `container:choice` and `container:try`, add a container.
+  # entries, `container:choice`, `container:try` and `container:cache`,
+  # add a container.
   defp editor_event(
          "add_step",
          %{"_target" => ["add_step", list_key], "add_step" => picked},
@@ -2921,7 +2934,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
        )
        when is_map(picked) do
     case Map.get(picked, list_key) do
-      "container:" <> type when type in ["choice", "try"] -> add_container(socket, list_key, type)
+      "container:" <> type when type in @container_types -> add_container(socket, list_key, type)
       id when is_binary(id) and id != "" -> add_step(socket, list_key, id)
       _none -> {:noreply, socket}
     end
@@ -2936,7 +2949,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # entries arrive as `add_step` above, this event stays for a caller that
   # names the type outright.
   defp editor_event("add_container", %{"type" => type, "list" => list_key}, socket)
-       when type in ["choice", "try"],
+       when type in @container_types,
        do: add_container(socket, list_key, type)
 
   defp editor_event("add_container", params, socket) do
@@ -3171,6 +3184,32 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp editor_event(event, params, socket) when event in ["set_catch_errors", "set_catch_then"],
     do: ignore_part(socket, event, params)
+
+  # A cache's settings (`cache_field[<cache key>][<field>]`), kept as
+  # typed; `EditorTree` stores them as `set_cache` keeps them.
+  defp editor_event(
+         "set_cache_field",
+         %{"_target" => ["cache_field", key, field]} = params,
+         socket
+       )
+       when field in @cache_fields do
+    case get_in(params, ["cache_field", key, field]) do
+      text when is_binary(text) ->
+        change_container(
+          socket,
+          key,
+          :cache,
+          "set_cache_field",
+          &put_cache_field(&1, field, text)
+        )
+
+      _ ->
+        ignore_part(socket, "set_cache_field", params)
+    end
+  end
+
+  defp editor_event("set_cache_field", params, socket),
+    do: ignore_part(socket, "set_cache_field", params)
 
   # The match's condition picker.
   defp editor_event("add_condition", %{"condition_type" => condition_type}, socket)
@@ -4714,10 +4753,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # container).
   defp side_of_part(sections, part_key) do
     case Enum.find(EditorTree.walk(sections), fn {node, _list, _index} ->
-           Enum.any?(
-             Map.get(node, :branches, []) ++ Map.get(node, :catches, []),
-             &(&1.key == part_key)
-           )
+           Enum.any?(EditorTree.condition_parts(node), &(&1.key == part_key))
          end) do
       {node, _list, _index} -> EditorTree.side_of(sections, node.key)
       nil -> nil
@@ -4808,9 +4844,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp condition_owner(sections, key) do
     sections
     |> EditorTree.walk()
-    |> Enum.flat_map(fn {node, _list, _index} ->
-      Map.get(node, :branches, []) ++ Map.get(node, :catches, [])
-    end)
+    |> Enum.flat_map(fn {node, _list, _index} -> EditorTree.condition_parts(node) end)
     |> Enum.find_value(fn part -> if Map.has_key?(part.conditions, key), do: part.key end)
   end
 
@@ -4862,6 +4896,36 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         acc
     end)
   end
+
+  # The caches with the settings typed into their fields, by cache key.
+  defp with_typed_cache(sections, values) do
+    Enum.reduce(values, sections, fn
+      {key, %{} = fields}, acc ->
+        EditorTree.update_node(acc, key, fn
+          %{kind: :cache} = node -> Enum.reduce(fields, node, &put_typed_cache_field/2)
+          node -> node
+        end)
+
+      _other, acc ->
+        acc
+    end)
+  end
+
+  defp put_typed_cache_field({field, text}, node)
+       when field in @cache_fields and is_binary(text),
+       do: put_cache_field(node, field, text)
+
+  defp put_typed_cache_field(_field, node), do: node
+
+  # One cache setting, as typed: a limit into `limits`, the key into
+  # `cache_key` (the node's `key` is the editor's own).
+  defp put_cache_field(node, "key", text), do: %{node | cache_key: text}
+
+  defp put_cache_field(node, field, text) when field in ["ttl", "store", "wait_ms"],
+    do: Map.put(node, String.to_existing_atom(field), text)
+
+  defp put_cache_field(node, limit, text),
+    do: %{node | limits: Map.put(node.limits, limit, text)}
 
   # The fields `param` of a submitted form (`<param>[<node key>]`).
   defp submitted(params, param) do
@@ -6068,6 +6132,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       pivot_lists: pivot_lists(sections),
       pivot_state: pivot_state(sections),
       pivot_place: pivot_place(sections),
+      cache_ids: cache_ids(sections, info),
       site: assigns.site,
       run: assigns.run,
       collab: assigns.collab,
@@ -6309,6 +6374,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
+  # The ids of the pipeline's caches, as they are or will be on save, for
+  # a Store step's Invalidate (`StoreEditor`).
+  defp cache_ids(sections, info) do
+    for {%{kind: :cache} = node, _list, _index} <- EditorTree.walk(sections),
+        id = get_in(info, [node.key, :id]),
+        is_binary(id),
+        do: id
+  end
+
   # The list keys that hold the pivot alone (`pivot_list?/2`): no picker
   # there, and no drop.
   defp pivot_lists(sections) do
@@ -6432,7 +6506,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     """
   end
 
-  # A list's Add step... picker: the plugins, then the two containers.
+  # A list's Add step... picker: the plugins, then the containers.
   # ResetPicker puts the picker back to "Add step..." after a choice: the
   # server cannot, LiveView never patches a focused input.
   attr :list_key, :string, required: true
@@ -6491,6 +6565,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             title="Runs its steps; an error inside runs the first catch that matches."
           >
             Try
+          </option>
+          <option
+            value="container:cache"
+            title="Runs its steps on a miss and keeps what they did; on a hit replays it without running them."
+          >
+            Cache
           </option>
         </optgroup>
       </select>
@@ -6840,6 +6920,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             <.choice_body node={@node} dom={@dom} path={@path} section={@section} ctx={@ctx} />
           <% :try -> %>
             <.try_body node={@node} dom={@dom} path={@path} section={@section} ctx={@ctx} />
+          <% :cache -> %>
+            <.cache_body node={@node} dom={@dom} path={@path} section={@section} ctx={@ctx} />
         <% end %>
       </div>
     </div>
@@ -7262,6 +7344,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp node_name(%{kind: :choice}), do: "Choice"
   defp node_name(%{kind: :try}), do: "Try"
+  defp node_name(%{kind: :cache}), do: "Cache"
   defp node_name(%{plugin: plugin}), do: plugin_name(plugin)
 
   # The fields each subsection of a card holds, as `data-editing-field`
@@ -7354,6 +7437,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             granted_proxy_users={@ctx.granted_proxy_users}
             editing_in={@editing_in}
             steps_before={Map.get(@ctx.steps_before, @node.key, [])}
+            cache_ids={@ctx.cache_ids}
             notify={@ctx.myself}
           />
         </fieldset>
@@ -7750,6 +7834,180 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     """
   end
 
+  # A cache: what it does, its settings (one input per `set_cache` field,
+  # each blank at its default), its two condition lists edited like a
+  # branch's When, then its steps.
+  attr :node, :map, required: true
+  attr :dom, :string, required: true
+  attr :path, :string, required: true
+  attr :section, :string, required: true
+  attr :ctx, :map, required: true
+
+  defp cache_body(assigns) do
+    assigns =
+      assigns
+      |> assign(:types, ConditionEditor.node_types(assigns.section))
+      |> assign(:steps_before, Map.get(assigns.ctx.steps_before, assigns.node.key, []))
+      |> assign(:id, Map.get(assigns.ctx.info, assigns.node.key, %{id: nil}).id || "<id>")
+
+    ~H"""
+    <div class="space-y-3">
+      <p id={"#{@dom}-cache-help"} class="text-xs text-gray-500 dark:text-gray-300">
+        On a miss its steps run and what they did is kept; on a hit it is replayed without running them. Read
+        <code class="font-mono">{"${steps.#{@id}.status}"}</code>
+        (hit, miss or bypass), <code class="font-mono">.key</code>,
+        <code class="font-mono">.age</code>
+        and <code class="font-mono">.reason</code>. A cache cannot hold Continue or Upstream.
+      </p>
+      <div id={"#{@dom}-cache-settings"} class="grid grid-cols-1 md:grid-cols-4 gap-3">
+        <.cache_field
+          node={@node}
+          dom={@dom}
+          field="key"
+          label="Key"
+          value={@node.cache_key}
+          placeholder="${method} ${path}?${query}"
+          wide
+          mono
+          ctx={@ctx}
+        />
+        <.cache_field
+          node={@node}
+          dom={@dom}
+          field="store"
+          label="Store"
+          value={@node.store}
+          placeholder="its own entries"
+          mono
+          ctx={@ctx}
+        />
+        <.cache_field
+          node={@node}
+          dom={@dom}
+          field="ttl"
+          label="TTL (seconds)"
+          type="number"
+          min="0"
+          value={@node.ttl}
+          placeholder="store default"
+          ctx={@ctx}
+        />
+        <.cache_field
+          node={@node}
+          dom={@dom}
+          field="wait_ms"
+          label="Wait (ms)"
+          type="number"
+          min="0"
+          max="60000"
+          value={@node.wait_ms}
+          placeholder="default"
+          ctx={@ctx}
+        />
+        <.cache_field
+          :for={
+            {field, label} <- [
+              {"max_entries", "Max entries"},
+              {"max_value_bytes", "Max value (bytes)"},
+              {"max_bytes", "Max total (bytes)"}
+            ]
+          }
+          node={@node}
+          dom={@dom}
+          field={field}
+          label={label}
+          type="number"
+          min="1"
+          value={Map.get(@node.limits, field, "")}
+          placeholder="store default"
+          ctx={@ctx}
+        />
+      </div>
+      <p class="text-xs text-gray-500 dark:text-gray-300">
+        Key is a template; blank, the request's method, path and query. A TTL of 0 never expires. Store names a tenant store to share entries in; blank, the cache keeps entries of its own. Wait is how long a request waits for the same key's run already under way (up to 60000).
+      </p>
+      <.when_conditions
+        dom={"#{@dom}-skip-lookup"}
+        owner={EditorTree.cache_condition_owner(@node, :skip_lookup_when)}
+        conditions={@node.skip_lookup_when}
+        types={@types}
+        steps_before={@steps_before}
+        ctx={@ctx}
+        label="Skip the lookup when"
+        note="When these all hold, the steps run without a lookup (bypass)."
+      />
+      <.when_conditions
+        dom={"#{@dom}-store-when"}
+        owner={EditorTree.cache_condition_owner(@node, :store_when)}
+        conditions={@node.store_when}
+        types={@types}
+        steps_before={@steps_before}
+        ctx={@ctx}
+        label="Keep only when"
+        note="After a miss, what the steps did is kept only when these all hold; none, it is always kept."
+      />
+      <div
+        id={"#{@dom}-cache"}
+        class="pl-3 border-l-2 border-indigo-300 dark:border-indigo-700 space-y-2"
+      >
+        <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">Steps</span>
+        <.node_list
+          nodes={@node.steps}
+          list_key={@node.key <> "/cache"}
+          list_path={"#{@path}/cache"}
+          section={@section}
+          ctx={@ctx}
+        />
+      </div>
+    </div>
+    """
+  end
+
+  # One cache setting: a plain input under its label (`cache_field[<cache
+  # key>][<field>]`), sent on its own as `set_cache_field`.
+  attr :node, :map, required: true
+  attr :dom, :string, required: true
+  attr :field, :string, required: true
+  attr :label, :string, required: true
+  attr :value, :string, default: ""
+  attr :type, :string, default: "text"
+  attr :wide, :boolean, default: false
+  attr :mono, :boolean, default: false
+  attr :ctx, :map, required: true
+  attr :rest, :global, include: ~w(placeholder min max)
+
+  defp cache_field(assigns) do
+    ~H"""
+    <div class={["relative", @wide && "md:col-span-2"]}>
+      <label
+        for={"#{@dom}-cache-#{@field}"}
+        class="block text-xs font-medium text-gray-600 dark:text-gray-300"
+      >
+        {@label}
+      </label>
+      <input
+        type={@type}
+        id={"#{@dom}-cache-#{@field}"}
+        name={"cache_field[#{@node.key}][#{@field}]"}
+        value={@value}
+        data-editing-node={Map.get(@node, :doc_id)}
+        data-editing-field={@field}
+        autocomplete="off"
+        spellcheck="false"
+        phx-change="set_cache_field"
+        phx-target={@ctx.myself}
+        phx-debounce="300"
+        class={[
+          "mt-1 w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white",
+          @mono && "font-mono"
+        ]}
+        {@rest}
+      />
+      <EditingPresence.in_field collab={@ctx.collab} node={Map.get(@node, :doc_id)} field={@field} />
+    </div>
+    """
+  end
+
   # A branch's or catch's When: the condition editor with its picker.
   attr :dom, :string, required: true
   attr :owner, :string, required: true
@@ -7757,20 +8015,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   attr :types, :list, required: true
   attr :steps_before, :list, default: []
   attr :ctx, :map, required: true
+  attr :label, :string, default: "When"
+  attr :note, :string, default: nil
 
   defp when_conditions(assigns) do
     ~H"""
     <div id={"#{@dom}-when"} class="space-y-1">
       <div class="flex items-center gap-2">
-        <span class="text-xs font-medium text-gray-600 dark:text-gray-300">When</span>
+        <span class="text-xs font-medium text-gray-600 dark:text-gray-300">{@label}</span>
         <ConditionEditor.picker
           id={"#{@dom}-add-condition"}
           owner={@owner}
           types={@types}
           target={@ctx.myself}
-          aria_label="Add a When condition"
+          aria_label={"Add a #{@label} condition"}
         />
       </div>
+      <p :if={@note} class="text-xs text-gray-500 dark:text-gray-300">{@note}</p>
       <p :if={@conditions == %{}} class="text-xs text-gray-500 dark:text-gray-300">
         No conditions.
       </p>

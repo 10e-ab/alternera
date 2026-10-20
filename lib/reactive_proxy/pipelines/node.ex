@@ -9,7 +9,11 @@ defmodule ReactiveProxy.Pipelines.Node do
       [node]}`, and an optional `"otherwise"` list;
     * `try` — a body, `"steps"`, and `"catches"`, each `%{"errors" =>
       [type], "when" => [condition], "steps" => [node], "then" =>
-      "continue" | "propagate"}`.
+      "continue" | "propagate"}`;
+    * `cache` — `"steps"`, run on a miss and replayed on a hit, with the
+      container's own settings beside them (`"key"`, `"ttl"`, `"store"`,
+      `"skip_lookup_when"`, `"store_when"`, `"wait_ms"`, `"limits"`;
+      spec 062, `Pipelines.Runner`).
 
   Every node has an `"id"`, unique across the pipeline (the flow and On
   error, all depths), and may be disabled (`"enabled" => false`); a disabled
@@ -24,24 +28,25 @@ defmodule ReactiveProxy.Pipelines.Node do
   A node's path names where it sits: the list (`flow` or `on_error`), then its position in
   each list down to it, with the list named where a container has more
   than one: `branch:<i>` and `otherwise` in a choice, `try` (the body) and
-  `catch:<i>` in a try. `"flow/2/branch:0/1"` is the second node of
+  `catch:<i>` in a try, `cache` in a cache. `"flow/2/branch:0/1"` is the second node of
   the first branch of the choice at position 2 of the flow.
   """
 
   @type t :: map()
   @type path :: String.t()
 
-  @doc "`:step`, `:choice` or `:try`."
-  @spec type(t()) :: :step | :choice | :try
+  @doc "`:step`, `:choice`, `:try` or `:cache`."
+  @spec type(t()) :: :step | :choice | :try | :cache
   def type(node) when is_map(node) do
     case Map.get(node, "type", Map.get(node, :type)) do
       type when type in ["choice", :choice] -> :choice
       type when type in ["try", :try] -> :try
+      type when type in ["cache", :cache] -> :cache
       _other -> :step
     end
   end
 
-  @doc "Whether the node is a container (`choice` or `try`)."
+  @doc "Whether the node is a container (`choice`, `try` or `cache`)."
   @spec container?(t()) :: boolean()
   def container?(node), do: type(node) != :step
 
@@ -64,7 +69,7 @@ defmodule ReactiveProxy.Pipelines.Node do
   @doc """
   The lists a container holds, each with the path segment that names it,
   in walk order: a choice's branches then `otherwise`, a try's body then
-  its catches. A step holds none.
+  its catches, a cache's steps. A step holds none.
   """
   @spec children(t()) :: [{String.t(), [t()]}]
   def children(node) do
@@ -89,6 +94,9 @@ defmodule ReactiveProxy.Pipelines.Node do
           |> Enum.with_index(fn handler, index -> {"catch:#{index}", steps(handler)} end)
 
         [{"try", steps(node)} | catches]
+
+      :cache ->
+        [{"cache", steps(node)}]
     end
   end
 
@@ -210,6 +218,9 @@ defmodule ReactiveProxy.Pipelines.Node do
             update(handler, :steps, &map_list(&1, path, "catch:#{index}", fun))
           end)
         end)
+
+      :cache ->
+        update(node, :steps, &map_list(&1, path, "cache", fun))
     end
   end
 
@@ -254,6 +265,9 @@ defmodule ReactiveProxy.Pipelines.Node do
             reduce_key(handler, :steps, acc, &map_reduce_tree(&1, &2, fun))
           end)
         end)
+
+      :cache ->
+        reduce_key(node, :steps, acc, &map_reduce_tree(&1, &2, fun))
     end
   end
 

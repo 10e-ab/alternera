@@ -262,7 +262,9 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     """,
     "store" => """
     settings: {"operation": "get" | "put" | "update" | "delete",
-    "store": "<name>", "key": "<template>", ...}, or "list" (no key). The tenant's named
+    "store": "<name>", "key": "<template>", ...}, "list" (no key), or
+    "invalidate" ({"cache": "<cache id>", "inputs": {...}}, no store or
+    key: see the cache container; outputs deleted and key). The tenant's named
     stores, shared by its pipelines and scripts, kept in memory on each
     proxy instance (not shared between instances, empty after a restart).
     get: optional "default" (template or JSON, not written back); a
@@ -396,8 +398,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     are addressed by their "id"; branches, catches and conditions by the
     "_eid" the draft gives them. A list is "before", "implementation",
     "after", "on_error", "<choice id>/branches/<branch _eid>",
-    "<choice id>/otherwise", "<try id>/steps" or
-    "<try id>/catches/<catch _eid>".
+    "<choice id>/otherwise", "<try id>/steps",
+    "<try id>/catches/<catch _eid>" or "<cache id>/steps".
     - insert_node: list, index, node (a step or container as in the
       pipeline format; an id is given if it has none)
     - remove_node: id
@@ -409,6 +411,9 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     - add_otherwise / remove_otherwise: id
     - add_catch / remove_catch: id (the try), catch;
       set_catch: id, catch, field (#{Enum.join(Document.catch_fields(), ", ")}), value
+    - set_cache: id (the cache), field (#{Enum.join(Document.cache_fields(), ", ")}),
+      value (null removes it: the default applies; the conditions are a
+      whole list)
     - add_condition: owner ("match", a branch _eid or a catch _eid),
       condition; remove_condition: id; set_condition: id, field, value
     - set_meta: field (#{Enum.join(Document.meta_fields(), ", ")}), value
@@ -466,8 +471,35 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     Request, runs there in the body phase);
     {"type": "try", "steps": [<node>...], "catches": [{"errors": ["timeout", ...],
      "when": [<condition>...], "steps": [<node>...], "then": "continue|propagate"}]}
-    runs the first catch that matches a failure in its steps. Branch and
-    catch conditions use the conditions below (no body conditions) plus
+    runs the first catch that matches a failure in its steps;
+    {"type": "cache", "key": "${method} ${path}?${query}", "ttl": 300,
+     "store": "<name>", "skip_lookup_when": [<condition>...],
+     "store_when": [<condition>...], "wait_ms": 5000,
+     "limits": {"max_entries": n, "max_value_bytes": n, "max_bytes": n},
+     "steps": [<node>...]}
+    runs its steps on a miss and keeps what they did (headers set or
+    removed, variables, step outputs, a body they changed, a Respond or
+    Return); a hit replays that without running them, as edits, so the
+    exchange's own headers stay. Every key but steps is optional. The key
+    is a template of ${method}, ${path}, ${query}, ${host}, ${client_ip},
+    ${header.<name>}, ${var.<name>}, ${steps.<id>.<output>},
+    ${input.<name>}, ${path.<name>} and ${body} (which makes the cache wait
+    for the body); a part that does not resolve (a variable no step set,
+    a header not sent) bypasses the cache. In a value, the key's own
+    characters and % are written as %XX, and two parts need text between
+    them, so two different requests never share a key. Without "store" the entries are
+    the container's own, dropped when the pipeline's steps change; with
+    one they live in that tenant-wide store. skip_lookup_when runs the
+    steps and refreshes the entry; store_when (checked after the steps)
+    false stores nothing; a failure is never stored and goes on as it
+    would. Misses of the same key at once wait up to wait_ms for the first
+    to fill it. Its outputs: ${steps.<cache id>.status} (hit, miss or
+    bypass), .key, .age (on a hit), .reason (on a bypass). A cache holds
+    no continue or upstream yet. Entries are per proxy instance, lost on
+    restart. A Store step {"operation": "invalidate", "cache": "<cache
+    id>", "inputs": {"path": "/rates/${var.cur}"}} removes the entry the
+    container would use with those parts in place of the request's.
+    Branch, catch and cache conditions use the conditions below (no body conditions) plus
     {"type": "var", "name": "kind", "path": "<optional dot path inside it>", "operator": "#{ops(FlowCheck.var_operators())}", "value": "x"},
     {"type": "step", "id": "<an earlier step's id>", "output": "body", "key" | "path": "<optional>", "operator": ..., "value": ...}
     (an earlier step's output, see Step outputs; a step that did not run is absent),

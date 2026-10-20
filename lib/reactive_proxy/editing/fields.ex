@@ -34,6 +34,10 @@ defmodule ReactiveProxy.Editing.Fields do
       when is_binary(eid) and is_binary(field),
       do: [{eid, field}]
 
+  def keys_of(%{"type" => "set_cache", "id" => id, "field" => field})
+      when is_binary(id) and is_binary(field),
+      do: [{id, field}]
+
   def keys_of(%{"type" => type, "id" => eid})
       when type in ["set_condition", "replace_condition"] and is_binary(eid),
       do: [{eid, "condition"}]

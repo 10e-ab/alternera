@@ -54,6 +54,17 @@ defmodule ReactiveProxy.Pipelines.Store.Writer do
     {:reply, {:ok, Enum.count(keys, &remove(&1, :deleted))}, state}
   end
 
+  # A store that is gone for good (a cache container's entries of an old
+  # pipeline version): its entries and its counters.
+  def handle_call({:drop_store, tenant, store_ref}, _from, state) do
+    Table.by_store()
+    |> :ets.select([{{{tenant, store_ref, :_}, :"$1"}, [], [:"$1"]}])
+    |> Enum.each(&remove({tenant, store_ref, &1}, :deleted))
+
+    :ets.delete(Table.stats(), {tenant, store_ref})
+    {:reply, :ok, state}
+  end
+
   def handle_call({:drop_tenant, tenant}, _from, state) do
     Table.by_tenant()
     |> :ets.select([{{{tenant, :_}, :"$1", :"$2"}, [], [{{:"$1", :"$2"}}]}])

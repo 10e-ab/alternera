@@ -63,6 +63,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingInside do
         acc = index_nodes(node.steps, section, inner, parts, acc)
         Enum.reduce(node.catches, acc, &index_part(&1, section, inner, parts, &2))
 
+      :cache ->
+        index_nodes(node.steps, section, inner, parts, acc)
+
       _step ->
         acc
     end

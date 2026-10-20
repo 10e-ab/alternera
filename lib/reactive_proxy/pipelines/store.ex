@@ -155,10 +155,13 @@ defmodule ReactiveProxy.Pipelines.Store do
   """
   @spec put(tenant(), store_ref(), String.t(), term(), keyword()) :: :ok | {:error, error()}
   def put(tenant, store_ref, key, value, opts \\ []) do
+    kind = Keyword.get(opts, :kind, :value)
+
+    # A cache container's entry is the runner's own record of what its
+    # steps did (`Store.Delta`), not a value a step or script gave.
     with {:ok, ets_key, readable} <- key_parts(tenant, store_ref, key),
-         :ok <- plain(value),
+         :ok <- if(kind == :cache, do: :ok, else: plain(value)),
          {:ok, ttl_ms} <- ttl_ms(opts) do
-      kind = Keyword.get(opts, :kind, :value)
       entry = entry(ets_key, readable, kind, value)
       write_opts = %{if_absent: Keyword.get(opts, :if_absent, false), ttl_ms: ttl_ms}
       call(tenant, {:put, ets_key, entry, write_opts, limits(tenant, store_ref, opts)})
@@ -236,6 +239,16 @@ defmodule ReactiveProxy.Pipelines.Store do
   @spec clear(tenant(), store_ref()) :: {:ok, non_neg_integer()} | {:error, error()}
   def clear(tenant, store_ref) do
     with :ok <- valid_ref(store_ref), do: call(tenant, {:clear, tenant, store_ref})
+  end
+
+  @doc """
+  Removes one store with its counters, so it is not listed any more: a
+  cache container's entries of a pipeline version that is not the current
+  one (`Store.Sweeper`).
+  """
+  @spec drop_store(tenant(), store_ref()) :: :ok | {:error, error()}
+  def drop_store(tenant, store_ref) do
+    with :ok <- valid_ref(store_ref), do: call(tenant, {:drop_store, tenant, store_ref})
   end
 
   @doc "Removes every entry and counter of `tenant` (tenant deletion)."

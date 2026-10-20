@@ -4543,12 +4543,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       :step -> step_label(node)
       :choice -> "#{ReactiveProxy.Pipelines.Node.id(node)}: choice"
       :try -> "#{ReactiveProxy.Pipelines.Node.id(node)}: try"
+      :cache -> "#{ReactiveProxy.Pipelines.Node.id(node)}: cache"
     end
   end
 
   # A node's detail lines, `{label, text}`: a step's (with its section's
   # side) and its error policy and timeout; a choice's branches; a try's
-  # catches.
+  # catches; a cache's key, TTL and store.
   defp node_lines(node, side) do
     case ReactiveProxy.Pipelines.Node.type(node) do
       :step ->
@@ -4576,8 +4577,24 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
           {"Catch #{index}", "#{errors} → #{Map.get(handler, "then", "continue")}"}
         end)
+
+      :cache ->
+        cache_lines(node)
     end
   end
+
+  # A cache's settings, each at its default when not set.
+  defp cache_lines(node) do
+    [
+      {"Key", Map.get(node, "key") || "${method} ${path}?${query} (default)"},
+      {"TTL", cache_ttl(Map.get(node, "ttl"))},
+      {"Store", Map.get(node, "store") || "its own entries"}
+    ]
+  end
+
+  defp cache_ttl(nil), do: "the store's default"
+  defp cache_ttl(0), do: "never expires"
+  defp cache_ttl(seconds), do: "#{seconds} s"
 
   defp policy_lines(step) do
     [

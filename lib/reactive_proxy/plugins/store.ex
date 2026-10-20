@@ -34,6 +34,14 @@ defmodule ReactiveProxy.Plugins.Store do
       list of `%{"key", "value", "age"}`: those whose key starts with
       `prefix` (a template) when one is given, at most `limit` (default
       100, up to 1000). `truncated` says more matched. It takes no key.
+    * **invalidate** removes the entry a cache container of the same
+      pipeline (`cache`, its id) would use: the container's key template
+      is resolved on this exchange, with `inputs` (a map of a key
+      placeholder, `method`, `path`, `query`, `header.<name>`,
+      `var.<name>` …, to a template) in place of what the exchange has. It
+      takes no store or key; the runner gives it the container's key and
+      store when it prepares the pipeline (`Pipelines.Runner`). Outputs
+      `deleted` and `key`.
 
   A value over the store's limits fails with `store_value_too_large`, a
   bad name, key or value with `store_invalid_value`. All the error types
@@ -57,17 +65,18 @@ defmodule ReactiveProxy.Plugins.Store do
     directional: true,
     name: "Store",
     description:
-      "Reads, writes, updates (replace, increment, merge, atomically) or deletes a key in one of the tenant's named stores, kept in memory on this proxy instance; a missing key on get fails with store_key_not_found unless a default is given.",
+      "Reads, writes, updates (replace, increment, merge, atomically) or deletes a key in one of the tenant's named stores, kept in memory on this proxy instance, or invalidates a cache container's entry; a missing key on get fails with store_key_not_found unless a default is given.",
     feature: nil
 
   alias ReactiveProxy.Pipelines.StepVars
   alias ReactiveProxy.Pipelines.Store
+  alias ReactiveProxy.Pipelines.Store.CacheKey
   alias ReactiveProxy.Pipelines.Store.Limits
   alias ReactiveProxy.Pipelines.Targets
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Plugins.Template
 
-  @operations ~w(get put update delete list)
+  @operations ~w(get put update delete list invalidate)
   @modes ~w(replace increment merge)
   @common ~w(operation store key direction target targets)
   @keys %{
@@ -75,7 +84,8 @@ defmodule ReactiveProxy.Plugins.Store do
     "put" => ~w(value from ttl if_absent),
     "update" => ~w(mode value from by create_if_missing initial ttl),
     "delete" => ~w(),
-    "list" => ~w(prefix limit)
+    "list" => ~w(prefix limit),
+    "invalidate" => ~w(cache inputs)
   }
   @max_template_bytes 8_000
   @max_ttl 31_536_000
@@ -88,7 +98,8 @@ defmodule ReactiveProxy.Plugins.Store do
       output("age", "Age", "Seconds since the entry a get read was written"),
       output("written", "Written", "Whether a put wrote: true"),
       output("created", "Created", "Whether an update created the key: true or false"),
-      output("deleted", "Deleted", "Whether a delete removed a key: true or false"),
+      output("deleted", "Deleted", "Whether a delete or invalidate removed a key: true or false"),
+      output("key", "Key", "The cache key an invalidate resolved"),
       output("count", "Count", "How many entries a list returned"),
       output(
         "truncated",
@@ -122,8 +133,8 @@ defmodule ReactiveProxy.Plugins.Store do
 
     with {:ok, operation} <- operation(settings),
          :ok <- known_keys(settings, operation),
-         {:ok, store} <- store(settings),
-         {:ok, key} <- template(settings, "key", required: operation != :list),
+         {:ok, store} <- store(settings, operation),
+         {:ok, key} <- template(settings, "key", required: operation not in [:list, :invalidate]),
          {:ok, ttl} <- ttl(settings),
          {:ok, op} <- operation_opts(operation, settings, direction),
          {:ok, rows} <- rows(settings, direction) do
@@ -164,6 +175,16 @@ defmodule ReactiveProxy.Plugins.Store do
          "unknown setting(s) for a Store #{operation}: #{Enum.join(Enum.sort(unknown), ", ")}"}
     end
   end
+
+  # An invalidate names a cache container, whose store the runner gives it.
+  defp store(settings, :invalidate) do
+    case Map.get(settings, "store") do
+      nil -> {:ok, nil}
+      _store -> {:error, "a Store invalidate takes no store: it names a cache (its id)"}
+    end
+  end
+
+  defp store(settings, _operation), do: store(settings)
 
   defp store(%{"store" => name}) when name in [nil, ""],
     do: {:error, "a Store step needs a store name"}
@@ -228,6 +249,23 @@ defmodule ReactiveProxy.Plugins.Store do
 
   defp operation_opts(:delete, _settings, _direction), do: {:ok, %{}}
 
+  defp operation_opts(:invalidate, settings, _direction) do
+    with :ok <- no_key(settings) do
+      case {Map.get(settings, "cache"), Map.get(settings, "inputs", %{})} do
+        {cache, _inputs} when not is_binary(cache) or cache == "" ->
+          {:error, "a Store invalidate needs the id of a cache container in this pipeline"}
+
+        {cache, %{} = inputs} ->
+          if Enum.all?(inputs, fn {name, value} -> is_binary(name) and is_binary(value) end),
+            do: {:ok, %{cache: cache, inputs: inputs}},
+            else: {:error, "inputs must be an object of key placeholder to text (a template)"}
+
+        _other ->
+          {:error, "inputs must be an object of key placeholder to text (a template)"}
+      end
+    end
+  end
+
   defp operation_opts(:list, settings, _direction) do
     with {:ok, prefix} <- template(settings, "prefix", required: false) do
       case Map.get(settings, "limit", 100) do
@@ -239,6 +277,11 @@ defmodule ReactiveProxy.Plugins.Store do
       end
     end
   end
+
+  defp no_key(%{"key" => _key}),
+    do: {:error, "a Store invalidate takes no key: the cache's own key template makes it"}
+
+  defp no_key(_settings), do: :ok
 
   defp mode(%{"mode" => mode}) when mode in @modes, do: {:ok, String.to_existing_atom(mode)}
 
@@ -441,6 +484,30 @@ defmodule ReactiveProxy.Plugins.Store do
     end
   end
 
+  # The key the container would use, made on this exchange with the inputs
+  # in place of what the exchange has (`Store.CacheKey`).
+  defp operate(:invalidate, tenant, _key, opts, view, context) do
+    case Map.get(opts, :cache_target) do
+      %{ref: ref, key: template} when not is_nil(ref) ->
+        inputs =
+          Map.new(opts.inputs, fn {name, value} ->
+            {name, Template.resolve(value, view, allow_secret?: false)}
+          end)
+
+        case CacheKey.resolve(template, key_data(view), inputs) do
+          :unresolved ->
+            {:ok, %{"deleted" => false}, %{deleted: false, reason: "key_unresolved"}}
+
+          {:ok, key} ->
+            invalidate(tenant, ref, key, opts, context)
+        end
+
+      _none ->
+        {:error, "store_invalid_value",
+         "cache #{inspect(opts.cache)} is not a cache container of this pipeline"}
+    end
+  end
+
   defp operate(:delete, tenant, key, opts, _view, context) do
     if dry_run?(context) do
       deleted = match?({:ok, _value, _meta}, Store.get(tenant, {:named, opts.store}, key))
@@ -451,6 +518,38 @@ defmodule ReactiveProxy.Plugins.Store do
         {:error, reason} -> store_error(reason, opts, key)
       end
     end
+  end
+
+  defp invalidate(tenant, ref, key, opts, context) do
+    shown = if match?({:named, _}, ref) and Limits.secret?(tenant, ref), do: "[secret]", else: key
+
+    if dry_run?(context) do
+      deleted = match?({:ok, _entry}, Store.lookup(tenant, ref, key))
+
+      {:ok, %{"deleted" => deleted, "key" => shown},
+       skipped(%{deleted: deleted, key: shown}, context)}
+    else
+      case Store.delete(tenant, ref, key) do
+        {:ok, deleted} ->
+          {:ok, %{"deleted" => deleted, "key" => shown}, %{deleted: deleted, key: shown}}
+
+        {:error, reason} ->
+          store_error(reason, %{opts | store: opts.cache}, key)
+      end
+    end
+  end
+
+  defp key_data(view) do
+    request = Map.get(view, :request) || %{}
+
+    %{
+      request: request,
+      vars: Map.get(view, :vars) || %{},
+      steps: Map.get(view, :steps) || %{},
+      input: Map.get(view, :input),
+      path_params: Map.get(request, :path_params) || %{},
+      tenant_vars: Map.get(view, :tenant_vars)
+    }
   end
 
   # A value read from a store marked secret is recorded as a placeholder:
@@ -544,10 +643,18 @@ defmodule ReactiveProxy.Plugins.Store do
 
   @impl true
   def templates(settings) when is_map(settings) do
-    for field <- ["key", "value", "default", "prefix"],
-        value = Map.get(settings, field),
-        is_binary(value),
-        do: {value, :plain}
+    inputs =
+      case Map.get(settings, "inputs") do
+        %{} = inputs -> for {_name, value} <- inputs, is_binary(value), do: {value, :plain}
+        _none -> []
+      end
+
+    for(
+      field <- ["key", "value", "default", "prefix"],
+      value = Map.get(settings, field),
+      is_binary(value),
+      do: {value, :plain}
+    ) ++ inputs
   end
 
   def templates(_settings), do: []
@@ -561,14 +668,28 @@ defmodule ReactiveProxy.Plugins.Store do
         required: true,
         values: @operations,
         description:
-          "What the step does: get, put, update or delete one key, or list a store's entries."
+          "What the step does: get, put, update or delete one key, list a store's entries, or invalidate a cache container's entry."
       },
       %{
         key: "store",
         type: :string,
-        required: true,
+        required: false,
         description:
-          "The store's name, 1 to 64 of A-Z a-z 0-9 _ . -. Stores are the tenant's, shared by its pipelines and scripts, in memory on this proxy instance; the first write creates one."
+          "The store's name, 1 to 64 of A-Z a-z 0-9 _ . -. Stores are the tenant's, shared by its pipelines and scripts, in memory on this proxy instance; the first write creates one. Every operation but invalidate needs one."
+      },
+      %{
+        key: "cache",
+        type: :string,
+        required: false,
+        description:
+          "invalidate: the id of a cache container in this pipeline; the step removes the entry that container would use."
+      },
+      %{
+        key: "inputs",
+        type: :map,
+        required: false,
+        description:
+          "invalidate: what the container's key reads, as an object of placeholder (method, path, query, header.<name>, var.<name> …) to a template, in place of what this exchange has, e.g. {\"method\": \"GET\", \"path\": \"/customers/${var.id}\"}."
       },
       %{
         key: "key",
@@ -662,6 +783,9 @@ defmodule ReactiveProxy.Plugins.Store do
   def editor, do: ReactiveProxyWeb.PipelinesLive.Plugins.StoreEditor
 
   @impl true
+  def describe(%{"operation" => "invalidate", "cache" => cache}) when is_binary(cache),
+    do: "Invalidate cache #{cache}"
+
   def describe(%{"operation" => "list", "store" => store}) when is_binary(store),
     do: "List entries of store #{store}"
 

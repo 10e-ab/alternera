@@ -277,7 +277,8 @@ defmodule ReactiveProxy.Pipelines.Step do
 
   @doc """
   Gives every node without an id one, in tree order (`Pipelines.Node`): a
-  step its stored id or its default, a container `choice-<n>` / `try-<n>`.
+  step its stored id or its default, a container `choice-<n>` / `try-<n>` /
+  `cache-<n>`.
   A step identical to one of `previous` (the pipeline's stored nodes, any
   depth: same plugin and settings) takes that step's id when no other node
   has it — the one at its own position among the steps first, when

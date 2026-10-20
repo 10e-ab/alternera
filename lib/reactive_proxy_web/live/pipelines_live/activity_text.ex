@@ -23,6 +23,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ActivityText do
     "add_catch" => "{by} added a catch to {target}",
     "remove_catch" => "{by} removed a catch of {target}",
     "set_catch" => "{by} changed a catch of {target}",
+    "set_cache" => "{by} changed the {field} of {target}",
     "add_condition" => "{by} added a condition{to}",
     "remove_condition" => "{by} removed a condition",
     "set_condition" => "{by} changed a condition",
@@ -111,5 +112,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.ActivityText do
   defp field_name("step_id"), do: "id"
   defp field_name("timeout_ms"), do: "timeout"
   defp field_name("on_error"), do: "error handling"
+  defp field_name("skip_lookup_when"), do: "skip-lookup conditions"
+  defp field_name("store_when"), do: "keep conditions"
+  defp field_name("wait_ms"), do: "wait"
   defp field_name(field), do: to_string(field)
 end

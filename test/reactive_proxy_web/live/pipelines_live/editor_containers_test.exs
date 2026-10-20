@@ -4,7 +4,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
   branches (Add branch), each with When conditions edited with the
   condition editor shared with the match, and an Otherwise list (Add
   otherwise, removable); a try (its Try entry) with its Try list and catches
-  (Add catch), each with Errors, When conditions, its steps and Then.
+  (Add catch), each with Errors, When conditions, its steps and Then; a
+  cache (its Cache entry) with its settings, two condition lists and its
+  steps.
   Nested cards collapse like steps; a save stores the tree and a reload
   shows it as it was left.
   """
@@ -13,6 +15,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
 
+  alias ReactiveProxy.Editing.Session
+  alias ReactiveProxy.Editing.Sessions
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Pipeline
 
@@ -521,6 +525,181 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
       assert has_element?(view, "##{@try_card}-catch-0-then option[value='propagate'][selected]")
       assert has_element?(view, "#pipeline-step-before-0-try-0[data-plugin='script']")
       assert has_element?(view, "#pipeline-step-before-0-catch-0-0[data-plugin='respond']")
+    end
+  end
+
+  describe "a cache" do
+    @cache_card "pipeline-step-before-0"
+
+    defp set_cache_field(view, field, value) do
+      key = attribute(view, "##{@cache_card}", "data-node-key")
+
+      view
+      |> element("##{@cache_card}-cache-#{field}")
+      |> render_change(%{
+        "_target" => ["cache_field", key, field],
+        "cache_field" => %{key => %{field => value}}
+      })
+    end
+
+    test "picking Cache adds a cache with its settings, two condition lists and its steps", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      assert has_element?(
+               view,
+               "#pipeline-add-step-before option[value='container:cache']",
+               "Cache"
+             )
+
+      add_container(view, :request, "cache")
+
+      assert has_element?(view, "##{@cache_card}[data-node-kind='cache']")
+      assert has_element?(view, "##{@cache_card}-title", "cache-1 · Cache")
+      assert has_element?(view, "##{@cache_card}-cache-help", "${steps.cache-1.status}")
+
+      for field <- ~w(key store ttl wait_ms max_entries max_value_bytes max_bytes) do
+        assert has_element?(view, "##{@cache_card}-cache-#{field}[value='']")
+      end
+
+      assert has_element?(
+               view,
+               "##{@cache_card}-cache-key[placeholder='${method} ${path}?${query}']"
+             )
+
+      assert has_element?(view, "##{@cache_card}-skip-lookup-when", "Skip the lookup when")
+      assert has_element?(view, "##{@cache_card}-store-when-when", "Keep only when")
+      assert has_element?(view, "##{@cache_card}-cache", "Steps")
+      assert has_element?(view, "#pipeline-add-step-before-0-cache")
+      # A cache's list offers no pivot.
+      refute has_element?(view, "#pipeline-add-step-before-0-cache option[value='upstream']")
+    end
+
+    test "its settings, conditions, steps and Enabled are saved, and shown on reload", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_container(view, :request, "cache")
+
+      set_cache_field(view, "key", "${method} ${path}")
+      set_cache_field(view, "ttl", "300")
+      set_cache_field(view, "store", "rates")
+      set_cache_field(view, "wait_ms", "2000")
+      set_cache_field(view, "max_entries", "50")
+
+      # Each setting went to the editing session as a `set_cache`.
+      session = Sessions.lookup(Sessions.key(tenant.id, :pipeline, pipeline.id))
+      %{document: document, activity: activity} = Session.snapshot(session)
+
+      assert [
+               %{
+                 "type" => "cache",
+                 "key" => "${method} ${path}",
+                 "ttl" => 300,
+                 "store" => "rates",
+                 "wait_ms" => 2000,
+                 "limits" => %{"max_entries" => 50}
+               }
+             ] = document["before"]
+
+      assert Enum.any?(activity, &(&1["type"] == "set_cache"))
+
+      owner = "#{attribute(view, "##{@cache_card}", "data-node-key")}/skip_lookup_when"
+
+      view
+      |> element("##{@cache_card}-skip-lookup-add-condition")
+      |> render_change(%{
+        "_target" => ["node_condition_type", owner],
+        "node_condition_type" => %{owner => "method"}
+      })
+
+      assert has_element?(
+               view,
+               "##{@cache_card}-skip-lookup-when [data-condition-type='method']"
+             )
+
+      add_step(view, "rewrite", "before-0-cache", list_key(view, "before-0-cache"))
+      assert has_element?(view, "#pipeline-step-before-0-cache-0[data-plugin='rewrite']")
+
+      click(view, "#{@cache_card}-enabled")
+      assert has_element?(view, "##{@cache_card}[data-disabled='true']")
+
+      save(view, pipeline)
+
+      assert [
+               %{
+                 "id" => "cache-1",
+                 "type" => "cache",
+                 "enabled" => false,
+                 "key" => "${method} ${path}",
+                 "ttl" => 300,
+                 "store" => "rates",
+                 "wait_ms" => 2000,
+                 "limits" => %{"max_entries" => 50},
+                 "skip_lookup_when" => [%{"type" => "method", "value" => "GET"}],
+                 "steps" => [%{"id" => "rewrite-1", "plugin" => "rewrite"}]
+               } = cache
+             ] = request_steps(stored(pipeline, tenant))
+
+      refute Map.has_key?(cache, "store_when")
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      assert has_element?(view, "##{@cache_card}[data-node-kind='cache'][data-disabled='true']")
+      assert has_element?(view, "##{@cache_card}-cache-key[value='${method} ${path}']")
+      assert has_element?(view, "##{@cache_card}-cache-ttl[value='300']")
+      assert has_element?(view, "##{@cache_card}-cache-max_entries[value='50']")
+      assert has_element?(view, "##{@cache_card}-cache-max_bytes[value='']")
+      assert has_element?(view, "##{@cache_card}-skip-lookup-when [data-condition-type='method']")
+      assert has_element?(view, "#pipeline-step-before-0-cache-0[data-plugin='rewrite']")
+
+      # A cleared field goes back to its default: it is stored no more.
+      set_cache_field(view, "ttl", "")
+      save(view, pipeline)
+      assert [cache] = request_steps(stored(pipeline, tenant))
+      refute Map.has_key?(cache, "ttl")
+      assert cache["key"] == "${method} ${path}"
+    end
+
+    test "a cache moves like any node and is removed with what it holds", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_step(view, "rewrite", "before", "before")
+      add_container(view, :request, "cache")
+      assert has_element?(view, "#pipeline-step-before-1[data-node-kind='cache']")
+
+      click(view, "pipeline-step-before-1-move-up")
+      assert has_element?(view, "#pipeline-step-before-0[data-node-kind='cache']")
+
+      # The Rewrite step dropped into the cache's steps.
+      step = attribute(view, "#pipeline-step-before-1", "data-node-key")
+
+      view
+      |> element("#pipeline-list-before")
+      |> render_hook("drop_node", %{
+        "key" => step,
+        "list" => list_key(view, "before-0-cache"),
+        "index" => 0
+      })
+
+      assert has_element?(view, "#pipeline-step-before-0-cache-0[data-plugin='rewrite']")
+      refute has_element?(view, "#pipeline-step-before-1")
+
+      save(view, pipeline)
+
+      assert [%{"type" => "cache", "steps" => [%{"plugin" => "rewrite"}]}] =
+               request_steps(stored(pipeline, tenant))
+
+      click(view, "pipeline-step-before-0-remove")
+      refute has_element?(view, "#pipeline-step-before-0")
+      save(view, pipeline)
+      assert request_steps(stored(pipeline, tenant)) == []
     end
   end
 

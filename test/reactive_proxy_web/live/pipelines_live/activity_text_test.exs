@@ -30,6 +30,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.ActivityTextTest do
 
     assert ActivityText.describe(entry("add_condition", %{"target" => "match"})) ==
              "Anna added a condition to match"
+
+    assert ActivityText.describe(
+             entry("set_cache", %{"target" => "rates-cache", "field" => "skip_lookup_when"})
+           ) == "Anna changed the skip-lookup conditions of rates-cache"
   end
 
   test "settings changes never show a value" do
