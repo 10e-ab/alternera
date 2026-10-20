@@ -244,7 +244,7 @@ defmodule ReactiveProxyWeb.ListChanges do
 
   # A toast starts a sentence with `who/2`'s own words ("you (assistant)",
   # "the system"); a person's or an API key's name is written as it is.
-  defp capitalize("you" <> rest), do: "You" <> rest
+  defp capitalize("you (" <> rest), do: "You (" <> rest
   defp capitalize("the system"), do: "The system"
   defp capitalize(name), do: name
 
