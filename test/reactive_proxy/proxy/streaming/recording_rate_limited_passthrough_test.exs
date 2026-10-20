@@ -16,11 +16,14 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingRateLimitedPassthroughTest do
 
   @moduletag :use_traffic_repo
 
+  # A ceiling of one per minute, not per second: the window resets on a
+  # timer, and a per-second one let the second emit through whenever a
+  # slow runner crossed a reset between the two.
   setup do
     tenant =
       create_tenant(%{
         rate_limit_enabled: true,
-        rate_limit_http_per_second: 1
+        rate_limit_http_per_minute: 1
       })
 
     ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
@@ -59,7 +62,7 @@ defmodule ReactiveProxy.Proxy.Streaming.RecordingRateLimitedPassthroughTest do
 
   test "a completed exchange refused by the ceiling is counted as rate-limited passthrough",
        %{tenant: tenant} do
-    # The first request fills the per-second window.
+    # The first request fills the per-minute window.
     assert {:ok, _} = Recording.emit(acc_with_head(200), ctx(tenant))
     :sys.get_state(RateLimitManager.server_name())
 
