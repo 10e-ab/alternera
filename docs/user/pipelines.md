@@ -1910,6 +1910,7 @@ gets helpers:
 | `omit_blank(v)` | `v`, or, when `v` is blank, a value that `obj` and `arr` leave out: `"pushed", omit_blank(build.pushed)` writes `pushed` only when it has a value. An argument list takes no `if`, so this is how a key is left out inline. Anywhere else (a plain table, a return value) an omitted value fails the step, saying so |
 | `map(list, fn)` | An array of `fn(element, index)` for each element of `list`; an element for which `fn` returns `nil` is left out, so `map` also filters |
 | `merge(a, b, ...)` | A new object: `a`'s keys in order, then the keys of the later tables `a` does not have. On a key both have the later value wins, in the place the key first had, and two objects under one key are merged the same way (deep); arrays and other values are replaced. `nil` arguments are skipped, the tables given are left as they were |
+| `fail(type, message, status)` | Ends the script and fails its step with that error, as a [Fail](#the-fail-plugin) step does: see [Failing on purpose](#failing-on-purpose) |
 | `json.null` | JSON null |
 | `json.decode(s)`, `json.encode(v)` | A JSON string to Lua values, and Lua values to a JSON string |
 | `json.encode(v, { omit_nulls = "objects", omit_empty = true })` | The same, leaving things out. `omit_nulls` says where a null is dropped: `"none"` (as when left out) keeps every null, `"objects"` drops an object key whose value is null, `"arrays"` a null element of an array, `"all"` both. `omit_empty = true` then also drops an object or array left empty (or empty to begin with), innermost first, so `{"status": "UP", "error": {"type": null}}` with both becomes `{"status": "UP"}`. The value itself always stays, `{}` at worst. A starter writes both options with their defaults, so they are in view |
@@ -2238,6 +2239,34 @@ In a catch or On error a script reads the error it handles as `err`:
 `err.attempt`, `err.outputs` and [its details](#the-errors-details),
 `err.step`, `err.request` and `err.response` (nil when the error has
 none). (`error` stays Lua's own function.) Elsewhere `err` is `nil`.
+
+### Failing on purpose
+
+A script that finds something wrong fails its step with an error of its
+own with `fail(type, message, status)`, as a [Fail](#the-fail-plugin)
+step does, without a choice and a Fail step after it:
+
+```lua
+for _, dependency in ipairs(input.health or {}) do
+  if dependency.status ~= "UP" then
+    fail("dependency_down", dependency.name .. " is down", 503)
+  end
+end
+```
+
+The script stops there and the step fails with that type, message and
+status: a [try](#choice-and-try)'s catch or [On error](#on-error) matches
+it by its type, and a Respond there answers with `${error.status}`. The
+type is a slug (lowercase letters, digits, `-` and `_`, at most 64),
+`failed` when `nil`; the message is text of at most 2000 bytes, `failed
+on purpose` when `nil`; the status, optional, a number from 100 to 599.
+Anything else fails the step with `script_error`, as an error in the
+script does. Lua's own `error(...)` also fails the step, always as
+`script_error`, so `fail` is how a script tells a deliberate failure from
+a fault in itself. `pcall(fail, ...)` catches it, as `pcall` catches any
+error. In a script per record the step fails with the type and message;
+the body is already on its way out by then, so the status does not
+apply.
 
 ### Calling another pipeline from a script
 
@@ -2642,7 +2671,9 @@ A **Fail** step fails on purpose, for a [try](#choice-and-try) or
 **Message** a template, and **Status**, optional, a number of 100 to
 599 that On error can answer with (`"status": "${error.status}"` in a
 Respond). A Fail step with **On failure: Go on** is recorded as
-failed and the steps after it run, like any failed step.
+failed and the steps after it run, like any failed step. A script fails
+the same way with [`fail(type, message, status)`](#failing-on-purpose),
+when the decision is easier to make in the script.
 
 ## The Validate plugin
 

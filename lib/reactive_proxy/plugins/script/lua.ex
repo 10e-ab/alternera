@@ -77,6 +77,14 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
       value by accident.
     * `map(list, fn)`: an array of `fn(element, index)` over 1..n of
       `list`; an element for which `fn` returns nil is left out.
+    * `fail(type, message, status)`: ends the script and fails its step
+      with that error, as a Fail step does (`Plugins.Fail`): `type` a
+      slug (`Runner.Error.valid_type?/1`, `failed` when nil), `message`
+      text of at most 2000 bytes (`failed on purpose` when nil), `status`
+      a number in 100..599 or nil. It raises `{:script_fail, type,
+      message, status}`, which `run/3` and the record calls return as
+      `{:error, {:script_fail, ...}}`; arguments it cannot take are an
+      ordinary error in the script.
     * `json.null`, `json.decode(s)`, `json.encode(v)`.
     * `xml.decode(s)`, `xml.encode(node, opts)`, `xml.element(name, attrs,
       children)`, `xml.find(node, path)`, `xml.findall(node, path)`,
@@ -97,6 +105,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   require Record
 
   alias Jason.OrderedObject
+  alias ReactiveProxy.Pipelines.Runner.Error, as: RunnerError
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Plugins.JsonArrayStream
   alias ReactiveProxy.Plugins.JsonPath
@@ -293,7 +302,8 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
         {"stream", &__MODULE__.lua_stream/2},
         {"merge", &__MODULE__.lua_merge/2},
         {"blank", &__MODULE__.lua_blank/2},
-        {"omit_blank", &__MODULE__.lua_omit_blank/2}
+        {"omit_blank", &__MODULE__.lua_omit_blank/2},
+        {"fail", &__MODULE__.lua_fail/2}
       ]
       |> Enum.reduce(st, fn {name, value}, st ->
         {value, st} = if is_function(value), do: :luerl.encode(value, st), else: {value, st}
@@ -584,6 +594,9 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
 
       {:lua_error, {:unresolved_variable, message}, _st} ->
         {:error, {:unresolved_variable, message}}
+
+      {:lua_error, {:script_fail, type, message, status}, _st} ->
+        {:error, {:script_fail, type, message, status}}
 
       {:lua_error, {:store_error, type, message}, _st} ->
         {:error, {:store_error, type, message}}
@@ -897,6 +910,9 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
       {:lua_error, {:unresolved_variable, message}, _st} ->
         {:error, {:unresolved_variable, message}}
 
+      {:lua_error, {:script_fail, type, message, status}, _st} ->
+        {:error, {:script_fail, type, message, status}}
+
       {:lua_error, {:store_error, type, message}, _st} ->
         {:error, {:store_error, type, message}}
 
@@ -1006,6 +1022,9 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
 
       {:lua_error, {:unresolved_variable, message}, _st} ->
         {:error, {:unresolved_variable, message}}
+
+      {:lua_error, {:script_fail, type, message, status}, _st} ->
+        {:error, {:script_fail, type, message, status}}
 
       {:lua_error, {:store_error, type, message}, _st} ->
         {:error, {:store_error, type, message}}
@@ -1956,6 +1975,55 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
 
   @doc false
   def lua_null_tostring(_args, st), do: {["null"], st}
+
+  # `fail(type, message, status)` (see the module doc): the rules of a Fail
+  # step's settings, so a script fails exactly as that step would.
+  @max_fail_message_bytes 2_000
+
+  @doc false
+  def lua_fail(args, st) do
+    [type, message, status | _rest] = args ++ [nil, nil, nil]
+
+    with {:ok, type} <- fail_type(type),
+         {:ok, message} <- fail_message(message),
+         {:ok, status} <- fail_status(status) do
+      :luerl_lib.lua_error({:script_fail, type, message, status}, st)
+    else
+      {:error, problem} -> lua_error("fail: " <> problem, st)
+    end
+  end
+
+  defp fail_type(nil), do: {:ok, "failed"}
+
+  defp fail_type(type) when is_binary(type) do
+    if RunnerError.valid_type?(type),
+      do: {:ok, type},
+      else:
+        {:error,
+         "the type #{inspect(type)} must be lowercase letters, digits, - and _, " <>
+           "starting with a letter or digit (at most 64)"}
+  end
+
+  defp fail_type(_other), do: {:error, "the type must be text"}
+
+  defp fail_message(nil), do: {:ok, "failed on purpose"}
+
+  defp fail_message(message)
+       when is_binary(message) and byte_size(message) <= @max_fail_message_bytes,
+       do: {:ok, message}
+
+  defp fail_message(message) when is_binary(message),
+    do: {:error, "the message is over #{@max_fail_message_bytes} bytes"}
+
+  defp fail_message(_other), do: {:error, "the message must be text"}
+
+  defp fail_status(nil), do: {:ok, nil}
+  defp fail_status(status) when is_integer(status) and status in 100..599, do: {:ok, status}
+
+  defp fail_status(status) when is_float(status) and status == trunc(status),
+    do: fail_status(trunc(status))
+
+  defp fail_status(status), do: {:error, "the status #{inspect(status)} is not in 100..599"}
 
   defp lua_error(message, st), do: :luerl_lib.lua_error({:error_message, message}, st)
 end

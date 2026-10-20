@@ -131,28 +131,7 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
     {chunks, current, _fence} =
       body
       |> String.split("\n")
-      |> Enum.reduce({[], {nil, []}, nil}, fn line, {done, {heading, lines} = current, fence} ->
-        case {fence, Regex.run(~r/\A\s*(`{3,}|~{3,})(.*)\z/, line)} do
-          {nil, [_, marks, _info]} ->
-            {done, {heading, [line | lines]}, marks}
-
-          {open, [_, marks, rest]} when is_binary(open) ->
-            closes? =
-              String.first(marks) == String.first(open) and
-                byte_size(marks) >= byte_size(open) and String.trim(rest) == ""
-
-            {done, {heading, [line | lines]}, if(closes?, do: nil, else: open)}
-
-          {nil, nil} ->
-            case Regex.run(~r/\A(\#{2,3})\s+(.*?)\s*\z/, line) do
-              [_, hashes, text] -> {[current | done], {{byte_size(hashes), text}, [line]}, nil}
-              nil -> {done, {heading, [line | lines]}, nil}
-            end
-
-          {open, nil} ->
-            {done, {heading, [line | lines]}, open}
-        end
-      end)
+      |> Enum.reduce({[], {nil, []}, nil}, &chunk_line/2)
 
     [{nil, intro} | headed] = Enum.reverse([current | chunks])
 
@@ -171,6 +150,32 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
       end)
 
     [first | rest]
+  end
+
+  # One line of `markdown_chunks/3`'s scan: `{done, {heading, lines},
+  # fence}`, the chunks closed so far, the open one, and the fence the line
+  # is inside of (nil outside one).
+  defp chunk_line(line, {done, {heading, lines} = current, fence}) do
+    case {fence, Regex.run(~r/\A\s*(`{3,}|~{3,})(.*)\z/, line)} do
+      {nil, [_, marks, _info]} ->
+        {done, {heading, [line | lines]}, marks}
+
+      {open, [_, marks, rest]} when is_binary(open) ->
+        closes? =
+          String.first(marks) == String.first(open) and
+            byte_size(marks) >= byte_size(open) and String.trim(rest) == ""
+
+        {done, {heading, [line | lines]}, if(closes?, do: nil, else: open)}
+
+      {nil, nil} ->
+        case Regex.run(~r/\A(\#{2,3})\s+(.*?)\s*\z/, line) do
+          [_, hashes, text] -> {[current | done], {{byte_size(hashes), text}, [line]}, nil}
+          nil -> {done, {heading, [line | lines]}, nil}
+        end
+
+      {open, nil} ->
+        {done, {heading, [line | lines]}, open}
+    end
   end
 
   defp check_chunk_heading!(source, {line_level, line_text}, {level, text}) do

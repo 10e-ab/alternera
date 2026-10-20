@@ -4228,7 +4228,13 @@ under one key merged deep, `@order` written for it as `obj` writes it),
 `blank` and `omit_blank` (a blank value becomes the `omit` marker, a
 table like `json.null` kept in the markers: `obj` drops its pair and
 `arr` its element, and `from_lua/4` raises on it anywhere else, so it
-never becomes a value)
+never becomes a value), `fail` (it checks its arguments as
+`Plugins.Fail` checks a Fail step's settings and raises
+`{:script_fail, type, message, status}` through `:luerl_lib.lua_error/2`,
+which `call/5` and the record calls return as `{:error, {:script_fail,
+...}}` beside the store's `{:store_error, ...}`, and `Plugins.Script`
+turns into the step's `{:error, type, message}` or `{:error, type,
+message, status}`; a record script's keeps its type and message only)
 and `stream` (it does nothing: the line is read from the text,
 `Reads.stream/1`), and the `json` and `xml` tables; and the chunk loaded. A Luerl state is an
 immutable term. Every call runs on the prepared one and drops what it

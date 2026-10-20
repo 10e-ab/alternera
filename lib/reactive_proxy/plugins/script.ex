@@ -622,6 +622,10 @@ defmodule ReactiveProxy.Plugins.Script do
 
   defp stream_error({:error, {:store_error, type, message}}), do: {type, message}
 
+  # A record script's `fail(...)`: its type and message. The body is on its
+  # way out by then, so there is no status to answer with.
+  defp stream_error({:error, {:script_fail, type, message, _status}}), do: {type, message}
+
   defp stream_error(:timeout), do: :timeout
   defp stream_error(:memory_limit), do: :memory_limit
 
@@ -734,6 +738,10 @@ defmodule ReactiveProxy.Plugins.Script do
         {:skip, reason}
 
       {:error, _type, _message} = error ->
+        error
+
+      # `fail(type, message, status)`: the status rides with the error.
+      {:error, _type, _message, _status} = error ->
         error
     end
   end
@@ -1070,6 +1078,14 @@ defmodule ReactiveProxy.Plugins.Script do
       # catches it by name (`Script.StoreApi`).
       {:error, {:store_error, type, message}} ->
         {:error, type, message}
+
+      # `fail(type, message, status)`: the error the script named, as a Fail
+      # step's (`Plugins.Fail`), its status for On error to answer with.
+      {:error, {:script_fail, type, message, nil}} ->
+        {:error, type, message}
+
+      {:error, {:script_fail, type, message, status}} ->
+        {:error, type, message, status}
     end
   end
 
@@ -1132,6 +1148,9 @@ defmodule ReactiveProxy.Plugins.Script do
         {:error, type, message}
 
       {:error, _type, _message} = error ->
+        error
+
+      {:error, _type, _message, _status} = error ->
         error
 
       {:skip, _reason} = skip when calls.current == nil ->
