@@ -187,7 +187,10 @@ response. Continue cannot be cached.
 * On a miss the upstream's response is kept when all of these hold
   (the first three can be changed on the container):
   * its status is one of 200, 203, 204, 301, 404 and 410;
-  * it has no `Set-Cookie` header;
+  * it has no `Set-Cookie` header (with **Allow Set-Cookie** on, the
+    stored cookie goes to every request with the same key: turn it on
+    only for a cookie that is the same for everyone, or put what tells
+    clients apart in the key);
   * the request had no `Authorization` header;
   * it is not a 206 Partial Content or an event stream;
   * its body ends within the cache's body limit (default 50 MB).
