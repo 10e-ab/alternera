@@ -217,6 +217,21 @@ defmodule ReactiveProxy.Pipelines.StoreTest do
       assert map_size(map) == 30
     end
 
+    test "an increment that overflows is refused and the writer keeps serving", %{
+      tenant: t,
+      limits: l
+    } do
+      :ok = Store.put(t, ref(), "f", 1.0e308, limits: l)
+
+      assert {:error, :store_value_too_large} =
+               Store.update(t, ref(), "f", {:increment, 1.0e308}, limits: l)
+
+      assert {:ok, 1.0e308, _} = Store.get(t, ref(), "f")
+
+      assert {:ok, 2, _} =
+               Store.update(t, ref(), "n", {:increment, 2}, create_if_missing: true, limits: l)
+    end
+
     test "a type mismatch leaves the value unchanged", %{tenant: t, limits: l} do
       :ok = Store.put(t, ref(), "s", "text", limits: l)
       :ok = Store.put(t, ref(), "l", [1], limits: l)

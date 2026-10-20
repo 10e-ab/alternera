@@ -11,7 +11,8 @@ defmodule ReactiveProxy.Pipelines.Store.Ops do
   or `:none`): `{:ok, new_value, created?}` or `{:error, reason}`.
   """
   @spec apply({:ok, term()} | :none, ReactiveProxy.Pipelines.Store.update_mode(), map()) ::
-          {:ok, term(), boolean()} | {:error, :store_key_not_found | :store_type_mismatch}
+          {:ok, term(), boolean()}
+          | {:error, :store_key_not_found | :store_type_mismatch | :store_value_too_large}
   def apply(current, mode, opts) do
     with {:ok, base, created} <- base(current, mode, opts),
          {:ok, value} <- apply_mode(mode, base) do
@@ -36,8 +37,13 @@ defmodule ReactiveProxy.Pipelines.Store.Ops do
 
   defp apply_mode({:replace, value}, _current), do: {:ok, value}
 
-  defp apply_mode({:increment, by}, current) when is_number(current) and is_number(by),
-    do: {:ok, current + by}
+  # Two large floats overflow: the result cannot be held, and the
+  # writer must answer rather than crash.
+  defp apply_mode({:increment, by}, current) when is_number(current) and is_number(by) do
+    {:ok, current + by}
+  rescue
+    ArithmeticError -> {:error, :store_value_too_large}
+  end
 
   defp apply_mode({:merge, %{} = extra}, %Jason.OrderedObject{values: values}),
     do: {:ok, Map.merge(Map.new(values), extra)}

@@ -276,7 +276,13 @@ defmodule ReactiveProxy.Pipelines.Store do
   @spec list_keys(tenant(), store_ref(), keyword()) :: %{keys: [map()], next: term() | nil}
   def list_keys(tenant, store_ref, opts \\ []) do
     limit = opts |> Keyword.get(:limit, 100) |> max(1) |> min(1000)
-    from = Keyword.get(opts, :after, 0)
+
+    from =
+      case Keyword.get(opts, :after) do
+        seq when is_integer(seq) -> seq
+        _none_or_bad -> 0
+      end
+
     now_ms = System.monotonic_time(:millisecond)
 
     spec = [{{{tenant, store_ref, :"$1"}, :"$2"}, [{:>, :"$1", from}], [{{:"$1", :"$2"}}]}]

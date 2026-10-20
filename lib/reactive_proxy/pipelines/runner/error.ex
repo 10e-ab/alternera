@@ -162,7 +162,7 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
       type: "store_value_too_large",
       source: "step",
       description:
-        "A value written to a store is over the store's value limit or its whole memory budget, or one read in Lua is over the script's memory."
+        "A value written to a store is over the store's value limit or its whole memory budget, an increment's result is too large for a number, or a value read in Lua is over the script's memory."
     },
     %{
       type: "store_invalid_value",
