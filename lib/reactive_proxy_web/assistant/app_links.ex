@@ -290,9 +290,14 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
 
     with {:ok, page} <- UserDocs.fetch(slug),
          true <- Page.visible?(page, edition) do
+      # The fragment as written may be percent-encoded (a heading id keeps
+      # its non-ASCII letters); the link carries the id as the page has it.
+      anchor = fragment && URI.decode(fragment)
+
       cond do
-        fragment in [nil, ""] -> {:ok, ""}
-        Enum.any?(Page.toc(page, edition), &(elem(&1, 1) == fragment)) -> {:ok, "#" <> fragment}
+        anchor in [nil, ""] -> {:ok, ""}
+        not String.valid?(anchor) -> :error
+        Enum.any?(Page.toc(page, edition), &(elem(&1, 1) == anchor)) -> {:ok, "#" <> anchor}
         true -> :error
       end
     else

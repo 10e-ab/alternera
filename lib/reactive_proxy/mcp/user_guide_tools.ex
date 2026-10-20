@@ -46,6 +46,8 @@ defmodule ReactiveProxy.Mcp.UserGuideTools do
   # asking for one h2 mostly fits, and a whole long page never floods the
   # caller's context.
   @max_chars 40_000
+  @separator "\n\n"
+  @clip_marker "\n\n…"
   @default_search_limit 10
   @max_search_limit 30
 
@@ -80,8 +82,8 @@ defmodule ReactiveProxy.Mcp.UserGuideTools do
         default: 0,
         constraints: [min: 0],
         description:
-          "Start this many characters into the first section asked for (the page's " <>
-            "introduction when no section is given): clipped.next_offset of the previous answer."
+          "Start this many characters into the first section of the answer (the section asked " <>
+            "for, or the page's introduction): clipped.next_offset of the previous answer."
 
       run fn input, context ->
         get(
@@ -183,18 +185,22 @@ defmodule ReactiveProxy.Mcp.UserGuideTools do
     with {:ok, page} <- fetch_page(slug, edition),
          chunks = Page.chunks(page, edition),
          {:ok, scope} <- scope(page, chunks, section),
-         {:ok, fitted} <- fit(scope, offset) do
+         # Filled in before the cut, so the cap and the offsets count the
+         # text that is returned; an empty introduction is no chunk at all.
+         filled =
+           for(
+             chunk <- scope,
+             chunk.markdown != "",
+             do: %{chunk | markdown: fill_tenant(chunk.markdown, tenant_id)}
+           ),
+         {:ok, fitted} <- fit(filled, offset) do
       {:ok,
        page
        |> page_summary()
        |> Map.merge(%{
          section_anchor: section && hd(scope).anchor,
          headings: Enum.map(headed(scope), &heading/1),
-         markdown:
-           fitted.included
-           |> Enum.reject(&(&1.markdown == ""))
-           |> Enum.map_join("\n\n", & &1.markdown)
-           |> fill_tenant(tenant_id),
+         markdown: Enum.map_join(fitted.included, @separator, & &1.markdown),
          truncated: fitted.clipped != nil or fitted.omitted != [],
          clipped: fitted.clipped,
          omitted_sections: Enum.map(headed(fitted.omitted), & &1.anchor)
@@ -219,8 +225,16 @@ defmodule ReactiveProxy.Mcp.UserGuideTools do
   # deeper chunks under it (an h2 takes its h3s).
   defp scope(_page, chunks, nil), do: {:ok, chunks}
 
+  # The section as an anchor, or as heading text: copied from the Markdown
+  # it may still carry the `##` and the ` [pro]` marker, which the anchor
+  # leaves out.
   defp scope(page, chunks, section) do
-    anchor = section |> String.trim() |> String.trim_leading("#") |> Builder.slugify()
+    anchor =
+      section
+      |> String.trim()
+      |> String.trim_leading("#")
+      |> String.replace(~r/\s*\[pro\]\s*\z/i, "")
+      |> Builder.slugify()
 
     case Enum.split_while(chunks, &(&1.anchor != anchor)) do
       {_before, [%{level: level} = first | rest]} ->
@@ -234,17 +248,24 @@ defmodule ReactiveProxy.Mcp.UserGuideTools do
   end
 
   @doc false
-  # Whole chunks while they fit in `max` characters. The first chunk starts
-  # `offset` characters in, and is clipped when what is left of it is longer
-  # than `max` on its own, so an answer is never empty: `clipped` then names
-  # it, how much was left out and the offset that reads on. Only the first
-  # chunk is ever clipped; a later one that does not fit is omitted whole,
-  # and asking for it makes it the first.
+  # Whole chunks while the answer, separators and clip marker included,
+  # stays within `max` characters. The first chunk starts `offset`
+  # characters in, and is clipped when what is left of it does not fit on
+  # its own, so an answer is never empty: `clipped` then names it, how much
+  # was left out and the offset that reads on. Only the first chunk is ever
+  # clipped; a later one that does not fit is omitted whole, and asking for
+  # it makes it the first.
   @spec fit([Page.chunk()], non_neg_integer(), pos_integer()) ::
           {:ok, %{included: [Page.chunk()], omitted: [Page.chunk()], clipped: map() | nil}}
           | {:error, String.t()}
-  def fit([first | rest], offset, max \\ @max_chars) do
+  def fit(chunks, offset, max \\ @max_chars)
+
+  def fit([], 0, _max), do: {:ok, %{included: [], omitted: [], clipped: nil}}
+  def fit([], offset, _max), do: {:error, "offset #{offset} is past the end of the page"}
+
+  def fit([first | rest], offset, max) do
     length = String.length(first.markdown)
+    room = max - String.length(@clip_marker)
 
     cond do
       offset > 0 and offset >= length ->
@@ -254,11 +275,11 @@ defmodule ReactiveProxy.Mcp.UserGuideTools do
         clipped = %{
           anchor: first.anchor,
           offset: offset,
-          omitted_chars: length - offset - max,
-          next_offset: offset + max
+          omitted_chars: length - offset - room,
+          next_offset: offset + room
         }
 
-        text = String.slice(first.markdown, offset, max) <> "\n\n…"
+        text = String.slice(first.markdown, offset, room) <> @clip_marker
         {:ok, %{included: [%{first | markdown: text}], omitted: rest, clipped: clipped}}
 
       true ->
@@ -272,7 +293,7 @@ defmodule ReactiveProxy.Mcp.UserGuideTools do
     {included, omitted, _size} =
       Enum.reduce(rest, {[first], [], String.length(first.markdown)}, fn
         chunk, {included, [], size} ->
-          size = size + String.length(chunk.markdown)
+          size = size + String.length(@separator) + String.length(chunk.markdown)
 
           if size <= max,
             do: {[chunk | included], [], size},
@@ -307,9 +328,7 @@ defmodule ReactiveProxy.Mcp.UserGuideTools do
 
   defp search(query, limit) do
     index = UserDocs.search_index(UserDocs.edition())
-
-    gated_pages =
-      for page <- UserDocs.all(), page.licensed != nil, into: MapSet.new(), do: page.slug
+    gated_pages = UserDocs.gated_slugs()
 
     results =
       for result <- Search.search(query, limit: limit, index: index) do
@@ -319,7 +338,7 @@ defmodule ReactiveProxy.Mcp.UserGuideTools do
           section_anchor: result.anchor,
           heading: result.heading,
           snippet: result.snippet,
-          gated: result.pro? or MapSet.member?(gated_pages, result.slug)
+          gated: result.pro? or result.slug in gated_pages
         }
       end
 

@@ -131,6 +131,30 @@ defmodule ReactiveProxy.Mcp.UserGuideToolsTest do
       refute doc.markdown =~ "{tenant}"
     end
 
+    test "accepts the heading line as written, marker and hashes included", ctx do
+      assert {:ok, doc} =
+               run(
+                 :get_user_doc,
+                 %{slug: "getting-started", section: "### Signing in by email [pro]"},
+                 ctx
+               )
+
+      assert doc.section_anchor == "signing-in-by-email"
+    end
+
+    test "a repeated heading has its own anchor", ctx do
+      assert {:ok, page} = UserDocs.fetch("reference-json-api")
+      anchors = for {_level, id, _text, _gated} <- page.toc, do: id
+      assert "test" in anchors and "test-1" in anchors
+
+      assert {:ok, first} = run(:get_user_doc, %{slug: page.slug, section: "test"}, ctx)
+      assert {:ok, second} = run(:get_user_doc, %{slug: page.slug, section: "test-1"}, ctx)
+      # The generator lists one resource under two domains, so the two
+      # sections read the same; each is still reached by its own anchor.
+      assert first.section_anchor == "test"
+      assert second.section_anchor == "test-1"
+    end
+
     test "refuses an unknown slug or section", ctx do
       assert {:error, error} = run(:get_user_doc, %{slug: "no-such-page"}, ctx)
       assert Exception.message(error) =~ "no page \"no-such-page\""
@@ -163,18 +187,22 @@ defmodule ReactiveProxy.Mcp.UserGuideToolsTest do
       long = chunk("long", 2, String.duplicate("a", 25))
       next = chunk("next", 2, "next")
 
+      # The clip marker ("\n\n…", 3 characters) counts toward the cap.
       assert {:ok, first} = UserGuideTools.fit([long, next], 0, 10)
-      assert [%{markdown: "aaaaaaaaaa\n\n…"}] = first.included
-      assert first.clipped == %{anchor: "long", offset: 0, omitted_chars: 15, next_offset: 10}
+      assert [%{markdown: "aaaaaaa\n\n…"}] = first.included
+      assert first.clipped == %{anchor: "long", offset: 0, omitted_chars: 18, next_offset: 7}
       assert first.omitted == [next]
 
-      assert {:ok, second} = UserGuideTools.fit([long, next], 10, 10)
-      assert second.clipped == %{anchor: "long", offset: 10, omitted_chars: 5, next_offset: 20}
+      assert {:ok, second} = UserGuideTools.fit([long, next], 14, 10)
+      assert second.clipped == %{anchor: "long", offset: 14, omitted_chars: 4, next_offset: 21}
 
-      # The last piece fits, and the chunks after it follow as usual.
-      assert {:ok, last} = UserGuideTools.fit([long, next], 20, 10)
+      # The last piece fits, and the chunks after it follow as usual: 4 + the
+      # 2-character separator + 4 is exactly the cap.
+      assert {:ok, last} = UserGuideTools.fit([long, next], 21, 10)
       assert last.clipped == nil
-      assert Enum.map(last.included, & &1.markdown) == ["aaaaa", "next"]
+      assert Enum.map(last.included, & &1.markdown) == ["aaaa", "next"]
+
+      assert {:ok, %{omitted: [_]}} = UserGuideTools.fit([long, next], 20, 10)
 
       assert {:error, message} = UserGuideTools.fit([long, next], 25, 10)
       assert message =~ "past the end of section \"long\""
@@ -184,6 +212,25 @@ defmodule ReactiveProxy.Mcp.UserGuideToolsTest do
       assert {:ok, doc} = run(:get_user_doc, %{slug: "getting-started", offset: 5}, ctx)
       {:ok, whole} = run(:get_user_doc, %{slug: "getting-started"}, ctx)
       assert String.slice(whole.markdown, 5, 40) == String.slice(doc.markdown, 0, 40)
+    end
+
+    test "a whole long page stays within the cap, joins included", ctx do
+      for slug <- ~w(pipelines reference-mcp-tools reference-settings) do
+        assert {:ok, doc} = run(:get_user_doc, %{slug: slug}, ctx)
+        assert String.length(doc.markdown) <= 40_000, slug
+      end
+    end
+
+    test "a section too long on its own is read in pieces by offset", ctx do
+      args = %{slug: "reference-mcp-tools", section: "create_pipeline"}
+      assert {:ok, first} = run(:get_user_doc, args, ctx)
+      assert %{anchor: "create_pipeline", offset: 0, next_offset: next} = first.clipped
+      assert first.truncated
+      assert String.length(first.markdown) == 40_000
+
+      assert {:ok, rest} = run(:get_user_doc, Map.put(args, :offset, next), ctx)
+      assert rest.clipped == nil
+      assert rest.markdown != ""
     end
 
     test "an empty introduction adds no blank lines", ctx do

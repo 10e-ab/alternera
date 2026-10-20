@@ -42,8 +42,15 @@ mechanism and reasons, no marketing.
   and a link into either from free prose is shown as plain text. Write
   the sentence around such a link so it still reads without it.
 - Headings get GitHub's ids (lowercase, punctuation dropped, spaces to
-  hyphens, runs not collapsed). Link across pages with
-  `[text](other-page.md#heading-id)`; both GitHub and the app resolve it.
+  hyphens, runs not collapsed; a repeated heading gets `-1`, `-2`). Link
+  across pages with `[text](other-page.md#heading-id)`; both GitHub and the
+  app resolve it. Write a link to another page or to a heading inline,
+  without a title, angle brackets or a reference-style definition: the
+  Free edition's copy for the MCP tools unlinks only that form, so the
+  build refuses the others.
+- Write every `h2`/`h3` as a `## Text` line at the start of the line. The
+  MCP tools cut each page at those lines, and the build fails when a line
+  and the heading EarmarkParser reads there disagree.
 - Link to the screen the prose describes with an `app:` link; see
   [Links into the application](#links-into-the-application). No images:
   the builder refuses an `![…]`.

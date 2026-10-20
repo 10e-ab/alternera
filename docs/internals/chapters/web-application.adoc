@@ -1261,7 +1261,8 @@ renderers. The builder enforces the page format: the eight section names,
 a `verified:` release marker on every written page, `licensed:` naming a
 `ReactiveProxy.Licensing` feature, a ` [pro]` heading suffix that renders
 the badge and is dropped from the heading id (an `h3` under a marked `h2`
-is gated with it), a mermaid block limited to
+is gated with it), GitHub's `-1`, `-2` suffix on a repeated heading id, a
+mermaid block limited to
 the diagram types the docs bundle is budgeted for
 (`scripts/check_docs_bundle_size.sh`), and no images at all: an `![…]`
 fails the compile. Instead of screenshots the prose links to the screen it
@@ -1291,17 +1292,24 @@ entries, and sends a direct link to a left-out page back to `/docs` with
 a flash. The badge itself needs no edition check, since the Free
 rendering has nothing to badge. Each page also keeps its Markdown, cut at
 every `h2`/`h3` line outside a code fence (`Page.chunks`), for the MCP
-tools in `Mcp.UserGuideTools`; the chunks take their anchors and gated
-flags from the toc in document order, and a count that disagrees with
-EarmarkParser's fails the compile. `unlink_gated/3` writes the
-Free-edition copy (`free_chunks`), with `[text](page.md#anchor)` links
-into hidden pages and sections, and `[text](#anchor)` links to the page's
-own gated sections, reduced to their text (the HTML rendering unlinks
-those same-page links as well), and `Page.chunks/2`
-drops the gated chunks for that edition. `get_user_doc` fills the
-`{tenant}` placeholder with the caller's tenant, leaves out an empty
-introduction, and returns whole chunks up to 40,000 characters, naming the
-anchors it left out. Only the first chunk asked for can be longer than
+tools in `Mcp.UserGuideTools`. A fence closes only on the character that
+opened it, at least as long, at any indent. The chunks take their anchors
+and gated flags from the toc in document order, and each line is checked
+against its toc entry (level and slugified text), so a heading the two
+read differently fails the compile instead of shifting later sections
+onto the wrong anchor. `unlink_gated/3` writes the Free-edition overrides
+(`free_chunks`, only the chunks that change, by anchor), with
+`[text](page.md#anchor)` links into hidden pages and sections, and
+`[text](#anchor)` links to the page's own gated sections, reduced to their
+text (the HTML rendering unlinks those same-page links as well), and
+`Page.chunks/2` lays them over the chunks and drops the gated ones for that
+edition. The pattern reads inline links only, so the builder refuses a
+link to a page or heading written with a title, angle brackets or a
+reference-style definition. `get_user_doc` fills the `{tenant}`
+placeholder with the caller's tenant and leaves out an empty introduction
+before it cuts, and returns whole chunks while the answer, separators and
+clip marker included, stays within 40,000 characters, naming the anchors
+it left out. Only the first chunk asked for can be longer than
 that on its own; it is clipped, `clipped` gives its anchor, the characters
 left out and the `offset` that reads on, and the same call with that
 offset returns the rest. `list_user_docs` calls a page's front-matter

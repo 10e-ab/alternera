@@ -465,6 +465,9 @@ defmodule ReactiveProxyWeb.UserDocsTest do
 
       [intro | _] = Page.chunks(unlinked, :free)
       assert intro.markdown == "Read the gated part or [the open part](#there)."
+
+      # Only the changed chunk is stored for the Free edition.
+      assert unlinked.free_chunks == %{nil => intro.markdown}
       assert hd(Page.chunks(unlinked, :pro)).markdown =~ "[the gated part](#here)"
     end
   end
@@ -523,6 +526,27 @@ defmodule ReactiveProxyWeb.UserDocsTest do
     end
   end
 
+  describe "heading ids" do
+    test "a repeated heading gets GitHub's -1, -2 suffix in the toc, HTML and search", %{
+      tmp_dir: dir
+    } do
+      page = build(dir, "repeats", "## Test\n\na\n\n## Test\n\nb\n\n### Test\n\nc\n")
+
+      assert Enum.map(page.toc, &elem(&1, 1)) == ["test", "test-1", "test-2"]
+      assert Enum.map(tl(page.sections), & &1.anchor) == ["test", "test-1", "test-2"]
+      assert Enum.map(tl(page.chunks), & &1.anchor) == ["test", "test-1", "test-2"]
+      assert page.html =~ ~s(<h2 id="test-1">)
+      assert page.html =~ ~s(<h3 id="test-2">)
+    end
+
+    test "no compiled page repeats an id" do
+      for page <- UserDocs.all() do
+        ids = Enum.map(page.toc, &elem(&1, 1))
+        assert ids == Enum.uniq(ids), "#{page.slug} repeats #{inspect(ids -- Enum.uniq(ids))}"
+      end
+    end
+  end
+
   describe "Markdown chunks" do
     test "cut at every h2/h3 outside a code fence, with the toc's anchors", %{tmp_dir: dir} do
       page =
@@ -555,6 +579,60 @@ defmodule ReactiveProxyWeb.UserDocsTest do
       assert second.markdown =~ "#### Deeper stays inside"
 
       assert Enum.map(Page.chunks(page, :free), & &1.anchor) == [nil, "first", "second"]
+    end
+
+    test "a fence closes only on its own kind, at any indent", %{tmp_dir: dir} do
+      page =
+        build(dir, "fences", """
+        1. A step:
+
+               ````bash
+               ## a comment
+               ```
+               ## still inside
+               ````
+
+        ## Real
+
+        ~~~
+        ## tilde block
+        ```
+        ~~~
+        """)
+
+      assert [_intro, %{anchor: "real"} = real] = page.chunks
+      assert real.markdown =~ "## tilde block"
+      assert hd(page.chunks).markdown =~ "## still inside"
+    end
+
+    test "a heading the line scan reads differently fails the build", %{tmp_dir: dir} do
+      # Raw HTML hides one `##` line from EarmarkParser, a blockquote adds a
+      # heading the line scan cannot see: the counts agree, the pairs do not.
+      assert_raise ArgumentError, ~r/does not match EarmarkParser's heading/, fn ->
+        build(dir, "shifted", """
+        <div>
+        ## Hidden in HTML
+        </div>
+
+        > ## Quoted
+
+        ## Plain
+        """)
+      end
+    end
+
+    test "link forms the Free-edition unlinking cannot read fail the build", %{tmp_dir: dir} do
+      for {markdown, form} <- [
+            {"See [x][ref].\n\n[ref]: other.md", "reference-style"},
+            {"See [x](<other.md>).", "angle brackets"},
+            {~s|See [x](other.md "title").|, "link title"},
+            {~s|See [x](#here "title").|, "link title"}
+          ] do
+        assert_raise ArgumentError, ~r/#{form}/, fn -> build(dir, "forms", markdown) end
+      end
+
+      # Links that are never unlinked keep every form.
+      assert build(dir, "titled", ~s|[x](https://example.com "title")|)
     end
 
     test "every compiled page has one chunk per toc entry" do

@@ -1310,7 +1310,7 @@ defmodule ReactiveProxy.Mcp do
       truncated is true and omitted_sections names the anchors to ask for next. A first
       section too long on its own is clipped: clipped names it (anchor nil = the
       introduction) with omitted_chars, and the same call with offset = clipped.next_offset
-      reads on. headings
+      reads on from there. headings
       lists the page's h2/h3 (gated = needs a licence). A link to other-page.md#anchor is
       another page (slug other-page, section anchor); an app:/... link opens that screen
       of the application.

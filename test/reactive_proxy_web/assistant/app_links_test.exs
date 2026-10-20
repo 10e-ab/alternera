@@ -59,6 +59,12 @@ defmodule ReactiveProxyWeb.Assistant.AppLinksTest do
       assert :error == link("app:/docs/getting-started#no-such-heading")
       assert :error == link("app:/docs/getting-started?q=proxy")
       assert :error == link("app:/docs/getting-started#the-command-palette%22onclick")
+      assert :error == link("app:/docs/getting-started#%E0%A4")
+    end
+
+    test "a percent-encoded heading id is read decoded" do
+      assert {:ok, "/docs/getting-started#the-command-palette"} ==
+               link("app:/docs/getting-started#the%2Dcommand%2Dpalette")
     end
 
     test "the Free edition links no gated page or heading" do

@@ -14,8 +14,9 @@ defmodule ReactiveProxyWeb.UserDocs.Page do
 
   `chunks` is the page's Markdown, cut at every `h2`/`h3`, for the MCP
   tools that read the guide (`ReactiveProxy.Mcp.UserGuideTools`);
-  `free_chunks` is the same with links to what the Free edition hides
-  unlinked, or `nil` when there are none. `chunks/2` is the accessor, and
+  `free_chunks` holds the chunks whose Markdown the Free edition changes,
+  by anchor, with links to what that edition hides unlinked, or `nil` when
+  there are none. `chunks/2` is the accessor, and
   it also drops the gated chunks for the Free edition.
   """
 
@@ -77,7 +78,7 @@ defmodule ReactiveProxyWeb.UserDocs.Page do
           toc: [toc_entry()],
           sections: [search_entry()],
           chunks: [chunk()],
-          free_chunks: [chunk()] | nil
+          free_chunks: %{(String.t() | nil) => String.t()} | nil
         }
 
   @doc "The page's HTML for `edition`."
@@ -106,8 +107,16 @@ defmodule ReactiveProxyWeb.UserDocs.Page do
   @spec chunks(t(), edition()) :: [chunk()]
   def chunks(%__MODULE__{} = page, :pro), do: page.chunks
 
-  def chunks(%__MODULE__{licensed: nil} = page, :free),
-    do: Enum.reject(page.free_chunks || page.chunks, & &1.gated?)
+  def chunks(%__MODULE__{licensed: nil} = page, :free) do
+    overrides = page.free_chunks || %{}
+
+    for chunk <- page.chunks, not chunk.gated? do
+      case Map.fetch(overrides, chunk.anchor) do
+        {:ok, markdown} -> %{chunk | markdown: markdown}
+        :error -> chunk
+      end
+    end
+  end
 
   def chunks(%__MODULE__{}, :free), do: []
 
