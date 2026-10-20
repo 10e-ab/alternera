@@ -90,6 +90,87 @@ pauses timers when the browser tab is hidden, lets the process hibernate,
 and shows a short "woke up" indicator when the tab returns after long
 enough that hibernation happened.
 
+[[live-lists]]
+=== Live lists
+
+The Tests and Pipelines lists follow every committed write of their
+kind in the tenant, whoever made it: another member, an assistant over
+MCP, the JSON:API, an import, a version restore. They do not use
+`StreamBuffer`: these are record writes, not traffic, and the burst
+(an import) is handled by gathering on the page.
+
+*The event.* `Testing.Changes.BroadcastTestChange` and
+`Pipelines.Changes.ClearCacheAfterChange` broadcast after the transaction
+commits, on `"tests:<tenant_id>"` and `"pipelines:<tenant_id>"`:
+`{:test_changed, tenant_id, id, meta}` / `{:tests_deleted, tenant_id,
+[id], meta}` and `{:pipeline_changed, tenant_id, id, meta}` /
+`{:pipelines_deleted, tenant_id, [id], meta}`, from the `:create`,
+`:create_from_exchange`, `:update` and `:destroy` actions. Writes the
+system makes about a record (a test's `:record_staleness_state`, a
+pipeline's `:save_step_output` and `:drop_step_output`) do not broadcast.
+`meta` is a `Changes.Meta`: `action` (`:created`, `:updated`,
+`:destroyed`), the record's `name` (nil when a bulk caller's narrow
+select did not load it), `actor_id`, `actor_name` (the rule of
+`Meta.actor_name/1`, which `Testing.Review.actor_name/1` also uses:
+"Assistant for <person>" for the assistant's conversation key, a named
+API key by its name, a person by name, else email), `via` (`:assistant`,
+`:api_key`, `:user` or `:system`), `origin` and `at`. `origin` is the
+pid a writer put in the changeset context as `:change_origin`; nothing
+else is accepted. The list pages pass their own pid on every write they
+make (their toggles, deletes, the node bulk actions, whose Task gets the
+page's pid, review verdicts through `Testing.Review`'s `context:` option,
+`VersionHistory` restores), and `Editing.Session` adds the saving
+client's pid, so a save from the editor over the list is the list's own.
+A failed broadcast is logged and never fails the write.
+
+*Gathering.* `ReactiveProxyWeb.ListChanges` holds the page's state in its
+assigns. `enqueue/3` folds each event into a pending batch, one entry per
+record (`fold/3`): created then changed stays created, created then
+deleted drops out, a delete wins, and the page's own write does not
+replace another user's meta unless it is a delete. Each event re-arms one
+timer, `:apply_list_changes` 300 ms after it but no later than 1 s after
+the batch's first event; a batch that folds to nothing cancels it. The
+Pipelines LiveView handles the tick; `TestsLive` subscribes for the
+Tests list and hands events and ticks to `Tests.TestsListTab` with
+`send_update`, since a component's timer fires in its LiveView. On the
+tick, `reload_and_apply/2` takes the batch and, unless it is empty,
+reloads what the page shows with its own loader (sort, filters, page,
+grouping and view kept) and applies the batch. The Pipelines page
+`defer/1`s the batch while its Executions tab is shown and applies it
+when the Pipelines tab comes back.
+
+*Applying.* `classify/2` drops the page's own entries and sorts the rest.
+More than 20 records are a burst: one toast, "300 pipelines changed by
+Bo", with a fixed id so the batches of a long import replace it, and no
+marks. Otherwise a record on the reloaded page gets a mark in
+`change_marks` (`%{kind, text, at}`, the text "Changed by Bo", "Created
+by you (assistant)", "Changed by you (another tab)" or "... by the
+system"), a record that was shown before the reload and is now deleted
+gets a toast per actor ("Bo deleted 'orders'", "Bo deleted 3 tests"),
+and the rest goes to `off_page_changes`, the "N changed — not on this
+page" chip (`Components.ListChangeChip`). The toasts are
+`NotificationHelpers.toast/4`, the `"notification"` push without the
+flash, so only the open list shows them and nothing is stored. The chip
+empties when the shown list changes: on the Pipelines page when the
+URL's list params change (not the assigns, which the loader's clamp of a
+page past the end would make differ), in the Tests list on a load for
+another page, sort, filter, grouping or view.
+
+*Marks.* A stream row renders its dot as a literal span from
+`@change_marks`; a tree leaf gets its mark as its own leaf state
+(`ReactiveExpandableTree.entries/5`), never through the shared `ctx`,
+which every renderer reads. `apply_batch/3` pushes `"list:pulse"` with
+the marked ids and, in the tree, each one's group paths deepest first
+(`tree_paths/2`); the `ListChangeMarks` hook pulses each drawn
+`[data-change-row]`'s row (`[data-row-id]`), else the deepest drawn
+`[data-tree-path]`, for 2 s, with a static outline under
+`prefers-reduced-motion`. The dot's title, who and how long ago, is set
+when the pointer reaches it; when the pointer leaves, the hook removes
+the dot and pushes `list_change_seen`, because a stream row is not
+re-rendered. Marks expire after five minutes: the page prunes them once
+a minute while any exist, and the hook drops expired dots from rows the
+server does not re-render.
+
 === Editing sessions
 
 While the pipeline editor or the tests editor is open, the document's
@@ -185,9 +266,13 @@ then runs the pipeline's own `:update` (or `:create` for a `new:` key) as
 the saving user with `expected_updated_at` set, so every change of a
 save runs as before (validation, `ClearCacheAfterChange`, the paper
 trail) and a write that slipped in between the check and the update is
-refused the same way (`Pipelines.Errors.StalePipeline`). The session also
-subscribes to `"pipelines:<tenant_id>"`: on `{:pipeline_changed, _}` it
-re-reads its pipeline, and a moved `updated_at` either marks the draft
+refused the same way (`Pipelines.Errors.StalePipeline`). The save's
+changeset context carries the saving client's pid as `:change_origin`
+(<<live-lists>>). The session also subscribes to
+`"pipelines:<tenant_id>"`, which carries every pipeline write in the
+tenant; `Editing.Kind.outside/3` compares the event's id with the
+session's own record, so only `{:pipeline_changed, _, id, _}` for its
+own pipeline makes it re-read it, and a moved `updated_at` either marks the draft
 diverged and sends `{:diverged, info}` (unsaved edits) or rebases the
 draft quietly (none). `info.by` names the latest version's saver: the
 API key's name when the version row has one, else its user. The
@@ -403,10 +488,10 @@ change. A save writes only the fields that differ from the stored test
 (`TestDocument.changed_fields/2`), with `expected_updated_at`
 (`Testing.Validations.ExpectedUpdatedAt`, refusing with
 `Testing.Errors.StaleTest`). `Testing.Changes.BroadcastTestChange` sends
-`{:test_changed, tenant_id, id}` after a create or update and
-`{:tests_deleted, tenant_id, [id]}` after a destroy on
-`"tests:<tenant_id>"`, which the session hears as a pipeline's hears
-`"pipelines:<tenant_id>"`; a destroy also drops the draft
+`{:test_changed, tenant_id, id, meta}` after a create or update and
+`{:tests_deleted, tenant_id, [id], meta}` after a destroy on
+`"tests:<tenant_id>"` (<<live-lists>>), which the session hears as a
+pipeline's hears `"pipelines:<tenant_id>"`; a destroy also drops the draft
 (`Pipelines.Changes.DiscardEditingDraft` with `kind: :test`). The live
 save check of a test runs only checks without side effects (building a
 `Test` changeset writes a large body to a file): the host pattern, and

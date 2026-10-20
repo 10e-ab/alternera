@@ -2825,9 +2825,13 @@ clears for the two-element message a node running older code sends; such
 a node ignores the three-element one, so during a rolling upgrade its
 cache keeps the list until a write made on a node of its own version
 (<<multi-instance>>). The same hook repeats the event
-on the tenant's own `pipelines:<tenant_id>` topic, which the pipelines
-page subscribes to, so a write in one tenant reaches only that tenant's
-open pages. The page uses it to raise its "Pipelines changed" badge: a
+on the tenant's own `pipelines:<tenant_id>` topic, as
+`{:pipeline_changed, tenant_id, id, meta}` or `{:pipelines_deleted,
+tenant_id, [id], meta}` with a `Changes.Meta` saying who wrote it from
+where, which the pipelines page and the editing sessions subscribe to, so
+a write in one tenant reaches only that tenant's open pages
+(<<live-lists>>). The page uses it to follow the write in its list and to
+raise its "Pipelines changed" badge: a
 write that just committed is newer than any compile, so the page needs no
 query to know the answer, and a deletion — which leaves no `updated_at` to
 compare — shows up too. The badge is raised only while a compiled version
