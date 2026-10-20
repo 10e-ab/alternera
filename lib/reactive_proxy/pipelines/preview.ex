@@ -155,6 +155,9 @@ defmodule ReactiveProxy.Pipelines.Preview do
           bodies: %{request: body_result(), response: body_result()},
           passed: %{request: passed_body(), response: passed_body()},
           cut_bodies: %{optional(:request | :response) => %{host: String.t() | nil}},
+          outer_on_error: [
+            %{pipeline_id: String.t() | nil, name: String.t() | nil, outcomes: [Runner.outcome()]}
+          ],
           variables: %{
             vars: map(),
             outer: map(),
@@ -220,6 +223,14 @@ defmodule ReactiveProxy.Pipelines.Preview do
   (`as_call/3`), so the values are bound as a call binds them (a failure
   is the Call's `input_error`), its result is the response, and the
   steps listed are its own.
+  `:outer`, the pipelines placed before this one on the exchange
+  (`PreviewInputs`, outermost first), run their response side on the way
+  out (`way_out/2`), and on the request side their On error takes what
+  this pipeline's own leaves unanswered, as the cascade's end does
+  (`request_on_error/3`): the enabled ones that wrap it, inner to outer.
+  The request side's stop then names the pipeline whose On error
+  answered (`handled_by`), and `outer_on_error` lists what each outer
+  pipeline's On error did.
   """
   @spec run(map(), map(), keyword()) :: result()
   def run(pipeline, exchange, opts \\ []) do
@@ -254,7 +265,12 @@ defmodule ReactiveProxy.Pipelines.Preview do
       |> Map.put(:secret_token, token)
       |> with_start_vars(Map.get(inputs, :start))
 
-    request_result = prepared |> Runner.run_request(request) |> flow_answer(prepared)
+    {request_result, request_handled} =
+      prepared
+      |> Runner.run_request(request)
+      |> flow_answer(prepared)
+      |> request_on_error(prepared, request_handlers(opts, call, tenant_id))
+
     after_request = Map.drop(request_result.message, [:pipeline_state])
     directives = request_result.directives
     request_outcomes = called_outcomes(request_result.outcomes, call)
@@ -267,7 +283,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
     shared =
       request_result.message
       |> Runner.exchange()
-      |> answered_at(request_result, prepared)
+      |> answered_at(request_result, prepared, request_handled)
 
     request_type = header(after_request.headers, "content-type")
 
@@ -310,8 +326,9 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
     shared = with_inner_vars(shared, prepared, source, inner_vars(inputs))
     # The exchange as the response side starts, for the outer pipelines'
-    # run (`way_out/2`).
-    response_shared = shared
+    # run (`way_out/2`): an answer an outer pipeline's On error gave goes
+    # out through the pipelines outside that one only.
+    response_shared = answered_outside(shared, request_handled)
     {response, shared} = response(prepared, exchange, shared, source)
     response_type = response && header(response.after.headers, "content-type")
     response_input = response_input(exchange, source)
@@ -393,7 +410,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
       },
       directives: directives,
       request_outcomes: request_outcomes,
-      request_stop: stop_of(request_result) || body_stop(request_body_result),
+      request_stop: request_stop(request_result, request_handled, request_body_result),
+      outer_on_error: request_handled.outer,
       response: response,
       bodies: bodies,
       passed: %{
@@ -1057,6 +1075,9 @@ defmodule ReactiveProxy.Pipelines.Preview do
     |> update_in([:request, :after], &mask_request(&1, tenant_id, scope))
     |> Map.update!(:request_outcomes, &mask_outcomes(&1, tenant_id, scope, marks))
     |> Map.update(:request_stop, nil, &mask_stop(&1, tenant_id, scope))
+    |> Map.update(:outer_on_error, [], fn handlers ->
+      Enum.map(handlers, &%{&1 | outcomes: mask_outcomes(&1.outcomes, tenant_id, scope, marks)})
+    end)
     |> Map.update!(:response, fn
       nil ->
         nil
@@ -1531,11 +1552,86 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   defp flow_answer(result, _prepared), do: result
 
+  # -- On error on the request side -----------------------------------------
+
+  # The pipelines whose On error takes what this one's leaves unanswered on
+  # the request side: the outer pipelines (`:outer`, outermost first) that
+  # are enabled and wrap the ones after them (a Continue), inner to outer,
+  # as the cascade passes an error outward. A run as a call has none: a
+  # call's failure is its caller's.
+  defp request_handlers(_opts, call, _tenant_id) when not is_nil(call), do: []
+
+  defp request_handlers(opts, nil, tenant_id) do
+    opts
+    |> Keyword.get(:outer, [])
+    |> Enum.filter(&(Map.get(&1, :enabled) != false and Nesting.wrapper?(&1)))
+    |> Enum.reverse()
+    |> Enum.map(&prepare(&1, tenant_id))
+  end
+
+  # The request head phase hands an error no try caught to On error as the
+  # cascade's end does (`Runner.finish_cascade/2`), which
+  # `Runner.run_request/2` leaves to its caller: this pipeline's own first,
+  # then the outer pipelines', inner to outer, each starting from the
+  # variables the last one left (`Runner.handle_error/5`). The own On
+  # error's outcomes join the request's, an answer becomes the request
+  # side's. `{result, handled}`: `handled_by`, the pipeline whose On error
+  # answered (nil when none did), and `outer`, what each outer pipeline's
+  # On error did.
+  defp request_on_error(%{status: :error, error: error} = result, prepared, handlers) do
+    handled =
+      Runner.handle_error([prepared | handlers], error, :request, result.message, result.exchange)
+
+    own_id = Map.get(prepared, :id)
+    {own, theirs} = Enum.split_with(handled.outcomes_by_handler, &(elem(&1, 0) == own_id))
+    result = %{result | outcomes: result.outcomes ++ Enum.flat_map(own, &elem(&1, 1))}
+
+    result =
+      case handled.summary do
+        %{status: :respond, answer: answer} -> %{result | status: :respond, answer: answer}
+        summary -> %{result | error: summary.error}
+      end
+
+    outer =
+      Enum.map(theirs, fn {id, outcomes} ->
+        handler = Enum.find(handlers, &(Map.get(&1, :id) == id)) || %{}
+        %{pipeline_id: id, name: Map.get(handler, :name), outcomes: in_phase(outcomes)}
+      end)
+
+    {result, %{handled_by: handled.handled_by, outer: outer}}
+  end
+
+  defp request_on_error(result, _prepared, _handlers),
+    do: {result, %{handled_by: nil, outer: []}}
+
+  # How the request side ended: the head phase's stop, naming the pipeline
+  # whose On error answered, else the request body phase's.
+  defp request_stop(request_result, handled, body_result),
+    do: request_result |> stop_of() |> with_handled_by(handled) || body_stop(body_result)
+
+  # The request side's stop names the pipeline whose On error answered.
+  defp with_handled_by(%{status: :respond} = stop, %{handled_by: by}) when not is_nil(by),
+    do: Map.put(stop, :handled_by, by)
+
+  defp with_handled_by(stop, _handled), do: stop
+
+  # An answer an outer pipeline's On error gave: on the way out only the
+  # pipelines outside that one run their response side (`Runner`'s
+  # `answered_at`), this one and those between not.
+  defp answered_outside(shared, %{handled_by: by, outer: outer}) when outer != [] do
+    if Enum.any?(outer, &(&1.pipeline_id == by)),
+      do: %{shared | answered_at: by, answered_own: false},
+      else: shared
+  end
+
+  defp answered_outside(shared, _handled), do: shared
+
   # An answer on the request side is the pipeline's own: its After runs on
   # it when its Implementation made it (its own steps, a Respond among
-  # them), not when a Respond in Before answered early (`Runner`'s
+  # them), not when a Respond in Before answered early, nor when an On
+  # error answered, its own or an outer pipeline's (`Runner`'s
   # `answered_at` and `answered_own`).
-  defp answered_at(shared, %{status: :respond} = result, prepared) do
+  defp answered_at(shared, %{status: :respond} = result, prepared, handled) do
     responded =
       result.outcomes
       |> List.flatten()
@@ -1543,7 +1639,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
       |> Enum.find(&match?(%{outcome: :responded}, &1))
 
     own? =
-      is_nil(Runner.pivot(prepared)) and
+      is_nil(handled.handled_by) and is_nil(Runner.pivot(prepared)) and
         (is_nil(responded) or
            String.starts_with?(to_string(Map.get(responded, :path)), "implementation/"))
 
@@ -1552,7 +1648,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
     |> Map.put(:answered_own, own?)
   end
 
-  defp answered_at(shared, _result, _prepared), do: shared
+  defp answered_at(shared, _result, _prepared, _handled), do: shared
 
   # What the Implementation is, as the editor shows it: `continue` or
   # `upstream` with the pivot's step id; own steps, `none` when a step can
