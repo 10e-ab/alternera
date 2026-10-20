@@ -20,6 +20,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodySpoolTest do
 
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Proxy.BodySpool
   alias ReactiveProxy.Proxy.Streaming.H2HpackCodecPair
 
   # Echoes what it got to the test; answers with the body an `x-answer`
@@ -149,8 +150,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodySpoolTest do
       hit = upstream_hit()
       assert hit.body == body <> "!"
       assert header(hit.headers, "content-length") == "200001"
-      assert_received {:spilled, %{record_id: record_id}}
+      assert_received {:spilled, %{path: spool_path, record_id: record_id}}
       assert record_id =~ "-held-request"
+      assert BodySpool.held_file?(spool_path), spool_path
       assert_no_held_files(ctx.scratch)
     end
 
@@ -172,8 +174,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodySpoolTest do
                post(%{ctx | tenant: tenant}, :zlib.gzip(plain), [{"content-encoding", "gzip"}])
 
       assert :zlib.gunzip(upstream_hit().body) == plain <> "!"
-      assert_received {:spilled, %{record_id: record_id}}
+      assert_received {:spilled, %{path: spool_path, record_id: record_id}}
       assert record_id =~ "-held-request-decoded"
+      assert BodySpool.held_file?(spool_path), spool_path
       assert_no_held_files(ctx.scratch)
     end
 
@@ -233,8 +236,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodySpoolTest do
       body = :binary.copy("x", 200_000)
       assert {"200", "upstream"} = post(ctx, body)
       assert upstream_hit().body == body <> "!"
-      assert_received {:spilled, %{record_id: record_id}}
+      assert_received {:spilled, %{path: spool_path, record_id: record_id}}
       assert record_id =~ "-held-request"
+      assert BodySpool.held_file?(spool_path), spool_path
       assert_no_held_files(ctx.scratch)
     end
 
@@ -271,8 +275,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodySpoolTest do
       body = :binary.copy("x", 200_000)
       assert {"200", "upstream"} = post(ctx, body)
       assert upstream_hit().body == body <> "!"
-      assert_received {:spilled, %{record_id: record_id}}
+      assert_received {:spilled, %{path: spool_path, record_id: record_id}}
       assert record_id =~ "-held-streamed-request"
+      assert BodySpool.held_file?(spool_path), spool_path
       assert_no_held_files(ctx.scratch)
     end
   end
@@ -284,8 +289,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodySpoolTest do
       {"200", body, headers} = get(%{ctx | tenant: tenant}, [], {:repeat, "x", 200_000})
       assert body == :binary.copy("x", 200_000) <> "!"
       assert header(headers, "content-length") == "200001"
-      assert_received {:spilled, %{record_id: record_id}}
+      assert_received {:spilled, %{path: spool_path, record_id: record_id}}
       assert record_id =~ "-held-response"
+      assert BodySpool.held_file?(spool_path), spool_path
       assert_no_held_files(ctx.scratch)
     end
 
@@ -307,8 +313,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodySpoolTest do
         get(%{ctx | tenant: tenant}, [{"content-encoding", "gzip"}], :zlib.gzip(plain))
 
       assert :zlib.gunzip(body) == plain <> "!"
-      assert_received {:spilled, %{record_id: record_id}}
+      assert_received {:spilled, %{path: spool_path, record_id: record_id}}
       assert record_id =~ "-held-response-decoded"
+      assert BodySpool.held_file?(spool_path), spool_path
       assert_no_held_files(ctx.scratch)
     end
 

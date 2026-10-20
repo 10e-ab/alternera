@@ -7820,8 +7820,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   # One piece to the upstream as a chunk (the head said chunked), and into
-  # the spool for the recording.
-  defp send_streamed_upstream(_state, conn, out, <<>>), do: {:ok, conn, out}
+  # the spool for the recording. A piece the filters let nothing out of
+  # still keeps the spool's file fresh (`feed_streamed/2`).
+  defp send_streamed_upstream(_state, conn, out, <<>>) do
+    {:ok, out} = feed_streamed(out, <<>>)
+    {:ok, conn, out}
+  end
 
   defp send_streamed_upstream(state, conn, out, bytes) do
     {sent, _state} =
@@ -8494,8 +8498,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  # Nothing out of a piece: no write moves the file's time, so the spool
+  # is kept fresh by hand (`BodySpool.keep_fresh/1`) while the stream is
+  # open, or the sweep would take a body still being written.
   defp feed_streamed(nil, _bytes), do: {:ok, nil}
-  defp feed_streamed(spool, <<>>), do: {:ok, spool}
+  defp feed_streamed(spool, <<>>), do: {:ok, BodySpool.keep_fresh(spool)}
 
   defp feed_streamed(spool, bytes) do
     case BodySpool.feed(spool, bytes) do

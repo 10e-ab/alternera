@@ -80,6 +80,38 @@ defmodule ReactiveProxy.Proxy.BodySpoolTest do
     assert_raise ArgumentError, fn -> open(exchange_id: "ex_1") end
   end
 
+  test "a side held_file?/1 does not name is refused: the sweep could not match its file" do
+    for side <- ["streamed-request", "streamed-response", "call-raw", :response] do
+      assert %BodySpool{} = open(side: side), inspect(side)
+    end
+
+    for side <- ["other", "streamed-call", "request_x", "request-raw-decoded", nil] do
+      assert_raise ArgumentError, fn -> open(side: side) end
+    end
+  end
+
+  describe "keep_fresh/1" do
+    test "moves a spilled file's modification time; a spool in memory has no file" do
+      in_memory = open() |> feed_all(["abc"])
+      assert BodySpool.keep_fresh(in_memory) == in_memory
+
+      spool = feed_all(open(side: "streamed-response"), [:binary.copy("x", @threshold + 1)])
+      path = spool.tee.file_path
+      old = System.os_time(:second) - 7_200
+      File.touch!(path, old)
+
+      spool = BodySpool.keep_fresh(spool)
+      assert File.stat!(path, time: :posix).mtime > old
+
+      # At most once a minute: a second call right after does not touch.
+      File.touch!(path, old)
+      assert BodySpool.keep_fresh(spool) == spool
+      assert File.stat!(path, time: :posix).mtime == old
+
+      BodySpool.discard(spool)
+    end
+  end
+
   describe "held_file?/1" do
     test "names every spool file and its links, never a recorded body" do
       for name <- [
@@ -89,6 +121,8 @@ defmodule ReactiveProxy.Proxy.BodySpoolTest do
             "ex1-held-call-raw_api.bin",
             "ex1-held-request-decoded_api.bin",
             "ex1-held-request-entity_api.bin",
+            "ex1-held-streamed-request_api.bin",
+            "ex1-held-streamed-response_api.json",
             "ex1-held-response_api.bin.link-42"
           ] do
         assert BodySpool.held_file?("/storage/tenants/t/2026/10/11/" <> name), name
@@ -97,7 +131,9 @@ defmodule ReactiveProxy.Proxy.BodySpoolTest do
       for name <- [
             "ex2_api-held-request_v1.json",
             "ex2-rewritten-request_api.bin",
+            "ex2_api-held-streamed-response_v1.json",
             "ex2-held-other_api.bin",
+            "ex2-held-streamed-call_api.bin",
             "ex2-held-request.bin"
           ] do
         refute BodySpool.held_file?(name), name

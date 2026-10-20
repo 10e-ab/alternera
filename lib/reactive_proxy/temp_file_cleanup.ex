@@ -22,7 +22,11 @@ defmodule ReactiveProxy.TempFileCleanup do
   file is a held body when `Proxy.BodySpool.held_file?/1` says so. Its
   age is its mtime, which every reader refreshes while it sends the body
   (`Pipelines.Body.keep_fresh/2`), so a body still being sent to a slow
-  peer is never taken.
+  peer is never taken. A streamed rewrite's spool (`streamed-<side>`) is
+  written, not read, while its stream is open: each write moves the time,
+  and a piece whose filters let nothing out refreshes it
+  (`Proxy.BodySpool.keep_fresh/1`). A stream with no piece for an hour is
+  not covered.
   """
 
   use GenServer

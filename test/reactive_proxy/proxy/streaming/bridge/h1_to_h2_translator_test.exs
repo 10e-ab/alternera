@@ -13,6 +13,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
   use ExUnit.Case, async: false
 
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Proxy.BodySpool
   alias ReactiveProxy.Proxy.HeldBytesBudget
   alias ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator
   alias ReactiveProxy.Proxy.Streaming.{H2FrameRouter, H2HolderRegistry, H2HpackCodecPair}
@@ -816,8 +817,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
                       {:exchange_done, %{response_body_rewrite: {:applied, _}}}},
                      5_000
 
-      assert_received {:spilled, %{record_id: record_id}}
+      assert_received {:spilled, %{path: spool_path, record_id: record_id}}
       assert record_id =~ "-held-response"
+      assert BodySpool.held_file?(spool_path), spool_path
       assert_no_held_files(scratch)
       :gen_tcp.close(sock)
     end

@@ -60,6 +60,20 @@ defmodule ReactiveProxy.TempFileCleanupHeldTest do
     assert stats.deleted_count == 2
   end
 
+  test "a streamed rewrite's spool files are swept, a recorded body named like one is not" do
+    today = Date.utc_today()
+    request = held_file(today, "ex14-held-streamed-request_x.bin", 7_200)
+    response = held_file(today, "ex15-held-streamed-response_x.bin", 7_200)
+    recorded = held_file(today, "ex16_api-held-streamed-response_v1.json", 7_200)
+
+    stats = TempFileCleanup.cleanup_held_bodies(:timer.hours(1))
+
+    refute File.exists?(request)
+    refute File.exists?(response)
+    assert File.exists?(recorded)
+    assert stats.deleted_count == 2
+  end
+
   # A body held past midnight by an exchange that died later is in an
   # older date directory than the hourly pass reads.
   test "an orphan two days old is left by the hourly pass and removed by the full one" do

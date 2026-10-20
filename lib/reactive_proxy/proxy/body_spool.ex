@@ -37,10 +37,14 @@ defmodule ReactiveProxy.Proxy.BodySpool do
   alias ReactiveProxy.Settings
 
   @enforce_keys [:tee, :record_id]
-  defstruct [:tee, :record_id]
+  defstruct [:tee, :record_id, :touched_at]
 
   @type side :: :request | :response | :call
-  @type t :: %__MODULE__{tee: BodyTee.t(), record_id: String.t()}
+  @type t :: %__MODULE__{
+          tee: BodyTee.t(),
+          record_id: String.t(),
+          touched_at: integer() | nil
+        }
 
   @doc """
   The exchange's spool threshold: a Configuration step's
@@ -60,8 +64,9 @@ defmodule ReactiveProxy.Proxy.BodySpool do
   A new, empty spool. Options: `:exchange_id` and `:side` (the record id
   `"<exchange_id>-held-<side>"`), `:threshold` (bytes kept in memory),
   `:tenant_id`, `:url` and `:content_type` (the file's directory, name and
-  extension). An `:exchange_id` with a `_` raises `ArgumentError`: the
-  sweep could never match its file (`held_file?/1`).
+  extension). An `:exchange_id` with a `_`, or a `:side` that is not one of
+  the sides `held_file?/1` names, raises `ArgumentError`: the sweep could
+  never match its file.
   """
   @spec open(keyword()) :: t()
   def open(opts) do
@@ -70,7 +75,14 @@ defmodule ReactiveProxy.Proxy.BodySpool do
     if is_binary(exchange_id) and String.contains?(exchange_id, "_"),
       do: raise(ArgumentError, "a spool's exchange id has no `_`: #{inspect(exchange_id)}")
 
-    record_id = "#{exchange_id}-held-#{Keyword.fetch!(opts, :side)}"
+    side = Keyword.fetch!(opts, :side)
+
+    # The side as the sweep reads it, behind a stand-in exchange id: one
+    # list of sides, `@held_file`'s.
+    unless sweepable_side?(side),
+      do: raise(ArgumentError, "a spool's side is not one held_file?/1 names: #{inspect(side)}")
+
+    record_id = "#{exchange_id}-held-#{side}"
 
     tee =
       BodyTee.init(
@@ -87,13 +99,23 @@ defmodule ReactiveProxy.Proxy.BodySpool do
   end
 
   # `<exchange>-held-<side>` and the suffixes the codecs add to a side
-  # (`-raw`, `-decoded`, `-entity`), then `generate_file_path/4`'s `_`
+  # (`-raw`, `-decoded`, `-entity`), or a streamed rewrite's
+  # `streamed-request` / `streamed-response` side (the H1 and H2 codecs'
+  # body-as-sent copy of a Transform filter), then `generate_file_path/4`'s `_`
   # before the URL's endpoint. The record id has no `_`, so a recorded
   # body whose endpoint happens to contain `-held-` never matches. That
   # rests on every `:exchange_id` passed to `open/1` being a UUID (the
   # codecs' record ids and `ForwardCall`'s `Uniq.UUID.uuid7/0`): an id
   # with a `_` would make its spool files unsweepable.
-  @held_file ~r/\A[^_]*-held-(?:request|response|call)(?:-raw|-decoded|-entity)?_/
+  @held_file ~r/\A[^_]*-held-(?:(?:request|response|call)(?:-raw|-decoded|-entity)?|streamed-(?:request|response))_/
+
+  defp sweepable_side?(side) when is_atom(side) and not is_nil(side),
+    do: sweepable_side?(Atom.to_string(side))
+
+  defp sweepable_side?(side) when is_binary(side),
+    do: not String.contains?(side, "_") and held_file?("0-held-#{side}_")
+
+  defp sweepable_side?(_side), do: false
 
   @doc """
   Whether `path` names a spool's file (or a `Pipelines.Body.link/1` of
@@ -142,6 +164,19 @@ defmodule ReactiveProxy.Proxy.BodySpool do
       %{record_id: spool.record_id, path: tee.file_path, tenant_id: tee.tenant_id}
     )
   end
+
+  @doc """
+  Refreshes the file's modification time, at most once a minute
+  (`Pipelines.Body.keep_fresh/2`), for a spool whose stream is open but
+  whose filters let nothing out of the last piece: no write moved the time,
+  and `TempFileCleanup` takes a held file by its age. A spool still in
+  memory has no file and is returned as it is.
+  """
+  @spec keep_fresh(t()) :: t()
+  def keep_fresh(%__MODULE__{tee: %BodyTee{mode: :file, file_path: path}} = spool),
+    do: %{spool | touched_at: Body.keep_fresh(path, spool.touched_at)}
+
+  def keep_fresh(%__MODULE__{} = spool), do: spool
 
   @doc "The bytes fed so far."
   @spec size(t()) :: non_neg_integer()

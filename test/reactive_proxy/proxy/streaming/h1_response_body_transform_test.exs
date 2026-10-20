@@ -19,6 +19,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Proxy.BodySpool
   alias ReactiveProxy.Proxy.HeldBytesBudget
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
   alias ReactiveProxy.SettingsCache
@@ -793,6 +794,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
 
       assert_received {:spilled, %{path: path, record_id: record_id}}
       assert record_id =~ "-held-response"
+      assert BodySpool.held_file?(path), path
       refute File.exists?(path)
       assert_no_held_files(scratch)
     end
@@ -830,8 +832,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
 
       assert declared_length(head) == byte_size(body)
       assert :zlib.gunzip(body) == plain <> "!"
-      assert_received {:spilled, %{record_id: record_id}}
+      assert_received {:spilled, %{path: spool_path, record_id: record_id}}
       assert record_id =~ "-held-response-decoded"
+      assert BodySpool.held_file?(spool_path), spool_path
       assert_no_held_files(scratch)
     end
 
