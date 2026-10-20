@@ -11,10 +11,17 @@ defmodule ReactiveProxyWeb.UserDocs.Page do
   to its text. It is `nil` when the two renderings are identical, so
   `html/2` is the accessor. A page with `licensed` set is not shown at all
   in the Free edition, so its `free_html` is never built.
+
+  `chunks` is the page's Markdown, cut at every `h2`/`h3`, for the MCP
+  tools that read the guide (`ReactiveProxy.Mcp.UserGuideTools`);
+  `free_chunks` is the same with links to what the Free edition hides
+  unlinked, or `nil` when there are none. `chunks/2` is the accessor, and
+  it also drops the gated chunks for the Free edition.
   """
 
-  @enforce_keys [:slug, :title, :section, :order, :summary, :html, :toc, :sections]
-  defstruct @enforce_keys ++ [verified: nil, licensed: nil, generated: false, free_html: nil]
+  @enforce_keys [:slug, :title, :section, :order, :summary, :html, :toc, :sections, :chunks]
+  defstruct @enforce_keys ++
+              [verified: nil, licensed: nil, generated: false, free_html: nil, free_chunks: nil]
 
   @typedoc "Which rendering of the guide a reader gets; see `ReactiveProxyWeb.UserDocs.edition/0`."
   @type edition :: :pro | :free
@@ -41,6 +48,21 @@ defmodule ReactiveProxyWeb.UserDocs.Page do
   """
   @type toc_entry :: {2 | 3, String.t(), String.t(), boolean()}
 
+  @typedoc """
+  A stretch of the page's Markdown: the text before the first heading
+  (`anchor` and `heading` nil, `level` 1), or one `h2`/`h3` with its text up
+  to the next `h2`/`h3`. `anchor` is the heading's id, as in `toc_entry`;
+  `gated?` as `toc_entry`'s `pro?`. The heading line keeps its ` [pro]`
+  marker, as written.
+  """
+  @type chunk :: %{
+          anchor: String.t() | nil,
+          level: 1 | 2 | 3,
+          heading: String.t() | nil,
+          gated?: boolean(),
+          markdown: String.t()
+        }
+
   @type t :: %__MODULE__{
           slug: String.t(),
           title: String.t(),
@@ -53,7 +75,9 @@ defmodule ReactiveProxyWeb.UserDocs.Page do
           html: String.t(),
           free_html: String.t() | nil,
           toc: [toc_entry()],
-          sections: [search_entry()]
+          sections: [search_entry()],
+          chunks: [chunk()],
+          free_chunks: [chunk()] | nil
         }
 
   @doc "The page's HTML for `edition`."
@@ -74,6 +98,18 @@ defmodule ReactiveProxyWeb.UserDocs.Page do
     do: Enum.reject(page.sections, & &1.pro?)
 
   def sections(%__MODULE__{}, :free), do: []
+
+  @doc """
+  The page's Markdown chunks for `edition`: the Free edition leaves out the
+  gated ones and unlinks links to what it hides.
+  """
+  @spec chunks(t(), edition()) :: [chunk()]
+  def chunks(%__MODULE__{} = page, :pro), do: page.chunks
+
+  def chunks(%__MODULE__{licensed: nil} = page, :free),
+    do: Enum.reject(page.free_chunks || page.chunks, & &1.gated?)
+
+  def chunks(%__MODULE__{}, :free), do: []
 
   @doc "Whether `edition` shows the page at all: a `licensed` page is not part of the Free edition."
   @spec visible?(t(), edition()) :: boolean()

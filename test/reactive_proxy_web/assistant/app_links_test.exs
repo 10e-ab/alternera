@@ -42,6 +42,37 @@ defmodule ReactiveProxyWeb.Assistant.AppLinksTest do
     end
   end
 
+  describe "user guide links" do
+    test "a page, or a page at one of its headings" do
+      assert {:ok, "/docs/getting-started"} == link("app:/docs/getting-started")
+
+      assert {:ok, "/docs/getting-started#the-command-palette"} ==
+               link("app:/docs/getting-started#the-command-palette")
+
+      # A gated heading, in the edition that shows it.
+      assert {:ok, "/docs/getting-started#signing-in-by-email"} ==
+               link("app:/docs/getting-started#signing-in-by-email")
+    end
+
+    test "an unknown page or heading, a query, or a fragment that is not a heading stays text" do
+      assert :error == link("app:/docs/no-such-page")
+      assert :error == link("app:/docs/getting-started#no-such-heading")
+      assert :error == link("app:/docs/getting-started?q=proxy")
+      assert :error == link("app:/docs/getting-started#the-command-palette%22onclick")
+    end
+
+    test "the Free edition links no gated page or heading" do
+      gated = Enum.find(ReactiveProxyWeb.UserDocs.all(), & &1.licensed).slug
+      assert {:ok, _} = link("app:/docs/#{gated}")
+
+      ReactiveProxy.Licensing.put_test_override(:pro_edition, false)
+
+      assert :error == link("app:/docs/#{gated}")
+      assert :error == link("app:/docs/getting-started#signing-in-by-email")
+      assert {:ok, _} = link("app:/docs/getting-started#the-command-palette")
+    end
+  end
+
   describe "agent_link/2 refuses" do
     test "installation-wide and personal screens" do
       for href <- ~w(app:/admin app:/admin?admin_tab=users app:/settings app:/observatory
@@ -84,6 +115,7 @@ defmodule ReactiveProxyWeb.Assistant.AppLinksTest do
       assert :error == link("app:monitor")
       assert :error == link("app://evil.example/monitor")
       assert :error == link("app:/monitor#top")
+      assert :error == link("app:/docs#top")
       assert :error == AppLinks.agent_link("app:/monitor", nil)
     end
   end

@@ -439,6 +439,34 @@ defmodule ReactiveProxyWeb.UserDocsTest do
       assert unlinked.html == page.html
       assert unlinked.html =~ ~s(<a href="/docs/other#gated">gated part</a>)
     end
+
+    test "a link to the page's own gated section is unlinked too, in HTML and Markdown",
+         %{tmp_dir: dir} do
+      page =
+        build(dir, "self", """
+        Read [the gated part](#here) or [the open part](#there).
+
+        ## Here [pro]
+
+        Own gated text.
+
+        ## There
+
+        Open text.
+        """)
+
+      # No other page is gated: the page's own gated section is reason enough.
+      unlinked = Builder.unlink_gated(page, [], [])
+
+      free = Page.html(unlinked, :free)
+      assert free =~ "Read the gated part or "
+      assert free =~ ~s(<a href="#there">the open part</a>)
+      assert unlinked.html =~ ~s(<a href="#here">the gated part</a>)
+
+      [intro | _] = Page.chunks(unlinked, :free)
+      assert intro.markdown == "Read the gated part or [the open part](#there)."
+      assert hd(Page.chunks(unlinked, :pro)).markdown =~ "[the gated part](#here)"
+    end
   end
 
   describe "the compiled guide by edition" do
@@ -473,6 +501,11 @@ defmodule ReactiveProxyWeb.UserDocsTest do
         for href <- gated_hrefs ++ Enum.map(gated_slugs, &"/docs/#{&1}") do
           refute free =~ ~s(href="#{href}), "#{page.slug} links to #{href} in the Free edition"
         end
+
+        for {_level, id, _text, true} <- page.toc do
+          refute free =~ ~s(href="##{id}"),
+                 "#{page.slug} links to its own ##{id} in the Free edition"
+        end
       end
 
       # The full edition keeps every link, so the unlinking is what removed them.
@@ -487,6 +520,71 @@ defmodule ReactiveProxyWeb.UserDocsTest do
 
       assert Enum.any?(UserDocs.search_index(:pro), & &1.pro?)
       assert length(UserDocs.search_index(:free)) < length(UserDocs.search_index(:pro))
+    end
+  end
+
+  describe "Markdown chunks" do
+    test "cut at every h2/h3 outside a code fence, with the toc's anchors", %{tmp_dir: dir} do
+      page =
+        build(dir, "chunks", """
+        Intro text.
+
+        ## First
+
+        ```bash
+        # a comment, not a heading
+        ## nor this
+        ```
+
+        ### Nested [pro]
+
+        Gated text.
+
+        ## Second
+
+        #### Deeper stays inside
+        """)
+
+      assert [intro, first, nested, second] = page.chunks
+      assert %{anchor: nil, level: 1, markdown: "Intro text."} = intro
+      assert %{anchor: "first", level: 2, gated?: false} = first
+      assert first.markdown =~ "## nor this"
+      assert %{anchor: "nested", level: 3, gated?: true, heading: "Nested"} = nested
+      assert nested.markdown =~ ~r/\A### Nested \[pro\]/
+      assert %{anchor: "second"} = second
+      assert second.markdown =~ "#### Deeper stays inside"
+
+      assert Enum.map(Page.chunks(page, :free), & &1.anchor) == [nil, "first", "second"]
+    end
+
+    test "every compiled page has one chunk per toc entry" do
+      for page <- UserDocs.all() do
+        assert tl(Enum.map(page.chunks, & &1.anchor)) == Enum.map(page.toc, &elem(&1, 1)),
+               "#{page.slug}: chunks and toc disagree"
+      end
+    end
+
+    test "the Free edition's chunks link to no gated page or section" do
+      gated_slugs = for page <- UserDocs.all(), page.licensed != nil, do: page.slug
+
+      gated_links =
+        Enum.map(gated_slugs, &"](#{&1}.md") ++
+          for page <- UserDocs.all(),
+              page.licensed == nil,
+              {_level, id, _text, true} <- page.toc,
+              do: "](#{page.slug}.md##{id})"
+
+      markdown = fn page, edition ->
+        page |> Page.chunks(edition) |> Enum.map_join("\n", & &1.markdown)
+      end
+
+      for page <- UserDocs.all(), Page.visible?(page, :free), link <- gated_links do
+        refute markdown.(page, :free) =~ link, "#{page.slug} keeps #{link} in the Free edition"
+      end
+
+      assert Enum.any?(UserDocs.all(), fn page ->
+               Enum.any?(gated_links, &String.contains?(markdown.(page, :pro), &1))
+             end)
     end
   end
 

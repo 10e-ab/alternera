@@ -11,8 +11,8 @@ defmodule ReactiveProxy.Assistant.ToolScope do
   without a permission card:
 
   * `offered/0` — configuration work at the user's role: pipelines, tests,
-    settings, variables, auth profiles, certificates, reverse sites, drafts.
-    Always offered.
+    settings, variables, auth profiles, certificates, reverse sites, drafts,
+    and reading the user guide. Always offered.
   * `traffic_tools/0` — everything that reads recorded traffic, execution
     history, connection logs or per-host statistics, or makes a live
     upstream call and returns its answer. Offered at the tenant's
@@ -250,7 +250,11 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     :list_load_test_options,
     :list_conformance_suites,
     :list_observatory_targets,
-    :list_observatory_schedules
+    :list_observatory_schedules,
+    # The user guide: the same for everyone, no tenant data
+    :list_user_docs,
+    :get_user_doc,
+    :search_user_docs
   ]
 
   # Offered, but asked first through the permission card. An explicit list,

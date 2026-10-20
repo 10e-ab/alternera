@@ -121,7 +121,9 @@ The agent never sees more than the person asking: at **Traffic, unmasked**
 a user who sees masked values in the monitor gets masked values in the
 sidebar too. Whatever the setting, the agent is never offered the tools
 that return a secret: fetching an auth profile's token, a proxy user's
-password, a generated private key, or an export.
+password, a generated private key, or an export. At every setting it may
+read this guide, and it is told to look an answer up here when you ask
+how something works.
 
 What the agent reads is sent to the model provider of the conversation's
 backend (the coding agent's own provider, Anthropic for the Anthropic API, the service at
@@ -192,7 +194,9 @@ of exchanges on [**Search**](app:/search?search_type=http) or the
 method and time range, for example the failed calls to `/orders` in the
 last week; other filters you set yourself. It builds such a link from what
 you ask for, so it offers one even where it may not read traffic itself:
-the list opens with your own access. A link to one exchange needs its id,
+the list opens with your own access. When you ask how something works, it
+looks the answer up in this guide and links the section it used, which
+opens here at that heading. A link to one exchange needs its id,
 which the agent only has where it may read traffic. The page never moves by
 itself: you decide when to follow a link. Links to other places stay
 plain text: Admin, your personal settings, other tenants and other

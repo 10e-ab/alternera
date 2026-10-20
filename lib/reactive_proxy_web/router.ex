@@ -407,6 +407,10 @@ defmodule ReactiveProxyWeb.Router do
         :get_stream_budget,
         :get_partition_stats,
         :trigger_data_cleanup,
+        # User guide tools
+        :list_user_docs,
+        :get_user_doc,
+        :search_user_docs,
         # Observatory tools
         :list_system_test_files,
         :run_system_tests,

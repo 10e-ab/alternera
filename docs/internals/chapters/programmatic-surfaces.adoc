@@ -194,6 +194,7 @@ through `ash_ai`; the tool implementations are grouped by area under
 | `VersionTools` | Version history, export and import.
 | `EditingTools` | Joining a pipeline's shared draft as a lease client: listing drafts, joining, reading changes, applying operations, committing, leaving.
 | `SavedSearchTools` | The Search page's saved searches: describing a search type's fields, listing, reading, creating, updating, deleting and running them.
+| `UserGuideTools` | The in-app user guide: listing its pages, searching it, and reading a page or one heading's section as Markdown, in the edition `/docs` shows.
 |===
 
 Declaring a tool in the domain is not enough to expose it. The router
@@ -204,7 +205,7 @@ a tool therefore means two edits, not one, and `McpToolAllowlistTest`
 holds the two lists together: it fails while a declared tool is neither
 routed nor named in its `@unrouted` map with a reason, while the router
 lists a tool the domain does not declare, and while a tool is both routed
-and listed as unrouted. Today the domain declares 170 tools and routes
+and listed as unrouted. Today the domain declares 174 tools and routes
 every one of them. Before the test existed 22 sat unrouted, among them
 the whole `ReverseProxyTools` and `VersionTools` groups, with policies and
 tests but no client able to call them. A tool's description and arguments

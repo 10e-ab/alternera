@@ -1289,7 +1289,24 @@ leaves the `licensed:` pages out, searches `UserDocs.search_index/1`,
 whose Free variant is a second compile-time literal without the gated
 entries, and sends a direct link to a left-out page back to `/docs` with
 a flash. The badge itself needs no edition check, since the Free
-rendering has nothing to badge. The builder
+rendering has nothing to badge. Each page also keeps its Markdown, cut at
+every `h2`/`h3` line outside a code fence (`Page.chunks`), for the MCP
+tools in `Mcp.UserGuideTools`; the chunks take their anchors and gated
+flags from the toc in document order, and a count that disagrees with
+EarmarkParser's fails the compile. `unlink_gated/3` writes the
+Free-edition copy (`free_chunks`), with `[text](page.md#anchor)` links
+into hidden pages and sections, and `[text](#anchor)` links to the page's
+own gated sections, reduced to their text (the HTML rendering unlinks
+those same-page links as well), and `Page.chunks/2`
+drops the gated chunks for that edition. `get_user_doc` fills the
+`{tenant}` placeholder with the caller's tenant, leaves out an empty
+introduction, and returns whole chunks up to 40,000 characters, naming the
+anchors it left out. Only the first chunk asked for can be longer than
+that on its own; it is clipped, `clipped` gives its anchor, the characters
+left out and the `offset` that reads on, and the same call with that
+offset returns the rest. `list_user_docs` calls a page's front-matter
+`section` its group, so that "section" in these tools always means a
+heading. The builder
 knows nothing about the router (calling it from a module compiled this
 early would risk a compile cycle);
 `test/reactive_proxy_web/user_docs_app_links_test.exs` resolves every app

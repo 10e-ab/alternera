@@ -94,6 +94,7 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
     {rendered, {toc, _mermaid_count}} = walk(ast, {[], 0}, ctx)
     toc = toc |> Enum.reverse() |> gate_nested()
     gated_ids = for {_level, id, _text, true} <- toc, into: MapSet.new(), do: id
+    chunks = markdown_chunks(source, body, toc)
 
     %Page{
       slug: slug,
@@ -107,9 +108,59 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
       html: Html.to_html(rendered),
       free_html: free_html(rendered, gated_ids, licensed),
       toc: toc,
-      sections: search_entries(slug, meta["title"], ast)
+      sections: search_entries(slug, meta["title"], ast),
+      chunks: chunks
     }
   end
+
+  # ── Markdown chunks ──────────────────────────────────────────────────
+
+  # The page's Markdown cut at every h2/h3 line, for the MCP tools that
+  # read the guide (`ReactiveProxy.Mcp.UserGuideTools`): the text before
+  # the first heading, then one chunk per heading up to the next h2/h3.
+  # A `#` line inside a fenced code block is a shell comment, not a
+  # heading, so fences are tracked. Ids and the gated flag come from the
+  # toc, zipped in document order, so a chunk's anchor is the heading id
+  # /docs links to; a count that disagrees with EarmarkParser's fails the
+  # build rather than mislabel a section.
+  defp markdown_chunks(source, body, toc) do
+    {chunks, current, _fenced?} =
+      body
+      |> String.split("\n")
+      |> Enum.reduce({[], {nil, []}, false}, fn line,
+                                                {done, {heading, lines} = current, fenced?} ->
+        cond do
+          Regex.match?(~r/\A\s{0,3}(```|~~~)/, line) ->
+            {done, {heading, [line | lines]}, not fenced?}
+
+          not fenced? and Regex.match?(~r/\A\#{2,3}\s/, line) ->
+            {[current | done], {line, [line]}, false}
+
+          true ->
+            {done, {heading, [line | lines]}, fenced?}
+        end
+      end)
+
+    [{nil, intro} | headed] = Enum.reverse([current | chunks])
+
+    if length(headed) != length(toc) do
+      raise ArgumentError,
+            "#{source}: found #{length(headed)} h2/h3 lines but EarmarkParser found " <>
+              "#{length(toc)} headings; write headings as `## Text` at the start of a line"
+    end
+
+    first = %{anchor: nil, level: 1, heading: nil, gated?: false, markdown: chunk_text(intro)}
+
+    rest =
+      Enum.zip_with(headed, toc, fn {_line, lines}, {level, id, text, gated?} ->
+        %{anchor: id, level: level, heading: text, gated?: gated?, markdown: chunk_text(lines)}
+      end)
+
+    [first | rest]
+  end
+
+  defp chunk_text(reversed_lines),
+    do: reversed_lines |> Enum.reverse() |> Enum.join("\n") |> String.trim()
 
   # ── gated sections ───────────────────────────────────────────────────
 
@@ -158,8 +209,9 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
   @doc """
   Unlinks, in the page's Free-edition rendering, every link whose target
   the Free edition hides: `gated_hrefs` are `/docs/slug#anchor` links into
-  gated sections of any page, `gated_slugs` the pages gated as a whole.
-  The link's text stays. Called from `ReactiveProxyWeb.UserDocs` once
+  gated sections of any page, `gated_slugs` the pages gated as a whole,
+  and a same-page `#anchor` link to one of the page's own gated sections
+  goes too. The link's text stays. Called from `ReactiveProxyWeb.UserDocs` once
   every page is built, since the targets span the whole guide. A page with
   no such link keeps `free_html` as it was.
   """
@@ -167,18 +219,47 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
   def unlink_gated(%Page{licensed: licensed} = page, _slugs, _hrefs) when not is_nil(licensed),
     do: page
 
-  def unlink_gated(%Page{} = page, [], []), do: page
-
   def unlink_gated(%Page{} = page, gated_slugs, gated_hrefs) do
+    case for({_level, id, _text, true} <- page.toc, do: "#" <> id) do
+      [] when gated_slugs == [] and gated_hrefs == [] -> page
+      own_anchors -> unlink_gated(page, gated_slugs, gated_hrefs, own_anchors)
+    end
+  end
+
+  defp unlink_gated(page, gated_slugs, gated_hrefs, own_anchors) do
     targets =
       Enum.map(gated_slugs, &(Regex.escape("/docs/#{&1}") <> ~S|(?:#[^"]*)?|)) ++
-        Enum.map(gated_hrefs, &Regex.escape/1)
+        Enum.map(gated_hrefs ++ own_anchors, &Regex.escape/1)
 
     pattern = ~r|<a href="(?:#{Enum.join(targets, "|")})"[^>]*>(.*?)</a>|s
     html = page.free_html || page.html
     unlinked = Regex.replace(pattern, html, "\\1")
+    page = if unlinked == page.html, do: page, else: %{page | free_html: unlinked}
 
-    if unlinked == page.html, do: page, else: %{page | free_html: unlinked}
+    free_chunks = unlink_gated_markdown(page.chunks, gated_slugs, gated_hrefs, own_anchors)
+    %{page | free_chunks: free_chunks}
+  end
+
+  # The same for the Markdown the MCP tools return: `[text](slug.md)`,
+  # `[text](slug.md#anchor)` or, on the page itself, `[text](#anchor)` to a
+  # hidden page or section becomes `text`. `nil` when nothing changed, as
+  # with `free_html`.
+  defp unlink_gated_markdown(chunks, gated_slugs, gated_hrefs, own_anchors) do
+    targets =
+      Enum.map(gated_slugs, &(Regex.escape("#{&1}.md") <> "(?:#[^)]*)?")) ++
+        Enum.map(gated_hrefs, fn "/docs/" <> href ->
+          [slug, anchor] = String.split(href, "#", parts: 2)
+          Regex.escape("#{slug}.md##{anchor}")
+        end) ++ Enum.map(own_anchors, &Regex.escape/1)
+
+    pattern = ~r/\[([^\]]*)\]\((?:#{Enum.join(targets, "|")})\)/
+
+    unlinked =
+      Enum.map(chunks, fn chunk ->
+        %{chunk | markdown: Regex.replace(pattern, chunk.markdown, "\\1")}
+      end)
+
+    if unlinked == chunks, do: nil, else: unlinked
   end
 
   # ── front matter ─────────────────────────────────────────────────────
