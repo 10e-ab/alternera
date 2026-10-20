@@ -121,6 +121,23 @@ defmodule ReactiveProxy.Pipelines.ResponseCacheTest do
     refute Map.has_key?(head, :pipeline_result)
   end
 
+  test "a HEAD never stores an entry; under a key without the method it reads the GET's",
+       %{tenant: t} do
+    p = pipeline(t, %{"key" => "${path}"})
+    head = %{@request | method: "HEAD"}
+
+    {head_request, [applied]} = request_side(p, head)
+    refute Map.has_key?(head_request, :pipeline_result)
+    assert %{cache: %{reason: "head"}} = cache_outcome([applied])
+    assert Runner.response_fills(Runner.exchange(head_request)) == []
+
+    # The GET still misses and fills; then the HEAD is answered from it.
+    {get, [applied]} = request_side(p)
+    assert %{outcome: :miss} = cache_outcome([applied])
+    fill(p, get, response(), "full body")
+    assert {%{pipeline_result: %{answered_by: "cache"}}, _} = request_side(p, head)
+  end
+
   test "an authorized request is cached when the container allows it", %{tenant: t} do
     p = pipeline(t, %{"response" => %{"cache_authorized" => true}})
     request = %{@request | headers: %{"Authorization" => "Bearer x"}}

@@ -2839,6 +2839,8 @@ sorted), applies `skip_lookup_when` and looks the key up:
   `MockResponseSteps`), so the pipeline's After and the outer response
   sides run on it (A1), and the row records `answered_by: "cache"` and
   `upstream: "not_called"`;
+* a HEAD that misses bypasses (`head`): its bodiless response would
+  otherwise be served to a GET under a key without `${method}`;
 * a miss leads a flight (`Store.Flight`) and leaves
   `{:response_fill, fill}` in the decisions under
   `{pipeline_id, {:cache, id}}`; a dry run only looks.

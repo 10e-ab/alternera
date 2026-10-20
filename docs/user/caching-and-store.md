@@ -193,7 +193,9 @@ response. Continue cannot be cached.
   * its body ends within the cache's body limit (default 50 MB).
 * The request's `Accept-Encoding` is part of the key, so a compressed
   body never reaches a client that did not ask for it. The default key
-  holds the method, so a HEAD is never answered from a GET's entry.
+  holds the method, so a HEAD is never answered from a GET's entry. A
+  HEAD never stores an entry (its response has no body); under a key
+  without the method it is answered from the GET's.
 * **Add X-Cache-Status** adds `X-Cache-Status: hit` or `miss` to the
   response.
 * The cache keeps entries for its own lifetime: it does not read

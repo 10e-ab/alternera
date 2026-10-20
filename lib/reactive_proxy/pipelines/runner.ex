@@ -4395,9 +4395,33 @@ defmodule ReactiveProxy.Pipelines.Runner do
     end
   end
 
+  # A HEAD may be answered from an entry, never fill one: its response has
+  # no body, and under a key without `${method}` a GET would get that
+  # empty body (FR-033).
   defp look_up_response_key(cache, request, ex, target) do
-    dry_run? = Map.get(ex, :dry_run?) == true or cache.dry_run?
+    # A dry run looks up only; a HEAD is answered from an entry but never
+    # fills one (`:dry_run` and `:head` stand for what a miss may not do).
+    limit =
+      cond do
+        Map.get(ex, :dry_run?) == true or cache.dry_run? -> :dry_run
+        request |> Map.get(:method, "GET") |> to_string() |> String.upcase() == "HEAD" -> :head
+        true -> nil
+      end
 
+    if skip_lookup?(cache, request) do
+      Store.count_bypass(target.tenant, target.ref)
+      no_lookup(limit, cache, target)
+    else
+      case Store.lookup(target.tenant, target.ref, target.key) do
+        {:ok, %{kind: :response} = entry} -> {{:hit, entry}, target}
+        _miss -> response_miss(limit, cache, request, target)
+      end
+    end
+  end
+
+  defp skip_lookup?(%{skip_lookup_when: []}, _request), do: false
+
+  defp skip_lookup?(cache, request) do
     subject = %{
       request: request,
       response: nil,
@@ -4407,25 +4431,28 @@ defmodule ReactiveProxy.Pipelines.Runner do
       error: nil
     }
 
-    if cache.skip_lookup_when != [] and Matcher.node_matches?(cache.skip_lookup_when, subject) do
-      Store.count_bypass(target.tenant, target.ref)
-
-      if dry_run?,
-        do: {{:bypass, "dry_run"}, Map.put(target, :skipped_write, "dry_run")},
-        else: {{:response_fill, response_fill(cache, target, nil, "skip_lookup")}, target}
-    else
-      case Store.lookup(target.tenant, target.ref, target.key) do
-        {:ok, %{kind: :response} = entry} ->
-          {{:hit, entry}, target}
-
-        _miss when dry_run? ->
-          {{:bypass, "dry_run"}, Map.put(target, :skipped_write, "dry_run")}
-
-        _miss ->
-          join_response_flight(cache, request, target)
-      end
-    end
+    Matcher.node_matches?(cache.skip_lookup_when, subject)
   end
+
+  # `skip_lookup_when` held: the response is fetched again and kept.
+  defp no_lookup(:dry_run, _cache, target),
+    do: {{:bypass, "dry_run"}, Map.put(target, :skipped_write, "dry_run")}
+
+  defp no_lookup(:head, _cache, target), do: {{:bypass, "head"}, target}
+
+  defp no_lookup(nil, cache, target),
+    do: {{:response_fill, response_fill(cache, target, nil, "skip_lookup")}, target}
+
+  defp response_miss(:dry_run, _cache, _request, target),
+    do: {{:bypass, "dry_run"}, Map.put(target, :skipped_write, "dry_run")}
+
+  defp response_miss(:head, _cache, _request, target) do
+    Store.count_bypass(target.tenant, target.ref)
+    {{:bypass, "head"}, target}
+  end
+
+  defp response_miss(nil, cache, request, target),
+    do: join_response_flight(cache, request, target)
 
   defp join_response_flight(cache, request, target) do
     flight_key = {target.tenant, target.ref, target.key}
