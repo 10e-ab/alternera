@@ -1826,7 +1826,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
   # One piece to the upstream (the holder, or the H2→H1 bridge) and into
   # the recording's spool. END_STREAM goes on the last, even when empty.
-  defp send_streamed_request_piece(state, _sid, <<>>, false), do: state
+  defp send_streamed_request_piece(state, sid, <<>>, false),
+    do: keep_spool_fresh(state, sid, :streamed_request_spool)
 
   defp send_streamed_request_piece(state, sid, bytes, end_stream?) do
     case Map.get(state.streams, sid) do
@@ -3731,12 +3732,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     |> send_streamed_piece(sid, first)
   end
 
-  defp send_streamed_piece(state, _sid, <<>>), do: state
+  defp send_streamed_piece(state, sid, <<>>), do: keep_spool_fresh(state, sid, :streamed_spool)
 
   defp send_streamed_piece(state, sid, bytes) do
     state
     |> feed_streamed_spool(sid, bytes)
     |> send_data_with_flow_control(sid, bytes, false)
+  end
+
+  # A piece the filters let nothing out of moves no write's time, so the
+  # stream's spool is kept fresh by hand (`BodySpool.keep_fresh/1`) while
+  # the stream is open, or the sweep would take a body still being written.
+  defp keep_spool_fresh(state, sid, key) do
+    update_stream_entry(state, sid, fn
+      %{^key => %BodySpool{} = spool} = entry -> %{entry | key => BodySpool.keep_fresh(spool)}
+      entry -> entry
+    end)
   end
 
   # The body as sent, for the recording; a spool that fails loses only that

@@ -20,6 +20,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Proxy.BodySpool
   alias ReactiveProxy.Proxy.HeldBytesBudget
   alias ReactiveProxy.Proxy.Streaming.H1PoolForwarder
   alias ReactiveProxy.SettingsCache
@@ -638,6 +639,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
 
       assert_received {:spilled, %{path: path, record_id: record_id}}
       assert record_id =~ "-held-request"
+      assert BodySpool.held_file?(path), path
       refute File.exists?(path)
       assert_no_held_files(scratch)
     end
@@ -694,8 +696,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
 
       {_head, forwarded} = split(upstream_request())
       assert :zlib.gunzip(forwarded) == plain <> "!"
-      assert_received {:spilled, %{record_id: record_id}}
+      assert_received {:spilled, %{path: spool_path, record_id: record_id}}
       assert record_id =~ "-held-request-decoded"
+      assert BodySpool.held_file?(spool_path), spool_path
       assert_no_held_files(scratch)
     end
 
@@ -921,8 +924,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
         )
 
       await_upstream_part(String.duplicate("p", 100))
-      assert_receive {:spilled, %{record_id: record_id}}, 2_000
+      assert_receive {:spilled, %{path: spool_path, record_id: record_id}}, 2_000
       assert record_id =~ "-held-streamed-request"
+      assert BodySpool.held_file?(spool_path), spool_path
       :ok = :gen_tcp.close(client)
 
       Task.await(task, 3_000)
