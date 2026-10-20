@@ -96,6 +96,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodyTransformRecordingTest do
     end
   end
 
+  # The setup's pipeline with Over the limit Bypass: a body it cannot hold
+  # goes on untouched instead of failing its body steps.
+  defp bypass_pipeline(tenant) do
+    [pipeline] =
+      Pipelines.Pipeline
+      |> Ash.Query.for_read(:read, %{}, tenant: tenant.id, authorize?: false)
+      |> Ash.read!(tenant: tenant.id, authorize?: false)
+
+    pipeline
+    |> Ash.Changeset.for_update(:update, %{over_limit: "bypass"},
+      authorize?: false,
+      tenant: tenant.id
+    )
+    |> Ash.update!(tenant: tenant.id, authorize?: false)
+
+    Pipelines.Engine.clear_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
+  end
+
   test "bodies over the pipeline's limit, with bypass, are recorded as over the limit", ctx do
     [pipeline] =
       Pipelines.Pipeline
@@ -135,7 +155,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodyTransformRecordingTest do
            } = await_execution_summary(tenant.id)
   end
 
-  test "bodies the held-bytes budget cannot take go through, recorded as such", ctx do
+  test "with Bypass, bodies the held-bytes budget cannot take go through, recorded as such",
+       ctx do
+    bypass_pipeline(ctx.tenant)
     before = HeldBytesBudget.set_limit(4)
     on_exit(fn -> HeldBytesBudget.set_limit(before) end)
 

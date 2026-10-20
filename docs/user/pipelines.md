@@ -397,9 +397,12 @@ that reads the body) runs once the body is in, after every head step of
 the section. A Respond or Fail step runs where the steps before it are:
 after a body step (or a Call step, which counts as one) it waits for the
 body too. It still answers or fails when there is no body to wait for: a
-request without one, a `204` or another response without a body, a body
-the proxy does not hold (body transformations off, over the cap); only
-the body steps before it are skipped. A Respond or Fail in Before
+request without one, a `204` or another response without a body; only
+the body steps before it are skipped. When the proxy cannot hold the
+body (body transformations off, over the cap), the body step before it
+fails first, unless the pipeline's Over the limit is Bypass: then the
+body steps are skipped and it still runs
+([When the body cannot be held](#when-the-body-cannot-be-held)). A Respond or Fail in Before
 answers at once: this pipeline's Implementation and After do not run,
 and the After steps of the outer pipelines do.
 
@@ -504,8 +507,9 @@ the body steps before the choice. A step that only works on the head (a
 Rewrite, a Configuration) is refused there on save: move it before the
 body step, or write the header with a Transform. Such a choice still
 decides when the proxy does not hold the body (body transformations off,
-over the cap): the body steps before it are skipped, so it sees their
-variables unset. A section with a choice that waits holds its body
+over the cap) in a pipeline set to Bypass: the body steps before it are
+skipped, so it sees their variables unset. In one set to Refuse the
+body step before it fails first. A section with a choice that waits holds its body
 rather than streaming it. In On error a choice never waits: On error
 runs in the one phase of the error.
 
@@ -560,7 +564,8 @@ its time. Each failure has a **type**:
 | `unsupported_encoding` | a [Request](#as-the-response) step whose response is coded other than gzip or deflate, or does not decode |
 | `crashed` | a plugin that raised |
 | `memory_limit` | a body step that passed its [memory limit](#body-size) |
-| `body_too_large` | a body over the pipeline's [body limit](#body-size) when it refuses (status 413 for a request body, 502 for a response body) |
+| `body_too_large` | a body step whose body is over the tenant's cap or the pipeline's [body limit](#body-size), or that left one over it, when the pipeline refuses (status 413 for a request body, 502 for a response body) |
+| `body_unavailable` | a body step whose body the proxy could not hold for another reason (body transformations off, a coding it cannot decode, an event stream, a 206) when the pipeline refuses; see [When the body cannot be held](#when-the-body-cannot-be-held) |
 | `malformed_body` | a [streamed](#streaming-the-body) Map or Script whose JSON array or XML document broke off or stopped parsing after part of it went out |
 | `not_found`, `depth_exceeded` | a [Call pipeline](#the-call-pipeline-plugin) step, or a [Request](#the-request-plugin) step |
 | `validation` | a [Validate](#the-validate-plugin) step whose body did not match its schema, was not JSON or could not be held |
@@ -1504,12 +1509,68 @@ tenant's **Body inspection cap** (in memory, or on disk past the
 [spool threshold](#body-size)), decoded, rewritten, compressed again
 with its own coding and only then sent on with a new `Content-Length`,
 so the upstream or the client gets nothing until the whole body has
-arrived. A body over the cap, or one the step would make larger than the
-cap, one in a coding the proxy cannot decode, a request without a body,
-a 206 partial response, a HEAD, 204 or 304 response and a
-`text/event-stream` response go through untouched. The pipeline's
-[execution](#executions) records whether its body transformations were
-applied, left the body unchanged, or were skipped and why.
+arrived.
+
+#### When the body cannot be held
+
+A body step the pipeline reaches either runs or fails: it is never
+skipped silently because the proxy could not hold the body, unless the
+pipeline's [**Over the limit**](#body-size) is **Bypass**. While
+**Allow body transformations** is off for the tenant, the editor says
+under the pipeline's first body step which of the two the pipeline does,
+with a link to the setting, and the [pipelines list](#the-pipelines-list)
+marks the pipeline. The proxy cannot hold a body when:
+
+- **Allow body transformations** is off for the tenant (steps that would
+  stream the body do not run either);
+- the body is over the tenant's **Body inspection cap**, or over the
+  pipeline's own [body limit](#body-size);
+- it is compressed in a coding the proxy cannot decode, or does not
+  decode;
+- it is an event stream (`text/event-stream`) or a `206` partial
+  response;
+- the proxy has no room left to hold bodies (its held-bytes budget), or
+  could not write the body to disk.
+
+With **Refuse** (the default), the first body step the walk reaches
+fails: with `body_too_large` when the body is too big, and with
+`body_unavailable` for every other reason. The error's message says why,
+for example "body transformations are off for this tenant", so a
+[catch](#choice-and-try) or [On error](#on-error) can answer, or tell a
+size problem (raise a limit) from a configuration one. Nothing
+answering, the client gets 413 for a request body too large and 502
+otherwise. A step in a branch the request does not take does not fail,
+and a Respond or Fail after the body step still runs where the walk
+reaches it. A step set to continue on failure lets the walk go on and
+the body through untouched. With **Bypass**, the body steps are skipped,
+the execution records why, and the body goes on as it came; a
+[Validate step](#the-validate-plugin) there still fails, since it
+demands the body.
+
+A step that makes the body larger than the cap fails `body_too_large`
+too in a pipeline that refuses; in one that bypasses its change is
+undone and the original body goes on. Either way the step has already
+run when this is found: what it wrote to the exchange (the body, a
+header, a variable) is dropped, but a call it made to another service
+has happened.
+
+A message without a body is not refused: a request without one, a HEAD
+response, a 204 or a 304. Its body steps are skipped, a Respond or Fail
+after them still runs, and on the request side a Validate step fails, as
+it always did.
+
+For example, a health check whose wrapper pipeline sets the status in a
+head step and swaps the body in a body step: with the tenant's body
+transformations off, the body step fails `body_unavailable` and the
+wrapper's On error answers, instead of the client getting the right
+status with the wrong body. This is a change: before, every one of
+these bodies went through untouched and the body steps were skipped.
+A tenant that has body transformations off sees its pipelines' body
+steps fail from now on, unless those pipelines are set to Bypass.
+
+The pipeline's [execution](#executions) records whether its body
+transformations were applied, left the body unchanged, failed, or were
+skipped and why.
 
 ### Body size
 
@@ -1537,28 +1598,33 @@ unlimited limit needs room in the body storage directory. An HTTP/2
 client or upstream gets a large held body in pieces as it takes them in,
 not all at once.
 
-**Over the limit** (`over_limit`) says what a larger body gets:
+**Over the limit** (`over_limit`) says what the pipeline's body steps do
+with a body the proxy cannot hold: one over its limit or the tenant's
+cap, and every other case in
+[When the body cannot be held](#when-the-body-cannot-be-held):
 
-- **Refuse** (the default): the body steps fail with `body_too_large`
-  and the body is not sent on. Without a [catch](#choice-and-try) or
-  [On error](#on-error) that answers, the client gets 413 for a request
-  body and 502 for a response body. A body whose length is declared is
-  refused before it is read; one without a declared length, when it
-  crosses the limit. A step set to continue on failure lets the body go
-  on untouched.
+- **Refuse** (the default): the first body step the walk reaches fails,
+  with `body_too_large` for a body too big and `body_unavailable`
+  otherwise, and the body is not sent on. Without a
+  [catch](#choice-and-try) or [On error](#on-error) that answers, the
+  client gets 413 for a request body too big and 502 otherwise. A body
+  whose length is declared is refused before it is read; one without a
+  declared length, when it crosses the limit. A step set to continue on
+  failure lets the body go on untouched.
 - **Bypass**: the body goes through untouched and the execution records
-  `body over the limit`, as a body over the tenant's cap always does.
-  Bypass is allowed only for a limit up to 16 MiB (16,777,216 bytes):
-  what was read of the body before it crossed the limit is sent on from
-  memory, so a larger limit must refuse. Saving a pipeline with a larger
-  limit and **Bypass** is refused. A limit of 0 is never crossed, so the
-  choice does not apply to it, and the editor hides it. Since the
-  largest limit applies, a pipeline at 0 also lifts the limit of every
-  other pipeline the exchange matches: nothing is refused.
+  why (`body over the limit`, `body over the cap`, `body transformations
+  are off for this tenant`, …). Bypass is allowed only for a limit up to
+  16 MiB (16,777,216 bytes): what was read of the body before it crossed
+  the limit is sent on from memory, so a larger limit must refuse.
+  Saving a pipeline with a larger limit and **Bypass** is refused. A
+  limit of 0 is never crossed. Since the largest limit applies, a
+  pipeline at 0 also lifts the limit of every other pipeline the exchange
+  matches: nothing is over it.
 
-A body over the tenant's cap that no pipeline's limit covers goes
-through untouched, as before, unless a
-[Validate step](#the-validate-plugin) needs it: that step fails.
+The editor shows **Over the limit** whether or not the pipeline sets a
+limit, since it also decides a body held back by the tenant's cap,
+body transformations off, a coding the proxy cannot decode, an event
+stream or a 206; the ⓘ beside it says so.
 
 Two limits keep large bodies from taking the proxy's memory. A step that
 works on a body larger than 64 KiB, or on one written to disk, runs in a
@@ -1568,12 +1634,12 @@ body too, of both bodies), at least 128 MiB; past that it is stopped and
 fails with `memory_limit`. And the proxy bounds the bodies it holds in
 memory for body steps across all tenants (a quarter of the machine's
 memory unless the operator sets another limit); a body written to disk
-counts only up to the spool threshold. A body that would pass it goes
-through untouched, and the execution records `held-bytes budget`. If the
-body cannot be written to disk (a full disk, a folder the proxy may not
-write), it also goes through untouched and the execution records
-`spool failed` (in both cases a Validate step fails rather than let
-the body through). When the disk fails after part of the body was
+counts only up to the spool threshold. A body that would pass it is not
+held: a pipeline set to Refuse fails its body step with
+`body_unavailable`, one set to Bypass lets the body through untouched,
+and the execution records `held-bytes budget`. If the body cannot be
+written to disk (a full disk, a folder the proxy may not write), the same
+holds with `spool failed`. When the disk fails after part of the body was
 already written, the exchange fails instead (the client gets 503 for a
 request body, 502 for a response body, or its HTTP/2 stream is reset). A spy on
 an exchange whose pipeline raised the limit sees the whole body the
@@ -2696,9 +2762,12 @@ error's status is 400 for a request body and 502 for a response body
 `"status": "${error.status}"` sends it, and without one the exchange
 fails closed with 502, like any failed step.
 
-A Validate step needs the body. Where another body step is skipped
-because the proxy does not hold the body, a Validate step fails with
-`validation` and the reason: when
+A Validate step needs the body. When the proxy does not hold it, a
+Validate step in a pipeline whose Over the limit is Refuse fails as any
+body step does, with `body_too_large` or `body_unavailable`
+([When the body cannot be held](#when-the-body-cannot-be-held)); in one
+set to Bypass, where the other body steps are skipped, and for a request
+without a body, it fails with `validation` and the reason: when
 [body transformations](tenant-settings.md) are off for the tenant (the
 default), when the body is over the tenant's **Body inspection cap**
 (also when it has no declared length and crosses the cap as it arrives,
@@ -3413,6 +3482,14 @@ step that is not applied is grey and says why: **(disabled)**,
 of a disabled step is greyed and its label ends in **(disabled)**. Every column header sorts; the default order is
 priority ascending.
 
+While **Allow body transformations** is off for the tenant, a pipeline
+with a step that works on a body carries a badge beside its name, in
+the table and in the tree: **Body steps fail** when its
+[**Over the limit**](#body-size) is **Refuse** (its body steps fail with
+`body_unavailable`), **Body steps skipped** when it is **Bypass** (the
+body goes on unchanged). Pointing at the badge says why. A pipeline
+with head steps only has none.
+
 Expanding a row shows the pipeline's **ID** with a copy button, its
 description, a **Settings:** line with priority, its pivot (Continue,
 Upstream or Own steps) and Enabled or Disabled, its [linked exchange and last
@@ -3500,9 +3577,9 @@ its help text behind the ⓘ beside its label: **Priority** from 1 to
 1000 (default 100; lower runs first), **Deadline
 (ms)** (1 to 600000, default 10000;
 [timeouts and the deadline](#timeouts-and-the-deadline)), **Body limit
-(bytes)** (empty for the tenant's cap, 0 for no limit) and, once a
-limit other than 0 is set, **Over the limit** ([body size](#body-size);
-**Bypass** only up to 16,777,216), **Labels**
+(bytes)** (empty for the tenant's cap, 0 for no limit), then **Over the
+limit** ([body size](#body-size); **Bypass** only up to 16,777,216),
+**Labels**
 (key, value, **Add**; a blank key is ignored, the bin removes a label)
 and **Match Conditions**: first the **Host Pattern** (**Any host** or a
 pattern of up to 255 characters, [above](#conditions)), then the
@@ -3768,15 +3845,19 @@ copies the headers after the steps, as shown.
   full. These follow the tenant's [**Allow body
   transformations**](#body-transformations) and its cap as live traffic
   does, and the pipeline's [**Body limit**](#body-size) as it stands in
-  the editor; a body that is off, over the cap or the limit, stored
-  compressed or not stored says so instead. Over a limit set to
-  **Refuse**, the body steps fail with `body_too_large` and the preview
-  shows the 413 or 502 the client would get, or the answer of an On
-  error that catches it. The preview holds the recorded body in memory,
-  so with a limit of 0 it runs the body steps on a body up to 16 MiB and
-  shows a larger one as not held, never as refused. When a Respond, Fail or Validate step must still run
-  without the body, it reads **No body to run on** with the reason and the
-  steps' outcomes. The body of an answer (a Respond, On error, the 502 of
+  the editor. A body that live traffic would not hold
+  ([When the body cannot be held](#when-the-body-cannot-be-held): body
+  transformations off, over the cap or the limit, a `206`, an event
+  stream, a coding the proxy cannot decode) reads **Not held** with the
+  reason: with **Over the limit** set to **Refuse**, the body step fails
+  with `body_too_large` or `body_unavailable` and the preview shows the
+  413 or 502 the client would get, or the answer of an On error that
+  catches it; with **Bypass** the body steps are skipped. A body the
+  recording does not have in full (stored compressed, not stored, cut)
+  says so instead and fails nothing, since live traffic would have it.
+  The preview holds the recorded body in memory, so with a limit of 0 it
+  runs the body steps on a body up to 16 MiB and shows a larger one as
+  not previewed, never as refused. The body of an answer (a Respond, On error, the 502 of
   a failure), given on the request or on the response, shows in
   **Response body**, marked **answer**, even when no response step works on
   it: in full and open, as there is no body before it to compare with,

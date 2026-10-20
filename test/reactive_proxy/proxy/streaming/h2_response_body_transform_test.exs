@@ -409,12 +409,23 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
     end
   end
 
-  test "body transformations off: the response goes through untouched", ctx do
+  test "body transformations off, with Bypass: the response goes through untouched", ctx do
+    create_pipeline(
+      ctx.tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"})],
+      %{over_limit: "bypass"}
+    )
+
+    assert {"200", _headers, "hello"} = fetch(ctx, 200, [], "hello")
+  end
+
+  test "body transformations off, with Refuse: the response fails closed 502", ctx do
     create_pipeline(ctx.tenant, [path_condition("/orders")], [
       body_op("append", %{"value" => "!"})
     ])
 
-    assert {"200", _headers, "hello"} = fetch(ctx, 200, [], "hello")
+    assert {"502", _headers, ~s({"error":"pipeline_failed"})} = fetch(ctx, 200, [], "hello")
   end
 
   test "a JSON transformation is sent with its new length", ctx do
@@ -445,16 +456,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
     assert :zlib.gunzip(body) == "hello!"
   end
 
-  test "a body over the cap goes through untouched", ctx do
+  test "with Bypass, a body over the cap goes through untouched", ctx do
+    create_pipeline(
+      ctx.tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"}), @holds],
+      %{over_limit: "bypass"}
+    )
+
+    allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
+    big = String.duplicate("x", 64)
+
+    assert {"200", _headers, ^big} = fetch(ctx, 200, [], big)
+  end
+
+  test "with Refuse, a body over the tenant's cap fails closed 502", ctx do
     create_pipeline(ctx.tenant, [path_condition("/orders")], [
       body_op("append", %{"value" => "!"}),
       @holds
     ])
 
     allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
-    big = String.duplicate("x", 64)
 
-    assert {"200", _headers, ^big} = fetch(ctx, 200, [], big)
+    assert {"502", _headers, ~s({"error":"pipeline_failed"})} =
+             fetch(ctx, 200, [], String.duplicate("x", 64))
   end
 
   test "a body over the tenant's cap but under a pipeline's limit is rewritten", ctx do
@@ -558,14 +583,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
     assert {"507", _headers, "body_too_large"} = fetch(ctx, 200, [], String.duplicate("x", 64))
   end
 
-  test "a 206 is not rewritten", ctx do
+  test "with Bypass, a 206 is not rewritten", ctx do
+    create_pipeline(
+      ctx.tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"})],
+      %{over_limit: "bypass"}
+    )
+
+    allow_transformations(ctx.tenant)
+
+    assert {"206", _headers, "part"} =
+             fetch(ctx, 206, [{"content-range", "bytes 0-3/10"}], "part")
+  end
+
+  test "with Refuse, a 206 fails the body step body_unavailable, 502", ctx do
     create_pipeline(ctx.tenant, [path_condition("/orders")], [
       body_op("append", %{"value" => "!"})
     ])
 
     allow_transformations(ctx.tenant)
 
-    assert {"206", _headers, "part"} =
+    assert {"502", _headers, ~s({"error":"pipeline_failed"})} =
              fetch(ctx, 206, [{"content-range", "bytes 0-3/10"}], "part")
   end
 
@@ -636,9 +675,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
     end
 
     test "with the rewrite skipped, evaluates the body as forwarded", ctx do
-      create_pipeline(ctx.tenant, [path_condition("/orders")], [
-        body_op("json_set", %{"field" => "b", "value" => "2"})
-      ])
+      create_pipeline(
+        ctx.tenant,
+        [path_condition("/orders")],
+        [body_op("json_set", %{"field" => "b", "value" => "2"})],
+        %{over_limit: "bypass"}
+      )
 
       # body_transformations_enabled stays off: the body is not rewritten.
       create_spy(ctx.tenant, [body_contains(~s({"a":1})), header_equals("content-length", "7")])

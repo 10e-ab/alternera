@@ -931,7 +931,11 @@
                   </span>
                 </label>
                 <p class="text-xs text-gray-500 dark:text-gray-300 mt-1 ml-6">
-                  Off (the default): body transformations in pipelines (text replace, append, prepend and regex; JSON set, remove and merge) are skipped and every body streams as before. The other transformations of a pipeline still apply. On: a request or response that such a pipeline applies to is read into memory, rewritten and sent on with a new Content-Length, up to the body inspection cap.
+                  Off (the default): no pipeline body step runs (text replace, append, prepend and regex; JSON set, remove and merge; a Script that reads or writes a body; Map). A pipeline whose Over the limit is Refuse (the default) fails its first body step with body_unavailable, so its On error answers or the exchange fails; one set to Bypass skips its body steps and lets the body stream unchanged
+                  (<.link
+                    navigate={~p"/docs/pipelines" <> "#when-the-body-cannot-be-held"}
+                    class="underline hover:text-gray-700 dark:hover:text-gray-100"
+                  >When the body cannot be held</.link>). Turning it off asks first, listing the enabled pipelines it affects. The other transformations of a pipeline still apply. On: a request or response that such a pipeline applies to is read into memory, rewritten and sent on with a new Content-Length, up to the body inspection cap.
                 </p>
                 <.callout
                   id="tenant-settings-body-transformations-cost"
@@ -4049,4 +4053,94 @@
       </.callout>
     </div>
   </div>
+  <%!-- Turning body transformations off: the save waits for this. --%>
+  <.reactive_modal
+    id="body-transformations-off-confirm"
+    show={@body_off_confirm != nil}
+    title="Turn body transformations off?"
+    on_cancel="cancel_body_transformations_off"
+    on_cancel_target={@myself}
+    size="lg"
+  >
+    <:body>
+      <div :if={@body_off_confirm} class="space-y-4 text-sm text-gray-700 dark:text-gray-300">
+        <p>
+          With body transformations off, no pipeline body step runs. These enabled pipelines have body steps; disabled pipelines do not run and are not listed.
+        </p>
+
+        <.callout
+          :if={@body_off_confirm.list_failed?}
+          id="body-transformations-off-list-failed"
+          kind={:error}
+          size={:sm}
+        >
+          The affected pipelines could not be listed. Every enabled pipeline whose Over the limit is Refuse and that has a body step will fail it.
+        </.callout>
+
+        <div :if={@body_off_confirm.refuse != []} id="body-transformations-off-refuse">
+          <h4 class="font-medium text-gray-900 dark:text-gray-100">
+            These pipelines' body steps will fail (Over the limit: Refuse)
+          </h4>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+            Their first body step fails with body_unavailable: the pipeline's On error answers, or the exchange fails with a 502.
+          </p>
+          <ul class="mt-2 list-disc ml-5 space-y-1">
+            <li
+              :for={{id, name} <- @body_off_confirm.refuse}
+              id={"body-transformations-off-refuse-#{id}"}
+            >
+              <.link
+                navigate={~p"/pipelines/#{id}/edit"}
+                class="text-indigo-600 dark:text-indigo-300 hover:underline"
+              >
+                {name}
+              </.link>
+            </li>
+          </ul>
+        </div>
+
+        <div :if={@body_off_confirm.bypass != []} id="body-transformations-off-bypass">
+          <h4 class="font-medium text-gray-900 dark:text-gray-100">
+            These will skip their body steps (Over the limit: Bypass)
+          </h4>
+          <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+            Their bodies go on unchanged; their other steps still run.
+          </p>
+          <ul class="mt-2 list-disc ml-5 space-y-1">
+            <li
+              :for={{id, name} <- @body_off_confirm.bypass}
+              id={"body-transformations-off-bypass-#{id}"}
+            >
+              <.link
+                navigate={~p"/pipelines/#{id}/edit"}
+                class="text-indigo-600 dark:text-indigo-300 hover:underline"
+              >
+                {name}
+              </.link>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </:body>
+    <:actions>
+      <button
+        type="button"
+        id="body-transformations-off-cancel-button"
+        phx-click="cancel_body_transformations_off"
+        phx-target={@myself}
+        class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
+      >
+        Cancel
+      </button>
+      <button
+        type="button"
+        id="body-transformations-off-confirm-button"
+        phx-click="confirm_body_transformations_off"
+        phx-target={@myself}
+        class="inline-flex items-center px-4 py-2 text-sm font-medium rounded-md text-white bg-red-600 hover:bg-red-700"
+      >
+        Turn off
+      </button>
+    </:actions>
+  </.reactive_modal>
 </div>

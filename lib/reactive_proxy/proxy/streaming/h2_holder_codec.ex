@@ -57,6 +57,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   alias ReactiveProxy.Proxy.ForwardCall
   alias ReactiveProxy.Proxy.ForwardedTarget
   alias ReactiveProxy.Proxy.ProxyHelpers
+  alias ReactiveProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias ReactiveProxy.Proxy.Streaming.Bridge.{H2ToH1Translator, HeaderTranslator}
 
   alias ReactiveProxy.Pipelines.Body
@@ -1634,7 +1635,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         open_upstream_stream(state, sid, decoded, end_stream?)
 
       transformations when end_stream? ->
-        unheld_or_open(state, sid, decoded, end_stream?, transformations, "request has no body")
+        unheld_or_open(
+          state,
+          sid,
+          decoded,
+          end_stream?,
+          transformations,
+          Unheld.no_body(:request)
+        )
 
       transformations ->
         if ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) do
@@ -1646,8 +1654,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
               hold_for_transform(state, sid, decoded, end_stream?, transformations)
           end
         else
-          reason = "body transformations are off for this tenant"
-          unheld_or_open(state, sid, decoded, end_stream?, transformations, reason)
+          unheld = Unheld.transformations_off()
+          unheld_or_open(state, sid, decoded, end_stream?, transformations, unheld)
         end
     end
   end
@@ -1891,8 +1899,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         |> put_held_claim(sid, :request_held_claim, claim)
 
       {:error, :budget_exhausted} ->
-        reason = BodyRewrite.budget_reason()
-        unheld_or_open(state, sid, decoded, end_stream?, transformations, reason)
+        unheld_or_open(state, sid, decoded, end_stream?, transformations, Unheld.budget())
     end
   end
 
@@ -2105,10 +2112,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   # The body was held (for body matching) but body transformations are off:
-  # the steps do not run on it, and a step that requires it fails
+  # the steps do not run on it, a refusing pipeline's body step fails
   # (`BodyRewrite.unheld/5`); the caller serves the stop (`Runner.stop/1`).
+  # An empty body is a request without one, which nothing refuses.
   defp held_but_off(state, sid, headers, buffered, transformations) do
-    reason = "body transformations are off for this tenant"
+    reason =
+      if body_bytes(buffered) == 0,
+        do: Unheld.no_body(:request),
+        else: Unheld.transformations_off()
+
     content_type = h2_header_value(headers, "content-type")
     exchange = pending_exchange(state, sid)
 
@@ -3669,11 +3681,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
           # A response without a body by the protocol has nothing to check;
           # only a Respond or Fail after a body step runs.
-          "response has no body" = reason ->
-            {bodiless_response_body(state, sid, decoded, transformations, reason), []}
+          %Unheld{kind: :absent} = unheld ->
+            {bodiless_response_body(state, sid, decoded, transformations, unheld.reason), []}
 
-          reason ->
-            {unheld_response_body(state, sid, decoded, transformations, reason), []}
+          unheld ->
+            {unheld_response_body(state, sid, decoded, transformations, unheld), []}
         end
     end
   end
@@ -3858,29 +3870,29 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         {state, transformations}
 
       {:error, :budget_exhausted} ->
-        reason = BodyRewrite.budget_reason()
-        {unheld_response_body(state, sid, decoded, transformations, reason), []}
+        {unheld_response_body(state, sid, decoded, transformations, Unheld.budget()), []}
     end
   end
 
+  # Why the response body is not held (`BodyRewrite.Unheld`), or nil. A
+  # response without a body by the protocol comes first: it has nothing to
+  # hold, whatever the setting, and is never refused.
   defp response_skip_reason(state, sid, decoded) do
     status = find_pseudo(decoded, ":status")
+    content_type = h2_header_value(decoded, "content-type")
 
     cond do
-      not ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) ->
-        "body transformations are off for this tenant"
-
       response_without_content?(Map.get(state.streams, sid, %{}), status) ->
-        "response has no body"
+        Unheld.no_body(:response)
+
+      not ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) ->
+        Unheld.transformations_off()
 
       status == "206" ->
-        "partial content"
+        Unheld.partial()
 
-      String.starts_with?(
-        String.downcase(h2_header_value(decoded, "content-type") || ""),
-        "text/event-stream"
-      ) ->
-        "event stream"
+      String.starts_with?(String.downcase(content_type || ""), "text/event-stream") ->
+        Unheld.event_stream(content_type)
 
       true ->
         nil
@@ -4233,9 +4245,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         refused_response_body(state, sid, entry.buffered_headers, pipelines, hold)
 
       {hold, pipelines} ->
-        reason = skip_reason || BodyRewrite.over_body_reason(hold || entry.spy_buffer_cap)
-        Logger.info("[H2HolderCodec] response body not held (stream #{sid}): #{reason}")
-        unheld_response_body(state, sid, entry.buffered_headers, pipelines, reason)
+        unheld = skip_reason || Unheld.over_hold(hold || entry.spy_buffer_cap, :response)
+        Logger.info("[H2HolderCodec] response body not held (stream #{sid}): #{unheld.reason}")
+        unheld_response_body(state, sid, entry.buffered_headers, pipelines, unheld)
     end
   end
 
@@ -4348,7 +4360,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {:error, :spool_failed, recovered} when is_binary(recovered) ->
         entry = %{entry | response_spool: nil}
-        over_response_hold(state, sid, entry, [recovered], new_size, end_stream?, "spool failed")
+
+        over_response_hold(
+          state,
+          sid,
+          entry,
+          [recovered],
+          new_size,
+          end_stream?,
+          Unheld.spool_failed()
+        )
 
       {:error, :spool_failed, nil} ->
         spool_lost(state, sid)
@@ -5328,9 +5349,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # On error's answer to an upstream failure: the steps ran there.
         {LocalAnswer.put_recording(metadata, stop), status, headers, body, body}
 
+      # A mock's answer: a response step that answered or failed (a body
+      # step refused for a body not held, a Respond or Fail after a body
+      # step) ends it, as on an upstream's response.
       {nil, _} ->
-        {meta, headers, served} = run_steps.(metadata, status, headers, body)
-        {meta, status, headers, served, body}
+        metadata
+        |> run_steps.(status, headers, body)
+        |> mock_after_steps(status, body)
 
       {stop, {:respond, _answer}} ->
         {meta, headers, served} = run_steps.(metadata, status, headers, body)
@@ -5348,6 +5373,19 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
       {stop, {:fail_closed, _answer}} ->
         {LocalAnswer.put_recording(metadata, stop), status, headers, body, body}
+    end
+  end
+
+  # A mock's answer after its response steps: as they left it, unless one
+  # answered or failed, whose answer (or the fail-closed one) goes instead.
+  defp mock_after_steps({meta, headers, served}, status, body) do
+    case LocalAnswer.for_stop(Runner.stop(meta && Map.get(meta, :exchange))) do
+      nil ->
+        {meta, status, headers, served, body}
+
+      {_kind, answer} ->
+        {LocalAnswer.put_recording(meta, Runner.stop(meta.exchange)), answer.status,
+         normalize_mock_headers(answer.headers), answer.body, answer.body}
     end
   end
 
@@ -6543,7 +6581,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {:error, :spool_failed, recovered} when is_binary(recovered) ->
         entry =
           %{entry | spool: nil, deferred_data: [recovered]}
-          |> Map.put(:skip_reason, "spool failed")
+          |> Map.put(:skip_reason, Unheld.spool_failed())
           |> progress_body_floor(byte_size(payload), end_stream?)
 
         state = %{state | streams: Map.put(state.streams, sid, entry)}
@@ -6672,7 +6710,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
           case entry.body_match do
             :pipelines ->
               {state, entry} = apply_pipelines_to_held_stream(state, sid, entry, :unavailable)
-              {state, entry, "body over the body matching cap"}
+              {state, entry, Unheld.matching_cap(:request)}
 
             :transform when steps == :refused ->
               {state, entry, nil}
@@ -6680,7 +6718,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
             :transform ->
               reason =
                 Map.get(entry, :skip_reason) ||
-                  BodyRewrite.over_body_reason(request_hold(state, sid))
+                  Unheld.over_hold(request_hold(state, sid), :request)
 
               {state, entry, reason}
 

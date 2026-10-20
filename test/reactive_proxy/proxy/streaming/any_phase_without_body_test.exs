@@ -263,11 +263,12 @@ defmodule ReactiveProxy.Proxy.Streaming.AnyPhaseWithoutBodyTest do
   end
 
   describe "HTTP/1.1, a body not held" do
-    test "with body transformations off, a Respond after a body step answers" do
+    test "with body transformations off and Bypass, a Respond after a body step answers" do
       tenant = tenant!(false)
 
       pipeline!(tenant, "answers", %{
-        on_receive: [append_step(), respond_step(200, "answered")]
+        on_receive: [append_step(), respond_step(200, "answered")],
+        over_limit: "bypass"
       })
 
       port = start_upstream()
@@ -276,6 +277,24 @@ defmodule ReactiveProxy.Proxy.Streaming.AnyPhaseWithoutBodyTest do
 
       assert response =~ "HTTP/1.1 200"
       assert response =~ "answered"
+      refute_received :upstream_called
+    end
+  end
+
+  describe "HTTP/1.1, a body not held with Refuse" do
+    test "with body transformations off, the body step fails before the Respond answers" do
+      tenant = tenant!(false)
+
+      pipeline!(tenant, "refuses", %{
+        on_receive: [append_step(), respond_step(200, "answered")]
+      })
+
+      port = start_upstream()
+
+      response = h1(tenant, post(port, "/x", "hello"))
+
+      assert response =~ "HTTP/1.1 502"
+      refute response =~ "answered"
       refute_received :upstream_called
     end
   end

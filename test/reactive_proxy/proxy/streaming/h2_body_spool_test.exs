@@ -81,7 +81,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodySpoolTest do
     tenant
   end
 
-  defp spooling_pipeline(tenant, side, transformations) do
+  defp spooling_pipeline(tenant, side, transformations, over_limit \\ "refuse") do
     key = if side == :request, do: :request_transformations, else: :response_transformations
 
     %{
@@ -93,7 +93,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodySpoolTest do
       continue: true,
       conditions: [%{"type" => "path", "pattern" => "/orders", "operator" => "equals"}],
       body_max_bytes: 1_048_576,
-      over_limit: "refuse"
+      over_limit: over_limit
     }
     |> Map.put(key, transformations)
     |> insert_pipeline()
@@ -180,8 +180,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodySpoolTest do
       assert_no_held_files(ctx.scratch)
     end
 
-    test "a spool that cannot write bypasses the steps and sends the bytes untouched", ctx do
-      tenant = spooling_pipeline(ctx.tenant, :request, append())
+    test "with Bypass, a spool that cannot write bypasses the steps and sends the bytes untouched",
+         ctx do
+      tenant = spooling_pipeline(ctx.tenant, :request, append(), "bypass")
       break_storage(ctx.scratch)
       body = :binary.copy("x", 200_000)
 
@@ -319,8 +320,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2BodySpoolTest do
       assert_no_held_files(ctx.scratch)
     end
 
-    test "a spool that cannot write bypasses the steps and sends the bytes untouched", ctx do
-      tenant = spooling_pipeline(ctx.tenant, :response, append())
+    test "with Bypass, a spool that cannot write bypasses the steps and sends the bytes untouched",
+         ctx do
+      tenant = spooling_pipeline(ctx.tenant, :response, append(), "bypass")
       break_storage(ctx.scratch)
 
       {"200", body, _headers} = get(%{ctx | tenant: tenant}, [], {:repeat, "x", 200_000})

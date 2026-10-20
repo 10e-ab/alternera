@@ -109,7 +109,13 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
       type: "body_too_large",
       source: "step",
       description:
-        "The body was over the pipeline's body_max_bytes and its over_limit is refuse; error.status is 413 for a request body and 502 for a response body."
+        "A body step could not hold the body because it was over the tenant's body inspection cap or the pipeline's body_max_bytes, or the step left a body over that cap, and the pipeline's over_limit is refuse; error.status is 413 for a request body and 502 for a response body."
+    },
+    %{
+      type: "body_unavailable",
+      source: "step",
+      description:
+        "A body step could not hold the body for a reason other than its size, and the pipeline's over_limit is refuse: body transformations are off for the tenant, a content coding the proxy cannot decode, an event stream, a 206 partial response, the proxy's held-bytes budget, or a spool that failed; the message names the reason, error.status is 502."
     },
     %{
       type: "malformed_body",
@@ -185,7 +191,7 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
       type: "validation",
       source: "step",
       description:
-        "A Validate step's body did not match its JSON Schema, or the proxy did not hold the body to check."
+        "A Validate step's body did not match its JSON Schema, or the proxy did not hold the body to check (a request without a body, or a pipeline whose over_limit is bypass)."
     },
     %{
       type: "connection",

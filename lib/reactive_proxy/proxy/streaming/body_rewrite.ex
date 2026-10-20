@@ -11,16 +11,25 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   the pipelines' change applied. The codec then frames it with a new
   `Content-Length`.
 
-  A body is not rewritten (`{:skip, reason}`) when its coding is one the
-  proxy cannot decode (an unknown coding, or several), when it decodes to
-  more than the cap, when it is not a complete encoded stream, or when it
-  cannot be encoded again. The codec then forwards the original bytes, and
-  the pipeline execution records the reason (`record_outcome/3`).
+  A body is not held when its coding is one the proxy cannot decode (an
+  unknown coding, or several), when it decodes to more than the cap or when
+  it is not a complete encoded stream. What becomes of the steps is
+  `unheld/5`'s: in a pipeline that refuses a body it cannot hold (its
+  `over_limit`, `"refuse"` unless it says `"bypass"`) the first body step
+  the walk reaches fails, `body_too_large` for a size and
+  `body_unavailable` otherwise; in one that bypasses, the steps are
+  skipped, the codec forwards the original bytes and the pipeline
+  execution records the reason (`record_outcome/3`).
 
-  When the steps ran but would make the body larger than the cap, the
-  original bytes are forwarded too (`{:unchanged, outcomes}`), and the
-  steps' outcomes are kept: each step that changed the body is recorded as
-  skipped with the reason, so the execution still shows which steps ran.
+  A step of a refusing pipeline that leaves a body larger than the cap
+  fails `body_too_large` as it runs (`Runner.run_body/6`'s `cap:`). When
+  only a bypassing pipeline's steps made it larger, the original bytes are
+  forwarded (`{:unchanged, outcomes}`) and each step that changed the body
+  is recorded as skipped with the reason, so the execution still shows
+  which steps ran. A body that cannot be encoded again, or a request body
+  over the cap once its secret references resolve, fails the exchange
+  closed when a refusing pipeline's step made the last change, and is
+  forwarded as it came otherwise (`{:skip, reason}`).
 
   The cap is the exchange's hold (`hold_cap/3`): the tenant's
   `body_inspect_max_bytes`, or the largest `body_max_bytes` of the matched
@@ -51,6 +60,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   alias ReactiveProxy.Proxy.BodySpool
   alias ReactiveProxy.Proxy.ExchangeMetadata
   alias ReactiveProxy.Proxy.HeldBytesBudget
+  alias ReactiveProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias ReactiveProxy.Proxy.Streaming.LocalAnswer
   alias ReactiveProxy.Settings.Defaults
 
@@ -122,10 +132,15 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   A pipeline's limit only raises the hold: one below the tenant's cap
   leaves the tenant's.
 
-  Over a pipeline's limit the hold refuses (`over_limit: :refuse`) when
-  any pipeline that set a limit above the tenant's cap says `"refuse"`
-  (the default), and bypasses when all of them say `"bypass"`. Over the
-  tenant's own cap it always bypasses, as before pipelines had limits.
+  The hold's `over_limit` says whether a pipeline's own limit refuses:
+  `:refuse` when any pipeline that set a limit above the tenant's cap says
+  `"refuse"` (the default), `:bypass` when all of them say `"bypass"`, and
+  `:bypass` for the tenant's own cap. It decides only what a pipeline's
+  limit costs before the body is read: a body whose steps could stream is
+  held instead, so it is measured (`stream_or_hold/6`), and a declared
+  length over it is refused at the head. Whether a body the codec does not
+  hold fails a pipeline's steps is each pipeline's own `over_limit`
+  (`unheld/5`), over the tenant's cap too.
   """
   @spec hold_cap([map()] | term(), side(), pos_integer()) :: hold()
   def hold_cap(pipelines, side, tenant_cap) when is_list(pipelines) do
@@ -357,26 +372,41 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
 
     with :ok <- rewritable(coding),
          {:ok, decoded} <- decode(entity, coding, hold) do
-      held = %{entity: entity, decoded: decoded, coding: coding, hold: hold, cap: cap_bytes(hold)}
+      held = %{
+        entity: entity,
+        decoded: decoded,
+        coding: coding,
+        hold: hold,
+        cap: cap_bytes(hold),
+        pipelines: pipelines
+      }
 
       pipelines
       |> run_decoded(side, held, content_type, exchange)
       |> release_decoded(entity, decoded)
     else
-      # Decoded past a refusing hold (a chunked or compressed body the codec
-      # could only measure by decoding): refused as one over the limit is.
-      {:skip, reason} when is_map(hold) and hold.over_limit == :refuse ->
-        if reason == over_body_reason(hold),
-          do: refused(pipelines, side, hold, content_type, exchange),
-          else: unheld(pipelines, side, reason, content_type, exchange)
-
+      # Not decoded within the hold (a chunked or compressed body the codec
+      # could only measure by decoding), or not decodable at all: the body
+      # is not held, and a refusing pipeline's body steps fail
+      # (`unheld/5`), the size named when it is the hold's.
       {:skip, reason} ->
-        unheld(pipelines, side, reason, content_type, exchange)
+        unheld(pipelines, side, skip_reason(reason, hold, side), content_type, exchange)
     end
   end
 
+  defp skip_reason(reason, hold, side) when is_map(hold) do
+    if reason == over_body_reason(hold),
+      do: Unheld.over_hold(hold, side),
+      else: Unheld.from_reason(reason)
+  end
+
+  defp skip_reason(reason, _cap, _side), do: Unheld.from_reason(reason)
+
   defp run_decoded(pipelines, side, held, content_type, exchange) do
-    result = Runner.run_body(pipelines, phase(side), held.decoded, content_type, exchange)
+    result =
+      Runner.run_body(pipelines, phase(side), held.decoded, content_type, exchange,
+        cap: finite_cap(held.cap)
+      )
 
     # A request body leaves the proxy from here: the secret references
     # the steps left in it are resolved in the copy that is encoded and
@@ -391,10 +421,14 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
     end
   end
 
+  defp finite_cap(cap) when is_integer(cap), do: cap
+  defp finite_cap(_cap), do: nil
+
   # What the codec does with the steps' result: `wire` is the body as it
   # would be sent (`wire_body/2`).
   defp rewritten(result, wire, held, side, content_type, exchange) do
     %{entity: entity, decoded: decoded, coding: coding, hold: hold, cap: cap} = held
+    pipelines = held.pipelines
     over_cap? = Body.size(result.body) > cap or Body.size(wire) > cap
 
     case {result.body, result.outcomes, result.content_type, result.exchange} do
@@ -410,13 +444,14 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
       # replace or an append can make the body larger than the one read,
       # and so can a secret's value in place of its reference. The
       # original goes on, so every change the steps made is undone.
-      {new_body, outcomes, _new_type, _new_exchange} when over_cap? ->
-        Logger.info(
-          "Body transformation skipped (#{side}): the rewritten body is " <>
-            "#{max(Body.size(new_body), Body.size(wire))} bytes, over the #{cap}-byte cap"
-        )
-
-        {:unchanged, over_cap(outcomes, over_reason(hold)), exchange}
+      # A step that leaves a body over the cap fails in a refusing pipeline
+      # as it runs (`Runner.run_body/6`'s `cap:`); what is left here is a
+      # bypassing pipeline's, or a request body whose secret references
+      # resolve past the cap (`wire_body/2`).
+      {new_body, outcomes, _new_type, new_exchange} when over_cap? ->
+        size = max(Body.size(new_body), Body.size(wire))
+        over = %{side: side, cap: cap, size: size, hold: hold, content_type: content_type}
+        rewritten_over_cap(pipelines, outcomes, over, exchange, new_exchange)
 
       # Only the content type changed: the entity goes as it came.
       {^decoded, outcomes, new_type, new_exchange} when wire == decoded ->
@@ -428,9 +463,123 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
             {:ok, encoded, new_body, outcomes, changed_type(new_type, content_type), new_exchange}
 
           {:skip, reason} ->
-            {:skip, reason}
+            not_encoded(pipelines, outcomes, reason, new_exchange, content_type)
         end
     end
+  end
+
+  # What the steps left is over the cap: undone when no refusing
+  # pipeline's step made the last change (`exchange`, from before the
+  # steps), else that step fails (`fail_after_steps/5`).
+  defp rewritten_over_cap(pipelines, outcomes, over, exchange, new_exchange) do
+    %{side: side, cap: cap, size: size} = over
+
+    case refusing_changer(pipelines, outcomes) do
+      nil ->
+        Logger.info(
+          "Body transformation skipped (#{side}): the rewritten body is " <>
+            "#{size} bytes, over the #{cap}-byte cap"
+        )
+
+        {:unchanged, over_cap(outcomes, over_reason(over.hold)), exchange}
+
+      changer ->
+        message = "the #{side} body the steps left is #{size} bytes, over the #{cap}-byte cap"
+
+        fail_after_steps(
+          {"body_too_large", message, refused_status(side)},
+          outcomes,
+          changer,
+          new_exchange,
+          over.content_type
+        )
+    end
+  end
+
+  # What the steps left cannot be encoded again: the original goes on
+  # (`{:skip, reason}`) unless a refusing pipeline's step made the last
+  # change, which then fails.
+  defp not_encoded(pipelines, outcomes, reason, new_exchange, content_type) do
+    case refusing_changer(pipelines, outcomes) do
+      nil ->
+        {:skip, reason}
+
+      changer ->
+        fail_after_steps(
+          {"body_unavailable", "the #{reason}", 502},
+          outcomes,
+          changer,
+          new_exchange,
+          content_type
+        )
+    end
+  end
+
+  # The step whose change cannot be sent, when its pipeline refuses that:
+  # the last step that changed the body, in the last pipeline one changed
+  # it in. `{pipeline, outcome}`, or nil when no refusing pipeline's step
+  # changed it (a bypassing pipeline's change is undone, as before).
+  defp refusing_changer(pipelines, outcomes) do
+    pipelines
+    |> Enum.zip(outcomes)
+    |> Enum.reverse()
+    |> Enum.find_value(fn {pipeline, steps} ->
+      case steps |> Enum.reverse() |> Enum.find(&(&1.outcome == :applied)) do
+        nil -> nil
+        outcome -> if Runner.refuses_unheld?(pipeline), do: {pipeline, outcome}
+      end
+    end)
+  end
+
+  # The steps ran, but what they left cannot be sent (over the cap once
+  # its secret references resolve, or not encodable again): the step that
+  # made the last change fails with `error`, and the exchange fails closed
+  # with it, as for a secret that cannot be resolved (`secret_failure/3`):
+  # its body is gone from the phase, so no On error can run on it. The
+  # body goes nowhere.
+  defp fail_after_steps(
+         {type, message, status},
+         outcomes,
+         {pipeline, failed},
+         exchange,
+         content_type
+       ) do
+    error =
+      Error.new(type, message,
+        status: status,
+        step_id: Map.get(failed, :id),
+        pipeline_id: Runner.pipeline_id(pipeline)
+      )
+
+    Logger.warning(
+      "Body steps of pipeline #{inspect(Map.get(pipeline, :name))} failed after they ran: " <>
+        "#{error.type}: #{error.message}"
+    )
+
+    outcomes =
+      Enum.map(outcomes, fn steps ->
+        Enum.map(steps, fn
+          ^failed ->
+            Map.merge(failed, %{outcome: :failed, error: error.message, error_type: error.type})
+
+          outcome ->
+            outcome
+        end)
+      end)
+
+    request = Map.get(exchange, :request)
+
+    stop = %{
+      status: :error,
+      answer: nil,
+      error: error,
+      pipeline_id: error.pipeline_id,
+      step_id: error.step_id,
+      handled_by: nil,
+      fail_closed_type: Runner.fail_closed_type(request, request, content_type)
+    }
+
+    {:unchanged, outcomes, Map.put(exchange, :stop, stop)}
   end
 
   # A decoded body spooled apart from the entity (a compressed file,
@@ -541,81 +690,153 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   end
 
   @doc """
-  What becomes of a body the codec could not hold for the steps (`reason`:
-  body transformations off for the tenant, a body over the cap, a coding
-  the proxy cannot decode, a request without a body). `{:skip, reason}` as
-  before, unless the phase must run without it (`Runner.runs_unheld?/3`):
-  a step requires the body (Validate), which then fails, or a step answers
-  or fails wherever the walk reaches it (Respond, Fail), which then does.
-  The phase runs without the body (`Runner.run_body/6`'s `unheld:`) and the
-  result is `{:unchanged, outcomes, exchange}`, with the exchange's stop set
-  when a step answered or failed, which the codec acts on as on any body
-  step's. The original bytes are never changed.
+  What becomes of a body the codec could not hold for the steps. `reason`
+  says why (`BodyRewrite.Unheld`, or the wording a codec records, which
+  `Unheld.from_reason/1` classifies):
+
+    * the message has no body (`:absent`: a request without one, a HEAD,
+      204 or 304 response): nothing is refused. `{:skip, reason}` as
+      always, unless the phase must run without it
+      (`Runner.runs_unheld?/3`): a step that requires the body (Validate)
+      runs and fails on the request side, and a step that answers or fails
+      wherever the walk reaches it (Respond, Fail) runs;
+    * the body is there but not held (`:size`: over the tenant's cap or a
+      pipeline's limit; `:unavailable`: body transformations off, a coding
+      the proxy cannot decode, an event stream, a `206`, the held-bytes
+      budget, a failed spool): in each pipeline that refuses it
+      (`over_limit` not `"bypass"`, `Runner.refuses_unheld?/1`) and has a
+      step that holds the body (`Runner.holding_body_steps?/2`), the first
+      such step the walk reaches fails, with `body_too_large` (413 for a
+      request body, 502 for a response body) or `body_unavailable` (502),
+      the message naming the reason, so its policy, a try or On error
+      decides what the client gets. A bypassing pipeline's body steps are
+      skipped with the reason, as before, and the message goes on as it
+      came; a Validate in it still fails.
+
+  The phase runs without the body (`Runner.run_body/6`'s `unheld:`, and
+  `refused:` for the refusing pipelines) and the result is
+  `{:unchanged, outcomes, exchange}`, with the exchange's stop set when a
+  step answered or failed, which the codec acts on as on any body step's.
+  `{:skip, reason}` when no step had to run. The original bytes are never
+  changed.
   """
-  @spec unheld([map()], side(), String.t(), String.t() | nil, Runner.exchange() | nil) ::
+  @spec unheld(
+          [map()],
+          side(),
+          Unheld.t() | String.t(),
+          String.t() | nil,
+          Runner.exchange() | nil
+        ) ::
           {:unchanged, step_outcomes(), Runner.exchange()} | {:skip, String.t()}
-  def unheld(pipelines, side, reason, content_type \\ nil, exchange \\ nil),
-    do: run_without_body(pipelines, side, reason, content_type, exchange, [])
+  def unheld(pipelines, side, reason, content_type \\ nil, exchange \\ nil) do
+    case Unheld.from_reason(reason) do
+      %Unheld{kind: :absent} = unheld when side == :request ->
+        run_without_body(pipelines, side, unheld.reason, content_type, exchange, [])
+
+      %Unheld{kind: :absent} = unheld ->
+        run_without_body(pipelines, side, unheld.reason, content_type, exchange, bodiless: true)
+
+      %Unheld{} = unheld ->
+        refuse_unheld(pipelines, side, unheld, content_type, exchange, false)
+    end
+  end
 
   @doc """
   `unheld/5` for a message that has no body by the protocol (`reason`: a
   204, a 304, the response to a HEAD): only the steps that answer or fail
   wherever the walk reaches them run, since a step that requires the body
-  has none to check.
+  has none to check. Nothing is refused.
   """
-  @spec bodiless([map()], side(), String.t(), String.t() | nil, Runner.exchange() | nil) ::
+  @spec bodiless(
+          [map()],
+          side(),
+          Unheld.t() | String.t(),
+          String.t() | nil,
+          Runner.exchange() | nil
+        ) ::
           {:unchanged, step_outcomes(), Runner.exchange()} | {:skip, String.t()}
-  def bodiless(pipelines, side, reason, content_type \\ nil, exchange \\ nil),
-    do: run_without_body(pipelines, side, reason, content_type, exchange, bodiless: true)
+  def bodiless(pipelines, side, reason, content_type \\ nil, exchange \\ nil) do
+    reason = Unheld.from_reason(reason).reason
+    run_without_body(pipelines, side, reason, content_type, exchange, bodiless: true)
+  end
 
   @doc """
   What becomes of a body over the hold of a pipeline that refuses it
-  (`hold_cap/3` gave `over_limit: :refuse`). The body phase runs without
-  the body: in each pipeline that sets a `body_max_bytes` and whose
-  `over_limit` is not `"bypass"`, the body steps fail with
-  `body_too_large` (status 413 for a request body, 502 for a response
-  body), which its policy, a try or On error handles. That includes a
-  pipeline whose limit is at or below the tenant's cap and so did not set
-  the hold: the body is over the hold, so it is over that limit too. Every other
-  pipeline's steps run as for a body not held, with the reason "body over
-  the limit". The result is `{:unchanged, outcomes, exchange}`; the stop the
-  exchange carries (an On error answer, or the refusal itself) is what the
-  codec sends. No stop means every refusing step was under `continue`: the
-  body goes on untouched, as for a bypass.
+  (`hold_cap/3` gave `over_limit: :refuse`): `unheld/5` for a body over
+  that hold (`Unheld.over_hold/2`), over the applied pipelines that take
+  this side's body (`pipelines_for/2`). Every refusing pipeline with a
+  step that holds the body is over its own limit or the tenant's cap too,
+  since the hold is the largest of them; its body steps fail with
+  `body_too_large`. The phase always runs, so the result is always
+  `{:unchanged, outcomes, exchange}`. No stop means every refusing step was
+  under `continue`, or no pipeline refuses: the body goes on untouched.
   """
   @spec refused([map()], side(), hold(), String.t() | nil, Runner.exchange() | nil) ::
           {:unchanged, step_outcomes(), Runner.exchange()}
-  def refused(pipelines, side, %{cap: cap} = hold, content_type, exchange) do
-    pipelines = pipelines_for(pipelines, side)
-
-    ids =
-      for pipeline <- pipelines,
-          limit = field(pipeline, :body_max_bytes),
-          is_integer(limit) and limit > 0 and field(pipeline, :over_limit) != "bypass",
-          do: Runner.pipeline_id(pipeline)
-
-    Logger.info(
-      "Body #{side} over the pipelines' body limit of #{cap} bytes; refused (#{inspect(hold.source)})"
-    )
-
-    result =
-      Runner.run_body(pipelines, phase(side), <<>>, content_type, exchange,
-        unheld: over_body_reason(hold),
-        refused: %{
-          type: "body_too_large",
-          message: "the #{side} body is over the pipeline's body limit of #{cap} bytes",
-          status: refused_status(side),
-          pipelines: ids
-        }
-      )
-
-    {:unchanged, result.outcomes, result.exchange}
+  def refused(pipelines, side, hold, content_type, exchange) do
+    pipelines
+    |> pipelines_for(side)
+    |> refuse_unheld(side, Unheld.over_hold(hold, side), content_type, exchange, true)
   end
 
   @doc "The status a refused body asks for: 413 for a request body, 502 for a response body."
   @spec refused_status(side()) :: 413 | 502
   def refused_status(:request), do: 413
   def refused_status(:response), do: 502
+
+  # `always?`: the phase runs even when no pipeline refuses and no step
+  # must run (`refused/5`, whose callers act on its exchange).
+  defp refuse_unheld(pipelines, side, %Unheld{} = unheld, content_type, exchange, always?) do
+    phase = phase(side)
+
+    ids =
+      for pipeline <- pipelines,
+          Runner.refuses_unheld?(pipeline),
+          Runner.holding_body_steps?([pipeline], phase),
+          do: Runner.pipeline_id(pipeline)
+
+    cond do
+      ids != [] ->
+        result =
+          Runner.run_body(pipelines, phase, <<>>, content_type, exchange,
+            unheld: unheld.reason,
+            refused: %{
+              type: Unheld.error_type(unheld),
+              message: unheld.message,
+              status: Unheld.status(unheld, side),
+              pipelines: ids
+            }
+          )
+
+        log_refusal(result.exchange, side, unheld)
+        {:unchanged, result.outcomes, result.exchange}
+
+      always? ->
+        result =
+          Runner.run_body(pipelines, phase, <<>>, content_type, exchange, unheld: unheld.reason)
+
+        {:unchanged, result.outcomes, result.exchange}
+
+      true ->
+        run_without_body(pipelines, side, unheld.reason, content_type, exchange, [])
+    end
+  end
+
+  # A refusal that ended the exchange's steps is a warning: a pipeline's
+  # body step could not run. One every refusing step took under `continue`
+  # is the info a skip is.
+  defp log_refusal(exchange, side, unheld) do
+    case Runner.stop(exchange) do
+      %{status: status, error: error} when status in [:error, :respond] and not is_nil(error) ->
+        Logger.warning(
+          "Body #{side} not held (#{unheld.reason}): pipeline #{inspect(error.pipeline_id)} " <>
+            "step #{inspect(error.step_id)} failed #{error.type}: #{error.message}"
+        )
+
+      _ ->
+        Logger.info("Body #{side} not held (#{unheld.reason}); no refusing step stopped it")
+    end
+  end
 
   defp run_without_body(pipelines, side, reason, content_type, exchange, opts) do
     phase = phase(side)
@@ -900,6 +1121,19 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   def put_rewritten(%ExchangeMetadata{} = meta, side, body, content_type) do
     entry = %{body: body, content_type: content_type}
     %{meta | rewritten_bodies: Map.put(meta.rewritten_bodies, side, entry)}
+  end
+
+  @doc """
+  The reason a body in `content_encoding` (a header value, or nil) cannot
+  be decoded for the steps (`BodyRewrite.Unheld.coding/1`), or nil when it
+  can: an unknown coding, or several.
+  """
+  @spec undecodable_coding(String.t() | nil) :: Unheld.t() | nil
+  def undecodable_coding(content_encoding) do
+    case Compression.normalize_encoding(content_encoding) do
+      coding when coding in @rewritable_codings -> nil
+      coding -> Unheld.coding(coding)
+    end
   end
 
   defp rewritable(coding) when coding in @rewritable_codings, do: :ok

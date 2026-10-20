@@ -45,6 +45,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   alias ReactiveProxy.Editing.Sessions
   alias ReactiveProxy.Matching
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.BodySteps
   alias ReactiveProxy.Pipelines.Calculations.NeedsRecompile
   alias ReactiveProxy.Pipelines.{CompilationSupervisor, Pipeline, Runtime, Storage}
   alias ReactiveProxy.Pipelines.Flow
@@ -172,6 +173,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       |> assign(:compilation_task, nil)
       |> assign(:enabled_pipelines_count, 0)
       |> assign(:pipeline_drafts, %{})
+      |> assign(:pipeline_body_steps, %{})
       # Filter and pagination assigns
       |> assign(:filters, initial_filters)
       |> assign(:active_filter_count, 0)
@@ -1038,7 +1040,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     socket =
       case fetch_pipeline_for_row(id, socket.assigns.tenant_id, socket.assigns.current_user) do
         {:ok, pipeline} ->
-          stream_insert(socket, :pipelines, pipeline)
+          socket
+          |> refresh_body_steps(pipeline)
+          |> stream_insert(:pipelines, pipeline)
 
         {:error, error} ->
           Logger.error(
@@ -1421,6 +1425,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
               |> maybe_load_view()
             else
               socket
+              |> refresh_body_steps(updated_pipeline)
               |> stream_insert(:pipelines, updated_pipeline)
               |> assign(:enabled_pipelines_count, enabled_count)
               |> mark_pipelines_changed()
@@ -1957,6 +1962,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
         |> load_available_label_keys()
         |> maybe_set_default_group_keys()
         |> load_labels_view_pipelines()
+        |> then(&load_body_steps(&1, &1.assigns.labels_view_pipelines))
         |> build_labels_tree()
 
       _ ->
@@ -2612,6 +2618,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
               class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
             >
               Draft
+            </span>
+            <span
+              :if={effect = @ctx[:body_steps][to_string(@item.id)]}
+              id={"pipeline-tree-body-steps-#{@item.id}"}
+              data-body-steps={effect}
+              title={body_steps_title(effect)}
+              class={[
+                "flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded",
+                body_steps_class(effect)
+              ]}
+            >
+              {body_steps_label(effect)}
             </span>
             <%!-- Asks in place, client-side (not data-confirm, which a
                  browser that suppresses dialogs cancels at once). --%>
@@ -3401,8 +3419,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     socket = prune_expanded_ids(socket, paginated_pipelines)
 
     socket
-    # Before the stream: its rows read the badge when they render.
+    # Before the stream: its rows read the badges when they render.
     |> load_drafts()
+    |> load_body_steps(paginated_pipelines)
     |> stream(:pipelines, expand_rows_for_stream(socket, paginated_pipelines), reset: true)
     |> assign(:page_pipeline_ids, MapSet.new(paginated_pipelines, &to_string(&1.id)))
     |> assign(:current_page, page)
@@ -3979,6 +3998,58 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     |> update(:pipelines_tree_ctx, &Map.put(&1 || %{}, :drafts, drafts))
   end
 
+  # The pipelines on the page whose body steps the tenant's body
+  # transformations being off fails or skips (`BodySteps.affected/2`):
+  # empty while the setting is on. The table's rows read
+  # `@pipeline_body_steps`, the tree's leaves the same map in their context.
+  defp load_body_steps(socket, pipelines) do
+    affected = BodySteps.affected(socket.assigns[:tenant_id], pipelines)
+
+    socket
+    |> assign(:pipeline_body_steps, affected)
+    |> update(:pipelines_tree_ctx, &Map.put(&1 || %{}, :body_steps, affected))
+  end
+
+  # One row re-inserted into the stream: its badge follows the row as it
+  # is now.
+  defp refresh_body_steps(socket, pipeline) do
+    id = to_string(pipeline.id)
+
+    effect =
+      if Settings.body_transformations_enabled?(socket.assigns[:tenant_id]),
+        do: nil,
+        else: BodySteps.effect(socket.assigns[:tenant_id], pipeline)
+
+    affected =
+      case effect do
+        nil -> Map.delete(socket.assigns[:pipeline_body_steps] || %{}, id)
+        effect -> Map.put(socket.assigns[:pipeline_body_steps] || %{}, id, effect)
+      end
+
+    socket
+    |> assign(:pipeline_body_steps, affected)
+    |> update(:pipelines_tree_ctx, &Map.put(&1 || %{}, :body_steps, affected))
+  end
+
+  # The badge of a pipeline `BodySteps.affected/2` marks, in the table's
+  # stream row and the tree's leaf alike.
+  defp body_steps_label(:refuse), do: "Body steps fail"
+  defp body_steps_label(:bypass), do: "Body steps skipped"
+
+  defp body_steps_title(:refuse),
+    do:
+      "Body transformations are off for this tenant: this pipeline's body steps fail with body_unavailable (Over the limit: Refuse)"
+
+  defp body_steps_title(:bypass),
+    do:
+      "Body transformations are off for this tenant: this pipeline's body steps are skipped and the body goes on unchanged (Over the limit: Bypass)"
+
+  defp body_steps_class(:refuse),
+    do: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+
+  defp body_steps_class(:bypass),
+    do: "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300"
+
   # Computed at mount and on a tenant change, never per render. `:unknown`
   # (the membership read failed) renders read-only like `:denied`; the two
   # differ only in what a refused event tells the user. The tree context is
@@ -3995,7 +4066,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       can_write?: can_write?,
       tenant_id: socket.assigns[:tenant_id],
       current_user: socket.assigns[:current_user],
-      drafts: socket.assigns[:pipeline_drafts] || %{}
+      drafts: socket.assigns[:pipeline_drafts] || %{},
+      body_steps: socket.assigns[:pipeline_body_steps] || %{}
     })
   end
 

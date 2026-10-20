@@ -614,13 +614,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
       assert has_element?(
                view,
                "#pipeline_over_limit option[value='refuse']",
-               "Refuse (413 / 502)"
+               "Refuse — fail the body step"
              )
 
       assert has_element?(
                view,
                "#pipeline_over_limit option[value='bypass']",
-               "Bypass (send on untouched)"
+               "Bypass — send the body on unchanged"
              )
 
       save(view, pipeline, %{"body_max_bytes" => "8388608", "over_limit" => "bypass"})
@@ -634,7 +634,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
       assert has_element?(view, "#pipeline_over_limit option[value='bypass'][selected]")
     end
 
-    test "the over-limit select is absent while the limit is empty", %{
+    # The policy also decides a body not held for other reasons than the
+    # pipeline's limit (the tenant's cap, transformations off, an event
+    # stream), so the select does not wait for a limit.
+    test "the over-limit select is shown whatever the limit", %{
       conn: conn,
       tenant: tenant
     } do
@@ -642,19 +645,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsTest do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       assert has_element?(view, "#pipeline_body_max_bytes")
-      refute has_element?(view, "#pipeline_over_limit")
-
-      view
-      |> form("#pipeline-editor-form", %{"pipeline" => %{"body_max_bytes" => "1024"}})
-      |> render_change()
-
       assert has_element?(view, "#pipeline_over_limit")
 
-      view
-      |> form("#pipeline-editor-form", %{"pipeline" => %{"body_max_bytes" => ""}})
-      |> render_change()
+      for limit <- ["0", "1024", ""] do
+        view
+        |> form("#pipeline-editor-form", %{"pipeline" => %{"body_max_bytes" => limit}})
+        |> render_change()
 
-      refute has_element?(view, "#pipeline_over_limit")
+        assert has_element?(view, "#pipeline_over_limit")
+      end
     end
 
     test "clearing the limit unsets it", %{conn: conn, tenant: tenant} do

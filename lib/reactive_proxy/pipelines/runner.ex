@@ -214,6 +214,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
           optional(:description) => String.t() | nil,
           optional(:any_phase?) => boolean(),
           optional(:neutral?) => boolean(),
+          optional(:follows?) => boolean(),
           optional(:stoppable?) => boolean(),
           optional(:disabled) => boolean()
         }
@@ -1365,6 +1366,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
             keeps_request_body?: optional_flag(module, :keeps_request_body?, opts),
             any_phase?: any_phase?,
             neutral?: neutral?,
+            # Placed in the body phase after the body step it reads, though
+            # it reads no body itself (`holds_body?/2`).
+            follows?: follows?,
             stoppable?: optional_flag(module, :stoppable?, opts),
             run_in_task?: optional_flag(module, :run_in_task?, opts),
             body_handles?: optional_flag(module, :body_handles?, opts),
@@ -2283,12 +2287,17 @@ defmodule ReactiveProxy.Pipelines.Runner do
   to check.
 
   `refused: %{type:, message:, status:, pipelines: ids}` with `unheld:` runs
-  the phase for a body over a pipeline's `body_max_bytes` that the pipeline
-  refuses (`over_limit: "refuse"`, `Streaming.BodyRewrite.refused/5`): in
-  each pipeline whose id is in `ids`, every body step but an any-phase one
-  fails with that error (`body_too_large`, status 413 or 502), so its
-  policy, a try or On error decides what the client gets; every other
-  pipeline runs as for `unheld:`.
+  the phase for a body the codec could not hold, in pipelines that refuse
+  that (`over_limit` not `"bypass"`, `Streaming.BodyRewrite.unheld/5`): in
+  each pipeline whose id is in `ids`, every step that holds the body
+  (`holds_body?/2`) fails with that error (`body_too_large`, 413 or 502,
+  for a size; `body_unavailable`, 502, for any other reason), so its
+  policy, a try or On error decides what the client gets; the other steps,
+  and every other pipeline, run as for `unheld:`.
+
+  `cap: bytes` bounds the body each step leaves, as the hold bounds the
+  body read: in a pipeline that refuses (`refuses_unheld?/1`) a step that
+  leaves a larger body fails `body_too_large`.
 
   `body` is a binary or a `Pipelines.Body` handle, and the result's `body`
   (and the request body kept for the response) comes back in the form
@@ -2312,6 +2321,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
     unheld = Keyword.get(opts, :unheld)
     bodiless? = Keyword.get(opts, :bodiless, false) == true
     refused = Keyword.get(opts, :refused)
+    cap = Keyword.get(opts, :cap)
 
     result =
       run_phase(pipelines, phase, exchange, fn frame ->
@@ -2320,7 +2330,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
           content_type: content_type,
           unheld: unheld,
           bodiless?: bodiless?,
-          refused: refused
+          refused: refused,
+          cap: cap
         })
       end)
 
@@ -2721,7 +2732,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
             pipeline
             |> new_frame(phase, :flow, acc.ex)
             |> Map.merge(%{msg: acc.msg, body: acc.body, content_type: acc.content_type})
-            |> Map.merge(Map.take(acc, [:unheld, :bodiless?, :refused]))
+            |> Map.merge(Map.take(acc, [:unheld, :bodiless?, :refused, :cap]))
 
           {status, value, frame} = walk(section_nodes(pipeline, phase), frame)
 
@@ -2848,7 +2859,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       body: start.body,
       content_type: start.content_type,
       ex: start.ex,
-      opts: Map.take(start, [:unheld, :bodiless?, :refused]),
+      opts: Map.take(start, [:unheld, :bodiless?, :refused, :cap]),
       per: %{},
       status: :cont,
       answer: nil,
@@ -5153,12 +5164,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp call_body(step, _context, %{ex: %{stream_plan: {:hold, _reason}}} = frame),
     do: {:skip, frame, outcome(step, frame, :skipped, %{reason: "the body is held"}, nil)}
 
-  # A body over the limit of a pipeline that refuses it: every body step of
-  # that pipeline but an any-phase one fails with the refusal, so the step's
-  # policy, a try or On error decides what the client gets. Every other
-  # pipeline's steps run as for a body that was not held.
+  # A body not held, in a pipeline that refuses that (its `over_limit` is
+  # not `"bypass"`): each step of that pipeline that holds the body
+  # (`holds_body?/2`) fails with the refusal, so the step's policy, a try
+  # or On error decides what the client gets. Every other step, and every
+  # other pipeline's, runs as for a body that was not held.
   defp call_body(step, context, %{refused: %{} = refused} = frame) do
-    if refusing?(frame, refused) and Map.get(step, :any_phase?) != true,
+    if refusing?(frame, refused) and holds_body?(step, frame.phase),
       do:
         {:failed, step_error(step, frame, refused.type, refused.message, refused.status), frame},
       else: call_unheld(step, context, frame, Map.get(frame, :unheld))
@@ -5170,7 +5182,36 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp call_body(step, context, %{unheld: reason} = frame) when is_binary(reason),
     do: call_unheld(step, context, frame, reason)
 
-  defp call_body(step, context, frame), do: call_held_body(step, context, frame)
+  defp call_body(step, context, frame),
+    do: step |> call_held_body(context, frame) |> within_cap(step, frame)
+
+  # The hold's cap bounds every body a step leaves, as it bounds the body
+  # read (`run_body/6`'s `cap:`): in a pipeline that refuses a body over
+  # it (`over_limit` not `"bypass"`) a step that leaves a larger one fails
+  # `body_too_large`, so its policy, a try or On error decides what the
+  # client gets. In a pipeline that bypasses, the codec sends the original
+  # body on (`Streaming.BodyRewrite`). The step has run by then: the walk
+  # goes on from the frame before it, dropping what it wrote to the
+  # exchange, but not what it did outside (a call it made).
+  defp within_cap({:applied, %{body: body}, _out} = result, step, %{cap: cap} = frame)
+       when is_integer(cap) do
+    if Body.size(body) > cap and refuses_unheld?(frame.pipeline) do
+      side = if frame.phase == :request_body, do: :request, else: :response
+
+      {:failed,
+       step_error(
+         step,
+         frame,
+         "body_too_large",
+         "the #{side} body this step left is #{Body.size(body)} bytes, over the #{cap}-byte cap",
+         if(side == :request, do: 413, else: 502)
+       ), frame}
+    else
+      result
+    end
+  end
+
+  defp within_cap(result, _step, _frame), do: result
 
   defp call_plan_body(step, context, frame, plan) do
     case Map.get(step, :streams?) || ReactiveProxy.Plugin.streams(step.module, step.opts) do
@@ -5263,6 +5304,50 @@ defmodule ReactiveProxy.Pipelines.Runner do
       true ->
         {:skip, frame, outcome(step, frame, :skipped, %{reason: reason}, nil)}
     end
+  end
+
+  @doc """
+  Whether a pipeline refuses a body the proxy cannot hold for its body
+  steps: its `over_limit` is anything but `"bypass"` (the default is
+  `"refuse"`).
+  """
+  @spec refuses_unheld?(map()) :: boolean()
+  def refuses_unheld?(pipeline) when is_map(pipeline) do
+    value =
+      case Map.fetch(pipeline, :over_limit) do
+        {:ok, value} -> value
+        :error -> Map.get(pipeline, "over_limit")
+      end
+
+    value != "bypass"
+  end
+
+  @doc """
+  Whether `step` holds `phase`'s body (`:request_body` or
+  `:response_body`): it runs in that phase on the body, so it cannot run
+  when the proxy does not hold it. A step that answers or fails wherever
+  the walk reaches it (Respond, Fail), a phase-neutral one (it reads no
+  body and writes only variables) and one that follows the body step
+  before it (`follows?`) do not. A step that streams the body counts: it
+  runs only where the body is held or streamed, never on a body not held.
+  """
+  @spec holds_body?(map(), :request_body | :response_body) :: boolean()
+  def holds_body?(step, phase) when phase in [:request_body, :response_body] do
+    asks_for?(step, phase) and not phase_free?(step) and Map.get(step, :follows?) != true
+  end
+
+  @doc """
+  Whether any step of `pipelines`' sections for `phase` holds the body
+  (`holds_body?/2`), wherever it stands in the flow: the steps a refusal
+  can fail (`Streaming.BodyRewrite.unheld/5`), and what the editor and the
+  pipeline list mark when the tenant's body transformations are off.
+  """
+  @spec holding_body_steps?([pipeline()], :request_body | :response_body) :: boolean()
+  def holding_body_steps?(pipelines, phase)
+      when is_list(pipelines) and phase in [:request_body, :response_body] do
+    Enum.any?(pipelines, fn pipeline ->
+      Enum.any?(section_steps(pipeline, phase), &holds_body?(&1, phase))
+    end)
   end
 
   @doc """

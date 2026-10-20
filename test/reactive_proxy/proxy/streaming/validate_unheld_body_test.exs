@@ -12,6 +12,11 @@ defmodule ReactiveProxy.Proxy.Streaming.ValidateUnheldBodyTest do
   The same holds for a body over the tenant's Body inspection cap with
   body transformations on (D-8): the body goes past the hold while it
   arrives, and the step fails rather than letting it through unchecked.
+
+  The pipelines here say Over the limit Bypass, where a Validate keeps
+  failing with `validation` (spec 064, D5). With Refuse, the default, it
+  fails as every body step does, `body_unavailable` or `body_too_large`
+  (the last test of the first describe).
   """
   # async: false — the forwarder reads tenant settings from the global cache
   # and the recorder needs the shared sandbox (`checkout_proxy_repos!/0`).
@@ -108,7 +113,7 @@ defmodule ReactiveProxy.Proxy.Streaming.ValidateUnheldBodyTest do
 
   @schema %{"type" => "object", "required" => ["texts"]}
 
-  defp pipeline!(tenant, section) do
+  defp pipeline!(tenant, section, over_limit \\ "bypass") do
     step = %{"plugin" => "validate", "settings" => %{"schema" => @schema}}
 
     Pipeline
@@ -118,7 +123,8 @@ defmodule ReactiveProxy.Proxy.Streaming.ValidateUnheldBodyTest do
         tenant_id: tenant.id,
         name: "validates",
         host_pattern: "127.0.0.1",
-        enabled: true
+        enabled: true,
+        over_limit: over_limit
       }
       |> Map.put(section, [step])
       |> ReactiveProxy.PipelineFactory.to_flow()
@@ -205,6 +211,33 @@ defmodule ReactiveProxy.Proxy.Streaming.ValidateUnheldBodyTest do
 
       assert response =~ "HTTP/1.1 400"
       assert response =~ "body transformations are off for this tenant"
+      refute_received :upstream_called
+    end
+
+    test "with Refuse, the Validate step fails body_unavailable, which On error reads" do
+      tenant = ReactiveProxy.TestHelpers.create_tenant()
+      pipeline = pipeline!(tenant, :on_receive, "refuse")
+
+      pipeline
+      |> Ash.Changeset.for_update(:update, %{
+        on_error: [
+          %{
+            "plugin" => "respond",
+            "settings" => %{"status" => "${error.status}", "body" => "${error.type}"}
+          }
+        ]
+      })
+      |> Ash.update!(authorize?: false)
+
+      port = start_upstream()
+      {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
+
+      :ok = :gen_tcp.send(client, post(port, ~s({"texts": []})))
+      response = drain(client)
+      Task.shutdown(task, :brutal_kill)
+
+      assert response =~ "HTTP/1.1 502"
+      assert response =~ "body_unavailable"
       refute_received :upstream_called
     end
 

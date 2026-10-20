@@ -202,7 +202,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       end
 
       argument :over_limit, :string do
-        description "refuse (default): a body over body_max_bytes fails the body phase with body_too_large (413 request, 502 response; On error can catch it). bypass: the body goes on untouched; only for a body_max_bytes of at most 16777216 (16 MiB)"
+        description "What the body steps do with a body the proxy cannot hold (over body_max_bytes or the tenant's cap, body transformations off, an undecodable coding, an event stream, a 206). refuse (default): the first body step fails, body_too_large for a size (413 request, 502 response), body_unavailable otherwise (502); a catch or On error can answer. bypass: the body steps are skipped and the body goes on untouched; only for a body_max_bytes of at most 16777216 (16 MiB)"
       end
 
       argument :labels, :map do
@@ -389,7 +389,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       end
 
       argument :over_limit, :string do
-        description "Replacement over-limit policy, refuse or bypass; omit to keep it"
+        description "Replacement policy for a body the proxy cannot hold (over a limit, body transformations off, …), refuse or bypass; omit to keep it"
       end
 
       argument :labels, :map do
@@ -594,7 +594,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       end
 
       argument :over_limit, :string do
-        description "Over-limit policy, refuse or bypass"
+        description "Policy for a body the proxy cannot hold (over a limit, body transformations off, …), refuse or bypass"
       end
 
       argument :labels, :map do
@@ -675,7 +675,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       end
 
       argument :over_limit, :string do
-        description "Over-limit policy, refuse or bypass"
+        description "Policy for a body the proxy cannot hold (over a limit, body transformations off, …), refuse or bypass"
       end
 
       argument :parameters, {:array, :map} do

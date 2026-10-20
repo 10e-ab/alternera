@@ -62,6 +62,13 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
   defp rewrite(entity, coding, cap, transformations),
     do: BodyRewrite.rewrite(entity, coding, cap, pipelines(transformations), :request)
 
+  # The same pipeline with Over the limit Bypass: a body it cannot hold
+  # skips its steps instead of failing them (`BodyRewrite.unheld/5`).
+  defp bypass_rewrite(entity, coding, cap, transformations),
+    do: BodyRewrite.rewrite(entity, coding, cap, bypassing(pipelines(transformations)), :request)
+
+  defp bypassing(pipelines), do: Enum.map(pipelines, &Map.put(&1, :over_limit, "bypass"))
+
   describe "rewrite/6" do
     test "an identity body" do
       assert {:ok, "hi!", "hi!", [[%{outcome: :applied}]], nil} = rewrite("hi", nil, 100, @append)
@@ -132,42 +139,80 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
       assert {:unchanged, [[%{outcome: :applied}]]} = rewrite(~s({"a":1}), nil, 100, json)
     end
 
-    test "is skipped for a coding it cannot decode, or several" do
-      assert {:skip, _} = rewrite("x", "compress", 100, @append)
-      assert {:skip, _} = rewrite("x", "gzip, br", 100, @append)
+    test "with Bypass, is skipped for a coding it cannot decode, or several" do
+      assert {:skip, _} = bypass_rewrite("x", "compress", 100, @append)
+      assert {:skip, _} = bypass_rewrite("x", "gzip, br", 100, @append)
     end
 
-    test "is skipped over the cap, decoded size included" do
-      assert {:skip, "body over the cap"} = rewrite("123456", nil, 5, @append)
+    test "with Refuse, a coding it cannot decode fails the body step body_unavailable" do
+      assert {:unchanged, [[%{outcome: :failed, error_type: "body_unavailable", error: message}]]} =
+               rewrite("x", "compress", 100, @append)
+
+      assert message =~ ~s(content-encoding "compress" cannot be decoded)
+    end
+
+    test "with Bypass, is skipped over the cap, decoded size included" do
+      assert {:skip, "body over the cap"} = bypass_rewrite("123456", nil, 5, @append)
 
       gzipped = :zlib.gzip(String.duplicate("a", 1_000))
-      assert {:skip, "body over the cap"} = rewrite(gzipped, "gzip", 100, @append)
+      assert {:skip, "body over the cap"} = bypass_rewrite(gzipped, "gzip", 100, @append)
     end
 
-    test "keeps the original body, and the step outcomes as skipped, when the result is over the cap" do
+    test "with Refuse, a body over the tenant's cap fails body_too_large naming the cap" do
+      for {entity, coding} <- [
+            {"123456", nil},
+            {:zlib.gzip(String.duplicate("a", 1_000)), "gzip"}
+          ] do
+        hold = %{cap: 5, over_limit: :bypass, source: :tenant}
+
+        {:unchanged, [[%{outcome: :failed, error_type: "body_too_large"}]], exchange} =
+          BodyRewrite.rewrite(
+            entity,
+            coding,
+            hold,
+            pipelines(@append),
+            :request,
+            nil,
+            Runner.exchange(nil)
+          )
+
+        assert %{status: :error, error: error} = Runner.stop(exchange)
+        assert error.status == 413
+        assert error.message =~ "over the tenant's body inspection cap of 5 bytes"
+      end
+    end
+
+    test "with Bypass, keeps the original body, and the step outcomes as skipped, when the result is over the cap" do
       grow = [%{"action" => "append", "value" => "123456"}]
 
       assert {:unchanged, [[%{outcome: :skipped, summary: %{reason: reason}}]]} =
-               rewrite("abc", nil, 5, grow)
+               bypass_rewrite("abc", nil, 5, grow)
 
       assert reason == "rewritten body over the cap"
     end
 
+    test "with Refuse, a step that leaves a body over the cap fails body_too_large" do
+      grow = [%{"action" => "append", "value" => "123456"}]
+
+      assert {:unchanged, [[%{outcome: :failed, error_type: "body_too_large"}]]} =
+               rewrite("abc", nil, 5, grow)
+    end
+
     test "with a pipeline's hold, the reasons name the limit" do
       hold = %{cap: 5, over_limit: :bypass, source: {:pipeline, "large"}}
-      assert {:skip, "body over the limit"} = rewrite("123456", nil, hold, @append)
+      assert {:skip, "body over the limit"} = bypass_rewrite("123456", nil, hold, @append)
 
       grow = [%{"action" => "append", "value" => "123456"}]
 
       assert {:unchanged, [[%{outcome: :skipped, summary: %{reason: reason}}]]} =
-               rewrite("abc", nil, hold, grow)
+               bypass_rewrite("abc", nil, hold, grow)
 
       assert reason == "rewritten body over the limit"
     end
 
     test "with the tenant's hold, the reasons name the cap as before" do
       hold = %{cap: 5, over_limit: :bypass, source: :tenant}
-      assert {:skip, "body over the cap"} = rewrite("123456", nil, hold, @append)
+      assert {:skip, "body over the cap"} = bypass_rewrite("123456", nil, hold, @append)
     end
 
     # A deflate response as an upstream sent it: zlib-wrapped (RFC 1950),
@@ -217,8 +262,8 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
       assert Compression.decompress_capped(rewritten, "deflate", 10_000) == {:ok, decoded}
     end
 
-    test "a deflate body that does not decode is skipped with the reason" do
-      assert {:skip, "body cannot be decoded" <> _} =
+    test "a deflate body that does not decode fails body_unavailable with the reason" do
+      assert {:unchanged, [[%{outcome: :failed, error_type: "body_unavailable", error: message}]]} =
                BodyRewrite.rewrite(
                  "not deflate at all",
                  "deflate",
@@ -226,14 +271,16 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
                  response_pipelines(@remove_abbreviation),
                  :response
                )
+
+      assert message =~ "body cannot be decoded"
     end
 
-    test "is skipped for a truncated stream" do
+    test "with Bypass, is skipped for a truncated stream" do
       gzipped = :zlib.gzip(String.duplicate("abc", 100))
       truncated = binary_part(gzipped, 0, div(byte_size(gzipped), 2))
 
       assert {:skip, "body cannot be decoded" <> _} =
-               rewrite(truncated, "gzip", 10_000, @append)
+               bypass_rewrite(truncated, "gzip", 10_000, @append)
     end
   end
 
@@ -277,14 +324,15 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
     end
 
     test "a file body over the cap is skipped by its size", %{dir: dir} do
-      assert {:skip, "body over the cap"} = rewrite(file_body(dir, "123456"), nil, 5, @append)
+      assert {:skip, "body over the cap"} =
+               bypass_rewrite(file_body(dir, "123456"), nil, 5, @append)
     end
 
     test "a compressed file body is decoded within the cap", %{dir: dir} do
       gzipped = :zlib.gzip(String.duplicate("a", 1_000))
 
       assert {:skip, "body over the cap"} =
-               rewrite(file_body(dir, gzipped), "gzip", 100, @append)
+               bypass_rewrite(file_body(dir, gzipped), "gzip", 100, @append)
 
       assert {:ok, {:inline, rewritten}, {:inline, decoded}, _, nil} =
                rewrite(file_body(dir, :zlib.gzip("hello")), "gzip", 100, @append)
@@ -297,7 +345,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
       grow = [%{"action" => "append", "value" => "123456"}]
 
       assert {:unchanged, [[%{outcome: :skipped}]]} =
-               rewrite(file_body(dir, "abc"), nil, 5, grow)
+               bypass_rewrite(file_body(dir, "abc"), nil, 5, grow)
     end
   end
 
@@ -458,9 +506,9 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
                %{status: "failed", skipped: [], error: "boom"}
     end
 
-    test "a result over the cap is recorded as skipped, with each step's outcome" do
+    test "with Bypass, a result over the cap is recorded as skipped, with each step's outcome" do
       grow = [%{"action" => "append", "value" => "123456"}]
-      pipelines = pipelines(grow, execution_data(1))
+      pipelines = bypassing(pipelines(grow, execution_data(1)))
       {:unchanged, outcomes} = BodyRewrite.rewrite("abc", nil, 5, pipelines, :request)
 
       [pipeline] = BodyRewrite.record_outcome(pipelines, :request, {:unchanged, outcomes})
@@ -473,9 +521,9 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
       assert data.success
     end
 
-    test "a result over a pipeline's limit is recorded as skipped with the limit's reason" do
+    test "with Bypass, a result over a pipeline's limit is recorded as skipped with the limit's reason" do
       grow = [%{"action" => "append", "value" => "123456"}]
-      pipelines = pipelines(grow, execution_data(1))
+      pipelines = bypassing(pipelines(grow, execution_data(1)))
       hold = %{cap: 5, over_limit: :bypass, source: {:pipeline, "large"}}
       {:unchanged, outcomes} = BodyRewrite.rewrite("abc", nil, hold, pipelines, :request)
 
@@ -606,7 +654,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewriteTest do
                  "x",
                  "compress",
                  100,
-                 pipelines(@append),
+                 bypassing(pipelines(@append)),
                  :request,
                  nil,
                  Runner.exchange(nil)

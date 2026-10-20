@@ -451,14 +451,14 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
       assert %{answer?: true, before: "answered"} = result.bodies.response
     end
 
-    test "with body transformations off it answers too" do
+    test "with body transformations off and Bypass it answers too" do
       append = %{
         "plugin" => "transform",
         "settings" => %{"actions" => [%{"action" => "append", "value" => "!"}]}
       }
 
       result =
-        run(pipeline([], %{on_receive: [append, @respond]}), exchange(),
+        run(pipeline([], %{on_receive: [append, @respond], over_limit: "bypass"}), exchange(),
           body_transformations_enabled: false
         )
 
@@ -578,11 +578,12 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
 
     assert run(pipeline([transform([])]), exchange()).bodies == %{request: nil, response: nil}
 
-    assert {:skipped, "body transformations are off" <> _} =
-             run(pipeline([transform([append])]), exchange(), body_transformations_enabled: false).bodies.request
+    bypassing = pipeline([transform([append])], %{over_limit: "bypass"})
 
-    assert {:skipped, reason} =
-             run(pipeline([transform([append])]), exchange(), body_cap: 4).bodies.request
+    assert {:skipped, "body transformations are off" <> _} =
+             run(bypassing, exchange(), body_transformations_enabled: false).bodies.request
+
+    assert {:skipped, reason} = run(bypassing, exchange(), body_cap: 4).bodies.request
 
     assert reason =~ "cap"
   end
@@ -647,6 +648,54 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
              run(pipeline([transform([append])]), exchange(%{request_text_body: nil})).bodies.request
   end
 
+  # A body traffic would not hold is not held in the preview either
+  # (`BodyRewrite.unheld/5`, spec 064): a pipeline whose Over the limit is
+  # Refuse (the default) fails its body step, one set to Bypass skips it.
+  describe "a body traffic would not hold" do
+    @grow %{"type" => "body", "action" => "append", "value" => "!"}
+
+    test "body transformations off: a refusing pipeline's body step fails body_unavailable" do
+      result =
+        run(pipeline([transform([], [@grow])]), exchange(), body_transformations_enabled: false)
+
+      assert %{stop: %{status: :error, error: error}} = result.bodies.response
+      assert error.type == "body_unavailable"
+      assert error.message == "body transformations are off for this tenant"
+    end
+
+    test "body transformations off: a bypassing pipeline's body step is skipped" do
+      bypassing = pipeline([transform([], [@grow])], %{over_limit: "bypass"})
+
+      assert {:skipped, "body transformations are off for this tenant"} =
+               run(bypassing, exchange(), body_transformations_enabled: false).bodies.response
+    end
+
+    test "a recorded 206 or event stream fails body_unavailable" do
+      for attrs <- [
+            %{status_code: 206},
+            %{response_headers: %{"content-type" => "text/event-stream"}}
+          ] do
+        result = run(pipeline([transform([], [@grow])]), exchange(attrs))
+
+        assert %{stop: %{error: %{type: "body_unavailable"}}} = result.bodies.response
+      end
+    end
+
+    test "a body over the tenant's cap fails body_too_large in a refusing pipeline" do
+      big = exchange(%{response_text_body: String.duplicate("a", 50)})
+      result = run(pipeline([transform([], [@grow])]), big, body_cap: 10)
+
+      assert %{stop: %{error: %{type: "body_too_large", status: 502}}} = result.bodies.response
+    end
+
+    test "a request without a body is not refused" do
+      get = exchange(%{request_text_body: nil, request_body_size: 0})
+
+      assert {:skipped, "request has no body"} =
+               run(pipeline([transform([@grow])]), get, body_transformations_enabled: false).bodies.request
+    end
+  end
+
   # The hold live traffic takes (`BodyRewrite.hold_cap/3`): a pipeline's
   # `body_max_bytes` above the tenant's cap raises it, and over that limit
   # a refusing pipeline fails its body steps with `body_too_large`.
@@ -673,11 +722,9 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
     end
 
     test "one below the tenant's cap leaves the tenant's" do
-      assert {:skipped, reason} =
-               run(pipeline([transform([@append])], %{body_max_bytes: 5}), sized(:request, 50),
-                 body_cap: 10
-               ).bodies.request
+      limited = pipeline([transform([@append])], %{body_max_bytes: 5, over_limit: "bypass"})
 
+      assert {:skipped, reason} = run(limited, sized(:request, 50), body_cap: 10).bodies.request
       assert reason == "the recorded body is over the 10-byte cap"
     end
 
@@ -751,11 +798,20 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
       assert result.request_stop == nil
     end
 
-    test "a rewritten body over the pipeline's limit is skipped, named by the limit" do
+    test "with Bypass, a rewritten body over the pipeline's limit is skipped, named by the limit" do
+      bypassing = pipeline([transform([@append])], %{body_max_bytes: 100, over_limit: "bypass"})
+
       assert {:skipped, "the rewritten body would be over the pipeline's 100-byte limit"} =
-               run(pipeline([transform([@append])], %{body_max_bytes: 100}), sized(:request, 100),
-                 body_cap: 10
-               ).bodies.request
+               run(bypassing, sized(:request, 100), body_cap: 10).bodies.request
+    end
+
+    test "with Refuse, the step that leaves a body over the limit fails body_too_large" do
+      result =
+        run(pipeline([transform([@append])], %{body_max_bytes: 100}), sized(:request, 100),
+          body_cap: 10
+        )
+
+      assert %{stop: %{error: %{type: "body_too_large", status: 413}}} = result.bodies.request
     end
   end
 

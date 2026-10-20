@@ -380,10 +380,36 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
     assert {_headers, nil} = await_exchange_head(tenant.id)
   end
 
-  test "body transformations off: the response streams untouched", %{tenant: tenant} do
-    create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+  test "body transformations off, with Bypass: the response streams untouched", %{
+    tenant: tenant
+  } do
+    create_pipeline(
+      tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"})],
+      %{
+        over_limit: "bypass"
+      }
+    )
 
     assert {_head, ~s({"a":1})} = exchange(tenant, upstream_response(~s({"a":1})))
+  end
+
+  test "body transformations off, with Refuse: the body step fails body_unavailable, 502", %{
+    tenant: tenant
+  } do
+    create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+
+    {head, body} = exchange(tenant, upstream_response(~s({"a":1})))
+    assert head =~ ~r/^HTTP\/1.1 502/
+    assert body == ~s({"error":"pipeline_failed"})
+
+    assert {%{"status" => "failed"}, summary, false} = await_body_outcome(tenant.id, :response)
+
+    assert Enum.any?(
+             summary["steps"],
+             &match?(%{"phase" => "response_body", "error_type" => "body_unavailable"}, &1)
+           )
   end
 
   test "a JSON transformation is sent with a new Content-Length", %{tenant: tenant} do
@@ -430,11 +456,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
     assert :zlib.gunzip(body) == "the ***** is out"
   end
 
-  test "a body over the cap goes through untouched", %{tenant: tenant} do
-    create_pipeline(tenant, [path_condition("/orders")], [
-      body_op("append", %{"value" => "!"}),
-      @holds
-    ])
+  test "with Bypass, a body over the cap goes through untouched", %{tenant: tenant} do
+    create_pipeline(
+      tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"}), @holds],
+      %{over_limit: "bypass"}
+    )
 
     tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
     big = String.duplicate("x", 64)
@@ -443,6 +471,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
     # Re-framed as chunked once the cap is crossed; the bytes are the upstream's.
     assert body =~ big
     refute body =~ "!"
+  end
+
+  test "with Refuse, a body over the tenant's cap fails body_too_large, 502", %{tenant: tenant} do
+    create_pipeline(tenant, [path_condition("/orders")], [
+      body_op("append", %{"value" => "!"}),
+      @holds
+    ])
+
+    tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
+
+    {head, body} = exchange(tenant, upstream_response(String.duplicate("x", 64)))
+    assert head =~ ~r/^HTTP\/1.1 502/
+    assert body == ~s({"error":"pipeline_failed"})
+
+    assert {%{"status" => "failed", "error" => message}, _summary, false} =
+             await_body_outcome(tenant.id, :response)
+
+    assert message == "the response body is over the tenant's body inspection cap of 8 bytes"
   end
 
   test "a body over the tenant's cap but under a pipeline's limit is rewritten", %{tenant: tenant} do
@@ -563,13 +609,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
     assert body == "too big: body_too_large 502"
   end
 
-  test "a body the held-bytes budget cannot take goes through, recorded as such", %{
+  test "with Bypass, a body the held-bytes budget cannot take goes through, recorded as such", %{
     tenant: tenant
   } do
-    create_pipeline(tenant, [path_condition("/orders")], [
-      body_op("append", %{"value" => "!"}),
-      @holds
-    ])
+    create_pipeline(
+      tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"}), @holds],
+      %{over_limit: "bypass"}
+    )
 
     tenant = allow_transformations(tenant)
     with_held_bytes_limit(4)
@@ -582,8 +630,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
              await_body_outcome(tenant.id, :response)
   end
 
-  test "an event stream is not held", %{tenant: tenant} do
-    create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+  test "with Bypass, an event stream is not held", %{tenant: tenant} do
+    create_pipeline(
+      tenant,
+      [path_condition("/orders")],
+      [body_op("append", %{"value" => "!"})],
+      %{
+        over_limit: "bypass"
+      }
+    )
+
     tenant = allow_transformations(tenant)
 
     {_head, body} =
@@ -594,6 +650,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       )
 
     assert body == "data: x\n\n"
+  end
+
+  test "with Refuse, an event stream fails the body step body_unavailable, 502", %{
+    tenant: tenant
+  } do
+    create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+    tenant = allow_transformations(tenant)
+
+    {head, _body} =
+      exchange(
+        tenant,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 9\r\n" <>
+          "Connection: close\r\n\r\ndata: x\n\n"
+      )
+
+    assert head =~ ~r/^HTTP\/1.1 502/
   end
 
   # A spy on GET /orders with these response assertions.
@@ -687,9 +759,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
     end
 
     test "with the rewrite skipped, evaluates the body as forwarded", %{tenant: tenant} do
-      create_pipeline(tenant, [path_condition("/orders")], [
-        body_op("json_set", %{"field" => "b", "value" => "2"})
-      ])
+      create_pipeline(
+        tenant,
+        [path_condition("/orders")],
+        [body_op("json_set", %{"field" => "b", "value" => "2"})],
+        %{over_limit: "bypass"}
+      )
 
       # body_transformations_enabled stays off: the body is not rewritten.
       create_spy(tenant, [body_contains(~s({"a":1})), header_equals("Content-Length", "7")])
@@ -772,10 +847,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       spool_storage()
     end
 
-    defp spooling_pipeline(tenant, transformations) do
+    defp spooling_pipeline(tenant, transformations, over_limit \\ "refuse") do
       create_pipeline(tenant, [path_condition("/orders")], transformations ++ [@holds], %{
         body_max_bytes: 1_048_576,
-        over_limit: "refuse"
+        over_limit: over_limit
       })
 
       allow_transformations(tenant, %{spool_threshold_bytes: 65_536})
@@ -838,11 +913,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       assert_no_held_files(scratch)
     end
 
-    test "a spool that cannot write bypasses the steps and sends the bytes untouched", %{
-      tenant: tenant,
-      scratch: scratch
-    } do
-      tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})])
+    test "with Bypass, a spool that cannot write bypasses the steps and sends the bytes untouched",
+         %{tenant: tenant, scratch: scratch} do
+      tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})], "bypass")
       break_storage(scratch)
       big = :binary.copy("x", 200_000)
 
@@ -987,10 +1060,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
     # Over the hold the steps are bypassed and the body goes as it came,
     # but never chunked to an HTTP/1.0 client (RFC 9112 §6.1, F38): its
     # length is not known when the head goes, so it is close-delimited.
-    test "an HTTP/1.0 client over the hold gets it untouched, close-delimited", %{
+    test "an HTTP/1.0 client over the hold gets it untouched, close-delimited, with Bypass", %{
       tenant: tenant
     } do
-      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+      create_pipeline(
+        tenant,
+        [path_condition("/orders")],
+        [body_op("append", %{"value" => "!"})],
+        %{
+          over_limit: "bypass"
+        }
+      )
+
       tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
 
       upstream =
@@ -1013,6 +1094,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
 
     # Decided before streaming is considered (`response_skip_reason/5`): a
     # response without a body by the protocol never streams or gets one.
+    # Nothing holds a body whose steps all stream, so the tenant's cap and a
+    # refusing pipeline (Refuse is the default) do not apply to it.
+    test "a body over the tenant's cap still streams through a refusing pipeline", %{
+      tenant: tenant
+    } do
+      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+      tenant = allow_transformations(tenant, %{body_inspect_max_bytes: 8})
+      big = String.duplicate("x", 64)
+
+      {head, body} = exchange(tenant, upstream_response(big))
+      assert head =~ ~r/^HTTP\/1.1 200/
+      assert dechunk(body) == big <> "!"
+    end
+
+    test "with body transformations off, a 204 is not refused", %{tenant: tenant} do
+      create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
+
+      {head, body} = exchange(tenant, "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+      assert head =~ "HTTP/1.1 204"
+      assert body == ""
+    end
+
     test "a response without a body is not streamed", %{tenant: tenant} do
       create_pipeline(tenant, [path_condition("/orders")], [body_op("append", %{"value" => "!"})])
       tenant = allow_transformations(tenant)

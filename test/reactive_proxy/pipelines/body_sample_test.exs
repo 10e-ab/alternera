@@ -165,7 +165,10 @@ defmodule ReactiveProxy.Pipelines.BodySampleTest do
       )
 
     refute is_map(result.bodies.response) and Map.has_key?(result.bodies.response, :sampled)
-    refute match?(%{after: _}, result.bodies.response)
+
+    # Over the cap traffic does not hold the body, so the step is refused
+    # (Over the limit is Refuse by default), not run on the sample.
+    assert %{stop: %{error: %{type: "body_too_large"}}} = result.bodies.response
   end
 
   test "without the option nothing is sampled" do
