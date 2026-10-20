@@ -165,6 +165,11 @@ release's `rel/env.sh.eex` sets only under Fly. The license snapshot needs each 
   per listener start, so a client resumes only on the node that issued its
   ticket and pays a full handshake on any other.
 * MCP sessions are node-local ETS; an MCP client must stick to one node.
+* The pipeline store (`Pipelines.Store`) keeps its entries in node-local
+  ETS: a key can hold different values on two nodes, a delete or a clear
+  reaches only the node that ran it, and a counter counts per node. The
+  stores' settings (`Pipelines.StoreConfig`) are rows, shared; a node sees
+  a changed row when its 30-second copy ages out.
 * Test-matcher caches have no TTL or cluster listener; a mock toggled on
   one node is served in its old state elsewhere until a write, a compiled
   version activation or a restart reaches that node. The tenant-variable

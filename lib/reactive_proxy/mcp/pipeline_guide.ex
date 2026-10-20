@@ -136,6 +136,16 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     value, a secret one's reference text, stamped with the exchange's
     token, which the proxy resolves where it sends a request; a missing
     name fails the step (unresolved_variable).
+    store.get(s, k[, default]) (nil when missing), store.put(s, k, v[,
+    {ttl = n, if_absent = true}]) (true, or false, "store_key_exists"),
+    store.update(s, k, {mode = "replace" | "increment" | "merge", value,
+    by, create_if_missing, initial, ttl}) (the new value, or false,
+    "store_key_not_found"), store.delete(s, k) (true/false) and
+    store.list(s[, {prefix = "u:", limit = 100}]) (a list of {key, value,
+    age} and whether more matched) use the
+    tenant's stores, as the store step does; other failures raise and
+    fail the step with the store error type. In a preview they do not
+    write.
     """,
     "configuration" => """
     settings: {"retry_policy": "disabled|safe|idempotent|all_methods",
@@ -246,6 +256,27 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     calls it only ends the steps of its side (in before the pivot still
     runs; among implementation's own steps the response is what was
     written) and the save warns.
+    """,
+    "store" => """
+    settings: {"operation": "get" | "put" | "update" | "delete",
+    "store": "<name>", "key": "<template>", ...}, or "list" (no key). The tenant's named
+    stores, shared by its pipelines and scripts, kept in memory on each
+    proxy instance (not shared between instances, empty after a restart).
+    get: optional "default" (template or JSON, not written back); a
+    missing key without one fails with store_key_not_found. put: "value"
+    (template or JSON) or "from" (<location>), "ttl" (seconds, 0 never),
+    "if_absent": true fails with store_key_exists when the key is there.
+    update (atomic): "mode": "replace" (existing key only), "increment"
+    ("by", default 1) or "merge" (an object); "create_if_missing" with
+    "initial"; without "ttl" a key keeps its expiry. delete: a missing
+    key gives deleted false. list: optional "prefix" (template) and
+    "limit" (1-1000, default 100); value is a list of {key, value, age},
+    roughly oldest written first, plus count and truncated. Outputs value
+    (default), found, age, written, created, deleted, count, truncated,
+    through "target" or "targets". Other
+    errors: store_value_too_large, store_invalid_value,
+    store_type_mismatch; a try catches each by name. In a preview writes
+    do not happen and the summary says skipped: "dry_run".
     """,
     "validate" => """
     settings: {"schema": {...}}. Checks the side's body against a JSON

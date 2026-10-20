@@ -1307,6 +1307,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
       {:update_storage_settings, storage_tuning},
       {:update_connection_quota, settings["connection_quota"]},
       {:update_monitor, settings["monitor"]},
+      {:update_store, settings["store"]},
       {:update_testing, settings["testing"]},
       {:update_tree_views, settings["tree_views"]},
       {:update_reverse_proxy, settings["reverse_proxy"]}

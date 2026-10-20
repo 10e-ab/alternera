@@ -13,6 +13,8 @@ defmodule ReactiveProxy.Application do
   alias ReactiveProxy.Observatory.LiveOutput
   alias ReactiveProxy.Observatory.LocalTargetSeeder
   alias ReactiveProxy.Observatory.TestRun, as: ObservatoryTestRun
+  alias ReactiveProxy.Pipelines.Store.Limits, as: StoreLimits
+  alias ReactiveProxy.Pipelines.Store.Table, as: StoreTable
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.Proxy.ConnectionCleanupWorker
   alias ReactiveProxy.Proxy.ConnectionTracker
@@ -112,6 +114,11 @@ defmodule ReactiveProxy.Application do
 
     # Initialize shared TTL record cache (replaces per-LiveView pdict caches)
     ReactiveProxy.RecordCache.init()
+
+    # Pipeline store tables (spec 062) and the store-config cache, owned
+    # here so the entries outlive a restart of the writers that fill them.
+    StoreTable.init()
+    StoreLimits.init()
     ResultCache.init_cache()
 
     # Settings ETS table owned here so cached settings survive SettingsCache

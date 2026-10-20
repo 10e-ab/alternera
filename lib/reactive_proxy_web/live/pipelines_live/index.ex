@@ -260,8 +260,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
 
     socket = track_shown_list(socket, params)
 
-    # Tab navigation: "pipelines" (default) | "executions"
-    new_tab = if params["pipelines_tab"] == "executions", do: "executions", else: "pipelines"
+    # Tab navigation: "pipelines" (default) | "executions" | "stores"
+    new_tab = parse_pipelines_tab(params["pipelines_tab"])
     tab_changed = new_tab != socket.assigns.active_tab
 
     socket =
@@ -507,6 +507,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   end
 
   # Only consume the pipeline_executions stream while the Executions tab is visible
+  defp parse_pipelines_tab(tab) when tab in ["executions", "stores"], do: tab
+  defp parse_pipelines_tab(_tab), do: "pipelines"
+
+  # The default tab leaves the param out of the URL.
+  defp tab_param("pipelines"), do: nil
+  defp tab_param(tab), do: tab
+
   defp sync_pipeline_execution_streams(socket, tab) do
     if connected?(socket) and socket.assigns.tenant_id do
       streams =
@@ -631,9 +638,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     |> assign(:editor_close_warning, false)
     |> assign(:return_to, nil)
     |> then(fn s ->
-      # The Executions tab owns its own data - skip reloading the (hidden)
-      # pipelines view; switching back re-enters here with active_tab == "pipelines"
-      if s.assigns.active_tab == "executions" or skip_reload?, do: s, else: maybe_load_view(s)
+      # The Executions and Stores tabs own their own data - skip reloading the
+      # (hidden) pipelines view; switching back re-enters here with
+      # active_tab == "pipelines"
+      if s.assigns.active_tab != "pipelines" or skip_reload?, do: s, else: maybe_load_view(s)
     end)
   end
 
@@ -1318,7 +1326,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       end
 
     updated_params =
-      put_or_remove(existing_params, "pipelines_tab", if(tab == "executions", do: "executions"))
+      put_or_remove(existing_params, "pipelines_tab", tab_param(parse_pipelines_tab(tab)))
 
     {:noreply, push_patch(socket, to: pipelines_path_with_params(updated_params))}
   end
@@ -1871,10 +1879,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     end
   end
 
-  # The list is not drawn on the Executions tab: the batch waits, and
-  # handle_params applies it when the Pipelines tab is shown again.
-  def handle_info(:apply_list_changes, %{assigns: %{active_tab: "executions"}} = socket),
-    do: {:noreply, ListChanges.defer(socket)}
+  # The list is not drawn on the Executions or Stores tab: the batch waits,
+  # and handle_params applies it when the Pipelines tab is shown again.
+  def handle_info(:apply_list_changes, %{assigns: %{active_tab: tab}} = socket)
+      when tab in ["executions", "stores"],
+      do: {:noreply, ListChanges.defer(socket)}
 
   def handle_info(:apply_list_changes, socket) do
     {:noreply,

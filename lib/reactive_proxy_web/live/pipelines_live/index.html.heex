@@ -67,6 +67,7 @@
         >
           <:tab id="pipelines" label="Pipelines" />
           <:tab id="executions" label="Executions" />
+          <:tab id="stores" label="Stores" />
         </.reactive_tabs>
       </div>
 
@@ -817,6 +818,16 @@
         paused_at={@executions_paused_at}
         initial_expanded_rows={@exec_expanded_rows}
         initial_page={@exec_page}
+      />
+
+      <%!-- Stores Tab (spec 062): this instance's pipeline stores --%>
+      <.live_component
+        :if={@active_tab == "stores"}
+        module={ReactiveProxyWeb.PipelinesLive.StoresTab}
+        id="pipelines-stores-tab"
+        tenant_id={@tenant_id}
+        current_user={@current_user}
+        write_access={@pipeline_write_access}
       />
     </div>
 

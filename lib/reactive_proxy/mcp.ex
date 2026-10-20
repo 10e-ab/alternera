@@ -598,6 +598,50 @@ defmodule ReactiveProxy.Mcp do
       description "Delete a variable. Always available, even without a licence."
     end
 
+    # Pipeline store tools (spec 062)
+    tool :list_stores, ReactiveProxy.Mcp.StoreTools, :list_stores do
+      description """
+      The current tenant's pipeline stores on the proxy instance that answers: each named store's
+      entries, bytes, evictions, hits and misses and its settings (lifetime, limits, secret), the
+      tenant's totals, and the cache containers' private stores. Stores are written by Store steps
+      and Lua store.* and kept in memory on one instance: another instance holds other entries,
+      and a restart empties them. Settings are shared by every instance.
+      """
+    end
+
+    tool :list_store_keys, ReactiveProxy.Mcp.StoreTools, :list_store_keys do
+      description """
+      The keys of one named store on this instance, oldest first: each key, its size, age and
+      seconds left to live (null: never expires). Page with limit and after (the previous page's
+      next).
+      """
+    end
+
+    tool :get_store_entry, ReactiveProxy.Mcp.StoreTools, :get_store_entry do
+      description """
+      One key of a named store on this instance: its value, kind, size and age. A store marked
+      secret never returns its value, only that the key exists and its size.
+      """
+    end
+
+    tool :delete_store_entry, ReactiveProxy.Mcp.StoreTools, :delete_store_entry do
+      description "Delete one key of a named store on the instance that answers (other instances keep theirs)."
+    end
+
+    tool :clear_store, ReactiveProxy.Mcp.StoreTools, :clear_store do
+      description "Delete every key of a named store on the instance that answers (other instances keep theirs)."
+    end
+
+    tool :update_store_config, ReactiveProxy.Mcp.StoreTools, :update_store_config do
+      description """
+      Set a named store's settings, shared by every instance: default_ttl_seconds (0 never
+      expires), max_entries and max_bytes (when reached, the entries read least recently go
+      first), max_value_bytes, secret (values never recorded or shown) and description. Only the
+      arguments passed change; null sets a limit back to the tenant's default. The tenant's own
+      caps (update_tenant_store) bound every store.
+      """
+    end
+
     # Admin tools - Auth Profiles
     tool :list_auth_profiles, ReactiveProxy.Mcp.AdminTools, :list_auth_profiles do
       description "List host-bound authorization profiles for the current tenant. Secret values are masked."
@@ -762,6 +806,15 @@ defmodule ReactiveProxy.Mcp do
     tool :update_tenant_monitor, ReactiveProxy.Mcp.SettingsTools, :update_tenant_monitor do
       description """
       Update the monitor row-scan cap. Set to null for the global default.
+      """
+    end
+
+    tool :update_tenant_store, ReactiveProxy.Mcp.SettingsTools, :update_tenant_store do
+      description """
+      Update the pipeline Store and response cache limits: default time to
+      live, entries per store, value size, per-tenant totals, cached body
+      size, spill threshold and wait time. Entries are kept in memory on each
+      proxy instance and are lost on restart. Set to null for the default.
       """
     end
 
@@ -1351,6 +1404,7 @@ defmodule ReactiveProxy.Mcp do
     resource ReactiveProxy.Mcp.AdminTools
     resource ReactiveProxy.Mcp.ObservabilityTools
     resource ReactiveProxy.Mcp.SavedSearchTools
+    resource ReactiveProxy.Mcp.StoreTools
     resource ReactiveProxy.Mcp.CertificateTools
     resource ReactiveProxy.Mcp.ReverseProxyTools
     resource ReactiveProxy.Mcp.ObservatoryTools

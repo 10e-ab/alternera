@@ -64,6 +64,9 @@ defmodule ReactiveProxy.Assistant.UiForms do
         upstream_connect_timeout_ms)},
     {"storage_tuning", "Body storage", ~w(body_max_size_bytes websocket_max_body_size_bytes)},
     {"monitor", "Monitor", ~w(monitor_max_scan_rows search_sort_row_threshold)},
+    {"store", "Store and cache",
+     ~w(store_default_ttl_seconds store_max_entries store_max_value_bytes store_tenant_max_bytes
+        store_tenant_max_entries cache_max_body_bytes cache_spill_threshold_bytes cache_wait_ms)},
     {"tree_views", "Tree views",
      ~w(default_test_organize_by default_pipeline_organize_by default_search_organize_by)}
   ]

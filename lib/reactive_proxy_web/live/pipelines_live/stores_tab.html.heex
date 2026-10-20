@@ -1,0 +1,485 @@
+<div id="pipelines-stores-tab" class="w-full space-y-6">
+  <div class="flex justify-between items-start gap-4">
+    <p id="pipelines-stores-instance-note" class="text-sm text-gray-600 dark:text-gray-300">
+      Entries on this instance ({@instance_id}); other instances keep their own and a restart empties them.
+    </p>
+    <div class="flex items-center gap-2 shrink-0">
+      <button
+        type="button"
+        id="pipelines-stores-refresh"
+        phx-click="refresh"
+        phx-target={@myself}
+        class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
+      >
+        <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1" /> Refresh
+      </button>
+      <.help_link topic={:stores} />
+    </div>
+  </div>
+
+  <%!-- Tenant totals on this instance --%>
+  <div
+    id="pipelines-stores-tenant-totals"
+    class="grid grid-cols-2 md:grid-cols-4 gap-4 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg p-4"
+  >
+    <div>
+      <div class="text-xs text-gray-500 dark:text-gray-300">Entries</div>
+      <div
+        id="pipelines-stores-total-entries"
+        class="text-lg font-semibold text-gray-900 dark:text-white"
+      >
+        {format_integer(@tenant_stats.entries)}
+      </div>
+    </div>
+    <div>
+      <div class="text-xs text-gray-500 dark:text-gray-300">Memory</div>
+      <div
+        id="pipelines-stores-total-bytes"
+        class="text-lg font-semibold text-gray-900 dark:text-white"
+      >
+        {bytes(@tenant_stats.bytes)}
+      </div>
+    </div>
+    <div>
+      <div class="text-xs text-gray-500 dark:text-gray-300">On disk</div>
+      <div class="text-lg font-semibold text-gray-900 dark:text-white">
+        {bytes(@tenant_stats.disk_bytes)}
+      </div>
+    </div>
+    <div>
+      <div class="text-xs text-gray-500 dark:text-gray-300">Evictions</div>
+      <div class="text-lg font-semibold text-gray-900 dark:text-white">
+        {format_integer(@tenant_stats.evictions)}
+      </div>
+    </div>
+  </div>
+
+  <%!-- Named stores --%>
+  <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
+    <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
+      <h2 class="text-lg font-medium text-gray-900 dark:text-white">Named stores</h2>
+    </div>
+    <%= if @stores == [] do %>
+      <p id="pipelines-stores-empty" class="px-4 py-6 text-sm text-gray-500 dark:text-gray-300">
+        No stores yet. A Store step or a script's store.put creates one with its first write.
+      </p>
+    <% else %>
+      <div class="overflow-x-auto">
+        <table id="pipelines-stores-table" class="min-w-full text-sm">
+          <thead class="text-left text-xs text-gray-500 dark:text-gray-300">
+            <tr>
+              <th class="px-4 py-2">Store</th>
+              <th class="px-4 py-2 text-right">Entries</th>
+              <th class="px-4 py-2 text-right">Memory</th>
+              <th class="px-4 py-2 text-right">Evictions</th>
+              <th class="px-4 py-2 text-right">Hits</th>
+              <th class="px-4 py-2 text-right">Misses</th>
+              <th class="px-4 py-2">Settings</th>
+              <th class="px-4 py-2"></th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+            <tr
+              :for={store <- @stores}
+              id={"pipelines-store-row-#{dom_key(store.name)}"}
+              data-store={store.name}
+              class={[
+                "text-gray-900 dark:text-gray-100",
+                @selected == store.name && "bg-gray-50 dark:bg-gray-700/40"
+              ]}
+            >
+              <td class="px-4 py-2 font-mono">
+                {store.name}
+                <span
+                  :if={store.config && store.config.secret}
+                  id={"pipelines-store-secret-#{dom_key(store.name)}"}
+                  class="ml-2 inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-200"
+                >
+                  secret
+                </span>
+                <div
+                  :if={store.config && store.config.description}
+                  class="text-xs text-gray-500 dark:text-gray-300 font-sans"
+                >
+                  {store.config.description}
+                </div>
+              </td>
+              <td class="px-4 py-2 text-right" data-col="entries">
+                {format_integer(store.stats.entries)}
+              </td>
+              <td class="px-4 py-2 text-right" data-col="bytes">
+                {bytes(store.stats.bytes)}
+              </td>
+              <td class="px-4 py-2 text-right">{format_integer(store.stats.evictions)}</td>
+              <td class="px-4 py-2 text-right">{format_integer(store.stats.hits)}</td>
+              <td class="px-4 py-2 text-right">{format_integer(store.stats.misses)}</td>
+              <td class="px-4 py-2 text-xs text-gray-600 dark:text-gray-300">
+                {settings_summary(store.config)}
+              </td>
+              <td class="px-4 py-2 text-right whitespace-nowrap">
+                <button
+                  type="button"
+                  id={"pipelines-store-open-#{dom_key(store.name)}"}
+                  phx-click="select_store"
+                  phx-target={@myself}
+                  phx-value-name={store.name}
+                  class="text-indigo-600 dark:text-indigo-400 hover:underline text-xs"
+                >
+                  Open
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    <% end %>
+  </div>
+
+  <%!-- The open store --%>
+  <%= if store = @selected && selected_store(@stores, @selected) do %>
+    <div
+      id="pipelines-store-panel"
+      data-store={store.name}
+      class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
+    >
+      <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+        <h2 class="text-lg font-medium text-gray-900 dark:text-white font-mono">
+          {store.name}
+        </h2>
+        <div class="flex items-center gap-3">
+          <button
+            :if={@can_write}
+            type="button"
+            id="pipelines-store-clear"
+            phx-click="clear_store"
+            phx-target={@myself}
+            phx-value-name={store.name}
+            data-confirm={"Remove every entry of #{store.name} on this instance?"}
+            class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md border border-red-300 dark:border-red-700 text-red-700 dark:text-red-300 bg-white dark:bg-gray-800 hover:bg-red-50 dark:hover:bg-gray-700"
+          >
+            <.icon name="hero-trash" class="w-3.5 h-3.5 mr-1" /> Clear store
+          </button>
+          <button
+            type="button"
+            id="pipelines-store-close"
+            phx-click="close_store"
+            phx-target={@myself}
+            class="text-gray-500 hover:text-gray-700 dark:text-gray-300"
+            aria-label="Close"
+          >
+            <.icon name="hero-x-mark" class="w-5 h-5" />
+          </button>
+        </div>
+      </div>
+
+      <div class="p-4 space-y-6">
+        <%!-- Look up a key --%>
+        <div>
+          <h3 class="text-sm font-medium text-gray-900 dark:text-white mb-2">
+            Look up a key
+          </h3>
+          <.form
+            for={@lookup_form}
+            id="pipelines-store-lookup-form"
+            phx-submit="lookup"
+            phx-target={@myself}
+            class="flex items-end gap-2"
+          >
+            <div class="flex-1">
+              <input
+                type="text"
+                id={@lookup_form[:key].id}
+                name={@lookup_form[:key].name}
+                value={@lookup_form[:key].value}
+                placeholder="key"
+                autocomplete="off"
+                aria-label="Key"
+                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white mb-2"
+              />
+            </div>
+            <button
+              type="submit"
+              class="mb-2 px-3 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+            >
+              Look up
+            </button>
+          </.form>
+
+          <div :if={@lookup} id="pipelines-store-lookup-result" class="mt-2 text-sm">
+            <%= cond do %>
+              <% @lookup[:error] -> %>
+                <.callout kind={:error} size={:sm}>
+                  Cannot read {@lookup.key}: {@lookup.error}
+                </.callout>
+              <% not @lookup.found -> %>
+                <p id="pipelines-store-lookup-miss" class="text-gray-600 dark:text-gray-300">
+                  <span class="font-mono">{@lookup.key}</span>
+                  is not in this store on this instance.
+                </p>
+              <% @lookup.secret -> %>
+                <p id="pipelines-store-lookup-secret" class="text-gray-700 dark:text-gray-200">
+                  <span class="font-mono">{@lookup.key}</span>: secret, {bytes(@lookup.bytes)}, written {format_integer(
+                    @lookup.age_s
+                  )} s ago
+                </p>
+              <% true -> %>
+                <p class="text-xs text-gray-500 dark:text-gray-300 mb-1">
+                  {@lookup.kind}, {bytes(@lookup.bytes)}, written {format_integer(@lookup.age_s)} s ago
+                </p>
+                <%= if @lookup.json do %>
+                  <pre
+                    id="pipelines-store-lookup-value"
+                    class="p-3 rounded bg-gray-50 dark:bg-gray-900 text-xs font-mono overflow-x-auto text-gray-900 dark:text-gray-100"
+                  >{@lookup.json}</pre>
+                <% else %>
+                  <p id="pipelines-store-lookup-value" class="text-gray-600 dark:text-gray-300">
+                    A cached response; its body is not shown here.
+                  </p>
+                <% end %>
+            <% end %>
+          </div>
+        </div>
+
+        <%!-- Keys --%>
+        <div>
+          <h3 class="text-sm font-medium text-gray-900 dark:text-white mb-2">Keys</h3>
+          <%= if @keys == [] do %>
+            <p id="pipelines-store-keys-empty" class="text-sm text-gray-500 dark:text-gray-300">
+              No entries on this instance.
+            </p>
+          <% else %>
+            <div class="overflow-x-auto">
+              <table id="pipelines-store-keys" class="min-w-full text-sm">
+                <thead class="text-left text-xs text-gray-500 dark:text-gray-300">
+                  <tr>
+                    <th class="px-2 py-1">Key</th>
+                    <th class="px-2 py-1">Kind</th>
+                    <th class="px-2 py-1 text-right">Size</th>
+                    <th class="px-2 py-1 text-right">Age</th>
+                    <th class="px-2 py-1 text-right">Expires in</th>
+                    <th class="px-2 py-1"></th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+                  <tr
+                    :for={{entry, i} <- Enum.with_index(@keys)}
+                    id={"pipelines-store-key-#{i}"}
+                    data-key={entry.stored_key}
+                    class="text-gray-900 dark:text-gray-100"
+                  >
+                    <td class="px-2 py-1 font-mono break-all">{entry.key}</td>
+                    <td class="px-2 py-1">{entry.kind}</td>
+                    <td class="px-2 py-1 text-right">{bytes(entry.bytes)}</td>
+                    <td class="px-2 py-1 text-right">{format_integer(entry.age_s)} s</td>
+                    <td class="px-2 py-1 text-right">{ttl_left(entry.ttl_s)}</td>
+                    <td class="px-2 py-1 text-right">
+                      <button
+                        :if={@can_write}
+                        type="button"
+                        id={"pipelines-store-key-delete-#{i}"}
+                        phx-click="delete_key"
+                        phx-target={@myself}
+                        phx-value-key={entry.stored_key}
+                        data-confirm="Delete this key on this instance?"
+                        class="text-red-600 dark:text-red-400 hover:underline text-xs"
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          <% end %>
+          <div class="mt-2 flex gap-3 text-xs">
+            <button
+              :if={@keys_after != 0}
+              type="button"
+              id="pipelines-store-keys-first"
+              phx-click="keys_first"
+              phx-target={@myself}
+              class="text-indigo-600 dark:text-indigo-400 hover:underline"
+            >
+              First page
+            </button>
+            <button
+              :if={@keys_next}
+              type="button"
+              id="pipelines-store-keys-next"
+              phx-click="keys_next"
+              phx-target={@myself}
+              class="text-indigo-600 dark:text-indigo-400 hover:underline"
+            >
+              Next page
+            </button>
+          </div>
+        </div>
+
+        <%!-- Settings (shared by every instance) --%>
+        <div :if={@config_form}>
+          <h3 class="text-sm font-medium text-gray-900 dark:text-white">Settings</h3>
+          <p class="text-xs text-gray-500 dark:text-gray-300 mb-2">
+            Kept in the database and shared by every instance. An empty field uses the tenant's Store and cache settings.
+          </p>
+          <.form
+            for={@config_form}
+            id="pipelines-store-config-form"
+            phx-change="validate_config"
+            phx-submit="save_config"
+            phx-target={@myself}
+          >
+            <fieldset disabled={not @can_write} class="space-y-2">
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-x-4">
+                <div class="mb-2">
+                  <label
+                    for={@config_form[:default_ttl_seconds].id}
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >Default time to live (seconds, 0 = never expires)</label>
+                  <input
+                    type="number"
+                    id={@config_form[:default_ttl_seconds].id}
+                    name={@config_form[:default_ttl_seconds].name}
+                    value={@config_form[:default_ttl_seconds].value}
+                    min="0"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                </div>
+                <div class="mb-2">
+                  <label
+                    for={@config_form[:max_entries].id}
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >Most entries</label>
+                  <input
+                    type="number"
+                    id={@config_form[:max_entries].id}
+                    name={@config_form[:max_entries].name}
+                    value={@config_form[:max_entries].value}
+                    min="1"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                </div>
+                <div class="mb-2">
+                  <label
+                    for={@config_form[:max_value_bytes].id}
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >Largest value (bytes)</label>
+                  <input
+                    type="number"
+                    id={@config_form[:max_value_bytes].id}
+                    name={@config_form[:max_value_bytes].name}
+                    value={@config_form[:max_value_bytes].value}
+                    min="1"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                </div>
+                <div class="mb-2">
+                  <label
+                    for={@config_form[:max_bytes].id}
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >Most memory (bytes)</label>
+                  <input
+                    type="number"
+                    id={@config_form[:max_bytes].id}
+                    name={@config_form[:max_bytes].name}
+                    value={@config_form[:max_bytes].value}
+                    min="1"
+                    class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                  />
+                </div>
+              </div>
+              <label
+                for={@config_form[:secret].id}
+                class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300"
+              >
+                <input type="hidden" name={@config_form[:secret].name} value="false" />
+                <input
+                  type="checkbox"
+                  id={@config_form[:secret].id}
+                  name={@config_form[:secret].name}
+                  value="true"
+                  checked={
+                    Phoenix.HTML.Form.normalize_value("checkbox", @config_form[:secret].value)
+                  }
+                  class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
+                /> Secret: never show or record this store's values
+              </label>
+              <div>
+                <label
+                  for={@config_form[:description].id}
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                >Description</label>
+                <input
+                  type="text"
+                  id={@config_form[:description].id}
+                  name={@config_form[:description].name}
+                  value={@config_form[:description].value}
+                  maxlength="500"
+                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                />
+              </div>
+            </fieldset>
+            <.callout :if={@config_error} kind={:error} size={:sm}>{@config_error}</.callout>
+            <div :if={@can_write} class="flex justify-end mt-2">
+              <button
+                type="submit"
+                id="pipelines-store-config-save"
+                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+              >
+                Save settings
+              </button>
+            </div>
+          </.form>
+        </div>
+      </div>
+    </div>
+  <% end %>
+
+  <%!-- Private stores of cache containers --%>
+  <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
+    <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
+      <h2 class="text-sm font-medium text-gray-900 dark:text-white">Cache containers</h2>
+      <p class="text-xs text-gray-500 dark:text-gray-300">
+        Each cache container keeps its own entries, per pipeline version.
+      </p>
+    </div>
+    <%= if @private_stores == [] do %>
+      <p
+        id="pipelines-stores-private-empty"
+        class="px-4 py-3 text-sm text-gray-500 dark:text-gray-300"
+      >
+        No cache container holds entries on this instance.
+      </p>
+    <% else %>
+      <div class="overflow-x-auto">
+        <table id="pipelines-stores-private-table" class="min-w-full text-xs">
+          <thead class="text-left text-gray-500 dark:text-gray-300">
+            <tr>
+              <th class="px-4 py-2">Pipeline</th>
+              <th class="px-4 py-2">Container</th>
+              <th class="px-4 py-2 text-right">Entries</th>
+              <th class="px-4 py-2 text-right">Memory</th>
+              <th class="px-4 py-2 text-right">On disk</th>
+              <th class="px-4 py-2 text-right">Hits</th>
+              <th class="px-4 py-2 text-right">Misses</th>
+              <th class="px-4 py-2 text-right">Bypasses</th>
+              <th class="px-4 py-2 text-right">Evictions</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+            <tr :for={store <- @private_stores} class="text-gray-900 dark:text-gray-100">
+              <td class="px-4 py-2 font-mono">{store.pipeline_id} ({store.version})</td>
+              <td class="px-4 py-2 font-mono">{store.container_id}</td>
+              <td class="px-4 py-2 text-right">{format_integer(store.stats.entries)}</td>
+              <td class="px-4 py-2 text-right">{bytes(store.stats.bytes)}</td>
+              <td class="px-4 py-2 text-right">{bytes(store.stats.disk_bytes)}</td>
+              <td class="px-4 py-2 text-right">{format_integer(store.stats.hits)}</td>
+              <td class="px-4 py-2 text-right">{format_integer(store.stats.misses)}</td>
+              <td class="px-4 py-2 text-right">{format_integer(store.stats.bypasses)}</td>
+              <td class="px-4 py-2 text-right">{format_integer(store.stats.evictions)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    <% end %>
+  </div>
+</div>

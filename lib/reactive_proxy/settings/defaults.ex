@@ -528,6 +528,32 @@ defmodule ReactiveProxy.Settings.Defaults do
     |> Keyword.get(:sort_row_threshold, 100_000)
   end
 
+  # Pipeline Store and cache defaults (spec 062)
+
+  @doc "Default time to live of a Store or cache entry in seconds (0 = never)"
+  def store_default_ttl_seconds, do: 300
+
+  @doc "Default most entries one named store holds"
+  def store_max_entries, do: 10_000
+
+  @doc "Default largest single Store value in bytes"
+  def store_max_value_bytes, do: 1_048_576
+
+  @doc "Default most bytes all stores of a tenant hold together on one instance"
+  def store_tenant_max_bytes, do: 67_108_864
+
+  @doc "Default most entries all stores of a tenant hold together"
+  def store_tenant_max_entries, do: 100_000
+
+  @doc "Default largest response body a cache keeps, in bytes"
+  def cache_max_body_bytes, do: 52_428_800
+
+  @doc "Default size above which a cached response body goes to a file, in bytes"
+  def cache_spill_threshold_bytes, do: 262_144
+
+  @doc "Default time a request waits for another filling the same cache entry, in ms"
+  def cache_wait_ms, do: 5_000
+
   # Body storage defaults
 
   @doc "Body size threshold for inline DB storage vs file storage (bytes)"

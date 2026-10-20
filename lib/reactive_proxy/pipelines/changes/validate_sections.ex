@@ -16,6 +16,10 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
   and put in the changeset's context
   (`warnings_key/0`) for `validate` to report.
 
+  A step that reads a store nothing in the tenant writes and no
+  `StoreConfig` names is a warning too (`Pipelines.StoreRefs`): most
+  likely a misspelt name.
+
   Accepted lists are stored normalized, every node with an id
   (`Pipelines.Step.assign_flow_ids/2`: a stored identical step keeps its
   id, a new node gets `<plugin>-<n>`, `choice-<n>` or `try-<n>`).
@@ -53,6 +57,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
   alias ReactiveProxy.Pipelines.FlowCheck
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.SiteUpstream
+  alias ReactiveProxy.Pipelines.StoreRefs
 
   @import_key :pipeline_import
   @warnings_key :flow_warnings
@@ -134,7 +139,9 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
           |> Map.new(fn {key, nodes} -> {to_string(key), nodes} end)
           |> Map.merge(normalized)
 
-        warnings = warnings ++ call_warnings(changeset, lists, import?)
+        warnings =
+          warnings ++
+            call_warnings(changeset, lists, import?) ++ store_warnings(changeset, lists, import?)
 
         Enum.each(
           warnings,
@@ -241,6 +248,22 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
     else
       []
     end
+  end
+
+  # A store this pipeline reads that nothing in the tenant writes and no
+  # admin configured: most likely a misspelt name (spec 062, Q12). An
+  # import is not checked: the pipelines that write may land after it.
+  defp store_warnings(_changeset, _lists, true), do: []
+
+  defp store_warnings(changeset, lists, _import?) do
+    lists
+    |> StoreRefs.unwritten(
+      Ash.Changeset.get_attribute(changeset, :tenant_id),
+      Ash.Changeset.get_attribute(changeset, :id)
+    )
+    |> Enum.map(
+      &"reads store #{inspect(&1)}, which no pipeline of the tenant writes and no store setting names: is the name right?"
+    )
   end
 
   defp declares?(changeset),

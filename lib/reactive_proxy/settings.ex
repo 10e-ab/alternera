@@ -518,6 +518,41 @@ defmodule ReactiveProxy.Settings do
     end
   end
 
+  # Pipeline Store and cache settings
+
+  @store_setting_keys [
+    {:default_ttl_seconds, :store_default_ttl_seconds},
+    {:max_entries, :store_max_entries},
+    {:max_value_bytes, :store_max_value_bytes},
+    {:tenant_max_bytes, :store_tenant_max_bytes},
+    {:tenant_max_entries, :store_tenant_max_entries},
+    {:cache_max_body_bytes, :cache_max_body_bytes},
+    {:cache_spill_threshold_bytes, :cache_spill_threshold_bytes},
+    {:cache_wait_ms, :cache_wait_ms}
+  ]
+
+  @doc """
+  The pipeline Store and cache limits in force for a tenant, defaults filled
+  in. A nil `tenant_id` yields the defaults.
+  """
+  @spec store_settings(binary() | nil) :: %{
+          default_ttl_seconds: non_neg_integer(),
+          max_entries: pos_integer(),
+          max_value_bytes: pos_integer(),
+          tenant_max_bytes: pos_integer(),
+          tenant_max_entries: pos_integer(),
+          cache_max_body_bytes: non_neg_integer(),
+          cache_spill_threshold_bytes: non_neg_integer(),
+          cache_wait_ms: non_neg_integer()
+        }
+  def store_settings(tenant_id) do
+    settings = if tenant_id, do: get_settings(tenant_id), else: %{}
+
+    Map.new(@store_setting_keys, fn {key, field} ->
+      {key, Map.get(settings, field) || apply(Defaults, field, [])}
+    end)
+  end
+
   @doc """
   Get search_sort_row_threshold for a tenant: the largest result set the
   Search page sorts by a column other than Timestamp. Falls back to the

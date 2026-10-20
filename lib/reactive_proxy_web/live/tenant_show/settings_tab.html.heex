@@ -3084,6 +3084,114 @@
     </div>
   </div>
 
+  <%!-- Pipeline store and cache limits (spec 062) --%>
+  <div
+    id="settings-card-store"
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg"
+    data-section="store"
+  >
+    <div class="px-4 py-5 sm:p-6">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+            Store and cache <.help_link topic={:settings_store} />
+          </h2>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+            Limits of the pipeline store and the response cache. Entries are kept in memory on each proxy instance and are lost when it restarts; these caps bound every store of the tenant. Leave a field empty to use the default.
+          </p>
+        </div>
+        <%= if @editing_section != "store" do %>
+          <.reactive_action_link
+            variant="edit"
+            phx-click="edit_section"
+            phx-target={@myself}
+            phx-value-section="store"
+            class="text-sm"
+            data-edit-section="store"
+          >
+            Edit
+          </.reactive_action_link>
+        <% end %>
+      </div>
+
+      <%= if @editing_section == "store" do %>
+        <.reactive_inline_form
+          id="edit-store-form"
+          for={%{}}
+          phx-submit="save_section"
+          phx-change="update_form"
+          phx-target={@myself}
+          on_cancel="cancel_edit"
+          on_cancel_target={@myself}
+        >
+          <div class="space-y-6">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div :for={spec <- store_field_specs()}>
+                <label
+                  for={store_input_id(spec.field)}
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                >
+                  {"#{spec.label} (#{store_unit_label(spec.unit)})"}
+                </label>
+                <input
+                  type="number"
+                  id={store_input_id(spec.field)}
+                  name={"form[#{spec.field}]"}
+                  value={@form_data[to_string(spec.field)]}
+                  placeholder={"#{format_integer(Map.fetch!(@defaults, spec.field))} (default)"}
+                  min={spec.min}
+                  max={spec.max}
+                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                />
+                <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+                  {spec.help} Default: {format_store_value(
+                    Map.fetch!(@defaults, spec.field),
+                    spec.unit
+                  )}.
+                </p>
+              </div>
+            </div>
+
+            <%= if @error do %>
+              <.callout kind={:error} size={:sm}>{@error}</.callout>
+            <% end %>
+
+            <div class="flex justify-end space-x-3">
+              <button
+                type="button"
+                phx-click="cancel_edit"
+                phx-target={@myself}
+                class="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </.reactive_inline_form>
+      <% else %>
+        <.reactive_detail_list>
+          <:item :for={spec <- store_field_specs()} label={spec.label}>
+            <span id={"#{store_input_id(spec.field)}-value"}>
+              <%= if not is_nil(Map.get(@tenant, spec.field)) do %>
+                {format_store_value(Map.get(@tenant, spec.field), spec.unit)}
+              <% else %>
+                <span class="text-gray-600 dark:text-gray-300 italic">
+                  {format_store_value(Map.fetch!(@defaults, spec.field), spec.unit)} (default)
+                </span>
+              <% end %>
+            </span>
+          </:item>
+        </.reactive_detail_list>
+      <% end %>
+    </div>
+  </div>
+
   <%!-- Tree views: the default Organize by of each tree view --%>
   <div
     id="settings-card-tree-views"

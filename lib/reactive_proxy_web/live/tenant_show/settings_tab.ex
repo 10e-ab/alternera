@@ -33,11 +33,11 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   # Valid section names for settings - prevents atom table exhaustion from user input
-  @valid_sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning storage_tuning monitor testing)a
+  @valid_sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning storage_tuning monitor store testing)a
 
   # Every card with an Edit button, by the section it opens.
   @sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning
-               storage_tuning monitor tree_views testing)
+               storage_tuning monitor store tree_views testing)
 
   @rate_limit_fields [
     :rate_limit_enabled,
@@ -79,6 +79,18 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     :search_sort_row_threshold
   ]
 
+  # Pipeline store and cache limits (spec 062); nil = `Settings.Defaults`.
+  @store_fields [
+    :store_default_ttl_seconds,
+    :store_max_entries,
+    :store_max_value_bytes,
+    :store_tenant_max_bytes,
+    :store_tenant_max_entries,
+    :cache_max_body_bytes,
+    :cache_spill_threshold_bytes,
+    :cache_wait_ms
+  ]
+
   # Licensed settings this tab can move back to their free-tier defaults after
   # licensing stopped covering them: event param => {feature, settings section}.
   # The FIELDS come from `Tenant.licensed_settings_gates/0`, never from here.
@@ -102,11 +114,14 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       search_sort_row_threshold: Defaults.search_sort_row_threshold()
     }
 
+    store_defaults = Map.new(@store_fields, &{&1, apply(Defaults, &1, [])})
+
     all_defaults =
       Defaults.all()
       |> Map.merge(Defaults.pool_defaults())
       |> Map.merge(storage_defaults)
       |> Map.merge(monitor_defaults)
+      |> Map.merge(store_defaults)
 
     socket =
       socket
@@ -592,6 +607,12 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     end)
   end
 
+  defp build_section_form_data("store", tenant, _defaults) do
+    Map.new(@store_fields, fn field ->
+      {to_string(field), format_pool_setting(Map.get(tenant, field))}
+    end)
+  end
+
   defp build_section_form_data("tree_views", tenant, _defaults) do
     Map.new(
       [:default_test_organize_by, :default_pipeline_organize_by, :default_search_organize_by],
@@ -891,6 +912,12 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
     }
   end
 
+  defp build_section_update_params("store", params) do
+    Map.new(@store_fields, fn field ->
+      {field, parse_integer_field(params[to_string(field)])}
+    end)
+  end
+
   # The Tests default belongs to the testing field group but is edited here,
   # beside the other lists' defaults; the testing card no longer submits it.
   defp build_section_update_params("tree_views", params) do
@@ -1177,6 +1204,96 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
   defp format_changeset_errors(error), do: ReactiveProxy.ErrorMessage.human(error)
 
   defp format_bytes(bytes), do: FormatHelpers.format_bytes(bytes)
+
+  # The Store and cache card's fields, in the order it shows them: label,
+  # unit, the attribute's range and one sentence on what the limit bounds.
+  @store_field_specs [
+    %{
+      field: :store_default_ttl_seconds,
+      label: "Default time to live",
+      unit: :seconds,
+      min: 0,
+      max: 31_536_000,
+      help:
+        "How long an entry lives when the write names no TTL; 0 keeps it until it is evicted, deleted or the instance restarts."
+    },
+    %{
+      field: :store_max_entries,
+      label: "Entries per store",
+      unit: :entries,
+      min: 1,
+      max: 1_000_000,
+      help:
+        "Most entries one named store holds on each proxy instance; past it the entries read least recently are evicted."
+    },
+    %{
+      field: :store_max_value_bytes,
+      label: "Largest value",
+      unit: :bytes,
+      min: 1024,
+      max: 16_777_216,
+      help:
+        "Largest single value a write may store; a larger one fails with store_value_too_large."
+    },
+    %{
+      field: :store_tenant_max_bytes,
+      label: "Tenant memory",
+      unit: :bytes,
+      min: 1_048_576,
+      max: 4_294_967_296,
+      help:
+        "Most memory all of the tenant's stores hold together on one proxy instance; a store's own limit cannot go past it."
+    },
+    %{
+      field: :store_tenant_max_entries,
+      label: "Tenant entries",
+      unit: :entries,
+      min: 1,
+      max: 10_000_000,
+      help: "Most entries all of the tenant's stores hold together on one proxy instance."
+    },
+    %{
+      field: :cache_max_body_bytes,
+      label: "Largest cached body",
+      unit: :bytes,
+      min: 0,
+      max: 2_147_483_648,
+      help: "Largest response body a cache keeps; 0 turns response caching off."
+    },
+    %{
+      field: :cache_spill_threshold_bytes,
+      label: "Spill to file above",
+      unit: :bytes,
+      min: 0,
+      max: 16_777_216,
+      help: "A cached response body larger than this is kept in a file instead of memory."
+    },
+    %{
+      field: :cache_wait_ms,
+      label: "Fill wait",
+      unit: :ms,
+      min: 0,
+      max: 60_000,
+      help:
+        "How long a request waits for another request already filling the same cache entry; 0 does not wait."
+    }
+  ]
+
+  defp store_field_specs, do: @store_field_specs
+
+  defp store_unit_label(:seconds), do: "seconds"
+  defp store_unit_label(:entries), do: "entries"
+  defp store_unit_label(:bytes), do: "bytes"
+  defp store_unit_label(:ms), do: "milliseconds"
+
+  # A Store and cache value as the card shows it: the number with its unit,
+  # bytes also in a human size.
+  defp format_store_value(value, :bytes) when is_integer(value) and value >= 1024,
+    do: "#{format_integer(value)} bytes (#{format_bytes(value)})"
+
+  defp format_store_value(value, unit), do: "#{format_integer(value)} #{store_unit_label(unit)}"
+
+  defp store_input_id(field), do: "tenant-settings-" <> String.replace(to_string(field), "_", "-")
 
   # A one-value-per-line textarea's example lines. Kept out of the template
   # because the HEEx formatter rewrites a `{"a\nb"}` attribute into a plain

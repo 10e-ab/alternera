@@ -148,6 +148,40 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
     },
     %{type: "failed", source: "step", description: "A Fail step's default type."},
     %{
+      type: "store_key_not_found",
+      source: "step",
+      description:
+        "A Store get without a default, or an update that writes only an existing key, found no entry (Lua store.get returns nil instead)."
+    },
+    %{
+      type: "store_key_exists",
+      source: "step",
+      description: "A Store put with only-if-absent found the key already there."
+    },
+    %{
+      type: "store_value_too_large",
+      source: "step",
+      description:
+        "A value written to a store is over the store's value limit or its whole memory budget, an increment's result is too large for a number, or a value read in Lua is over the script's memory."
+    },
+    %{
+      type: "store_invalid_value",
+      source: "step",
+      description:
+        "A store name, key or value the store cannot hold: a name outside A-Z a-z 0-9 _ . -, an empty key, or a value that is not plain data."
+    },
+    %{
+      type: "store_type_mismatch",
+      source: "step",
+      description:
+        "A Store increment of a value that is not a number, or a merge into one that is not an object; the value is unchanged."
+    },
+    %{
+      type: "store_unavailable",
+      source: "step",
+      description: "The store did not answer within 5 s on this proxy instance."
+    },
+    %{
       type: "validation",
       source: "step",
       description:

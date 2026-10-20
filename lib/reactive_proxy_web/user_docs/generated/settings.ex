@@ -25,6 +25,7 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Settings do
     storage: "Storage",
     monitor: "Monitor",
     connection_quota: "Connection quota",
+    store: "Pipeline store and cache",
     testing: "Testing",
     tree_views: "Tree views",
     reverse_proxy: "Reverse proxy"

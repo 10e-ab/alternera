@@ -1,0 +1,306 @@
+defmodule ReactiveProxy.Mcp.StoreTools do
+  @moduledoc """
+  MCP tools for the pipeline store (spec 062, `Pipelines.Store`): list
+  the current tenant's stores, read, delete and clear entries, and set a
+  store's limits and secret flag (`Pipelines.StoreConfig`).
+
+  Entries live in memory on one proxy instance: every answer names the
+  instance (`InstanceIdentity.id/0`) and says so, since another instance
+  behind the same load balancer holds other entries. Store configs are in
+  the database and shared.
+
+  A value from a store marked secret is never returned: only its kind and
+  size.
+  """
+
+  use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
+
+  require Logger
+
+  alias ReactiveProxy.ErrorMessage
+  alias ReactiveProxy.InstanceIdentity
+  alias ReactiveProxy.Mcp.ErrorLog
+  alias ReactiveProxy.Pipelines.Store
+  alias ReactiveProxy.Pipelines.Store.Limits
+  alias ReactiveProxy.Pipelines.StoreConfig
+
+  @per_instance "Entries are kept in memory on this proxy instance only, and are lost when it restarts."
+
+  actions do
+    action :list_stores, :map do
+      description "The tenant's stores on this instance, with their counters and settings."
+
+      run fn _input, context -> list_stores(context) end
+    end
+
+    action :get_store_entry, :map do
+      description "One key of a named store: its value (never for a secret store), kind, size, age and time to live."
+
+      argument :store, :string, allow_nil?: false, description: "The store name"
+      argument :key, :string, allow_nil?: false, description: "The key"
+      run fn input, context -> get_entry(input.arguments, context) end
+    end
+
+    action :list_store_keys, :map do
+      description "The keys of a named store, oldest first, with sizes and lifetimes."
+
+      argument :store, :string, allow_nil?: false, description: "The store name"
+
+      argument :limit, :integer do
+        description "Keys per page (1-1000)"
+        default 100
+        constraints min: 1, max: 1000
+      end
+
+      argument :after, :integer, description: "The `next` of the previous page"
+      run fn input, context -> list_keys(input.arguments, context) end
+    end
+
+    action :delete_store_entry, :map do
+      description "Delete one key of a named store on this instance."
+
+      argument :store, :string, allow_nil?: false, description: "The store name"
+      argument :key, :string, allow_nil?: false, description: "The key"
+      run fn input, context -> delete_entry(input.arguments, context) end
+    end
+
+    action :clear_store, :map do
+      description "Delete every key of a named store on this instance."
+
+      argument :store, :string, allow_nil?: false, description: "The store name"
+      run fn input, context -> clear(input.arguments, context) end
+    end
+
+    action :update_store_config, :map do
+      description "Set a store's limits and secret flag (shared by every instance). Only the arguments you pass change; null clears a limit back to the tenant default."
+
+      argument :store, :string, allow_nil?: false, description: "The store name"
+
+      argument :default_ttl_seconds, :integer,
+        description: "Lifetime of a new entry; 0 never expires"
+
+      argument :max_entries, :integer,
+        description: "Most entries kept; the least recently read go first"
+
+      argument :max_value_bytes, :integer, description: "Largest value a step may write"
+      argument :max_bytes, :integer, description: "Memory budget of the store"
+      argument :secret, :boolean, description: "Never record or show the store's values"
+      argument :description, :string, description: "What the store is for (up to 500 characters)"
+      run fn input, context -> update_config(input.arguments, context) end
+    end
+  end
+
+  policies do
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    policy action([:list_stores, :get_store_entry, :list_store_keys]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+    end
+
+    policy action([:delete_store_entry, :clear_store, :update_store_config]) do
+      authorize_if {ReactiveProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
+    end
+  end
+
+  # -- reads --
+
+  defp list_stores(context) do
+    with {:ok, tenant} <- tenant(context),
+         {:ok, configs} <- configs(tenant) do
+      live = Store.list_stores(tenant)
+
+      named =
+        for %{ref: {:named, name}, stats: stats} <- live, into: %{} do
+          {name, stats}
+        end
+
+      names = Enum.sort(Enum.uniq(Map.keys(named) ++ Map.keys(configs)))
+
+      private =
+        for %{ref: {:private, pipeline_id, _version, container_id}, stats: stats} <- live do
+          %{pipeline_id: pipeline_id, container_id: container_id, stats: stats}
+        end
+
+      {:ok,
+       %{
+         instance: InstanceIdentity.id(),
+         note: @per_instance,
+         tenant: Store.tenant_stats(tenant),
+         stores: Enum.map(names, &store_summary(&1, Map.get(named, &1), Map.get(configs, &1))),
+         cache_containers: private
+       }}
+    end
+  end
+
+  defp store_summary(name, stats, config) do
+    %{
+      name: name,
+      stats:
+        stats ||
+          %{entries: 0, bytes: 0, disk_bytes: 0, evictions: 0, hits: 0, misses: 0, bypasses: 0},
+      config: config && config_map(config)
+    }
+  end
+
+  defp get_entry(%{store: store, key: key}, context) do
+    with {:ok, tenant} <- tenant(context),
+         {:ok, ref} <- ref(store) do
+      secret? = Limits.secret?(tenant, ref)
+
+      case Store.lookup(tenant, ref, key) do
+        {:ok, entry} ->
+          base = %{
+            instance: InstanceIdentity.id(),
+            store: store,
+            key: key,
+            found: true,
+            kind: entry.kind,
+            bytes: entry.bytes,
+            age_s: entry.age_s
+          }
+
+          {:ok,
+           if(secret?, do: Map.put(base, :secret, true), else: Map.put(base, :value, entry.value))}
+
+        :miss ->
+          {:ok,
+           %{
+             instance: InstanceIdentity.id(),
+             store: store,
+             key: key,
+             found: false,
+             note: @per_instance
+           }}
+
+        {:error, reason} ->
+          {:error, "Cannot read #{store}: #{reason}"}
+      end
+    end
+  end
+
+  defp list_keys(arguments, context) do
+    with {:ok, tenant} <- tenant(context),
+         {:ok, ref} <- ref(arguments.store) do
+      page =
+        Store.list_keys(tenant, ref,
+          limit: arguments[:limit] || 100,
+          after: arguments[:after] || 0
+        )
+
+      {:ok, Map.merge(page, %{instance: InstanceIdentity.id(), store: arguments.store})}
+    end
+  end
+
+  # -- writes --
+
+  defp delete_entry(%{store: store, key: key}, context) do
+    with {:ok, tenant} <- tenant(context),
+         {:ok, ref} <- ref(store) do
+      case Store.delete(tenant, ref, key) do
+        {:ok, deleted} ->
+          {:ok,
+           %{
+             instance: InstanceIdentity.id(),
+             store: store,
+             key: key,
+             deleted: deleted,
+             note: @per_instance
+           }}
+
+        {:error, reason} ->
+          write_error("delete a store entry", reason)
+      end
+    end
+  end
+
+  defp clear(%{store: store}, context) do
+    with {:ok, tenant} <- tenant(context),
+         {:ok, ref} <- ref(store) do
+      case Store.clear(tenant, ref) do
+        {:ok, count} ->
+          {:ok,
+           %{instance: InstanceIdentity.id(), store: store, deleted: count, note: @per_instance}}
+
+        {:error, reason} ->
+          write_error("clear a store", reason)
+      end
+    end
+  end
+
+  @config_fields [
+    :default_ttl_seconds,
+    :max_entries,
+    :max_value_bytes,
+    :max_bytes,
+    :secret,
+    :description
+  ]
+
+  defp update_config(arguments, context) do
+    with {:ok, tenant} <- tenant(context),
+         {:ok, _ref} <- ref(arguments.store) do
+      attrs = Map.take(arguments, @config_fields)
+      opts = [actor: Map.get(context, :actor), tenant: tenant]
+
+      # Only the arguments passed change: an existing row is updated, not
+      # replaced (the upsert action writes every field).
+      result =
+        case StoreConfig.get_by_name(tenant, arguments.store, opts) do
+          {:ok, nil} -> StoreConfig.upsert(tenant, arguments.store, attrs, opts)
+          {:ok, config} -> StoreConfig.update(config, attrs, opts)
+          {:error, error} -> {:error, error}
+        end
+
+      case result do
+        {:ok, config} ->
+          {:ok, %{store: arguments.store, config: config_map(config)}}
+
+        {:error, error} ->
+          ErrorLog.log("update store config", error)
+
+          {:error,
+           "Failed to update the settings of store #{arguments.store}: #{ErrorMessage.human(error)}"}
+      end
+    end
+  end
+
+  # -- helpers --
+
+  defp tenant(context) do
+    case Map.get(context, :tenant) do
+      tenant when is_binary(tenant) ->
+        {:ok, tenant}
+
+      _none ->
+        Logger.warning("Store tool called without a tenant")
+        {:error, "Stores belong to a tenant; this call has none"}
+    end
+  end
+
+  defp ref(name) do
+    if Store.valid_name?(name),
+      do: {:ok, {:named, name}},
+      else: {:error, "A store name is 1 to 64 of A-Z a-z 0-9 _ . -, got #{inspect(name)}"}
+  end
+
+  defp configs(tenant) do
+    case StoreConfig.list_for_tenant(tenant, authorize?: false, tenant: tenant) do
+      {:ok, rows} ->
+        {:ok, Map.new(rows, &{&1.name, &1})}
+
+      {:error, error} ->
+        ErrorLog.log("list store configs", error)
+        {:error, "Failed to read the store settings: #{ErrorMessage.human(error)}"}
+    end
+  end
+
+  defp config_map(config), do: Map.take(config, @config_fields)
+
+  defp write_error(what, reason) do
+    Logger.error("Store tool could not #{what}: #{inspect(reason)}")
+    {:error, "Could not #{what}: #{reason}"}
+  end
+end

@@ -42,6 +42,7 @@ defmodule ReactiveProxy.Accounts.TenantDeletion do
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.Cache, as: PipelinesCache
   alias ReactiveProxy.Pipelines.Runtime, as: PipelinesRuntime
+  alias ReactiveProxy.Pipelines.Store
   alias ReactiveProxy.Proxy.Authenticator
   alias ReactiveProxy.RateLimiting.RateLimitManager
   alias ReactiveProxy.Repo
@@ -326,6 +327,7 @@ defmodule ReactiveProxy.Accounts.TenantDeletion do
          Pipelines.Evaluator.invalidate_host_no_match_cache(tenant_id)
        end},
       {"pipelines cache", fn -> PipelinesCache.clear(tenant_id) end},
+      {"pipeline store", fn -> Store.drop_tenant(tenant_id) end},
       {"rules runtime", fn -> PipelinesRuntime.unload_module(tenant_id) end},
       {"tests runtime", fn -> TestsRuntime.unload_module(tenant_id) end},
       {"tests storage", fn -> TestsStorage.invalidate_cache(tenant_id) end},

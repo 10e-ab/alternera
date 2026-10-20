@@ -47,7 +47,7 @@ defmodule ReactiveProxy.Pipelines.SecretParts do
   # The plugins this module has a rule for. A plugin missing here writes
   # every part (fail-safe), and `SecretPartsTest` fails until someone
   # decides its parts.
-  @known ~w(rewrite transform script map validate request respond fail configuration authorize call return continue upstream)
+  @known ~w(rewrite transform script map validate request respond fail configuration authorize call return continue upstream store)
 
   @doc "The plugin ids this module has a rule of their own for."
   @spec known_plugins() :: [String.t()]
@@ -95,8 +95,10 @@ defmodule ReactiveProxy.Pipelines.SecretParts do
 
   # ── secret ─────────────────────────────────────────────────────────────
 
+  # A Store step refuses a secret reference in its templates: a store
+  # outlives the exchange whose token a stamp is tied to (`Plugins.Store`).
   defp secret(id, _settings, _direction, _refs, _writes)
-       when id in ["respond", "fail", "request", "return", "continue", "upstream"],
+       when id in ["respond", "fail", "request", "return", "continue", "upstream", "store"],
        do: []
 
   # Authorize takes no template: the token it writes is the value itself,
@@ -167,7 +169,7 @@ defmodule ReactiveProxy.Pipelines.SecretParts do
     Enum.uniq(List.flatten(own) ++ row_parts(settings) ++ [:variables])
   end
 
-  defp writes(id, settings, _direction) when id in ["validate", "request"],
+  defp writes(id, settings, _direction) when id in ["validate", "request", "store"],
     do: Enum.uniq(row_parts(settings) ++ [:variables])
 
   defp writes(_id, _settings, direction), do: direction_parts(direction) ++ [:variables]
