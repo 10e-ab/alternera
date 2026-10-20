@@ -242,7 +242,11 @@ defmodule ReactiveProxyWeb.ListChanges do
   defp quoted(name, _noun) when is_binary(name), do: "'#{name}'"
   defp quoted(nil, noun), do: "a #{noun}"
 
-  defp capitalize(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
+  # A toast starts a sentence with `who/2`'s own words ("you (assistant)",
+  # "the system"); a person's or an API key's name is written as it is.
+  defp capitalize("you" <> rest), do: "You" <> rest
+  defp capitalize("the system"), do: "The system"
+  defp capitalize(name), do: name
 
   # ── the page's state ──────────────────────────────────────────────────────
 

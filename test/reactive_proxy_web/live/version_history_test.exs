@@ -166,6 +166,40 @@ defmodule ReactiveProxyWeb.VersionHistoryTest do
     end
   end
 
+  # Spec 061: a live Tests or Pipelines list does not mark its own writes,
+  # and a restore made from the page is one of them.
+  describe "restoring a test version from the page" do
+    test "names the page as the change's origin", %{conn: conn, user: user, tenant: tenant} do
+      test = create_test(tenant, %{name: "Restore Origin Test"})
+
+      test
+      |> Ash.Changeset.for_update(:update, %{status_code: 404}, tenant: tenant.id, actor: user)
+      |> Ash.update!(tenant: tenant.id)
+
+      [version | _] =
+        TestVersion
+        |> Ash.Query.filter(version_source_id == ^test.id)
+        |> Ash.Query.sort(version_inserted_at: :desc)
+        |> Ash.read!(tenant: tenant.id, authorize?: false)
+
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tests/#{test.id}/edit")
+      Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "tests:#{tenant.id}")
+      view |> element("button", "History") |> render_click()
+
+      view
+      |> element("button[phx-click='toggle_expand'][phx-value-version-id='#{version.id}']")
+      |> render_click()
+
+      view
+      |> element("button[phx-click='restore_version'][phx-value-version-id='#{version.id}']")
+      |> render_click()
+
+      id = test.id
+      page = view.pid
+      assert_receive {:test_changed, _, ^id, %{origin: ^page}}, 2_000
+    end
+  end
+
   # A tenant's `disabled` is a super admin's switch. Replaying it from a
   # version let a tenant admin re-enable a tenant a super admin had disabled.
   describe "restoring a tenant version" do

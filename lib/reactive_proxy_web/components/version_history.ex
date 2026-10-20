@@ -477,8 +477,15 @@ defmodule ReactiveProxyWeb.Components.VersionHistory do
             do: Keyword.put(auth_opts, :tenant, tenant_id),
             else: auth_opts
 
+        # The page restoring it is the change's origin (`Changes.Meta`), so a
+        # live Tests or Pipelines list does not mark its own restore as
+        # someone else's change. A component runs in its LiveView's process.
         resource
-        |> Ash.Changeset.for_update(:update, params, update_opts)
+        |> Ash.Changeset.for_update(
+          :update,
+          params,
+          Keyword.put(update_opts, :context, %{change_origin: self()})
+        )
         |> Ash.update(update_opts)
 
       {:error, error} ->

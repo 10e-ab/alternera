@@ -204,6 +204,20 @@ defmodule ReactiveProxyWeb.ListChangesTest do
 
       assert classified.toasts == ["You (assistant) deleted 'orders'"]
     end
+
+    test "a person's own name keeps its case in a toast" do
+      classified =
+        batch([{:tests_deleted, "t", ["a"], meta(actor_name: "tenant_admin")}])
+        |> ListChanges.classify(
+          self: self(),
+          user_id: "anna",
+          on_page: MapSet.new(),
+          was_on_page: MapSet.new(["a"]),
+          noun: "test"
+        )
+
+      assert classified.toasts == ["tenant_admin deleted 'orders'"]
+    end
   end
 
   describe "tree_paths/2" do
