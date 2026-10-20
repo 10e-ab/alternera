@@ -636,7 +636,10 @@ settings refresh plus one sweep on another node, which the partitions
 created ahead of the flip cover. The expiry checkers
 make no such exception. `CertificateExpiryChecker` reads every tenant, and
 the `disabled == false` in `ApiKeyExpiryChecker` is the key's own flag, not
-the tenant's.
+the tenant's. The one exception there is the assistant's conversation keys
+(`conversation_id` set): they live 24 hours and are renewed by the next
+turn, so `expiring_keys/2` leaves them out and the next run retires a
+warning raised for one.
 
 === Roles and policies
 
