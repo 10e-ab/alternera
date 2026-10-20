@@ -113,6 +113,9 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     omit_blank(b.pushed)) writes the key only when it has a value),
     map(list, fn) (nil drops the element), merge(a, b, ...) (a new
     object, a's keys first; later values win, objects merged deep),
+    fail(type, message, status) (ends the script and fails the step with
+    that error, as a Fail step does: a catch or On error matches its type
+    and can answer with its status; nil type is failed),
     json.null, json.decode,
     json.encode (json.encode(v, {omit_nulls = "none" | "objects" |
     "arrays" | "all", omit_empty = true}) leaves nulls and empty

@@ -164,7 +164,7 @@ defmodule ReactiveProxy.Plugins.Script.Starter do
   # the standard ones a user may still want after editing.
   @reserved MapSet.new(
               @keywords ++
-                ~w(req res vars body input output payload content_type obj arr map merge blank omit_blank stream head tail each json xml string table math utf8 coroutine type pairs
+                ~w(req res vars body input output payload content_type obj arr map merge blank omit_blank fail stream head tail each json xml string table math utf8 coroutine type pairs
                    ipairs next select tostring tonumber error assert pcall xpcall rawget
                    rawset rawequal rawlen setmetatable getmetatable unpack _G _ENV)
             )
