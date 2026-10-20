@@ -9084,9 +9084,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   # The response a response cache waits for (spec 062 S3), stored once it
   # went to the client whole: the upstream's head, its body as it came
-  # (before the response steps) and its trailers. A response the steps
-  # replaced, or one that did not reach the client, is not kept; the
-  # caller's `after` gives the fill up (`Runner.abandon_response_fills/1`).
+  # (before the response steps) and its trailers. The copy is always the
+  # upstream's: After runs again on every hit (A1), so what its steps
+  # block or redact is blocked or redacted on a hit too. A response a
+  # step answered in place of (a stop), or one that did not reach the
+  # client, is not kept; the caller's `after` gives the fill up
+  # (`Runner.abandon_response_fills/1`).
   defp keep_cached_response(%{cache_upstream_head: head} = parsed, result, body, conn)
        when not is_tuple(result) or elem(result, 0) != :error do
     if Runner.stop(exchange_of(parsed)) == nil do

@@ -179,6 +179,17 @@ defmodule ReactiveProxy.Pipelines.ResponseCacheTest do
     refute Map.has_key?(request2, :pipeline_result)
   end
 
+  test "a container's body limit never raises the tenant's (Q11)" do
+    tenant = ReactiveProxy.TestHelpers.create_tenant(%{cache_max_body_bytes: 3})
+    p = pipeline(tenant.id, %{"limits" => %{"max_body_bytes" => 1_000}})
+    {request, _} = request_side(p)
+    result = Runner.run_response([p], response(), Runner.exchange(request))
+    [fill] = Runner.response_fills(result.exchange)
+
+    assert ResponseFill.store(fill, %{status: 200, headers: [], body: "four", trailers: []}) ==
+             {:bypass, "too_large"}
+  end
+
   test "a dry run looks up and never fills", %{tenant: t} do
     p = pipeline(t)
     {request, [applied]} = request_side(p, Map.put(@request, :pipeline_dry_run, true))

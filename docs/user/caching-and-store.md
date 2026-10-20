@@ -198,7 +198,11 @@ response. Continue cannot be cached.
   response.
 * The cache keeps entries for its own lifetime: it does not read
   `Cache-Control`, `Vary` or `Expires`, and it never serves an expired
-  entry.
+  entry. The key decides who shares an entry: a response that differs
+  by a cookie or by `Accept-Language` needs that header in the key
+  (`${header.Cookie}`), and a response that must not be shared at all
+  (`Cache-Control: private` or `no-store`) belongs outside the cache, or
+  under a **Store when** condition that excludes it.
 
 Whatever the response cache does not keep reaches the client unchanged.
 In this version the response cache keeps responses whose body the

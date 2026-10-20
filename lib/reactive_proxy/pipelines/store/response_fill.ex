@@ -17,7 +17,12 @@ defmodule ReactiveProxy.Pipelines.Store.ResponseFill do
   In this slice the body is kept in memory, inline; a body the door
   spooled to a file is read when it is within the limits. Keeping large
   bodies on disk and serving them as a stream come with the streamed
-  bodies (S4).
+  bodies (S4). The trailers are stored but a hit does not send them yet
+  (`Runner`'s `hit_answer/2` answers with status, headers and body): a
+  hit of a response that had trailers comes without them until then.
+
+  A container's own `max_body_bytes` never raises the tenant's
+  `cache_max_body_bytes` (Q11): the smaller of the two applies.
   """
 
   require Logger
@@ -91,9 +96,11 @@ defmodule ReactiveProxy.Pipelines.Store.ResponseFill do
   end
 
   defp max_body_bytes(fill) do
+    tenant_cap = Settings.store_settings(fill.tenant).cache_max_body_bytes
+
     case Map.get(fill.limits || %{}, "max_body_bytes") do
-      limit when is_integer(limit) -> limit
-      _none -> Settings.store_settings(fill.tenant).cache_max_body_bytes
+      limit when is_integer(limit) -> min(limit, tenant_cap)
+      _none -> tenant_cap
     end
   end
 
