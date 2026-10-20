@@ -1546,7 +1546,10 @@ demands the body.
 
 A step that makes the body larger than the cap fails `body_too_large`
 too in a pipeline that refuses; in one that bypasses its change is
-undone and the original body goes on.
+undone and the original body goes on. Either way the step has already
+run when this is found: what it wrote to the exchange (the body, a
+header, a variable) is dropped, but a call it made to another service
+has happened.
 
 A message without a body is not refused: a request without one, a HEAD
 response, a 204 or a 304. Its body steps are skipped, a Respond or Fail
