@@ -40,6 +40,13 @@ defmodule ReactiveProxyWeb.Assistant.MarkdownTest do
     assert out =~ ">the monitor</a>"
   end
 
+  test "a link to a user guide heading keeps its fragment" do
+    out = html("See [the palette](app:/docs/getting-started#the-command-palette).")
+
+    assert out =~
+             ~s(<a href="/docs/getting-started#the-command-palette" data-phx-link="redirect")
+  end
+
   test "a refused app: link or an external link stays the markdown the agent wrote" do
     out = html("Not [admin](app:/admin) or [a site](https://example.com) or https://bare.example")
 

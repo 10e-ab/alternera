@@ -177,6 +177,10 @@ defmodule ReactiveProxyWeb.UserDocs do
   def search_index(:pro), do: @search_index
   def search_index(:free), do: @free_search_index
 
+  @doc "The slugs of the pages gated as a whole (`licensed:`), which the Free edition leaves out."
+  @spec gated_slugs() :: [String.t()]
+  def gated_slugs, do: @gated_slugs
+
   @doc "The release this build is: `version:` in `mix.exs`."
   @spec app_version() :: String.t()
   def app_version, do: to_string(Application.spec(:reactive_proxy, :vsn))

@@ -20,7 +20,10 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
 
   The agent may link to fewer screens and with more parameters than the
   guide: only the monitor, search, the pipelines and tests lists and
-  editors, and its own tenant's page; with each page's selection
+  editors, its own tenant's page, and a page of the user guide, optionally
+  at one of its headings (`/docs/<slug>#<anchor>`, the only link that may
+  carry a fragment; page and heading must be ones this installation's
+  edition shows, `ReactiveProxyWeb.UserDocs.edition/0`); with each page's selection
   parameters (`@agent_params`), whose values must be id-like, and on the
   monitor and Search four list filters (`url`, `status`, `methods[]`,
   `time_range`), each checked by its own rule. It never
@@ -30,7 +33,11 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
 
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
 
+  alias ReactiveProxyWeb.UserDocs
+  alias ReactiveProxyWeb.UserDocs.Page
+
   alias ReactiveProxyWeb.{
+    DocsLive,
     PipelinesLive,
     ProxyMonitorLive,
     SearchLive,
@@ -102,7 +109,10 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
     {PipelinesLive.Index, :edit} => ~w(step),
     {TestsLive, :index} => ~w(tests_row_expanded),
     {TestsLive, :edit} => [],
-    {TenantShowLive, :show} => ~w(group)
+    {TenantShowLive, :show} => ~w(group),
+    # A page of the user guide; its heading goes in the fragment, see
+    # guide_fragment/2.
+    {DocsLive, :show} => []
   }
 
   @id_like ~r/\A[\w:.\-]{1,80}\z/u
@@ -232,14 +242,15 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   def agent_link("app:" <> href, tenant_id)
       when is_binary(tenant_id) and byte_size(href) <= @max_href do
     with true <- String.starts_with?(href, "/"),
-         %URI{scheme: nil, host: nil, userinfo: nil, fragment: nil} <- URI.parse(href),
+         %URI{scheme: nil, host: nil, userinfo: nil, fragment: fragment} <- URI.parse(href),
          {:ok, route} <- resolve(href, tenant_id: tenant_id),
          true <- valid_text?(route),
          {:ok, extra} <- Map.fetch(@agent_params, {route.module, route.action}),
          true <- own_tenant?(route, tenant_id),
          [] <- query_problems(route.module, route.query, extra),
-         true <- unique_keys?(route.query) do
-      {:ok, build(route.path, route.query)}
+         true <- unique_keys?(route.query),
+         {:ok, fragment} <- guide_fragment(route, fragment) do
+      {:ok, build(route.path, route.query) <> fragment}
     else
       _ -> :error
     end
@@ -269,6 +280,33 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   end
 
   defp id?(value), do: is_binary(value) and String.valid?(value) and Regex.match?(@id_like, value)
+
+  # Only a user-guide page takes a fragment, and the page and the heading it
+  # names must be ones this edition shows: a gated page or section of the
+  # Free edition, or a heading the page does not have, stays text. The
+  # page's `DocsHash` hook scrolls to the heading once it has mounted.
+  defp guide_fragment(%{module: DocsLive, path_params: %{"slug" => slug}}, fragment) do
+    edition = UserDocs.edition()
+
+    with {:ok, page} <- UserDocs.fetch(slug),
+         true <- Page.visible?(page, edition) do
+      # The fragment as written may be percent-encoded (a heading id keeps
+      # its non-ASCII letters); the link carries the id as the page has it.
+      anchor = fragment && URI.decode(fragment)
+
+      cond do
+        anchor in [nil, ""] -> {:ok, ""}
+        not String.valid?(anchor) -> :error
+        Enum.any?(Page.toc(page, edition), &(elem(&1, 1) == anchor)) -> {:ok, "#" <> anchor}
+        true -> :error
+      end
+    else
+      _ -> :error
+    end
+  end
+
+  defp guide_fragment(_route, nil), do: {:ok, ""}
+  defp guide_fragment(_route, _fragment), do: :error
 
   # The tenant page only for the conversation's own tenant.
   defp own_tenant?(%{module: TenantShowLive, path_params: %{"id" => id}}, tenant_id),

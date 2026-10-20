@@ -1293,6 +1293,37 @@ defmodule ReactiveProxy.Mcp do
       description "Apply an import from a file. Mode: create_only, update_existing, or overwrite_all."
     end
 
+    # User guide tools
+    tool :list_user_docs, ReactiveProxy.Mcp.UserGuideTools, :list_user_docs do
+      description """
+      List the pages of the in-app user guide (/docs): slug, title, guide group (e.g.
+      "Traffic control") and a one-line summary; group narrows the list to one group. Read
+      the guide before answering how the proxy or one of its screens works. A page with
+      licensed set describes a feature that needs a licence.
+      """
+    end
+
+    tool :get_user_doc, ReactiveProxy.Mcp.UserGuideTools, :get_user_doc do
+      description """
+      Read one page of the user guide as Markdown, or only one heading's section of it
+      (section = the heading's anchor or text). A long page is cut at whole sections:
+      truncated is true and omitted_sections names the anchors to ask for next. A first
+      section too long on its own is clipped: clipped names it (anchor nil = the
+      introduction) with omitted_chars, and the same call with offset = clipped.next_offset
+      reads on from there. headings
+      lists the page's h2/h3 (gated = needs a licence). A link to other-page.md#anchor is
+      another page (slug other-page, section anchor); an app:/... link opens that screen
+      of the application.
+      """
+    end
+
+    tool :search_user_docs, ReactiveProxy.Mcp.UserGuideTools, :search_user_docs do
+      description """
+      Search the user guide for pages and headings that match the query, best first, each
+      with a snippet. Read a hit with get_user_doc (slug, section = section_anchor).
+      """
+    end
+
     tool :assistant_permission, ReactiveProxy.Mcp.AssistantTools, :assistant_permission do
       description """
       The assistant's permission prompt: asks the user in the sidebar whether the
@@ -1326,5 +1357,6 @@ defmodule ReactiveProxy.Mcp do
     resource ReactiveProxy.Mcp.MetricsTools
     resource ReactiveProxy.Mcp.VersionTools
     resource ReactiveProxy.Mcp.AssistantTools
+    resource ReactiveProxy.Mcp.UserGuideTools
   end
 end

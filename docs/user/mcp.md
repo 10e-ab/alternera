@@ -128,6 +128,7 @@ The full list, with every argument, is generated from the code on
 | Reverse proxy             | `list_reverse_sites`, `create_reverse_site`, `upload_server_certificate`         | Reads any role; writes `tenant_admin`        |
 | Version history, export and import | `list_test_versions`, `compare_versions`, `export_all`, `import_apply`  | Any tenant role; `import_apply` `tenant_admin` |
 | Observability and metrics | `search_websocket_sessions`, `search_inbound_connections`, `get_pool_stats`, `list_notifications` | Any tenant role                |
+| User guide                | `list_user_docs`, `search_user_docs`, `get_user_doc`                             | Any tenant role                              |
 | Installation admin        | `search_users`, `create_user`, `list_tenants`, `create_tenant`, `delete_tenant`  | `super_admin`                                |
 
 `log_viewer` reads; `test_admin` also writes tests and variables;

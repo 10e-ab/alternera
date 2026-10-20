@@ -28,4 +28,11 @@ defmodule ReactiveProxy.Assistant.PageContextLinksTest do
       assert prompt =~ "exchange_id=<id>"
     end
   end
+
+  test "points the agent at the user guide at every level" do
+    for level <- [:config_only, :masked, :unmasked] do
+      assert prompt(level) =~ "read the user guide first (search_user_docs"
+      assert prompt(level) =~ "[text](app:/docs/<slug>#<anchor>)"
+    end
+  end
 end

@@ -179,7 +179,9 @@ with `scripts/assistant_spike.sh`:
   user is (tenant, page, selected ids, the open test review item — never
   rendered content), the
   tenant's data-access level, how to change a pipeline through its shared
-  draft, and whether the agent has file tools.
+  draft, to look a "how do I" answer up in the user guide
+  (`search_user_docs`, `get_user_doc`), and whether the agent has file
+  tools.
 
 The environment is an allowlist (`Agent.Claude.env/2`): everything of the
 proxy's own environment but `PATH`, `HOME`, `USER`, `LANG`, `LC_*`,
@@ -351,7 +353,7 @@ For a conversation key `ToolScope` is an allowlist, since the agent's proxy
 tools run without a permission card: every MCP tool is in exactly one of
 `offered/0` (configuration work at the user's role, with
 `preview_editing_draft_outcomes`, a draft's preview that shows no
-recorded value), `traffic_tools/0` (offered at `:masked` and
+recorded value, and the user-guide tools, which read no tenant data), `traffic_tools/0` (offered at `:masked` and
 `:unmasked`, `preview_editing_draft` and `get_review_item` among them) and `never_for_assistant/0`, and a
 tool in none is not offered at all; `tool_scope_test.exs` fails until a
 new tool is classified, and a source scan fails for a tool that puts a
@@ -417,8 +419,9 @@ is fetched. A link `AppLinks.agent_link/2` accepts becomes an in-app link
 link, external URLs included, stays the markdown the agent wrote. The
 streamed text of a turn in progress stays plain until the row arrives. A link is accepted when its path
 resolves in the router to one of the screens in `@agent_params` (the
-monitor, search, the pipelines and tests lists and editors, and the
-conversation's own tenant page, `{tenant}` resolving to it), its tab
+monitor, search, the pipelines and tests lists and editors, the
+conversation's own tenant page, `{tenant}` resolving to it, and a page of
+the user guide), its tab
 parameter names a tab of that page, and every other parameter is one that
 page reads (`id`, `http_expanded`, `exchange_id`, `search_expanded`,
 `pipelines_row_expanded`, `tests_row_expanded`, `step`, `group`) with an
@@ -430,7 +433,13 @@ joined by `|` as `QueryBuilder.apply_status_filter/2` reads them;
 that form, and Search drops a comma-separated string); and `time_range`, a
 value of `FilterHelpers.time_range_options/0` but `custom`, which needs
 dates. Header, body and query-parameter filters stay out: their values
-are patterns over recorded content. A host, a fragment, a repeated
+are patterns over recorded content. A user-guide link,
+`app:/docs/<slug>`, is the one that may carry a fragment, the id of one of
+the page's headings: `AppLinks.guide_fragment/2` accepts it only when
+`UserDocs.fetch/1` finds the page and `Page.visible?/2` and `Page.toc/2`
+show the page and the heading in `UserDocs.edition/0`, so a gated page or
+section of the Free edition stays text. The page's `DocsHash` hook scrolls
+to the heading after the live navigation. A host, any other fragment, a repeated
 parameter other than `methods[]`, Admin, the user's
 own settings, the Observatory or another tenant's page leave it as text.
 The path is rebuilt from the parsed parts. The route-and-tab table is

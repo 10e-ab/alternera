@@ -94,6 +94,8 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
     {rendered, {toc, _mermaid_count}} = walk(ast, {[], 0}, ctx)
     toc = toc |> Enum.reverse() |> gate_nested()
     gated_ids = for {_level, id, _text, true} <- toc, into: MapSet.new(), do: id
+    check_link_forms!(source, body)
+    chunks = markdown_chunks(source, body, toc)
 
     %Page{
       slug: slug,
@@ -107,9 +109,107 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
       html: Html.to_html(rendered),
       free_html: free_html(rendered, gated_ids, licensed),
       toc: toc,
-      sections: search_entries(slug, meta["title"], ast)
+      sections: search_entries(slug, meta["title"], ast),
+      chunks: chunks
     }
   end
+
+  # ── Markdown chunks ──────────────────────────────────────────────────
+
+  # The page's Markdown cut at every h2/h3 line, for the MCP tools that
+  # read the guide (`ReactiveProxy.Mcp.UserGuideTools`): the text before
+  # the first heading, then one chunk per heading up to the next h2/h3.
+  # A `#` line inside a fenced code block is a shell comment, not a
+  # heading, so fences are tracked: a fence closes only on the character
+  # that opened it, at least as long, at any indent (a fence inside a list
+  # item is indented). Ids and the gated flag come from the toc, zipped in
+  # document order, so a chunk's anchor is the heading id /docs links to.
+  # Each pair is checked, level and text, so a heading the line scan and
+  # EarmarkParser read differently fails the build rather than shift every
+  # later section onto the wrong anchor.
+  defp markdown_chunks(source, body, toc) do
+    {chunks, current, _fence} =
+      body
+      |> String.split("\n")
+      |> Enum.reduce({[], {nil, []}, nil}, fn line, {done, {heading, lines} = current, fence} ->
+        case {fence, Regex.run(~r/\A\s*(`{3,}|~{3,})(.*)\z/, line)} do
+          {nil, [_, marks, _info]} ->
+            {done, {heading, [line | lines]}, marks}
+
+          {open, [_, marks, rest]} when is_binary(open) ->
+            closes? =
+              String.first(marks) == String.first(open) and
+                byte_size(marks) >= byte_size(open) and String.trim(rest) == ""
+
+            {done, {heading, [line | lines]}, if(closes?, do: nil, else: open)}
+
+          {nil, nil} ->
+            case Regex.run(~r/\A(\#{2,3})\s+(.*?)\s*\z/, line) do
+              [_, hashes, text] -> {[current | done], {{byte_size(hashes), text}, [line]}, nil}
+              nil -> {done, {heading, [line | lines]}, nil}
+            end
+
+          {open, nil} ->
+            {done, {heading, [line | lines]}, open}
+        end
+      end)
+
+    [{nil, intro} | headed] = Enum.reverse([current | chunks])
+
+    if length(headed) != length(toc) do
+      raise ArgumentError,
+            "#{source}: found #{length(headed)} h2/h3 lines but EarmarkParser found " <>
+              "#{length(toc)} headings; write headings as `## Text` at the start of a line"
+    end
+
+    first = %{anchor: nil, level: 1, heading: nil, gated?: false, markdown: chunk_text(intro)}
+
+    rest =
+      Enum.zip_with(headed, toc, fn {{line_level, line_text}, lines}, {level, id, text, gated?} ->
+        check_chunk_heading!(source, {line_level, line_text}, {level, text})
+        %{anchor: id, level: level, heading: text, gated?: gated?, markdown: chunk_text(lines)}
+      end)
+
+    [first | rest]
+  end
+
+  defp check_chunk_heading!(source, {line_level, line_text}, {level, text}) do
+    line_text = String.replace(line_text, ~r/\s*\[pro\]\z/i, "")
+
+    unless line_level == level and slugify(line_text) == slugify(text) do
+      raise ArgumentError,
+            "#{source}: the heading line #{inspect(line_text)} does not match EarmarkParser's " <>
+              "heading #{inspect(text)}; a `#` line in a code block the line scan misread, " <>
+              "or a heading not written as `## Text`"
+    end
+  end
+
+  # The Free edition's Markdown is unlinked by a pattern over inline links
+  # (unlink_gated_markdown/4), so a link to another page of the guide
+  # (`page.md`) or to a heading (`#anchor`) is written in that one form: a
+  # reference-style definition, a link title or an angle-bracketed target
+  # would carry a link the pattern cannot see. Links elsewhere (app:, other
+  # sites) are never unlinked and may use any form.
+  @guide_target ~S"(?:[a-z0-9-]+\.md(?:#[^)\s>]*)?|#[^)\s>]+)"
+
+  defp check_link_forms!(source, body) do
+    forms = [
+      {~r/^ {0,3}\[[^\]\n]+\]:\s*<?#{@guide_target}/m, "a reference-style link definition"},
+      {~r/\]\(<#{@guide_target}>/, "a link target in angle brackets"},
+      {~r/\]\(#{@guide_target}\s+["'(]/, "a link title"}
+    ]
+
+    for {pattern, form} <- forms, match = Regex.run(pattern, body) do
+      raise ArgumentError,
+            "#{source}: #{form} (#{inspect(hd(match))}) is not supported in the user guide; " <>
+              "write links inline as [text](target)"
+    end
+
+    :ok
+  end
+
+  defp chunk_text(reversed_lines),
+    do: reversed_lines |> Enum.reverse() |> Enum.join("\n") |> String.trim()
 
   # ── gated sections ───────────────────────────────────────────────────
 
@@ -158,8 +258,9 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
   @doc """
   Unlinks, in the page's Free-edition rendering, every link whose target
   the Free edition hides: `gated_hrefs` are `/docs/slug#anchor` links into
-  gated sections of any page, `gated_slugs` the pages gated as a whole.
-  The link's text stays. Called from `ReactiveProxyWeb.UserDocs` once
+  gated sections of any page, `gated_slugs` the pages gated as a whole,
+  and a same-page `#anchor` link to one of the page's own gated sections
+  goes too. The link's text stays. Called from `ReactiveProxyWeb.UserDocs` once
   every page is built, since the targets span the whole guide. A page with
   no such link keeps `free_html` as it was.
   """
@@ -167,18 +268,51 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
   def unlink_gated(%Page{licensed: licensed} = page, _slugs, _hrefs) when not is_nil(licensed),
     do: page
 
-  def unlink_gated(%Page{} = page, [], []), do: page
-
   def unlink_gated(%Page{} = page, gated_slugs, gated_hrefs) do
+    case for({_level, id, _text, true} <- page.toc, do: "#" <> id) do
+      [] when gated_slugs == [] and gated_hrefs == [] -> page
+      own_anchors -> unlink_gated(page, gated_slugs, gated_hrefs, own_anchors)
+    end
+  end
+
+  defp unlink_gated(page, gated_slugs, gated_hrefs, own_anchors) do
     targets =
       Enum.map(gated_slugs, &(Regex.escape("/docs/#{&1}") <> ~S|(?:#[^"]*)?|)) ++
-        Enum.map(gated_hrefs, &Regex.escape/1)
+        Enum.map(gated_hrefs ++ own_anchors, &Regex.escape/1)
 
     pattern = ~r|<a href="(?:#{Enum.join(targets, "|")})"[^>]*>(.*?)</a>|s
     html = page.free_html || page.html
     unlinked = Regex.replace(pattern, html, "\\1")
+    page = if unlinked == page.html, do: page, else: %{page | free_html: unlinked}
 
-    if unlinked == page.html, do: page, else: %{page | free_html: unlinked}
+    free_chunks = unlink_gated_markdown(page.chunks, gated_slugs, gated_hrefs, own_anchors)
+    %{page | free_chunks: free_chunks}
+  end
+
+  # The same for the Markdown the MCP tools return: `[text](slug.md)`,
+  # `[text](slug.md#anchor)` or, on the page itself, `[text](#anchor)` to a
+  # hidden page or section becomes `text`. Only the chunks that changed are
+  # kept, by anchor (`Page.chunks/2` lays them over `chunks`), so a page with
+  # one such link does not carry its whole Markdown twice; `nil` when nothing
+  # changed, as with `free_html`. Link text may hold one level of brackets.
+  defp unlink_gated_markdown(chunks, gated_slugs, gated_hrefs, own_anchors) do
+    targets =
+      Enum.map(gated_slugs, &(Regex.escape("#{&1}.md") <> "(?:#[^)]*)?")) ++
+        Enum.map(gated_hrefs, fn "/docs/" <> href ->
+          [slug, anchor] = String.split(href, "#", parts: 2)
+          Regex.escape("#{slug}.md##{anchor}")
+        end) ++ Enum.map(own_anchors, &Regex.escape/1)
+
+    pattern = ~r/\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\((?:#{Enum.join(targets, "|")})\)/
+
+    changed =
+      for chunk <- chunks,
+          unlinked = Regex.replace(pattern, chunk.markdown, "\\1"),
+          unlinked != chunk.markdown,
+          into: %{},
+          do: {chunk.anchor, unlinked}
+
+    if changed == %{}, do: nil, else: changed
   end
 
   # ── front matter ─────────────────────────────────────────────────────
@@ -341,10 +475,12 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
 
   # Headings: stable ids for deep links, collected into the table of
   # contents. A trailing `[pro]` marks a gated section: it becomes a badge
-  # and is dropped from the id and the toc text.
+  # and is dropped from the id and the toc text. A repeated heading gets
+  # GitHub's `-1`, `-2` suffix (unique_id/2), so every section has its own
+  # anchor.
   defp transform_node({tag, atts, children, meta}, {toc, n}, _ctx) when tag in ~w(h2 h3) do
     {children, text, pro?} = strip_pro_marker(children)
-    id = slugify(text)
+    id = unique_id(slugify(text), Enum.map(toc, &elem(&1, 1)))
     level = if tag == "h2", do: 2, else: 3
 
     children =
@@ -510,6 +646,19 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
     |> String.replace(~r/\s/, "-")
   end
 
+  # GitHub's rule for a repeated heading: the second `test` is `test-1`, the
+  # third `test-2`. The toc and the search entries both call this in
+  # document order, so they agree.
+  defp unique_id(id, taken) do
+    if id in taken do
+      Stream.iterate(1, &(&1 + 1))
+      |> Stream.map(&"#{id}-#{&1}")
+      |> Enum.find(&(&1 not in taken))
+    else
+      id
+    end
+  end
+
   # ── search entries ───────────────────────────────────────────────────
 
   # One entry for the page (the text before the first heading) and one per
@@ -528,9 +677,11 @@ defmodule ReactiveProxyWeb.UserDocs.Builder do
           gate = if gate && level <= gate, do: nil, else: gate
           gate = if marked?, do: level, else: gate
 
+          taken = for entry <- [current | done], entry.anchor, do: entry.anchor
+
           entry = %{
             slug: slug,
-            anchor: slugify(text),
+            anchor: unique_id(slugify(text), taken),
             title: title,
             heading: text,
             text: [],

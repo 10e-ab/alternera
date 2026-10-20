@@ -151,6 +151,9 @@ defmodule ReactiveProxy.Assistant.PageContext do
       "You are the assistant in the sidebar of this reactive proxy's web UI" <>
         if(opts[:user_name], do: ", working with #{opts[:user_name]}.", else: "."),
       "The proxy's tools are the mcp__reactive_proxy__* tools; they act at the user's role in the tenant above.",
+      "When the user asks how the proxy or one of its screens works, or how to do something in it, " <>
+        "read the user guide first (search_user_docs, then get_user_doc for the section), answer " <>
+        "from it rather than from memory, and link the section you used.",
       "To change a pipeline, join its draft with join_editing_session (document_id = the pipeline id), " <>
         "apply operations with apply_editing_ops, check what the draft does with preview_editing_draft " <>
         "(or preview_editing_draft_outcomes when you may not read traffic), and save with " <>
@@ -200,7 +203,10 @@ defmodule ReactiveProxy.Assistant.PageContext do
           "a test [text](app:/tests/<test id>/edit)",
           "a settings group [text](app:/tenants/{tenant}?tenants_tab=settings&group=<group>), " <>
             "the groups: basic, masking, redaction, proxy, file_storage, rate_limits, pool_tuning, " <>
-            "storage_tuning, monitor, tree_views, testing"
+            "storage_tuning, monitor, tree_views, testing",
+          "a page of the user guide [text](app:/docs/<slug>), at one heading " <>
+            "[text](app:/docs/<slug>#<anchor>), with the slug and anchor list_user_docs, " <>
+            "search_user_docs or get_user_doc gave you"
         ]
 
     "When you talk about something the user can open, link to it with a markdown link whose " <>
