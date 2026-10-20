@@ -521,4 +521,30 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
       end
     end
   end
+
+  test "a Rewrite's headers list its set ones, with what it adds, modifies and removes" do
+    doc =
+      render_steps([
+        %{
+          plugin: "rewrite",
+          outcome: :applied,
+          summary: %{
+            rewrites: [
+              %{
+                "type" => "headers",
+                "set" => %{"client-request-id" => "c-1"},
+                "add" => %{"x-added" => "a"},
+                "remove" => ["server"]
+              }
+            ]
+          }
+        }
+      ])
+
+    shown = text(doc, "#steps-1")
+    assert shown =~ "= Set:"
+    assert shown =~ "client-request-id: c-1"
+    assert shown =~ "x-added: a"
+    assert shown =~ "server"
+  end
 end

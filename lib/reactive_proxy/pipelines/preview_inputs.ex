@@ -34,6 +34,29 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
   `outer.<name>`, carrying its name under `:outer`, and `values/2`
   puts it back under that key (typed over too); `start` leaves them out,
   as only the pipelines inside write them.
+
+  A third list, `final`, is what the exchange ended with on the recording:
+  the last variables snapshot of every pipeline that ran, this one
+  included, in the order they ran then. The editor's Outputs block sets it
+  beside what the preview ends with; it is never put in. The wrapper
+  parameters' values are listed in it as in `inner`.
+
+  `outer` are the pipelines placed before this one (outermost first), as
+  stored now (the executions' `:pipeline`): the preview runs their
+  response side after this pipeline's (`Preview`'s `:outer`), so the
+  editor shows what they do on the way out.
+
+  Each input in `start` and `inner` carries `by`, the name of the pipeline
+  whose recorded step it ended with (nil for one deleted since), so the
+  editor can say who set it.
+
+  `way_in` is what the outer pipelines' request side did, as recorded:
+  per pipeline, outermost first, its request-head step entries.
+
+  `marks` are the header marks the executions' steps recorded
+  (`StepVars.header_marks/1`): a variable a recorded step wrote from a
+  response header is masked as that header wherever the editor shows it,
+  in Inputs and Outputs alike.
   """
 
   require Ash.Query
@@ -44,6 +67,7 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
   alias ReactiveProxy.Pipelines.Declarations
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.PipelineExecution
+  alias ReactiveProxy.Pipelines.StepVars
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Proxy.TrafficQuery
 
@@ -52,11 +76,20 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
           required(:name) => String.t(),
           required(:value) => term(),
           required(:state) => state(),
-          optional(:outer) => String.t() | nil
+          optional(:outer) => String.t() | nil,
+          optional(:by) => String.t() | nil
         }
-  @type t :: %{start: [input()], inner: [input()], ran?: boolean()}
+  @type t :: %{
+          start: [input()],
+          inner: [input()],
+          final: [input()],
+          outer: [map()],
+          way_in: [%{id: String.t(), name: String.t() | nil, steps: [map()]}],
+          marks: %{String.t() => String.t()},
+          ran?: boolean()
+        }
 
-  @empty %{start: [], inner: [], ran?: false}
+  @empty %{start: [], inner: [], final: [], outer: [], way_in: [], marks: %{}, ran?: false}
   @outer Location.outer_key()
   # A step entry's later phases, which hold entries of their own.
   @phase_keys ~w(request_body response response_body)
@@ -304,10 +337,10 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
 
     own_keys = MapSet.new(own, &execution_key/1)
 
-    writes =
-      (own ++ others)
-      |> recorded_writes()
-      |> Enum.reject(&MapSet.member?(own_keys, &1.execution))
+    # Every pipeline's, this one's too: the last is what the exchange ended
+    # with (`final`).
+    all_writes = recorded_writes(own ++ others)
+    writes = Enum.reject(all_writes, &MapSet.member?(own_keys, &1.execution))
 
     # Today's places as numbers (`time/1` reverses them on the response
     # side): numbers sort before `:infinity`, so a pipeline with no
@@ -322,17 +355,70 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
 
     outer? = fn write -> Map.fetch!(place, write.execution) < own_place end
 
-    start =
-      writes
-      |> Enum.filter(&(outer?.(&1) and &1.phase in [:request, :request_body]))
-      |> applied(place)
+    start_writes =
+      Enum.filter(writes, &(outer?.(&1) and &1.phase in [:request, :request_body]))
 
-    inner =
-      writes
-      |> Enum.reject(outer?)
-      |> applied(place)
+    inner_writes = Enum.reject(writes, outer?)
+    names = Map.new(executions, &{execution_key(&1), pipeline_name(&1)})
 
-    %{start: inputs(Map.delete(start, @outer)), inner: inputs(inner), ran?: own != []}
+    %{
+      start:
+        inputs(
+          start_writes |> applied(place) |> Map.delete(@outer),
+          writers(start_writes, place, names)
+        ),
+      inner: inputs(applied(inner_writes, place), writers(inner_writes, place, names)),
+      final: inputs(final_vars(all_writes)),
+      outer: outer_pipelines(keyed, index, own_place),
+      way_in: way_in(keyed, index, own_place),
+      # The summaries, not the executions: `header_marks/1` passes structs by.
+      marks: executions |> Enum.map(&Map.get(&1, :summary)) |> StepVars.header_marks(),
+      ran?: own != []
+    }
+  end
+
+  # The pipelines placed before this one today, outermost first, each once,
+  # as the executions loaded them; one deleted since (no pipeline) is left
+  # out.
+  defp outer_pipelines(keyed, index, own_place) do
+    keyed
+    |> outer_executions(index, own_place)
+    |> Enum.map(&Map.get(&1, :pipeline))
+    |> Enum.filter(&(is_map(&1) and Map.get(&1, :id) != nil))
+    |> Enum.uniq_by(&to_string(Map.get(&1, :id)))
+  end
+
+  # The outer pipelines' request side as it was recorded, outermost first,
+  # the order it runs in: each one's step entries of the request head
+  # (`entry_phase/1`), as the executions view lists them.
+  defp way_in(keyed, index, own_place) do
+    keyed
+    |> outer_executions(index, own_place)
+    |> Enum.map(fn execution ->
+      %{
+        id: to_string(Map.get(execution, :pipeline_id)),
+        name: pipeline_name(execution),
+        steps: execution |> steps() |> Enum.filter(&(entry_phase(&1) == :request))
+      }
+    end)
+    |> Enum.uniq_by(& &1.id)
+  end
+
+  defp outer_executions(keyed, index, own_place) do
+    keyed
+    |> Enum.map(fn {key, execution} -> {Map.fetch!(index, key), execution} end)
+    |> Enum.filter(fn {place, _execution} -> place < own_place end)
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.map(&elem(&1, 1))
+  end
+
+  # The variables the exchange ended with on the recording: the last
+  # snapshot in the order the pipelines ran then (`recorded_writes/1`).
+  defp final_vars(writes) do
+    case List.last(writes) do
+      %{vars: %{} = vars} -> vars
+      nil -> %{}
+    end
   end
 
   # Every snapshot of the exchange, in the order it was recorded, as what
@@ -363,8 +449,41 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
   # place now): the value a later write gave wins.
   defp applied(writes, place) do
     writes
-    |> Enum.sort_by(&time(%{&1 | rank: Map.fetch!(place, &1.execution)}))
+    |> in_todays_order(place)
     |> Enum.reduce(%{}, &Map.merge(&2, &1.written))
+  end
+
+  defp in_todays_order(writes, place),
+    do: Enum.sort_by(writes, &time(%{&1 | rank: Map.fetch!(place, &1.execution)}))
+
+  # Who set each input, as `applied/2` applies the writes: input name
+  # (`outer.<name>` for an inner parameter's value) => the name of the
+  # pipeline whose write it ended with.
+  defp writers(writes, place, names) do
+    writes
+    |> in_todays_order(place)
+    |> Enum.reduce({%{}, %{}}, fn write, {by, wrapper} ->
+      name = Map.get(names, write.execution)
+
+      Enum.reduce(write.written, {by, wrapper}, fn
+        {@outer, %{} = values}, {by, wrapper} ->
+          changed = for {param, value} <- values, Map.get(wrapper, param) != value, do: param
+
+          {Enum.reduce(changed, by, &Map.put(&2, "outer.#{&1}", name)),
+           Map.merge(wrapper, values)}
+
+        {variable, _value}, {by, wrapper} ->
+          {Map.put(by, to_string(variable), name), wrapper}
+      end)
+    end)
+    |> elem(0)
+  end
+
+  defp pipeline_name(execution) do
+    case Map.get(execution, :pipeline) do
+      %{name: name} when is_binary(name) -> name
+      _none -> nil
+    end
   end
 
   defp execution_key(execution),
@@ -413,7 +532,8 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
 
   defp response_section?(_path), do: false
 
-  defp inputs(vars) do
+  # `by` (input name => pipeline name, `writers/3`) names who set each.
+  defp inputs(vars, by \\ %{}) do
     {wrapper, vars} = Map.pop(vars, @outer)
 
     variables =
@@ -421,7 +541,8 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
       |> Enum.map(fn {name, value} -> %{name: to_string(name), value: value, state: :ok} end)
       |> Enum.sort_by(& &1.name)
 
-    variables ++ wrapper_inputs(wrapper)
+    (variables ++ wrapper_inputs(wrapper))
+    |> Enum.map(&Map.put(&1, :by, Map.get(by, &1.name)))
   end
 
   # One input per value written to an inner parameter, `outer.<name>`;
@@ -457,7 +578,9 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
   @spec with_states(t(), String.t() | nil) :: t()
   def with_states(inputs, tenant_id) do
     mark = fn list -> Enum.map(list, &Map.put(&1, :state, state(&1, tenant_id))) end
+
     %{inputs | start: mark.(inputs.start), inner: mark.(inputs.inner)}
+    |> Map.put(:final, mark.(Map.get(inputs, :final, [])))
   end
 
   @probe "probe"

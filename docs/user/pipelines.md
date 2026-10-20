@@ -264,12 +264,15 @@ shows in everyone's editor as it is made, without a reload.
   draft changes compared with the saved pipeline: each pipeline field,
   label and condition, and each step added, removed, moved, renamed or
   changed (a step's settings one by one), with the old and new value and
-  who made the change. It empties when the pipeline is saved.
+  who made the change. It empties when the pipeline is saved. Its
+  heading collapses the list; the browser remembers that, for the test
+  editor's list too.
 - **Activity.** The **Activity** panel lists the changes to the draft,
   who made them and when, and the saves, also when the pipeline was
   saved somewhere else. Repeated changes to the same thing by the same
   person are one line with a count, and the newest eight show until you
-  ask for all. It shows what changed and where, never a value.
+  ask for all. It shows what changed and where, never a value. Like
+  Changes in this draft, it collapses from its heading.
 
 When two people change the same field at the same moment, the later
 change wins, and the Activity panel shows both. Watch for "is typing…"
@@ -4030,7 +4033,14 @@ the preview, lists them:
   `pipeline.call` may pass a number instead, so declare the parameter
   with its type to preview it as a call passes it.
 
-The values come from the exchange's [pipeline
+Each value names the pipeline that set it (**set by**), the one whose
+recorded step it ended with. The box heading counts the values and the
+pipelines that set them. Like the [Outputs](#outputs) box, the box holds
+**Values** (the groups above) and, when pipelines ran outside this one,
+**On the way in**: one folded row per pipeline, outermost first, with its
+request side's steps as they ran on the recorded exchange (the versions
+of then, not today's), and **Open its editor**. Both collapse, and stay
+as you left them. The values come from the exchange's [pipeline
 executions](recording.md#the-pipeline-executions), where each step that
 writes a variable records the variables as they stood after it, and a
 Call step records the inputs it passed, after the defaults were filled. On an
@@ -4043,6 +4053,54 @@ is marked, and the recorded value is used. Changes apply to this preview
 only and are not saved; **Reset to the recorded values** drops them. A
 value masked for you runs as recorded and cannot be typed over. A value
 the recording redacted or cut short is listed and not used.
+
+### Outputs
+
+**Outputs to other pipelines**, at the bottom of the preview, is the
+other end of the Inputs box, drawn the same way: what this pipeline hands
+to the pipelines around it, then what they make of it
+[on the way out](#on-the-way-out). Its **Values** list what the exchange
+ends with once this pipeline, and the pipelines outside it on the way
+out, have run: **Inner
+parameters**, each as `outer.<name>`, the values the wrapper around
+this pipeline reads after its Continue, and **Variables**, what the
+pipelines after this one start with. A row this pipeline's own steps set
+or changed is marked **set here**; the others came in with the
+[inputs](#inputs-from-other-pipelines) and went through unchanged. Values
+are masked as a step's variables are.
+
+Beside each value, **Recorded** is what the exchange ended with when it
+went through: the last variables any pipeline recorded on it, every
+pipeline as it stood then, this one included. A value that is not the
+same on both sides, or that only one side has, is marked **differs**: a
+change in this draft that alters what the wrapper or the later pipelines
+get shows there. A recorded value the recording cut short or redacted is
+named and not compared. Values collapses, and stays as you left it.
+
+### On the way out
+
+A pipeline nested among others does not have the last word on the
+response: on its way back to the client, the pipelines outside it run
+their response side on it, a wrapper's After reading the
+[inner parameters](#inner-parameters) this pipeline wrote, say.
+**On the way out**, in the Outputs to other pipelines box, runs them as they are
+saved, from the innermost outward, on what this pipeline sends back, as
+traffic does: an answer this pipeline gives goes out through their After
+too, a failure looks for a catch and On error in them, and a wrapper
+checks its parameters at its Continue. Each pipeline is one folded row,
+its name, how its steps ended and their names; unfold it for the steps,
+and **Open its editor**. A Continue there is only its line, since what it
+hands over is the response itself, and a step's variables are only those
+it changed. Their steps that reach outside run dry. **What the client
+gets** compares the response this pipeline
+sends back with the one that leaves the last of them: status, headers
+and body.
+
+The pipelines are the ones that ran outside this one on the previewed
+exchange, placed by priority as for the
+[inputs](#inputs-from-other-pipelines); one disabled since is left out.
+The [Values](#outputs) show the variables after them. A preview run as
+a call has no way out: the caller gets the result.
 
 ### Steps
 

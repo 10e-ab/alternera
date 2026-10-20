@@ -71,7 +71,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
             "plugin" => "respond",
             "settings" => %{"status" => 200, "body" => "ok"}
           }
-        ]
+        ],
+        source_exchange_id: exchange.id
       })
 
     execution(tenant, exchange, wrapper, 0, [])
@@ -85,7 +86,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
     ])
 
     conn = log_in_user(conn, MaskingFixtures.member(tenant, :tenant_admin))
-    {:ok, conn: conn, wrapper: wrapper}
+    {:ok, conn: conn, wrapper: wrapper, endpoint: endpoint}
   end
 
   defp script(id, source, extra),
@@ -129,8 +130,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
     })
   end
 
-  defp open(ctx) do
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.wrapper.id}/edit")
+  defp open(ctx, pipeline \\ nil) do
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{(pipeline || ctx.wrapper).id}/edit")
     view
   end
 
@@ -174,5 +175,114 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
 
     assert has_element?(view, "#pipeline-var-read-visit[data-unset='false']")
     refute has_element?(view, "[id='pipeline-var-read-@wrapper']")
+  end
+
+  test "the Response section's outputs list what the exchange ends with", ctx do
+    view = open(ctx)
+
+    # The wrapper sets neither: both came in from the inner pipeline.
+    assert has_element?(
+             view,
+             "#pipeline-preview-output-outer-health[data-written='false']",
+             "outer.health"
+           )
+
+    assert has_element?(view, "#pipeline-preview-output-outer-health", "up")
+    assert has_element?(view, "#pipeline-preview-output-var-visit[data-written='false']", "v-1")
+    # The recording ended the same way: nothing differs.
+    refute has_element?(view, "#pipeline-preview-outputs-content [data-differs='true']")
+    refute render(view) =~ "@wrapper"
+  end
+
+  test "a wrapper parameter the pipeline's own step writes is marked set here", ctx do
+    view = open(ctx, ctx.endpoint)
+
+    assert has_element?(
+             view,
+             "#pipeline-preview-output-outer-health[data-written='true']",
+             "up"
+           )
+
+    # The recording ended with the inner pipeline's variable too, which
+    # this pipeline alone does not set.
+    assert has_element?(
+             view,
+             "#pipeline-preview-output-var-visit[data-differs='true'] [data-column='recorded']",
+             "v-1"
+           )
+
+    assert has_element?(
+             view,
+             "#pipeline-preview-output-var-visit [data-column='preview']",
+             "not set"
+           )
+  end
+
+  test "on the way out, the wrapper's After runs on the endpoint's answer", ctx do
+    view = open(ctx, ctx.endpoint)
+    block = "#pipeline-preview-way-out-#{ctx.wrapper.id}"
+
+    assert has_element?(view, block, ctx.wrapper.name)
+    assert has_element?(view, "#{block}-steps", "health-header")
+
+    # The wrapper read the parameter the endpoint wrote, as on traffic.
+    assert has_element?(view, "#pipeline-preview-way-out-headers", "x-health")
+    assert has_element?(view, "#pipeline-preview-way-out-headers", "up")
+    assert has_element?(view, "#pipeline-preview-way-out-section-changes", "header")
+  end
+
+  test "the wrapper's own editor has nothing outside it to run", ctx do
+    view = open(ctx)
+    refute has_element?(view, "#pipeline-preview-way-out-section")
+  end
+
+  test "Inputs say who set each value, and the outputs sit in their own box", ctx do
+    view = open(ctx)
+
+    assert has_element?(
+             view,
+             "#pipeline-preview-input-inner-visit [data-by='#{ctx.endpoint.name}']",
+             "set by"
+           )
+
+    assert has_element?(view, "#pipeline-preview-to-others #pipeline-preview-outputs-content")
+
+    refute has_element?(
+             view,
+             "#pipeline-preview-response-section-content #pipeline-preview-outputs-content"
+           )
+  end
+
+  test "on the way out each pipeline is a folded row with its steps inside", ctx do
+    view = open(ctx, ctx.endpoint)
+    row = "details#pipeline-preview-way-out-#{ctx.wrapper.id}"
+
+    assert has_element?(view, "#{row}:not([open]) summary", "health-header")
+    assert has_element?(view, "#{row} #pipeline-preview-way-out-#{ctx.wrapper.id}-steps")
+  end
+
+  test "Inputs hold Values and, for the pipelines outside, On the way in", ctx do
+    view = open(ctx, ctx.endpoint)
+
+    assert has_element?(view, "#pipeline-preview-inputs #pipeline-preview-way-in-section-toggle")
+
+    assert has_element?(
+             view,
+             "details#pipeline-preview-way-in-#{ctx.wrapper.id} summary",
+             ctx.wrapper.name
+           )
+
+    # The wrapper's own editor has nothing outside it.
+    refute has_element?(open(ctx), "#pipeline-preview-way-in-section-toggle")
+  end
+
+  test "an Implementation's answer says its own steps make it, and where it goes out", ctx do
+    view = open(ctx, ctx.endpoint)
+    stop = "#pipeline-preview-request-stop[data-stop='respond']"
+
+    assert has_element?(view, stop, "Answered by step answer: status 200")
+    assert has_element?(view, stop, "This pipeline's own steps make the response.")
+    assert has_element?(view, stop, "It goes back out through 1 pipeline: see On the way out.")
+    refute has_element?(view, stop, "upstream")
   end
 end

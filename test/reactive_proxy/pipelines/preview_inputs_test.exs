@@ -116,7 +116,15 @@ defmodule ReactiveProxy.Pipelines.PreviewInputsTest do
   end
 
   test "no executions, no inputs" do
-    assert PreviewInputs.of_executions([], "own", 1) == %{start: [], inner: [], ran?: false}
+    assert PreviewInputs.of_executions([], "own", 1) == %{
+             start: [],
+             inner: [],
+             final: [],
+             outer: [],
+             way_in: [],
+             marks: %{},
+             ran?: false
+           }
   end
 
   test "values/2 leaves out what the record cut or redacted and puts the edits over the rest" do

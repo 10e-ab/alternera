@@ -4683,6 +4683,61 @@ response; the steps listed are the Call outcome's `calls`.
 `:inputs`' `outer_values` goes in with `inner`, under the same key.
 `VarRefs` never names the key, and a step's recorded variables show it
 as `outer.<name>` entries.
+`Preview.run/3` answers `variables` too, the shared exchange's `vars`
+once every phase ran: `vars` without the key, `outer` the map under
+it, and `written`, per group the names whose value differs from what
+`:inputs`' `start` and `inner` gave (or that they did not give), so the
+ones this pipeline's own steps set. `Preview.mask/2` shows both maps as a
+step's variables (`StepVars.shown/4`), and the panel's Outputs block, at
+the bottom of the Response section, lists them, `outer.<name>` first.
+Beside them it sets `PreviewInputs`' `final`: the last variables snapshot
+of all the exchange's executions in recorded order (`recorded_writes/1`),
+listed as `inner` is and never put in. The editor masks a recorded
+inner parameter's value by its own name, as `Preview.mask/2` masks the preview's,
+and the block marks a name whose value the two sides do not share
+(`data-differs`); a value the record cut or redacted is not compared.
+`PreviewInputs` also answers `outer`, the pipelines placed before this
+one, outermost first, as the executions loaded them (`:pipeline`, the
+stored row now). The editor passes them as `Preview.run/3`'s `:outer`,
+and `way_out/2` runs their response side after this pipeline's: one
+`Runner.run_response/3`, then `Runner.run_body/6` for `:response_body`,
+over the cascade `outer ++ [own]`, from the exchange as this pipeline's
+response side began, so the runner's unwinding applies as on traffic
+(`answered_cut/2` from `answered_at`, an answer carried outward, a
+failure surfacing to a catch or On error, `check_inner/3` against the
+own pipeline's `outer_fills`, which `Nesting.outer_fills/1` adds to its prepared
+map). The own pipeline runs again in that run, prepared without
+`run_step_id`, so nothing is played twice; only the outer pipelines'
+outcomes are kept. The result's `way_out` holds them per pipeline, inner
+first, the response head and body this pipeline sent against what leaves
+the outermost, and the stop; `variables` are the vars that run ends
+with, `written` still judged on this pipeline's own. Disabled pipelines,
+a run as a call and an answer the proxy gave (fail closed, an answer-only
+site's 404) have no way out. The MCP and API preview pass no `:outer`.
+The way-out body phase holds the body as `run_body/6` holds the own
+pipeline's (`BodyRewrite.hold_cap/3` over the cascade, refused by
+`BodyRewrite.refused/5` over a refusing limit, else run `unheld:`), on
+the sample while sampling, and the response it compares against is this
+pipeline's as the result shows it, its own body sample and the content
+type its body steps set included. `PreviewInputs` also answers `marks`,
+the header marks of the executions' summaries (`StepVars.header_marks/1`);
+the editor masks the Inputs rows and the Recorded column with them, and
+hands them to `Preview.mask/3`, so a variable a recorded step wrote from
+a masked header is masked in the preview's Outputs too.
+The way-out entries are trimmed (`way_out_entries/4`): a Continue keeps
+its line without its summary, outputs or variables, and a step's `vars`
+are only those it changed, judged in run order (the head phase from the
+own pipeline outward, then the body phase) from the variables the
+response side began with, an inner parameter one by one. `PreviewInputs`
+names who set each input in `start` and `inner` (`by`, `writers/3`): the
+pipeline of the write the value ended with, in today's order. The panel
+draws Values and On the way out in one box, "Outputs to other
+pipelines", styled as the Inputs box, each outer pipeline a folded row.
+The Inputs box mirrors it: Values (the groups and Parameters) and On the
+way in, `PreviewInputs`' `way_in`, the outer executions' request-head
+step entries (`entry_phase/1`), outermost first, as recorded; the
+`step_outcomes/1` rows mask their variables and URLs under the viewer's
+scope (`vars_scope`), as the executions view does.
 
 The `step=<step id>` URL parameter on `/pipelines/:id/edit` brings one
 step into view for the viewer who opened the link. `PipelinesLive.Index`

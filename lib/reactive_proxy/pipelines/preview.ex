@@ -87,7 +87,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.DataMasker
-  alias ReactiveProxy.Pipelines.{BodySample, Flow, Matcher, PreviewUpstream, Runner}
+  alias ReactiveProxy.Pipelines.{BodySample, Flow, Matcher, Nesting, PreviewUpstream, Runner}
   alias ReactiveProxy.Pipelines.{SavedStepOutputs, StepVars, WireSecrets}
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Proxy.HttpUtils
@@ -154,7 +154,12 @@ defmodule ReactiveProxy.Pipelines.Preview do
               },
           bodies: %{request: body_result(), response: body_result()},
           passed: %{request: passed_body(), response: passed_body()},
-          cut_bodies: %{optional(:request | :response) => %{host: String.t() | nil}}
+          cut_bodies: %{optional(:request | :response) => %{host: String.t() | nil}},
+          variables: %{
+            vars: map(),
+            outer: map(),
+            written: %{vars: [String.t()], outer: [String.t()]}
+          }
         }
 
   @typedoc """
@@ -304,6 +309,9 @@ defmodule ReactiveProxy.Pipelines.Preview do
       )
 
     shared = with_inner_vars(shared, prepared, source, inner_vars(inputs))
+    # The exchange as the response side starts, for the outer pipelines'
+    # run (`way_out/2`).
+    response_shared = shared
     {response, shared} = response(prepared, exchange, shared, source)
     response_type = response && header(response.after.headers, "content-type")
     response_input = response_input(exchange, source)
@@ -350,6 +358,24 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
     played = upstream_played || played
 
+    # The response head as the result shows it: with the content type a
+    # body step set.
+    response = with_response_content_type(response, new_content_type(bodies.response))
+
+    {way_out, end_vars} =
+      way_out(Keyword.get(opts, :outer) || [], %{
+        pipeline: pipeline,
+        tenant_id: tenant_id,
+        call: call,
+        exchange: exchange,
+        source: source,
+        input: response_input,
+        shared: response_shared,
+        body_opts: body_opts,
+        before: response && response.after,
+        before_body: own_body_after(bodies.response, response_input, body_opts)
+      })
+
     %{
       tenant_id: tenant_id,
       played: played,
@@ -368,7 +394,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
       directives: directives,
       request_outcomes: request_outcomes,
       request_stop: stop_of(request_result) || body_stop(request_body_result),
-      response: with_response_content_type(response, new_content_type(bodies.response)),
+      response: response,
       bodies: bodies,
       passed: %{
         request: passed_body(bodies.request, request_body, request_type),
@@ -380,8 +406,291 @@ defmodule ReactiveProxy.Pipelines.Preview do
               |> sampled_passed(body_opts)
           )
       },
-      cut_bodies: cut_bodies(exchange, request_body, response_input, source)
+      cut_bodies: cut_bodies(exchange, request_body, response_input, source),
+      way_out: way_out,
+      variables: final_variables(shared.vars, end_vars || shared.vars, given_vars(inputs))
     }
+  end
+
+  # The variables the exchange ends with, as the pipelines after this one
+  # would read them, and the values written to the inner parameters, as
+  # the wrapper around this one would read them. `written` names those
+  # this pipeline's steps set or changed rather than took from the inputs.
+  # `own` are the variables as this pipeline left them, `final` as the
+  # exchange ends with them, after the pipelines outside it on the way out
+  # (`way_out/2`; `own` again when none ran): the values shown are the
+  # final ones, `written` judged on this pipeline's own.
+  defp final_variables(own, final, given) do
+    key = Location.outer_key()
+    outer = Map.get(final, key) || %{}
+
+    %{
+      vars: Map.delete(final, key),
+      outer: outer,
+      written: %{
+        vars: written_names(Map.delete(own, key), Map.delete(given, key)),
+        outer: written_names(Map.get(own, key) || %{}, Map.get(given, key) || %{})
+      }
+    }
+  end
+
+  # -- on the way out ------------------------------------------------------
+
+  # The pipelines outside this one on the exchange (`:outer`, outermost
+  # first, as `PreviewInputs` places them) run their response side on what
+  # this pipeline answered or let through, as on traffic: the response
+  # phases run over the cascade from this pipeline outward, so an answer
+  # goes out through the wrappers' After, a failure looks outward for a
+  # catch and On error, and a wrapper's parameters are checked at its
+  # Continue (`Runner.run_response/3`). This pipeline runs again in that
+  # run, with no step played (saved outputs stand in), from the exchange as
+  # its response side began; only the outer pipelines' outcomes are
+  # listed. A disabled one is left out, a run as a call has none, and so
+  # has an exchange the proxy answered itself. `{view, vars}`, the
+  # variables the exchange ends with; `{nil, nil}` when nothing ran.
+  defp way_out([], _ctx), do: {nil, nil}
+  defp way_out(_outer, %{call: call}) when not is_nil(call), do: {nil, nil}
+
+  defp way_out(outer, ctx) do
+    outer = Enum.filter(outer, &(Map.get(&1, :enabled) != false))
+
+    with [_ | _] <- outer,
+         %{} = head <- way_out_head(ctx.source, ctx.exchange) do
+      own =
+        ctx.pipeline
+        |> prepare(ctx.tenant_id)
+        |> Map.put(:outer_fills, Nesting.outer_fills(ctx.pipeline))
+
+      cascade = Enum.map(outer, &prepare(&1, ctx.tenant_id)) ++ [own]
+      head_result = Runner.run_response(cascade, Map.put(head, :body, <<>>), ctx.shared)
+      {body_result, shared} = way_out_body(cascade, head_result, ctx)
+      stop = stop_of(head_result) || (body_result && body_result.stop)
+
+      {after_head, after_body} =
+        case LocalAnswer.for_stop(stop) do
+          {_kind, answer} ->
+            {%{status: answer.status, headers: Map.new(answer.headers)}, answer.body}
+
+          nil ->
+            headers =
+              case shared.response do
+                %{headers: headers} when is_map(headers) -> headers
+                _none -> head_result.message.headers
+              end
+
+            {%{status: head_result.message.status, headers: Map.new(headers)},
+             (body_result && body_result.body) || ctx.before_body}
+        end
+
+      before = ctx.before || head
+
+      view = %{
+        pipelines: way_out_entries(outer, head_result, body_result, ctx.shared.vars),
+        response: %{
+          before: before,
+          after: after_head,
+          changed: %{
+            status: before.status != after_head.status,
+            headers: DataMasker.changed_keys(before.headers, after_head.headers)
+          }
+        },
+        body: %{
+          before: ctx.before_body,
+          after: after_body,
+          changed?: is_binary(after_body) and ctx.before_body != after_body
+        },
+        stop: stop
+      }
+
+      {view, shared.vars}
+    else
+      _nothing -> {nil, nil}
+    end
+  end
+
+  # Each outer pipeline's outcomes, in the order they run (from the
+  # innermost outward), trimmed to what the way out adds: a Continue says
+  # only that the response came back (its status and the headers it hands
+  # over are the response's own), and a step's variables are only those it
+  # changed, judged in the order the steps ran (the head phase, from this
+  # pipeline outward, then the body phase), from the variables the
+  # response side began with.
+  defp way_out_entries(outer, head_result, body_result, start_vars) do
+    own = length(outer)
+    run_order = Enum.to_list(own..0//-1)
+
+    {trimmed, _vars} =
+      [{:head, head_result}, {:body, body_result}]
+      |> Enum.flat_map(fn {phase, result} ->
+        per = if result, do: result.outcomes, else: []
+        for index <- run_order, do: {phase, index, Enum.at(per, index) || []}
+      end)
+      |> Enum.map_reduce(start_vars, fn {phase, index, outcomes}, vars ->
+        {outcomes, vars} = outcomes |> in_phase() |> Enum.map_reduce(vars, &trim_outcome/2)
+        {{{phase, index}, outcomes}, vars}
+      end)
+
+    trimmed = Map.new(trimmed)
+
+    outer
+    |> Enum.with_index()
+    |> Enum.map(fn {pipeline, index} ->
+      %{
+        id: to_string(Map.get(pipeline, :id)),
+        name: Map.get(pipeline, :name),
+        outcomes: Map.fetch!(trimmed, {:head, index}),
+        body_outcomes: Map.fetch!(trimmed, {:body, index})
+      }
+    end)
+    |> Enum.reverse()
+  end
+
+  defp trim_outcome(%{plugin: "continue"} = outcome, vars),
+    do: {outcome |> Map.put(:summary, %{}) |> Map.drop([:outputs, :vars]), vars}
+
+  defp trim_outcome(%{vars: %{} = after_vars} = outcome, vars),
+    do: {%{outcome | vars: changed_vars(vars, after_vars)}, after_vars}
+
+  defp trim_outcome(outcome, vars), do: {outcome, vars}
+
+  # The variables `after_vars` holds that differ from `before`; the
+  # inner parameters' values one by one, under their key.
+  defp changed_vars(before, after_vars) do
+    key = Location.outer_key()
+
+    for {name, value} <- after_vars, reduce: %{} do
+      acc ->
+        cond do
+          name == key and is_map(value) ->
+            was = if is_map(Map.get(before, key)), do: Map.get(before, key), else: %{}
+            written = for {param, v} <- value, Map.get(was, param) != v, into: %{}, do: {param, v}
+            if written == %{}, do: acc, else: Map.put(acc, key, written)
+
+          Map.get(before, name) != value ->
+            Map.put(acc, name, value)
+
+          true ->
+            acc
+        end
+    end
+  end
+
+  # The response head the outer pipelines' run starts from, as this
+  # pipeline's own response side started from it (`response/4`); nil for an
+  # exchange with no response, and for an answer the proxy gave (a failure
+  # nothing answered, an answer-only site's 404), which no step runs on.
+  defp way_out_head(:recorded, exchange) do
+    case Map.get(exchange, :status_code) do
+      nil ->
+        nil
+
+      status ->
+        headers =
+          OriginalResponse.headers_of_exchange(exchange) ||
+            Map.get(exchange, :response_headers) || %{}
+
+        %{status: status, headers: headers}
+    end
+  end
+
+  defp way_out_head({:played, played}, _exchange),
+    do: %{status: played.status, headers: Map.new(played.headers)}
+
+  defp way_out_head({:respond, answer}, _exchange), do: Map.take(answer, [:status, :headers])
+  defp way_out_head(_source, _exchange), do: nil
+
+  # The response body phase over the cascade, on the body the response
+  # side started from, held as the codecs hold it (`BodyRewrite.hold_cap/3`,
+  # as `run_body/6` holds the own pipeline's): `{result, shared}`, with
+  # `result` `%{outcomes: per pipeline, body: binary | nil, stop: map | nil}`,
+  # nil when the head phase ended the steps or no pipeline has a response
+  # body step. A body not held runs the phase without it (`unheld:`); one
+  # over a refusing pipeline's limit is refused (`BodyRewrite.refused/5`).
+  defp way_out_body(_cascade, %{status: status} = head_result, _ctx) when status != :cont,
+    do: {nil, head_result.exchange}
+
+  defp way_out_body(cascade, head_result, ctx) do
+    type = header(head_result.message.headers, "content-type")
+    shared = head_result.exchange
+
+    input =
+      case ctx.source do
+        {:respond, answer} -> {:ok, Map.get(answer, :body) || <<>>}
+        _upstream -> ctx.input || {:error, @no_recorded_body}
+      end
+
+    cond do
+      not Runner.needs_phase?(cascade, :response_body) ->
+        {nil, shared}
+
+      not ctx.body_opts.enabled? ->
+        unheld_body(cascade, type, shared, "body transformations are off for this tenant")
+
+      match?({:ok, _body}, input) ->
+        held_way_out(cascade, elem(input, 1), type, shared, ctx.body_opts)
+
+      true ->
+        unheld_body(cascade, type, shared, to_string(elem(input, 1)))
+    end
+  end
+
+  defp held_way_out(cascade, body, type, shared, opts) do
+    hold = BodyRewrite.hold_cap(cascade, :response, opts.cap)
+
+    cond do
+      byte_size(body) <= BodyRewrite.cap_bytes(hold) ->
+        {body, _sampled} = sampled_body(:response_body, body, opts)
+        cascade |> Runner.run_body(:response_body, body, type, shared) |> way_out_result()
+
+      hold.cap != :infinity and hold.over_limit == :refuse ->
+        {:unchanged, outcomes, new_shared} =
+          BodyRewrite.refused(cascade, :response, hold, type, shared)
+
+        stop = new_shared |> Runner.stop() |> refused_stop()
+        {%{outcomes: outcomes, body: nil, stop: stop}, new_shared}
+
+      true ->
+        unheld_body(cascade, type, shared, over_hold(hold, "recorded body is"))
+    end
+  end
+
+  defp unheld_body(cascade, type, shared, reason) do
+    cascade
+    |> Runner.run_body(:response_body, <<>>, type, shared, unheld: reason)
+    |> way_out_result()
+    # Not held, the body goes on as it came.
+    |> then(fn {result, shared} -> {%{result | body: nil}, shared} end)
+  end
+
+  defp way_out_result(result),
+    do: {%{outcomes: result.outcomes, body: result.body, stop: stop_of(result)}, result.exchange}
+
+  # The body this pipeline's response side leaves: what its body steps made,
+  # else the body as it came, its sample while sampling, as the outer
+  # pipelines' run gets it (`way_out_body/3`).
+  defp own_body_after(%{after: body}, _input, _opts) when is_binary(body), do: body
+
+  defp own_body_after(_result, {:ok, body}, opts) when is_binary(body),
+    do: :response_body |> sampled_body(body, opts) |> elem(0)
+
+  defp own_body_after(_result, _input, _opts), do: nil
+
+  # What the preview began with or put in from the inputs: the variables
+  # at the start and those of the inner pipelines.
+  defp given_vars(inputs) do
+    start = Map.get(inputs, :start) || %{}
+    inner = inner_vars(inputs)
+    key = Location.outer_key()
+
+    start
+    |> Map.merge(Map.delete(inner, key))
+    |> Map.put(key, Map.merge(Map.get(start, key) || %{}, Map.get(inner, key) || %{}))
+  end
+
+  defp written_names(values, given) do
+    for {name, value} <- values,
+        not Map.has_key?(given, name) or given[name] != value,
+        do: to_string(name)
   end
 
   # The variables the pipelines outside this one had set when it began
@@ -729,13 +1038,17 @@ defmodule ReactiveProxy.Pipelines.Preview do
   (`DataRedactor`, whatever the scope: a value the recording would not
   store is not shown) and masked under `scope`, before and after alike;
   the `:changed` flags, judged on the raw values, are kept.
+  `extra_marks` (variable name => header, `StepVars.header_marks/1`) add
+  the header marks of steps the result does not hold.
   """
-  @spec mask(result(), :unmasked | String.t()) :: result()
-  def mask(result, scope) do
+  @spec mask(result(), :unmasked | String.t(), map()) :: result()
+  def mask(result, scope, extra_marks \\ %{}) do
     tenant_id = Map.get(result, :tenant_id) || if(is_binary(scope), do: scope)
     # A variable a step wrote from a response header is masked as that
-    # header too, wherever it shows (`StepVars.header_marks/1`).
-    marks = StepVars.header_marks(result)
+    # header too, wherever it shows (`StepVars.header_marks/1`); `extra_marks`
+    # are those of the steps the preview did not run (the recorded
+    # pipelines', `PreviewInputs`' `marks`), for the variables they wrote.
+    marks = Map.merge(extra_marks, StepVars.header_marks(result))
 
     result
     |> Map.delete(:played)
@@ -758,6 +1071,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
         }
     end)
     |> Map.update(:passed, nil, &mask_passed(&1, tenant_id, scope))
+    |> Map.update(:variables, nil, &mask_variables(&1, tenant_id, scope, marks))
+    |> Map.update(:way_out, nil, &mask_way_out(&1, tenant_id, scope, marks))
     |> Map.update!(:bodies, fn bodies ->
       Map.new(bodies, fn
         {side, %{before: before, after: after_body} = body} ->
@@ -1760,6 +2075,51 @@ defmodule ReactiveProxy.Pipelines.Preview do
       view
       | headers: DataMasker.shown_headers(view.headers, tenant_id, scope),
         url: DataMasker.shown_url(view.url, tenant_id, scope)
+    }
+  end
+
+  # The variables the exchange ends with are shown as a step's are
+  # (`StepVars.shown/4`), and so are the inner parameters' values.
+  defp mask_variables(%{vars: vars, outer: outer} = variables, tenant_id, scope, marks),
+    do: %{
+      variables
+      | vars: StepVars.shown(vars, tenant_id, scope, marks),
+        outer: StepVars.shown(outer, tenant_id, scope)
+    }
+
+  defp mask_variables(variables, _tenant_id, _scope, _marks), do: variables
+
+  # The outer pipelines' outcomes, heads and bodies, masked as this
+  # pipeline's are.
+  defp mask_way_out(nil, _tenant_id, _scope, _marks), do: nil
+
+  defp mask_way_out(way_out, tenant_id, scope, marks) do
+    shown_body = fn
+      body when is_binary(body) -> DataMasker.shown_body(body, tenant_id, scope)
+      other -> other
+    end
+
+    %{
+      way_out
+      | pipelines:
+          Enum.map(way_out.pipelines, fn entry ->
+            %{
+              entry
+              | outcomes: mask_outcomes(entry.outcomes, tenant_id, scope, marks),
+                body_outcomes: mask_outcomes(entry.body_outcomes, tenant_id, scope, marks)
+            }
+          end),
+        response: %{
+          way_out.response
+          | before: mask_response(way_out.response.before, tenant_id, scope),
+            after: mask_response(way_out.response.after, tenant_id, scope)
+        },
+        body: %{
+          way_out.body
+          | before: shown_body.(way_out.body.before),
+            after: shown_body.(way_out.body.after)
+        },
+        stop: mask_stop(way_out.stop, tenant_id, scope)
     }
   end
 

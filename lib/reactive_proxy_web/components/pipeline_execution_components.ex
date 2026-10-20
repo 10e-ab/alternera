@@ -1575,6 +1575,17 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
                 </div>
               <% end %>
             </div>
+            <%!-- `set` replaces any header of the same name
+                 (`Plugins.Rewrite`); it was not drawn, so a Rewrite of only
+                 `set` headers showed an empty list. --%>
+            <div :if={@details["set"] && map_size(@details["set"]) > 0}>
+              <span class="text-green-600 dark:text-green-400">= Set:</span>
+              <%= for {key, value} <- @details["set"] do %>
+                <div class="ml-4 font-mono text-xs">
+                  {key}: {value}
+                </div>
+              <% end %>
+            </div>
             <div :if={@details["modify"] && map_size(@details["modify"]) > 0}>
               <span class="text-blue-600 dark:text-blue-400">~ Modify:</span>
               <%= for {key, value} <- @details["modify"] do %>

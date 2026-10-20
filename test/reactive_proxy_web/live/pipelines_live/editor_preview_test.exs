@@ -1038,7 +1038,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
       {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
 
       stop = "#pipeline-preview-request-stop[data-stop='respond']"
-      assert has_element?(view, stop, "Answered on the request by step teapot: status 418")
+      # A Respond on the request side before the sections answers early.
+      assert has_element?(view, stop, "Answered early by step teapot: status 418")
+      assert has_element?(view, stop, "The request goes no further")
       assert has_element?(view, stop, "text/plain")
       assert has_element?(view, stop, "15 bytes")
       refute render(element(view, stop)) =~ "short and stout"

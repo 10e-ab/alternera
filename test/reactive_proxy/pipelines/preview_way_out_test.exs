@@ -1,0 +1,158 @@
+defmodule ReactiveProxy.Pipelines.PreviewWayOutTest do
+  @moduledoc """
+  The preview's way out (`Preview.run/3`'s `:outer`): the pipelines
+  outside the previewed one run their response side on what it sends back,
+  from the innermost outward, over the cascade as traffic runs it; the
+  result's `way_out` lists their outcomes and sets the response this
+  pipeline sent beside the one the client gets. The body they run on is
+  the one this pipeline's own response side saw (its sample while
+  sampling), held as the codecs hold it, so a refusing pipeline's limit
+  refuses it.
+  """
+  use ExUnit.Case, async: true
+
+  alias ReactiveProxy.PipelineFactory
+  alias ReactiveProxy.Pipelines.Preview
+
+  @tenant "00000000-0000-0000-0000-000000000000"
+
+  defp exchange(attrs \\ %{}) do
+    Map.merge(
+      %{
+        id: "019a0000-0000-7000-8000-000000000001",
+        tenant_id: @tenant,
+        method: "GET",
+        url: "https://api.example.com/orders",
+        request_headers: %{"accept" => "application/json"},
+        status_code: 200,
+        response_headers: %{"content-type" => "application/json"},
+        response_text_body: ~s({"ok":true})
+      },
+      attrs
+    )
+  end
+
+  defp pipeline(id, response_steps, attrs \\ %{}) do
+    Map.merge(
+      %{id: id, name: id, tenant_id: @tenant, host_pattern: "api.example.com", conditions: []},
+      PipelineFactory.sections_from(PipelineFactory.side_steps("response", response_steps))
+    )
+    |> Map.merge(attrs)
+  end
+
+  defp set_header(name, value), do: %{"type" => "headers", "set" => %{name => value}}
+  @append %{"type" => "body", "action" => "append", "value" => "!"}
+
+  defp run(own, outer, exchange, opts \\ []),
+    do:
+      Preview.run(
+        own,
+        exchange,
+        Keyword.merge([body_transformations_enabled: true, body_cap: 1_000, outer: outer], opts)
+      )
+
+  test "the outer pipelines run after this one, from the innermost outward" do
+    own = pipeline("own", [set_header("x-own", "1")])
+    outermost = pipeline("outermost", [set_header("x-outer", "outermost")])
+    inner = pipeline("inner", [set_header("x-outer", "inner")])
+
+    result = run(own, [outermost, inner], exchange())
+
+    assert Enum.map(result.way_out.pipelines, & &1.id) == ["inner", "outermost"]
+    assert [%{outcome: :applied}] = hd(result.way_out.pipelines).outcomes
+    # What this pipeline sent, as the Response section shows it.
+    assert result.way_out.response.before == result.response.after
+    refute Map.has_key?(result.way_out.response.before.headers, "x-outer")
+    # The outermost one runs last, so its value is what the client gets.
+    assert result.way_out.response.after.headers["x-outer"] == "outermost"
+    assert result.way_out.response.after.headers["x-own"] == "1"
+  end
+
+  test "no outer pipelines, a disabled one only: no way out" do
+    own = pipeline("own", [])
+    assert run(own, [], exchange()).way_out == nil
+
+    disabled = pipeline("off", [set_header("x-off", "1")], %{enabled: false})
+    assert run(own, [disabled], exchange()).way_out == nil
+  end
+
+  test "while sampling, the outer body steps run on the sample this pipeline saw" do
+    items = Enum.map_join(1..8_000, ",", &~s({"n":#{&1}}))
+    body = ~s({"items":[#{items}]})
+    own = pipeline("own", [])
+    outer = pipeline("outer", [@append])
+
+    result =
+      run(own, [outer], exchange(%{response_text_body: body}),
+        body_cap: 1_000_000,
+        sample: %{max_items: 2, max_bytes: 100_000}
+      )
+
+    assert byte_size(result.way_out.body.before) < byte_size(body)
+    assert result.way_out.body.after == result.way_out.body.before <> "!"
+  end
+
+  test "over a refusing outer pipeline's limit the body is refused: the client gets a 502" do
+    own = pipeline("own", [])
+    outer = pipeline("outer", [@append], %{body_max_bytes: 100})
+    big = exchange(%{response_text_body: String.duplicate("a", 200)})
+
+    result = run(own, [outer], big, body_cap: 10)
+
+    assert %{status: :error, error: %{type: "body_too_large"}} = result.way_out.stop
+    assert result.way_out.response.after.status == 502
+    assert [%{outcome: :failed}] = hd(result.way_out.pipelines).body_outcomes
+  end
+
+  test "over the tenant's cap with no refusing limit the body goes on as it came" do
+    own = pipeline("own", [])
+    outer = pipeline("outer", [@append])
+    big = exchange(%{response_text_body: String.duplicate("a", 200)})
+
+    result = run(own, [outer], big, body_cap: 10)
+
+    assert result.way_out.stop == nil
+    assert result.way_out.body.after == result.way_out.body.before
+    refute result.way_out.body.changed?
+  end
+
+  test "a Continue on the way out is one line, and a step lists only what it changed" do
+    own = pipeline("own", [])
+
+    script = fn id, source, var ->
+      %{
+        "id" => id,
+        "plugin" => "script",
+        "settings" => %{
+          "language" => "lua",
+          "source" => source,
+          "target" => %{"in" => "vars", "name" => var}
+        }
+      }
+    end
+
+    wrapper = %{
+      id: "wrapper",
+      name: "wrapper",
+      tenant_id: @tenant,
+      host_pattern: "api.example.com",
+      conditions: [],
+      before: [],
+      implementation: [%{"id" => "continue", "plugin" => "continue", "settings" => %{}}],
+      after: [script.("mark", "return 'out'", "visit")],
+      on_error: []
+    }
+
+    result =
+      run(own, [wrapper], exchange(), inputs: %{start: %{"request_id" => "r-1"}})
+
+    [entry] = result.way_out.pipelines
+    [continue, mark] = entry.outcomes
+
+    assert continue.summary == %{}
+    refute Map.has_key?(continue, :outputs)
+    refute Map.has_key?(continue, :vars)
+    # `request_id` came in unchanged: only the variable the step wrote.
+    assert mark.vars == %{"visit" => "out"}
+  end
+end

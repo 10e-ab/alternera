@@ -21,6 +21,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
 
   require Logger
 
+  alias ReactiveProxyWeb.Components.ReactiveDetailsView
   alias ReactiveProxyWeb.Components.VersionDiff
   alias ReactiveProxyWeb.PipelinesLive.ActivityText
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
@@ -109,24 +110,30 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
       id="editing-draft-changes"
       class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-4"
     >
-      <h4 class="mb-2 flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300">
-        Changes in this draft
-        <span
-          id="editing-draft-changes-count"
-          class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
-        >
-          {length(@items)}
-        </span>
-      </h4>
-      <ol class="divide-y divide-gray-100 dark:divide-gray-800">
-        <.change_row
-          :for={item <- @items}
-          item={item}
-          clients={@clients}
-          open?={MapSet.member?(@open, item.key)}
-          target={@target}
-        />
-      </ol>
+      <ReactiveDetailsView.details_subsection
+        id="editing-draft-changes-list"
+        title="Changes in this draft"
+        remember="editingDraftChanges"
+        class=""
+      >
+        <:aside>
+          <span
+            id="editing-draft-changes-count"
+            class="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200"
+          >
+            {length(@items)}
+          </span>
+        </:aside>
+        <ol class="divide-y divide-gray-100 dark:divide-gray-800">
+          <.change_row
+            :for={item <- @items}
+            item={item}
+            clients={@clients}
+            open?={MapSet.member?(@open, item.key)}
+            target={@target}
+          />
+        </ol>
+      </ReactiveDetailsView.details_subsection>
     </section>
     """
   end
@@ -345,50 +352,57 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditingPanels do
 
     ~H"""
     <section id="editing-activity" class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-4">
-      <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Activity</h4>
-      <p :if={@groups == []} class="text-xs text-gray-500 dark:text-gray-400">
-        No changes since the editor opened this {@noun}'s draft.
-      </p>
-      <ol class="space-y-1">
-        <li
-          :for={group <- @groups}
-          id={group.id}
-          data-activity-count={group.count}
-          class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300"
-        >
-          <span
-            class={[
-              "inline-block w-2 h-2 shrink-0 rounded-full",
-              EditingPresence.name_color(group.entry["by"], @clients)
-            ]}
-            aria-hidden="true"
-          ></span>
-          <span class="min-w-0 flex-1 truncate">
-            {ActivityText.describe(group.entry)}<span
-              :if={group.count > 1}
-              id={group.id <> "-count"}
-              class="ml-1 font-medium text-gray-500 dark:text-gray-400"
-            >×{group.count}</span>
-          </span>
-          <time
-            :if={group.entry["at"]}
-            datetime={group.entry["at"]}
-            class="shrink-0 text-gray-500 dark:text-gray-400"
-          >
-            {ago(group.entry["at"])}
-          </time>
-        </li>
-      </ol>
-      <button
-        :if={@more?}
-        type="button"
-        id="editing-activity-toggle"
-        phx-click="toggle_activity_all"
-        phx-target={@target}
-        class="mt-2 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+      <%!-- Not "editing-activity": its toggle id is the Show all button's. --%>
+      <ReactiveDetailsView.details_subsection
+        id="editing-activity-list"
+        title="Activity"
+        remember="editingActivity"
+        class=""
       >
-        {if @all?, do: "Show fewer", else: "Show all"}
-      </button>
+        <p :if={@groups == []} class="text-xs text-gray-500 dark:text-gray-400">
+          No changes since the editor opened this {@noun}'s draft.
+        </p>
+        <ol class="space-y-1">
+          <li
+            :for={group <- @groups}
+            id={group.id}
+            data-activity-count={group.count}
+            class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300"
+          >
+            <span
+              class={[
+                "inline-block w-2 h-2 shrink-0 rounded-full",
+                EditingPresence.name_color(group.entry["by"], @clients)
+              ]}
+              aria-hidden="true"
+            ></span>
+            <span class="min-w-0 flex-1 truncate">
+              {ActivityText.describe(group.entry)}<span
+                :if={group.count > 1}
+                id={group.id <> "-count"}
+                class="ml-1 font-medium text-gray-500 dark:text-gray-400"
+              >×{group.count}</span>
+            </span>
+            <time
+              :if={group.entry["at"]}
+              datetime={group.entry["at"]}
+              class="shrink-0 text-gray-500 dark:text-gray-400"
+            >
+              {ago(group.entry["at"])}
+            </time>
+          </li>
+        </ol>
+        <button
+          :if={@more?}
+          type="button"
+          id="editing-activity-toggle"
+          phx-click="toggle_activity_all"
+          phx-target={@target}
+          class="mt-2 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+        >
+          {if @all?, do: "Show fewer", else: "Show all"}
+        </button>
+      </ReactiveDetailsView.details_subsection>
     </section>
     """
   end

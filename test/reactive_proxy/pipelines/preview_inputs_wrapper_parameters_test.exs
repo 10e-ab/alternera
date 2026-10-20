@@ -17,7 +17,7 @@ defmodule ReactiveProxy.Pipelines.PreviewInputsWrapperParametersTest do
   defp execution(pipeline_id, order, steps, priority) do
     %{
       pipeline_id: pipeline_id,
-      pipeline: %{priority: priority},
+      pipeline: %{priority: priority, name: "#{pipeline_id} pipeline"},
       summary: %{"pipeline_order" => order, "steps" => steps}
     }
   end
@@ -109,5 +109,67 @@ defmodule ReactiveProxy.Pipelines.PreviewInputsWrapperParametersTest do
 
     assert VarRefs.reads(sections) == ["visit"]
     assert VarRefs.writes(sections) == []
+  end
+
+  test "final is the last snapshot the recording holds, wrapper values by name" do
+    inputs = PreviewInputs.of_executions(cascade(), "own", 50)
+
+    assert Enum.map(inputs.final, &{&1.name, &1.value}) == [
+             {"visit", "v-1"},
+             {"outer.health", "up"},
+             {"outer.region", %{"name" => "eu"}}
+           ]
+
+    # Never put in.
+    refute Map.has_key?(PreviewInputs.values(inputs), :final)
+  end
+
+  test "marks are the header marks the recorded steps' summaries hold" do
+    executions = [
+      execution("own", 0, [], 50),
+      execution(
+        "inner",
+        1,
+        [
+          Map.put(step("before/0", %{"auth" => "Bearer t"}), "summary", %{
+            "header_vars" => %{"auth" => "authorization"}
+          })
+        ],
+        100
+      )
+    ]
+
+    assert PreviewInputs.of_executions(executions, "own", 50).marks == %{
+             "auth" => "authorization"
+           }
+  end
+
+  test "each input names the pipeline whose write it ended with" do
+    inputs = PreviewInputs.of_executions(cascade(), "own", 50)
+
+    assert Enum.map(inputs.inner, &{&1.name, &1.by}) == [
+             {"visit", "inner pipeline"},
+             {"outer.health", "inner pipeline"},
+             {"outer.region", "inner pipeline"}
+           ]
+  end
+
+  test "way_in is the outer pipelines' recorded request side, outermost first" do
+    executions = [
+      execution(
+        "outermost",
+        0,
+        [step("before/0", %{"a" => 1}), step("after/0", %{"a" => 2})],
+        10
+      ),
+      execution("outer", 1, [step("before/0", %{"b" => 1})], 20),
+      execution("own", 2, [], 50),
+      execution("inner", 3, [step("before/0", %{"c" => 1})], 100)
+    ]
+
+    assert [
+             %{id: "outermost", name: "outermost pipeline", steps: [%{"path" => "before/0"}]},
+             %{id: "outer", steps: [%{"path" => "before/0"}]}
+           ] = PreviewInputs.of_executions(executions, "own", 50).way_in
   end
 end

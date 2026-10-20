@@ -44,7 +44,8 @@ defmodule ReactiveProxy.Repo.Migrations.AddPipelineStore do
             type: :uuid,
             prefix: "public",
             on_delete: :delete_all
-          ), null: false
+          ),
+          null: false
     end
 
     create unique_index(:pipeline_store_configs, [:tenant_id, :name],

@@ -157,4 +157,67 @@ defmodule ReactiveProxy.Pipelines.PreviewMaskingTest do
     assert unmasked.bodies.request.after =~ "pw-step"
     assert unmasked.request.after.headers["X-Redacted"] == DataRedactor.redacted_value()
   end
+
+  describe "the way out and the outputs" do
+    test "an outer pipeline's masked header is masked on the way out", ctx do
+      outer = %{
+        id: "outer",
+        name: "outer",
+        tenant_id: ctx.tenant.id,
+        host_pattern: "api.example.com",
+        conditions: [],
+        on_send:
+          PipelineFactory.sections_from(
+            PipelineFactory.side_steps("response", [
+              %{"type" => "headers", "set" => %{"X-Api-Key" => "outer-written-key"}}
+            ])
+          ).on_send
+      }
+
+      pipeline = %{
+        id: "p",
+        name: "orders",
+        tenant_id: ctx.tenant.id,
+        host_pattern: "api.example.com",
+        conditions: [],
+        on_receive: []
+      }
+
+      result =
+        Preview.run(pipeline, ctx.exchange,
+          body_transformations_enabled: true,
+          body_cap: 1_000,
+          outer: [outer]
+        )
+
+      assert result.way_out.response.after.headers["X-Api-Key"] == "outer-written-key"
+
+      masked = Preview.mask(result, ctx.tenant.id)
+      assert masked.way_out.response.after.headers["X-Api-Key"] == @mask
+      refute inspect(masked.way_out) =~ "outer-written-key"
+    end
+
+    test "a variable a recorded step wrote from a masked header is masked by its marks", ctx do
+      pipeline = %{
+        id: "p",
+        name: "orders",
+        tenant_id: ctx.tenant.id,
+        host_pattern: "api.example.com",
+        conditions: [],
+        on_receive: []
+      }
+
+      result =
+        Preview.run(pipeline, ctx.exchange,
+          body_transformations_enabled: true,
+          body_cap: 1_000,
+          inputs: %{start: %{"key" => "recorded-key"}}
+        )
+
+      assert Preview.mask(result, ctx.tenant.id).variables.vars["key"] == "recorded-key"
+
+      assert Preview.mask(result, ctx.tenant.id, %{"key" => "x-api-key"}).variables.vars["key"] ==
+               @mask
+    end
+  end
 end

@@ -109,7 +109,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   `{:ok, result}` with the masked result plus the `:host_pattern` it ran
   with, `:error` when the preview failed, and passes `:gone` and `:error`
   from the load through. `opts` go to `Preview.run/3` (the editor's
-  `:sample`).
+  `:sample`), but `:marks`, the recorded steps' header marks
+  (`PreviewInputs`' `marks`), which go to `Preview.mask/3`.
   """
   @spec run(map(), exchange_state(), term(), String.t(), keyword()) :: state()
   def run(pipeline, exchange_state, user, tenant_id, opts \\ [])
@@ -122,10 +123,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   # A preview that raises must not take the editor, and its unsaved work,
   # down with it.
   defp preview(pipeline, exchange, user, tenant_id, opts) do
+    {marks, opts} = Keyword.pop(opts, :marks, %{})
+
     result =
       pipeline
       |> Preview.run(exchange, opts)
-      |> Preview.mask(MaskingAccess.scope(user, tenant_id))
+      |> Preview.mask(MaskingAccess.scope(user, tenant_id), marks)
 
     {:ok, Map.put(result, :host_pattern, Map.get(pipeline, :host_pattern))}
   rescue
@@ -254,7 +257,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :inputs, :map,
     default: nil,
     doc:
-      "the variables other pipelines gave this one on the exchange, as `inputs/1` lists them (`%{rows, ran?}`); nil or no rows hides the block"
+      "the variables other pipelines gave this one on the exchange, as `inputs/1` lists them (`%{rows, ran?}`); nil or no rows hides the block. Its `recorded`, what the exchange ended with on the recording, goes to the Outputs block (`outputs/1`)"
 
   def panel(assigns) do
     assigns =
@@ -371,7 +374,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       </p>
 
       <.inputs
-        :if={@inputs && (@inputs.rows != [] or Map.get(@inputs, :parameters) != nil)}
+        :if={
+          @inputs &&
+            (@inputs.rows != [] or Map.get(@inputs, :parameters) != nil or
+               Map.get(@inputs, :way_in, []) != [])
+        }
         inputs={@inputs}
         target={@target}
       />
@@ -384,6 +391,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           proxy_user_names={@proxy_user_names}
           streaming={@streaming}
           viewer={@viewer}
+          recorded={@inputs && Map.get(@inputs, :recorded)}
         />
       </div>
     </section>
@@ -426,9 +434,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       |> assign(:parameters, parameters)
       |> assign(:count, length(assigns.inputs.rows) + length(parameter_rows))
       |> assign(
+        :pipelines,
+        assigns.inputs.rows
+        |> Enum.map(&Map.get(&1, :by))
+        |> Enum.reject(&is_nil/1)
+        |> Enum.uniq()
+      )
+      |> assign(
         :edited?,
         Enum.any?(assigns.inputs.rows ++ parameter_rows, & &1.edited?)
       )
+      |> assign(:way_in, Map.get(assigns.inputs, :way_in, []))
+      |> assign(:scope, Map.get(assigns.inputs, :scope))
 
     ~H"""
     <details
@@ -440,15 +457,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       <summary class="cursor-pointer select-none text-sm font-medium text-gray-700 dark:text-gray-300">
         Inputs from other pipelines
         <span class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">
-          ({@count})
+          ({inputs_count(@count, @pipelines)})
         </span>
       </summary>
       <p :if={@inputs.rows != []} class="mt-2 text-xs text-gray-600 dark:text-gray-300">
-        The preview runs this pipeline alone. These are the variables the other pipelines gave it on this exchange{if(
+        What the pipelines around this one hand it on this exchange{if(
           @inputs.ran?,
           do: "",
           else: " (it did not run on it: placed by its priority)"
-        )}, and it runs with them. Changes are for this preview only.
+        )}. The preview runs this pipeline alone, with these; changes are for this preview only.
       </p>
       <.form
         for={%{}}
@@ -456,84 +473,157 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         id="pipeline-preview-inputs-form"
         phx-change="preview_inputs_change"
         phx-target={@target}
-        class="mt-2 space-y-3"
+        class="mt-2"
       >
-        <div
-          :for={{group, title, note} <- input_groups()}
-          :if={Map.has_key?(@groups, group)}
-          id={"pipeline-preview-inputs-#{group}"}
+        <.section
+          :if={@inputs.rows != [] or @parameters}
+          id="pipeline-preview-inputs-values"
+          title="Values"
+          remember="inputs_values"
         >
-          <h5 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
-            {title}
-          </h5>
-          <p class="text-xs text-gray-500 dark:text-gray-400">{note}</p>
-          <div class="mt-1 space-y-1">
-            <div
-              :for={row <- Map.fetch!(@groups, group)}
-              id={"pipeline-preview-input-#{group}-#{input_dom_name(row.name)}"}
-              data-input-state={row.state}
-              data-edited={to_string(row.edited?)}
-              class="grid grid-cols-[minmax(0,10rem)_1fr] gap-2 items-start"
-            >
-              <label
-                for={"pipeline-preview-input-#{group}-#{input_dom_name(row.name)}-value"}
-                class="pt-1 font-mono text-xs text-gray-700 dark:text-gray-300 break-all"
+          <:summary>
+            <span class="text-xs text-gray-500 dark:text-gray-300">{@count}</span>
+          </:summary>
+          <div
+            :for={{group, title, note} <- input_groups()}
+            :if={Map.has_key?(@groups, group)}
+            id={"pipeline-preview-inputs-#{group}"}
+          >
+            <h5 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
+              {title}
+            </h5>
+            <p class="text-xs text-gray-500 dark:text-gray-400">{note}</p>
+            <div class="mt-1 space-y-1">
+              <div
+                :for={row <- Map.fetch!(@groups, group)}
+                id={"pipeline-preview-input-#{group}-#{input_dom_name(row.name)}"}
+                data-input-state={row.state}
+                data-edited={to_string(row.edited?)}
+                class="grid grid-cols-[minmax(0,10rem)_1fr] gap-2 items-start"
               >
-                {row.name}
-              </label>
-              <div class="min-w-0">
-                <input
-                  :if={row.editable?}
-                  type="text"
-                  id={"pipeline-preview-input-#{group}-#{input_dom_name(row.name)}-value"}
-                  name={"inputs[#{group}][#{row.name}]"}
-                  value={row.text}
-                  phx-debounce="500"
-                  aria-invalid={to_string(row.invalid?)}
-                  class={[
-                    "w-full rounded-md border px-2 py-1 font-mono text-xs bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100",
-                    if(row.invalid?,
-                      do: "border-red-500",
-                      else: "border-gray-300 dark:border-gray-600"
-                    ),
-                    row.edited? && "ring-1 ring-blue-400"
-                  ]}
-                />
-                <p
-                  :if={not row.editable?}
-                  id={"pipeline-preview-input-#{group}-#{input_dom_name(row.name)}-value"}
-                  class="px-2 py-1 font-mono text-xs text-gray-600 dark:text-gray-300 break-all"
+                <label
+                  for={"pipeline-preview-input-#{group}-#{input_dom_name(row.name)}-value"}
+                  class="pt-1 font-mono text-xs text-gray-700 dark:text-gray-300 break-all"
                 >
-                  {row.text}
-                </p>
-                <p
-                  :if={note = input_note(row)}
-                  class={[
-                    "text-xs",
-                    if(row.invalid?,
-                      do: "text-red-600 dark:text-red-400",
-                      else: "text-gray-500 dark:text-gray-400"
-                    )
-                  ]}
-                >
-                  {note}
-                </p>
+                  {row.name}
+                  <span
+                    :if={Map.get(row, :by)}
+                    data-by={row.by}
+                    class="block font-sans text-[10px] text-gray-500 dark:text-gray-400"
+                  >
+                    set by {row.by}
+                  </span>
+                </label>
+                <div class="min-w-0">
+                  <input
+                    :if={row.editable?}
+                    type="text"
+                    id={"pipeline-preview-input-#{group}-#{input_dom_name(row.name)}-value"}
+                    name={"inputs[#{group}][#{row.name}]"}
+                    value={row.text}
+                    phx-debounce="500"
+                    aria-invalid={to_string(row.invalid?)}
+                    class={[
+                      "w-full rounded-md border px-2 py-1 font-mono text-xs bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100",
+                      if(row.invalid?,
+                        do: "border-red-500",
+                        else: "border-gray-300 dark:border-gray-600"
+                      ),
+                      row.edited? && "ring-1 ring-blue-400"
+                    ]}
+                  />
+                  <p
+                    :if={not row.editable?}
+                    id={"pipeline-preview-input-#{group}-#{input_dom_name(row.name)}-value"}
+                    class="px-2 py-1 font-mono text-xs text-gray-600 dark:text-gray-300 break-all"
+                  >
+                    {row.text}
+                  </p>
+                  <p
+                    :if={note = input_note(row)}
+                    class={[
+                      "text-xs",
+                      if(row.invalid?,
+                        do: "text-red-600 dark:text-red-400",
+                        else: "text-gray-500 dark:text-gray-400"
+                      )
+                    ]}
+                  >
+                    {note}
+                  </p>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-        <.parameters :if={@parameters} parameters={@parameters} />
+          <.parameters :if={@parameters} parameters={@parameters} />
+          <button
+            :if={@edited?}
+            type="button"
+            id="pipeline-preview-inputs-reset"
+            phx-click="preview_inputs_reset"
+            phx-target={@target}
+            class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
+          >
+            Reset to the recorded values
+          </button>
+        </.section>
       </.form>
-      <button
-        :if={@edited?}
-        type="button"
-        id="pipeline-preview-inputs-reset"
-        phx-click="preview_inputs_reset"
-        phx-target={@target}
-        class="mt-2 inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
+      <.section
+        :if={@way_in != []}
+        id="pipeline-preview-way-in-section"
+        title="On the way in"
+        remember="way_in"
       >
-        Reset to the recorded values
-      </button>
+        <:summary>
+          <PipelineExecutionComponents.outcome_counts
+            id="pipeline-preview-way-in-section-counts"
+            steps={Enum.flat_map(@way_in, & &1.steps)}
+          />
+        </:summary>
+        <div id="pipeline-preview-way-in" class="space-y-2">
+          <p class="text-xs text-gray-500 dark:text-gray-400">
+            The pipelines outside this one ran their request side before it, from the outermost inward. As recorded on this exchange, with the versions that ran then.
+          </p>
+          <div class="space-y-1">
+            <details
+              :for={pipeline <- @way_in}
+              id={"pipeline-preview-way-in-#{pipeline.id}"}
+              phx-mounted={JS.ignore_attributes(["open"])}
+              class="rounded border border-gray-200 dark:border-gray-700 px-2 py-1"
+            >
+              <summary class="cursor-pointer select-none text-xs text-gray-700 dark:text-gray-300">
+                <span class="font-semibold">{pipeline.name || pipeline.id}</span>
+                <PipelineExecutionComponents.outcome_counts
+                  id={"pipeline-preview-way-in-#{pipeline.id}-counts"}
+                  steps={pipeline.steps}
+                />
+                <span class="ml-1 font-mono text-gray-500 dark:text-gray-400">
+                  {step_names(pipeline.steps)}
+                </span>
+              </summary>
+              <div class="mt-2 space-y-1">
+                <.link
+                  navigate={"/pipelines/#{pipeline.id}/edit"}
+                  id={"pipeline-preview-way-in-#{pipeline.id}-open"}
+                  class="text-xs text-blue-600 hover:underline dark:text-blue-400"
+                >
+                  Open its editor
+                </.link>
+                <p :if={pipeline.steps == []} class="text-xs text-gray-500 dark:text-gray-400">
+                  No request step ran.
+                </p>
+                <PipelineExecutionComponents.step_outcomes
+                  :if={pipeline.steps != []}
+                  id={"pipeline-preview-way-in-#{pipeline.id}-steps"}
+                  steps={pipeline.steps}
+                  vars_scope={@scope}
+                  controls_for={[]}
+                />
+              </div>
+            </details>
+          </div>
+        </div>
+      </.section>
     </details>
     """
   end
@@ -618,6 +708,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     """
   end
 
+  # The Inputs box's count: its values, and how many pipelines set them.
+  defp inputs_count(count, []), do: "#{count}"
+
+  defp inputs_count(count, pipelines) do
+    n = length(pipelines)
+    "#{count} from #{n} #{if n == 1, do: "pipeline", else: "pipelines"}"
+  end
+
   # Where a field's value came from, while it is not typed over.
   defp parameter_source(%{edited?: true}), do: nil
   defp parameter_source(%{source: :recorded}), do: "recorded"
@@ -648,6 +746,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :proxy_user_names, :map, default: %{}
   attr :streaming, :map, default: %{}
   attr :viewer, :map, required: true
+  attr :recorded, :list, default: nil
 
   defp result(assigns) do
     assigns = assign(assigns, :controls, controls_by_list(assigns.result))
@@ -661,6 +760,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         phase="request"
         stop={Map.get(@result, :request_stop)}
         outcomes={@result.request_outcomes ++ body_outcomes(@result.bodies.request)}
+        way_out={way_out_count(@result)}
       />
       <.stop
         :if={@result.response}
@@ -859,9 +959,395 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           tenant_id={@result.tenant_id}
         />
       </.section>
+
+      <.to_others
+        variables={Map.get(@result, :variables)}
+        recorded={@recorded}
+        way_out={Map.get(@result, :way_out)}
+        proxy_user_names={@proxy_user_names}
+      />
     </div>
     """
   end
+
+  # The other end of the Inputs block (`inputs/1`), drawn as it is: what
+  # this pipeline hands to the pipelines around it and what they make of
+  # it. Values are the variables and inner parameters the exchange ends
+  # with (`outputs/1`); On the way out (`Preview`'s `way_out`) is one row
+  # per pipeline outside this one, from the innermost outward, folded to
+  # its name, its step counts and its steps' names, with its steps inside;
+  # What the client gets sets the response this pipeline sent beside the
+  # one that leaves the outermost. Their steps are not this editor's, so
+  # they carry no step controls; a pipeline's name links to its editor.
+  # Row ids `pipeline-preview-way-out-<pipeline id>`.
+  attr :variables, :map, default: nil
+  attr :recorded, :list, default: nil
+  attr :way_out, :map, default: nil
+  attr :proxy_user_names, :map, default: %{}
+
+  defp to_others(assigns) do
+    variables = assigns.variables || %{vars: %{}, outer: %{}}
+
+    values? =
+      map_size(variables.vars) + map_size(variables.outer) > 0 or
+        (assigns.recorded || []) != []
+
+    pipelines = if assigns.way_out, do: assigns.way_out.pipelines, else: []
+
+    assigns =
+      assign(assigns,
+        shown?: values? or assigns.way_out != nil,
+        pipelines: pipelines,
+        steps: Enum.flat_map(pipelines, &(&1.outcomes ++ &1.body_outcomes))
+      )
+
+    ~H"""
+    <details
+      :if={@shown?}
+      id="pipeline-preview-to-others"
+      open
+      phx-mounted={JS.ignore_attributes(["open"])}
+      class="rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900/60 p-3"
+    >
+      <summary class="cursor-pointer select-none text-sm font-medium text-gray-700 dark:text-gray-300">
+        Outputs to other pipelines
+        <span
+          :if={@pipelines != []}
+          class="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400"
+        >
+          ({length(@pipelines)} {if length(@pipelines) == 1, do: "pipeline", else: "pipelines"} on the way out)
+        </span>
+      </summary>
+      <div class="mt-2 space-y-3">
+        <p class="text-xs text-gray-600 dark:text-gray-300">
+          What this pipeline hands to the pipelines around it, and what they make of it on the way out.
+        </p>
+        <.outputs variables={@variables} recorded={@recorded} />
+        <.section
+          :if={@way_out}
+          id="pipeline-preview-way-out-section"
+          title="On the way out"
+          remember="way_out"
+        >
+          <:summary>
+            <.change_note
+              id="pipeline-preview-way-out-section-changes"
+              notes={way_out_changes(@way_out)}
+            />
+            <PipelineExecutionComponents.outcome_counts
+              id="pipeline-preview-way-out-section-counts"
+              steps={@steps}
+            />
+          </:summary>
+          <div id="pipeline-preview-way-out" class="space-y-3">
+            <p class="text-xs text-gray-500 dark:text-gray-400">
+              The pipelines outside this one run their response side on what it sends back, from the innermost outward, as they are saved. Their steps that reach outside run dry.
+            </p>
+            <.stop
+              id="pipeline-preview-way-out-stop"
+              phase="way out"
+              stop={@way_out.stop}
+              outcomes={@steps}
+            />
+            <div class="space-y-1">
+              <details
+                :for={pipeline <- @pipelines}
+                id={"pipeline-preview-way-out-#{pipeline.id}"}
+                phx-mounted={JS.ignore_attributes(["open"])}
+                class="rounded border border-gray-200 dark:border-gray-700 px-2 py-1"
+              >
+                <summary class="cursor-pointer select-none text-xs text-gray-700 dark:text-gray-300">
+                  <span class="font-semibold">{pipeline.name || pipeline.id}</span>
+                  <PipelineExecutionComponents.outcome_counts
+                    id={"pipeline-preview-way-out-#{pipeline.id}-counts"}
+                    steps={pipeline.outcomes ++ pipeline.body_outcomes}
+                  />
+                  <span class="ml-1 font-mono text-gray-500 dark:text-gray-400">
+                    {way_out_step_names(pipeline)}
+                  </span>
+                </summary>
+                <div class="mt-2 space-y-1">
+                  <.link
+                    navigate={"/pipelines/#{pipeline.id}/edit"}
+                    id={"pipeline-preview-way-out-#{pipeline.id}-open"}
+                    class="text-xs text-blue-600 hover:underline dark:text-blue-400"
+                  >
+                    Open its editor
+                  </.link>
+                  <p
+                    :if={pipeline.outcomes == [] and pipeline.body_outcomes == []}
+                    class="text-xs text-gray-500 dark:text-gray-400"
+                  >
+                    No response step ran.
+                  </p>
+                  <PipelineExecutionComponents.step_outcomes
+                    :if={pipeline.outcomes ++ pipeline.body_outcomes != []}
+                    id={"pipeline-preview-way-out-#{pipeline.id}-steps"}
+                    steps={pipeline.outcomes ++ pipeline.body_outcomes}
+                    proxy_user_names={@proxy_user_names}
+                    controls_for={[]}
+                  />
+                </div>
+              </details>
+            </div>
+            <div id="pipeline-preview-way-out-response" class="space-y-2">
+              <h5 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
+                What the client gets
+              </h5>
+              <BeforeAfterComponents.line_diff
+                id="pipeline-preview-way-out-status"
+                label="Status"
+                old={@way_out.response.before.status}
+                new={@way_out.response.after.status}
+                changed={@way_out.response.changed.status}
+              />
+              <BeforeAfterComponents.header_diff
+                id="pipeline-preview-way-out-headers"
+                old={@way_out.response.before.headers}
+                new={@way_out.response.after.headers}
+                changed={@way_out.response.changed.headers}
+                region_label="Response headers on the way out"
+              />
+              <BeforeAfterComponents.body_change
+                :if={is_binary(@way_out.body.before) and is_binary(@way_out.body.after)}
+                id="pipeline-preview-way-out-body"
+                side={:response}
+                label="Response body"
+                body={@way_out.body}
+              />
+            </div>
+          </div>
+        </.section>
+      </div>
+    </details>
+    """
+  end
+
+  # A folded row's step names, in the order they ran: a live outcome (atom
+  # keys) or a recorded entry (string keys).
+  defp way_out_step_names(pipeline), do: step_names(pipeline.outcomes ++ pipeline.body_outcomes)
+
+  defp step_names(steps) do
+    steps
+    |> Enum.map(fn step ->
+      Map.get(step, :id) || Map.get(step, "id") || Map.get(step, :plugin) ||
+        Map.get(step, "plugin")
+    end)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
+    |> Enum.join(", ")
+  end
+
+  defp way_out_changes(way_out),
+    do:
+      change_notes([
+        {way_out.response.changed.status, "status changed"},
+        # Added and removed headers count too: what the wrappers' After
+        # writes is mostly new.
+        {true,
+         way_out.response.before.headers
+         |> BeforeAfterComponents.header_rows(
+           way_out.response.after.headers,
+           way_out.response.changed.headers
+         )
+         |> Enum.reject(&(&1.status == :same))
+         |> Enum.map(& &1.name)
+         |> headers_changed()},
+        {way_out.body.changed?, "body changed"}
+      ])
+
+  # What the exchange ends with (`Preview`'s `variables`), a collapsible
+  # sub-section of Response: the values written to the inner parameters,
+  # for the wrapper around this pipeline, and the variables, for the
+  # pipelines after it. A row this pipeline's steps set or changed is
+  # marked; the others came in with the inputs. `recorded` (the editor's
+  # rows of `PreviewInputs`' `final`, masked) is what the exchange ended
+  # with on the recording, every pipeline run as it stood then: set beside
+  # the preview's, a value that differs is marked. Row ids
+  # `pipeline-preview-output-outer-<name>` and
+  # `pipeline-preview-output-var-<name>`.
+  attr :variables, :map, default: nil
+  attr :recorded, :list, default: nil
+
+  defp outputs(assigns) do
+    variables = assigns.variables || %{vars: %{}, outer: %{}, written: %{vars: [], outer: []}}
+    recorded = assigns.recorded || []
+
+    groups =
+      [
+        {:outer, "Inner parameters", "outer.", variables.outer, variables.written.outer},
+        {:var, "Variables", "", variables.vars, variables.written.vars}
+      ]
+      |> Enum.map(fn {kind, title, prefix, values, written} ->
+        {kind, title, output_rows(kind, prefix, values, written, recorded)}
+      end)
+      |> Enum.reject(fn {_kind, _title, rows} -> rows == [] end)
+
+    rows = Enum.flat_map(groups, &elem(&1, 2))
+
+    assigns =
+      assign(assigns,
+        groups: groups,
+        recorded?: recorded != [],
+        count: length(rows),
+        differ: Enum.count(rows, & &1.differs?)
+      )
+
+    ~H"""
+    <.section
+      :if={@groups != []}
+      id="pipeline-preview-outputs"
+      title="Values"
+      remember="outputs"
+    >
+      <:summary>
+        <span class="text-xs text-gray-500 dark:text-gray-300">
+          {@count}{if @differ > 0, do: " · #{@differ} differ from the recording", else: ""}
+        </span>
+      </:summary>
+      <div class="space-y-2">
+        <p class="text-xs text-gray-500 dark:text-gray-400">
+          What the exchange ends with: after this pipeline and the ones outside it on the way out.<span :if={
+            @recorded?
+          }> Recorded is what it ended with when it went through, after every pipeline, as they stood then.</span>
+        </p>
+        <div :for={{kind, title, rows} <- @groups} id={"pipeline-preview-outputs-#{kind}"}>
+          <h5 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
+            {title}
+          </h5>
+          <div class={[
+            "mt-1 grid gap-x-2 gap-y-0.5 items-start text-xs font-mono text-gray-700 dark:text-gray-300",
+            if(@recorded?,
+              do: "grid-cols-[minmax(0,10rem)_1fr_1fr]",
+              else: "grid-cols-[minmax(0,12rem)_1fr]"
+            )
+          ]}>
+            <span
+              :if={@recorded?}
+              class="font-sans text-[10px] uppercase text-gray-500 dark:text-gray-400"
+            >
+              Name
+            </span>
+            <span
+              :if={@recorded?}
+              class="font-sans text-[10px] uppercase text-gray-500 dark:text-gray-400"
+            >
+              This preview
+            </span>
+            <span
+              :if={@recorded?}
+              class="font-sans text-[10px] uppercase text-gray-500 dark:text-gray-400"
+            >
+              Recorded
+            </span>
+            <div
+              :for={row <- rows}
+              id={"pipeline-preview-output-#{kind}-#{row.name}"}
+              data-written={to_string(row.written?)}
+              data-differs={to_string(row.differs?)}
+              class="contents"
+            >
+              <span class="break-all">
+                {row.label}
+                <span
+                  :if={row.written?}
+                  class="ml-1 rounded px-1 py-0.5 font-sans text-[10px] font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300"
+                >
+                  set here
+                </span>
+                <span
+                  :if={row.differs?}
+                  class="ml-1 rounded px-1 py-0.5 font-sans text-[10px] font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
+                >
+                  differs
+                </span>
+              </span>
+              <span
+                data-column="preview"
+                class={[
+                  "break-all whitespace-pre-wrap",
+                  is_nil(row.preview) && "font-sans italic text-gray-400 dark:text-gray-500"
+                ]}
+              >{row.preview || "not set"}</span>
+              <span
+                :if={@recorded?}
+                data-column="recorded"
+                class={[
+                  "break-all whitespace-pre-wrap",
+                  is_nil(row.recorded) && "font-sans italic text-gray-400 dark:text-gray-500"
+                ]}
+              >{row.recorded || recorded_note(row.recorded_state)}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </.section>
+    """
+  end
+
+  # One row per name the preview or the recording ends with, the
+  # preview's first in name order. A recorded value the record cut short
+  # or redacted has no text (`recorded_state` says why) and never differs.
+  defp output_rows(kind, prefix, values, written, recorded) do
+    recorded? = recorded != []
+    recorded = for row <- recorded, row.kind == kind, into: %{}, do: {row.name, row}
+
+    names =
+      (Enum.map(Map.keys(values), &to_string/1) ++ Map.keys(recorded))
+      |> Enum.uniq()
+      |> Enum.sort_by(&{is_nil(&1), &1})
+
+    for name <- names do
+      preview =
+        case Map.fetch(values, name) do
+          {:ok, value} -> format_value(value)
+          :error -> nil
+        end
+
+      record = Map.get(recorded, name)
+      recorded_text = if record && record.state == :ok, do: record.text
+
+      %{
+        name: name || "all",
+        label: if(name, do: prefix <> name, else: String.trim_trailing(prefix, ".")),
+        preview: preview,
+        recorded: recorded_text,
+        recorded_state: record && record.state,
+        written?: name in written,
+        # Against a recording at all, a value only one side has differs
+        # too; one the record cut or redacted cannot be compared.
+        differs?:
+          recorded? and (is_nil(record) or record.state == :ok) and
+            not same_value?(recorded_text, preview)
+      }
+    end
+  end
+
+  # Two shown values hold the same value: the same text, or the same JSON
+  # (a script's object keeps its keys in the order written, the record
+  # stores them sorted).
+  defp same_value?(same, same), do: true
+  # Each side decoded once, and only when the texts differ.
+  defp same_value?(a, b) when is_binary(a) and is_binary(b) do
+    case {json(a), json(b)} do
+      {:error, _b} -> false
+      {value, value} -> true
+      _differ -> false
+    end
+  end
+
+  defp same_value?(_a, _b), do: false
+
+  defp json(text) do
+    case Jason.decode(text) do
+      {:ok, value} -> value
+      {:error, _reason} -> :error
+    end
+  end
+
+  defp recorded_note(:cut), do: "cut short in the recording"
+  defp recorded_note(:redacted), do: "redacted in the recording"
+  defp recorded_note(_none), do: "not set"
 
   # How a phase's steps ended when they did not go on: the step that
   # answered (Respond), with the answer's status, content type and size,
@@ -872,16 +1358,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :phase, :string, required: true
   attr :stop, :any, default: nil
   attr :outcomes, :list, default: []
+  attr :way_out, :integer, default: 0, doc: "how many pipelines the answer goes back out through"
 
   defp stop(assigns) do
+    responder =
+      Enum.find(Enum.reverse(assigns.outcomes || []), &(Map.get(&1, :outcome) == :responded))
+
     assigns =
-      assign(
-        assigns,
-        :responder,
-        Enum.find_value(Enum.reverse(assigns.outcomes || []), fn outcome ->
-          if Map.get(outcome, :outcome) == :responded, do: Map.get(outcome, :id)
-        end)
-      )
+      assigns
+      |> assign(:responder, responder && Map.get(responder, :id))
+      |> assign(:answered_in, answered_in(assigns.phase, responder))
 
     ~H"""
     <.callout
@@ -892,13 +1378,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       size={:sm}
     >
       <:title>
-        Answered on the {@phase}{if @responder, do: " by step #{@responder}", else: ""}: {answer_status(
+        {answered_title(@answered_in, @phase)}{if @responder, do: " by step #{@responder}", else: ""}: {answer_status(
           @stop.answer
         )}
       </:title>
-      {answer_details(@stop.answer)}{if @phase == "request",
-        do: " The upstream would not be contacted.",
-        else: " The answer replaces the upstream's response."}
+      {answer_details(@stop.answer)} {answered_note(@answered_in)}{way_out_note(@way_out)}
     </.callout>
     <.callout
       :if={@stop && @stop.status == :error}
@@ -913,6 +1397,38 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     </.callout>
     """
   end
+
+  # Where on the request side the answer came from, by the answering step's
+  # path: Before (`on_receive` in the shape before the sections) answers
+  # early, the Implementation's own steps make the response, anything else
+  # (On error, a catch) ends the request where it is.
+  defp answered_in("request", %{path: "before/" <> _}), do: :early
+  defp answered_in("request", %{path: "on_receive/" <> _}), do: :early
+  defp answered_in("request", %{path: "implementation/" <> _}), do: :implementation
+  defp answered_in("request", _responder), do: :request
+  defp answered_in(_phase, _responder), do: :response
+
+  defp answered_title(:early, _phase), do: "Answered early"
+  defp answered_title(:implementation, _phase), do: "Answered"
+  defp answered_title(_answered_in, phase), do: "Answered on the #{phase}"
+
+  defp answered_note(:early),
+    do: "The request goes no further: the Implementation and the upstream call do not run."
+
+  defp answered_note(:implementation), do: "This pipeline's own steps make the response."
+  defp answered_note(:request), do: "The request goes no further."
+  defp answered_note(:response), do: "The answer replaces the upstream's response."
+
+  # The pipelines outside this one still run their response side on an
+  # answer this one gave (`Preview`'s `way_out`).
+  defp way_out_note(0), do: ""
+
+  defp way_out_note(count),
+    do:
+      " It goes back out through #{count} #{if count == 1, do: "pipeline", else: "pipelines"}: see On the way out."
+
+  defp way_out_count(%{way_out: %{pipelines: pipelines}}), do: length(pipelines)
+  defp way_out_count(_result), do: 0
 
   defp answer_status(%{status: status}), do: "status #{status}"
   defp answer_status(_answer), do: "an answer"

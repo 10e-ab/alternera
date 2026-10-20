@@ -3627,7 +3627,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           true ->
             # A change previews on a sample again after a full run.
             socket = assign(socket, :preview_full, full?)
-            opts = [sample: sample_opts(socket), inputs: preview_input_values(socket)]
+            opts = preview_opts(socket)
             preview = PreviewPanel.run(preview_pipeline(socket), exchange, user, tenant_id, opts)
             assign(socket, :preview, preview)
         end
@@ -3769,6 +3769,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
+  # The options a preview run takes: the sample, the inputs and the
+  # pipelines outside this one, whose response side runs after its own
+  # (`Preview`'s `:outer`, `PreviewInputs`' `outer`).
+  defp preview_opts(socket) do
+    [
+      sample: sample_opts(socket),
+      inputs: preview_input_values(socket),
+      outer: Map.get(socket.assigns.preview_inputs, :outer, []),
+      marks: Map.get(socket.assigns.preview_inputs, :marks, %{})
+    ]
+  end
+
   # What the preview runs with (`Preview`'s `:inputs`): the recorded values
   # with the ones typed over them that read back (`PreviewInputs.parse/2`),
   # and a caller's values for a pipeline previewed as a call.
@@ -3808,6 +3820,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp preview_input_rows(assigns) do
     %{preview_inputs: inputs, preview_input_edits: edits} = assigns
     scope = MaskingAccess.scope(assigns.current_user, assigns.tenant_id)
+    # A recorded variable written from a response header is masked as that
+    # header (`PreviewInputs`' `marks`), and so cannot be typed over.
+    marks = Map.get(inputs, :marks, %{})
 
     rows =
       for group <- [:start, :inner], input <- Map.fetch!(inputs, group) do
@@ -3815,7 +3830,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
         shown =
           input.name
-          |> then(&StepVars.shown(%{&1 => input.value}, assigns.tenant_id, scope))
+          |> then(&StepVars.shown(%{&1 => input.value}, assigns.tenant_id, scope, marks))
           |> Map.fetch!(input.name)
 
         editable? = input.state == :ok and shown == recorded_text
@@ -3827,6 +3842,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           state: input.state,
           editable?: editable?,
           masked?: input.state == :ok and not editable?,
+          by: Map.get(input, :by),
           text: if(editable?, do: typed || recorded_text, else: shown),
           edited?: editable? and typed != nil,
           invalid?:
@@ -3834,7 +3850,36 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         }
       end
 
-    %{rows: rows, ran?: inputs.ran?, parameters: preview_parameter_rows(assigns)}
+    %{
+      rows: rows,
+      ran?: inputs.ran?,
+      parameters: preview_parameter_rows(assigns),
+      recorded: recorded_output_rows(inputs, assigns.tenant_id, scope, marks),
+      # The outer pipelines' recorded request side, and the scope its
+      # variables and URLs are masked under (`step_outcomes/1`).
+      way_in: Map.get(inputs, :way_in, []),
+      scope: scope
+    }
+  end
+
+  # What the exchange ended with on the recording (`PreviewInputs`'
+  # `final`), as the Outputs block sets it beside the preview's: an inner
+  # parameter's value by its own name, masked as a variable of that name
+  # is (as `Preview.mask/2` masks the preview's).
+  defp recorded_output_rows(inputs, tenant_id, scope, marks) do
+    for input <- Map.get(inputs, :final, []) do
+      outer? = Map.has_key?(input, :outer)
+      name = if outer?, do: input.outer, else: input.name
+
+      text =
+        if name,
+          do:
+            %{name => input.value}
+            |> StepVars.shown(tenant_id, scope, if(outer?, do: %{}, else: marks))
+            |> Map.fetch!(name)
+
+      %{kind: if(outer?, do: :outer, else: :var), name: name, state: input.state, text: text}
+    end
   end
 
   # The Parameters group (`PreviewPanel.inputs/1`): nil for a pipeline
@@ -3953,7 +3998,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp start_background_preview(socket, exchange, full?) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
     socket = assign(socket, :preview_full, full?)
-    opts = [sample: sample_opts(socket), inputs: preview_input_values(socket)]
+    opts = preview_opts(socket)
     pipeline = preview_pipeline(socket)
     generation = socket.assigns.preview_generation + 1
 
