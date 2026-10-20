@@ -39,7 +39,12 @@ defmodule ReactiveProxy.Editing.Document do
   A list is named by a path: a section (`"before"`), or a container's
   id and the list in it: `"<choice id>/branches/<eid>"`,
   `"<choice id>/otherwise"`, `"<try id>/steps"`,
-  `"<try id>/catches/<eid>"`.
+  `"<try id>/catches/<eid>"`, `"<cache id>/steps"`.
+
+  A cache container's own settings (spec 062) are set one field at a time
+  with `set_cache` (`cache_fields/0`); a value of nil removes the field,
+  so the container falls back to its default. Its condition lists
+  (`skip_lookup_when`, `store_when`) are set whole.
 
   Conflicts: none are detected. A field set twice keeps the second value;
   an operation on something removed is refused as `:gone`.
@@ -58,6 +63,7 @@ defmodule ReactiveProxy.Editing.Document do
   @node_fields ~w(step_id description enabled on_error timeout_ms)
   @branch_fields ~w(step_id description)
   @catch_fields ~w(errors then)
+  @cache_fields ~w(key ttl store skip_lookup_when store_when wait_ms limits)
   @max_op_bytes 65_536
   @eid "_eid"
   @seq "_seq"
@@ -77,6 +83,10 @@ defmodule ReactiveProxy.Editing.Document do
   @doc "The fields `set_catch` may set."
   @spec catch_fields() :: [String.t()]
   def catch_fields, do: @catch_fields
+
+  @doc "The fields `set_cache` may set."
+  @spec cache_fields() :: [String.t()]
+  def cache_fields, do: @cache_fields
 
   @doc "The largest operation `apply/2` accepts, in bytes of its term."
   @spec max_op_bytes() :: pos_integer()
@@ -366,6 +376,23 @@ defmodule ReactiveProxy.Editing.Document do
     end
   end
 
+  # The save checks the values (`Pipelines.FlowCheck`); text is trimmed
+  # and an empty one removes the field, as for a typed number.
+  defp run(doc, "set_cache", %{"id" => id, "field" => field} = op)
+       when is_binary(id) and field in @cache_fields do
+    update_container(doc, id, :cache, op, fn node ->
+      case cache_value(field, op["value"]) do
+        nil -> {:ok, Map.delete(node, field)}
+        value -> {:ok, Map.put(node, field, value)}
+      end
+    end)
+  end
+
+  defp run(_doc, "set_cache", _op),
+    do:
+      {:error,
+       {:invalid, "set_cache takes an id and a field in #{Enum.join(@cache_fields, ", ")}"}}
+
   defp run(doc, "add_condition", %{"owner" => owner, "condition" => condition} = op)
        when is_binary(owner) and is_map(condition) do
     {eid, doc} = take_eid(doc, condition[@eid], "cond")
@@ -639,6 +666,30 @@ defmodule ReactiveProxy.Editing.Document do
   defp catch_value("errors", _value),
     do: {:error, {:invalid, "errors must be a list of error types"}}
 
+  defp cache_value(field, value) when field in ~w(ttl wait_ms) and is_binary(value) do
+    case String.trim(value) do
+      "" ->
+        nil
+
+      trimmed ->
+        case Integer.parse(trimmed) do
+          {integer, ""} -> integer
+          _ -> trimmed
+        end
+    end
+  end
+
+  defp cache_value(field, value) when field in ~w(key store) and is_binary(value) do
+    case String.trim(value) do
+      "" -> nil
+      _text -> value
+    end
+  end
+
+  defp cache_value(field, []) when field in ~w(skip_lookup_when store_when), do: nil
+  defp cache_value("limits", %{} = limits) when map_size(limits) == 0, do: nil
+  defp cache_value(_field, value), do: value
+
   defp put_condition_field(condition, field, nil), do: Map.delete(condition, field)
   defp put_condition_field(condition, field, value), do: Map.put(condition, field, value)
 
@@ -703,7 +754,7 @@ defmodule ReactiveProxy.Editing.Document do
       case Node.type(node) do
         :choice -> "branches"
         :try -> "catches"
-        :step -> nil
+        _step_or_cache -> nil
       end
 
     parts = (key && node[key]) || []
@@ -798,6 +849,10 @@ defmodule ReactiveProxy.Editing.Document do
           end)
 
         {node |> Map.put("steps", steps) |> Map.put("catches", catches), acc}
+
+      :cache ->
+        {steps, acc} = fun.(List.wrap(node["steps"]), "steps", acc)
+        {Map.put(node, "steps", steps), acc}
     end
   end
 
@@ -892,7 +947,7 @@ defmodule ReactiveProxy.Editing.Document do
       case Node.type(node) do
         :choice -> mint_parts(node, "branches", "b", doc)
         :try -> mint_parts(node, "catches", "c", doc)
-        :step -> {node, doc}
+        _step_or_cache -> {node, doc}
       end
     end)
   end
@@ -948,7 +1003,7 @@ defmodule ReactiveProxy.Editing.Document do
         :try ->
           Map.update(node, "catches", [], &Enum.map(&1, fn part -> strip_catch(part) end))
 
-        :step ->
+        _step_or_cache ->
           node
       end
     end)

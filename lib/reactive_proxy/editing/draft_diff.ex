@@ -197,6 +197,9 @@ defmodule ReactiveProxy.Editing.DraftDiff do
         |> Map.update("catches", [], fn catches ->
           Enum.map(List.wrap(catches), &(&1 |> Map.delete("steps") |> strip()))
         end)
+
+      :cache ->
+        Map.delete(node, "steps")
     end
     |> strip()
   end

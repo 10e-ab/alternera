@@ -464,4 +464,107 @@ defmodule ReactiveProxy.Plugins.StoreTest do
       assert {:error, [_ | _]} = init(%{"operation" => "list", "store" => "s", "ttl" => 5})
     end
   end
+
+  describe "invalidate" do
+    defp cached(extra \\ %{}) do
+      Map.merge(
+        %{
+          "type" => "cache",
+          "id" => "rates",
+          "key" => "${method} ${path}",
+          "steps" => [
+            step("count", %{
+              "operation" => "update",
+              "store" => "runs",
+              "key" => "n",
+              "mode" => "increment",
+              "create_if_missing" => true
+            })
+          ]
+        },
+        extra
+      )
+    end
+
+    # One pipeline: the invalidate runs when the request asks for it, then
+    # the container.
+    defp invalidating(tenant, inputs, cache) do
+      drop =
+        step(
+          "drop",
+          rows(%{"operation" => "invalidate", "cache" => "rates", "inputs" => inputs}, [
+            {"deleted", "gone"},
+            {"key", "key"}
+          ])
+        )
+
+      when_dropping = %{
+        "type" => "choice",
+        "id" => "dropping",
+        "branches" => [
+          %{
+            "when" => [%{"type" => "header", "name" => "x-drop", "operator" => "exists"}],
+            "steps" => [drop]
+          }
+        ]
+      }
+
+      pipeline(tenant, [when_dropping, cache])
+    end
+
+    defp go(pipeline, request \\ @request) do
+      {result, _log} = with_log(fn -> Runner.run_request(pipeline, request) end)
+      result
+    end
+
+    defp dropping(request \\ @request), do: %{request | headers: %{"x-drop" => "1"}}
+
+    defp runs(t), do: Store.get(t, {:named, "runs"}, "n") |> elem(1)
+
+    test "drops the entry the container would use, keyed with its inputs", %{tenant: t} do
+      p = invalidating(t, %{"method" => "GET"}, cached())
+      go(p)
+      go(p)
+      assert runs(t) == 1
+
+      result = go(p, dropping())
+      assert %{"gone" => true, "key" => "GET /orders"} = vars(result)
+      # The container after it missed and filled again.
+      assert runs(t) == 2
+    end
+
+    test "a key the inputs change drops nothing", %{tenant: t} do
+      p = invalidating(t, %{"path" => "/other"}, cached())
+      go(p)
+      assert %{"gone" => false, "key" => "GET /other"} = vars(go(p, dropping()))
+      assert runs(t) == 1
+    end
+
+    test "works on a named store too", %{tenant: t} do
+      p = invalidating(t, %{}, cached(%{"store" => "rates"}))
+      go(p)
+      assert %{keys: [_]} = Store.list_keys(t, {:named, "rates"})
+      go(p, dropping())
+      assert runs(t) == 2
+    end
+
+    test "a dry run deletes nothing", %{tenant: t} do
+      p = invalidating(t, %{}, cached())
+      go(p)
+      result = go(p, dropping() |> Map.put(:pipeline_dry_run, true))
+      assert %{deleted: true, skipped: "dry_run"} = outcome(result, "drop").summary
+      go(p)
+      assert runs(t) == 1
+    end
+
+    test "settings: a cache id, no store, no key" do
+      assert {:ok, %{operation: :invalidate, cache: "c"}} =
+               init(%{"operation" => "invalidate", "cache" => "c"})
+
+      assert {:error, [_]} = init(%{"operation" => "invalidate"})
+      assert {:error, [_]} = init(%{"operation" => "invalidate", "cache" => "c", "store" => "s"})
+      assert {:error, [_]} = init(%{"operation" => "invalidate", "cache" => "c", "key" => "k"})
+      assert {:error, [_]} = init(%{"operation" => "invalidate", "cache" => "c", "inputs" => [1]})
+    end
+  end
 end

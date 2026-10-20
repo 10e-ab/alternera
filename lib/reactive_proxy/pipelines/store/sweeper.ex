@@ -8,6 +8,14 @@ defmodule ReactiveProxy.Pipelines.Store.Sweeper do
     * When it starts it removes every `tenants/*/cache` directory under
       the body storage root: the bodies cached responses spilled to disk
       by an earlier run of the proxy, whose entries died with it (D1).
+    * It drops a cache container's own entries (`{:private, pipeline_id,
+      version, container_id}`) whose version is not the one its pipeline
+      has now (spec 062 R4, Q2): a save that changed the steps left them
+      unreachable. It compares against the pipelines this instance's
+      engine has loaded (`Pipelines.Engine.cached_pipelines/1`), on each
+      pass and #{2} seconds after a pipeline of the tenant changed
+      (`"pipelines:changes"`); a tenant whose list is not loaded is left
+      for a later pass. A pipeline that is gone takes its entries with it.
   """
 
   use GenServer
@@ -15,11 +23,13 @@ defmodule ReactiveProxy.Pipelines.Store.Sweeper do
   require Logger
 
   alias ReactiveProxy.BodyStorage
+  alias ReactiveProxy.Pipelines.Engine
   alias ReactiveProxy.Pipelines.Store
   alias ReactiveProxy.Pipelines.Store.Table
 
   @interval_ms 10_000
   @batch 1_000
+  @after_change_ms 2_000
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
@@ -27,9 +37,48 @@ defmodule ReactiveProxy.Pipelines.Store.Sweeper do
   @spec sweep_now() :: :ok
   def sweep_now, do: GenServer.call(__MODULE__, :sweep, 30_000)
 
+  @doc """
+  Drops the cache containers' own entries of `tenant_id` that belong to
+  no current version of their pipeline. `pipelines` are the tenant's
+  prepared pipelines; by default the engine's (loaded from the database
+  when it holds none).
+  """
+  @spec sweep_versions(binary(), [map()] | nil) :: :ok
+  def sweep_versions(tenant_id, pipelines \\ nil) do
+    pipelines = pipelines || Engine.tenant_pipelines(tenant_id)
+    current = Map.new(pipelines, &{to_string(Map.get(&1, :id)), Map.get(&1, :cache_version)})
+
+    for %{ref: {:private, pipeline_id, version, _container} = ref} <- Store.list_stores(tenant_id),
+        stale?(current, pipeline_id, version) do
+      case Store.drop_store(tenant_id, ref) do
+        :ok ->
+          :ok
+
+        {:error, reason} ->
+          Logger.error(
+            "Pipeline store: could not drop the old cache entries #{inspect(ref)} of tenant " <>
+              "#{tenant_id}: #{inspect(reason)}"
+          )
+      end
+    end
+
+    :ok
+  end
+
+  # Gone, or prepared at another version. A pipeline prepared without a
+  # version (by code older than the cache) says nothing either way.
+  defp stale?(current, pipeline_id, version) do
+    case Map.fetch(current, pipeline_id) do
+      :error -> true
+      {:ok, nil} -> false
+      {:ok, current_version} -> current_version != version
+    end
+  end
+
   @impl true
   def init(opts) do
     if Keyword.get(opts, :wipe_spill_dirs, true), do: wipe_spill_dirs()
+    Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, "pipelines:changes")
     schedule()
     {:ok, %{}}
   end
@@ -43,8 +92,51 @@ defmodule ReactiveProxy.Pipelines.Store.Sweeper do
   @impl true
   def handle_info(:sweep, state) do
     sweep()
+    sweep_loaded_versions(:all)
     schedule()
     {:noreply, state}
+  end
+
+  def handle_info({event, tenant_id, _origin}, state)
+      when event in [:pipeline_changed, :pipelines_deleted] do
+    Process.send_after(self(), {:sweep_versions, tenant_id}, @after_change_ms)
+    {:noreply, state}
+  end
+
+  def handle_info({event, tenant_id}, state)
+      when event in [:pipeline_changed, :pipelines_deleted] do
+    Process.send_after(self(), {:sweep_versions, tenant_id}, @after_change_ms)
+    {:noreply, state}
+  end
+
+  def handle_info({:sweep_versions, tenant_id}, state) do
+    sweep_loaded_versions([tenant_id])
+    {:noreply, state}
+  end
+
+  def handle_info(_other, state), do: {:noreply, state}
+
+  # The tenants that hold private cache entries (or those given), each
+  # against the list its engine has loaded; no database read here.
+  defp sweep_loaded_versions(tenants) do
+    tenants =
+      if tenants == :all,
+        do:
+          Table.stats()
+          |> :ets.select([
+            {{{:"$1", {:private, :_, :_, :_}}, :_, :_, :_, :_, :_, :_, :_}, [], [:"$1"]}
+          ])
+          |> Enum.uniq(),
+        else: tenants
+
+    for tenant <- tenants do
+      case Engine.cached_pipelines(tenant) do
+        pipelines when is_list(pipelines) -> sweep_versions(tenant, pipelines)
+        _miss -> :ok
+      end
+    end
+
+    :ok
   end
 
   defp schedule, do: Process.send_after(self(), :sweep, @interval_ms)

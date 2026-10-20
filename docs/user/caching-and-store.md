@@ -1,8 +1,8 @@
 ---
-title: The pipeline store
+title: The pipeline store and cache
 section: Traffic control
 order: 11
-summary: Named key-value stores a tenant's pipelines and scripts share, kept in memory on each proxy instance, for counters, flags, lookups and values one request leaves for the next.
+summary: Named key-value stores a tenant's pipelines and scripts share, kept in memory on each proxy instance, for counters, flags, lookups and values one request leaves for the next; and the cache container, which runs its steps once and replays what they did.
 verified: "0.1.0"
 ---
 
@@ -45,6 +45,7 @@ of the exchange holds, a variable or a step's output, keeping its shape.
 | update | Changes the key atomically: **replace** (an existing key only), **increment** (add **By** to a number) or **merge** (an object's fields into a stored object). Increment and merge can **Create if missing** from an **Initial** value. Without a TTL the key keeps its expiry. | `value`, `created` | `store_key_not_found`, `store_type_mismatch` |
 | delete | Removes the key. A missing key is not an error. | `deleted` | — |
 | list | Returns the store's entries, roughly oldest written first (an entry read while its store was full can have moved to the end), as a list of `key`, `value` and `age`: those whose key starts with **Key prefix** (a template) when one is given, at most **Limit** (default 100, up to 1000). It takes no key. | `value`, `count`, `truncated` | — |
+| invalidate | Removes the entry a [cache container](#cache-containers) of the same pipeline would use. It takes no store or key: it names the **Cache** and gives **Inputs**, see [Invalidating an entry](#invalidating-an-entry). | `deleted`, `key` | — |
 
 The outputs go where the step's To list says; `value` is the default
 output, so a single target row writes it. Any step can fail with
@@ -60,6 +61,125 @@ if absent** exactly one succeeds: a simple lock.
 In a preview, a dry run or a match test, put, update and delete do not
 write. They return what the write would have returned, and the step's
 record says `skipped: dry_run`. A get reads the store for real.
+
+## Cache containers
+
+A **cache** container holds steps, like a try. The first time it runs
+for a key (a miss) its steps run, and the proxy keeps what they did. The
+next time (a hit) it does the same again without running them: a
+Request step's call is not made, a slow script is not run. Use it around
+a lookup that gives the same answer for a while: an exchange rate, a
+customer's plan, a token.
+
+What a hit does again is what the steps changed, as changes:
+
+* the headers they set, added or removed, by name. A header the steps
+  did not touch stays as this request sent it, so a hit never carries
+  one client's `Authorization` or cookies into another's request;
+* the variables they set or removed;
+* their outputs (`${steps.<id>.<output>}`) for the steps after the
+  container;
+* a body they changed, and its content type;
+* an answer: a **Respond** inside is answered again with the same
+  status, headers and body; a **Return** inside ends the side again.
+
+A failure inside is never kept: it goes on to a try around the
+container, or to On error, as it would without the cache, and the next
+request runs the steps again.
+
+### Settings
+
+| Setting | What it does |
+|---|---|
+| Key | A template naming what makes two requests the same. Default `${method} ${path}?${query}`. |
+| TTL | How long an entry is kept, in seconds; 0 keeps it until it is evicted. Default: the store's lifetime. |
+| Store | Empty: the entries are the container's own. A store name: they live in that tenant-wide store, where its limits apply and other pipelines can share them. |
+| Skip lookup when | Conditions. When they hold, the steps run as on a miss and the entry is written again: a way to refresh it, for example on `Cache-Control: no-cache`. |
+| Store when | Conditions checked after the steps. When they do not hold, nothing is kept. |
+| Wait | How long a request that misses waits for another request already filling the same entry, in milliseconds (0 to 60000; default from the tenant settings, 5000). |
+| Limits | The largest number of entries, value and memory for the container's own entries. |
+
+The key can use `${method}`, `${path}`, `${query}`, `${host}`,
+`${client_ip}`, `${header.<name>}`, `${var.<name>}`,
+`${steps.<id>.<output>}`, `${input.<name>}`, `${path.<name>}` and
+`${body}`. A part that does not resolve (a variable no step set, a
+header the request did not send) does not become an empty string: the
+container is bypassed for that request, its steps run and nothing is
+kept. The save warns when the key reads a variable no step before the
+container writes. A key that reads `${body}` makes the container wait
+for the request body, like a choice after a body step.
+
+Leave out of the key nothing that changes the answer. A cache whose key
+is only `${path}` around a Request step that sends the caller's token
+gives every caller the first caller's answer.
+
+### Outputs
+
+A step after the container reads `${steps.<cache id>.status}`: `hit`,
+`miss` or `bypass`. `key` is the key it used, `age` the entry's age in
+seconds on a hit, and `reason` why it was bypassed: `key_unresolved`,
+`skip_lookup`, `store_when_false`, `error`, `body_unheld` (its steps
+read a body the proxy could not hold), `too_large`, `wait_timeout`,
+`aborted` (the request it waited for gave up) or `dry_run`.
+
+### Many requests at once
+
+When requests for the same key arrive together, the first fills the
+entry and the others wait for it, at most **Wait** and never past the
+pipeline's deadline. They then replay its entry. A request that waits
+too long, or whose filler fails, runs the steps itself and keeps
+nothing.
+
+### Its own entries and saving the pipeline
+
+Without a **Store** the container's entries belong to the pipeline's
+steps as they are: a save that changes the pipeline's steps starts the
+container empty, and the old entries are removed shortly after. Entries
+in a named store stay when the pipeline is saved.
+
+A preview, a dry run and the match tester look entries up but never
+write one; the container's record says the write was skipped.
+
+### Examples
+
+A rate looked up once a minute, answered from the cache:
+
+```json
+{"type": "cache", "id": "rate", "key": "${query}", "ttl": 60,
+ "steps": [
+   {"id": "fetch", "plugin": "request", "settings": {
+     "url": "https://rates.example.com/latest?${query}",
+     "targets": [{"output": "body", "to": {"in": "vars", "name": "rate"}}]}}
+ ]}
+```
+
+A whole answer kept per customer, with a Respond inside:
+
+```json
+{"type": "cache", "id": "profile", "key": "${header.X-Customer}", "ttl": 300,
+ "steps": [
+   {"id": "lookup", "plugin": "request", "settings": {"url": "https://crm.example.com/c/${var.customer}"}},
+   {"id": "answer", "plugin": "respond", "settings": {"status": 200, "body": "${steps.lookup.body}"}}
+ ]}
+```
+
+### Invalidating an entry
+
+A Store step with the operation **invalidate** removes the entry a cache
+container of the same pipeline would use. **Cache** is the container's
+id. **Inputs** give the parts of its key that this request does not
+have, by the key's own names: for a container keyed
+`${method} ${path}?${query}`, a `PUT /customers/7` can drop the cached
+`GET` with
+
+```json
+{"plugin": "store", "settings": {"operation": "invalidate", "cache": "customer",
+  "inputs": {"method": "GET", "query": ""}}}
+```
+
+Parts not given come from the request as it is. The step's `deleted`
+output says whether an entry was there, `key` which key it used. In a
+dry run nothing is removed.
 
 ## Lua store functions
 
@@ -127,7 +247,9 @@ name the tenant's header redaction covers.
 The [**Stores**](app:/pipelines?pipelines_tab=stores) tab of the
 Pipelines page lists the tenant's stores on the instance that serves the
 page: entries, memory, evictions, hits and misses per store, and the
-tenant's totals. From there an admin can look
+tenant's totals. Cache containers with entries of their own are listed
+apart, under the pipeline and container they belong to, with their
+bypasses. From there an admin can look
 up a key, delete one, clear a store, and set a store's lifetime, limits,
 description and **Secret** flag. The settings are kept in the database
 and shared by every instance; the entries are not.
@@ -145,3 +267,6 @@ counter counts per instance. Use the store for what may be per instance:
 caches, rate-style counters, markers that only need to hold most of the
 time. Keep what must be the same everywhere in a variable or in a system
 the pipeline calls.
+
+A cache container behaves the same way: each instance fills its own
+entries, and requests wait only for a fill on their own instance.

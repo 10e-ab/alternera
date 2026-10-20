@@ -1,0 +1,282 @@
+defmodule ReactiveProxy.Pipelines.Store.CacheKey do
+  @moduledoc """
+  A cache container's key (spec 062, contracts/cache-node.md): a template
+  of its own grammar, because a key that reads something absent must not
+  quietly become a key shared by every exchange (Q1). A placeholder that
+  does not resolve makes the whole key unresolved, and the container
+  bypasses (`key_unresolved`).
+
+    * `${method}`, `${path}` (without the query), `${query}` (the query
+      string, `""` when there is none), `${host}` and `${client_ip}`:
+      the request as the walk stands;
+    * `${header.<name>}`: a request header, any case; absent is
+      unresolved (a header sent more than once reads its values joined
+      with `", "`);
+    * `${var.<name>}`, with an optional path after it: a variable;
+      a variable no step set is unresolved;
+    * `${steps.<id>.<output>}` and `${input.<name>}`, with an optional
+      path: an earlier step's output, an input of the call; absent is
+      unresolved;
+    * `${path.<name>}`: a value of the pipeline's path template;
+    * `${body}` and `${body.<path>}`: the body, which only a container that
+      waits for the body has (`reads_body?/1`);
+    * `{{NAME}}`: a tenant variable. A secret reference is refused: a key
+      is shown in the stores view and recorded.
+
+  `${…}` values go in as text: a string as it is, any other value as JSON.
+  """
+
+  alias ReactiveProxy.Pipelines.Body
+  alias ReactiveProxy.Pipelines.CallInputs
+  alias ReactiveProxy.Pipelines.StepOutputs
+  alias ReactiveProxy.Pipelines.TenantVars
+  alias ReactiveProxy.Plugins.JsonPath
+  alias ReactiveProxy.Proxy.HttpUtils
+
+  @default "${method} ${path}?${query}"
+  @placeholder ~r/\$\{([^}]*)\}/
+  @name "[A-Za-z_][A-Za-z0-9_-]*"
+  @simple ~w(method path query host client_ip body)
+  @dotted ~r/\A(header|var|steps|input|path|body)\.(.+)\z/s
+  @named ~r/\A#{@name}/
+  @step_named ~r/\A#{@name}\.#{@name}/
+
+  @doc "The key a container uses when it sets none."
+  @spec default() :: String.t()
+  def default, do: @default
+
+  @doc """
+  Why `template` is not a key, or nil: not text, empty, a placeholder
+  outside the grammar, or a secret reference.
+  """
+  @spec error(term()) :: String.t() | nil
+  def error(template) when is_binary(template) do
+    cond do
+      String.trim(template) == "" ->
+        "the key is empty"
+
+      bad = Enum.find(placeholders(template), &(not known?(&1))) ->
+        "the key's ${#{bad}} is not one of method, path, query, host, client_ip, " <>
+          "header.<name>, var.<name>, steps.<id>.<output>, input.<name>, path.<name>, body"
+
+      String.contains?(template, "{{secret.") ->
+        "the key may not hold a secret reference: keys are shown and recorded"
+
+      true ->
+        nil
+    end
+  end
+
+  def error(_template), do: "the key must be text"
+
+  @doc "Whether `template` reads the body."
+  @spec reads_body?(String.t() | nil) :: boolean()
+  def reads_body?(template) when is_binary(template),
+    do: Enum.any?(placeholders(template), &(&1 == "body" or String.starts_with?(&1, "body.")))
+
+  def reads_body?(_template), do: false
+
+  @doc "The variable names `template` reads (`${var.<name>}`)."
+  @spec vars(String.t() | nil) :: [String.t()]
+  def vars(template) when is_binary(template) do
+    for "var." <> rest <- placeholders(template),
+        [name] <- [Regex.run(@named, rest)],
+        uniq: true,
+        do: name
+  end
+
+  def vars(_template), do: []
+
+  @doc """
+  The key `template` makes on `data`: `%{request, vars, steps, input,
+  path_params, body, tenant_vars}` (a body handle or text; nil when the
+  body is not there). `overrides` give placeholders a value of their own
+  (`"path" => "/a"`), what a Store step's invalidate passes. `{:ok, key}`
+  or `:unresolved`.
+  """
+  @spec resolve(String.t(), map(), %{String.t() => String.t()}) ::
+          {:ok, String.t()} | :unresolved
+  def resolve(template, data, overrides \\ %{}) do
+    with {:ok, text} <- resolve_tenant_vars(template, data) do
+      @placeholder
+      |> Regex.split(text, include_captures: true)
+      |> Enum.reduce_while([], &resolve_part(&1, &2, data, overrides))
+      |> case do
+        :unresolved -> :unresolved
+        parts -> {:ok, parts |> Enum.reverse() |> IO.iodata_to_binary()}
+      end
+    end
+  end
+
+  # One piece of the split template: text as it is, a placeholder by its
+  # override or its value; one that does not resolve stops the key.
+  defp resolve_part(part, acc, data, overrides) do
+    case Regex.run(@placeholder, part) do
+      [^part, inner] ->
+        case placeholder_value(inner, data, overrides) do
+          {:ok, value} -> {:cont, [value | acc]}
+          :error -> {:halt, :unresolved}
+        end
+
+      _text ->
+        {:cont, [part | acc]}
+    end
+  end
+
+  defp placeholder_value(inner, data, overrides) do
+    case Map.fetch(overrides, inner) do
+      {:ok, value} -> {:ok, value}
+      :error -> value(inner, data)
+    end
+  end
+
+  defp resolve_tenant_vars(template, data) do
+    if TenantVars.references?(template) do
+      {:ok,
+       TenantVars.resolve!(template, Map.get(data, :tenant_vars), [allow_secret?: false], & &1)}
+    else
+      {:ok, template}
+    end
+  rescue
+    _error -> :unresolved
+  end
+
+  defp placeholders(template),
+    do: @placeholder |> Regex.scan(template) |> Enum.map(fn [_whole, inner] -> inner end)
+
+  defp known?(inner) when inner in @simple, do: true
+
+  defp known?(inner) do
+    case Regex.run(@dotted, inner) do
+      [_, "steps", rest] -> Regex.match?(@step_named, rest)
+      [_, kind, rest] when kind in ~w(header var input path) -> Regex.match?(@named, rest)
+      [_, "body", _rest] -> true
+      _other -> false
+    end
+  end
+
+  defp value("method", data), do: {:ok, HttpUtils.request_fact(:method, request(data))}
+  defp value("path", data), do: {:ok, HttpUtils.request_fact(:path, request(data))}
+  defp value("client_ip", data), do: {:ok, HttpUtils.request_fact(:client_ip, request(data))}
+  defp value("query", data), do: {:ok, query(request(data))}
+  defp value("host", data), do: {:ok, to_string(Map.get(request(data), :host) || "")}
+
+  defp value("body", data) do
+    case body(data) do
+      nil -> :error
+      text -> {:ok, text}
+    end
+  end
+
+  defp value(inner, data) do
+    case Regex.run(@dotted, inner) do
+      [_, kind, rest] -> dotted(kind, rest, data)
+      _other -> :error
+    end
+  end
+
+  defp dotted("header", name, data), do: header(request(data), name)
+  defp dotted("var", rest, data), do: named(Map.get(data, :vars) || %{}, rest)
+  defp dotted("input", rest, data), do: input(Map.get(data, :input), rest)
+  defp dotted("steps", rest, data), do: step(Map.get(data, :steps) || %{}, rest)
+  defp dotted("path", name, data), do: present(Map.get(Map.get(data, :path_params) || %{}, name))
+  defp dotted("body", path, data), do: body_at(data, path)
+
+  defp request(data), do: Map.get(data, :request) || %{}
+
+  defp query(request) do
+    case Map.get(request, :query_string) do
+      query when is_binary(query) ->
+        query
+
+      _none ->
+        case Map.get(request, :url) do
+          url when is_binary(url) -> URI.parse(url).query || ""
+          _none -> ""
+        end
+    end
+  end
+
+  defp header(request, name) do
+    wanted = String.downcase(name)
+
+    values =
+      (Map.get(request, :headers) || [])
+      |> Enum.flat_map(fn {key, value} ->
+        if String.downcase(to_string(key)) == wanted, do: List.wrap(value), else: []
+      end)
+
+    case values do
+      [] -> :error
+      values -> {:ok, Enum.map_join(values, ", ", &to_string/1)}
+    end
+  end
+
+  defp named(map, rest) do
+    {name, path} = split(rest)
+
+    with {:ok, value} <- Map.fetch(map, name),
+         {:ok, value} <- JsonPath.dig(value, JsonPath.segments(path)) do
+      text(value)
+    else
+      _missing -> :error
+    end
+  end
+
+  defp input(inputs, rest) do
+    {name, path} = split(rest)
+
+    case CallInputs.fetch(inputs, name, JsonPath.segments(path)) do
+      {:ok, value} -> text(value)
+      _missing -> :error
+    end
+  end
+
+  defp step(scope, rest) do
+    case String.split(rest, ".", parts: 3) do
+      [id, output | path] ->
+        case StepOutputs.fetch(scope, {id, output}, JsonPath.segments(Enum.join(path))) do
+          {:ok, value} -> text(value)
+          :error -> :error
+        end
+
+      _other ->
+        :error
+    end
+  end
+
+  defp body(data) do
+    case Map.get(data, :body) do
+      nil -> nil
+      text when is_binary(text) -> text
+      handle -> Body.read(handle)
+    end
+  end
+
+  defp body_at(data, path) do
+    case body(data) do
+      nil ->
+        :error
+
+      text ->
+        case JsonPath.dig(text, JsonPath.segments(path)) do
+          {:ok, value} -> text(value)
+          :error -> :error
+        end
+    end
+  end
+
+  defp split(rest) do
+    case String.split(rest, ".", parts: 2) do
+      [name, path] -> {name, path}
+      [name] -> {name, ""}
+    end
+  end
+
+  defp present(nil), do: :error
+  defp present(value), do: text(value)
+
+  defp text(nil), do: :error
+  defp text(value) when is_binary(value), do: {:ok, value}
+  defp text(value), do: {:ok, Jason.encode!(value)}
+end

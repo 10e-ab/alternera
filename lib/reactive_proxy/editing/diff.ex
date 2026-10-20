@@ -170,7 +170,7 @@ defmodule ReactiveProxy.Editing.Diff do
       :try ->
         part_list(acc, id, current["catches"], wanted["catches"], "catch")
 
-      :step ->
+      _step_or_cache ->
         acc
     end
   end
@@ -312,6 +312,19 @@ defmodule ReactiveProxy.Editing.Diff do
         Enum.reduce(List.wrap(wanted["catches"]), acc, fn handler, acc ->
           current_catch = find_part(acc.doc, id, "catches", handler["_eid"])
           catch_fields(acc, id, current_catch, handler)
+        end)
+
+      :cache ->
+        Enum.reduce(Document.cache_fields(), acc, fn field, acc ->
+          if current[field] == wanted[field],
+            do: acc,
+            else:
+              step(acc, %{
+                "type" => "set_cache",
+                "id" => id,
+                "field" => field,
+                "value" => wanted[field]
+              })
         end)
     end
   end

@@ -166,6 +166,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.Pipelines.Sections
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Pipelines.StepOutputs
+  alias ReactiveProxy.Pipelines.Store
+  alias ReactiveProxy.Pipelines.Store.CacheKey
+  alias ReactiveProxy.Pipelines.Store.Delta
+  alias ReactiveProxy.Pipelines.Store.Flight
+  alias ReactiveProxy.Pipelines.Store.Limits, as: StoreLimits
   alias ReactiveProxy.Pipelines.Targets
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Pipelines.UnresolvedVariableError
@@ -422,6 +427,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
   def prepare(lists, identity) when is_map(lists) do
     on_error = Flow.get(lists, :on_error)
 
+    identity =
+      identity
+      |> Map.put_new(:cache_version, cache_version(lists))
+      |> Map.put(:cache_containers, cache_containers(lists))
+
     flow =
       cond do
         Flow.sectioned?(lists) ->
@@ -445,11 +455,66 @@ defmodule ReactiveProxy.Pipelines.Runner do
       on_error: %{
         request: prepare_section(on_error, :on_error, "request", identity),
         response: prepare_section(on_error, :on_error, "response", identity)
-      }
+      },
+      cache_version: identity.cache_version
     }
     |> with_step_reads(step_refs(lists))
     |> with_call_results()
   end
+
+  # The version of a pipeline's steps its cache containers keep their own
+  # entries under (spec 062 R4, Q2): a hash of the stored sections, so a
+  # save that changes them leaves the old entries unreachable on every
+  # instance, and the same steps give the same version wherever they are
+  # prepared (the engine, the compiler, a call).
+  defp cache_version(lists) do
+    sections = if Flow.sectioned?(lists), do: Flow.sections(lists), else: lists
+    sections |> :erlang.phash2(4_294_967_296) |> Integer.to_string(36)
+  end
+
+  # The pipeline's cache containers by id, for the Store steps that
+  # invalidate one (`with_cache_target/2`).
+  defp cache_containers(lists) when is_map(lists) do
+    for {node, _path} <- Node.flatten(stored_nodes(lists), ""),
+        is_map(node) and Node.type(node) == :cache,
+        id = Node.id(node),
+        into: %{},
+        do:
+          {id,
+           %{key: node_get(node, "key") || CacheKey.default(), store: node_get(node, "store")}}
+  end
+
+  # A Store step's invalidate names a container of its own pipeline: it
+  # gets the container's key template and store (`Plugins.Store`).
+  defp with_cache_target(
+         %{plugin: "store", opts: %{operation: :invalidate, cache: id} = opts} = step,
+         identity
+       ) do
+    target =
+      case Map.get(Map.get(identity, :cache_containers) || %{}, id) do
+        nil ->
+          nil
+
+        %{store: store} = container when is_binary(store) and store != "" ->
+          %{key: container.key, ref: {:named, store}}
+
+        container ->
+          case Map.get(identity, :pipeline_id) do
+            nil ->
+              nil
+
+            pipeline ->
+              %{
+                key: container.key,
+                ref: {:private, to_string(pipeline), Map.get(identity, :cache_version, "0"), id}
+              }
+          end
+      end
+
+    %{step | opts: Map.put(opts, :cache_target, target)}
+  end
+
+  defp with_cache_target(step, _identity), do: step
 
   # The steps of the sections a call runs (`flow.call`) may each be the
   # last that produces a value, the call's result (`run_callee/4`): each
@@ -484,6 +549,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
           Enum.map(node.catches, &%{&1 | steps: Enum.map(&1.steps, fn n -> as_result(n) end)})
     }
   end
+
+  defp as_result(%{type: :cache} = node), do: %{node | steps: Enum.map(node.steps, &as_result/1)}
 
   defp as_result(%{plugin: "request", opts: %{} = opts} = step),
     do: %{step | opts: Map.put(opts, :keep_body?, true)} |> Map.put(:result?, true)
@@ -586,6 +653,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
         catches: Enum.map(node.catches, &%{&1 | steps: reads_in_nodes(&1.steps, refs)})
     }
   end
+
+  defp reads_in_node(%{type: :cache} = node, refs),
+    do: %{node | steps: reads_in_nodes(node.steps, refs)}
 
   defp reads_in_node(%{} = step, refs) do
     case StepOutputs.read_of(refs, Map.get(step, :id)) do
@@ -927,6 +997,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       :step -> prepare_tree_step(node, path, ctx, body_seen?)
       :choice -> prepare_choice(node, path, ctx, body_seen?)
       :try -> prepare_try(node, path, ctx, body_seen?)
+      :cache -> prepare_cache(node, path, ctx, body_seen?)
     end
   end
 
@@ -1015,6 +1086,60 @@ defmodule ReactiveProxy.Pipelines.Runner do
      }, body_seen?}
   end
 
+  # A cache container (spec 062 S2). Its steps are prepared as a try's
+  # are; `body_phase` is the body phase of its side when a step in it runs
+  # there: the fill ends in that phase, and the body is held for it. A key
+  # that reads the body makes it wait for the body as a choice does
+  # (`waits?`): decided in the body phase, its head-only steps stranded.
+  defp prepare_cache(node, path, ctx, body_seen?) do
+    key = node_get(node, "key") || CacheKey.default()
+    waits? = CacheKey.reads_body?(key) and ctx.section != :on_error
+    inner = if waits?, do: Map.merge(ctx, %{waiting: true, waiting_in: :cache}), else: ctx
+    {steps, body_seen?} = prepare_list(node_get(node, "steps"), path, "cache", inner, body_seen?)
+    {_head, body} = direction_phases(ctx.direction)
+
+    body_phase =
+      if waits? or Enum.any?(Node.steps_in(steps), &(body in Map.get(&1, :needs, []))),
+        do: body
+
+    {%{
+       type: :cache,
+       id: Node.id(node),
+       path: path,
+       section: ctx.section,
+       side: ctx.side,
+       disabled: Node.disabled?(node) or node_get(node, "disabled") == true,
+       waits?: waits?,
+       key: key,
+       ttl: integer_setting(node_get(node, "ttl")),
+       store: node_get(node, "store"),
+       skip_lookup_when: List.wrap(node_get(node, "skip_lookup_when")),
+       store_when: node_get(node, "store_when"),
+       wait_ms: integer_setting(node_get(node, "wait_ms")),
+       limits: cache_limits(node_get(node, "limits")),
+       version: Map.get(ctx.identity, :cache_version) || "0",
+       # A preview prepares its pipeline as a dry run (`identity/0`): its
+       # caches look up, and write nothing, from the first node on.
+       dry_run?: Map.get(ctx.identity, :dry_run?) == true,
+       body_phase: body_phase,
+       steps: steps
+     }, body_seen?}
+  end
+
+  defp integer_setting(value) when is_integer(value) and value >= 0, do: value
+  defp integer_setting(_value), do: nil
+
+  defp cache_limits(%{} = limits) do
+    for {key, value} <- limits,
+        key = to_string(key),
+        key in ~w(max_entries max_value_bytes max_bytes),
+        is_integer(value),
+        into: %{},
+        do: {key, value}
+  end
+
+  defp cache_limits(_none), do: %{}
+
   defp catch_errors(errors) when is_list(errors) do
     case Enum.map(errors, &to_string/1) do
       [] -> nil
@@ -1051,12 +1176,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
         timeout_ms: timeout_ms(node),
         description: node_get(node, "description")
       })
+      |> with_cache_target(ctx.identity)
       |> stranded(ctx)
 
     {step, body_seen? or body_phase?(step, ctx.direction)}
   end
 
   @stranded_reason "the choice it is in waits for the body, and this step runs on the head"
+  @stranded_cache_reason "the cache it is in keys on the body, and this step runs on the head"
 
   @doc "Why a step inside a choice that waits for the body does not run."
   @spec stranded_reason() :: String.t()
@@ -1066,9 +1193,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # body phase (a Rewrite, a Configuration) would never run: it is recorded
   # skipped with the reason (`visit_step/2`). A save refuses it
   # (`FlowCheck`); this covers one stored before.
-  defp stranded(step, %{waiting: true, direction: direction}) do
+  defp stranded(step, %{waiting: true, direction: direction} = ctx) do
+    reason =
+      if Map.get(ctx, :waiting_in) == :cache, do: @stranded_cache_reason, else: @stranded_reason
+
     if Map.get(step, :needs, []) != [] and not body_phase?(step, direction),
-      do: Map.put(step, :stranded, @stranded_reason),
+      do: Map.put(step, :stranded, reason),
       else: step
   end
 
@@ -1760,6 +1890,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       |> put_building(pipeline)
 
     {status, value, frame} = walk_request(pipeline, frame)
+    if status != :cont, do: close_open_fills(frame.ex)
     request = with_state(frame.msg, frame)
 
     result = %Result{
@@ -2113,7 +2244,17 @@ defmodule ReactiveProxy.Pipelines.Runner do
   def run_response(pipelines, response, exchange \\ nil) do
     exchange = fresh_phase(exchange)
 
-    run_phase(pipelines, :response, exchange, fn frame -> Map.put(frame, :msg, response) end)
+    pipelines
+    |> run_phase(:response, exchange, fn frame -> Map.put(frame, :msg, response) end)
+    |> closing_fills()
+  end
+
+  # A phase whose walk stopped leaves no later phase for a fill to end in.
+  defp closing_fills(%Result{status: :cont} = result), do: result
+
+  defp closing_fills(%Result{} = result) do
+    close_open_fills(result.exchange)
+    result
   end
 
   @doc """
@@ -2183,7 +2324,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         })
       end)
 
-    result = %{result | body: result.body |> client_body(phase) |> in_form(body)}
+    result = closing_fills(%{result | body: result.body |> client_body(phase) |> in_form(body)})
 
     exchange =
       if phase == :request_body and keep_request_body?(pipelines),
@@ -2294,6 +2435,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
       Enum.any?(pipelines, &waiting_choice?(&1, phase)) ->
         {:hold, "a choice waits for the body"}
+
+      Enum.any?(pipelines, &caching_body?(&1, phase)) ->
+        {:hold, "a cache container's steps work on the body"}
 
       true ->
         plan_stream(pipelines, phase, exchange, content_type)
@@ -3574,6 +3718,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp visit(%{type: :choice} = node, frame), do: visit_choice(node, frame)
   defp visit(%{type: :try} = node, frame), do: visit_try(node, frame)
+  defp visit(%{type: :cache} = node, frame), do: visit_cache(node, frame)
   defp visit(step, frame), do: visit_step(step, frame)
 
   defp head_phase?(%{phase: phase}), do: phase in [:request, :response]
@@ -3706,6 +3851,347 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp restore(frame, {error, handler?}),
     do: %{frame | ex: %{frame.ex | error: error}, handler?: handler?}
+
+  # ── the cache container (spec 062 S2) ─────────────────────────────────
+
+  # The first phase that reaches the container decides, once per call
+  # scope (`{scope, {:cache, id}}` in `decisions`, cleared by
+  # `fresh_scope/2` as a choice's is): `{:hit, entry}` replays the entry's
+  # delta for each phase; `{:fill, fill}` runs the steps and keeps each
+  # phase's delta, storing the entry at the end of the side; `{:bypass,
+  # reason}` runs them and stores nothing; `{:done, status}` is a fill
+  # that ended, whose steps have nothing left to do.
+  defp visit_cache(%{disabled: true} = node, frame),
+    do: {:cont, record_container(frame, node, :disabled, %{})}
+
+  defp visit_cache(%{waits?: true} = _node, %{handler?: false} = frame)
+       when frame.phase in [:request, :response],
+       do: {:cont, frame}
+
+  defp visit_cache(node, frame) do
+    key = {frame.scope, {:cache, node.id || node.path}}
+
+    case Map.fetch(frame.ex.decisions, key) do
+      {:ok, decision} ->
+        run_cache(node, decision, key, frame)
+
+      :error ->
+        {decision, frame} = decide_cache(node, frame)
+        run_cache(node, decision, key, put_decision(frame, key, decision))
+    end
+  end
+
+  defp put_decision(frame, key, decision),
+    do: %{frame | ex: %{frame.ex | decisions: Map.put(frame.ex.decisions, key, decision)}}
+
+  defp decide_cache(node, frame) do
+    tenant = tenant_of(frame)
+    ref = cache_ref(node, frame)
+
+    if is_nil(tenant) or is_nil(ref) do
+      cache_decided(node, frame, {:bypass, "unavailable"}, %{key: nil})
+    else
+      case CacheKey.resolve(node.key, key_data(node, frame, tenant)) do
+        :unresolved ->
+          Store.count_bypass(tenant, ref)
+          cache_decided(node, frame, {:bypass, "key_unresolved"}, %{key: nil})
+
+        {:ok, key} ->
+          look_up(node, frame, %{tenant: tenant, ref: ref, key: key})
+      end
+    end
+  end
+
+  defp look_up(node, frame, target) do
+    dry_run? = Map.get(frame.ex, :dry_run?) == true or Map.get(node, :dry_run?) == true
+
+    if node.skip_lookup_when != [] and
+         Matcher.node_matches?(node.skip_lookup_when, subject(frame)) do
+      Store.count_bypass(target.tenant, target.ref)
+      fill = new_fill(target, nil, "bypass", "skip_lookup")
+
+      if dry_run?,
+        do: dry_bypass(node, frame, target),
+        else: cache_decided(node, frame, {:fill, fill}, target)
+    else
+      case Store.lookup(target.tenant, target.ref, target.key) do
+        {:ok, %{kind: :cache} = entry} ->
+          cache_decided(node, frame, {:hit, entry}, target)
+
+        _miss when dry_run? ->
+          dry_bypass(node, frame, target)
+
+        _miss ->
+          join_flight(node, frame, target)
+      end
+    end
+  end
+
+  # A dry run (a preview, the match tester) reads real entries, but never
+  # writes one nor leads a flight others would wait on (FR-047).
+  defp dry_bypass(node, frame, target),
+    do:
+      cache_decided(node, frame, {:bypass, "dry_run"}, Map.put(target, :skipped_write, "dry_run"))
+
+  defp join_flight(node, frame, target) do
+    flight_key = {target.tenant, target.ref, target.key}
+    leader = {self(), exchange_id(frame) || make_ref()}
+    wait_ms = node.wait_ms || Settings.store_settings(target.tenant).cache_wait_ms
+    wait_ms = Flight.wait_ms(wait_ms, div(max(budget_left(frame), 0), 1000))
+
+    case Flight.join(flight_key, leader, wait_ms, lead_ms: max(wait_ms, frame.deadline_ms)) do
+      :lead ->
+        fill = new_fill(target, {flight_key, leader}, "miss", nil)
+        cache_decided(node, frame, {:fill, fill}, target)
+
+      {:hit, entry} ->
+        cache_decided(node, frame, {:hit, entry}, target)
+
+      :go ->
+        Store.count_bypass(target.tenant, target.ref)
+        cache_decided(node, frame, {:bypass, "aborted"}, target)
+
+      :wait_timeout ->
+        Store.count_bypass(target.tenant, target.ref)
+        cache_decided(node, frame, {:bypass, "wait_timeout"}, target)
+    end
+  end
+
+  defp new_fill(target, flight, status, reason),
+    do: %{
+      tenant: target.tenant,
+      ref: target.ref,
+      key: target.key,
+      flight: flight,
+      status: status,
+      reason: reason,
+      phases: %{}
+    }
+
+  # Records the decision (`status`, `key`, `age_s`, `reason`) and gives
+  # the container its outputs (`${steps.<id>.status}` …).
+  defp cache_decided(node, frame, decision, target) do
+    {status, reason, age} =
+      case decision do
+        {:hit, entry} -> {"hit", nil, Map.get(entry, :age_s, 0)}
+        {:fill, fill} -> {fill.status, fill.reason, nil}
+        {:bypass, reason} -> {"bypass", reason, nil}
+      end
+
+    key = shown_key(target)
+
+    frame =
+      cache_outcome(frame, node, status, %{
+        key: key,
+        age_s: age,
+        reason: reason,
+        skipped_write: Map.get(target, :skipped_write)
+      })
+
+    {decision, frame}
+  end
+
+  defp cache_outcome(frame, node, status, info) do
+    cache =
+      %{status: status}
+      |> Map.merge(Map.reject(info, fn {_key, value} -> is_nil(value) end))
+
+    frame = record_container(frame, node, cache_status(status), %{cache: cache})
+
+    outputs =
+      %{
+        "status" => status,
+        "key" => cache[:key],
+        "age" => cache[:age_s],
+        "reason" => cache[:reason]
+      }
+      |> Map.reject(fn {_key, value} -> is_nil(value) end)
+
+    case node.id do
+      id when is_binary(id) and id != "" ->
+        %{frame | ex: put_scope_outputs(frame.ex, scope_key(frame), id, outputs)}
+
+      _none ->
+        frame
+    end
+  end
+
+  defp cache_status("hit"), do: :hit
+  defp cache_status("miss"), do: :miss
+  defp cache_status("bypass"), do: :bypass
+
+  # A key from a secret store is not shown (R14).
+  defp shown_key(%{key: nil}), do: nil
+
+  defp shown_key(%{tenant: tenant, ref: {:named, _name} = ref, key: key}),
+    do: if(StoreLimits.secret?(tenant, ref), do: "[secret]", else: key)
+
+  defp shown_key(%{key: key}), do: key
+
+  defp cache_ref(%{store: store} = _node, _frame) when is_binary(store) and store != "",
+    do: {:named, store}
+
+  defp cache_ref(node, frame) do
+    case {pipeline_id(frame.pipeline), node.id} do
+      {pipeline, id} when is_binary(pipeline) and is_binary(id) ->
+        {:private, pipeline, node.version, id}
+
+      _incomplete ->
+        nil
+    end
+  end
+
+  defp key_data(node, frame, tenant) do
+    request =
+      case frame do
+        %{phase: :request, msg: %{} = request} -> request
+        _later -> frame.ex.request || %{}
+      end
+
+    %{
+      request: request,
+      vars: frame_vars(frame),
+      steps: scope_outputs(frame),
+      input: call_input(frame),
+      path_params: frame_path_params(frame),
+      body: if(node.waits?, do: frame.body),
+      tenant_vars:
+        if(String.contains?(node.key, "{{"),
+          do: TenantVars.scope(tenant, TenantVars.environment(frame.pipeline))
+        )
+    }
+  end
+
+  defp run_cache(_node, {:hit, entry}, _key, frame) do
+    value = entry.value
+
+    frame =
+      case Map.get(value.phases, frame.phase) do
+        nil -> frame
+        delta -> Delta.apply(frame, delta, scope_key(frame))
+      end
+
+    case value do
+      %{result: {:respond, answer}, result_phase: phase} when phase == frame.phase ->
+        {:respond, answer, frame}
+
+      %{result: {:return, returned}, result_phase: phase} when phase == frame.phase ->
+        {:return, returned, %{frame | last_value: returned}}
+
+      _cont ->
+        {:cont, frame}
+    end
+  end
+
+  defp run_cache(node, {:fill, fill}, key, frame) do
+    if node.body_phase == frame.phase and is_binary(Map.get(frame, :unheld)) do
+      frame = end_fill(frame, node, key, fill, "body_unheld")
+      node.steps |> walk_nodes(frame) |> walk_result()
+    else
+      fill_phase(node, fill, key, frame)
+    end
+  end
+
+  defp run_cache(node, _bypass_or_done, _key, frame),
+    do: node.steps |> walk_nodes(frame) |> walk_result()
+
+  defp fill_phase(node, fill, key, frame) do
+    before = Delta.snapshot(frame, scope_key(frame))
+    {status, value, frame} = walk_nodes(node.steps, frame)
+    delta = Delta.diff(before, Delta.snapshot(frame, scope_key(frame)))
+    fill = %{fill | phases: Map.put(fill.phases, frame.phase, delta)}
+
+    case status do
+      :error ->
+        {:error, value, end_fill(frame, node, key, fill, "error")}
+
+      :respond ->
+        {:respond, value, complete_fill(frame, node, key, fill, {:respond, value})}
+
+      :return ->
+        {:return, value, complete_fill(frame, node, key, fill, {:return, value})}
+
+      :cont ->
+        if last_cache_phase?(node, frame),
+          do: {:cont, complete_fill(frame, node, key, fill, :cont)},
+          else: {:cont, put_decision(frame, key, {:fill, fill})}
+    end
+  end
+
+  # The fill ends in the container's body phase when a step in it runs
+  # there, else in the phase it started in; a catch or On error runs in
+  # one phase.
+  defp last_cache_phase?(node, frame),
+    do: frame.handler? or is_nil(node.body_phase) or node.body_phase == frame.phase
+
+  defp complete_fill(frame, node, key, fill, result) do
+    secrets? = Enum.any?(fill.phases, fn {_phase, delta} -> delta.secrets? end)
+
+    cond do
+      node.store_when != nil and not Matcher.node_matches?(node.store_when, subject(frame)) ->
+        end_fill(frame, node, key, fill, "store_when_false")
+
+      secrets? ->
+        end_fill(frame, node, key, fill, "secret")
+
+      true ->
+        store_fill(frame, node, key, fill, result)
+    end
+  end
+
+  defp store_fill(frame, node, key, fill, result) do
+    value = %{phases: fill.phases, result: readable_result(result), result_phase: frame.phase}
+    opts = [kind: :cache, overrides: node.limits] ++ if(node.ttl, do: [ttl: node.ttl], else: [])
+
+    case Store.put(fill.tenant, fill.ref, fill.key, value, opts) do
+      :ok ->
+        with {flight_key, leader} <- fill.flight,
+             do: Flight.complete(flight_key, leader, %{value: value, kind: :cache, age_s: 0})
+
+        put_decision(frame, key, {:done, fill.status})
+
+      {:error, :store_value_too_large} ->
+        end_fill(frame, node, key, fill, "too_large")
+
+      {:error, reason} ->
+        Logger.error(
+          "Pipeline #{pipeline_id(frame.pipeline)} cache #{node.id}: the entry was not stored: " <>
+            inspect(reason)
+        )
+
+        end_fill(frame, node, key, fill, "aborted")
+    end
+  end
+
+  # A fill that stores nothing: its waiters run uncached (FR-019), and
+  # the container records the bypass and why.
+  defp end_fill(frame, node, key, fill, reason) do
+    with {flight_key, leader} <- fill.flight, do: Flight.abandon(flight_key, leader)
+    Store.count_bypass(fill.tenant, fill.ref)
+    frame = put_decision(frame, key, {:done, "bypass"})
+    cache_outcome(frame, node, "bypass", %{key: shown_key(fill), reason: reason})
+  end
+
+  defp readable_result({:respond, answer}), do: {:respond, answer}
+
+  defp readable_result({:return, value}) when is_tuple(value) and Body.is_body(value),
+    do: {:return, Body.read(value)}
+
+  defp readable_result(result), do: result
+
+  @doc false
+  # Ends the flights of the fills a phase left open because its walk
+  # stopped (an answer or an error) before the phase they end in: their
+  # waiters run uncached. The entry is not stored.
+  @spec close_open_fills(map() | nil) :: :ok
+  def close_open_fills(%{decisions: decisions}) when is_map(decisions) do
+    for {_key, {:fill, %{flight: {flight_key, leader}}}} <- decisions,
+        do: Flight.abandon(flight_key, leader)
+
+    :ok
+  end
+
+  def close_open_fills(_exchange), do: :ok
 
   defp record_container(frame, node, outcome, extra) do
     entry =
@@ -4814,7 +5300,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       Enum.any?(section_steps(pipeline, phase), fn step ->
         asks_for?(step, phase) and
           (Map.get(step, :any_phase?) == true or (not bodiless? and body_required?(step)))
-      end) or waiting_choice?(pipeline, phase)
+      end) or waiting_choice?(pipeline, phase) or caching_body?(pipeline, phase)
     end) or (phase == :request_body and answers_in_body?(pipelines))
   end
 
@@ -4839,6 +5325,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp waiting_choice?(_pipeline, _phase), do: false
 
   defp waits_within?(%{type: :choice, waits?: true}), do: true
+  defp waits_within?(%{type: :cache, waits?: true}), do: true
+  defp waits_within?(%{type: :cache} = node), do: Enum.any?(node.steps, &waits_within?/1)
 
   defp waits_within?(%{type: :choice} = node),
     do: Enum.any?(Enum.flat_map(node.branches, & &1.steps) ++ node.otherwise, &waits_within?/1)
@@ -4847,6 +5335,21 @@ defmodule ReactiveProxy.Pipelines.Runner do
     do: Enum.any?(node.steps ++ Enum.flat_map(node.catches, & &1.steps), &waits_within?/1)
 
   defp waits_within?(_step), do: false
+
+  # Whether a section holds a cache container whose fill ends in this body
+  # phase (`prepare_cache/4`): the phase must run for it, held or not, so
+  # the fill ends there (stored, or `body_unheld`), and it holds the body,
+  # whose changes are part of the entry.
+  defp caching_body?(pipeline, phase) when phase in [:request_body, :response_body] do
+    pipeline
+    |> section_nodes(phase)
+    |> Node.flatten("", skip_disabled: true)
+    |> Enum.any?(fn {node, _path} ->
+      match?(%{type: :cache, disabled: false, body_phase: ^phase}, node)
+    end)
+  end
+
+  defp caching_body?(_pipeline, _phase), do: false
 
   defp body_required?(%{module: module, opts: opts}) do
     Code.ensure_loaded?(module) and function_exported?(module, :body_required?, 1) and
@@ -5302,9 +5805,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
         {"call-entry:" <> rest, _phase} ->
           rest |> String.split(":", parts: 2) |> List.last() |> String.starts_with?(scope <> ">")
 
-        # The only scoped keys are a choice's (`visit_choice/2`) and a
-        # call's entry (`call_entry/3`); a new kind of decision keyed by
-        # scope must be added above, or a call keeps it from an earlier run.
+        # The only scoped keys are a choice's (`visit_choice/2`), a cache
+        # container's (`visit_cache/2`, `{scope, {:cache, id}}`, matched
+        # above) and a call's entry (`call_entry/3`); a new kind of
+        # decision keyed by scope must be added above, or a call keeps it
+        # from an earlier run.
         _other ->
           false
       end)

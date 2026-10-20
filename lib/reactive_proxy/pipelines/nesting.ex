@@ -314,6 +314,7 @@ defmodule ReactiveProxy.Pipelines.Nesting do
       :step -> node
       :choice -> %{"branches" => without_steps(Map.get(node, "branches"))}
       :try -> %{"catches" => without_steps(Map.get(node, "catches"))}
+      :cache -> Map.take(node, ["key", "skip_lookup_when", "store_when"])
     end
   end
 

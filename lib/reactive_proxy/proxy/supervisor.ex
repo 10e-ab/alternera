@@ -102,6 +102,8 @@ defmodule ReactiveProxy.Proxy.Supervisor do
           # bodies an earlier run spilled). Spec 062; the tables are the
           # application's.
           Store.writers_child_spec(),
+          # The cache containers' single flights (a partition per key).
+          Store.Flight.child_spec_partitioned(),
           Store.Sweeper,
           # Reaps per-connection handler processes for ConnectionTracker cleanup.
           # Must start before AcceptWorkerSupervisor so workers can hand off

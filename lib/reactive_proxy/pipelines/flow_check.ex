@@ -18,8 +18,14 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
       condition and a list of steps, and may hold `otherwise`; a `try`
       holds steps and at least one catch, each with a list of steps, a
       `then` of `continue` or `propagate`, and optional error types (slugs,
-      or `*`) and conditions; containers carry no `on_error` and no
-      `timeout_ms`, and no key the stored shape does not have;
+      or `*`) and conditions; a `cache` holds at least one step, a key
+      (`Store.CacheKey`), a `ttl` in seconds, a `wait_ms` of 0..60 000, a
+      store name, `skip_lookup_when` and `store_when` condition lists and
+      `limits`, all optional; `disabled: true` is stored as `enabled:
+      false`; it holds no Continue or Upstream and no `response` (the
+      cache around the upstream call is not supported yet); containers
+      carry no `on_error` and no `timeout_ms`, and no key the stored
+      shape does not have;
     * branch and catch conditions use the pipeline match's vocabulary
       (`Pipelines.Condition`) plus `var`, `response_status`,
       `response_header` and `error` (`Pipelines.Matcher.node_matches?/2`);
@@ -31,7 +37,13 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
     * ids are unique across the sections and On error, at every depth;
     * a step that only runs on the head (a Rewrite, a Configuration) is
       refused inside a choice that waits for the body, one after a body
-      step (`Pipelines.Runner`), where it would never run.
+      step (`Pipelines.Runner`), or inside a cache whose key reads the
+      body, where it would never run.
+
+  A write is accepted with warnings (`check_with_warnings/3`): an
+  Implementation of own steps that cannot produce a response, and a cache
+  key that reads a variable no step before the container writes (Q1: when
+  it is not set, the container bypasses).
 
   The sections (`Pipelines.Flow`):
 
@@ -71,6 +83,9 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
   alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Pipelines.Step
   alias ReactiveProxy.Pipelines.StepOutputs
+  alias ReactiveProxy.Pipelines.Store
+  alias ReactiveProxy.Pipelines.Store.CacheKey
+  alias ReactiveProxy.Pipelines.VarRefs
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Plugins.Script.Reads
 
@@ -100,6 +115,10 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
 
   @choice_keys ~w(id type description enabled branches otherwise)
   @try_keys ~w(id type description enabled steps catches)
+  @cache_keys ~w(id type description enabled disabled key ttl store skip_lookup_when store_when wait_ms limits response steps)
+  @cache_limit_keys ~w(max_entries max_value_bytes max_bytes max_body_bytes spill_threshold_bytes)
+  @max_ttl_seconds 31_536_000
+  @max_wait_ms 60_000
   @branch_keys ~w(id description when steps)
   @catch_keys ~w(errors when steps then)
 
@@ -167,20 +186,24 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
     unchanged = Keyword.get(opts, :unchanged, %{})
     errors = errors ++ id_errors(normalized, unchanged)
 
-    errors =
-      if errors == [],
-        do: phase_errors(normalized),
-        else: errors
+    all = Map.merge(stringify_keys(unchanged), normalized)
 
+    # Each later check only once the earlier ones found nothing.
     errors =
-      if errors == [],
-        do: step_ref_errors(Map.merge(stringify_keys(unchanged), normalized)),
-        else: errors
+      Enum.reduce(
+        [
+          fn -> phase_errors(normalized) end,
+          fn -> step_ref_errors(all) end,
+          fn -> invalidate_errors(all) end
+        ],
+        errors,
+        fn check, errors -> if errors == [], do: check.(), else: errors end
+      )
 
     case errors do
       [] ->
         assigned = Step.assign_flow_ids(normalized, stored)
-        {:ok, assigned, warnings(assigned)}
+        {:ok, assigned, warnings(assigned) ++ cache_key_warnings(assigned)}
 
       errors ->
         {:error, errors}
@@ -270,6 +293,31 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
 
   defp warnings(_normalized), do: []
 
+  # A cache key reading a variable no step before the container writes:
+  # set by another pipeline it may be, but when it is not, the key does
+  # not resolve and the container bypasses (Q1).
+  defp cache_key_warnings(normalized) do
+    flat =
+      ~w(before implementation after)
+      |> Enum.flat_map(fn section -> Node.flatten(Map.get(normalized, section, []), section) end)
+
+    flat
+    |> Enum.with_index()
+    |> Enum.flat_map(fn
+      {{%{"type" => "cache"} = node, path}, index} ->
+        written = flat |> Enum.take(index) |> Enum.map(&elem(&1, 0)) |> VarRefs.writes()
+
+        for name <- CacheKey.vars(Map.get(node, "key")), name not in written do
+          "cache #{Node.id(node) || path}: its key reads var.#{name}, which no step before it " <>
+            "writes; when no other pipeline sets it, the key does not resolve and the cache is " <>
+            "bypassed"
+        end
+
+      _other ->
+        []
+    end)
+  end
+
   # The errors of where steps run, from one preparation of the sections by
   # the runner itself, so the save and the walk agree.
   defp phase_errors(normalized) when is_map(normalized) do
@@ -284,10 +332,19 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
     for step <- Node.steps_in(prepared.flow.request ++ prepared.flow.response),
         Map.has_key?(step, :stranded),
         section = step.path |> String.split("/") |> hd() do
+      label = "#{section} step #{Map.get(step, :id) || step.path}"
+
       {String.to_existing_atom(section),
-       "#{section} step #{Map.get(step, :id) || step.path}: this step runs on the head, but " <>
-         "the choice it is in waits for the body, because a step before it runs in the body " <>
-         "phase: move the step before that one, or write the header with a Transform"}
+       if(step.stranded == Runner.stranded_reason(),
+         do:
+           "#{label}: this step runs on the head, but the choice it is in waits for the body, " <>
+             "because a step before it runs in the body phase: move the step before that one, " <>
+             "or write the header with a Transform",
+         else:
+           "#{label}: this step runs on the head, but the cache it is in waits for the body, " <>
+             "because its key reads the body: move the step out of the cache, or key it on " <>
+             "something the head carries"
+       )}
     end
   end
 
@@ -356,7 +413,13 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
     flow =
       Enum.flat_map(~w(before implementation after)a, &walk_order("#{&1}", Flow.get(lists, &1)))
 
-    flow_ids = for {:step, id, _refs, _section, _label} <- flow, id, into: MapSet.new(), do: id
+    flow_ids =
+      for {kind, id, _refs, _section, _label} <- flow,
+          kind in [:step, :cache],
+          id,
+          into: MapSet.new(),
+          do: id
+
     on_error = walk_order("on_error", Flow.get(lists, :on_error))
 
     {errors, _seen} = Enum.flat_map_reduce(flow, MapSet.new(), &ref_errors(&1, &2, flow_ids))
@@ -372,7 +435,9 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
          "#{label}: reads the output of step #{ref}, " <> ref_reason(ref, id, flow_ids)}
       end
 
-    seen = if kind == :step and id, do: MapSet.put(seen, id), else: seen
+    # A cache's outputs are there once its steps ran (`{:cache, …}` comes
+    # after them); its `store_when` reads what they left.
+    seen = if kind in [:step, :cache] and id, do: MapSet.put(seen, id), else: seen
     {errors, seen}
   end
 
@@ -384,6 +449,27 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
       else:
         "which is not a step of this pipeline (step outputs stay in their pipeline; " <>
           "share a value with another pipeline through a variable)"
+  end
+
+  # A Store step's invalidate names a cache container of the same
+  # pipeline, whose key and store it uses.
+  defp invalidate_errors(lists) do
+    flat = Enum.flat_map(Flow.keys(), &Node.flatten(Flow.get(lists, &1), &1))
+
+    caches =
+      for {%{} = node, _path} <- flat, Node.type(node) == :cache, id = Node.id(node), do: id
+
+    for {%{"plugin" => "store", "settings" => %{"operation" => "invalidate"} = settings} = step,
+         path} <- flat,
+        cache = Map.get(settings, "cache"),
+        is_binary(cache),
+        cache not in caches do
+      section = path |> String.split("/") |> hd() |> String.to_existing_atom()
+
+      {section,
+       "#{section} step #{Node.id(step) || path}: invalidates cache #{cache}, which is not a " <>
+         "cache container of this pipeline"}
+    end
   end
 
   # The nodes of a list depth first, each with the step ids it reads: a
@@ -401,6 +487,16 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
     label = "#{section} step #{Node.id(node) || path}"
 
     case Map.get(node, "type") do
+      "cache" ->
+        reads = ref_ids(%{"key" => node["key"], "skip_lookup_when" => node["skip_lookup_when"]})
+
+        [{:container, Node.id(node), reads, section, label}] ++
+          Enum.flat_map(List.wrap(node["steps"]), &walk_node(section, &1, path)) ++
+          [
+            {:cache, Node.id(node), ref_ids(%{"store_when" => node["store_when"]}), section,
+             label}
+          ]
+
       type when type in ["choice", "try"] ->
         conditions =
           Enum.flat_map(List.wrap(node["branches"]) ++ List.wrap(node["catches"]), fn part ->
@@ -490,11 +586,14 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
       type when type in ["try", :try] ->
         check_try(stringify(node), path, ctx)
 
+      type when type in ["cache", :cache] ->
+        check_cache(stringify(node), path, ctx)
+
       other ->
         {node,
          [
            {ctx.section,
-            "#{label(node, path, ctx)}: unknown node type #{inspect(other)} (choice or try)"}
+            "#{label(node, path, ctx)}: unknown node type #{inspect(other)} (choice, try or cache)"}
          ]}
     end
   end
@@ -502,7 +601,10 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
   defp check_node(node, path, ctx),
     do:
       {node,
-       [{ctx.section, "#{label(%{}, path, ctx)}: must be an object (a step, a choice or a try)"}]}
+       [
+         {ctx.section,
+          "#{label(%{}, path, ctx)}: must be an object (a step, a choice, a try or a cache)"}
+       ]}
 
   defp stringify(map), do: Map.new(map, fn {key, value} -> {to_string(key), value} end)
 
@@ -653,6 +755,126 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
       |> normalize_identity()
 
     {node, errors ++ step_errors ++ catch_errors}
+  end
+
+  # A cache (spec 062 S2, contracts/cache-node.md). Around the upstream
+  # call (a cache holding the pivot) comes later: refused for now, as its
+  # `response` settings are.
+  defp check_cache(node, path, ctx) do
+    errors =
+      keys_errors(node, @cache_keys, path, ctx) ++
+        identity_errors(node, path, ctx) ++ cache_setting_errors(node, path, ctx)
+
+    {steps, step_errors} =
+      case Map.get(node, "steps") do
+        [_ | _] = list ->
+          if Enum.any?(list, &(is_map(&1) and Flow.pivot?(&1))),
+            do:
+              {list,
+               [
+                 err(
+                   ctx,
+                   node,
+                   path,
+                   "a cache cannot hold Continue or Upstream yet: caching around the upstream " <>
+                     "call is not supported in this version"
+                 )
+               ]},
+            else: check_list(list, path, "cache", %{ctx | slot: :nested})
+
+        list when is_list(list) or is_nil(list) ->
+          {[], [err(ctx, node, path, "a cache needs at least one step")]}
+
+        _other ->
+          {[], [err(ctx, node, path, "a cache's steps must be a list")]}
+      end
+
+    disabled? = Map.get(node, "disabled") == true
+
+    node =
+      node
+      |> Map.take(@cache_keys -- ["disabled", "response"])
+      |> Map.merge(%{"type" => "cache", "steps" => steps})
+      |> then(fn node -> if disabled?, do: Map.put(node, "enabled", false), else: node end)
+      |> normalize_identity()
+
+    {node, errors ++ step_errors}
+  end
+
+  defp cache_setting_errors(node, path, ctx) do
+    [
+      if(Map.has_key?(node, "response"),
+        do:
+          "response is for a cache around the upstream call, which this version does not " <>
+            "support yet"
+      ),
+      if(Map.has_key?(node, "key"), do: CacheKey.error(Map.get(node, "key"))),
+      bounded(
+        node,
+        "ttl",
+        0,
+        @max_ttl_seconds,
+        "ttl must be a whole number of seconds, 0 to #{@max_ttl_seconds}"
+      ),
+      bounded(node, "wait_ms", 0, @max_wait_ms, "wait_ms must be 0 to #{@max_wait_ms}"),
+      case Map.get(node, "store") do
+        nil ->
+          nil
+
+        name ->
+          unless Store.valid_name?(name),
+            do: "store must be a store name: up to 64 letters, digits, _ . or -"
+      end,
+      if(Map.has_key?(node, "disabled") and not is_boolean(Map.get(node, "disabled")),
+        do: "disabled must be true or false"
+      ),
+      limits_error(Map.get(node, "limits"))
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.map(&err(ctx, node, path, &1))
+    |> Enum.concat(cache_conditions(node, "skip_lookup_when", path, ctx))
+    |> Enum.concat(cache_conditions(node, "store_when", path, ctx))
+  end
+
+  defp bounded(node, key, min, max, message) do
+    case Map.fetch(node, key) do
+      :error -> nil
+      {:ok, nil} -> nil
+      {:ok, value} when is_integer(value) and value >= min and value <= max -> nil
+      {:ok, _bad} -> message
+    end
+  end
+
+  defp limits_error(nil), do: nil
+
+  defp limits_error(%{} = limits) do
+    Enum.find_value(limits, fn {key, value} ->
+      key = to_string(key)
+
+      cond do
+        key not in @cache_limit_keys ->
+          "limits.#{key} is not a limit (#{Enum.join(@cache_limit_keys, ", ")})"
+
+        is_nil(value) ->
+          nil
+
+        not is_integer(value) or value < 1 ->
+          "limits.#{key} must be a whole number of 1 or more"
+
+        true ->
+          nil
+      end
+    end)
+  end
+
+  defp limits_error(_other), do: "limits must be an object"
+
+  defp cache_conditions(node, key, path, ctx) do
+    case Map.get(node, key) do
+      nil -> []
+      list when is_list(list) -> conditions_errors(list, node, path, ctx, key)
+      _other -> [err(ctx, node, path, "#{key} must be a list of conditions")]
+    end
   end
 
   defp check_catch(handler, node, path, index, ctx) when is_map(handler) do

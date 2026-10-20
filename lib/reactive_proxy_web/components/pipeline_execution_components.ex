@@ -1734,9 +1734,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
   The entries are the nodes of the pipeline's tree in walk order: each is
   indented by its depth (`path`, `Pipelines.Node`), a step of On error is
-  marked so, a container shows as Choice or Try with what it did (`branched`
-  and the branch it took, or none; `caught` and the catch with the error's
-  type), a Respond step as `responded`, and a Call step as `called` with the
+  marked so, a container shows as Choice, Try or Cache with what it did
+  (`branched` and the branch it took, or none; `caught` and the catch with
+  the error's type; `hit` with the entry's age, `miss`, or `bypass` and
+  why), a Respond step as `responded`, and a Call step as `called` with the
   called pipeline's steps nested under it (`calls`). A Request step's dry
   run (the editor's preview, which sends nothing) shows as "would call
   <method> <url> as <proxy user>", the name from `proxy_user_names`.
@@ -2347,7 +2348,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     """
   end
 
-  @outcome_order ~w(applied responded failed caught branched called unlicensed unavailable skipped disabled)
+  @outcome_order ~w(applied responded failed caught branched called hit miss bypass unlicensed unavailable skipped disabled)
 
   defp count_outcomes(steps) do
     steps
@@ -2650,6 +2651,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
   defp container_name(type) when type in [:choice, "choice"], do: "Choice"
   defp container_name(type) when type in [:try, "try"], do: "Try"
+  defp container_name(type) when type in [:cache, "cache"], do: "Cache"
   defp container_name(type), do: to_string(type)
 
   # What a container did, beside its badge: the branch a choice took, the
@@ -2676,7 +2678,44 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     end
   end
 
+  # A cache container: how old the entry it replayed was, why it was
+  # bypassed, that a dry run skipped the write.
+  defp container_note(outcome, step) when outcome in ["hit", "miss", "bypass"] do
+    cache = detail(step, :cache) || %{}
+
+    [
+      case {outcome, detail(cache, :age_s)} do
+        {"hit", age} when is_integer(age) -> "#{age} s old"
+        _other -> nil
+      end,
+      detail(cache, :reason) && cache_reason(detail(cache, :reason)),
+      detail(cache, :skipped_write) && "not stored (dry run)",
+      detail(cache, :key) && "key #{String.slice(to_string(detail(cache, :key)), 0, 120)}"
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> case do
+      [] -> nil
+      parts -> Enum.join(parts, "; ")
+    end
+  end
+
   defp container_note(_outcome, _step), do: nil
+
+  @cache_reasons %{
+    "key_unresolved" => "the key did not resolve",
+    "skip_lookup" => "skip_lookup_when held: the entry was refreshed",
+    "store_when_false" => "store_when did not hold",
+    "error" => "a step failed",
+    "body_unheld" => "the body was not held",
+    "too_large" => "the entry was over the limits",
+    "wait_timeout" => "waited for another fill too long",
+    "aborted" => "the fill it waited for was given up",
+    "dry_run" => "a dry run looks up only",
+    "secret" => "a step wrote a secret reference",
+    "unavailable" => "no tenant or pipeline to keep it under"
+  }
+
+  defp cache_reason(reason), do: Map.get(@cache_reasons, to_string(reason), to_string(reason))
 
   # How deep a node sits: the positions in its path after the first.
   defp depth(path) when is_binary(path) do
@@ -2734,8 +2773,13 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   defp outcome_class("responded"),
     do: "bg-teal-100 text-teal-800 dark:bg-teal-900 dark:text-teal-200"
 
-  # A container did its work: took a branch, caught an error, ran a call.
-  defp outcome_class(outcome) when outcome in ["branched", "caught", "called"],
+  # A cache container replayed an entry.
+  defp outcome_class("hit"),
+    do: "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
+
+  # A container did its work: took a branch, caught an error, ran a call,
+  # filled a cache.
+  defp outcome_class(outcome) when outcome in ["branched", "caught", "called", "miss"],
     do: "bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200"
 
   defp outcome_class("failed"), do: "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"

@@ -34,6 +34,7 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
     :error_type,
     :branch,
     :caught,
+    :cache,
     :time_us
   ]
   @phases [:request, :request_body, :response, :response_body]
@@ -158,7 +159,8 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
   container), the outcome, `time_us` (the step's own time, its calls'
   excluded; absent for a container and a step that did not run), the
   plugin's summary, the error and its type,
-  a choice's `branch`, a try's `caught`, a call's nested `calls`, the
+  a choice's `branch`, a try's `caught`, a cache container's `cache`
+  (`status`, `key`, `age_s`, `reason`, `skipped_write`), a call's nested `calls`, the
   entries a lenient load skipped, and the variables after a step that
   wrote (a value over `StepVars.recorded_bytes/0` cut, `StepVars.cut/1`;
   redacted when the execution is recorded, `StepVars.redact_summary/3`),

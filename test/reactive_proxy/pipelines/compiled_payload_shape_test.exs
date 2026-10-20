@@ -20,6 +20,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
   @shape_keys [
     :body_conditions,
     :body_max_bytes,
+    :cache_version,
     :deadline_ms,
     :directives,
     :flow,
