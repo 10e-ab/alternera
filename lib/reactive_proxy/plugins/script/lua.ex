@@ -236,7 +236,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   """
   @spec check(String.t()) :: :ok | {:error, String.t()}
   def check(source) when is_binary(source) do
-    case :luerl_comp.string(source, [:return]) do
+    case compile(source) do
       {:ok, _chunk} -> :ok
       {:error, errors, _warnings} -> {:error, compile_message(errors)}
     end
@@ -253,6 +253,9 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
         {:ok, st} = :luerl.set_table_keys(path, guard, st)
         st
       end)
+
+    {gmatch, st} = :luerl.encode(&__MODULE__.lua_gmatch/2, st)
+    {:ok, st} = :luerl.set_table_keys(["string", "gmatch"], gmatch, st)
 
     {null, st} = :luerl_heap.alloc_table([{"__name", "json.null"}], st)
     {null_mt, st} = :luerl_heap.alloc_table([{"__name", "json.null"}], st)
@@ -320,11 +323,45 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
       |> then(&:luerl.put_private(@tenant_vars, nil, &1))
       |> StoreApi.install()
 
-    case :luerl.load(source, st) do
-      {:ok, chunk, st} -> {:ok, %{state: st, chunk: chunk, markers: markers}}
-      {:error, errors, _warnings} -> {:error, compile_message(errors)}
+    case compile(source) do
+      {:ok, compiled} ->
+        {chunk, st} = :luerl_emul.load_chunk(compiled, st)
+        {:ok, %{state: st, chunk: chunk, markers: markers}}
+
+      {:error, errors, _warnings} ->
+        {:error, compile_message(errors)}
     end
   end
+
+  # Luerl 1.5.1 compiles `local function f() … end` as `local f = nil;
+  # local f = function() … end`: the second `local` declares a new `f`, so
+  # inside the body `f` is the first one, nil, and a recursive call fails
+  # with "attempt to call a nil value". Lua defines it as `local f; f =
+  # function() … end`, so the parse tree is rewritten to that before the
+  # rest of the compiler sees it (`local_functions/1`).
+  defp compile(source) do
+    with {:ok, parsed} <- :luerl_comp.string(source, [:to_parse, :return]) do
+      :luerl_comp.chunk(local_functions(parsed), [:return])
+    end
+  end
+
+  defp local_functions(nodes) when is_list(nodes) do
+    Enum.flat_map(nodes, fn
+      {:local, line, {:functiondef, fline, name, params, body}} ->
+        [
+          {:local, line, {:assign, line, [name], [{nil, line}]}},
+          {:assign, fline, [name], [{:functiondef, fline, params, local_functions(body)}]}
+        ]
+
+      node ->
+        [local_functions(node)]
+    end)
+  end
+
+  defp local_functions(node) when is_tuple(node),
+    do: node |> Tuple.to_list() |> Enum.map(&local_functions/1) |> List.to_tuple()
+
+  defp local_functions(leaf), do: leaf
 
   defp remove_global(path, st) do
     {:ok, st} = :luerl.set_table_keys_dec(path, nil, st)
@@ -2029,6 +2066,46 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
     do: fail_status(trunc(status))
 
   defp fail_status(status), do: {:error, "the status #{inspect(status)} is not in 100..599"}
+
+  # `string.gmatch(s, pattern)`: Luerl 1.5.1 has none (its `gmatch`
+  # raises "bad argument" for every call), so the state gets this one,
+  # built on Luerl's `string.find`. As in Lua 5.4, each call of the
+  # iterator returns the next match's captures, or the whole match when the
+  # pattern has none; an empty match where the previous match ended is
+  # skipped; a leading `^` is a plain character, not an anchor.
+  @doc false
+  def lua_gmatch(args, st) do
+    case :luerl_lib.conv_list(args, [:lua_string, :lua_string]) do
+      [s, pattern] ->
+        pattern = if String.starts_with?(pattern, "^"), do: "%" <> pattern, else: pattern
+        key = {:gmatch, make_ref()}
+        st = :luerl.put_private(key, {1, nil}, st)
+        {iterator, st} = :luerl.encode(fn _args, st -> gmatch_next(s, pattern, key, st) end, st)
+        {[iterator], st}
+
+      _error ->
+        :luerl_lib.badarg_error(:gmatch, args, st)
+    end
+  end
+
+  defp gmatch_next(s, pattern, key, st) do
+    {from, last} = :luerl.get_private(key, st)
+
+    case from <= byte_size(s) + 1 and :luerl_lib_string.find(nil, [s, pattern, from], st) do
+      {[start, stop | _captures], st} when stop < start and stop == last ->
+        gmatch_next(s, pattern, key, :luerl.put_private(key, {start + 1, last}, st))
+
+      {[start, stop | captures], st} ->
+        st = :luerl.put_private(key, {stop + 1, stop}, st)
+
+        if captures == [],
+          do: {[binary_part(s, start - 1, stop - start + 1)], st},
+          else: {captures, st}
+
+      _none ->
+        {[nil], st}
+    end
+  end
 
   defp lua_error(message, st), do: :luerl_lib.lua_error({:error_message, message}, st)
 end

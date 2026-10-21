@@ -46,7 +46,10 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
   tens of microseconds of work.
 
   A body is in the call as the `req.body` or `res.body` string; the limits
-  count the bodies the call gets together ("body bytes" below). Each is
+  count the bodies the call gets together ("body bytes" below), with its
+  variables, step outputs, `input` and `context` (`input_bytes/1`): a
+  script that decodes a large earlier step's output gets a limit sized to
+  it, not the floor. Each is
   the binary the request process holds, shared rather than copied, and
   counts toward
   the limit through `include_shared_binaries`: one byte per byte against
@@ -295,9 +298,11 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
   end
 
   @doc """
-  The bytes of what a call gets: its bodies and its variables (a variable
-  may hold a body, FR-096). A string counts its bytes, any other value its
-  external size.
+  The bytes of what a call gets: its bodies, its variables (a variable may
+  hold a body, FR-096), and the step outputs, `input` and `context` it is
+  given (`Script.Lua.run/3` turns every one of them into Lua tables in the
+  call process, read or not, so each counts). A string counts its bytes,
+  any other value its external size.
   """
   @spec input_bytes(map()) :: non_neg_integer()
   def input_bytes(env) do
@@ -309,14 +314,23 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
           reduce: 0,
           do: (sum -> sum + byte_size(body))
 
-    vars =
-      for {_name, value} <- Map.get(env, :vars) || %{}, reduce: 0 do
-        sum when is_binary(value) -> sum + byte_size(value)
-        sum -> sum + :erlang.external_size(value)
+    steps =
+      for {_id, outputs} <- Map.get(env, :steps) || %{}, reduce: 0 do
+        sum -> sum + values_bytes(outputs)
       end
 
-    bodies + vars
+    bodies + values_bytes(Map.get(env, :vars)) + steps +
+      values_bytes(Map.get(env, :input)) + values_bytes(Map.get(env, :context))
   end
+
+  defp values_bytes(values) when is_map(values) do
+    for {_name, value} <- values, reduce: 0 do
+      sum when is_binary(value) -> sum + byte_size(value)
+      sum -> sum + :erlang.external_size(value)
+    end
+  end
+
+  defp values_bytes(_none), do: 0
 
   # ── record scripts (046 3c) ───────────────────────────────────────────
 

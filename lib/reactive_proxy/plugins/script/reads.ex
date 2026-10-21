@@ -12,12 +12,19 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
   `req.body` and `req["body"]` as a `.` node whose prefix is the name
   `req` and whose first field is `body`; each such use records the field.
   Any other use of `req` or `res` (`local r = req`, `req[k]`, `req` passed
-  to a function or returned, a `req` the script declares itself) and any
+  to a function or returned, `req = …` assigned) and any
   use of a name that reaches globals indirectly (`_G`, `_ENV`, `rawget`,
   `load`, …) makes the result `unknown`: the step then holds every body
   its direction allows, the cost without the analysis, never a body it
   needed and did not get. A script that does not parse is `unknown` too
   (`init/1` refuses it anyway).
+
+  The walk follows Lua's scopes: a `local`, a function parameter or a
+  loop variable named `req`, `res`, `steps`, `vars`, `input`, `context` or
+  one of the indirect names is the script's own variable from its
+  declaration to the end of its block, and its uses are not the global's.
+  `local call, res = err.request, err.response` and then `res.body` reads
+  the failed call's response, not the exchange's, and holds no body.
 
   `steps.<id>.<output>` and `steps["<id>"].<output>` (`Plugins.Script`'s
   read-only `steps` table, `Pipelines.StepOutputs`) are recorded as
@@ -50,6 +57,11 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
 
   @bases ["req", "res"]
   @indirect ~w(_G _ENV rawget rawset rawequal load loadstring dofile require getfenv setfenv debug)
+  # The globals whose chains the walk reads: `steps.id.output`,
+  # `input.name`, `context.name`.
+  @tables ~w(steps input context)
+  # The names the walk treats apart when they are not the script's own.
+  @special @bases ++ @indirect ++ ~w(steps vars context)
 
   @typedoc """
   A script as the readers here take it: its text, or `parsed/1` of it, so
@@ -66,7 +78,8 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
   def analyse(source) do
     case parse(source) do
       {:ok, chunk} ->
-        {fields, unknown, steps_unknown} = walk(chunk, {MapSet.new(), false, false})
+        {fields, unknown, steps_unknown} =
+          walk(chunk, MapSet.new(), {MapSet.new(), false, false})
 
         result = %{fields: fields |> MapSet.to_list() |> Enum.sort(), unknown: unknown}
         if steps_unknown, do: Map.put(result, :steps_unknown, true), else: result
@@ -269,19 +282,70 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
   def describe(%{fields: []}), do: "nothing of the exchange"
   def describe(%{fields: fields}), do: Enum.join(fields, ", ")
 
-  # `req.field…` / `req["field"]…`: the first field is what is read.
-  defp walk({:., _line, {:NAME, _name_line, base}, suffix}, acc) when base in @bases do
-    acc =
-      case first_field(suffix) do
-        {:ok, field} -> record(acc, "#{base}.#{field}")
-        :error -> unknown(acc)
-      end
+  # The walk is lexical: `shadow` holds the names a `local`, a function
+  # parameter or a loop variable declares in scope, and such a name is
+  # the script's own variable, not the global it hides. `local res =
+  # err.response` then `res.body` reads no response body. A block's
+  # statements add their locals for the statements after them, and a
+  # block's locals end with it.
 
-    walk_suffix(suffix, acc)
+  # A function: its parameters are in scope in its body.
+  defp walk({:functiondef, _line, params, body}, shadow, acc),
+    do: walk_block(body, declare(shadow, params), acc) |> elem(0)
+
+  # `function name(…)` / `function a.b:c(…)`: the name is assigned to, as
+  # `name = function(…)` would be.
+  defp walk({:functiondef, line, name, params, body}, shadow, acc),
+    do: walk({:functiondef, line, params, body}, shadow, walk(name, shadow, acc))
+
+  # `req.field…` / `req["field"]…`: the first field is what is read.
+  defp walk({:., _line, {:NAME, _name_line, base}, suffix}, shadow, acc)
+       when base in @bases do
+    if MapSet.member?(shadow, base) do
+      walk_suffix(suffix, shadow, acc)
+    else
+      acc =
+        case first_field(suffix) do
+          {:ok, field} -> record(acc, "#{base}.#{field}")
+          :error -> unknown(acc)
+        end
+
+      walk_suffix(suffix, shadow, acc)
+    end
   end
 
+  # A chain on a name the script declared itself: only its keys and
+  # arguments are walked.
+  defp walk({:., _line, {:NAME, _name_line, name}, suffix}, shadow, acc)
+       when name in @tables do
+    if MapSet.member?(shadow, name),
+      do: walk_suffix(suffix, shadow, acc),
+      else: walk_table(name, suffix, shadow, acc)
+  end
+
+  defp walk({:., _line, prefix, suffix}, shadow, acc),
+    do: walk_suffix(suffix, shadow, walk(prefix, shadow, acc))
+
+  defp walk({:NAME, _line, name}, shadow, acc) when name in @special do
+    cond do
+      MapSet.member?(shadow, name) -> acc
+      name in @bases -> unknown(acc)
+      name in @indirect -> acc |> unknown() |> steps_unknown()
+      name == "steps" -> steps_unknown(acc)
+      name in ["vars", "context"] -> record(acc, name)
+    end
+  end
+
+  defp walk(node, shadow, acc) when is_tuple(node),
+    do: node |> Tuple.to_list() |> walk(shadow, acc)
+
+  defp walk(nodes, shadow, acc) when is_list(nodes),
+    do: Enum.reduce(nodes, acc, &walk(&1, shadow, &2))
+
+  defp walk(_leaf, _shadow, acc), do: acc
+
   # `steps.id.output…` / `steps["id"].output…`: the step and the output.
-  defp walk({:., _line, {:NAME, _name_line, "steps"}, suffix}, acc) do
+  defp walk_table("steps", suffix, shadow, acc) do
     acc =
       case {first_field(suffix), second_field(suffix)} do
         {{:ok, id}, {:ok, output}} -> record(acc, "steps.#{id}.#{output}")
@@ -289,59 +353,118 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
         {:error, _second} -> steps_unknown(acc)
       end
 
-    walk_suffix(suffix, acc)
+    walk_suffix(suffix, shadow, acc)
   end
 
   # `input.name…` / `input["name"]…`: the input a called pipeline reads
   # (`Pipelines.CallInputs`), for the Call editor's fields.
-  defp walk({:., _line, {:NAME, _name_line, "input"}, suffix}, acc) do
+  defp walk_table("input", suffix, shadow, acc) do
     acc =
       case first_field(suffix) do
         {:ok, name} -> record(acc, "input.#{name}")
         :error -> acc
       end
 
-    walk_suffix(suffix, acc)
+    walk_suffix(suffix, shadow, acc)
   end
 
   # `context.name…` / `context["name"]…`: a context value the script reads
   # (spec 063), for the save's check that a pipeline around declares it.
-  defp walk({:., _line, {:NAME, _name_line, "context"}, suffix}, acc) do
+  defp walk_table("context", suffix, shadow, acc) do
     acc =
       case first_field(suffix) do
         {:ok, name} -> record(acc, "context.#{name}")
         :error -> record(acc, "context")
       end
 
-    walk_suffix(suffix, acc)
+    walk_suffix(suffix, shadow, acc)
   end
 
-  defp walk({:., _line, prefix, suffix}, acc), do: walk_suffix(suffix, walk(prefix, acc))
+  # A block's statements in order, each `local` in scope for the ones
+  # after it. Returns the walk and the names in scope at its end (a
+  # `repeat`'s condition sees its body's locals).
+  defp walk_block(statements, shadow, acc) do
+    Enum.reduce(statements, {acc, shadow}, fn statement, {acc, shadow} ->
+      walk_statement(statement, shadow, acc)
+    end)
+  end
 
-  defp walk({:NAME, _line, name}, acc) when name in @bases, do: unknown(acc)
+  # `local function name(…)`: the name is in scope in its own body.
+  defp walk_statement({:local, _line, {:functiondef, line, name, params, body}}, shadow, acc) do
+    shadow = declare(shadow, [name])
+    {walk({:functiondef, line, params, body}, shadow, acc), shadow}
+  end
 
-  defp walk({:NAME, _line, name}, acc) when name in @indirect,
-    do: acc |> unknown() |> steps_unknown()
+  # `local a, b = …`: the values are read before the names exist.
+  defp walk_statement({:local, _line, {:assign, _l, names, values}}, shadow, acc),
+    do: {walk(values, shadow, acc), declare(shadow, names)}
 
-  defp walk({:NAME, _line, "steps"}, acc), do: steps_unknown(acc)
+  defp walk_statement({:block, _line, body}, shadow, acc),
+    do: {body |> walk_block(shadow, acc) |> elem(0), shadow}
 
-  defp walk({:NAME, _line, "vars"}, acc), do: record(acc, "vars")
-  defp walk({:NAME, _line, "context"}, acc), do: record(acc, "context")
+  defp walk_statement({:while, _line, condition, body}, shadow, acc) do
+    acc = walk(condition, shadow, acc)
+    {body |> walk_block(shadow, acc) |> elem(0), shadow}
+  end
 
-  defp walk(node, acc) when is_tuple(node), do: node |> Tuple.to_list() |> walk(acc)
-  defp walk(nodes, acc) when is_list(nodes), do: Enum.reduce(nodes, acc, &walk/2)
-  defp walk(_leaf, acc), do: acc
+  defp walk_statement({:repeat, _line, body, condition}, shadow, acc) do
+    {acc, inner} = walk_block(body, shadow, acc)
+    {walk(condition, inner, acc), shadow}
+  end
+
+  defp walk_statement({:if, _line, branches, otherwise}, shadow, acc) do
+    acc =
+      Enum.reduce(branches, acc, fn {condition, body}, acc ->
+        acc = walk(condition, shadow, acc)
+        body |> walk_block(shadow, acc) |> elem(0)
+      end)
+
+    {otherwise |> walk_block(shadow, acc) |> elem(0), shadow}
+  end
+
+  # `for i = a, b[, c] do … end`
+  defp walk_statement({:for, _line, {:NAME, _l, _name} = var, from, to, body}, shadow, acc),
+    do: {walk_for([var], [from, to], body, shadow, acc), shadow}
+
+  defp walk_statement({:for, _line, {:NAME, _l, _name} = var, from, to, step, body}, shadow, acc),
+    do: {walk_for([var], [from, to, step], body, shadow, acc), shadow}
+
+  # `for k, v in … do … end`
+  defp walk_statement({:for, _line, names, values, body}, shadow, acc) when is_list(names),
+    do: {walk_for(names, values, body, shadow, acc), shadow}
+
+  defp walk_statement(statement, shadow, acc), do: {walk(statement, shadow, acc), shadow}
+
+  defp walk_for(names, values, body, shadow, acc) do
+    acc = walk(values, shadow, acc)
+    body |> walk_block(declare(shadow, names), acc) |> elem(0)
+  end
+
+  # The names a declaration brings into scope: `{:NAME, …}`, a name with
+  # an attribute (`local x <const>`) and `...` (which declares none).
+  defp declare(shadow, names) do
+    Enum.reduce(names, shadow, fn
+      {:NAME, _line, name}, shadow -> MapSet.put(shadow, name)
+      {{:NAME, _line, name}, _attribute}, shadow -> MapSet.put(shadow, name)
+      _vararg, shadow -> shadow
+    end)
+  end
 
   # The field names of a chain are not variables; what is inside a key, a
   # call's arguments, is walked.
-  defp walk_suffix({:., _line, first, rest}, acc), do: walk_suffix(rest, walk_item(first, acc))
-  defp walk_suffix(item, acc), do: walk_item(item, acc)
+  defp walk_suffix({:., _line, first, rest}, shadow, acc),
+    do: walk_suffix(rest, shadow, walk_item(first, shadow, acc))
 
-  defp walk_item({:NAME, _line, _field}, acc), do: acc
-  defp walk_item({:key_field, _line, key}, acc), do: walk(key, acc)
-  defp walk_item({:functioncall, _line, args}, acc), do: walk(args, acc)
-  defp walk_item({:methodcall, _line, _name, args}, acc), do: walk(args, acc)
-  defp walk_item(other, acc), do: walk(other, acc)
+  defp walk_suffix(item, shadow, acc), do: walk_item(item, shadow, acc)
+
+  defp walk_item({:NAME, _line, _field}, _shadow, acc), do: acc
+  defp walk_item({:key_field, _line, key}, shadow, acc), do: walk(key, shadow, acc)
+  defp walk_item({:functioncall, _line, args}, shadow, acc), do: walk(args, shadow, acc)
+
+  defp walk_item({:methodcall, _line, _name, args}, shadow, acc),
+    do: walk(args, shadow, acc)
+
+  defp walk_item(other, shadow, acc), do: walk(other, shadow, acc)
 
   defp first_field({:., _line, first, _rest}), do: first_field(first)
   defp first_field({:NAME, _line, field}), do: {:ok, field}
