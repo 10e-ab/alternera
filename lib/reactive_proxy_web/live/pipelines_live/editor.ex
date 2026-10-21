@@ -5736,7 +5736,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           id={"pipeline-parameter-#{index}-row"}
           class="p-2 space-y-1.5 bg-gray-50 dark:bg-gray-800 rounded"
         >
-          <div class="flex items-center gap-2">
+          <%!-- One line while the column has room; the kind, type, Required
+               and remove wrap to a second line together before the name
+               shrinks below ~8rem (basis-32 / basis-[26rem]). The kind takes
+               what the type leaves; the type needs 6rem for its longest
+               option. --%>
+          <div class="flex flex-wrap items-center gap-2">
             <input
               type="text"
               id={"pipeline-parameter-#{index}-name"}
@@ -5749,56 +5754,58 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               phx-change="parameter_change"
               phx-debounce="300"
               phx-target={@myself}
-              class="flex-1 min-w-0 px-2 py-1 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              class="grow basis-32 min-w-0 px-2 py-1 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
             />
-            <select
-              id={"pipeline-parameter-#{index}-kind"}
-              name={"parameters[#{index}][kind]"}
-              aria-label="Parameter kind"
-              phx-change="parameter_change"
-              phx-target={@myself}
-              class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            >
-              {Phoenix.HTML.Form.options_for_select(
-                kind_options(@continue?, row["kind"]),
-                row["kind"] || "input"
-              )}
-            </select>
-            <select
-              id={"pipeline-parameter-#{index}-type"}
-              name={"parameters[#{index}][type]"}
-              aria-label="Parameter type"
-              phx-change="parameter_change"
-              phx-target={@myself}
-              class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-            >
-              {Phoenix.HTML.Form.options_for_select(@types, row["type"] || "text")}
-            </select>
-            <label class="inline-flex items-center gap-1 text-xs text-gray-700 dark:text-gray-300">
-              <input type="hidden" name={"parameters[#{index}][required]"} value="false" />
-              <input
-                type="checkbox"
-                id={"pipeline-parameter-#{index}-required"}
-                name={"parameters[#{index}][required]"}
-                value="true"
-                checked={row["required"] == true}
+            <div class="flex grow basis-[26rem] items-center gap-2 min-w-0">
+              <select
+                id={"pipeline-parameter-#{index}-kind"}
+                name={"parameters[#{index}][kind]"}
+                aria-label="Parameter kind"
                 phx-change="parameter_change"
                 phx-target={@myself}
-                class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
-              /> Required
-            </label>
-            <button
-              :if={not @read_only}
-              type="button"
-              id={"pipeline-parameter-#{index}-remove"}
-              phx-click="remove_parameter"
-              phx-value-index={index}
-              phx-target={@myself}
-              class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 flex-shrink-0"
-              aria-label={"Remove parameter #{row["name"]}"}
-            >
-              <.icon name="hero-trash" class="h-3 w-3" />
-            </button>
+                class="flex-1 min-w-0 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                {Phoenix.HTML.Form.options_for_select(
+                  kind_options(@continue?, row["kind"]),
+                  row["kind"] || "input"
+                )}
+              </select>
+              <select
+                id={"pipeline-parameter-#{index}-type"}
+                name={"parameters[#{index}][type]"}
+                aria-label="Parameter type"
+                phx-change="parameter_change"
+                phx-target={@myself}
+                class="w-24 shrink-0 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+              >
+                {Phoenix.HTML.Form.options_for_select(@types, row["type"] || "text")}
+              </select>
+              <label class="inline-flex items-center gap-1 text-xs text-gray-700 dark:text-gray-300">
+                <input type="hidden" name={"parameters[#{index}][required]"} value="false" />
+                <input
+                  type="checkbox"
+                  id={"pipeline-parameter-#{index}-required"}
+                  name={"parameters[#{index}][required]"}
+                  value="true"
+                  checked={row["required"] == true}
+                  phx-change="parameter_change"
+                  phx-target={@myself}
+                  class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+                /> Required
+              </label>
+              <button
+                :if={not @read_only}
+                type="button"
+                id={"pipeline-parameter-#{index}-remove"}
+                phx-click="remove_parameter"
+                phx-value-index={index}
+                phx-target={@myself}
+                class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 flex-shrink-0"
+                aria-label={"Remove parameter #{row["name"]}"}
+              >
+                <.icon name="hero-trash" class="h-3 w-3" />
+              </button>
+            </div>
           </div>
           <div class="flex items-center gap-2">
             <input
