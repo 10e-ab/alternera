@@ -635,8 +635,17 @@ defmodule ReactiveProxy.Pipelines.Preview do
   # as `run_body/6` holds the own pipeline's): `{result, shared}`, with
   # `result` `%{outcomes: per pipeline, body: binary | nil, stop: map | nil}`,
   # nil when the head phase ended the steps or no pipeline has a response
-  # body step. A body not held runs the phase without it (`unheld:`); one
-  # over a refusing pipeline's limit is refused (`BodyRewrite.refused/5`).
+  # body step.
+  #
+  # What traffic would not hold is not held here either, in the order
+  # `body/6` takes it: a response without a body, the tenant's body
+  # transformations off, what the head says (a 206, an event stream, a
+  # coding the proxy cannot decode), a body over the hold. Each runs the
+  # phase as the codecs run it (`BodyRewrite.unheld/5`, `refused/5` over a
+  # refusing pipeline's limit): a refusing outer pipeline's body step fails,
+  # a bypassing one's is skipped. A body the recording does not give in
+  # full is a gap of the preview's own: the phase runs without it and
+  # refuses nothing.
   defp way_out_body(_cascade, %{status: status} = head_result, _ctx) when status != :cont,
     do: {nil, head_result.exchange}
 
@@ -650,44 +659,95 @@ defmodule ReactiveProxy.Pipelines.Preview do
         _upstream -> ctx.input || {:error, @no_recorded_body}
       end
 
+    head_unheld = way_out_unheld(ctx.source, ctx.exchange)
+
     cond do
       not Runner.needs_phase?(cascade, :response_body) ->
         {nil, shared}
 
+      match?(%Unheld{kind: :absent}, head_unheld) ->
+        not_held_way_out(cascade, head_unheld, type, shared)
+
       not ctx.body_opts.enabled? ->
-        unheld_body(cascade, type, shared, "body transformations are off for this tenant")
+        not_held_way_out(cascade, Unheld.transformations_off(), type, shared)
+
+      head_unheld != nil ->
+        not_held_way_out(cascade, head_unheld, type, shared)
 
       match?({:ok, _body}, input) ->
         held_way_out(cascade, elem(input, 1), type, shared, ctx.body_opts)
 
       true ->
-        unheld_body(cascade, type, shared, to_string(elem(input, 1)))
+        without_body_way_out(cascade, type, shared, to_string(elem(input, 1)))
     end
   end
 
+  # Why traffic would not hold the body the outer pipelines run on, from
+  # the head this pipeline's response side started from, as `response_body/7`
+  # tells it for this pipeline.
+  defp way_out_unheld(:recorded, exchange), do: response_unheld(exchange)
+  defp way_out_unheld({:played, played}, _exchange), do: played_unheld(played)
+  defp way_out_unheld({:respond, %{body: <<>>}}, _exchange), do: Unheld.no_body(:response)
+  defp way_out_unheld(_source, _exchange), do: nil
+
   defp held_way_out(cascade, body, type, shared, opts) do
     hold = BodyRewrite.hold_cap(cascade, :response, opts.cap)
+    cap = BodyRewrite.cap_bytes(hold)
 
     cond do
-      byte_size(body) <= BodyRewrite.cap_bytes(hold) ->
+      byte_size(body) <= cap ->
         {body, _sampled} = sampled_body(:response_body, body, opts)
-        cascade |> Runner.run_body(:response_body, body, type, shared) |> way_out_result()
+        run_cap = if is_integer(cap), do: cap
 
-      hold.cap != :infinity and hold.over_limit == :refuse ->
+        case Runner.run_body(cascade, :response_body, body, type, shared, cap: run_cap) do
+          # A bypassing pipeline's result over the cap: traffic sends the
+          # original body on.
+          %{body: new_body} = result when is_integer(cap) and byte_size(new_body) > cap ->
+            {result, _shared} = way_out_result(result)
+            {%{result | body: nil}, shared}
+
+          result ->
+            way_out_result(result)
+        end
+
+      hold.cap == :infinity ->
+        without_body_way_out(cascade, type, shared, over_hold(hold, "recorded body is"))
+
+      hold.over_limit == :refuse ->
         {:unchanged, outcomes, new_shared} =
           BodyRewrite.refused(cascade, :response, hold, type, shared)
 
         stop = new_shared |> Runner.stop() |> refused_stop()
         {%{outcomes: outcomes, body: nil, stop: stop}, new_shared}
 
+      # Over the tenant's cap: traffic does not hold it, so a refusing
+      # pipeline's body steps fail (`BodyRewrite.unheld/5`).
       true ->
-        unheld_body(cascade, type, shared, over_hold(hold, "recorded body is"))
+        not_held_way_out(cascade, Unheld.over_hold(hold, :response), type, shared)
     end
   end
 
-  defp unheld_body(cascade, type, shared, reason) do
+  # A body traffic would not hold: the phase as the codecs run it
+  # (`BodyRewrite.unheld/5`). When no step had to run, the phase runs
+  # without the body all the same, so each body step is listed skipped.
+  defp not_held_way_out(cascade, %Unheld{} = unheld, type, shared) do
+    case BodyRewrite.unheld(cascade, :response, unheld, type, shared) do
+      {:skip, reason} ->
+        without_body_way_out(cascade, type, shared, reason, unheld.kind == :absent)
+
+      {:unchanged, outcomes, new_shared} ->
+        stop = new_shared |> Runner.stop() |> refused_stop()
+        # Not held, the body goes on as it came.
+        {%{outcomes: outcomes, body: nil, stop: stop}, new_shared}
+    end
+  end
+
+  # No body to run the outer body steps on (`reason`): the phase runs
+  # without it, refusing nothing (`Runner.run_body/6`'s `unheld:`, and
+  # `bodiless:` for a response that has none by the protocol).
+  defp without_body_way_out(cascade, type, shared, reason, bodiless? \\ false) do
     cascade
-    |> Runner.run_body(:response_body, <<>>, type, shared, unheld: reason)
+    |> Runner.run_body(:response_body, <<>>, type, shared, unheld: reason, bodiless: bodiless?)
     |> way_out_result()
     # Not held, the body goes on as it came.
     |> then(fn {result, shared} -> {%{result | body: nil}, shared} end)

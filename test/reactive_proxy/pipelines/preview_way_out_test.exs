@@ -104,9 +104,20 @@ defmodule ReactiveProxy.Pipelines.PreviewWayOutTest do
     assert [%{outcome: :failed}] = hd(result.way_out.pipelines).body_outcomes
   end
 
-  test "over the tenant's cap with no refusing limit the body goes on as it came" do
+  test "over the tenant's cap a refusing outer pipeline's body step fails body_too_large" do
     own = pipeline("own", [])
     outer = pipeline("outer", [@append])
+    big = exchange(%{response_text_body: String.duplicate("a", 200)})
+
+    result = run(own, [outer], big, body_cap: 10)
+
+    assert %{status: :error, error: %{type: "body_too_large"}} = result.way_out.stop
+    assert result.way_out.response.after.status == 502
+  end
+
+  test "over the tenant's cap a bypassing outer pipeline lets the body go on as it came" do
+    own = pipeline("own", [])
+    outer = pipeline("outer", [@append], %{over_limit: "bypass"})
     big = exchange(%{response_text_body: String.duplicate("a", 200)})
 
     result = run(own, [outer], big, body_cap: 10)
@@ -114,6 +125,67 @@ defmodule ReactiveProxy.Pipelines.PreviewWayOutTest do
     assert result.way_out.stop == nil
     assert result.way_out.body.after == result.way_out.body.before
     refute result.way_out.body.changed?
+  end
+
+  # A body traffic would not hold for the outer pipelines' body steps is
+  # refused or skipped as the codecs do it (`BodyRewrite.unheld/5`), by
+  # each pipeline's own `over_limit`.
+  describe "a body not held on the way out" do
+    @answer %{
+      "plugin" => "respond",
+      "settings" => %{"status" => 503, "body" => "${error.type}", "content_type" => "text/plain"}
+    }
+
+    test "transformations off: a refusing outer pipeline fails body_unavailable, On error answers" do
+      own = pipeline("own", [])
+      outer = pipeline("outer", [@append], %{on_error: [@answer]})
+
+      result = run(own, [outer], exchange(), body_transformations_enabled: false)
+
+      assert %{status: :respond, error: %{type: "body_unavailable"}} = result.way_out.stop
+      assert result.way_out.response.after.status == 503
+      assert result.way_out.body.after == "body_unavailable"
+
+      assert [%{outcome: :failed, error_type: "body_unavailable"} | _] =
+               hd(result.way_out.pipelines).body_outcomes
+    end
+
+    test "transformations off: a bypassing outer pipeline's body step is skipped" do
+      own = pipeline("own", [])
+      outer = pipeline("outer", [@append], %{over_limit: "bypass"})
+
+      result = run(own, [outer], exchange(), body_transformations_enabled: false)
+
+      assert result.way_out.stop == nil
+      assert result.way_out.response.after.status == 200
+
+      assert [%{outcome: :skipped, summary: %{reason: reason}}] =
+               hd(result.way_out.pipelines).body_outcomes
+
+      assert reason =~ "body transformations are off"
+    end
+
+    test "a recorded 206 is not held: a refusing outer pipeline fails body_unavailable" do
+      own = pipeline("own", [])
+      outer = pipeline("outer", [@append])
+
+      partial =
+        exchange(%{
+          status_code: 206,
+          response_headers: %{
+            "content-type" => "application/json",
+            "content-range" => "bytes 0-10/100"
+          }
+        })
+
+      result = run(own, [outer], partial)
+
+      assert %{status: :error, error: %{type: "body_unavailable"}} = result.way_out.stop
+      assert result.way_out.response.after.status == 502
+
+      assert [%{outcome: :failed, error_type: "body_unavailable"}] =
+               hd(result.way_out.pipelines).body_outcomes
+    end
   end
 
   test "a Continue on the way out is one line, and a step lists only what it changed" do

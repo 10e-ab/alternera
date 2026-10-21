@@ -1682,12 +1682,43 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:over_hold, state, _reason} ->
         {:ok, state, parsed}
 
+      # The spool failed with every byte still in memory: they are back in
+      # `recv_buffer`. A body that carries stamped references cannot go on
+      # unresolved, so the call fails closed; any other streams on as it
+      # came.
+      {:skip, state, unheld} ->
+        if stamped_call_body?(state) do
+          Logger.error(
+            "[H1PoolForwarder] a Request step's call body carries secret references " <>
+              "and could not be read for them (#{unheld.reason}); the call fails closed"
+          )
+
+          fail_request_body_read(state, parsed, {:secret_reference, :spool_failed}, <<>>)
+        else
+          Logger.warning(
+            "[H1PoolForwarder] a Request step's call body was not read for " <>
+              "secret references (#{unheld.reason}); sent as it came"
+          )
+
+          {:ok, state, parsed}
+        end
+
       :failed ->
         :failed
     end
   end
 
   defp resolve_forward_call_body(state, parsed), do: {:ok, state, parsed}
+
+  # Whether a Request step's call body carries its caller's stamped
+  # references: the call has its caller's token, and its body is among the
+  # parts it names (`forward_call_secrets/1`; a call that names none may
+  # carry them anywhere). Without the token nothing in it resolves.
+  defp stamped_call_body?(%{forward_call: %{secret_token: token}} = state)
+       when is_binary(token),
+       do: :request_body in forward_call_secrets(state)
+
+  defp stamped_call_body?(_state), do: false
 
   # A request body the forwarder did not hold for the steps (`unheld`, a
   # `BodyRewrite.Unheld`). A

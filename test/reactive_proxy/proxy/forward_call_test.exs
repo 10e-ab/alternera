@@ -855,6 +855,47 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
       refute upstream =~ token
     end
 
+    # A spool that cannot spill fails with every byte it read still in
+    # memory: they go back, and a body that carries no stamped reference
+    # goes on as it came.
+    test "one whose spool fails goes on as it came when it carries no reference", ctx do
+      bytes = String.duplicate("s", 100_000)
+      body = source_file(ctx, bytes)
+      break_storage(ctx.scratch)
+
+      assert {{:ok, %{status: 200}}, _} =
+               via_call(ctx, "/spool-failed", %{
+                 method: "POST",
+                 body: body,
+                 secret_token: WireSecrets.new_token(),
+                 secrets: [:request_headers]
+               })
+
+      assert_receive {:upstream_request, upstream}, 5_000
+      [_head, sent] = :binary.split(upstream, "\r\n\r\n")
+      assert sent == bytes
+    end
+
+    # A body that carries one cannot go on unresolved: the call fails
+    # closed, and nothing reaches the upstream.
+    test "one whose spool fails fails closed when it carries a reference", ctx do
+      create_variable(ctx.tenant.id, "TOKEN", "s3cr3t-value", secret: true)
+      token = WireSecrets.new_token()
+      bytes = String.duplicate("s", 100_000) <> WireSecrets.stamp("TOKEN", token)
+      body = source_file(ctx, bytes)
+      break_storage(ctx.scratch)
+
+      assert {{:ok, %{status: 502}}, _} =
+               via_call(ctx, "/spool-failed", %{
+                 method: "POST",
+                 body: body,
+                 secret_token: token,
+                 secrets: [:request_body]
+               })
+
+      refute_receive {:upstream_request, _}, 500
+    end
+
     # Over the tenant's cap the forward door does not read the call's body
     # for references: it streams on as it came.
     test "one over the tenant's cap goes on as it came", ctx do

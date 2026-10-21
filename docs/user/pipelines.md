@@ -1549,6 +1549,14 @@ the execution records why, and the body goes on as it came; a
 [Validate step](#the-validate-plugin) there still fails, since it
 demands the body.
 
+On error runs on the same body, so the same holds there, by the setting
+of the pipeline the On error belongs to, whichever pipeline's step
+raised the error: with **Refuse** a body step in On error fails too, its error goes on to the pipelines outside it, and
+with nothing answering the client gets the 413 or 502; a Respond or Fail
+in On error still answers or fails. To answer a refusal, put the Respond
+before any body step in On error. With **Bypass** the On error body steps
+are skipped.
+
 A step that makes the body larger than the cap fails `body_too_large`
 too in a pipeline that refuses; in one that bypasses its change is
 undone and the original body goes on. Either way the step has already
@@ -4267,7 +4275,14 @@ their response side on it, a wrapper's After reading the
 saved, from the innermost outward, on what this pipeline sends back, as
 traffic does: an answer this pipeline gives goes out through their After
 too, a failure looks for a catch and On error in them, and a wrapper
-checks its parameters at its Continue. Each pipeline is one folded row,
+checks its parameters at its Continue. Their body steps get the body as
+live traffic would give it to them ([When the body cannot be
+held](#when-the-body-cannot-be-held)): with body transformations off, a
+recorded `206`, an event stream, a coding the proxy cannot decode, or a
+body over the cap or a limit, an outer pipeline set to **Refuse** fails
+its body step with `body_too_large` or `body_unavailable`, and **What the
+client gets** shows the 502, or the answer of its On error; one
+set to **Bypass** lists its body steps skipped. Each pipeline is one folded row,
 its name, how its steps ended and their names; unfold it for the steps,
 and **Open its editor**. A Continue there is only its line, since what it
 hands over is the response itself, and a step's variables are only those
