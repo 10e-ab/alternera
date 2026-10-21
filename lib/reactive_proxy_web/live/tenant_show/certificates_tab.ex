@@ -367,7 +367,8 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
   end
 
   # Uploaded certificates can lack validity dates; the details modal shows a
-  # dash for a missing one, as the list's `format_date/1` does.
+  # dash for a missing one, as `CertificateTabHelpers.format_date/1` does for
+  # the Settings certificates list.
   defp format_long_date(nil), do: "—"
   defp format_long_date(%DateTime{} = dt), do: Calendar.strftime(dt, "%B %d, %Y")
 
