@@ -34,9 +34,10 @@ defmodule ReactiveProxy.Pipelines.AllowedMethods do
   The pipelines are the set the request was evaluated against, named by
   the request's `:pipeline_set` (`Pipelines.Evaluator`: the compiled
   module, or `:interpreted`): a compiled module's own
-  (`match_definitions/0`, what it was compiled from) or the tenant's enabled pipelines from the interpreted cache
-  (`Engine.tenant_pipelines/1`), which is also what a request without the
-  key reads (the preview, a step run on its own). Both go through
+  (`match_definitions/0`, what it was compiled from) or the tenant's
+  enabled pipelines from the interpreted cache
+  (`Engine.tenant_pipelines/1`), which is also what a request without
+  the key reads (the preview, a step run on its own). Both go through
   `candidates/2`, so compiled and interpreted evaluation agree by
   construction.
 
