@@ -505,7 +505,11 @@ defmodule ReactiveProxy.Pipelines.Preview do
         body: %{
           before: ctx.before_body,
           after: after_body,
-          changed?: is_binary(after_body) and ctx.before_body != after_body
+          changed?: is_binary(after_body) and ctx.before_body != after_body,
+          # The type the client gets, else the one this pipeline sent: the
+          # diff pretty-prints JSON and XML by it, as the Response body does.
+          content_type:
+            header(after_head.headers, "content-type") || header(before.headers, "content-type")
         },
         stop: stop
       }

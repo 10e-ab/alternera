@@ -3940,7 +3940,8 @@ copies the headers after the steps, as shown.
   removed lines in red, added lines in blue, three lines of context around
   each change, and a size and hash summary for a binary body. **Unchanged**
   when the steps left it as it was; **Show full bodies** opens both in
-  full. These follow the tenant's [**Allow body
+  full, and **Show raw diff** compares a JSON or XML body as it was sent,
+  without pretty-printing. These follow the tenant's [**Allow body
   transformations**](#body-transformations) and its cap as live traffic
   does, and the pipeline's [**Body limit**](#body-size) as it stands in
   the editor. A body that live traffic would not hold

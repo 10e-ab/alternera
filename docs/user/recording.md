@@ -513,7 +513,9 @@ opens:
   pretty-printed on both sides and its lines are paired without their
   indentation, so a step that wraps the body in a new array or object
   shows only the lines it added, and an element added to or removed from
-  an array is shown as one block. When the body
+  an array is shown as one block. **Show raw diff** compares the bodies
+  as they were sent instead (key order, spacing and escapes included),
+  for a JSON or XML body whose raw diff reads differently. When the body
   before the rewrite was stored only in part, the reason is shown instead
   of a diff. When the body after it was kept only in part (its host is not
   under **Large Payload File Storage**, or it is over one of the limits

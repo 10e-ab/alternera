@@ -348,6 +348,7 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
 
     assigns =
       assigns
+      |> assign(:raw_diff, if(shown_changed? and not large?, do: raw_diff(assigns.body, diff)))
       |> assign(:content_type, Map.get(assigns.body, :content_type))
       |> assign(:changed?, changed?)
       |> assign(:masked_change?, changed? and not shown_changed?)
@@ -372,6 +373,23 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
         ]}
       >
         <h5 :if={@show_label} class={heading_class()}>{@label}</h5>
+        <%!-- A JSON or XML diff is pretty-printed; the raw one compares the
+             bodies as they were sent (key order, spacing, escapes). --%>
+        <button
+          :if={@raw_diff}
+          type="button"
+          id={"#{@id}-raw-toggle"}
+          phx-click={
+            JS.toggle(to: "##{@id}-formatted")
+            |> JS.toggle(to: "##{@id}-raw")
+            |> JS.toggle(to: "##{@id}-raw-toggle-show", display: "inline")
+            |> JS.toggle(to: "##{@id}-raw-toggle-hide", display: "inline")
+          }
+          class="text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+        >
+          <span id={"#{@id}-raw-toggle-show"}>Show raw diff</span>
+          <span id={"#{@id}-raw-toggle-hide"} class="hidden">Show formatted diff</span>
+        </button>
         <button
           :if={@full_bodies}
           type="button"
@@ -406,12 +424,24 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
       </p>
       <div
         :if={@changed? and not @masked_change? and not @diff_past_prefix?}
+        id={"#{@id}-formatted"}
         class="max-h-80 overflow-y-auto bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded"
       >
         <DiffComponents.colorized_diff
           id={"#{@id}-diff"}
           diff={@diff}
           context_lines={@context_lines}
+        />
+      </div>
+      <div
+        :if={@raw_diff && not @masked_change?}
+        id={"#{@id}-raw"}
+        class="hidden max-h-80 overflow-y-auto bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded"
+      >
+        <DiffComponents.colorized_diff
+          id={"#{@id}-raw-diff"}
+          diff={@raw_diff}
+          context_lines={if(DiffComponents.changed_lines?(@raw_diff), do: 3)}
         />
       </div>
       <p :if={@diff_cut?} class="text-gray-500 dark:text-gray-300">
@@ -505,15 +535,41 @@ defmodule ReactiveProxyWeb.Components.BeforeAfterComponents do
     else
       before
       |> ResponseDiffer.diff_bodies(after_body, content_type)
-      |> String.split("\n")
-      |> Enum.map_reduce(false, fn line, cut? ->
-        if String.length(line) > max,
-          do: {String.slice(line, 0, max) <> "…", true},
-          else: {line, cut?}
-      end)
-      |> then(fn {lines, cut?} -> {Enum.join(lines, "\n"), cut?, false} end)
+      |> cut_lines(max)
+      |> then(fn {diff, cut?} -> {diff, cut?, false} end)
     end
   end
+
+  defp cut_lines(diff, max) do
+    diff
+    |> String.split("\n")
+    |> Enum.map_reduce(false, fn line, cut? ->
+      if String.length(line) > max,
+        do: {String.slice(line, 0, max) <> "…", true},
+        else: {line, cut?}
+    end)
+    |> then(fn {lines, cut?} -> {Enum.join(lines, "\n"), cut?} end)
+  end
+
+  # The diff of the bodies as they were sent, line by line, for a JSON or
+  # XML body the formatted diff pretty-printed: nil for any other body, and
+  # when the raw diff reads the same as the formatted one.
+  defp raw_diff(%{before: before, after: after_body} = body, formatted)
+       when is_binary(before) and is_binary(after_body) do
+    content_type = Map.get(body, :content_type)
+
+    if (json_text?(content_type, before) and json_text?(content_type, after_body)) or
+         (xml?(content_type, before) and xml?(content_type, after_body)) do
+      {raw, _cut?} =
+        before
+        |> ResponseDiffer.diff_bodies(after_body, "text/plain")
+        |> cut_lines(body_display_max())
+
+      if raw != formatted, do: raw
+    end
+  end
+
+  defp raw_diff(_body, _formatted), do: nil
 
   # XML on both sides is diffed as the panes show it, pretty-printed one
   # element per line (`XmlFormatter`, which drops comments and keeps each

@@ -155,4 +155,13 @@ defmodule ReactiveProxy.Pipelines.PreviewWayOutTest do
     # `request_id` came in unchanged: only the variable the step wrote.
     assert mark.vars == %{"visit" => "out"}
   end
+
+  test "the way out's body carries its content type, so the diff can format it" do
+    own = pipeline("own", [])
+    outer = pipeline("outer", [@append])
+
+    result = run(own, [outer], exchange())
+
+    assert result.way_out.body.content_type == "application/json"
+  end
 end
