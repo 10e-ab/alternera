@@ -184,4 +184,43 @@ defmodule ReactiveProxy.Plugins.RequestTenantVariablesTest do
 
     refute inspect(error, limit: :infinity, printable_limit: :infinity) =~ "s3cr3t"
   end
+
+  # The call's body is the value at its source as it is: it carries the
+  # caller's references only when that source does (`SecretParts.of_call/4`).
+  test "the call names its body among its parts only when its source holds a reference",
+       %{tenant: tenant} do
+    sections = %{
+      on_receive: [
+        %{
+          "plugin" => "request",
+          "id" => "call",
+          "settings" => %{
+            "method" => "POST",
+            "url" => "https://api.example.com/orders",
+            "source" => %{"in" => "vars", "name" => "payload"},
+            "target" => %{"in" => "vars", "name" => "result"},
+            "proxy_user_id" => @user
+          }
+        }
+      ]
+    }
+
+    identity = %{tenant_id: tenant.id, pipeline_id: "p", pipeline_name: "r"}
+
+    pipeline =
+      Map.merge(%{id: "p", name: "r", tenant_id: tenant.id}, Runner.prepare(sections, identity))
+
+    request = Map.put(request(tenant), :secret_token, WireSecrets.new_token())
+
+    # A reference in the caller's headers only: the body read from a
+    # variable holds none.
+    Runner.run_request(pipeline, Map.put(request, :secrets, [:request_headers]))
+    assert_receive {:called, call}
+    assert call.secrets == []
+
+    # A reference in the variables: the body read from one may hold it.
+    Runner.run_request(pipeline, Map.put(request, :secrets, [:variables]))
+    assert_receive {:called, call}
+    assert call.secrets == [:variables, :request_body]
+  end
 end

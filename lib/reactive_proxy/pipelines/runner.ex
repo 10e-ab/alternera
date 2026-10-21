@@ -4987,10 +4987,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
       })
       |> with_tenant_vars(step, frame)
 
+    # The step reads the parts as the exchange holds them before it runs: a
+    # Request step builds its call from them (`SecretParts.of_call/4`), and
+    # what the step itself is about to write is not in its call.
+    context = Map.put(context, :secrets, Map.get(frame.ex, :secrets, []))
+
     # Before the step's outcome: a step that failed half-way may have
     # written what it meant to.
     frame = note_secret_parts(frame, step, context)
-    context = Map.put(context, :secrets, frame.ex.secrets)
 
     started = System.monotonic_time(:microsecond)
     {outcome, called_us} = step |> call_step(context, frame) |> pop_called_us()

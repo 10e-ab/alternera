@@ -960,6 +960,7 @@ defmodule ReactiveProxy.Plugins.Request do
            SecretParts.of_call(
              opts.origin <> opts.path,
              Enum.map(opts.headers, fn {_name, value} -> value end),
+             opts.source,
              Map.get(context, :secrets, [])
            ),
          depth: Map.get(context, :call_depth, 0) + 1

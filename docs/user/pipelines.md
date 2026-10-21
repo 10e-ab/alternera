@@ -1003,7 +1003,13 @@ with the token in it) is recorded as it answered, so keep its
 reference that cannot be resolved as the request is sent (its variable
 deleted since the step ran, or a value a header cannot carry) fails the
 exchange with a 502, the call with `connection`, naming the reference
-and no value.
+and no value. A Request step's body is searched for references only up
+to the tenant's **Body inspection cap**: when the body the step sends
+can hold one (its **From** reads a place a step may have written a secret
+reference into) and it is larger than the cap, the call is not sent and
+the step fails `http_status` with 502, since the reference would
+otherwise reach the service unresolved. A larger body that can hold
+none is sent as it is.
 
 A test or mock created from such an exchange copies the reference text
 into its condition, where it is compared literally, and matches the

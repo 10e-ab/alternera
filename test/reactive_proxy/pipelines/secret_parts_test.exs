@@ -162,7 +162,7 @@ defmodule ReactiveProxy.Pipelines.SecretPartsTest do
           parts = SecretParts.of(id, settings, direction, refs)
 
           # A Request step's secret goes into its call, a child exchange that
-          # starts with the parts (`of_call/3`), never into this one.
+          # starts with the parts (`of_call/4`), never into this one.
           if takes_secret? and id != "request" do
             assert parts.secret != [],
                    "#{id} (#{direction}) takes a secret in a template but SecretParts names no part"
@@ -202,18 +202,68 @@ defmodule ReactiveProxy.Pipelines.SecretPartsTest do
     end
   end
 
-  describe "of_call/3" do
-    test "a call carries its own secret parts, and its caller's whole request once the caller holds one" do
-      assert SecretParts.of_call("http://x/{{secret.TOKEN}}", ["plain"], []) == [:url]
+  describe "of_call/4" do
+    test "a call carries its own secret parts" do
+      assert SecretParts.of_call("http://x/{{secret.TOKEN}}", ["plain"], nil, []) == [:url]
 
-      assert SecretParts.of_call("http://x/a", ["Bearer {{secret.TOKEN}}"], []) == [
+      assert SecretParts.of_call("http://x/a", ["Bearer {{secret.TOKEN}}"], nil, []) == [
                :request_headers
              ]
 
-      assert SecretParts.of_call("http://x/a", [], []) == []
+      assert SecretParts.of_call("http://x/a", [], nil, []) == []
 
-      assert SecretParts.of_call("http://x/a", [], [:variables]) ==
-               [:variables, :url, :request_headers, :request_body]
+      # Nothing in the exchange to carry: a body or a template carries none.
+      assert SecretParts.of_call("http://x/${var.a}", ["${var.b}"], %{in: :request_body}, []) ==
+               []
+    end
+
+    test "a URL or header template carries the caller's references once the caller holds one" do
+      assert SecretParts.of_call("http://x/${var.id}", ["plain"], nil, [:request_headers]) ==
+               [:url]
+
+      assert SecretParts.of_call("http://x/a", ["v=${steps.s.body}"], nil, [:variables]) ==
+               [:variables, :request_headers]
+
+      # Without a template the URL and headers are the settings' own text.
+      assert SecretParts.of_call("http://x/a", ["plain"], nil, [:request_headers]) == []
+    end
+
+    test "the body carries a reference only when its source reads a part that holds one" do
+      source = %{in: :request_body, path: nil}
+
+      assert SecretParts.of_call("http://x/a", [], source, [:request_body]) == [:request_body]
+      assert SecretParts.of_call("http://x/a", [], source, [:request_headers]) == []
+
+      assert SecretParts.of_call("http://x/a", [], %{in: :vars, name: "v"}, [:variables]) ==
+               [:variables, :request_body]
+
+      assert SecretParts.of_call("http://x/a", [], %{in: :vars, name: "v"}, [:url]) == []
+
+      assert SecretParts.of_call("http://x/a", [], %{in: :query, name: nil}, [:url]) ==
+               [:request_body]
+
+      assert SecretParts.of_call("http://x/a", [], %{in: :response_body}, [:response_body]) ==
+               [:response_body, :request_body]
+
+      assert SecretParts.of_call("http://x/a", [], %{in: :response_status}, [:response_body]) ==
+               [:response_body]
+    end
+
+    test "a body from a place with no part of its own carries the caller's references once it holds one" do
+      for kind <- [:steps, :input, :context, :error] do
+        assert SecretParts.of_call("http://x/a", [], %{in: kind}, [:request_headers]) ==
+                 [:request_body]
+
+        assert SecretParts.of_call("http://x/a", [], %{in: kind}, []) == []
+      end
+    end
+
+    test "the caller's request parts go on only through what the call is built from, its others as they are" do
+      assert SecretParts.of_call("http://x/a", [], nil, [:url, :request_headers, :request_body]) ==
+               []
+
+      assert SecretParts.of_call("http://x/a", [], nil, [:variables, :response_headers]) ==
+               [:variables, :response_headers]
     end
   end
 
