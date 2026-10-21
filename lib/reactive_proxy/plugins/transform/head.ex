@@ -123,9 +123,10 @@ defmodule ReactiveProxy.Plugins.Transform.Head do
   end
 
   # The request facts a response value may name, from the request as
-  # forwarded, and the pipeline's path values (`${path.<name>}`);
-  # `${timestamp}` needs none.
-  @response_facts [:path, :method, :request_id, :client_ip, :path_params]
+  # forwarded, the pipeline's path values (`${path.<name>}`) and the
+  # context the pipeline sees (`${context.<name>}`, spec 063, which
+  # `Plugins.Rewrite` puts with them); `${timestamp}` needs none.
+  @response_facts [:path, :method, :request_id, :client_ip, :path_params, :pipeline_context]
 
   defp request_facts(request) when is_map(request), do: Map.take(request, @response_facts)
   defp request_facts(nil), do: %{}

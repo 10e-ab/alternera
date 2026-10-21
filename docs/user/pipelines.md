@@ -1340,7 +1340,8 @@ What each one does exactly:
   (on the request; it reads empty on the response) and `${var.<name>}`, an exchange
   [variable](#sources-targets-and-variables) an earlier step set (a JSON
   value as JSON text, nothing when no step set it), or
-  `${var.<name>.<path>}`, a value inside it, and the tenant's own
+  `${var.<name>.<path>}`, a value inside it, `${context.<name>}` (and
+  `${context.<name>.<path>}`), a [context](#context) value, and the tenant's own
   [variables](#tenant-variables-and-secrets) as `{{NAME}}` and
   `{{secret.NAME}}`. A header name has to be a
   valid one — letters, digits and ``!#$%&'*+-.^_`|~``, no spaces and no
