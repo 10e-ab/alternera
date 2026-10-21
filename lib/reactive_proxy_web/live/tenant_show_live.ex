@@ -39,10 +39,15 @@ defmodule ReactiveProxyWeb.TenantShowLive do
   alias ReactiveProxyWeb.Components.LicenseCard
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   alias ReactiveProxyWeb.Live.Shared.AdminReturn
+  alias ReactiveProxyWeb.Live.Shared.ViewerModalParam
   import ReactiveProxyWeb.NotificationHelpers
   require Ash.Query
 
   on_mount {ReactiveProxyWeb.LiveUserAuth, :live_user_required}
+
+  # The certificate tabs' viewer modals' URL parameters (spec 066):
+  # `certificate` and `ca_certificate`, each the certificate the modal shows.
+  @viewer_params ReactiveProxyWeb.ViewerModals.params_for_route(__MODULE__, :show)
 
   # Memory check interval (5 seconds)
   @memory_check_interval 30_000
@@ -583,6 +588,8 @@ defmodule ReactiveProxyWeb.TenantShowLive do
       |> assign(:query_string, get_query_string(current_uri))
       |> assign(:show_extract_cert_form, show_extract_form)
       |> assign(:extract_form_data, extract_form_data)
+      # Passed to the certificate tabs, which open their modal from it.
+      |> assign(:viewer_params, Map.take(params, @viewer_params))
       |> maybe_load_storage_stats(active_tab)
       |> LicenseCard.refresh_license_status()
       |> take_assistant_fill(assistant_params["assistant_fill"])
@@ -689,6 +696,32 @@ defmodule ReactiveProxyWeb.TenantShowLive do
 
   # Async data loading handler - fires off non-blocking tasks for members and stats
   @impl true
+  # A certificate tab's viewer modal (spec 066, `ViewerModalParam`). Opening
+  # adds a history entry, so Back closes the modal; closing one the URL
+  # opened, or a refused value, replaces the entry.
+  def handle_info({:viewer_modal, param, outcome}, socket) when param in @viewer_params do
+    params =
+      case URI.parse(socket.assigns.current_uri) do
+        %URI{query: nil} -> %{}
+        %URI{query: query} -> URI.decode_query(query)
+      end
+
+    current_uri =
+      build_tenant_uri(
+        socket.assigns.tenant.id,
+        ViewerModalParam.next_params(params, param, outcome)
+      )
+
+    if current_uri == socket.assigns.current_uri do
+      {:noreply, socket}
+    else
+      {:noreply,
+       socket
+       |> assign(:current_uri, current_uri)
+       |> push_patch(to: current_uri, replace: ViewerModalParam.replace?(outcome))}
+    end
+  end
+
   def handle_info({:load_tenant_data, tenant, _active_tab}, socket) do
     liveview_pid = self()
     current_user = socket.assigns.current_user
@@ -964,8 +997,10 @@ defmodule ReactiveProxyWeb.TenantShowLive do
         query -> URI.decode_query(query)
       end
 
-    # Update tab parameter
-    updated_params = Map.put(existing_params, "tenants_tab", tab)
+    # Update tab parameter. A viewer modal belongs to the tab it opened on
+    # (spec 066), so leaving the tab closes it.
+    updated_params =
+      existing_params |> Map.put("tenants_tab", tab) |> Map.drop(@viewer_params)
 
     # Build new URI with tenant_id
     tenant_id = socket.assigns.tenant.id

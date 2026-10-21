@@ -37,6 +37,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
   alias ReactiveProxyWeb.Live.Shared.TreePaths
+  alias ReactiveProxyWeb.Live.Shared.ViewerModalParam
   alias ReactiveProxyWeb.PipelinesLive.EditingPresence
   alias ReactiveProxyWeb.Tests.AssertionHelpers
   alias ReactiveProxyWeb.TestWriteAccess
@@ -61,6 +62,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
   def mount(socket) do
     {:ok,
      socket
+     # The execution modal's URL parameter, `execution_id` (spec 066).
+     |> ViewerModalParam.init()
      |> assign(:initialized, false)
      |> assign(:can_create_test, false)
      |> assign(:total_count, 0)
@@ -215,6 +218,7 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     |> maybe_handle_test_execution(assigns)
     |> maybe_update_core_assigns(assigns)
     |> maybe_initialize_or_refresh(assigns)
+    |> sync_viewer_params(assigns)
     |> then(&{:ok, &1})
   end
 
@@ -338,15 +342,39 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
     end
   end
 
-  defp maybe_open_execution_from_url(
+  # The execution modal's URL parameter (spec 066, `ViewerModalParam`):
+  # `execution_id`, the name a link from an exchange's details has long used
+  # ("View Test Execution", with a `return_to` that closing goes back to).
+  # A click on an execution puts it there too. The failure review steps
+  # through several executions in the one modal and stays out of the URL.
+  defp sync_viewer_params(%{assigns: %{initialized: true}} = socket, %{url_params: params}) do
+    ViewerModalParam.sync(
+      socket,
+      "execution_id",
+      params["execution_id"],
+      &apply_execution_param(&1, &2, params)
+    )
+  end
+
+  defp sync_viewer_params(socket, _assigns), do: socket
+
+  defp apply_execution_param(%{assigns: %{failure_queue: [_ | _]}} = socket, nil, _params),
+    do: socket
+
+  defp apply_execution_param(socket, nil, _params),
+    do: socket |> assign(:selected_execution, nil) |> assign(:execution_return_to, nil)
+
+  defp apply_execution_param(
          %{assigns: %{selected_execution: %{id: id}}} = socket,
-         %{"execution_id" => execution_id}
+         execution_id,
+         _params
        )
        when id == execution_id,
        do: socket
 
-  defp maybe_open_execution_from_url(socket, %{"execution_id" => execution_id} = params)
-       when is_binary(execution_id) and execution_id != "" do
+  # Read as the user in the tenant: an execution of another tenant, or one
+  # they may not read, opens nothing and says nothing about it.
+  defp apply_execution_param(socket, execution_id, params) do
     tenant_id = socket.assigns.tenant_id
     current_user = socket.assigns.current_user
 
@@ -371,15 +399,14 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         |> assign(:execution_from_exchange, true)
 
       {:error, error} ->
-        Logger.error(
-          "[TestsListTab] Failed to load execution from URL #{execution_id}: #{inspect(error)}"
+        ViewerModalParam.refused(
+          socket,
+          "execution_id",
+          execution_id,
+          "not readable in tenant #{tenant_id} (#{inspect(error)})"
         )
-
-        socket
     end
   end
-
-  defp maybe_open_execution_from_url(socket, _params), do: socket
 
   defp find_test_id_for_path(tree, target_path) do
     Enum.find_value(tree, fn
@@ -401,7 +428,6 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
         |> assign(:initialized, true)
         |> load_filters_from_url(assigns[:url_params] || %{})
         |> load_tests()
-        |> maybe_open_execution_from_url(assigns[:url_params] || %{})
 
       Map.has_key?(assigns, :test_type) and socket.assigns[:test_type] != assigns[:test_type] ->
         socket
@@ -1505,7 +1531,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
          |> assign(:selected_execution, execution)
          |> assign(:resolved_assertions, MapSet.new())
          |> put_assertion_states()
-         |> assign(:execution_from_exchange, false)}
+         |> assign(:execution_from_exchange, false)
+         |> ViewerModalParam.opened("execution_id", execution.id)}
 
       {:ok, nil} ->
         send(self(), {:tests_list_tab_notify, :error, "No executions found"})
@@ -1538,7 +1565,8 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
          |> assign(:selected_execution, execution)
          |> assign(:resolved_assertions, MapSet.new())
          |> put_assertion_states()
-         |> assign(:execution_from_exchange, false)}
+         |> assign(:execution_from_exchange, false)
+         |> ViewerModalParam.opened("execution_id", execution.id)}
 
       {:error, error} ->
         Logger.error("[TestsListTab] Failed to load execution #{execution_id}: #{inspect(error)}")
@@ -1652,9 +1680,14 @@ defmodule ReactiveProxyWeb.Tests.TestsListTab do
       |> assign(:failure_review_changed?, false)
       |> then(fn s -> if reviewed_failures?, do: refresh_after_review(s), else: s end)
 
+    # `execution_id` leaves the URL (`ViewerModalParam.closed/2`); a modal a
+    # link from an exchange opened goes back to that exchange instead.
     case socket.assigns[:execution_return_to] do
       nil ->
-        {:noreply, assign(socket, :selected_execution, nil)}
+        {:noreply,
+         socket
+         |> assign(:selected_execution, nil)
+         |> ViewerModalParam.closed("execution_id")}
 
       return_to ->
         {:noreply,

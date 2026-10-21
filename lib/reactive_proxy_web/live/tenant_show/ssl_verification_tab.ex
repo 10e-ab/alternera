@@ -12,6 +12,7 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.SSL.{CertificateExtractor, UpstreamCaCertificate}
   alias ReactiveProxyWeb.Live.Shared.Pagination
+  alias ReactiveProxyWeb.Live.Shared.ViewerModalParam
   alias ReactiveProxyWeb.PipelineWriteAccess
 
   # A `"a\nb"` string literal in a HEEx attribute is rewritten to a plain
@@ -29,6 +30,8 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
       |> assign(:ca_certificates_total_pages, 1)
       |> assign(:ca_certificates_total_count, 0)
       |> assign(:selected_ca_cert, nil)
+      # Its URL parameter, `ca_certificate` (spec 066).
+      |> ViewerModalParam.init()
       |> assign(:show_extracted_cert_review, false)
       |> assign(:extracted_cert_info, nil)
 
@@ -61,7 +64,41 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
         socket
       end
 
-    {:ok, socket}
+    {:ok, sync_viewer_params(socket, assigns)}
+  end
+
+  # Only when the page passed its parameters: an update without them says
+  # nothing about the modal.
+  defp sync_viewer_params(socket, %{viewer_params: params}),
+    do:
+      ViewerModalParam.sync(
+        socket,
+        "ca_certificate",
+        params["ca_certificate"],
+        &apply_ca_certificate_param/2
+      )
+
+  defp sync_viewer_params(socket, _assigns), do: socket
+
+  # The CA-certificate-details modal from the URL (spec 066): the tenant's own
+  # CA certificates are loaded above, so an id that is not among them names
+  # none of this tenant's and opens nothing.
+  defp apply_ca_certificate_param(socket, nil), do: assign(socket, :selected_ca_cert, nil)
+
+  defp apply_ca_certificate_param(socket, id) do
+    case Enum.find(socket.assigns.all_ca_certificates, &(to_string(&1.id) == id)) do
+      nil ->
+        socket
+        |> assign(:selected_ca_cert, nil)
+        |> ViewerModalParam.refused(
+          "ca_certificate",
+          id,
+          "no such CA certificate in this tenant"
+        )
+
+      cert ->
+        assign(socket, :selected_ca_cert, cert)
+    end
   end
 
   @impl true
@@ -206,12 +243,25 @@ defmodule ReactiveProxyWeb.TenantShow.SslVerificationTab do
   end
 
   def handle_event("view_ca_cert_details", %{"id" => id}, socket) do
-    cert = Enum.find(socket.assigns.all_ca_certificates, &(&1.id == id))
-    {:noreply, assign(socket, :selected_ca_cert, cert)}
+    case Enum.find(socket.assigns.all_ca_certificates, &(&1.id == id)) do
+      nil ->
+        Logger.warning(
+          "[SslVerificationTab] view_ca_cert_details for unknown CA certificate #{inspect(id)}"
+        )
+
+        {:noreply, socket}
+
+      cert ->
+        {:noreply,
+         socket
+         |> assign(:selected_ca_cert, cert)
+         |> ViewerModalParam.opened("ca_certificate", id)}
+    end
   end
 
   def handle_event("close_ca_cert_modal", _params, socket) do
-    {:noreply, assign(socket, :selected_ca_cert, nil)}
+    {:noreply,
+     socket |> assign(:selected_ca_cert, nil) |> ViewerModalParam.closed("ca_certificate")}
   end
 
   def handle_event("download_ca_cert", %{"id" => id}, socket) do

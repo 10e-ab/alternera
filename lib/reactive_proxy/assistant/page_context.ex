@@ -8,7 +8,10 @@ defmodule ReactiveProxy.Assistant.PageContext do
 
   LiveViews with a selection assign `:assistant_page_context`;
   `ReactiveProxyWeb.LiveUserAuth` assigns a default (tenant and page)
-  for every other page. `system_prompt/2` renders it, with the fixed
+  for every other page. The open viewer modal (spec 066), `modal` and the
+  id it shows, `modal_id`, comes from the page's URL through
+  `ReactiveProxyWeb.ViewerModals`; the two are kept together or not at
+  all. `system_prompt/2` renders it, with the fixed
   guidance, into the text the agent gets as `--append-system-prompt`.
   """
 
@@ -19,7 +22,9 @@ defmodule ReactiveProxy.Assistant.PageContext do
             test_id: nil,
             exchange_id: nil,
             session_id: nil,
-            review_item: nil
+            review_item: nil,
+            modal: nil,
+            modal_id: nil
 
   @type t :: %__MODULE__{
           tenant_id: String.t() | nil,
@@ -29,7 +34,9 @@ defmodule ReactiveProxy.Assistant.PageContext do
           test_id: String.t() | nil,
           exchange_id: String.t() | nil,
           session_id: String.t() | nil,
-          review_item: String.t() | nil
+          review_item: String.t() | nil,
+          modal: atom() | nil,
+          modal_id: String.t() | nil
         }
 
   @fields [
@@ -40,13 +47,16 @@ defmodule ReactiveProxy.Assistant.PageContext do
     :test_id,
     :exchange_id,
     :session_id,
-    :review_item
+    :review_item,
+    :modal,
+    :modal_id
   ]
 
   @doc """
   A context from a keyword list or map; unknown keys are dropped and a
   value that is not an id-like string or an atom is dropped too, so no
-  rendered content can ride along.
+  rendered content can ride along. `modal` and `modal_id` are kept only
+  together: a modal without its id, or an id without its modal, is dropped.
   """
   @spec new(keyword() | map()) :: t()
   def new(fields) do
@@ -56,7 +66,13 @@ defmodule ReactiveProxy.Assistant.PageContext do
       for key <- @fields,
           value = Map.get(fields, key),
           id_like?(value),
+          into: %{},
           do: {key, value}
+
+    attrs =
+      if Map.has_key?(attrs, :modal) and Map.has_key?(attrs, :modal_id),
+        do: attrs,
+        else: Map.drop(attrs, [:modal, :modal_id])
 
     struct(__MODULE__, attrs)
   end
@@ -108,6 +124,8 @@ defmodule ReactiveProxy.Assistant.PageContext do
       ]
       |> Enum.reject(&is_nil/1)
 
+    lines = lines ++ List.wrap(modal_line(context))
+
     review =
       context.review_item &&
         " Read the open review item with get_review_item (item = that value)."
@@ -118,9 +136,59 @@ defmodule ReactiveProxy.Assistant.PageContext do
 
       lines ->
         "Where the user is in the proxy's web UI: " <>
-          Enum.join(lines, ", ") <> "." <> (review || "")
+          Enum.join(lines, ", ") <>
+          "." <> (review || "") <> (modal_hint(context, opts[:data_access]) || "")
     end
   end
+
+  # The open viewer modal and what it shows (spec 066). Ids only: the agent
+  # reads what is in the modal through its tools, at the tenant's level.
+  # The modals of `ReactiveProxyWeb.ViewerModals`, by name: how the line
+  # names each, and what the id is.
+  @modal_lines %{
+    trace: "open modal trace (the trace of exchange ~s)",
+    pipeline_executions: "open modal pipeline executions (those of exchange ~s)",
+    test_execution: "open modal test execution ~s",
+    test_history: "open modal version history (of test ~s)",
+    certificate: "open modal certificate details (certificate ~s)",
+    ca_certificate: "open modal upstream CA certificate details (CA certificate ~s)"
+  }
+
+  defp modal_line(%{modal: modal, modal_id: id}) when is_atom(modal) and is_binary(id) do
+    case Map.fetch(@modal_lines, modal) do
+      {:ok, line} -> String.replace(line, "~s", id)
+      :error -> "open modal #{modal} (#{id})"
+    end
+  end
+
+  defp modal_line(_context), do: nil
+
+  # How to read what the modal shows, with a tool that reads exactly that. A
+  # traffic tool only where the tenant's level offers the traffic tools.
+  # A test execution has no tool that reads one by id.
+  defp modal_hint(%{modal: modal, modal_id: id}, data_access)
+       when modal in [:trace, :pipeline_executions] and is_binary(id) and
+              data_access in [:masked, :unmasked] do
+    case modal do
+      :trace ->
+        " Read that exchange with search_http_proxy_logs (id = that value), " <>
+          "then the trace with search_http_proxy_logs (trace_id = its trace_id)."
+
+      :pipeline_executions ->
+        " Read that exchange with search_http_proxy_logs (id = that value)."
+    end
+  end
+
+  defp modal_hint(%{modal: :test_history, modal_id: id}, _data_access) when is_binary(id),
+    do: " List its versions with list_test_versions (test_id = that value)."
+
+  defp modal_hint(%{modal: :certificate, modal_id: id}, _data_access) when is_binary(id),
+    do: " Read it with get_tenant_certificate (certificate_id = that value)."
+
+  defp modal_hint(%{modal: :ca_certificate, modal_id: id}, _data_access) when is_binary(id),
+    do: " list_upstream_ca_certs lists it."
+
+  defp modal_hint(_context, _data_access), do: nil
 
   defp guidance(opts) do
     data_access =
@@ -183,7 +251,9 @@ defmodule ReactiveProxy.Assistant.PageContext do
     exchange =
       if data_access in [:masked, :unmasked],
         do: [
-          "an exchange [text](app:/search?search_type=http&exchange_id=<id>&search_expanded=<id>)"
+          "an exchange [text](app:/search?search_type=http&exchange_id=<id>&search_expanded=<id>)",
+          "the trace of an exchange, open on the monitor " <>
+            "[text](app:/monitor?monitor_tab=http&trace=<exchange id>)"
         ],
         else: []
 

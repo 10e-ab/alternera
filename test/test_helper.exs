@@ -25,6 +25,13 @@ Application.put_env(:reactive_proxy, :experimental_plugins, true)
 
 ExUnit.start()
 
+# The viewer-modal refusals (spec 066, `ViewerModalParam.refused/4`) are
+# asserted on from several async files. The suite logs at :none, and a
+# per-test `put_module_level`/`delete_module_level` pair races between those
+# files: one file's on_exit lowered the level while another's LiveView was
+# logging, so its warning never reached `capture_log`. Set once, never reset.
+Logger.put_module_level(ReactiveProxyWeb.Live.Shared.ViewerModalParam, :warning)
+
 # Only set sandbox mode if the Repos are started (not for --no-start)
 if Process.whereis(ReactiveProxy.Repo) do
   # Pre-create shared fixtures that require DDL (committed immediately in auto-commit mode)

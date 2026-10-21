@@ -198,6 +198,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
     on_exit(fn -> :telemetry.detach(handler) end)
   end
 
+  defp monitor(ctx, query \\ ""), do: live(ctx.conn, "/monitor?monitor_tab=http" <> query)
+
   defp members(ctx), do: [ctx.root, ctx.child, ctx.grandchild, ctx.orphan]
 
   # Every patch the view has pushed so far: an expansion publishes one of
@@ -426,7 +428,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
       assert has_element?(view, row(ctx.plain.id))
       assert has_element?(view, row(ctx.root.id) <> "[data-expanded]")
       refute has_element?(view, "#trace-filter-chip")
-      assert patches(view) == []
+      # The URL gains only the modal's parameter (spec 066).
+      assert [opened] = patches(view)
+      assert opened =~ "trace=#{ctx.root.id}"
+      assert opened =~ "methods=GET"
+      assert opened =~ "http_expanded="
 
       view |> element("#trace-modal-close") |> render_click()
 
@@ -435,6 +441,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
       refute has_element?(view, row(ctx.child.id))
       assert has_element?(view, row(ctx.root.id) <> "[data-expanded]")
       refute has_element?(view, "#trace-filter-chip")
+      # Opened by the click, so closing goes back in the browser's history.
+      assert_push_event(view, "history:back", %{})
       assert patches(view) == []
     end
 
@@ -544,7 +552,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
       assert has_element?(view, row(ctx.plain.id))
       assert has_element?(view, row(ctx.root.id) <> "[data-expanded]")
       refute has_element?(view, "#trace-filter-chip")
-      assert patches(view) == []
+      # The only patch is the modal's own (spec 066): `trace` in the URL.
+      assert Enum.all?(patches(view), &(&1 =~ "trace="))
 
       toggle_member(view, ctx.child)
 
@@ -792,6 +801,170 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
       assert has_element?(view, "#trace-modal")
       refute has_element?(view, "#trace-modal-detail-#{ctx.plain.id}")
       refute has_element?(view, "#trace-modal-req-section-#{ctx.plain.id}")
+    end
+  end
+
+  # Spec 066: the open trace modal is kept in the URL as `trace`, the
+  # exchange it was opened from, so a reload or a remount opens it again,
+  # Back closes it and a link opens it.
+  describe "the trace modal in the URL" do
+    test "a URL with trace opens the modal on that exchange's trace", ctx do
+      {:ok, view, _html} = monitor(ctx, "&trace=#{ctx.child.id}")
+
+      assert has_element?(view, "#trace-modal")
+      assert has_element?(view, "#trace-modal-count", "4 exchanges")
+      for m <- members(ctx), do: assert(has_element?(view, member(m)))
+      assert has_element?(view, member(ctx.child) <> "[data-current]")
+      # Nothing to undo: the URL already says what is open.
+      assert patches(view) == []
+    end
+
+    test "closing one the URL opened takes trace out, replacing the entry", ctx do
+      {:ok, view, _html} = monitor(ctx, "&trace=#{ctx.child.id}")
+
+      view |> element("#trace-modal-close") |> render_click()
+
+      refute has_element?(view, "#trace-modal")
+      assert [closed] = patches(view)
+      refute closed =~ "trace="
+      assert closed =~ "monitor_tab=http"
+    end
+
+    test "Back (the URL without trace) closes it and asks for nothing more", ctx do
+      {:ok, view, _html} = monitor(ctx, "&trace=#{ctx.child.id}")
+
+      render_patch(view, "/monitor?monitor_tab=http")
+
+      refute has_element?(view, "#trace-modal")
+      # The patch the test itself made, and nothing the modal asked for.
+      assert patches(view) == ["/monitor?monitor_tab=http"]
+    end
+
+    test "Back after a click closes it; the patch after the close changes nothing", ctx do
+      {:ok, view, _html} = monitor(ctx)
+      toggle_row(view, ctx.root.id)
+      open_modal(view, ctx.root.id)
+      assert Enum.any?(patches(view), &(&1 =~ "trace=#{ctx.root.id}"))
+
+      view |> element("#trace-modal-close") |> render_click()
+      assert_push_event(view, "history:back", %{})
+      # The browser goes back: the URL loses trace.
+      render_patch(view, "/monitor?monitor_tab=http&http_expanded=#{ctx.root.id}")
+
+      refute has_element?(view, "#trace-modal")
+      assert has_element?(view, row(ctx.root.id) <> "[data-expanded]")
+    end
+
+    # The click's history entry is the current one only while the URL still
+    # names the exchange it pushed: going back from a link's entry would
+    # reopen the trace the click opened rather than close this one.
+    test "after a link to another trace, closing replaces rather than goes back", ctx do
+      {:ok, view, _html} = monitor(ctx)
+      toggle_row(view, ctx.root.id)
+      open_modal(view, ctx.root.id)
+      assert Enum.any?(patches(view), &(&1 =~ "trace=#{ctx.root.id}"))
+
+      render_patch(view, "/monitor?monitor_tab=http&trace=#{ctx.grandchild.id}")
+      assert has_element?(view, member(ctx.grandchild) <> "[data-current]")
+      _link = patches(view)
+
+      view |> element("#trace-modal-close") |> render_click()
+
+      refute has_element?(view, "#trace-modal")
+      refute_push_event(view, "history:back", %{})
+      assert [closed] = patches(view)
+      refute closed =~ "trace="
+    end
+
+    test "another trace in the URL (Forward, a link) opens that one", ctx do
+      {:ok, view, _html} = monitor(ctx, "&trace=#{ctx.child.id}")
+
+      render_patch(view, "/monitor?monitor_tab=http&trace=#{ctx.grandchild.id}")
+
+      assert has_element?(view, member(ctx.grandchild) <> "[data-current]")
+      refute has_element?(view, member(ctx.child) <> "[data-current]")
+    end
+
+    test "a patch that only changes trace reads no list and no statistics", ctx do
+      {:ok, view, _html} = monitor(ctx)
+      watch_exchange_reads()
+      _ = exchange_reads_by(view.pid)
+
+      render_patch(view, "/monitor?monitor_tab=http&trace=#{ctx.child.id}")
+      assert has_element?(view, "#trace-modal")
+      render_patch(view, "/monitor?monitor_tab=http")
+      refute has_element?(view, "#trace-modal")
+
+      reads = exchange_reads_by(view.pid)
+      assert reads != []
+
+      # The exchange, by id, and the trace's count and members, by trace_id.
+      # A list read or a statistics read names neither.
+      for query <- reads do
+        assert query =~ "trace_id" or query =~ ~r/\."id"(::uuid)? = \$/,
+               "not a trace read: #{query}"
+      end
+    end
+
+    test "leaving the HTTP tab takes trace out", ctx do
+      {:ok, view, _html} = monitor(ctx, "&trace=#{ctx.child.id}")
+
+      render_hook(view, "switch_tab", %{"tab" => "websocket"})
+
+      assert [left] = patches(view)
+      assert left =~ "monitor_tab=websocket"
+      refute left =~ "trace="
+    end
+
+    test "Show all and a member's Open take trace out with their filter", ctx do
+      ScopedEnv.put_test_override(:monitor_trace_limit, 2)
+      {:ok, view, _html} = monitor(ctx, "&trace=#{ctx.grandchild.id}")
+
+      view |> element("#trace-modal-show-all") |> render_click()
+      assert [_ | _] = shown_all = patches(view)
+      refute Enum.any?(shown_all, &(&1 =~ "trace="))
+      assert has_element?(view, "#trace-filter-chip")
+
+      ScopedEnv.put_test_override(:monitor_trace_limit, 200)
+      {:ok, view, _html} = monitor(ctx, "&trace=#{ctx.child.id}")
+
+      view |> element("#trace-modal-open-#{ctx.grandchild.id}") |> render_click()
+      assert [_ | _] = opened = patches(view)
+      refute Enum.any?(opened, &(&1 =~ "trace="))
+      assert has_element?(view, "#id-filter[value='#{ctx.grandchild.id}']")
+    end
+
+    test "a value that opens nothing is refused, logged and taken out", ctx do
+      other = create_tenant()
+      other_root = create_http_exchange(other, %{url: "https://other.example.test/root"})
+
+      create_http_exchange(other, %{
+        url: "https://other.example.test/child",
+        parent_exchange_id: other_root.id,
+        trace_id: other_root.id
+      })
+
+      refusals = [
+        {"not-an-id", "not an exchange id"},
+        {Uniq.UUID.uuid7(), "not readable"},
+        {other_root.id, "not readable"},
+        {ctx.plain.id, "alone in its trace"}
+      ]
+
+      for {value, reason} <- refusals do
+        log =
+          capture_log(fn ->
+            {:ok, view, _html} = monitor(ctx, "&trace=#{value}")
+
+            refute has_element?(view, "#trace-modal"), value
+            assert [refused] = patches(view)
+            refute refused =~ "trace="
+            assert refused =~ "monitor_tab=http"
+          end)
+
+        assert log =~ "trace=#{inspect(value)}", "#{value}: #{log}"
+        assert log =~ reason, "#{value}: #{log}"
+      end
     end
   end
 

@@ -59,7 +59,9 @@ organisation, common name, validity and status), **Activate** or
 `<name>_ca.crt`, lower-cased with spaces as underscores — the private
 key is never downloadable) and, on an inactive CA only, **Delete**,
 which asks for confirmation and removes the CA together with every
-domain certificate minted under it.
+domain certificate minted under it. An open **Details** window is kept
+in the address as a `certificate` parameter, so reloading the page
+keeps it open and **Back** closes it.
 
 ### Generating or uploading a CA
 
@@ -180,7 +182,8 @@ The table lists
 **Name**, **Subject** and **Valid Until**, newest first, ten per page,
 with **View Details** (subject, issuer, validity, fingerprint, serial,
 key type and size), **Download** (`<name>_ca.crt`) and delete; nothing
-on a saved certificate can be edited.
+on a saved certificate can be edited. The open details window is kept in
+the address the same way, as a `ca_certificate` parameter.
 
 The list is used only in the **Verify with Custom CA Certificates**
 mode below; it replaces the system bundle rather than extending it. A

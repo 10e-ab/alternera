@@ -763,6 +763,70 @@ text, so a list's label filters travel as one parameter holding an
 encoded query string: every URL builder in the application drops nested
 parameters.
 
+A viewer modal, one that shows a thing that already exists, keeps that
+thing's id in the URL too, so a reload or a remount opens it again and
+Back closes it. `ReactiveProxyWeb.ViewerModals` lists them by LiveView and
+live action:
+
+[cols="2,2,3"]
+|===
+|Page |Parameter |Modal
+
+|`ProxyMonitorLive`
+|`trace`, `pipeline_executions`
+|the HTTP tab's trace and pipeline-executions modals, each on an exchange
+
+|`SearchLive`
+|`pipeline_executions`
+|the pipeline-executions modal
+
+|`TestsLive`
+|`execution_id`
+|the tests list's execution details
+
+|`TenantShowLive`
+|`certificate`, `ca_certificate`
+|the Certificates and SSL Verification tabs' details
+|===
+
+The trace modal's value is the exchange the trace was opened from, not the
+trace id, because a trace is read within 60 minutes of an exchange
+(`ExchangeTrace.members/3`) and a client's trace id carries no time. The
+test version history is in the list too, as a route of its own
+(`/tests/:id/history`, a path parameter): the route already reopens it, so
+only the assistant reads that entry. Create forms and confirmations never
+go in the URL: a link must not open a dialog that asks to confirm a change.
+`execution_id` keeps the name a link from an exchange's details already
+used; the tests list's failure review steps through several executions in
+the one modal and stays out of the URL.
+
+`Live.Shared.ViewerModalParam` carries the rules for both sides. The side
+that shows the modal, a LiveComponent or the page itself, calls `sync/4`
+with the parameter's value on every render or `handle_params`, and acts
+only when the value differs from the one it last saw, since the page can
+render between a click and the patch that click asks for. A click calls
+`opened/3`, which sends the page `{:viewer_modal, param, {:opened, id}}`;
+the page pushes a patch that adds a history entry. From the URL the modal
+reads what it shows as the user would: the trace and executions modals
+read the exchange first (`Ash.get` with the user as actor and the tenant),
+the execution modal reads the execution the same way, and the certificate
+tabs look the id up among the tenant's certificates they have just loaded.
+A value that opens nothing (not an id, not readable, a trace of one, an
+exchange no pipeline ran on, another tenant's certificate) is logged at
+warning level by `refused/4` and taken out of the URL with a replacing
+patch. Closing a modal a click opened goes back in the browser's history
+(`push_event("history:back")`, handled in `assets/js/app.js`), so the entry
+the click added is removed rather than copied; closing one opened from the
+URL replaces the entry. "Show all N in the table" and a trace member's
+**Open** call `dismissed/2` before their expansion and filter patches.
+Leaving the HTTP tab drops both monitor parameters
+(`UrlHelpers.build_monitor_path_with_tab/2`, and `handle_params/3` off the
+HTTP tab), and switching the tenant page's tab drops the certificate ones.
+None of the parameters is a filter key, so a patch that changes only one
+of them reloads no list: the monitor's `handle_params/3` sets no
+`*_changed` flag, Search's `should_reload` stays false, and Search syncs its
+modal in a `handle_params` hook of its own rather than inside the handler.
+
 `Shared.ExpansionIds` carries the last twelve hex characters of each
 expanded row's UUIDv7 rather than the whole id, and only the first fifty
 expansions are written out: past that the ids stay in the tab's assigns,

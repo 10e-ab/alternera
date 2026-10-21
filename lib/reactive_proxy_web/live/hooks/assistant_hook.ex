@@ -8,7 +8,7 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHook do
   query.
 
   For those it assigns the default `:assistant_page_context` (tenant and
-  page) and, on the connected mount, attaches two hooks to the LiveView:
+  page) and, on the connected mount, attaches three hooks to the LiveView:
 
     * `:assistant_info` (`handle_info`) — the conversation's events,
       `{:assistant, conversation_id, event}` from
@@ -27,6 +27,11 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHook do
       sent untargeted so the page context comes from this LiveView's assigns,
       which a LiveComponent cannot read).
 
+    * `:assistant_params` (`handle_params`) — the open viewer modal (spec
+      066), read from the URL through `ReactiveProxyWeb.ViewerModals` on
+      every URL change and kept as `:assistant_modal` (`{name, id}` or
+      `nil`).
+
   The conversation topic is subscribed by the sidebar through
   `subscribe/1` when it shows a conversation — the sidebar chooses which one
   — and `unsubscribe/1`d when it switches or closes; both run in the
@@ -36,10 +41,13 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHook do
 
   `page_context/1` builds the context sent with a message: the default
   (tenant and the page, from the LiveView module), the tenant the tab is
-  viewing now, and, when the LiveView defines `assistant_page_context/1`
-  (taking its assigns, returning a keyword list of `PageContext` fields),
-  what it says is selected. Computed at send time, so a selection never has
-  to be kept in an assign.
+  viewing now, the open viewer modal from the URL (`modal`, `modal_id`),
+  and, when the LiveView defines `assistant_page_context/1` (taking its
+  assigns, returning a keyword list of `PageContext` fields), what it says
+  is selected. Computed at send time, so a selection never has to be kept
+  in an assign. The modal comes from the URL on the server only, never
+  from the page in the browser: the URL's other parameters can hold
+  recorded traffic, so only the parameters `ViewerModals` lists are read.
   """
 
   import Phoenix.Component, only: [assign: 3]
@@ -52,6 +60,7 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHook do
   alias ReactiveProxy.Assistant.PageContext
   alias ReactiveProxyWeb.Assistant.Markdown
   alias ReactiveProxyWeb.Components.AssistantSidebar
+  alias ReactiveProxyWeb.ViewerModals
 
   @component_id "assistant-sidebar"
 
@@ -73,6 +82,7 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHook do
         socket
         |> attach_hook(:assistant_info, :handle_info, &handle_info/2)
         |> attach_hook(:assistant_events, :handle_event, &handle_event/3)
+        |> attach_hook(:assistant_params, :handle_params, &handle_params/3)
       else
         socket
       end
@@ -102,9 +112,16 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHook do
         do: Map.new(socket.view.assistant_page_context(socket.assigns)),
         else: %{}
 
+    modal =
+      case socket.assigns[:assistant_modal] do
+        {name, id} -> %{modal: name, modal_id: id}
+        nil -> %{}
+      end
+
     base
     |> Map.from_struct()
     |> Map.put(:tenant_id, tenant_id(socket) || base.tenant_id)
+    |> Map.merge(modal)
     |> Map.merge(selected)
     |> PageContext.new()
   end
@@ -135,6 +152,11 @@ defmodule ReactiveProxyWeb.Live.Hooks.AssistantHook do
   defp page(_view), do: nil
 
   # --- Hooks ---------------------------------------------------------------
+
+  defp handle_params(params, _uri, socket) do
+    modal = ViewerModals.from_params(socket.view, socket.assigns[:live_action], params)
+    {:cont, assign(socket, :assistant_modal, modal)}
+  end
 
   defp handle_info({:assistant, _conversation_id, {:text, turn_id, chunk}}, socket) do
     # The answer so far, rendered as the finished message will be, so the

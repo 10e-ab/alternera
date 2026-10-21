@@ -65,6 +65,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.UrlHelpers do
   def build_monitor_path_with_tab(url_params, tab) do
     url_params
     |> Map.put("monitor_tab", tab)
+    # The HTTP tab's viewer modals (spec 066): leaving the tab closes them.
+    |> Map.drop(["trace", "pipeline_executions"])
     |> build_current_uri()
   end
 

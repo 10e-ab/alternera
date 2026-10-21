@@ -235,7 +235,9 @@ execution can be deep-linked as `/tests?execution_id=<id>`, which the
 to open the **Execution Details** modal
 (**Timing**, **Failure Reason**, **Assertion Results** with a diff,
 **Request**, **Response**, and **Close** / **Edit Test** / **View
-Exchange**).
+Exchange**). Opening an execution from the list puts it in the address
+the same way, so reloading the page keeps the modal open and **Back**
+closes it; stepping through failures in the review is not kept there.
 
 ### Compiled matching [pro]
 

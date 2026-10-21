@@ -265,6 +265,7 @@
         tenant={@tenant}
         current_user={@current_user}
         timezone={@timezone}
+        viewer_params={@viewer_params}
       />
     <% "ssl_verification" -> %>
       <.live_component
@@ -276,6 +277,7 @@
         timezone={@timezone}
         show_extract_form={@show_extract_cert_form}
         extract_form_data={@extract_form_data}
+        viewer_params={@viewer_params}
       />
     <% "client_certificates" -> %>
       <.live_component
