@@ -1459,6 +1459,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # already been matched on the client's own body, and the recording keeps
   # it (`:original_request_body`). A body that cannot be rewritten is
   # forwarded as it came; either way the pipeline execution says what happened.
+  # A Request step's call that carries its caller's references is resolved
+  # after the steps (`resolve_after_body_steps/3`).
   #
   # Returns `{:ok, state, parsed}`, or `:failed` when the body could not be
   # read at all (answered and recorded by `fail_request_body_read/4`).
@@ -1470,23 +1472,45 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         resolve_forward_call_body(state, parsed)
 
       pipelines ->
-        cond do
-          # A request without a body has nothing to hold, whatever the
-          # setting: its body steps are skipped, never refused
-          # (`BodyRewrite.unheld/5`).
-          parsed.body_mode == :none ->
-            {:ok, state, unheld_request_body(parsed, pipelines, Unheld.no_body(:request))}
-
-          ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) ->
-            case stream_request(state, parsed, pipelines) do
-              {:stream, plan} -> {:ok, state, put_streamed_request(state, parsed, plan)}
-              {:hold, _reason} -> rewrite_request_body(state, parsed, pipelines)
-            end
-
-          true ->
-            {:ok, state, unheld_request_body(parsed, pipelines, Unheld.transformations_off())}
+        with {:ok, state, parsed} <- run_request_body_steps(state, parsed, pipelines) do
+          resolve_after_body_steps(state, parsed, pipelines)
         end
     end
+  end
+
+  defp run_request_body_steps(state, parsed, pipelines) do
+    cond do
+      # A request without a body has nothing to hold, whatever the
+      # setting: its body steps are skipped, never refused
+      # (`BodyRewrite.unheld/5`).
+      parsed.body_mode == :none ->
+        {:ok, state, unheld_request_body(parsed, pipelines, Unheld.no_body(:request))}
+
+      ReactiveProxy.Settings.body_transformations_enabled?(state.tenant_id) ->
+        case stream_request(state, parsed, pipelines) do
+          {:stream, plan} -> {:ok, state, put_streamed_request(state, parsed, plan)}
+          {:hold, _reason} -> rewrite_request_body(state, parsed, pipelines)
+        end
+
+      true ->
+        {:ok, state, unheld_request_body(parsed, pipelines, Unheld.transformations_off())}
+    end
+  end
+
+  # A Request step's call body that carries its caller's stamped references
+  # (`stamped_call_body?/1`) goes upstream resolved whatever the body steps
+  # did with it. They resolve only what they leave in memory
+  # (`BodyRewrite.wire_body/2`): a body they did not hold (transformations
+  # off, over a bypassing pipeline's limit, the held-bytes budget, a coding
+  # the proxy cannot decode), a held one they left in its file, and one
+  # whose change was undone go on as the call sent them. So once the steps
+  # let the request go on, the body that goes is resolved as it is with no
+  # body step (`resolve_forward_call_body/3`), and the call fails closed
+  # when it cannot be read for that.
+  defp resolve_after_body_steps(state, parsed, pipelines) do
+    if stamped_call_body?(state) and Runner.stop(exchange_of(parsed)) == nil,
+      do: resolve_forward_call_body(state, parsed, pipelines),
+      else: {:ok, state, parsed}
   end
 
   # Whether the request body streams through its steps to the upstream
@@ -1508,6 +1532,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
       bridging?(state, parsed) ->
         {:hold, "the request goes through the HTTP/2 bridge"}
+
+      # A call body that carries its caller's references is resolved whole
+      # before it goes (`resolve_after_body_steps/3`): a reference can
+      # straddle two pieces, and the filters resolve none.
+      stamped_call_body?(state) ->
+        {:hold, "the call body carries secret references"}
 
       true ->
         BodyRewrite.stream_or_hold(
@@ -1662,22 +1692,30 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # call closed when the call names its body among the parts carrying
   # references (`stamped_call_body?/1`), and streams on as it is when it
   # does not. Every other request body streams on untouched: nothing the
-  # proxy holds is scanned for it.
-  defp resolve_forward_call_body(%{forward_call: %{}} = state, %{body_mode: mode} = parsed)
+  # proxy holds is scanned for it. After body steps (`pipelines`), the cap
+  # is the one they held the body to, and a body they rewrote is the one
+  # resolved, its original still the one recorded.
+  defp resolve_forward_call_body(state, parsed, pipelines \\ [])
+
+  defp resolve_forward_call_body(
+         %{forward_call: %{}} = state,
+         %{body_mode: mode} = parsed,
+         pipelines
+       )
        when mode != :none do
     hold =
-      []
+      pipelines
       |> BodyRewrite.hold_cap(:request, inspection_buf_cap(state))
       |> Map.put(:spool, spool_opts(state, parsed, :request))
 
-    case read_request_entity(state, parsed, hold) do
+    case read_call_body(state, parsed, hold) do
       {:ok, state, parsed, entity} ->
         encoding = header_value(parsed.headers, "content-encoding")
 
         case BodyRewrite.resolve_secrets(
                entity,
                encoding,
-               hold.cap,
+               BodyRewrite.cap_bytes(%{cap: hold.cap}),
                state.tenant_id,
                Map.get(parsed, :secret_token)
              ) do
@@ -1685,7 +1723,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             {:ok, state, parsed}
 
           {:ok, resolved} ->
-            {:ok, state, put_rewritten_request_body(parsed, entity, resolved, nil)}
+            original = Map.get(parsed, :original_request_body, entity)
+            {:ok, state, put_rewritten_request_body(parsed, original, resolved, nil)}
 
           # Held, but in a coding the proxy cannot decode or that decodes
           # past the cap.
@@ -1709,7 +1748,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp resolve_forward_call_body(state, parsed), do: {:ok, state, parsed}
+  defp resolve_forward_call_body(state, parsed, _pipelines), do: {:ok, state, parsed}
+
+  # The call body as it would go upstream: the one a step rewrote
+  # (`put_rewritten_request_body/4`), else the one the call sent.
+  defp read_call_body(state, %{original_request_body: _, prebuffered_body: body} = parsed, _hold),
+    do: {:ok, state, parsed, body}
+
+  defp read_call_body(state, parsed, hold), do: read_request_entity(state, parsed, hold)
 
   # A call body the door could not read for references. One that carries
   # stamped references cannot go on unresolved, so the call fails closed

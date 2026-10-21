@@ -23,6 +23,7 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
   alias ReactiveProxy.Pipelines.SecretParts
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.ForwardCall
+  alias ReactiveProxy.Proxy.HeldBytesBudget
   alias ReactiveProxy.Proxy.InternalHttpClient
   alias ReactiveProxy.Proxy.ReplayExecutor
   alias ReactiveProxy.TrafficRepo
@@ -190,10 +191,28 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
     end
   end
 
-  # The body bytes the head declares, after the head.
+  # The body bytes the head declares, after the head: by its
+  # Content-Length, or a chunked body up to its last chunk.
   defp read_declared_body(request, sock) do
     [head, body] = :binary.split(request, "\r\n\r\n")
 
+    if head =~ ~r/transfer-encoding:\s*chunked/i,
+      do: read_chunked_body(request, sock),
+      else: read_length_body(request, sock, head, body)
+  end
+
+  defp read_chunked_body(request, sock) do
+    if String.ends_with?(request, "\r\n0\r\n\r\n") do
+      request
+    else
+      case :gen_tcp.recv(sock, 0, 5_000) do
+        {:ok, more} -> read_chunked_body(request <> more, sock)
+        _ -> request
+      end
+    end
+  end
+
+  defp read_length_body(request, sock, head, body) do
     declared =
       case Regex.run(~r/content-length:\s*(\d+)/i, head) do
         [_, n] -> String.to_integer(n)
@@ -235,6 +254,75 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
     Pipelines.Engine.clear_cache(ctx.tenant.id)
     Pipelines.Evaluator.invalidate_host_pipelines_cache(ctx.tenant.id)
     Pipelines.Evaluator.invalidate_eval_mode_cache(ctx.tenant.id)
+  end
+
+  # A step that changes nothing and cannot stream (`Runner.plan_body/4`),
+  # and one that appends and streams.
+  @holds %{
+    "type" => "body",
+    "action" => "regex_replace",
+    "pattern" => "(?!)",
+    "replacement" => ""
+  }
+  @append %{"type" => "body", "action" => "append", "value" => "!"}
+
+  # A forward-side pipeline matched on the call with request body steps.
+  defp body_step_pipeline(ctx, steps, extra \\ %{}) do
+    %{
+      tenant_id: ctx.tenant.id,
+      name: "body steps #{System.unique_integer([:positive])}",
+      host_pattern: "127.0.0.1",
+      enabled: true,
+      priority: 10,
+      continue: true,
+      conditions: [%{"type" => "proxy_user", "value" => ctx.user.id}],
+      request_transformations: steps
+    }
+    |> Map.merge(extra)
+    |> insert_pipeline()
+
+    Pipelines.Engine.clear_cache(ctx.tenant.id)
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(ctx.tenant.id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(ctx.tenant.id)
+  end
+
+  defp body_transformations_on(ctx) do
+    tenant =
+      ctx.tenant
+      |> Ash.Changeset.for_update(:update, %{body_transformations_enabled: true},
+        authorize?: false
+      )
+      |> Ash.update!(authorize?: false)
+
+    ReactiveProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+  end
+
+  # A POST call with its caller's token whose body is among the parts it
+  # names as carrying references, and one whose body is not.
+  defp marked(body, token),
+    do: %{method: "POST", body: body, secret_token: token, secrets: [:request_body]}
+
+  defp unmarked(body, token),
+    do: %{method: "POST", body: body, secret_token: token, secrets: [:request_headers]}
+
+  defp upstream_request_parts do
+    assert_receive {:upstream_request, request}, 5_000
+    [head, body] = :binary.split(request, "\r\n\r\n")
+    {head, body}
+  end
+
+  defp upstream_body, do: elem(upstream_request_parts(), 1)
+
+  defp dechunk(framed) do
+    case :binary.split(framed, "\r\n") do
+      ["0", _] ->
+        <<>>
+
+      [size, rest] ->
+        n = String.to_integer(size, 16)
+        <<chunk::binary-size(^n), "\r\n", rest::binary>> = rest
+        chunk <> dechunk(rest)
+    end
   end
 
   defp set_header(name, value) do
@@ -819,7 +907,7 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
       source = Path.join(System.tmp_dir!(), "call_source_#{System.unique_integer([:positive])}")
       File.mkdir_p!(source)
       on_exit(fn -> File.rm_rf(source) end)
-      Map.put(spool_storage(), :source, source)
+      spool_storage() |> Map.put(:source, source) |> Map.put(:tenant, tenant)
     end
 
     defp source_file(ctx, bytes) do
@@ -1001,6 +1089,29 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
       refute_receive {:upstream_request, _}, 500
     end
 
+    # A forward-side body step that holds the body and changes nothing
+    # leaves it in its file, which the steps' own resolution passes on as
+    # it is (`BodyRewrite.wire_body/2`): the door resolves a marked one.
+    test "held in its file by a body step that changes nothing: a marked one is resolved, " <>
+           "an unmarked one goes on whole",
+         ctx do
+      create_variable(ctx.tenant.id, "TOKEN", "s3cr3t-value", secret: true)
+      body_transformations_on(ctx)
+      body_step_pipeline(ctx, [@holds], %{over_limit: "bypass"})
+      token = WireSecrets.new_token()
+      bytes = String.duplicate("f", 100_000) <> WireSecrets.stamp("TOKEN", token)
+
+      assert {{:ok, %{status: 200}}, _} =
+               via_call(ctx, "/held-file", marked(source_file(ctx, bytes), token))
+
+      assert upstream_body() == String.duplicate("f", 100_000) <> "s3cr3t-value"
+
+      assert {{:ok, %{status: 200}}, _} =
+               via_call(ctx, "/held-file", unmarked(source_file(ctx, bytes), token))
+
+      assert upstream_body() == bytes
+    end
+
     # The file is the exchange's until its phase ends, so it is there while
     # the step runs; if it is not, the call fails instead of crashing.
     test "one whose file is gone fails connection", ctx do
@@ -1026,6 +1137,132 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
                via_call(ctx, "/early", %{method: "POST", body: body})
 
       refute_received {:upstream_request, _}
+    end
+  end
+
+  # A Request step's call body that carries its caller's stamped references
+  # goes upstream resolved whatever the forward-side body steps did with it,
+  # and fails the call closed when the door cannot read it for that
+  # (`H1PoolForwarder.resolve_after_body_steps/3`). A body that carries none
+  # goes on as the steps left it.
+  describe "a marked call body past forward-side body steps" do
+    setup ctx do
+      create_variable(ctx.tenant.id, "TOKEN", "s3cr3t-value", secret: true)
+      token = WireSecrets.new_token()
+      %{token: token, ref: WireSecrets.stamp("TOKEN", token)}
+    end
+
+    test "with body transformations off: a marked one is resolved, an unmarked one goes on whole",
+         ctx do
+      body_step_pipeline(ctx, [@append], %{over_limit: "bypass"})
+
+      assert {{:ok, %{status: 200}}, _} =
+               via_call(ctx, "/off", marked("x=#{ctx.ref}", ctx.token))
+
+      assert upstream_body() == "x=s3cr3t-value"
+
+      assert {{:ok, %{status: 200}}, _} =
+               via_call(ctx, "/off", unmarked("x=#{ctx.ref}", ctx.token))
+
+      assert upstream_body() == "x=#{ctx.ref}"
+    end
+
+    test "over the cap of a bypassing pipeline: a marked one fails closed, " <>
+           "an unmarked one goes on whole",
+         ctx do
+      body_transformations_on(ctx)
+      body_step_pipeline(ctx, [@holds], %{over_limit: "bypass"})
+      cap = ReactiveProxy.Settings.get_body_inspect_max_bytes(ctx.tenant.id)
+      bytes = String.duplicate("o", cap + 1 - byte_size(ctx.ref)) <> ctx.ref
+
+      assert {{:ok, %{status: 502}}, _} = via_call(ctx, "/over", marked(bytes, ctx.token))
+      refute_receive {:upstream_request, _}, 500
+
+      assert {{:ok, %{status: 200}}, _} = via_call(ctx, "/over", unmarked(bytes, ctx.token))
+      assert upstream_body() == bytes
+    end
+
+    test "with the held-bytes budget spent: a marked one is resolved, " <>
+           "an unmarked one goes on whole",
+         ctx do
+      body_transformations_on(ctx)
+      body_step_pipeline(ctx, [@holds], %{over_limit: "bypass"})
+      before = HeldBytesBudget.set_limit(1)
+      on_exit(fn -> HeldBytesBudget.set_limit(before) end)
+
+      assert {{:ok, %{status: 200}}, _} =
+               via_call(ctx, "/budget", marked("x=#{ctx.ref}", ctx.token))
+
+      assert upstream_body() == "x=s3cr3t-value"
+
+      assert {{:ok, %{status: 200}}, _} =
+               via_call(ctx, "/budget", unmarked("x=#{ctx.ref}", ctx.token))
+
+      assert upstream_body() == "x=#{ctx.ref}"
+    end
+
+    # The filters of a streamed body resolve nothing, and a reference can
+    # straddle two pieces: a marked body is held for its steps instead.
+    test "with steps that stream: a marked one is held and resolved, an unmarked one streams",
+         ctx do
+      body_transformations_on(ctx)
+      body_step_pipeline(ctx, [@append])
+
+      assert {{:ok, %{status: 200}}, _} =
+               via_call(ctx, "/streamed", marked("x=#{ctx.ref}", ctx.token))
+
+      {head, body} = upstream_request_parts()
+      assert head =~ ~r/content-length: 15/i
+      assert body == "x=s3cr3t-value!"
+
+      assert {{:ok, %{status: 200}}, _} =
+               via_call(ctx, "/streamed", unmarked("x=#{ctx.ref}", ctx.token))
+
+      {head, body} = upstream_request_parts()
+      assert head =~ ~r/transfer-encoding: chunked/i
+      assert dechunk(body) == "x=#{ctx.ref}!"
+    end
+
+    test "in a coding the proxy cannot decode: a marked one fails closed, " <>
+           "an unmarked one goes on whole",
+         ctx do
+      body_transformations_on(ctx)
+      body_step_pipeline(ctx, [@holds], %{over_limit: "bypass"})
+      coded = %{headers: [{"Content-Encoding", "compress"}]}
+
+      assert {{:ok, %{status: 502}}, _} =
+               via_call(ctx, "/coded", Map.merge(marked("x=#{ctx.ref}", ctx.token), coded))
+
+      refute_receive {:upstream_request, _}, 500
+
+      assert {{:ok, %{status: 200}}, _} =
+               via_call(ctx, "/coded", Map.merge(unmarked("x=#{ctx.ref}", ctx.token), coded))
+
+      assert upstream_body() == "x=#{ctx.ref}"
+    end
+
+    # Resolved, the body is over the cap: a bypassing pipeline's steps are
+    # undone and the call's own body goes on, which the door resolves.
+    test "resolving past the cap of a bypassing pipeline: a marked one is resolved, " <>
+           "an unmarked one goes on whole",
+         ctx do
+      long = String.duplicate("v", 300)
+      create_variable(ctx.tenant.id, "LONG", long, secret: true)
+      body_transformations_on(ctx)
+      body_step_pipeline(ctx, [@holds], %{over_limit: "bypass"})
+      cap = ReactiveProxy.Settings.get_body_inspect_max_bytes(ctx.tenant.id)
+      ref = WireSecrets.stamp("LONG", ctx.token)
+      filler = String.duplicate("p", cap - byte_size(ref))
+
+      assert {{:ok, %{status: 200}}, _} =
+               via_call(ctx, "/past-cap", marked(filler <> ref, ctx.token))
+
+      assert upstream_body() == filler <> long
+
+      assert {{:ok, %{status: 200}}, _} =
+               via_call(ctx, "/past-cap", unmarked(filler <> ref, ctx.token))
+
+      assert upstream_body() == filler <> ref
     end
   end
 

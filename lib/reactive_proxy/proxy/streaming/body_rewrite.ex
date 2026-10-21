@@ -608,7 +608,10 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
   # steps left it, its references already unstamped (`Runner.run_body/6`),
   # and a body after a step answered or failed goes nowhere.
   # A body still in a file is one no step changed (a step's result is in
-  # memory): it holds no reference a step stamped, and goes as it is.
+  # memory): it holds no reference a step stamped, and goes as it is. A
+  # Request step's call may carry its caller's in it: the forward door
+  # resolves those after the steps (`H1PoolForwarder`'s
+  # `resolve_after_body_steps/3`).
   defp wire_body(%{status: :cont, body: {:file, _path, _size} = body}, :request), do: {:ok, body}
 
   defp wire_body(%{status: :cont, body: {:inline, body}, exchange: exchange}, :request) do

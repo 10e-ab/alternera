@@ -2525,7 +2525,9 @@ it, and nowhere else:
   and framed carries the value, the decoded body the result reports
   keeps the stamped reference; a response body is never resolved
   (it is unstamped, below). The
-  cap applies to the resolved copy as well as to the steps' body;
+  cap applies to the resolved copy as well as to the steps' body. A body
+  the steps left in its file goes on as it is, since a step's result is
+  in memory; a Request step's call is resolved again at the door, below;
 * the preview's "call upstream now", in `PreviewUpstream.play/4` before
   `ReplayExecutor.replay/2`, from the stamped copy under the forwarded
   request's `:wire` (`with_wire/2`).
@@ -2534,7 +2536,7 @@ A Request step sends its call stamped and unresolved over the loopback
 (`Proxy.ForwardCall`): the child exchange parses and records the
 references as any client's text and resolves them at its own upstream
 write with its parent's token; with no body step to hold the call's body,
-`H1PoolForwarder.resolve_forward_call_body/2` reads it up to the cap and
+`H1PoolForwarder.resolve_forward_call_body/3` reads it up to the cap and
 resolves it through `BodyRewrite.resolve_secrets/5`, keeping the
 original for the recording. A body it cannot read for them
 (`unread_call_body/3`: over the cap, a spool that failed with every byte
@@ -2544,7 +2546,22 @@ with a 502, logged as an error, when it carries the caller's references
 (the call has its caller's token and names `request_body` among its
 parts, `stamped_call_body?/1`): nothing reaches the upstream, since the
 references cannot go on unresolved. Any other streams on as it came,
-logged at warning. A Request step names
+logged at warning. The same holds when forward-side pipelines matched on
+the call have request body steps: their own resolution (`wire_body/2`)
+misses a body they do not hold (body transformations off, over a
+bypassing pipeline's limit, the held-bytes budget, a coding the proxy
+cannot decode), one they leave in its file, and one whose change a
+bypassing pipeline undoes, so once no step answered or failed,
+`resolve_after_body_steps/3` puts a call body that carries the caller's
+references through `resolve_forward_call_body/3` again, with the cap the
+steps held it to: a body a step rewrote is resolved as rewritten
+(`read_call_body/3`, the client's original still the one recorded),
+any other is read for it, and one that cannot be read fails closed as
+above. Such a body never streams through its steps (`stream_request/3`
+holds it), since the filters resolve nothing and a reference can
+straddle two pieces. A body that carries none goes on as the steps left
+it. The door reads a body the held-bytes budget refused without a claim
+on the budget, as it does with no body step. A Request step names
 `request_body` only when its `source` reads a part of the caller that
 holds a reference (`SecretParts.of_call/4`, under *Which parts hold
 one*), so a caller holding one only in a header does not fail a call
