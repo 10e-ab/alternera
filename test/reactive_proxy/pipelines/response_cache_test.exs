@@ -152,6 +152,118 @@ defmodule ReactiveProxy.Pipelines.ResponseCacheTest do
              request_side(p, %{@request | host: "a.example"})
   end
 
+  test "the default key holds the port and the scheme: two origins of one host never share",
+       %{tenant: t} do
+    p = pipeline(t)
+    at = fn scheme, port -> %{@request | url: "#{scheme}://h:#{port}/rates"} end
+
+    {a, _} = request_side(p, Map.merge(at.("http", 10_007), %{scheme: "http", port: 10_007}))
+    fill(p, a, response(), "from 10007")
+
+    for {scheme, port} <- [{"http", 9999}, {"https", 10_007}] do
+      request = Map.merge(at.(scheme, port), %{scheme: scheme, port: port})
+      {other, [applied]} = request_side(p, request)
+      refute Map.has_key?(other, :pipeline_result), "#{scheme} #{port} read 10007's entry"
+      assert %{outcome: :miss} = cache_outcome([applied])
+      Runner.abandon_response_fills(Runner.exchange(other))
+    end
+
+    assert {%{pipeline_result: %{answer: %{body: "from 10007"}}}, _} =
+             request_side(p, Map.merge(at.("http", 10_007), %{scheme: "http", port: 10_007}))
+  end
+
+  test "a key the container sets is kept as it is: without the port, ports share",
+       %{tenant: t} do
+    p = pipeline(t, %{"key" => "${method} ${host} ${path}"})
+
+    {a, _} = request_side(p, %{@request | url: "http://h:10007/rates"} |> Map.put(:port, 10_007))
+    fill(p, a, response(), "from 10007")
+
+    assert {%{pipeline_result: %{answer: %{body: "from 10007"}}}, _} =
+             request_side(p, %{@request | url: "http://h:9999/rates"} |> Map.put(:port, 9999))
+  end
+
+  describe "a Store invalidate naming the response cache" do
+    # The invalidate runs in Before when the request asks for
+    # it, before the cascade reaches the cache.
+    defp invalidating(tenant, cache \\ %{}) do
+      drop = %{
+        "id" => "drop",
+        "plugin" => "store",
+        "settings" => %{
+          "operation" => "invalidate",
+          "cache" => "rc",
+          "inputs" => %{"method" => "GET"},
+          "targets" => [
+            %{"output" => "deleted", "to" => %{"in" => "vars", "name" => "gone"}},
+            %{"output" => "key", "to" => %{"in" => "vars", "name" => "key"}}
+          ]
+        }
+      }
+
+      choice = %{
+        "type" => "choice",
+        "id" => "dropping",
+        "branches" => [
+          %{
+            "when" => [%{"type" => "header", "name" => "x-drop", "operator" => "exists"}],
+            "steps" => [drop]
+          }
+        ]
+      }
+
+      pipeline(tenant, cache, %{"before" => [choice]})
+    end
+
+    defp with_headers(headers), do: %{@request | headers: headers}
+
+    defp filled(p, headers, body) do
+      {request, _} = request_side(p, with_headers(headers))
+      fill(p, request, response(), body)
+
+      assert {%{pipeline_result: %{answered_by: "cache"}}, _} =
+               request_side(p, with_headers(headers))
+    end
+
+    test "removes the entry of every Accept-Encoding", %{tenant: t} do
+      p = invalidating(t)
+      filled(p, %{}, "plain")
+      filled(p, %{"Accept-Encoding" => "gzip, br"}, "compressed")
+
+      {dropped, _} = request_side(p, %{@request | method: "POST", headers: %{"x-drop" => "1"}})
+      assert %{"gone" => true, "key" => "GET http h 80 /rates?"} = dropped.pipeline_vars
+      Runner.abandon_response_fills(Runner.exchange(dropped))
+
+      for headers <- [%{}, %{"Accept-Encoding" => "gzip, br"}] do
+        {request, [applied]} = request_side(p, with_headers(headers))
+        refute Map.has_key?(request, :pipeline_result), "#{inspect(headers)} still answered"
+        assert %{outcome: :miss} = cache_outcome([applied])
+        Runner.abandon_response_fills(Runner.exchange(request))
+      end
+    end
+
+    test "leaves another key's entries", %{tenant: t} do
+      p = invalidating(t)
+      filled(p, %{}, "plain")
+
+      other = %{@request | path: "/other", url: "http://h/other", headers: %{"x-drop" => "1"}}
+      {dropped, _} = request_side(p, %{other | method: "POST"})
+      assert %{"gone" => false, "key" => "GET http h 80 /other?"} = dropped.pipeline_vars
+      Runner.abandon_response_fills(Runner.exchange(dropped))
+
+      assert {%{pipeline_result: %{answer: %{body: "plain"}}}, _} = request_side(p)
+    end
+
+    test "uses a key the container sets", %{tenant: t} do
+      p = invalidating(t, %{"key" => "${method} ${path}", "store" => "responses"})
+      filled(p, %{"Accept-Encoding" => "gzip"}, "compressed")
+
+      {dropped, _} = request_side(p, %{@request | method: "POST", headers: %{"x-drop" => "1"}})
+      assert %{"gone" => true, "key" => "GET /rates"} = dropped.pipeline_vars
+      Runner.abandon_response_fills(Runner.exchange(dropped))
+    end
+  end
+
   test "an authorized request is cached when the container allows it", %{tenant: t} do
     p = pipeline(t, %{"response" => %{"cache_authorized" => true}})
     request = %{@request | headers: %{"Authorization" => "Bearer x"}}

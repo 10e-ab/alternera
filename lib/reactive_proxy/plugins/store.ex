@@ -40,8 +40,10 @@ defmodule ReactiveProxy.Plugins.Store do
       placeholder, `method`, `path`, `query`, `header.<name>`,
       `var.<name>` …, to a template) in place of what the exchange has. It
       takes no store or key; the runner gives it the container's key and
-      store when it prepares the pipeline (`Pipelines.Runner`). Outputs
-      `deleted` and `key`.
+      store when it prepares the pipeline (`Pipelines.Runner`). A response
+      cache (around the Upstream step) keeps an entry per Accept-Encoding
+      under its key: the step removes all of them (`deleted` is true when
+      it removed any). Outputs `deleted` and `key`.
 
   A value over the store's limits fails with `store_value_too_large`, a
   bad name, key or value with `store_invalid_value`. All the error types
@@ -485,18 +487,31 @@ defmodule ReactiveProxy.Plugins.Store do
   end
 
   # The key the container would use, made on this exchange with the inputs
-  # in place of what the exchange has (`Store.CacheKey`).
+  # in place of what the exchange has (`Store.CacheKey`). A response cache
+  # keeps one entry per Accept-Encoding, its key followed by a line break
+  # and the codings (`Runner.response_key/5`): the key is made as the
+  # lookup makes it, with no codings, and every entry it starts is removed.
   defp operate(:invalidate, tenant, _key, opts, view, context) do
     case Map.get(opts, :cache_target) do
-      %{ref: ref, key: template} when not is_nil(ref) ->
+      %{ref: ref, key: template} = target when not is_nil(ref) ->
         inputs =
           Map.new(opts.inputs, fn {name, value} ->
             {name, Template.resolve(value, view, allow_secret?: false)}
           end)
 
+        response? = Map.get(target, :response?) == true
+
+        {template, inputs} =
+          if response?,
+            do: {template <> "\n${accept_encoding}", Map.put(inputs, "accept_encoding", "")},
+            else: {template, inputs}
+
         case CacheKey.resolve(template, key_data(view), inputs) do
           :unresolved ->
             {:ok, %{"deleted" => false}, %{deleted: false, reason: "key_unresolved"}}
+
+          {:ok, key} when response? ->
+            invalidate_variants(tenant, ref, key, opts, context)
 
           {:ok, key} ->
             invalidate(tenant, ref, key, opts, context)
@@ -536,6 +551,32 @@ defmodule ReactiveProxy.Plugins.Store do
         {:error, reason} ->
           store_error(reason, %{opts | store: opts.cache}, key)
       end
+    end
+  end
+
+  # `prefix` is the response key with its line break: the `key` output
+  # shows it without.
+  defp invalidate_variants(tenant, ref, prefix, opts, context) do
+    key = String.trim_trailing(prefix, "\n")
+    shown = if match?({:named, _}, ref) and Limits.secret?(tenant, ref), do: "[secret]", else: key
+
+    result =
+      if dry_run?(context) do
+        case Store.entries(tenant, ref, prefix: prefix, limit: 1) do
+          {:ok, found, _meta} -> {:ok, found != []}
+          {:error, _reason} = error -> error
+        end
+      else
+        with {:ok, count} <- Store.delete_prefix(tenant, ref, prefix), do: {:ok, count > 0}
+      end
+
+    case result do
+      {:ok, deleted} ->
+        {:ok, %{"deleted" => deleted, "key" => shown},
+         skipped(%{deleted: deleted, key: shown}, context)}
+
+      {:error, reason} ->
+        store_error(reason, %{opts | store: opts.cache}, key)
     end
   end
 
@@ -682,7 +723,7 @@ defmodule ReactiveProxy.Plugins.Store do
         type: :string,
         required: false,
         description:
-          "invalidate: the id of a cache container in this pipeline; the step removes the entry that container would use."
+          "invalidate: the id of a cache container in this pipeline; the step removes the entry that container would use (for a response cache, around the Upstream step, the entry of every Accept-Encoding)."
       },
       %{
         key: "inputs",

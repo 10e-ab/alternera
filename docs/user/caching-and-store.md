@@ -101,8 +101,9 @@ request runs the steps again.
 | Wait | How long a request that misses waits for another request already filling the same entry, in milliseconds (0 to 60000; default from the tenant settings, 5000). |
 | Limits | The largest number of entries, value and memory for the container's own entries. A response cache also takes `max_body_bytes` and `spill_threshold_bytes` (in the pipeline's JSON). |
 
-The key can use `${method}`, `${path}`, `${query}`, `${host}`,
-`${client_ip}`, `${header.<name>}`, `${var.<name>}`,
+The key can use `${method}`, `${path}`, `${query}`, `${host}` (without
+the port), `${port}` (80 or 443 when the request names none), `${scheme}`
+(`http` or `https`), `${client_ip}`, `${header.<name>}`, `${var.<name>}`,
 `${steps.<id>.<output>}`, `${input.<name>}`, `${path.<name>}` and
 `${body}`. A part that does not resolve (a variable no step set, a
 header the request did not send) does not become an empty string: the
@@ -197,9 +198,10 @@ response. Continue cannot be cached.
   * it is not a 206 Partial Content or an event stream;
   * its body ends within the cache's body limit (default 50 MB).
 * Without a key of its own, the response cache keys on
-  `${method} ${host} ${path}?${query}`: the host is in it, so a pipeline
-  that matches several hosts never answers one host with another's
-  response. A key you set is used as it is.
+  `${method} ${scheme} ${host} ${port} ${path}?${query}`, for example
+  `GET https api.example.com 443 /rates?`: the whole origin is in it, so
+  a pipeline that matches several hosts, ports or schemes never answers
+  one with another's response. A key you set is used as it is.
 * The request's `Accept-Encoding` is part of the key, so a compressed
   body never reaches a client that did not ask for it. The default key
   holds the method, so a HEAD is never answered from a GET's entry. A
@@ -267,6 +269,10 @@ have, by the key's own names: for a container keyed
 Parts not given come from the request as it is. The step's `deleted`
 output says whether an entry was there, `key` which key it used. In a
 dry run nothing is removed.
+
+A response cache keeps one entry per `Accept-Encoding` under the same
+key. Invalidating it removes all of them, so a client that asks for gzip
+and one that asks for nothing both reach the upstream again.
 
 ## Lua store functions
 
