@@ -8,6 +8,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
   alias ReactiveProxy.Pipelines.Calculations.NeedsRecompile
   alias ReactiveProxy.Pipelines.CompilationStatus
   alias ReactiveProxy.Pipelines.CompilationSupervisor
+  alias ReactiveProxy.Pipelines.ContextRefs
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Nesting
   alias ReactiveProxy.Pipelines.Pipeline
@@ -81,11 +82,12 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       Get a specific pipeline by ID.
 
       Returns the full pipeline details including conditions, steps and
-      declared parameters; inner (for a wrapper: the endpoints that can
-      run inside its Continue, each id, name, class matches or may_match
-      and fills, the inner parameters it writes); wrappers (the
-      pipelines with a Continue around it, each id, name, class and
-      parameters, its inner parameters); and callers: the tenant's other pipelines that
+      declared parameters and context; inner (for a wrapper: the endpoints
+      that can run inside its Continue, each id, name, class matches or
+      may_match, fills, the inner parameters it writes, and reads_context,
+      the context names it reads); wrappers (the pipelines with a Continue
+      around it, each id, name, class, parameters, its inner parameters,
+      and context, the names it declares); and callers: the tenant's other pipelines that
       call it (id, name, and calls: each calling step's step_id and the
       input names it passes, passes null for a Script's pipeline.call),
       which keep it from being deleted; null when they could not be read.
@@ -193,6 +195,10 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         description ~s|The pipeline's parameters, like a function signature, in order: [{"name", "required": true or false (default false), "type": "text" (default), "number", "boolean" or "json", "kind": "input" (default) or "inner", "default": what an omitted optional one gets, "description"}], at most 32, each name once; both kinds are read as input (${input.<name>}, {"in": "input", "name": ...}, an input condition, Lua input.<name>), and a step may read only declared names. An input parameter is passed by a caller (a Call step's inputs, Lua pipeline.call): a caller passing another name or an inner parameter is refused at its save, one omitting a required one is warned about; at run time defaults are filled and values converted before any step runs, and a missing required one fails the Call with input_error. An inner parameter (only on a pipeline whose Implementation is a Continue) is filled by the pipelines inside it with a To row to {"in": "outer", "name": ...} and read only once the pipelines inside have answered (in After, On error, or a catch around the Continue), as written or else its default; save refuses an inner pipeline writing a name no wrapper around it declares and warns about an endpoint that matches and does not fill a required one; at run time, when the response comes back from an endpoint that fills any of them, a required one missing or of the wrong type fails the Continue with input_error before the After runs. Omit or [] to declare nothing (any input is passed through)|
       end
 
+      argument :context, {:array, :map} do
+        description ~s|The context this pipeline owns (spec 063), in order: [{"name", "type": "text" (default), "number", "boolean" or "json", "description"}], at most 32, each name once, none also a parameter. The pipeline writes a name once, with a To row (or a target) to {"in": "context", "name": ...} from a Before step on the request head (not one that reads the request body), converted to its type; a second write of a set name fails the step. Every pipeline entered after it in the cascade, the pipelines they call and its own later steps read it as ${context.<name>}, {"in": "context", "name": ...} (optional path), a context condition and Lua context.<name>; a pipeline entered before it reads missing. Save refuses writing an undeclared name, writing outside Before, two steps writing one name (two branches of one choice may), a read of a name no pipeline of the tenant declares, and a name a pipeline around or inside it declares too; it warns about a read no pipeline around it (or around a caller) declares. Omit or [] to declare none|
+      end
+
       argument :deadline_ms, :integer do
         description "The pipeline's budget of step time per exchange, 1..600000 ms (default 10000)"
       end
@@ -236,6 +242,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
             after: input.arguments[:after],
             on_error: input.arguments[:on_error] || [],
             parameters: input.arguments[:parameters],
+            context: input.arguments[:context],
             deadline_ms: input.arguments[:deadline_ms],
             body_max_bytes: input.arguments[:body_max_bytes],
             over_limit: input.arguments[:over_limit],
@@ -378,6 +385,10 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
 
       argument :parameters, {:array, :map} do
         description "Replacement parameters (the whole list, see create_pipeline); omit to keep them, [] to declare none"
+      end
+
+      argument :context, {:array, :map} do
+        description "Replacement context declarations (the whole list, see create_pipeline); omit to keep them, [] to declare none"
       end
 
       argument :deadline_ms, :integer do
@@ -585,6 +596,10 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         description "Declared parameters (see create_pipeline)"
       end
 
+      argument :context, {:array, :map} do
+        description "Declared context (see create_pipeline)"
+      end
+
       argument :deadline_ms, :integer do
         description "Budget of step time per exchange, 1..600000 ms"
       end
@@ -682,12 +697,20 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
         description "Declared parameters (see create_pipeline), replacing the stored pipeline's"
       end
 
+      argument :context, {:array, :map} do
+        description "Declared context (see create_pipeline), replacing the stored pipeline's"
+      end
+
       argument :inputs, :map do
         description "For a pipeline another calls: the inputs a caller passes, name to value, bound as a call binds them (defaults filled, values converted); a missing required one, a value that does not convert or a name not declared fails the preview with input_error"
       end
 
       argument :outer_values, :map do
         description "For a wrapper: what the pipelines inside it write to its inner parameters, name to value, put in at its Continue before After as they would have left them"
+      end
+
+      argument :context_values, :map do
+        description "The context the pipelines around this one wrote (spec 063), name to value: every step of the previewed pipeline reads it as context.<name>. Leave out the names the pipeline itself writes, or its write fails as a second write"
       end
 
       run fn input, context ->
@@ -1343,7 +1366,8 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
                   id: entry.pipeline.id,
                   name: entry.pipeline.name,
                   class: Atom.to_string(entry.class),
-                  fills: entry.outer_fills
+                  fills: entry.outer_fills,
+                  reads_context: ContextRefs.reads(entry.pipeline)
                 }
               end
             else
@@ -1355,7 +1379,8 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
                 id: entry.pipeline.id,
                 name: entry.pipeline.name,
                 class: Atom.to_string(entry.class),
-                parameters: entry.parameters
+                parameters: entry.parameters,
+                context: entry.context
               }
             end
         }
@@ -1381,6 +1406,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       after: rule.after,
       on_error: rule.on_error,
       parameters: rule.parameters,
+      context: rule.context,
       deadline_ms: rule.deadline_ms,
       body_max_bytes: rule.body_max_bytes,
       over_limit: rule.over_limit,

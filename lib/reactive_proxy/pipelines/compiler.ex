@@ -52,6 +52,7 @@ defmodule ReactiveProxy.Pipelines.Compiler do
   alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Matching
   alias ReactiveProxy.Pipelines
+  alias ReactiveProxy.Pipelines.ContextDeclarations
   alias ReactiveProxy.Pipelines.Declarations
   alias ReactiveProxy.Pipelines.Nesting
   alias ReactiveProxy.Pipelines.Runner
@@ -286,6 +287,8 @@ defmodule ReactiveProxy.Pipelines.Compiler do
       # this one fills (`Runner`'s check, spec 059 FR-025, Q10).
       inner_parameters: Declarations.inner_parameters(pipeline["parameters"]),
       outer_fills: Nesting.outer_fills(pipeline),
+      # The context it declares, the names its steps may write (spec 063).
+      context: ContextDeclarations.normalize(pipeline["context"]),
       # Whether the pipeline reads the request body, so a codec that matched
       # with the body assumed knows from the fired pipelines alone whether the
       # body decides (`Pipelines.BodyMatch`).

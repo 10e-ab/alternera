@@ -1240,13 +1240,14 @@ defmodule ReactiveProxy.Plugins.Script do
   # them under `Location.outer_key/0`; a wrapper reads them as
   # `input`), the step outputs and the inputs of the call; empty without
   # a view.
-  defp exchange_tables(nil), do: %{vars: %{}, steps: %{}, input: %{}}
+  defp exchange_tables(nil), do: %{vars: %{}, steps: %{}, input: %{}, context: %{}}
 
   defp exchange_tables(view) do
     %{
       vars: Map.delete(view.vars || %{}, Location.outer_key()),
       steps: Map.get(view, :steps) || %{},
-      input: Map.get(view, :input) || %{}
+      input: Map.get(view, :input) || %{},
+      context: Map.get(view, :context) || %{}
     }
   end
 

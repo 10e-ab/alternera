@@ -189,7 +189,7 @@ defmodule ReactiveProxy.Mcp do
       Get a specific pipeline by ID.
 
       Returns the full pipeline details including conditions, steps and
-      declared parameters, and callers: the other pipelines that call it
+      declared parameters and context, and callers: the other pipelines that call it
       (id, name, and calls: each calling step's step_id and the input names
       it passes), which keep it from being deleted.
       """
@@ -264,7 +264,8 @@ defmodule ReactiveProxy.Mcp do
       pipeline another calls, inputs passes the parameters as a Call would
       (a missing required one fails with input_error); for a wrapper,
       outer_values gives what the pipelines inside it write to its wrapper
-      parameters.
+      parameters; context_values gives the context the pipelines around it
+      wrote.
       """
     end
 

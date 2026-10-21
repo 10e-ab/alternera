@@ -58,10 +58,12 @@ defmodule ReactiveProxy.Matching do
   expected values became wrapper parameters, read as `input`, and the
   `provided` location became `wrapper`); 9, the same as
   `inner_parameters` and `outer_fills` (spec 063: kind `wrapper` became
-  `inner`, the location `wrapper` became `outer`).
+  `inner`, the location `wrapper` became `outer`); 10, a module embeds each
+  pipeline's `context` declarations (spec 063 FR-020), without which a
+  context write is refused as undeclared.
   """
   @spec semantics_version() :: pos_integer()
-  def semantics_version, do: 9
+  def semantics_version, do: 10
 
   @doc """
   The facts a compiled clause head may prove for `conditions` and a

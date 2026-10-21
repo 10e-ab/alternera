@@ -136,8 +136,14 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsWrapperParametersTest do
     assert got.parameters == wrapper.parameters
 
     assert Enum.sort_by(got.inner, & &1.name) == [
-             %{id: orders.id, name: orders.name, class: "matches", fills: ["health"]},
-             %{id: stock.id, name: stock.name, class: "matches", fills: []}
+             %{
+               id: orders.id,
+               name: orders.name,
+               class: "matches",
+               fills: ["health"],
+               reads_context: []
+             },
+             %{id: stock.id, name: stock.name, class: "matches", fills: [], reads_context: []}
            ]
   end
 

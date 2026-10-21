@@ -481,6 +481,7 @@ On error too; to branch on what came back, use **Response Header**.
 | Variable | a [variable](#sources-targets-and-variables), or with a **Path** a value inside it, `equals`, `not_equals`, `contains` or matches (`regex`) a value, `exists`, or is there and `not_empty` (not `""`, `[]` or `{}`); one that is not text is compared as its JSON | `{"type": "var", "name": "order", "path": "customer.tier", "operator": "equals", "value": "gold"}` |
 | Step output | an earlier step's [output](#step-outputs), with a **Key** (a header, a named output) or a **Path** inside it, with the operators of a variable; a step that did not run is absent | `{"type": "step", "id": "tech-class", "output": "body", "path": "value", "operator": "not_empty"}` |
 | Input | in a called pipeline, an [input](#inputs-and-the-result) its Call step passed, or in a wrapper after its Continue, an [inner parameter](#inner-parameters); with an optional **Path** inside it, with the operators of a variable; an input not passed is absent | `{"type": "input", "name": "skip_package_parts", "operator": "equals", "value": "true"}` |
+| Context | a [context](#context) value a pipeline around this one (or this one) wrote, with an optional **Path** inside it, with the operators of a variable; a value not written is absent | `{"type": "context", "name": "request_id", "operator": "exists"}` |
 | Response status | in After, in a catch of the try around the pivot, or in On error: the status `equals` one, is `in_list` (`"400, 404"`), in a `class` (`"5xx"`) or a `range` (`"500-599"`) | `{"type": "response_status", "operator": "class", "value": "5xx"}` |
 | Response header | in After, in a catch of the try around the pivot, or in On error: a response header, named in any case, `equals`, `not_equals`, `contains` or matches (`regex`) a value, or `exists`; a header sent more than once is its values joined with `, ` | `{"type": "response_header", "name": "content-type", "operator": "contains", "value": "xml"}` |
 | Error | in a catch or On error: the error's `type`, `message`, `status`, `step_id` or `attempt`, or with `outputs` and a `key` a value the failed step's To rows selected ([Request](#statuses-errors-and-retries)), or `step`, `request` or `response` with an optional `path` inside it ([the error's details](#the-errors-details)), with the operators of a variable | `{"type": "error", "name": "response", "path": "status", "operator": "equals", "value": "429"}` |
@@ -773,6 +774,7 @@ needs one, a name or a JSON path:
 | Path parameter | a value of the pipeline's [path template](#path-templates), by name; read only | `{"in": "path", "name": "id"}` |
 | Input | in a called pipeline, an [input](#inputs-and-the-result) its Call step passed, or in a wrapper after its Continue, an [inner parameter](#inner-parameters); with an optional `path`; read only, missing when not passed | `{"in": "input", "name": "item_number"}` |
 | Outer pipeline parameter | an [inner parameter](#inner-parameters) of the wrappers around this pipeline, by name; write only, a target | `{"in": "outer", "name": "health"}` |
+| Context | a [context](#context) value, by name, with an optional `path` when read; read where a pipeline around this one (or this one) wrote it, written once by the pipeline that declares it, from Before | `{"in": "context", "name": "request_id"}` |
 
 A header or query parameter sent more than once reads as its values
 joined with `, `. All the query parameters, or all of a message's
@@ -1751,6 +1753,7 @@ globals:
 | `req` | The request: `req.headers` (values by name, names in lower case; a header sent twice as its values joined with `, `), `req.query` (parameters by name, joined the same way), `req.body` and `req.content_type`; and what a template reads of it: `req.path` (`${path}`, without the query), `req.method` (`${method}`), `req.request_id` (`${request_id}`), `req.timestamp` (`${timestamp}`, Unix seconds, a number), `req.client_ip` (`${client_ip}`), `req.path_params` (the values of the pipeline's [path template](#path-templates) by name, `${path.<name>}`; an empty table without one) and `req.allowed_methods` (a list, `${allowed_methods}`: see [Answering 405](#answering-405-when-the-path-takes-another-method)). On a response step, the request as it was forwarded |
 | `res` | On a response step, the response: `res.headers`, `res.body` and `res.content_type`. `nil` on a request step |
 | `vars` | The exchange's [variables](#sources-targets-and-variables), by name |
+| `context` | The [context](#context) the pipelines around this one (and this one) wrote, by name; a copy |
 | `steps` | The [outputs](#step-outputs) of the earlier steps of the pipeline, read only: `steps["item"].body` (a table when the body is JSON), `.status`, `.headers["etag"]`, `.outputs.ids`; `steps.ghost` is `nil` for a step that did not run, and writing to `steps` stops the script |
 | `tenant.var("NAME")`, `tenant.secret("NAME")` | The tenant's [variables](#tenant-variables-and-secrets): a plain one's value, and a secret one's reference text `{{secret.NAME}}`, which the proxy resolves where it sends a request; a name it does not define, or one of the other kind, stops the script and fails the step with `unresolved_variable` |
 
@@ -3425,6 +3428,93 @@ request, which wrapper has which inner parameter and whether the
 endpoint the request reaches fills it (`inner_parameters`);
 `get_pipeline` lists a wrapper's endpoints and an endpoint's wrappers
 with their inner parameters and what each fills.
+
+### Context
+
+Inner parameters carry a value outward, from the pipelines inside to
+their wrapper. **Context** carries one inward: a value a wrapper
+establishes for the request, such as a request id or the time the
+request arrived, that the pipelines inside it and the pipelines they
+call read without each passing it on. The pipeline that owns a name
+declares it (`context`), one entry per name with a type and a
+description:
+
+```json
+"context": [
+  {"name": "request_id", "type": "text",
+   "description": "X-Correlation-ID, else the proxy's request id"}
+]
+```
+
+The name follows the rule for a parameter's, the type is `text` (the
+default), `number`, `boolean` or `json`, and a pipeline declares at most
+32 names. There is no `required` and no default: a value the owner did
+not write reads as missing. A name is a parameter or context, not both.
+
+The owner writes a value once, with a To row (or a step's target) to
+the place **Context**, from a Before step that works on the request
+head:
+
+```json
+"targets": [{"output": "body", "to": {"in": "context", "name": "request_id"}}]
+```
+
+The value is converted to the declared type and holds at most what a
+variable may. A write takes no path. A second write of a name already
+set fails the step, and the first value stays. The step's outcome in
+the execution lists what it wrote, redacted as a variable is.
+
+Every pipeline entered after the owner in the cascade reads the value,
+however deep, and so do the pipelines they call and the owner's own
+later steps, After included: the source `{"in": "context", "name":
+"request_id"}` (with an optional `path` inside a JSON value),
+`${context.request_id}` in a template, a `context` condition with the
+operators of a variable, and `context.request_id` in a script. A script
+reads a copy: changing it changes nothing for the next reader. A
+pipeline entered before the owner, one outside it, reads it as missing.
+Context is not a variable: `vars.request_id` is another value.
+
+The save checks:
+
+- **The owner's save** refuses writing a name it does not declare,
+  writing from anywhere but Before (Implementation, After, On error, or
+  a catch around the Continue), writing from a Before step that reads
+  the request body (it runs once the pipelines inside have started), and
+  two steps writing one name; two branches of one Choice may each write
+  it, as only one runs.
+- **Against the tenant's other pipelines**, a read of a name no pipeline
+  declares is refused, so `${context.reqid}` is caught when it is
+  written, and so is declaring a name that a pipeline around this one,
+  or inside it, declares too: one pipeline owns a name. A read of a name
+  that no pipeline around this one, nor around a pipeline that calls it,
+  declares warns: it reads as missing. A wrapper that may match is
+  enough to keep the warning away.
+- **An import** checks the reads against the declarations of the
+  pipelines it brings and those of the tenant, together, and refuses a
+  pipeline that reads a name neither declares; the warning is not
+  given on an import.
+
+Export and import keep `context`. The MCP tools take and return it as
+the other fields of a pipeline.
+
+In the editor, the **Context** panel under **Parameters** declares the
+names: a row each with its name, type and description, **Add** and a
+row's remove. A line under it names any context a step writes that the
+panel does not declare. In a step's From and To pickers, **Context** is
+a source everywhere, a name and an optional path inside the value; it is
+a To place only while the pipeline declares a name, which the name field
+then suggests, and a write takes no path. A Choice branch or a catch has
+a **Context** condition with the operators of a variable. In the nesting
+lists, a wrapper's row shows the context it declares, with the names
+this pipeline reads marked, and on a wrapper each endpoint's row shows
+the context names it reads. The step outcomes list what a step wrote as
+`context.<name>`, beside its variables. The preview's **Context** group
+holds the values the pipelines around this one would have written: it
+starts from the names those wrappers declare and the names this
+pipeline's steps read (less the ones it declares itself), with the value
+an outer pipeline recorded on the previewed exchange when it is shown
+unmasked, else empty. Change a value, add or remove a row; an empty
+value passes nothing.
 
 ### Restoring an earlier version of a pipeline
 

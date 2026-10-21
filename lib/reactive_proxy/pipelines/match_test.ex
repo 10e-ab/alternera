@@ -50,6 +50,7 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
               id: String.t(),
               name: String.t(),
               implementation: :continues | :calls_upstream | :ends_here,
+              context: [String.t()],
               steps: [map()]
             }
           ],
@@ -200,7 +201,8 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
   end
 
   # One matching pipeline: its id and name, what its Implementation does with the
-  # request, and one outcome per step (`Pipelines.Runner`). Applied
+  # request, the context names it declares (spec 063; a step's outcome lists
+  # what it wrote) and one outcome per step (`Pipelines.Runner`). Applied
   # pipelines carry `:id` on both evaluation paths; the name is absent only
   # on a compiled module that did not record it.
   defp applied_pipeline(applied) do
@@ -210,6 +212,7 @@ defmodule ReactiveProxy.Pipelines.MatchTest do
       id: id,
       name: Map.get(applied, :name) || "Pipeline #{String.slice(id, 0, 8)}",
       implementation: implementation_kind(applied),
+      context: Nesting.context_names(applied),
       steps: applied |> Map.get(:step_outcomes) |> List.wrap()
     }
   end

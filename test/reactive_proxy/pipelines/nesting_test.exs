@@ -247,5 +247,28 @@ defmodule ReactiveProxy.Pipelines.NestingTest do
                {"health", :matches, ["health"]}
              ]
     end
+
+    test "inside/2: endpoints and the wrappers between, with the context each declares (spec 063)",
+         %{all: all} do
+      outer =
+        all
+        |> Enum.find(&(&1.name == "context"))
+        |> Map.put(:context, [%{"name" => "request_id"}])
+
+      all = Enum.map(all, &if(&1.name == "context", do: outer, else: &1))
+
+      assert Enum.map(Nesting.inside(outer, all), &{&1.pipeline.name, &1.endpoint?}) == [
+               {"health", false},
+               {"orders-api · GET /health", true},
+               {"stock-api · health", true},
+               {"stock-api · parts", true},
+               {"not found", true}
+             ]
+
+      assert [%{context: ["request_id"]} | _] =
+               Nesting.wrappers(Enum.find(all, &(&1.name == "not found")), all)
+
+      assert Nesting.inside(Enum.find(all, &(&1.name == "not found")), all) == []
+    end
   end
 end

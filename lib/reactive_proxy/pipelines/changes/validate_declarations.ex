@@ -41,6 +41,23 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
   (as the Call checks do), so a save of a wrapper costs one read of the
   tenant's pipelines however many endpoints it has.
 
+  Context (spec 063 FR-020 to FR-024, `Pipelines.ContextDeclarations`,
+  `Pipelines.ContextRefs`) is checked on a write that changes it, the
+  parameters, a section or the match:
+
+    * the declaration (`ContextDeclarations.errors/1`), refused on the
+      `context` field, and stored normalized; a name that is also a
+      parameter is refused;
+    * a write of a name the pipeline does not declare, a write outside
+      Before, a write from a step that reads the request body, and two
+      steps writing one name (two branches of one choice may each write
+      it) are refused on the writing section;
+    * against the tenant's other pipelines: a read of a name no pipeline
+      declares is refused, and so is a name a pipeline around or inside
+      this one declares too (one owner per name); a read of a name that no
+      pipeline around this one, nor around one that calls it, declares
+      warns.
+
   An import is not checked against callers or the tenant's other
   pipelines: they land after it.
 
@@ -56,6 +73,8 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
   alias ReactiveProxy.Pipelines.Callers
   alias ReactiveProxy.Pipelines.CallInputs
   alias ReactiveProxy.Pipelines.Changes.ValidateSections
+  alias ReactiveProxy.Pipelines.ContextDeclarations
+  alias ReactiveProxy.Pipelines.ContextRefs
   alias ReactiveProxy.Pipelines.Declarations
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Nesting
@@ -63,11 +82,23 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.Runner
 
+  # The tenant's other pipelines, once read in this save.
+  @others_key :validate_declarations_others
+
   # What changes which pipelines nest with this one (`Pipelines.Nesting`).
   @match_attributes [:conditions, :host_pattern, :priority, :enabled]
 
   @impl true
   def change(changeset, _opts, _context) do
+    changeset =
+      if Enum.any?(
+           [:context, :parameters | @match_attributes],
+           &Ash.Changeset.changing_attribute?(changeset, &1)
+         ) or
+           sections_changing?(changeset),
+         do: validate_context(changeset),
+         else: changeset
+
     changeset =
       cond do
         Ash.Changeset.changing_attribute?(changeset, :parameters) or
@@ -189,6 +220,195 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
     end)
   end
 
+  # -- context (spec 063 FR-020 to FR-024) ---------------------------------
+
+  defp declared_context(changeset) do
+    case Ash.Changeset.get_attribute(changeset, :context) do
+      %Ash.NotLoaded{} -> []
+      nil -> []
+      context -> context
+    end
+  end
+
+  defp validate_context(changeset) do
+    context = declared_context(changeset)
+
+    case ContextDeclarations.errors(context) do
+      [] ->
+        context = ContextDeclarations.normalize(context)
+
+        changeset =
+          if Ash.Changeset.changing_attribute?(changeset, :context),
+            do: Ash.Changeset.force_change_attribute(changeset, :context, context),
+            else: changeset
+
+        lists = lists(changeset)
+        names = ContextDeclarations.names(context)
+
+        case shared_with_parameters(names, changeset) ++ context_write_errors(lists, names) do
+          [] ->
+            if Map.get(changeset.context, ValidateSections.import_key()) == true,
+              do: changeset,
+              else: check_context_nesting(changeset, lists, names)
+
+          errors ->
+            add_errors(changeset, errors)
+        end
+
+      errors ->
+        add_errors(changeset, Enum.map(errors, &{:context, &1}))
+    end
+  end
+
+  # A name is a parameter or context, not both (C3).
+  defp shared_with_parameters(names, changeset) do
+    parameters =
+      case parameters(changeset) do
+        list when is_list(list) ->
+          if Declarations.errors(list) == [], do: Declarations.names(list), else: []
+
+        _other ->
+          []
+      end
+
+    for name <- names, name in parameters do
+      {:context,
+       "context #{name} is also a parameter of this pipeline: a name is one or the other"}
+    end
+  end
+
+  # Who writes context, where, and how often (C6 to C9): only a name this
+  # pipeline declares, from a Before step on the request head, at one
+  # place (two branches of one choice are one place: only one runs).
+  defp context_write_errors(lists, names) do
+    sites = ContextRefs.write_sites(lists)
+    body_steps = body_steps(:before, Map.get(lists, :before, []), :request_body)
+
+    placed =
+      for %{name: name, section: section, node: node} <- sites do
+        cond do
+          name not in names ->
+            {section,
+             "#{section} step #{node}: writes context #{name}, which this pipeline does not " <>
+               "declare (declare it in Context)"}
+
+          section != :before ->
+            {section,
+             "#{section} step #{node}: writes context #{name}: context is written by a Before " <>
+               "step on the request head, before the pipelines inside run"}
+
+          node in body_steps ->
+            {section,
+             "#{section} step #{node}: writes context #{name} but reads the request body, so it " <>
+               "runs after the pipelines inside have started: context is written by a Before " <>
+               "step on the request head"}
+
+          true ->
+            nil
+        end
+      end
+
+    twice =
+      sites
+      |> Enum.group_by(& &1.name)
+      |> Enum.flat_map(fn {name, sites} ->
+        for {a, i} <- Enum.with_index(sites),
+            b <- Enum.drop(sites, i + 1),
+            not ContextRefs.exclusive?(a.path, b.path) do
+          {b.section,
+           "context #{name} is written by step #{a.node} and step #{b.node}: it is written " <>
+             "once, by one step (two branches of one choice may each write it)"}
+        end
+      end)
+
+    Enum.reject(placed, &is_nil/1) ++ twice
+  end
+
+  # Against the tenant's other pipelines (C25 to C29): a read of a name no
+  # pipeline declares is refused, a name a pipeline around or inside this
+  # one declares too is refused (one owner per name), and a read of a name
+  # no pipeline around this one or around one that calls it declares
+  # warns.
+  defp check_context_nesting(changeset, lists, names) do
+    reads =
+      for {section, nodes} <- lists,
+          {id, read} <- ContextRefs.node_reads(nodes, section),
+          do: {section, id, read}
+
+    if reads == [] and names == [] do
+      changeset
+    else
+      case tenant_pipelines(changeset) do
+        {:ok, others} ->
+          changeset = Ash.Changeset.put_context(changeset, @others_key, others)
+          me = as_pipeline(changeset, lists)
+          declared = Enum.uniq(names ++ Enum.flat_map(others, &Nesting.context_names/1))
+
+          errors =
+            for {section, id, read} <- reads,
+                name <- read,
+                name not in declared do
+              {section,
+               "#{section} step #{id}: reads context #{name}, which no pipeline of this tenant " <>
+                 "declares"}
+            end ++ owner_errors(me, names, others)
+
+          if errors == [] do
+            provided = provided_context(me, others)
+
+            warnings =
+              for name <- ContextRefs.reads(lists), name not in provided do
+                "reads context #{name}, which no pipeline around this one (or around a pipeline " <>
+                  "that calls it) declares: it reads as missing"
+              end
+
+            add_warnings(changeset, warnings)
+          else
+            add_errors(changeset, errors)
+          end
+
+        {:error, _logged} ->
+          changeset
+      end
+    end
+  end
+
+  defp owner_errors(_me, [], _others), do: []
+
+  defp owner_errors(me, names, others) do
+    around = for row <- Nesting.wrappers(me, others), do: {row, "wraps this pipeline"}
+    within = for row <- Nesting.inside(me, others), do: {row, "runs inside this pipeline"}
+
+    for {%{pipeline: other, context: theirs}, where} <- around ++ within,
+        name <- names,
+        name in theirs do
+      {:context,
+       "context #{name} is also declared by #{other.name} (#{other.id}), which #{where}: " <>
+         "one pipeline owns a name"}
+    end
+  end
+
+  # The names a pipeline can read: its own, those of the wrappers that may
+  # wrap it, and the same for each pipeline that calls it, at any depth.
+  defp provided_context(me, others), do: provided_context([me], others, MapSet.new(), [])
+
+  defp provided_context([], _others, _seen, names), do: Enum.uniq(names)
+
+  defp provided_context([pipeline | rest], others, seen, names) do
+    key = Map.get(pipeline, :id) || :self
+
+    if MapSet.member?(seen, key) do
+      provided_context(rest, others, seen, names)
+    else
+      own =
+        Nesting.context_names(pipeline) ++
+          Enum.flat_map(Nesting.wrappers(pipeline, others), & &1.context)
+
+      callers = Callers.callers_in(pipeline, others)
+      provided_context(rest ++ callers, others, MapSet.put(seen, key), names ++ own)
+    end
+  end
+
   # -- inner parameters (spec 059 part 2, Q10) -----------------------------
 
   defp validate_wrapper(%{valid?: false} = changeset), do: changeset
@@ -255,7 +475,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
     if writers == [] do
       []
     else
-      body_ids = response_body_steps(after_nodes)
+      body_ids = body_steps(:after, after_nodes, :response_body)
       order = after_nodes |> Node.steps_in() |> Enum.map(& &1["id"])
       first = Enum.find_index(order, &(&1 in body_ids))
 
@@ -270,24 +490,27 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
     end
   end
 
-  # The ids of the After steps that run in the response body phase, as
-  # prepared (`Runner.prepare/2`: a step's `needs`).
-  defp response_body_steps(nodes) do
-    %{after: nodes}
+  # The ids of a section's steps that run in a body phase (`need`:
+  # `:request_body`, `:response_body`), as prepared (`Runner.prepare/2`: a
+  # step's `needs`).
+  defp body_steps(section, nodes, need) do
+    %{section => nodes}
     |> Runner.prepare(%{})
-    |> collect_body_steps()
+    |> collect_body_steps(need)
   end
 
-  defp collect_body_steps(%{needs: needs, id: id} = step) when is_list(needs) do
-    own = if :response_body in needs, do: [id], else: []
-    own ++ collect_body_steps(Map.drop(step, [:needs, :id]))
+  defp collect_body_steps(%{needs: needs, id: id} = step, need) when is_list(needs) do
+    own = if need in needs, do: [id], else: []
+    own ++ collect_body_steps(Map.drop(step, [:needs, :id]), need)
   end
 
-  defp collect_body_steps(%{} = map) when not is_struct(map),
-    do: map |> Map.values() |> Enum.flat_map(&collect_body_steps/1)
+  defp collect_body_steps(%{} = map, need) when not is_struct(map),
+    do: map |> Map.values() |> Enum.flat_map(&collect_body_steps(&1, need))
 
-  defp collect_body_steps(list) when is_list(list), do: Enum.flat_map(list, &collect_body_steps/1)
-  defp collect_body_steps(_other), do: []
+  defp collect_body_steps(list, need) when is_list(list),
+    do: Enum.flat_map(list, &collect_body_steps(&1, need))
+
+  defp collect_body_steps(_other, _need), do: []
 
   # Against the tenant's other pipelines: a written name some wrapper
   # around this one declares (else refused), and the warnings.
@@ -381,9 +604,14 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
       priority: Ash.Changeset.get_attribute(changeset, :priority),
       enabled: Ash.Changeset.get_attribute(changeset, :enabled),
       conditions: Ash.Changeset.get_attribute(changeset, :conditions) || [],
-      parameters: parameters(changeset)
+      parameters: parameters(changeset),
+      context: declared_context(changeset)
     })
   end
+
+  # Read once per save: the context checks keep what they read on the
+  # changeset (`@others_key`) for the inner parameter checks.
+  defp tenant_pipelines(%{context: %{@others_key => others}}), do: {:ok, others}
 
   defp tenant_pipelines(changeset) do
     tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
@@ -392,7 +620,8 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
     Pipeline
     |> Ash.Query.filter(tenant_id == ^tenant_id)
     |> Ash.Query.select(
-      [:id, :name, :host_pattern, :priority, :enabled, :conditions, :parameters] ++ Flow.keys()
+      [:id, :name, :host_pattern, :priority, :enabled, :conditions, :parameters, :context] ++
+        Flow.keys()
     )
     |> Ash.read(actor: ReactiveProxy.SystemActor.new(), tenant: tenant_id, authorize?: false)
     |> case do
@@ -401,7 +630,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
 
       {:error, error} ->
         Logger.error(
-          "Could not read the pipelines of tenant #{tenant_id} to check inner parameters: " <>
+          "Could not read the pipelines of tenant #{tenant_id} to check parameters and context: " <>
             inspect(error)
         )
 
@@ -410,9 +639,7 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateDeclarations do
   end
 
   defp add_errors(changeset, errors) do
-    Logger.warning(
-      "Pipeline inner parameters refused: #{Enum.map_join(errors, "; ", &elem(&1, 1))}"
-    )
+    Logger.warning("Pipeline refused: #{Enum.map_join(errors, "; ", &elem(&1, 1))}")
 
     Enum.reduce(errors, changeset, fn {field, message}, acc ->
       Ash.Changeset.add_error(acc, field: field, message: message)

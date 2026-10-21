@@ -48,6 +48,7 @@ defmodule ReactiveProxy.Editing.Fields do
   def keys_of(%{"type" => "set_label", "key" => key}) when is_binary(key), do: [{"labels", key}]
 
   def keys_of(%{"type" => "set_parameters"}), do: [{"meta", "parameters"}]
+  def keys_of(%{"type" => "set_context"}), do: [{"meta", "context"}]
 
   # A test's (`Editing.TestDocument`): a field, a response header row, a
   # request header or query parameter by name.

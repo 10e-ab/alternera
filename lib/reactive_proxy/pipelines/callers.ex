@@ -44,6 +44,16 @@ defmodule ReactiveProxy.Pipelines.Callers do
   end
 
   @doc """
+  The pipelines among `pipelines` (already read) that call `pipeline`, as
+  `callers_of/1` decides it, in their order.
+  """
+  @spec callers_in(map(), [map()]) :: [map()]
+  def callers_in(pipeline, pipelines) do
+    targets = targets(pipeline)
+    Enum.filter(pipelines, &calls?(&1, targets))
+  end
+
+  @doc """
   The inputs the tenant's other pipelines pass when they call `pipeline`
   (`Pipelines.CallInputs`): `{:ok, %{callers: n, passed: names,
   unknown?: boolean}}`, `unknown?` true when a script calls it (a script

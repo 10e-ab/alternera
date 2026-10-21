@@ -28,9 +28,15 @@ defmodule ReactiveProxy.Pipelines.Nesting do
   `outer_writes/2` are the inner parameters a pipeline's To rows (and
   a step's `target`) write, `{"in": "outer", "name": …}`. A wrapper
   reads its own as `input` (`Pipelines.CallInputs`).
+
+  `inside/2` and `wrappers/2` carry the context names each pipeline
+  declares (spec 063), which the save checks a pipeline's context reads
+  and declarations against (`Changes.ValidateDeclarations`);
+  `place_writes_at/3` finds the context writes (place `"context"`).
   """
 
   alias ReactiveProxy.HostPattern
+  alias ReactiveProxy.Pipelines.ContextDeclarations
   alias ReactiveProxy.Pipelines.Declarations
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Matcher
@@ -228,10 +234,44 @@ defmodule ReactiveProxy.Pipelines.Nesting do
   end
 
   @doc """
+  Every pipeline among `pipelines` that can run inside `wrapper`'s
+  Continue, endpoints and the wrappers between (enabled, after it in
+  cascade order, not `:never`), in cascade order, each `%{pipeline,
+  class, endpoint?, context}` (the context names it declares). A
+  pipeline that is not a wrapper has nothing inside.
+  """
+  @spec inside(map(), [map()]) :: [map()]
+  def inside(wrapper, pipelines) do
+    if wrapper?(wrapper) do
+      pipelines
+      |> Enum.filter(&(enabled?(&1) and after?(&1, wrapper)))
+      |> Enum.sort_by(&order/1)
+      |> Enum.flat_map(fn candidate ->
+        case classify(wrapper, candidate) do
+          :never ->
+            []
+
+          class ->
+            [
+              %{
+                pipeline: candidate,
+                class: class,
+                endpoint?: endpoint?(candidate),
+                context: context_names(candidate)
+              }
+            ]
+        end
+      end)
+    else
+      []
+    end
+  end
+
+  @doc """
   The pipelines among `pipelines` with a Continue that can wrap
   `pipeline` (enabled, before it in cascade order, not `:never`), in
-  cascade order, each `%{pipeline, class, parameters}` (its inner
-  parameters).
+  cascade order, each `%{pipeline, class, parameters, context}` (its
+  inner parameters and the context names it declares).
   """
   @spec wrappers(map(), [map()]) :: [map()]
   def wrappers(pipeline, pipelines) do
@@ -240,11 +280,25 @@ defmodule ReactiveProxy.Pipelines.Nesting do
     |> Enum.sort_by(&order/1)
     |> Enum.flat_map(fn wrapper ->
       case classify(wrapper, pipeline) do
-        :never -> []
-        class -> [%{pipeline: wrapper, class: class, parameters: inner_parameters(wrapper)}]
+        :never ->
+          []
+
+        class ->
+          [
+            %{
+              pipeline: wrapper,
+              class: class,
+              parameters: inner_parameters(wrapper),
+              context: context_names(wrapper)
+            }
+          ]
       end
     end)
   end
+
+  @doc "The context names `pipeline` declares (`Pipelines.ContextDeclarations`)."
+  @spec context_names(map()) :: [String.t()]
+  def context_names(pipeline), do: ContextDeclarations.names(Map.get(pipeline, :context))
 
   @doc """
   A pipeline's inner parameters (kind `inner`), in order: the ones
@@ -307,6 +361,22 @@ defmodule ReactiveProxy.Pipelines.Nesting do
   end
 
   defp place_writes(_other, _section, _place), do: []
+
+  @doc """
+  As `outer_writes/2` for any write-only place (`"outer"`, `"context"`),
+  with each node's path: `{node, path, names}`.
+  """
+  @spec place_writes_at([map()] | term(), atom() | String.t(), String.t()) ::
+          [{String.t(), String.t(), [String.t()]}]
+  def place_writes_at(nodes, section, place) when is_list(nodes) do
+    nodes
+    |> Node.walk(section, fn node, path ->
+      {Node.id(node) || path, path, node |> own() |> writes(place) |> Enum.uniq() |> Enum.sort()}
+    end)
+    |> Enum.reject(fn {_id, _path, names} -> names == [] end)
+  end
+
+  def place_writes_at(_other, _section, _place), do: []
 
   # What a node holds itself: a step whole, a container's conditions.
   defp own(node) when is_map(node) do

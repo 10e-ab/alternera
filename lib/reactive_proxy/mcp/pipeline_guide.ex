@@ -421,6 +421,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     - set_label: key, value; remove_label: key
     - set_parameters: parameters (the whole declaration, as in the
       pipeline format's parameters)
+    - set_context: context (the whole context declaration, as in the
+      pipeline format's context)
     - set_linked_exchange: exchange_id (or null)
 
     Example: add a Script step at the end of Before and set a step's
@@ -516,6 +518,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     (an earlier step's output, see Step outputs; a step that did not run is absent),
     {"type": "input", "name": "<input>", "path": "<optional>", "operator": ..., "value": ...}
     (an input of the call the pipeline runs in, or a wrapper's inner parameter after its Continue; absent when not passed, not written and without a default),
+    {"type": "context", "name": "<context name>", "path": "<optional>", "operator": ..., "value": ...}
+    (a context value this pipeline or one around it wrote; absent when not written),
     {"type": "response_status", "operator": "#{ops(FlowCheck.status_operators())}", "value": "5xx"},
     {"type": "response_header", "name": "content-type", "operator": "#{ops(FlowCheck.var_operators())}", "value": "xml"}
     (on the response side and in On error only; a header condition reads the request) and
@@ -647,7 +651,14 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     "input" after its Continue: After, On error, a catch around the
     Continue; not a variable; an execution's recorded variables, as
     list_pipeline_executions returns them, hold what was written under
-    the key "@outer", which no variable name can be). A variable lives for one
+    the key "@outer", which no variable name can be), and "context" (by
+    name, with an optional "path" when read: a value the pipeline that
+    declares it, its "context" field, writes once, whole, from a Before
+    step on the request head; read by that pipeline, every pipeline
+    entered after it and the pipelines they call, as ${context.<name>} in
+    a template, a context condition and Lua's context table (a copy);
+    missing in a pipeline entered before it; not a variable; a step's
+    outcome lists what it wrote under "context"). A variable lives for one
     exchange: set on the request, it is read on the response; at most
     #{Location.max_vars()} per exchange, each as large as the tenant's
     body_inspect_max_bytes as JSON (at least #{Location.max_var_bytes()} bytes), so a variable
