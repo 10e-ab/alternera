@@ -166,7 +166,7 @@ defmodule ReactiveProxy.Pipelines.Store.ResponseFill do
 
       {:file, path, size} ->
         results = Enum.map(fill.fills, &store_one(fill, &1, {:file, path, size}, size))
-        _ = File.rm(path)
+        remove_copy(path)
         first_result(results)
 
       other ->
@@ -272,11 +272,11 @@ defmodule ReactiveProxy.Pipelines.Store.ResponseFill do
 
   defp store_one(fill, target, body, size) do
     if size > max_body_bytes(target) do
-      finish(target, {:bypass, "too_large"}, fill)
+      finish(target, {:bypass, "too_large"})
     else
       case own_body(target, body) do
-        {:ok, kept} -> finish(target, put(target, fill, kept), fill)
-        :error -> finish(target, {:bypass, "aborted"}, fill)
+        {:ok, kept} -> finish(target, put(target, fill, kept))
+        :error -> finish(target, {:bypass, "aborted"})
       end
     end
   end
@@ -301,6 +301,23 @@ defmodule ReactiveProxy.Pipelines.Store.ResponseFill do
         )
 
         :error
+    end
+  end
+
+  # The copy's own name, once each store has a link of its own. A file left
+  # behind lasts until the boot sweep of `tenants/*/cache`.
+  defp remove_copy(path) do
+    case File.rm(path) do
+      :ok ->
+        :ok
+
+      {:error, :enoent} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "Pipeline response cache: could not remove the copy #{path}: #{inspect(reason)}"
+        )
     end
   end
 
@@ -345,14 +362,14 @@ defmodule ReactiveProxy.Pipelines.Store.ResponseFill do
   defp file_body({:file, _path, _size} = body), do: body
   defp file_body(_body), do: nil
 
-  defp finish(target, {:ok, value}, _fill) do
+  defp finish(target, {:ok, value}) do
     with {flight_key, leader} <- target.flight,
          do: Flight.complete(flight_key, leader, %{value: value, kind: :response, age_s: 0})
 
     :ok
   end
 
-  defp finish(target, {:bypass, _reason} = bypass, _fill) do
+  defp finish(target, {:bypass, _reason} = bypass) do
     give_up(target)
     bypass
   end
