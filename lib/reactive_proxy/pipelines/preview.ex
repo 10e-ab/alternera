@@ -661,12 +661,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
     type = header(head_result.message.headers, "content-type")
     shared = head_result.exchange
 
-    input =
-      case ctx.source do
-        {:respond, answer} -> {:ok, Map.get(answer, :body) || <<>>}
-        _upstream -> ctx.input || {:error, @no_recorded_body}
-      end
-
+    input = way_out_input(ctx)
     head_unheld = way_out_unheld(ctx.source, ctx.exchange)
 
     cond do
@@ -689,6 +684,11 @@ defmodule ReactiveProxy.Pipelines.Preview do
         without_body_way_out(cascade, type, shared, to_string(elem(input, 1)))
     end
   end
+
+  # The body the outer pipelines' body phase starts from: the answer's own,
+  # else the one this pipeline's response side read.
+  defp way_out_input(%{source: {:respond, answer}}), do: {:ok, Map.get(answer, :body) || <<>>}
+  defp way_out_input(ctx), do: ctx.input || {:error, @no_recorded_body}
 
   # Why traffic would not hold the body the outer pipelines run on, from
   # the head this pipeline's response side started from, as `response_body/7`
