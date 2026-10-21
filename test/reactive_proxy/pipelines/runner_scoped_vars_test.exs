@@ -66,6 +66,19 @@ defmodule ReactiveProxy.Pipelines.RunnerScopedVarsTest do
     assert respond([wrapper, inner]).message.headers["x-inner"] == "none"
   end
 
+  test "a scope given without an owner is kept: the first pipeline takes it over" do
+    request =
+      Map.put(@request, :pipeline_state, %{var_scopes: %{"a" => %{"x" => "stored"}}})
+
+    {message, _applied, _continue?} =
+      Runner.cascade_step(
+        pipeline("a", [script(~s|return vars.x|, %{"in" => "vars", "name" => "seen"})]),
+        request
+      )
+
+    assert message.pipeline_vars["seen"] == "stored"
+  end
+
   test "a pipeline's request-side variables are its own on the next pipeline's request" do
     a = pipeline("a", [write("x", "a")])
     b = pipeline("b", [script(~s|return vars.x or "none"|, %{"in" => "vars", "name" => "seen"})])

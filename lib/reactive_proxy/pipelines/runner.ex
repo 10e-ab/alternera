@@ -2167,16 +2167,21 @@ defmodule ReactiveProxy.Pipelines.Runner do
         scopes -> Map.put(state, :var_scopes, scopes)
       end
 
-    # The owner matters only while there are variables to put away: with
-    # none the next pipeline starts empty anyway.
     state =
-      case {Map.get(frame.ex, :var_owner), Map.get(request, :pipeline_vars)} do
-        {nil, _vars} -> state
-        {_owner, vars} when vars in [nil, %{}] and not is_map_key(state, :var_scopes) -> state
-        {owner, _vars} -> Map.put(state, :var_owner, owner)
-      end
+      if keep_var_owner?(frame.ex, request, state),
+        do: Map.put(state, :var_owner, frame.ex.var_owner),
+        else: state
 
     Map.put(request, :pipeline_state, state)
+  end
+
+  # Whose variables the request carries matters only while there are
+  # some to put away, on the request or in the other pipelines' scopes:
+  # with none the next pipeline starts empty anyway.
+  defp keep_var_owner?(ex, request, state) do
+    owned? = Map.get(ex, :var_owner) != nil
+    vars? = Map.get(request, :pipeline_vars) not in [nil, %{}]
+    owned? and (vars? or Map.has_key?(state, :var_scopes))
   end
 
   @doc """
@@ -5721,7 +5726,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # out. The values written to the wrappers' inner parameters
   # (`Location.outer_key/0`) are not a pipeline's own: they stay on the
   # live map, so the wrappers read them. A map no pipeline owns yet (one a
-  # caller of the runner put on the request) becomes the first one's.
+  # caller of the runner put on the request) becomes the first one's,
+  # over what its scope already holds (the runner never stores one without
+  # an owner, but a scope given without one is kept, not dropped).
   defp enter_vars(frame) do
     to = pipeline_id(frame.pipeline)
     from = Map.get(frame.ex, :var_owner)
@@ -5733,9 +5740,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
       scopes = Map.get(frame.ex, :var_scopes) || %{}
 
       {mine, scopes} =
-        if is_nil(from),
-          do: {own, Map.delete(scopes, to)},
-          else: scopes |> put_var_scope(from, own) |> Map.pop(to, %{})
+        if is_nil(from) do
+          {kept, scopes} = Map.pop(scopes, to, %{})
+          {Map.merge(kept, own), scopes}
+        else
+          scopes |> put_var_scope(from, own) |> Map.pop(to, %{})
+        end
 
       frame
       |> set_frame_vars(with_outer(mine, outer))
