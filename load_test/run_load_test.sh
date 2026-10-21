@@ -173,7 +173,7 @@ show_usage() {
     echo "                              listener through a load-reverse.test site (http, https, http2)"
     echo "  --pipeline-profile <name>   none (default), headers, transform:stream, transform:full,"
     echo "                              script:stream, script:full, branching, request_step, secrets,"
-    echo "                              secrets:body, large_body:request"
+    echo "                              secrets:body, large_body:request, upstream, response_cache"
     echo "  --mode interpreted|compiled Evaluation mode for the profile (default interpreted)"
     echo "  --record-execution on|off   off compiles the profile without execution recording:"
     echo "                              no pipeline_executions rows (compiled only; label gains -noexec)"

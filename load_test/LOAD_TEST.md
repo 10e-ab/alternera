@@ -280,7 +280,7 @@ tenant for the run:
 
 | Option | Values |
 |---|---|
-| `--pipeline-profile <p>` | `none` (default), `headers`, `transform:stream`, `transform:full`, `script:stream`, `script:full`, `branching`, `request_step`, `secrets`, `secrets:body`, `large_body:request` |
+| `--pipeline-profile <p>` | `none` (default), `headers`, `transform:stream`, `transform:full`, `script:stream`, `script:full`, `branching`, `request_step`, `secrets`, `secrets:body`, `large_body:request`, `upstream`, `response_cache` |
 | `--door <d>` | `forward` (default) or `reverse`. The reverse door takes `http`, `https` and `http2` only |
 | `--mode <m>` | `interpreted` (default) or `compiled`; `none` is always interpreted |
 
@@ -325,6 +325,8 @@ are tried first and never match: 12 on the same host under
 | `secrets` | The secret `LOADTEST_KEY` into a request header and a query parameter |
 | `secrets:body` | The secret `LOADTEST_KEY` into the request body and the response body: Prepend `[{"lk":"{{secret.LOADTEST_KEY}}"},` and Append `]` on both sides, streamed. The mock gets the value; the client gets the reference. Use `-M get,post` |
 | `large_body:request` | A Request step sends each held upload on to the mock |
+| `upstream` | An Implementation of one Upstream step and nothing else: the control for `response_cache` |
+| `response_cache` | The same Upstream inside a cache container (default key, 300 s): after the first request to a URL, a GET is answered from the cache and the mock is not called |
 
 With `-P large`, the body profiles use tables of their own under the
 usual five scenario names, so scenario numbers stay comparable. A GET

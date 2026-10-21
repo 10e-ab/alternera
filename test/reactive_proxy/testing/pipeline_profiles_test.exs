@@ -83,14 +83,16 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
     ProxyUser |> Ash.read!(authorize?: false, tenant: tenant_id) |> Enum.map(& &1.display_name)
   end
 
-  test "profiles/0 lists the eleven profiles" do
+  test "profiles/0 lists the thirteen profiles" do
     assert PipelineProfiles.profiles() ==
              ~w(none headers transform:stream transform:full script:stream script:full
-                branching request_step secrets secrets:body large_body:request)
+                branching request_step secrets secrets:body large_body:request upstream
+                response_cache)
   end
 
   for profile <- ~w(none headers transform:stream transform:full script:stream script:full
-                    branching request_step secrets secrets:body large_body:request),
+                    branching request_step secrets secrets:body large_body:request upstream
+                    response_cache),
       mode <- ["interpreted", "compiled"] do
     test "#{profile} installs and removes cleanly #{mode}", %{tenant_id: tenant_id} do
       profile = unquote(profile)
@@ -392,6 +394,36 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
   # A profile is shaped like a real tenant's: each load request matches the
   # pipeline of its route on the run's host, after the neighbours were
   # tried; other hosts and other paths match nothing.
+  # The pair differs only in the cache, also when one pipeline from an
+  # earlier run is updated to the other's definition.
+  test "upstream and response_cache differ only in the cache around the Upstream",
+       %{tenant_id: tenant_id} do
+    implementation = fn profile ->
+      tenant_id
+      |> all_pipelines()
+      |> Enum.find(&(&1.name == "LOADTEST PROFILE #{profile} /fast"))
+      |> then(&{&1.before, &1.implementation, &1.after})
+    end
+
+    assert {:ok, _} = PipelineProfiles.install(tenant_id, "response_cache", "interpreted")
+    assert {:ok, _} = PipelineProfiles.install(tenant_id, "upstream", "interpreted")
+    assert {:ok, _} = PipelineProfiles.install(tenant_id, "response_cache", "interpreted")
+
+    assert {[], [%{"id" => "upstream", "plugin" => "upstream"}], []} =
+             implementation.("upstream")
+
+    assert {[],
+            [
+              %{
+                "type" => "cache",
+                "ttl" => 300,
+                "steps" => [%{"id" => "upstream", "plugin" => "upstream"}]
+              }
+            ], []} = implementation.("response_cache")
+
+    assert :ok = PipelineProfiles.remove_all(tenant_id)
+  end
+
   test "a request matches its route's pipeline on the run's host, never a neighbour",
        %{tenant_id: tenant_id} do
     assert {:ok, _ids} =

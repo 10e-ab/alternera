@@ -281,7 +281,15 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     through "target" or "targets". Other
     errors: store_value_too_large, store_invalid_value,
     store_type_mismatch; a try catches each by name. In a preview writes
-    do not happen and the summary says skipped: "dry_run".
+    do not happen and the summary says skipped: "dry_run". Examples: a
+    per-client counter {"operation": "update", "store": "counters", "key":
+    "hits:${client_ip}", "mode": "increment", "create_if_missing": true,
+    "initial": 0, "ttl": 3600, "targets": [{"output": "value", "to":
+    {"in": "vars", "name": "hits"}}]}; a token kept for later requests
+    {"operation": "put", "store": "tokens", "key": "partner", "ttl": 3000,
+    "from": {"in": "vars", "name": "login", "path": "access_token"}}, read
+    back by a get inside a try whose catch on store_key_not_found fetches
+    and puts a new one.
     """,
     "validate" => """
     settings: {"schema": {...}}. Checks the side's body against a JSON
@@ -509,10 +517,21 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     200, 203, 204, 301, 404, 410), it has no Set-Cookie
     ("allow_set_cookie"), the request had no Authorization
     ("cache_authorized"), it is not a 206 or an event stream, and its body
-    is held within the body limit; "status_header": true adds
-    X-Cache-Status. Cache-Control, Vary and Expires are not read. Entries are per proxy instance, lost on
-    restart. A Store step {"operation": "invalidate", "cache": "<cache
-    id>", "inputs": {"path": "/rates/${var.cur}"}} removes the entry the
+    ends cleanly within the body limit ("limits": {"max_body_bytes": n},
+    never above the tenant's cache_max_body_bytes, 50 MiB by default); the
+    body still streams to the client, and a copy past "limits":
+    {"spill_threshold_bytes": n} (else the tenant's
+    cache_spill_threshold_bytes, 256 KiB) is kept in a file. "response":
+    {"status_header": true} adds X-Cache-Status. Example, with after
+    shaping every hit and miss alike: "implementation": [{"type": "cache",
+    "id": "responses", "ttl": 60, "response": {"status_header": true},
+    "steps": [{"id": "upstream", "plugin": "upstream"}]}], "after":
+    [{"plugin": "rewrite", "settings": {"rewrites": [{"type": "headers",
+    "remove": ["Server"]}]}}]; the stored copy is the upstream's, before
+    after. Cache-Control, Vary and Expires are not read. Entries are per
+    proxy instance, lost on restart. A Store step {"operation":
+    "invalidate", "cache": "<cache id>", "inputs": {"path":
+    "/rates/${var.cur}"}} removes the entry the
     container would use with those parts in place of the request's (of a
     response cache, the entry of every Accept-Encoding).
     Branch, catch and cache conditions use the conditions below (no body conditions) plus

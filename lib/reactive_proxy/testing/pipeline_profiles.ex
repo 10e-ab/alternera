@@ -68,6 +68,18 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   `large_body:request` holds the request body for a Request step and sends
   it on unchanged.
 
+  ## The response-cache profiles
+
+  A pair that differs only in the cache (spec 062), so a run measures what
+  a response-cache hit costs against going upstream every time:
+
+    * `upstream`: an Implementation of one Upstream step and nothing else;
+    * `response_cache`: the same Upstream inside a cache container with
+      the default key (`${method} ${host} ${path}?${query}`) and a 300 s
+      time to live. The load traffic repeats a few URLs, so after the
+      first request of each, a GET is answered from the cache and the
+      mock is not called; a POST, PUT, PATCH or DELETE bypasses it.
+
   ## The secret profiles
 
   Two profiles write the tenant secret `LOADTEST_KEY` (a fresh value per
@@ -167,7 +179,8 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
   @default_service_url "http://localhost:9999/health"
 
   @profiles ~w(none headers transform:stream transform:full script:stream script:full
-               branching request_step secrets secrets:body large_body:request)
+               branching request_step secrets secrets:body large_body:request upstream
+               response_cache)
 
   @type mode :: :interpreted | :compiled | String.t()
 
@@ -623,7 +636,8 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
         on_error: sections["on_error"]
       })
     else
-      attrs
+      # A definition written in sections leaves the fresh legacy lists out.
+      Map.drop(attrs, [:on_receive, :on_send, :continue])
     end
   end
 
@@ -921,6 +935,25 @@ defmodule ReactiveProxy.Testing.PipelineProfiles do
        }}
     ]
   end
+
+  defp definitions("upstream", _caller, _opts) do
+    [{"upstream", sections([%{"id" => "upstream", "plugin" => "upstream"}])}]
+  end
+
+  defp definitions("response_cache", _caller, _opts) do
+    cache = %{
+      "type" => "cache",
+      "id" => "response-cache",
+      "ttl" => 300,
+      "steps" => [%{"id" => "upstream", "plugin" => "upstream"}]
+    }
+
+    [{"response_cache", sections([cache])}]
+  end
+
+  # A definition written in sections (a cache node has no legacy form).
+  defp sections(implementation),
+    do: %{before: [], implementation: implementation, after: [], on_error: []}
 
   ## Step builders (the shapes of `system_test/support/pipeline_scenario_helper.ex`)
 
