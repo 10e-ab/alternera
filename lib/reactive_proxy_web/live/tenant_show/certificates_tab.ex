@@ -366,6 +366,12 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
     send(self(), {:certificates_tab_notify, msg})
   end
 
+  # Uploaded certificates can lack validity dates; the details modal shows a
+  # dash for a missing one, as `CertificateTabHelpers.format_date/1` does for
+  # the Settings certificates list.
+  defp format_long_date(nil), do: "—"
+  defp format_long_date(%DateTime{} = dt), do: Calendar.strftime(dt, "%B %d, %Y")
+
   defp load_certificates(socket) do
     tenant = socket.assigns.tenant
     current_user = socket.assigns.current_user
@@ -377,8 +383,12 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
 
     certificates =
       case Ash.read(query, actor: current_user, tenant: tenant.id) do
-        {:ok, certs} -> certs
-        _ -> []
+        {:ok, certs} ->
+          certs
+
+        {:error, error} ->
+          Logger.error("Failed to load certificates for tenant #{tenant.id}: #{inspect(error)}")
+          []
       end
 
     socket
