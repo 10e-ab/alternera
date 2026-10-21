@@ -337,21 +337,13 @@ defmodule ReactiveProxy.Pipelines.Preview do
     response_type = response && header(response.after.headers, "content-type")
     response_input = response_input(exchange, source)
 
-    # A response head step that answered or failed ends the exchange: no
-    # response body step runs, as on traffic (`answered_response/2`).
     {response_body_result, shared} =
-      if response_answer(response),
-        do: {nil, shared},
-        else:
-          response_body(
-            prepared,
-            exchange,
-            source,
-            response_input,
-            response_type,
-            body_opts,
-            shared
-          )
+      response_body_unless_answered(response, {prepared, exchange, source}, {
+        response_input,
+        response_type,
+        body_opts,
+        shared
+      })
 
     bodies = %{
       request: with_content_type(request_body_result, request_type),
@@ -454,6 +446,16 @@ defmodule ReactiveProxy.Pipelines.Preview do
         outer: written_names(Map.get(own, key) || %{}, Map.get(given, key) || %{})
       }
     }
+  end
+
+  # A response head step that answered or failed ends the exchange: no
+  # response body step runs, as on traffic (`answered_response/2`).
+  defp response_body_unless_answered(response, {prepared, exchange, source}, rest) do
+    {input, type, opts, shared} = rest
+
+    if response_answer(response),
+      do: {nil, shared},
+      else: response_body(prepared, exchange, source, input, type, opts, shared)
   end
 
   # -- on the way out ------------------------------------------------------

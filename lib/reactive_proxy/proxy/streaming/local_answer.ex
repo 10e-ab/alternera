@@ -34,6 +34,7 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
   """
 
   alias ReactiveProxy.MediaType
+  alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.StepOutcomes
   alias ReactiveProxy.Proxy.ExchangeMetadata
 
@@ -44,7 +45,8 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
   @type answer :: %{
           required(:status) => 100..599,
           required(:headers) => [{String.t(), String.t()}],
-          required(:body) => binary(),
+          required(:body) => binary() | ReactiveProxy.Pipelines.Body.t(),
+          optional(:trailers) => [{String.t(), String.t()}],
           optional(:content_type) => String.t() | nil
         }
 
@@ -172,9 +174,21 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
       status: answer.status,
       headers: headers,
       body: Map.get(answer, :body) || <<>>,
+      trailers: Map.get(answer, :trailers) || [],
       content_type: content_type
     }
   end
+
+  @doc """
+  Releases a stop's answer body once the codec is done with it: a
+  response cache's hit carries its body as a file linked for this hit
+  (`Pipelines.Store.ResponseFill.pin/2`). A no-op for every other stop.
+  """
+  @spec release(map() | nil) :: :ok
+  def release(%{answer: %{body: {:file, _path, _size} = body}}),
+    do: Body.release(body)
+
+  def release(_stop), do: :ok
 
   @doc """
   The exchange's metadata with what the recorder writes for a stop: the

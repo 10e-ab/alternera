@@ -90,6 +90,7 @@ defmodule ReactiveProxy.Proxy.BodyTee do
     :fd,
     :file_mode,
     :max_size,
+    :path,
     acc: [],
     acc_size: 0,
     total_size: 0,
@@ -108,6 +109,7 @@ defmodule ReactiveProxy.Proxy.BodyTee do
           file_path: String.t() | nil,
           file_mode: non_neg_integer() | nil,
           max_size: pos_integer() | nil,
+          path: String.t() | nil,
           fd: :file.io_device() | nil,
           acc: iodata(),
           acc_size: non_neg_integer(),
@@ -133,6 +135,9 @@ defmodule ReactiveProxy.Proxy.BodyTee do
     * `:max_size`      — the most bytes kept (see the moduledoc); nil or 0
       for no cap. Recording only: a pipeline's spool must hold the whole
       body it forwards
+    * `:path`          — the file to spill to, in place of `BodyStorage`'s
+      path for the recording (`Pipelines.Store.ResponseFill`: a response
+      cache's spill file); its directory must exist
 
   When `on_overflow: :discard`, captures nothing — `capture/2` is a no-op
   except for size accounting and `finalize/1` returns `{:discarded, size}`.
@@ -169,7 +174,8 @@ defmodule ReactiveProxy.Proxy.BodyTee do
           record_id: Keyword.get(opts, :record_id),
           url: Keyword.get(opts, :url),
           content_type: Keyword.get(opts, :content_type),
-          file_mode: Keyword.get(opts, :file_mode)
+          file_mode: Keyword.get(opts, :file_mode),
+          path: Keyword.get(opts, :path)
         }
     end
   end
@@ -361,12 +367,13 @@ defmodule ReactiveProxy.Proxy.BodyTee do
 
   defp open_overflow_file(tee) do
     path =
-      BodyStorage.generate_file_path(
-        tee.record_id || "no_record",
-        tee.tenant_id,
-        tee.url || "",
-        tee.content_type || "application/octet-stream"
-      )
+      tee.path ||
+        BodyStorage.generate_file_path(
+          tee.record_id || "no_record",
+          tee.tenant_id,
+          tee.url || "",
+          tee.content_type || "application/octet-stream"
+        )
 
     with {:ok, fd} <- File.open(path, [:write, :binary, :raw]),
          :ok <- restrict_mode(fd, path, tee.file_mode) do

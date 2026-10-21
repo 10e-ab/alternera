@@ -31,7 +31,8 @@ defmodule ReactiveProxy.Pipelines.Runner.Result do
   @type answer :: %{
           required(:status) => 100..599,
           required(:headers) => [{String.t(), String.t()}],
-          required(:body) => binary(),
+          required(:body) => binary() | ReactiveProxy.Pipelines.Body.t(),
+          optional(:trailers) => [{String.t(), String.t()}],
           optional(:content_type) => String.t() | nil
         }
 

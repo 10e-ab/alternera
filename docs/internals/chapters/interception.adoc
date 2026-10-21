@@ -2898,35 +2898,107 @@ that does not hold give the fill up (`bypass` with the reason) and the
 response goes on as it came; otherwise the fill is marked active and,
 with `status_header`, `X-Cache-Status: miss` is added.
 
-*The door.* While a fill is active the door holds the response body, as
-it does for a body step (H1: `recv_phase_continue/7` takes the held path;
-H2: `emit_or_hold_response/4` starts `begin_spy_buffering/4`). It keeps
-the upstream's head as it came, before the response steps
-(`cache_upstream_head`: the status and the headers in the upstream's
-case on HTTP/1.1, the lower-case names of HTTP/2). Where the held body
-has ended, before the response body steps change it, the door calls
-`Store.ResponseFill.store/2` with that head, the body and the trailers:
-`finalize_spy_body/7` on HTTP/1.1, `do_flush_spy_buffer/7` on HTTP/2
-(`finish_spy_buffering_with_trailers/3` hands it the trailers first). A
-body over the hold went out in part and is not kept. Every other end
-gives the fill up (`Runner.abandon_response_fills/1`): the held path's
-`after` on HTTP/1.1, `release_stream/3` on HTTP/2, a streamed response
-and the HTTP/1.1-to-HTTP/2 bridge before they start. A fill left by an
-exchange that ended before the response head is ended by its lead time
-(six deadlines, at least the wait).
+*The door: the copy.* A fill never makes the door hold the body. At the
+response head the door opens a `Store.ResponseFill` for the active fills
+with the upstream's head as it came, before the response steps (the
+status and the headers in the upstream's case on HTTP/1.1, the
+lower-case names of HTTP/2), and puts it on the exchange's recording
+accumulator (`Recording.open_cache_fill/2`; HTTP/1.1
+`open_cache_fill/4` in `on_response_head/7`, HTTP/2
+`note_cache_upstream_head/4`). Every path that relays the body already
+tees it into the recording, de-chunked and before any decompression, so
+`Recording.capture_response_data/2` feeds the copy too, after the
+client's write on HTTP/1.1: the plain path
+(`recv_response_body_with_capture/6`, whose tee now runs when a
+recording is possible or a copy is kept), the streamed path (the bytes
+before the steps' filters), the held path and its overflow leg; on
+HTTP/2 `handle_response_data/4` on all three of its branches and the
+held flush. `capture_response_trailers/2` adds the trailers. The copy
+writes to memory or a local file in the exchange's process; it never
+paces the client.
 
-`ResponseFill.store/2` writes a `:response` entry of plain data,
+The door stores the copy where the upstream's body ended cleanly
+(`Recording.finish_cache_fill/1`): on HTTP/1.1 after
+`recv_body_phase/6`'s body, after the streamed path's terminator, after
+the overflow leg's terminator, and on the held path before the response
+goes out; on HTTP/2 at the last DATA (`finish_cache_fill/3` on the plain
+and streamed branches and the held flush), at the trailers
+(`emit_end_stream_headers/3`, `{:trailers, _}`, the translator's
+trailers, the held path's `finish_spy_buffering_with_trailers/3`) and on
+a head that ends the stream. On HTTP/2 the end is the upstream's: a
+client that resets the stream after the upstream finished, its DATA still
+queued behind the window, does not undo it; the held paths of both doors
+store before the client has the body, for the same reason (the copy is
+the upstream's). Every other end gives the copy up: `Recording.emit/2`
+and `replace_response/4` discard a copy left on the accumulator (a
+client gone, an upstream reset or truncation, a streamed step's failure,
+an answer in place of the response), and `Runner.abandon_response_fills/1`
+ends the flight on the ways out (HTTP/1.1 `claim_and_forward/5`'s
+`after` for an exchange that never had a head, the held path's `after`;
+HTTP/2 `release_stream/3`, whose `Flight.release/1` covers the stream's
+flights).
+
+The HTTP/1.1-to-HTTP/2 bridge keeps its own copy: `H1ToH2Translator`
+opens it at the response head (`open_cache_fill/3`), feeds it in
+`capture_for_recording/2` and settles it in `finalize/2`: stored on
+`:complete` with no answer in place, with `response_h2_trailers`;
+discarded otherwise. The holder hands the upstream's trailers to the
+translator as an end-of-stream HEADERS without `:status`; after the head
+it is taken as the trailers (`{:trailers, _}`), not as a second head.
+
+`ResponseFill` wraps a `Proxy.BodyTee` (`:path` names the spill file):
+in memory up to the spill threshold (the smallest of the fills'
+`limits.spill_threshold_bytes`, else the tenant's
+`cache_spill_threshold_bytes`), with that much claimed from
+`HeldBytesBudget` (a refused claim spills from the first byte), past it
+in `{storage}/tenants/<tenant>/cache/fill-<n>.body`, mode 0600. Past the
+largest fill's body limit (`limits.max_body_bytes`, never above the
+tenant's `cache_max_body_bytes`) the copy is dropped at once: the tee
+discarded, the claim given back, the flights abandoned and a bypass
+counted, while the client's stream goes on. `finalize/1` stores each
+fill under its own limit: an inline body as a binary; a file under a
+hard link of its own,
+`tenants/<tenant>/cache/<hash of the store ref>/<n>.body`, the copy's
+name removed after.
+
+The entry is a `:response` value of plain data,
 `%{"status", "headers" => [[name, value]], "body", "trailers"}`, the
 headers without the hop-by-hop ones (`Connection` and what it names,
 `Keep-Alive`, `Transfer-Encoding`, `Content-Length`, `TE`, `Trailer`,
 `Upgrade`, `Proxy-Connection`: the body is kept decoded and the door
-frames a hit itself), unless
-the body is over `limits.max_body_bytes` (else the tenant's
-`cache_max_body_bytes`) or the store's value limit (`too_large`), and
-completes or abandons the flight. In this slice the body is kept in
-memory; a spooled held body is read. Spilling large bodies to disk,
-serving them as a stream, keeping streamed responses and replaying
-trailers come with the streamed bodies.
+frames a hit itself). The body is a binary or `{:file, path, size}`;
+`Store.Writer` releases the file when the entry is replaced, evicted or
+deleted, and `Store.Sweeper` removes every `tenants/*/cache` at boot.
+`Store.get/4` and the MCP store tool show a file body as `nil` with
+`"body_bytes"` (`ResponseFill.plain/1`): it is not read. HTTP/1.1
+trailer names arrive lower-cased from `H1ChunkedDecoder` and are kept
+so.
+
+*Hits.* `look_up_response/3` pins a file body for the hit
+(`ResponseFill.pin/2`): a hard link named as a held file
+(`<n>-held-response_…`) in the tenant's body directory, so an eviction
+during a long download takes only the store's name, `TempFileCleanup`
+sweeps a link a crash left behind, and `Body.stream/2` keeps it fresh
+while it is read. A body gone before the link is a miss. The hit's
+answer carries the body (`binary() | Pipelines.Body.t()`: `check_answer`,
+`Result.answer`, `LocalAnswer` and `MockResponseSteps` take both) and
+its trailers. HTTP/1.1 `serve_pipeline_answer/4` sends a handle as
+`{:stream, head, pieces}` with `Content-Length`, or chunked with the
+trailers after the last chunk (an HTTP/1.0 client gets the length and no
+trailers), recording each piece as it goes, and releases the link
+(`LocalAnswer.release/1`) and any spool a body step made. HTTP/2
+`serve_mock_stream` sends every cache hit, and any answer with a file
+body or trailers, through `pace_answer/4`: the stream gets its send
+window and `send_body_source/4` pumps the body as the peer's window
+allows, the trailers queued behind it in `pending_trailers`; the files
+are the stream's `held_bodies`, released with it.
+
+After on a hit: `MockResponseSteps` holds a body within the hold as for
+a mock. A file body past the hold whose steps all stream
+(`BodyRewrite.stream_or_hold/6`) goes through their filters into a
+spool, which is then sent; the client gets nothing until they finish. A
+filter that fails leaves a stop on the exchange, so the door fails
+closed. Steps that hold run without the body (`BodyRewrite.unheld/5`).
 
 [[host-field]]
 ==== The Host field

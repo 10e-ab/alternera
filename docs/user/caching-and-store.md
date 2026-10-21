@@ -97,7 +97,7 @@ request runs the steps again.
 | Skip lookup when | Conditions. When they hold, the steps run as on a miss and the entry is written again: a way to refresh it, for example on `Cache-Control: no-cache`. |
 | Store when | Conditions checked after the steps. When they do not hold, nothing is kept. |
 | Wait | How long a request that misses waits for another request already filling the same entry, in milliseconds (0 to 60000; default from the tenant settings, 5000). |
-| Limits | The largest number of entries, value and memory for the container's own entries. |
+| Limits | The largest number of entries, value and memory for the container's own entries. A response cache also takes `max_body_bytes` and `spill_threshold_bytes` (in the pipeline's JSON). |
 
 The key can use `${method}`, `${path}`, `${query}`, `${host}`,
 `${client_ip}`, `${header.<name>}`, `${var.<name>}`,
@@ -218,14 +218,35 @@ shared out of the cache, or exclude them with a **Store when** condition
 on the response (`response_header` `cache-control` contains `private`).
 
 Whatever the response cache does not keep reaches the client unchanged.
-Trailers the upstream sent after the body are kept, but a hit does not
-send them yet.
-In this version the response cache keeps responses whose body the
-proxy holds, in memory: it holds the body of a response it may keep, up
-to the tenant's body inspection limit, and keeps it when it also fits
-the store's largest value (1 MiB unless the container's limits or the
-store say otherwise). A larger body goes to the client as usual and is
-not kept.
+
+**Large and streamed bodies.** Turning the cache on does not make the
+proxy hold a response: the body goes to the client piece by piece as it
+arrives, as it would without the cache, and the cache keeps a copy
+beside it. A copy larger than the spill threshold (the container's
+`limits.spill_threshold_bytes`, else the tenant's **Spill to file
+above** on the
+[**Configuration**](app:/tenants/{tenant}?tenants_tab=settings) tab,
+256 KiB) is kept in a file under the tenant's storage directory instead
+of in memory; files, like entries, last only until the proxy restarts.
+The copy is kept only when the body ended cleanly within the body limit:
+the tenant's **Largest cached body** (50 MiB), or the container's
+`limits.max_body_bytes` when that is smaller. A body that passes the limit still reaches the
+client whole, and its copy is dropped at once. When the client goes
+away, the upstream breaks off or a body step fails, nothing is kept;
+the cache's statistics count a bypass.
+
+A hit sends the stored body as a stream, at the pace the client reads
+it, followed by the trailers the upstream sent after it. The stored
+copy is always the upstream's body: body steps in After run on every
+hit as on the miss, on the same terms (a body larger than the tenant's
+body inspection limit goes through steps that stream; steps that need
+the whole body run without it). On a hit those streaming steps run
+over the whole stored body before the first byte goes out.
+
+Requests that miss while the first one is still fetching wait for its
+entry, whole, up to the container's **Wait**; they do not join its
+stream. Two requests on the same HTTP/2 connection do not wait on each
+other: the second goes to the upstream itself.
 
 ### Invalidating an entry
 

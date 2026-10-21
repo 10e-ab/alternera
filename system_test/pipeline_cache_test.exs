@@ -43,7 +43,8 @@ defmodule ReactiveProxy.SystemTest.PipelineCacheTest do
   Request step's call carries `x-test-request-id: cache<path>`, so the
   upstream counts the calls of one key (`PipelineUpstream.seen/2`); the
   response cache's upstream calls are counted by the client's own test id.
-  Streamed bodies through the response cache arrive with S4.
+  Streamed bodies through the response cache are
+  `pipeline_cache_streaming_test.exs` (S4).
 
   Run with: ./system_test/run_system_test.sh system_test/pipeline_cache_test.exs
   """

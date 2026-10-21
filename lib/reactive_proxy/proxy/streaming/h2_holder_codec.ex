@@ -3355,15 +3355,40 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  # A response cache keeping this response (spec 062 S3) keeps it as the
-  # upstream sent it, before the response steps.
+  # A response cache keeping this response (spec 062 S3, S4) keeps it as
+  # the upstream sent it, before the response steps: the copy rides on the
+  # stream's recording accumulator, which every path that relays the body
+  # feeds (`Recording.capture_response_data/2`). The upstream's end of the
+  # body stores it (`finish_cache_fill/3`); every other end of the stream
+  # gives it up (`release_stream/3`'s recording).
   defp note_cache_upstream_head(state, sid, exchange, decoded) do
-    if Runner.response_fill?(exchange) do
-      {pseudo, regular} = Enum.split_with(decoded, fn {k, _} -> String.starts_with?(k, ":") end)
-      head = %{status: status_int(find_pseudo(pseudo, ":status")), headers: regular}
-      update_stream_entry(state, sid, &Map.put(&1, :cache_upstream_head, head))
-    else
-      state
+    case {Runner.response_fills(exchange), get_in(state.streams, [sid, :rec])} do
+      {[_ | _] = fills, %Recording.Accumulator{}} ->
+        {pseudo, regular} = Enum.split_with(decoded, fn {k, _} -> String.starts_with?(k, ":") end)
+        head = %{status: status_int(find_pseudo(pseudo, ":status")), headers: regular}
+        fill = ResponseFill.open(fills, head)
+        update_stream_entry(state, sid, &%{&1 | rec: Recording.open_cache_fill(&1.rec, fill)})
+
+      _none ->
+        state
+    end
+  end
+
+  # The upstream's body ended cleanly (its last DATA, or its trailers):
+  # the response cache's copy is stored, with `trailers` when they came.
+  defp finish_cache_fill(state, sid, trailers \\ []) do
+    case Map.get(state.streams, sid) do
+      %{rec: %Recording.Accumulator{response_cache_fill: fill} = rec} = entry
+      when not is_nil(fill) ->
+        rec =
+          rec
+          |> Recording.cache_fill_trailers(trailers)
+          |> Recording.finish_cache_fill()
+
+        %{state | streams: Map.put(state.streams, sid, %{entry | rec: rec})}
+
+      _none ->
+        state
     end
   end
 
@@ -3640,17 +3665,26 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  # Trailers after a streamed body: the steps' last piece goes first.
+  # Trailers after a streamed body: the steps' last piece goes first. A
+  # head that ends the stream (no body) and trailers both end the
+  # upstream's body: a response cache keeps it then.
   defp emit_end_stream_headers(state, sid, decoded) do
+    trailers = if find_pseudo(decoded, ":status"), do: [], else: trailer_pairs(decoded)
+
     if streaming_response?(state, sid) do
       state = finish_streamed_response(state, sid, <<>>, false)
 
       # A filter that could not finish reset the stream: no trailers then.
       if Map.has_key?(state.streams, sid),
-        do: emit_response_headers_without_body(state, sid, decoded),
+        do:
+          state
+          |> finish_cache_fill(sid, trailers)
+          |> emit_response_headers_without_body(sid, decoded),
         else: state
     else
-      emit_response_headers_without_body(state, sid, decoded)
+      state
+      |> finish_cache_fill(sid, trailers)
+      |> emit_response_headers_without_body(sid, decoded)
     end
   end
 
@@ -3660,15 +3694,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       stop = Runner.stop(stream_exchange(state, sid)) ->
         answer_response_stream(state, sid, decoded, stop, true)
 
-      # A streamed body is not kept by a response cache in this slice
-      # (spec 062 S3): `release_stream/3` gives its fill up.
       plan = get_in(state.streams, [sid, :response_stream]) ->
         begin_streamed_response(state, sid, decoded, plan)
 
-      # A response cache keeping this response holds its body as a body
-      # step does; it is stored where the held body ends (`keep_cached_response/4`).
-      rewrite != [] or spy_needs_body_buffering?(state, sid) or
-          Map.has_key?(Map.get(state.streams, sid, %{}), :cache_upstream_head) ->
+      rewrite != [] or spy_needs_body_buffering?(state, sid) ->
         begin_spy_buffering(state, sid, decoded, rewrite)
 
       true ->
@@ -3844,7 +3873,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       |> put_streamed_response_body(sid, spool, plan.recorded_type)
       |> send_data_with_flow_control(sid, out <> last, end_stream?)
 
-    if end_stream?, do: release_when_end_stream(state, sid, true), else: state
+    if end_stream?,
+      do: state |> finish_cache_fill(sid) |> release_when_end_stream(sid, true),
+      else: state
   end
 
   defp put_streamed_response_body(state, _sid, nil, _type), do: state
@@ -4088,12 +4119,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   defp finish_spy_buffering_with_trailers(state, sid, trailers_decoded) do
     case Map.get(state.streams, sid) do
       %{spy_buffering?: true} = entry ->
-        # A response cache keeps the trailers with the body.
-        entry =
-          if Map.has_key?(entry, :cache_upstream_head),
-            do: Map.put(entry, :cache_trailers, trailer_pairs(trailers_decoded)),
-            else: entry
-
         # Flush head + buffered body WITHOUT end_stream — END_STREAM rides
         # on the trailers HEADERS, after any window-queued DATA drains.
         state =
@@ -4109,7 +4134,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
         # A body step's answer released the stream: no trailers follow it.
         if Map.has_key?(state.streams, sid) do
-          state = capture_response_trailers_in_rec(state, sid, trailers_decoded)
+          state =
+            state
+            |> capture_response_trailers_in_rec(sid, trailers_decoded)
+            |> finish_cache_fill(sid)
+
           send_trailers_respecting_drain(state, sid, trailers_decoded)
         else
           state
@@ -4255,6 +4284,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       _ ->
         state = send_data_with_flow_control(state, sid, bytes, end_stream?)
         state = capture_response_data_in_rec(state, sid, bytes)
+        state = if end_stream?, do: finish_cache_fill(state, sid), else: state
         release_when_end_stream(state, sid, end_stream?)
     end
   end
@@ -4475,8 +4505,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # answer replaces the upstream's response.
     case if(overflowed?, do: nil, else: Runner.stop(stream_exchange(state, sid))) do
       nil ->
-        unless overflowed?, do: keep_cached_response(state, sid, entry, body_bin, end_stream?)
-
         send_spy_buffer(state, sid, entry, buffered_data_rev, overflowed?, end_stream?, {
           decoded,
           sent_bin,
@@ -4487,27 +4515,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         answer_response_stream(state, sid, entry.buffered_headers, stop, not end_stream?)
     end
   end
-
-  # The response a response cache waits for (spec 062 S3), stored once the
-  # upstream's body has ended within the hold: the head as it came, the
-  # body before the response steps and the trailers. Every other end of
-  # the stream gives the fill up (`release_stream/3`).
-  # The body has ended when the stream does or when its trailers come.
-  defp keep_cached_response(state, sid, %{cache_upstream_head: head} = entry, body, end_stream?)
-       when end_stream? or is_map_key(entry, :cache_trailers) do
-    for fill <- Runner.response_fills(stream_exchange(state, sid)) do
-      ResponseFill.store(fill, %{
-        status: head.status,
-        headers: head.headers,
-        body: body,
-        trailers: Map.get(entry, :cache_trailers, [])
-      })
-    end
-
-    :ok
-  end
-
-  defp keep_cached_response(_state, _sid, _entry, _body, _end_stream?), do: :ok
 
   defp send_spy_buffer(state, sid, entry, buffered_data_rev, overflowed?, end_stream?, {
          decoded,
@@ -4582,6 +4589,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
               state
           end
 
+        # The upstream's body is in the recording, whole: a response
+        # cache keeps it (its copy is the upstream's, A1).
+        state = if end_stream?, do: finish_cache_fill(state, sid), else: state
         release_when_end_stream(state, sid, end_stream?)
     end
   end
@@ -5268,7 +5278,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       )
 
     with_body? = answer_body?(h2_header_value(request_headers, ":method"), status)
-    served_body = if with_body?, do: served_body, else: <<>>
+    plan = answer_plan(stop, served_body, with_body?)
 
     h2_response_headers =
       [{":status", Integer.to_string(status)} | regular_headers] ++
@@ -5276,26 +5286,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
 
     case H2HpackCodecPair.encode(state.hpack, h2_response_headers) do
       {:ok, header_block, hpack} ->
-        state = %{state | hpack: hpack}
-
-        end_stream_on_headers? = served_body == <<>>
-
-        state =
-          send_inbound(state, headers_frames(state, sid, header_block, end_stream_on_headers?))
-
-        state =
-          if end_stream_on_headers? do
-            state
-          else
-            # Chunk the mock body into <= peer-max-frame-size DATA frames.
-            # Emitting the whole body as one frame violates RFC 7540 §4.2 for
-            # any mock larger than MAX_FRAME_SIZE (default 16384) → the client
-            # RSTs with FRAME_SIZE_ERROR. (Per-window flow control for very
-            # large mock bodies to a strict default-window client is a separate
-            # follow-up — it needs the synchronous mock-serve path to buffer +
-            # drain like the upstream path does.)
-            send_mock_body_framed(state, sid, served_body)
-          end
+        state = send_answer_head(%{state | hpack: hpack}, sid, header_block, plan)
 
         recorded_headers = restore_original_pseudos(request_headers, original_decoded)
 
@@ -5338,7 +5329,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         rec =
           rec
           |> Recording.capture_response_headers(h2_response_headers)
-          |> Recording.capture_response_data(body_bin)
+          |> capture_answer_body(body_bin)
+          |> Recording.capture_response_trailers(plan.trailers)
 
         entry =
           arm_body_floor(
@@ -5349,6 +5341,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
               ref: nil,
               claimed?: false,
               mock_served?: true,
+              held_bodies: plan.held,
               rec: rec,
               metadata: put_test_kind(metadata, :mock, Map.get(mock_test_meta || %{}, :test_id)),
               spy_info: spy_info,
@@ -5376,9 +5369,89 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         # If the inbound HEADERS already carried end_stream the request is
         # complete; release now. Otherwise wait for inbound end_stream
         # (handled in the DATA clause) to discard the request body cleanly.
-        if inbound_end_stream?, do: release_stream(state, sid), else: state
+        # A paced body releases the stream once it is sent
+        # (`release_when_end_stream/3`).
+        answer_served(state, sid, plan, inbound_end_stream?)
     end
   end
+
+  defp answer_served(state, sid, %{paced?: true} = plan, inbound_end_stream?) do
+    state = if inbound_end_stream?, do: mark_inbound_done(state, sid), else: state
+    pace_answer(state, sid, plan.body, plan.trailers)
+  end
+
+  defp answer_served(state, sid, _plan, true), do: release_stream(state, sid)
+  defp answer_served(state, _sid, _plan, false), do: state
+
+  # How an answer goes out: its body (none for a HEAD, 1xx, 204, 304), its
+  # trailers, the files it holds (a response cache's pinned body, a spool
+  # a body step wrote: the stream's, released with it) and whether it is
+  # paced. A response cache's hit (spec 062 S4), a body in a file or one
+  # with trailers goes out paced by the peer's window
+  # (`send_body_source/4`), the trailers after it; any other in one write.
+  defp answer_plan(stop, served_body, with_body?) do
+    held = [served_body, answer_body(stop)] |> Enum.filter(&Body.file?/1) |> Enum.uniq()
+    body = if with_body?, do: served_body, else: <<>>
+    trailers = if with_body?, do: answer_trailers(stop), else: []
+    cache_hit? = match?(%{answered_by: "cache"}, stop)
+    paced? = with_body? and (cache_hit? or not is_binary(body) or trailers != [])
+    %{held: held, body: body, trailers: trailers, paced?: paced?}
+  end
+
+  # The answer's HEADERS, and a body sent in one write: chunked into
+  # DATA frames of at most the peer's max frame size, since one frame for
+  # the whole body breaks RFC 7540 §4.2 for any mock larger than
+  # MAX_FRAME_SIZE (default 16384), and the client RSTs with
+  # FRAME_SIZE_ERROR. That write ignores the peer's window; a paced
+  # answer keeps to it (`pace_answer/4`).
+  defp send_answer_head(state, sid, header_block, plan) do
+    end_stream_on_headers? = not plan.paced? and plan.body == <<>>
+    state = send_inbound(state, headers_frames(state, sid, header_block, end_stream_on_headers?))
+
+    if end_stream_on_headers? or plan.paced?,
+      do: state,
+      else: send_mock_body_framed(state, sid, plan.body)
+  end
+
+  # An answer's body sent paced by the peer's window: the stream gets its
+  # send window (a mock's has none: it is written at once), the trailers
+  # wait behind the body (`maybe_emit_pending_trailers/2`).
+  defp pace_answer(state, sid, body, trailers) do
+    flow = %{
+      state.flow
+      | stream_send: Map.put(state.flow.stream_send, sid, state.flow.initial_window_size)
+    }
+
+    state = %{state | flow: flow}
+
+    state =
+      if trailers == [],
+        do: state,
+        else: %{state | pending_trailers: Map.put(state.pending_trailers, sid, trailers)}
+
+    send_body_source(state, sid, body, trailers == [])
+  end
+
+  defp mark_inbound_done(state, sid),
+    do: update_stream_entry(state, sid, &Map.put(&1, :inbound_done?, true))
+
+  defp answer_body(%{answer: %{body: body}}), do: body
+  defp answer_body(_stop), do: nil
+
+  defp answer_trailers(%{answer: %{} = answer}) do
+    for {name, value} <- Map.get(answer, :trailers) || [],
+        do: {String.downcase(to_string(name)), to_string(value)}
+  end
+
+  defp answer_trailers(_stop), do: []
+
+  # A body in a file is recorded as it is read; the recording's own
+  # capture bounds what it keeps.
+  defp capture_answer_body(rec, {:file, _path, _size} = body),
+    do: body |> Body.stream() |> Enum.reduce(rec, &Recording.capture_response_data(&2, &1))
+
+  defp capture_answer_body(rec, {:inline, bytes}), do: Recording.capture_response_data(rec, bytes)
+  defp capture_answer_body(rec, bytes), do: Recording.capture_response_data(rec, bytes)
 
   # `{metadata, status, headers, body_to_send, body_to_record}` for a
   # mock (`stop` nil) or a pipeline's stop (`Streaming.LocalAnswer`): an
@@ -5455,7 +5528,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # sent, which it does). None on a head without content (HEAD, 1xx, 204,
   # 304). Any `content-length` the mock's author or a step put on the
   # list went in `normalize_mock_headers/1`.
-  defp answer_length(true, body), do: [{"content-length", Integer.to_string(byte_size(body))}]
+  defp answer_length(true, body), do: [{"content-length", Integer.to_string(body_bytes(body))}]
   defp answer_length(false, _body), do: []
 
   # A pipeline answered the request or failed it with nothing to answer
@@ -5488,6 +5561,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # H1 door does (`H1PoolForwarder.resolve_mock_body/1`).
   defp mock_body_binary(nil), do: <<>>
   defp mock_body_binary(bin) when is_binary(bin), do: bin
+  # A response cache's hit: a body handle, sent paced (`pace_answer/4`).
+  defp mock_body_binary({:inline, bin}) when is_binary(bin), do: bin
+  defp mock_body_binary({:file, _path, _size} = body), do: body
 
   defp mock_body_binary({:stream_file, path, _size}) do
     case File.read(path) do
@@ -6085,9 +6161,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
       {:ok, %{mock_served?: true} = entry} ->
         # Mock already served on this stream — discard the request body
         # but keep acking flow control (above) so the client can finish.
-        # Release on end_stream so the synthetic exchange is recorded.
+        # Release on end_stream so the synthetic exchange is recorded; an
+        # answer still being sent paced is released when it is out.
         if end_stream? do
-          release_stream(state, sid)
+          if stream_fully_drained?(state, sid),
+            do: release_stream(state, sid),
+            else: mark_inbound_done(state, sid)
         else
           entry = progress_body_floor(entry, byte_size(payload), false)
           %{state | streams: Map.put(state.streams, sid, entry)}
@@ -9705,6 +9784,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp dispatch_to_inbound(state, sid, {:trailers, decoded}) do
+    state = finish_cache_fill(state, sid, trailer_pairs(decoded))
+
     # End-of-stream contract (see send_data_with_flow_control): must not
     # bypass window-queued response DATA — defer until the queue drains.
     send_trailers_respecting_drain(state, sid, decoded)
@@ -9906,7 +9987,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     # release-and-emit cycle so they land in `response_trailing_headers`
     # on the http_exchanges row. Skips silently if the stream is gone
     # (race with RST) or has no rec attached (mock-served stream).
-    state = capture_response_trailers_in_rec(state, sid, decoded)
+    state =
+      state
+      |> capture_response_trailers_in_rec(sid, decoded)
+      |> finish_cache_fill(sid)
 
     # End-of-stream contract (see send_data_with_flow_control): must not
     # bypass window-queued response DATA — defer until the queue drains.

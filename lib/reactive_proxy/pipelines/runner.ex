@@ -171,6 +171,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.Pipelines.Store.Delta
   alias ReactiveProxy.Pipelines.Store.Flight
   alias ReactiveProxy.Pipelines.Store.Limits, as: StoreLimits
+  alias ReactiveProxy.Pipelines.Store.ResponseFill
   alias ReactiveProxy.Pipelines.Targets
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Pipelines.UnresolvedVariableError
@@ -1268,7 +1269,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp cache_limits(%{} = limits) do
     for {key, value} <- limits,
         key = to_string(key),
-        key in ~w(max_entries max_value_bytes max_bytes max_body_bytes),
+        key in ~w(max_entries max_value_bytes max_bytes max_body_bytes spill_threshold_bytes),
         is_integer(value),
         into: %{},
         do: {key, value}
@@ -4522,9 +4523,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
       Store.count_bypass(target.tenant, target.ref)
       no_lookup(limit, cache, target)
     else
-      case Store.lookup(target.tenant, target.ref, target.key) do
-        {:ok, %{kind: :response} = entry} -> {{:hit, entry}, target}
-        _miss -> response_miss(limit, cache, request, target)
+      with {:ok, %{kind: :response} = entry} <-
+             Store.lookup(target.tenant, target.ref, target.key),
+           {:ok, entry} <- ResponseFill.pin(entry, target.tenant) do
+        {{:hit, entry}, target}
+      else
+        _miss_or_gone -> response_miss(limit, cache, request, target)
       end
     end
   end
@@ -4575,7 +4579,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
         {{:response_fill, response_fill(cache, target, {flight_key, leader}, nil)}, target}
 
       {:hit, entry} ->
-        {{:hit, entry}, target}
+        case ResponseFill.pin(entry, target.tenant) do
+          {:ok, entry} ->
+            {{:hit, entry}, target}
+
+          :gone ->
+            Store.count_bypass(target.tenant, target.ref)
+            {{:bypass, "aborted"}, target}
+        end
 
       :go ->
         Store.count_bypass(target.tenant, target.ref)
@@ -4643,8 +4654,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   # A stored response as an answer: its status, its headers as they came
-  # (their case kept) and its body, with `Age` (FR-032) and, when the
-  # container asks, `X-Cache-Status`.
+  # (their case kept), its body (a binary, or the file `ResponseFill.pin/2`
+  # linked for this hit, which the door streams and releases) and its
+  # trailers, with `Age` (FR-032) and, when the container asks,
+  # `X-Cache-Status`.
   defp hit_answer(%{value: value} = entry, cache) do
     headers = Enum.map(Map.get(value, "headers", []), fn [name, header] -> {name, header} end)
     age = [{"Age", Integer.to_string(Map.get(entry, :age_s, 0))}]
@@ -4654,6 +4667,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
       status: Map.fetch!(value, "status"),
       headers: drop_headers(headers, ["age", "x-cache-status"]) ++ age ++ status_header,
       body: Map.get(value, "body", <<>>),
+      trailers:
+        Enum.map(Map.get(value, "trailers", []), fn [name, trailer] -> {name, trailer} end),
       content_type: nil
     }
   end
@@ -6188,7 +6203,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
   @doc """
   Checks an answer a step returned (`{:respond, answer, extras}`): a status
   of 100..599, headers as `{name, value}` pairs (or a map) of a valid name
-  and a one-line value, a binary body, and an optional content type
+  and a one-line value, a body (a binary, or a `Pipelines.Body` handle: a
+  response cache's hit streams a file), and an optional content type
   (`ReactiveProxy.Plugin.check_content_type/1`). Returns the answer in the
   shape the codecs serve (`%{status, headers, body, content_type}`, headers
   a list), or `{:error, reason}`.
@@ -6200,7 +6216,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
     content_type = Map.get(answer, :content_type)
 
     with :ok <- check_headers(headers),
-         :ok <- if(is_binary(body), do: :ok, else: {:error, "the body is not a binary"}),
+         :ok <- if(Body.is_body(body), do: :ok, else: {:error, "the body is not a binary"}),
          :ok <-
            if(is_nil(content_type),
              do: :ok,

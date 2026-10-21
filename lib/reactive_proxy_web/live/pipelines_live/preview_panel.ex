@@ -1424,13 +1424,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   end
 
   defp output_row(name, prefix, values, written, record, recorded?) do
-    preview =
-      case Map.fetch(values, name) do
-        {:ok, value} -> format_value(value)
-        :error -> nil
-      end
-
-    recorded_text = if record && record.state == :ok, do: record.text
+    preview = preview_value(values, name)
+    recorded_text = recorded_text(record)
 
     %{
       name: name || "all",
@@ -1446,6 +1441,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           not same_value?(recorded_text, preview)
     }
   end
+
+  defp preview_value(values, name) do
+    case Map.fetch(values, name) do
+      {:ok, value} -> format_value(value)
+      :error -> nil
+    end
+  end
+
+  defp recorded_text(%{state: :ok, text: text}), do: text
+  defp recorded_text(_record), do: nil
 
   # Two shown values hold the same value: the same text, or the same JSON
   # (a script's object keeps its keys in the order written, the record

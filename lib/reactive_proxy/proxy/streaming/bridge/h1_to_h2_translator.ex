@@ -47,6 +47,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.StepOutcomes
+  alias ReactiveProxy.Pipelines.Store.ResponseFill
   alias ReactiveProxy.Proxy.AuthRenewal
   alias ReactiveProxy.Proxy.BodySpool
   alias ReactiveProxy.Proxy.HeldBytesBudget
@@ -359,6 +360,12 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
                 size: 0,
                 cap: SpyInjection.body_cap(tenant_id)
               },
+              # A response cache's copy of the upstream's body
+              # (`Pipelines.Store.ResponseFill`, spec 062 S4): opened at the
+              # response head, fed where the recording is
+              # (`capture_for_recording/2`), stored when the exchange
+              # finalizes `:complete` and given up on any other end.
+              cache_fill: nil,
               # Bridge body-assertion buffering (T103 post-T095 follow-up).
               # `nil` when not buffering; a `%{buf, size, cap, status,
               # h1_headers, head_sent?}` map while a
@@ -1260,24 +1267,18 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     |> Enum.reduce(%{state | renewal_hold: nil}, &handle_outbound_event(&2, &1))
   end
 
-  defp handle_outbound_event(state, {:headers, decoded_h2_headers, end_stream?}) do
-    {status, h1_headers} = HeaderTranslator.response_h2_to_h1(decoded_h2_headers)
-
-    if status in 100..199 and end_stream? do
-      # RFC 9113 §8.1: an interim (1xx) HEADERS frame must not carry
-      # END_STREAM. Falling through would write the 1xx head, leave
-      # `response_status` nil, and finalize as `:complete` — skipping the
-      # keep-alive veto while the forwarder waits for a next request the
-      # client (told `Connection: close` by the fallback 502) never sends.
-      Logger.warning(
-        "[H1ToH2Translator] interim #{status} HEADERS with END_STREAM; aborting stream"
-      )
-
-      do_abort_stream(state, {:protocol_violation, :interim_response_with_end_stream})
-    else
-      do_handle_response_headers(state, decoded_h2_headers, status, h1_headers, end_stream?)
-    end
+  # The holder delivers the upstream's trailers as an end-of-stream HEADERS
+  # without `:status` after the head: they are the trailers, not a second
+  # head (which would write a new status line into the body).
+  defp handle_outbound_event(%{response_h2_headers: [_ | _]} = state, {:headers, decoded, true})
+       when is_list(decoded) do
+    if List.keymember?(decoded, ":status", 0),
+      do: handle_response_head_event(state, decoded, true),
+      else: handle_outbound_event(state, {:trailers, decoded})
   end
+
+  defp handle_outbound_event(state, {:headers, decoded_h2_headers, end_stream?}),
+    do: handle_response_head_event(state, decoded_h2_headers, end_stream?)
 
   defp handle_outbound_event(%{spy_buffer: %{}} = state, {:data, bytes, end_stream?}) do
     handle_spy_buffer_data(state, bytes, end_stream?)
@@ -1426,6 +1427,25 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   defp handle_outbound_event(state, _other), do: state
 
+  defp handle_response_head_event(state, decoded_h2_headers, end_stream?) do
+    {status, h1_headers} = HeaderTranslator.response_h2_to_h1(decoded_h2_headers)
+
+    if status in 100..199 and end_stream? do
+      # RFC 9113 §8.1: an interim (1xx) HEADERS frame must not carry
+      # END_STREAM. Falling through would write the 1xx head, leave
+      # `response_status` nil, and finalize as `:complete` — skipping the
+      # keep-alive veto while the forwarder waits for a next request the
+      # client (told `Connection: close` by the fallback 502) never sends.
+      Logger.warning(
+        "[H1ToH2Translator] interim #{status} HEADERS with END_STREAM; aborting stream"
+      )
+
+      do_abort_stream(state, {:protocol_violation, :interim_response_with_end_stream})
+    else
+      do_handle_response_headers(state, decoded_h2_headers, status, h1_headers, end_stream?)
+    end
+  end
+
   defp track_upload_in_flight(state, nbytes) do
     in_flight = state.upload_in_flight + nbytes
 
@@ -1564,6 +1584,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     {h1_headers, state} = maybe_apply_response_transformations(state, status, h1_headers)
     status = written_status(state, status)
     state = %{state | response_h2_headers: decoded_h2_headers}
+    state = open_cache_fill(state, upstream_status, upstream_h1_headers)
 
     case Runner.stop(state.exchange) do
       nil ->
@@ -2826,6 +2847,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   defp capture_for_recording(state, <<>>), do: state
 
   defp capture_for_recording(state, bytes) do
+    state = %{state | cache_fill: ResponseFill.feed(state.cache_fill, bytes)}
     rb = state.recording_buffer
 
     cond do
@@ -3003,8 +3025,44 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   defp serialize_h1_headers(headers), do: HeaderTranslator.serialize(headers)
 
+  # The response a response cache waits for, kept as the upstream sent it
+  # (before the response steps). The final head only: an interim one is
+  # not the response.
+  defp open_cache_fill(state, status, _headers) when status in 100..199, do: state
+
+  defp open_cache_fill(state, status, headers) do
+    case Runner.response_fills(state.exchange) do
+      [] ->
+        state
+
+      fills ->
+        ResponseFill.discard(state.cache_fill, "aborted")
+        %{state | cache_fill: ResponseFill.open(fills, %{status: status, headers: headers})}
+    end
+  end
+
+  # A clean end stores the copy, with the upstream's trailers; an answer
+  # in place of the response, or any other end, gives it up.
+  defp settle_cache_fill(%{cache_fill: nil} = state, _reason), do: state
+
+  defp settle_cache_fill(state, :complete) when is_nil(state.pipeline_stop) do
+    trailers =
+      for {name, value} <- state.response_h2_trailers || [],
+          not String.starts_with?(to_string(name), ":"),
+          do: {name, value}
+
+    _ = state.cache_fill |> ResponseFill.trailers(trailers) |> ResponseFill.finalize()
+    %{state | cache_fill: nil}
+  end
+
+  defp settle_cache_fill(state, _reason) do
+    ResponseFill.discard(state.cache_fill, "aborted")
+    %{state | cache_fill: nil}
+  end
+
   defp finalize(state, reason) do
     {state, reason, summary_extra} = fail_unflushed_spy_buffer(state, reason)
+    state = settle_cache_fill(state, reason)
     state = answer_upstream_failure(state, reason)
 
     # If we're finalizing before any response head reached the wire (upstream

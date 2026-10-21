@@ -40,6 +40,7 @@ defmodule ReactiveProxy.Pipelines.Store do
 
   alias ReactiveProxy.Pipelines.Store.Limits
   alias ReactiveProxy.Pipelines.Store.Ops
+  alias ReactiveProxy.Pipelines.Store.ResponseFill
   alias ReactiveProxy.Pipelines.Store.Table
   alias ReactiveProxy.Pipelines.Store.Writer
 
@@ -87,13 +88,15 @@ defmodule ReactiveProxy.Pipelines.Store do
 
   @doc """
   The value of `key`: `{:ok, value, %{age_s: seconds}}` or `:miss`.
-  Counts a hit or a miss on the store's stats.
+  Counts a hit or a miss on the store's stats. A cached response whose
+  body is kept in a file shows the body as nil and its size as
+  `"body_bytes"` (`ResponseFill.plain/1`): the file is not read.
   """
   @spec get(tenant(), store_ref(), String.t(), keyword()) ::
           {:ok, term(), %{age_s: non_neg_integer()}} | :miss | {:error, :store_invalid_value}
   def get(tenant, store_ref, key, _opts \\ []) do
     case lookup(tenant, store_ref, key) do
-      {:ok, entry} -> {:ok, entry.value, %{age_s: entry.age_s}}
+      {:ok, entry} -> {:ok, ResponseFill.plain(entry.value), %{age_s: entry.age_s}}
       other -> other
     end
   end

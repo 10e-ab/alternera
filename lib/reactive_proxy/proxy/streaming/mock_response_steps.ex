@@ -8,7 +8,10 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
   The codecs that serve mocks (`H1PoolForwarder`, `H2HolderCodec`) hand over
   the mock response as they are about to send it: its status, its header
   list (framing headers already gone) and its whole body, after the
-  serve-time re-compression. The header phase runs first
+  serve-time re-compression; the body is a binary, or a `Pipelines.Body`
+  handle (a response cache's hit of a body kept in a file), which the body
+  steps get under the usual hold: within it the body is read and held,
+  past it they run without the body (`BodyRewrite.unheld/5`). The header phase runs first
   (`ResponsePipelineTransforms.apply_recorded/2`), then the body phase
   (`BodyRewrite.rewrite/6`) under the gates an upstream response passes:
   the tenant's `body_transformations_enabled`, a body to rewrite (not a
@@ -34,14 +37,18 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
 
   require Logger
 
+  alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.StepOutcomes
+  alias ReactiveProxy.Proxy.BodySpool
   alias ReactiveProxy.Proxy.ExchangeMetadata
   alias ReactiveProxy.Proxy.OriginalResponse
   alias ReactiveProxy.Proxy.Streaming.BodyRewrite
   alias ReactiveProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias ReactiveProxy.Proxy.Streaming.ExchangeHeads
   alias ReactiveProxy.Proxy.Streaming.ResponsePipelineTransforms
+
+  require Body
 
   @type headers :: [{String.t(), String.t()}]
 
@@ -58,7 +65,7 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
   @spec apply(map() | nil, headers(), binary() | term(), keyword()) ::
           {map() | nil, headers(), binary() | term()}
   def apply(%ExchangeMetadata{pipelines: [_ | _] = applied} = meta, headers, body, opts)
-      when is_binary(body) do
+      when Body.is_body(body) do
     {new_headers, outcomes, exchange} =
       ResponsePipelineTransforms.apply_recorded(headers, applied, exchange_of(meta))
 
@@ -105,7 +112,8 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
       pipelines ->
         case skip_reason(headers, body, opts) do
           nil ->
-            run_rewrite(meta, pipelines, headers, body, opts)
+            stream_file(meta, pipelines, headers, body, opts) ||
+              run_rewrite(meta, pipelines, headers, body, opts)
 
           # Nothing to check; only a Respond or Fail after a body step runs,
           # and the caller answers from the exchange's stop.
@@ -143,7 +151,7 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
     cond do
       # A response without a body has nothing to hold, whatever the
       # setting: its body steps are skipped, never refused.
-      Keyword.get(opts, :method) == "HEAD" or status in [204, 304] or body == <<>> ->
+      Keyword.get(opts, :method) == "HEAD" or status in [204, 304] or body_size(body) == 0 ->
         Unheld.no_body(:response)
 
       not ReactiveProxy.Settings.body_transformations_enabled?(Keyword.get(opts, :tenant_id)) ->
@@ -159,6 +167,117 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
         nil
     end
   end
+
+  # A body in a file past the hold (a response cache's hit, spec 062 S4,
+  # FR-039a) whose steps all stream goes through their filters, as the
+  # upstream's body would have: the output is spooled, and the codec sends
+  # the spool. A filter that fails leaves a stop, so the codec fails closed
+  # (nothing was sent yet). Nil when the body is within the hold or a step
+  # holds: the usual rewrite then holds it or runs without it.
+  defp stream_file(meta, pipelines, headers, {:file, _path, size} = body, opts) do
+    hold = BodyRewrite.hold_cap(pipelines, :response, Keyword.fetch!(opts, :cap))
+    content_type = header_value(headers, "content-type")
+    exchange = exchange_of(meta)
+
+    with true <- hold.cap != :infinity and size > hold.cap,
+         {:stream, plan} <-
+           BodyRewrite.stream_or_hold(
+             pipelines,
+             :response,
+             header_value(headers, "content-encoding"),
+             content_type,
+             exchange,
+             hold: hold
+           ) do
+      spool =
+        BodySpool.open(
+          exchange_id: "hit#{System.unique_integer([:positive])}",
+          side: "response",
+          threshold: BodySpool.threshold(meta, Keyword.get(opts, :tenant_id)),
+          tenant_id: Keyword.get(opts, :tenant_id),
+          content_type: content_type
+        )
+
+      case run_filters(plan, body, spool) do
+        {:ok, out, summaries} ->
+          outcomes = Runner.stream_outcomes(plan.outcomes, summaries)
+          type = plan.content_type || content_type
+
+          meta =
+            meta
+            |> record_outcome({:streamed, outcomes})
+            |> BodyRewrite.put_rewritten(:response, out, type)
+            |> put_exchange(plan.exchange)
+
+          headers =
+            headers
+            |> BodyRewrite.put_content_type(plan.content_type)
+            |> ExchangeHeads.apply(head_changes(exchange, plan.exchange),
+              lowercase_names: Keyword.get(opts, :lowercase_names, false)
+            )
+
+          {meta, headers, out}
+
+        {:error, failure} ->
+          {_outcomes, stop} = Runner.stream_failed(plan.outcomes, failure)
+          {meta, _termination} = BodyRewrite.record_stream_failure(meta, :response, plan, failure)
+          {put_exchange(meta, Map.put(exchange_of(meta) || %{}, :stop, stop)), headers, body}
+
+        # Nowhere to put the output: the usual rewrite runs without the body.
+        :spool_failed ->
+          nil
+      end
+    else
+      _held -> nil
+    end
+  end
+
+  defp stream_file(_meta, _pipelines, _headers, _body, _opts), do: nil
+
+  # The filters over the body, their output into `spool`. The runner's
+  # own results are bare 2-tuples, which a `with` would confuse with
+  # `{:error, failure}`: each is tagged (`tag/1`).
+  defp run_filters(plan, body, spool) do
+    with {:ok, first, filters} <- tag(Runner.stream_start(plan.filters)),
+         {:ok, spool} <- BodySpool.feed(spool, first),
+         {:ok, spool, filters} <- filter_pieces(Body.stream(body), spool, filters),
+         {:ok, last, summaries} <- tag(Runner.stream_finish(filters)),
+         {:ok, spool} <- BodySpool.feed(spool, last),
+         {:ok, out} <- BodySpool.to_body(spool) do
+      {:ok, out, summaries}
+    else
+      {:error, %{} = failure} ->
+        BodySpool.discard(spool)
+        {:error, failure}
+
+      spool_failed ->
+        BodySpool.discard(spool)
+
+        Logger.error(
+          "[MockResponseSteps] the streamed body steps' output could not be spooled: " <>
+            inspect(spool_failed)
+        )
+
+        :spool_failed
+    end
+  end
+
+  defp filter_pieces(pieces, spool, filters) do
+    Enum.reduce_while(pieces, {:ok, spool, filters}, fn piece, {:ok, spool, filters} ->
+      with {:ok, out, filters} <- tag(Runner.stream_chunk(filters, piece)),
+           {:ok, spool} <- BodySpool.feed(spool, out) do
+        {:cont, {:ok, spool, filters}}
+      else
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp tag({:error, _failure} = error), do: error
+  defp tag({out, rest}), do: {:ok, out, rest}
+
+  defp body_size(body) when is_binary(body), do: byte_size(body)
+  defp body_size(body), do: Body.size(body)
 
   defp run_rewrite(meta, pipelines, headers, body, opts) do
     encoding = header_value(headers, "content-encoding")

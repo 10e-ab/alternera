@@ -114,7 +114,8 @@ defmodule ReactiveProxy.H2TestClient do
   HEADERS (and always does for a HEAD), so it cannot send a head and then an
   empty END_STREAM DATA frame. `respond` gets each request's decoded headers
   and returns the frames to answer with, in order: `{:headers, headers,
-  end_stream?}` or `{:data, bytes, end_stream?}`. The upstream ACKs
+  end_stream?}`, `{:data, bytes, end_stream?}`, `{:rst_stream, code}` or
+  `:close` (the connection, as an upstream that goes away). The upstream ACKs
   SETTINGS and PING and ignores every other frame.
   """
   def start_raw_upstream(respond) when is_function(respond, 1) do
@@ -190,6 +191,14 @@ defmodule ReactiveProxy.H2TestClient do
       {:data, bytes, end_stream?}, hpack ->
         flags = if end_stream?, do: 0x1, else: 0x0
         :gen_tcp.send(sock, encode_frame(0x0, flags, sid, bytes))
+        hpack
+
+      {:rst_stream, code}, hpack ->
+        :gen_tcp.send(sock, encode_frame(0x3, 0, sid, <<code::32>>))
+        hpack
+
+      :close, hpack ->
+        :gen_tcp.close(sock)
         hpack
     end)
   end
