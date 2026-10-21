@@ -391,9 +391,6 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
     assert pipelines(tenant_id) == []
   end
 
-  # A profile is shaped like a real tenant's: each load request matches the
-  # pipeline of its route on the run's host, after the neighbours were
-  # tried; other hosts and other paths match nothing.
   # The pair differs only in the cache, also when one pipeline from an
   # earlier run is updated to the other's definition.
   test "upstream and response_cache differ only in the cache around the Upstream",
@@ -424,6 +421,9 @@ defmodule ReactiveProxy.Testing.PipelineProfilesTest do
     assert :ok = PipelineProfiles.remove_all(tenant_id)
   end
 
+  # A profile is shaped like a real tenant's: each load request matches the
+  # pipeline of its route on the run's host, after the neighbours were
+  # tried; other hosts and other paths match nothing.
   test "a request matches its route's pipeline on the run's host, never a neighbour",
        %{tenant_id: tenant_id} do
     assert {:ok, _ids} =
