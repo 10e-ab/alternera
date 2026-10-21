@@ -66,6 +66,16 @@ defmodule ReactiveProxyWeb.UserDocs.Generated.Plugins do
       `settings` hold a key the table does not list is refused. A list of objects tells its entries apart by
       one key, and the tables below it give the fields of each kind.
 
+      A section also holds containers, which name no plugin and take no
+      `settings`: a `choice` runs the first branch whose conditions hold, a
+      `try` catches its steps' failures (see [Choice and
+      try](pipelines.md#choice-and-try)), and a `cache` runs its steps on a
+      miss and replays what they did on a hit; with an Upstream as its only
+      step it caches the upstream's response (see [Cache
+      containers](caching-and-store.md#cache-containers)). A container is
+      stored with a `type` instead of a `plugin`, and the steps it holds are
+      the plugins below.
+
       """ <> Enum.map_join(ReactiveProxy.Plugins.shipped(), "\n", &section/1)
   end
 

@@ -160,6 +160,7 @@ A rate looked up once a minute, answered from the cache:
  "steps": [
    {"id": "fetch", "plugin": "request", "settings": {
      "url": "https://rates.example.com/latest?${query}",
+     "proxy_user_id": "<proxy user id>",
      "targets": [{"output": "body", "to": {"in": "vars", "name": "rate"}}]}}
  ]}
 ```
@@ -169,7 +170,8 @@ A whole answer kept per customer, with a Respond inside:
 ```json
 {"type": "cache", "id": "profile", "key": "${header.X-Customer}", "ttl": 300,
  "steps": [
-   {"id": "lookup", "plugin": "request", "settings": {"url": "https://crm.example.com/c/${var.customer}"}},
+   {"id": "lookup", "plugin": "request", "settings": {"url": "https://crm.example.com/c/${var.customer}",
+     "proxy_user_id": "<proxy user id>"}},
    {"id": "answer", "plugin": "respond", "settings": {"status": 200, "body": "${steps.lookup.body}"}}
  ]}
 ```
@@ -341,9 +343,11 @@ The [**Stores**](app:/pipelines?pipelines_tab=stores) tab of the
 Pipelines page lists the tenant's stores on the instance that serves the
 page: entries, memory, evictions, hits and misses per store, and the
 tenant's totals. Cache containers with entries of their own are listed
-apart, under the pipeline and container they belong to, with their
-bypasses. From there an admin can look
-up a key, delete one, clear a store, and set a store's lifetime, limits,
+apart, by the pipeline's id and version and the container's id, with
+their bypasses and the bytes their bodies take on disk; they are shown,
+not opened or cleared (a save that changes the pipeline's steps empties
+them). For a named store an admin can look
+up a key, delete one, clear the store, and set its lifetime, limits,
 description and **Secret** flag. **New store** creates a store by name,
 with any of those settings (blank ones keep the tenant's defaults); it
 opens empty, and a name that already exists is refused rather than
@@ -366,3 +370,133 @@ the pipeline calls.
 
 A cache container behaves the same way: each instance fills its own
 entries, and requests wait only for a fill on their own instance.
+
+## Complete examples
+
+Each example gives a pipeline's sections in their stored form, as the
+MCP tools, the JSON:API and an import take them (see
+[Pipelines and steps](pipelines.md#pipelines-and-steps)); the host
+pattern and the conditions are left out. A Request step's
+`proxy_user_id` names the proxy user its call is made as (see
+[The Request plugin](pipelines.md#the-request-plugin)).
+
+### A counter
+
+Counts the requests each client sends in an hour and tells the upstream
+the count in a header. Ten requests at once leave the counter ten higher.
+
+```json
+{"before": [
+   {"id": "count", "plugin": "store", "settings": {
+     "operation": "update", "store": "counters", "key": "hits:${client_ip}",
+     "mode": "increment", "by": 1, "create_if_missing": true, "initial": 0, "ttl": 3600,
+     "targets": [{"output": "value", "to": {"in": "vars", "name": "hits"}}]}},
+   {"id": "tell", "plugin": "rewrite", "settings": {"rewrites": [
+     {"type": "headers", "set": {"X-Request-Count": "${var.hits}"}}]}}],
+ "implementation": [{"id": "continue", "plugin": "continue"}],
+ "after": [],
+ "on_error": []}
+```
+
+The TTL is set when the key is created; later increments keep its
+expiry, so the count starts again an hour after the client's first
+request. The [**Stores**](app:/pipelines?pipelines_tab=stores) tab shows
+one key per client in `counters`.
+
+### A token store
+
+Fetches a partner's token once, keeps it in the store `tokens` for 50
+minutes and sends it with every request. A request that finds no token
+fetches one; the others read it. Mark `tokens` as **Secret** on the
+Stores tab so the token stays out of the records.
+
+```json
+{"before": [
+   {"type": "try", "id": "token",
+    "steps": [
+      {"id": "read", "plugin": "store", "settings": {
+        "operation": "get", "store": "tokens", "key": "partner",
+        "targets": [{"output": "value", "to": {"in": "vars", "name": "token"}}]}}],
+    "catches": [{"errors": ["store_key_not_found"], "then": "continue",
+      "steps": [
+        {"id": "login", "plugin": "request", "settings": {
+          "method": "POST", "url": "https://auth.partner.example/oauth/token",
+          "proxy_user_id": "<proxy user id>",
+          "targets": [{"output": "body", "to": {"in": "vars", "name": "login"}}]}},
+        {"id": "keep", "plugin": "store", "settings": {
+          "operation": "put", "store": "tokens", "key": "partner", "ttl": 3000,
+          "from": {"in": "vars", "name": "login", "path": "access_token"}}},
+        {"id": "use", "plugin": "store", "settings": {
+          "operation": "get", "store": "tokens", "key": "partner",
+          "targets": [{"output": "value", "to": {"in": "vars", "name": "token"}}]}}]}]},
+   {"id": "auth", "plugin": "rewrite", "settings": {"rewrites": [
+     {"type": "headers", "set": {"Authorization": "Bearer ${var.token}"}}]}}],
+ "implementation": [{"id": "continue", "plugin": "continue"}],
+ "after": [],
+ "on_error": []}
+```
+
+Requests that arrive together while the token is missing each fetch
+one. To fetch it once, put the Request step in a
+[cache container](#cache-containers) with the store `tokens` and a
+fixed key instead: the others wait for the first.
+
+### Invalidate on PUT
+
+Answers `GET /customers/<id>` from a lookup kept for five minutes, and
+drops that entry when the same customer is changed with a `PUT`, so the
+next GET looks the customer up again.
+
+```json
+{"before": [
+   {"type": "choice", "id": "by-method",
+    "branches": [
+      {"when": [{"type": "method", "operator": "equals", "value": "GET"}],
+       "steps": [
+         {"type": "cache", "id": "customer", "key": "${path}", "ttl": 300,
+          "steps": [
+            {"id": "lookup", "plugin": "request", "settings": {
+              "method": "GET", "url": "https://crm.example.com/api${path}",
+              "proxy_user_id": "<proxy user id>"}},
+            {"id": "answer", "plugin": "respond", "settings": {
+              "status": 200, "content_type": "application/json",
+              "body": "${steps.lookup.body}"}}]}]},
+      {"when": [{"type": "method", "operator": "equals", "value": "PUT"}],
+       "steps": [
+         {"id": "forget", "plugin": "store", "settings": {
+           "operation": "invalidate", "cache": "customer"}}]}]}],
+ "implementation": [{"id": "continue", "plugin": "continue"}],
+ "after": [],
+ "on_error": []}
+```
+
+The key is only `${path}`, so the GET and the PUT of one customer
+resolve the same key and the invalidate needs no **Inputs**. A key that
+holds `${method}` would take `"inputs": {"method": "GET"}`. The PUT goes
+on to the upstream.
+
+### A response cache with After
+
+Keeps the upstream's answers to `GET` for a minute and shapes each
+response in After, hit or miss: the internal `Server` header goes, a
+`Cache-Control` for the client is set, and the JSON field `internal` is
+removed from the body.
+
+```json
+{"before": [],
+ "implementation": [
+   {"type": "cache", "id": "responses", "ttl": 60, "response": {"status_header": true},
+    "steps": [{"id": "upstream", "plugin": "upstream"}]}],
+ "after": [
+   {"id": "headers", "plugin": "rewrite", "settings": {"rewrites": [
+     {"type": "headers", "remove": ["Server"], "set": {"Cache-Control": "public, max-age=60"}}]}},
+   {"id": "strip", "plugin": "transform", "settings": {"actions": [
+     {"action": "json_remove", "field": "internal"}]}}],
+ "on_error": []}
+```
+
+The stored copy is the upstream's response as it came, `Server` header
+and `internal` field included; After removes them again on every hit.
+The first response carries `X-Cache-Status: miss`, the next ones `hit`
+and an `Age`, and their recorded exchanges say the upstream was not
+called.

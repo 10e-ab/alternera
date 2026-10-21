@@ -2928,6 +2928,51 @@ response rules, `statuses`, `cache_authorized`, `allow_set_cookie`,
 `status_header`). A cache around Continue is refused (A2), as is a pivot
 in any other cache.
 
+A miss and the hit after it, at either door; the sections below name the
+functions:
+
+ifdef::env-github[]
+image::images/response-cache.svg[response cache miss and hit]
+endif::[]
+ifndef::env-github[]
+[mermaid, target=response-cache, format=svg]
+....
+sequenceDiagram
+    participant C as Client
+    participant D as Door<br/>(H1PoolForwarder, H2HolderCodec)
+    participant R as Runner
+    participant S as Store, Store.Flight
+    participant F as Store.ResponseFill
+    participant U as Upstream
+
+    Note over C,U: Miss
+    C->>D: GET /rates
+    D->>R: request side: Before, then finish_unanswered/3
+    R->>S: look_up_response/3: rules, key, Store.lookup/3
+    S-->>R: no entry: lead the flight
+    R-->>D: {:response_fill, fill} in the decisions
+    D->>U: request
+    U-->>D: response head
+    D->>R: record_pivot/3: check_response_fill/3
+    D->>F: open at the head (Recording.open_cache_fill)
+    loop each body piece
+        U-->>D: body
+        D-->>C: body, through After
+        D->>F: tee: memory, or a file past the spill threshold
+    end
+    D->>F: finish_cache_fill at the clean end
+    F->>S: Store.put/5 a :response entry, flight complete
+    Note over C,U: Hit
+    C->>D: GET /rates
+    D->>R: request side
+    R->>S: Store.lookup/3
+    S-->>R: :response entry, file body pinned
+    R-->>D: pipeline_result: respond, answered_by cache
+    D-->>C: stored head with Age, body streamed, trailers, through After
+    Note over D,U: the upstream is not called
+....
+endif::[]
+
 *The request side.* Where the cascade ends on such a pipeline and the
 upstream would be called (`finish_unanswered/3`), `look_up_response/3`
 applies the request rules (GET or HEAD; no `Authorization` unless
