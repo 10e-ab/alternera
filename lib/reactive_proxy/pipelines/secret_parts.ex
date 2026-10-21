@@ -77,20 +77,40 @@ defmodule ReactiveProxy.Pipelines.SecretParts do
   end
 
   @doc """
-  The parts a Request step's call carries stamped references in: its URL
-  when `url` (the step's URL template) names a secret, its headers when
-  one of `header_values` does, and its whole request when the calling
-  exchange already holds one (`exchange_parts`): the call's URL, headers
-  and body are built from that exchange.
-  """
-  @spec of_call(String.t() | nil, [String.t()], [atom()]) :: [atom()]
-  def of_call(url, header_values, exchange_parts) do
-    own =
-      if(secret_ref?(url), do: [:url], else: []) ++
-        if Enum.any?(header_values, &secret_ref?/1), do: [:request_headers], else: []
+  The parts a Request step's call carries stamped references in, from the
+  step's URL template `url`, its `header_values`, its body `source` (a
+  `Plugins.Location`, nil for no body) and the parts of the calling
+  exchange that hold one (`exchange_parts`):
 
-    inherited = if exchange_parts == [], do: [], else: @request_parts
-    Enum.uniq(exchange_parts ++ own ++ inherited)
+    * the URL when it names a secret, or holds a `${…}` template while the
+      exchange holds a reference anywhere;
+    * the headers the same way, by any of `header_values`;
+    * the body when `source` reads a part that holds one (`query` and
+      `path` read the URL, `vars` the variables), or a place this module
+      does not map to a part (a step output, an input, the context, the
+      error) while the exchange holds one anywhere. The body is the value
+      at `source` as it is, never a template: it holds a reference only if
+      that value does.
+
+  A `${…}` template may read the variables, a step output, an input, the
+  context, the error or the URL, and a value it substitutes is searched
+  by the templates after it (`HttpUtils.resolve_variables/2`), so a URL or
+  header template is taken to read every part. The exchange's other parts
+  go on as they are.
+  """
+  @spec of_call(String.t() | nil, [String.t()], map() | nil, [atom()]) :: [atom()]
+  def of_call(url, header_values, source, exchange_parts) do
+    held? = exchange_parts != []
+
+    parts = [
+      url: secret_ref?(url) or (held? and template?(url)),
+      request_headers:
+        Enum.any?(header_values, &secret_ref?/1) or
+          (held? and Enum.any?(header_values, &template?/1)),
+      request_body: source_holds?(source, exchange_parts)
+    ]
+
+    Enum.uniq((exchange_parts -- @request_parts) ++ for({part, true} <- parts, do: part))
   end
 
   # ── secret ─────────────────────────────────────────────────────────────
@@ -201,6 +221,36 @@ defmodule ReactiveProxy.Pipelines.SecretParts do
     do: String.contains?(text, "{{secret.") and TenantVars.refs(text).secret != []
 
   defp secret_ref?(_text), do: false
+
+  defp template?(text), do: is_binary(text) and String.contains?(text, "${")
+
+  # The part a Request step's body source reads (`Plugins.Location`), nil
+  # for one that holds no text a step wrote (the response status). A kind
+  # missing here (a step output, an input, the context, the error, a new
+  # kind) may hold a reference from any part.
+  @source_parts %{
+    query: :url,
+    path: :url,
+    request_headers: :request_headers,
+    request_body: :request_body,
+    response_headers: :response_headers,
+    response_body: :response_body,
+    vars: :variables,
+    response_status: nil
+  }
+
+  defp source_holds?(nil, _exchange_parts), do: false
+  defp source_holds?(_source, []), do: false
+
+  defp source_holds?(%{in: kind}, exchange_parts) do
+    case Map.fetch(@source_parts, kind) do
+      {:ok, nil} -> false
+      {:ok, part} -> part in exchange_parts
+      :error -> true
+    end
+  end
+
+  defp source_holds?(_source, _exchange_parts), do: true
 
   # A body step of no direction (a Call's callee section) may run on
   # either body: both are named.

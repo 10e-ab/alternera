@@ -20,6 +20,7 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
   alias ReactiveProxy.Accounts.ProxyUser
   alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.Body
+  alias ReactiveProxy.Pipelines.SecretParts
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.ForwardCall
   alias ReactiveProxy.Proxy.InternalHttpClient
@@ -896,9 +897,57 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
       refute_receive {:upstream_request, _}, 500
     end
 
+    # The parts a Request step names for a call that sends its caller's
+    # request body (`SecretParts.of_call/4`): the body is marked only when
+    # the caller's body holds a reference.
+    defp body_call_secrets(caller_parts),
+      do: SecretParts.of_call("http://x/a", [], %{in: :request_body, path: nil}, caller_parts)
+
+    test "with the spool broken, a caller's reference only in a header leaves its body whole",
+         ctx do
+      bytes = String.duplicate("h", 100_000)
+      body = source_file(ctx, bytes)
+      break_storage(ctx.scratch)
+
+      secrets = body_call_secrets([:request_headers])
+      refute :request_body in secrets
+
+      assert {{:ok, %{status: 200}}, _} =
+               via_call(ctx, "/header-only", %{
+                 method: "POST",
+                 body: body,
+                 secret_token: WireSecrets.new_token(),
+                 secrets: secrets
+               })
+
+      assert_receive {:upstream_request, upstream}, 5_000
+      [_head, sent] = :binary.split(upstream, "\r\n\r\n")
+      assert sent == bytes
+    end
+
+    test "with the spool broken, a caller's reference in its body still fails the call closed",
+         ctx do
+      create_variable(ctx.tenant.id, "TOKEN", "s3cr3t-value", secret: true)
+      token = WireSecrets.new_token()
+      bytes = String.duplicate("b", 100_000) <> WireSecrets.stamp("TOKEN", token)
+      body = source_file(ctx, bytes)
+      break_storage(ctx.scratch)
+
+      assert {{:ok, %{status: 502}}, _} =
+               via_call(ctx, "/body-ref", %{
+                 method: "POST",
+                 body: body,
+                 secret_token: token,
+                 secrets: body_call_secrets([:request_headers, :request_body])
+               })
+
+      refute_receive {:upstream_request, _}, 500
+    end
+
     # Over the tenant's cap the forward door does not read the call's body
-    # for references: it streams on as it came.
-    test "one over the tenant's cap goes on as it came", ctx do
+    # for references: a call without its caller's token carries none it
+    # could resolve, and its body streams on as it came.
+    test "one over the tenant's cap goes on as it came without the caller's token", ctx do
       cap = ReactiveProxy.Settings.get_body_inspect_max_bytes(ctx.tenant.id)
       ref = WireSecrets.stamp("TOKEN", WireSecrets.new_token())
       bytes = String.duplicate("o", cap + 1 - byte_size(ref)) <> ref
@@ -910,6 +959,46 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
       assert_receive {:upstream_request, upstream}, 5_000
       [_head, sent] = :binary.split(upstream, "\r\n\r\n")
       assert sent == bytes
+    end
+
+    test "one over the tenant's cap goes on as it came when its body carries no reference",
+         ctx do
+      cap = ReactiveProxy.Settings.get_body_inspect_max_bytes(ctx.tenant.id)
+      bytes = String.duplicate("o", cap + 1)
+      body = source_file(ctx, bytes)
+
+      assert {{:ok, %{status: 200}}, _} =
+               via_call(ctx, "/over-cap", %{
+                 method: "POST",
+                 body: body,
+                 secret_token: WireSecrets.new_token(),
+                 secrets: body_call_secrets([:request_headers])
+               })
+
+      assert_receive {:upstream_request, upstream}, 5_000
+      [_head, sent] = :binary.split(upstream, "\r\n\r\n")
+      assert sent == bytes
+    end
+
+    # A body that carries one and cannot be read for it fails the call
+    # closed: the reference never reaches the upstream unresolved.
+    test "one over the tenant's cap fails closed when its body carries a reference", ctx do
+      create_variable(ctx.tenant.id, "TOKEN", "s3cr3t-value", secret: true)
+      cap = ReactiveProxy.Settings.get_body_inspect_max_bytes(ctx.tenant.id)
+      token = WireSecrets.new_token()
+      ref = WireSecrets.stamp("TOKEN", token)
+      bytes = String.duplicate("o", cap + 1 - byte_size(ref)) <> ref
+      body = source_file(ctx, bytes)
+
+      assert {{:ok, %{status: 502}}, _} =
+               via_call(ctx, "/over-cap", %{
+                 method: "POST",
+                 body: body,
+                 secret_token: token,
+                 secrets: body_call_secrets([:request_body])
+               })
+
+      refute_receive {:upstream_request, _}, 500
     end
 
     # The file is the exchange's until its phase ends, so it is there while

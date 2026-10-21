@@ -338,7 +338,7 @@ defmodule ReactiveProxy.Proxy.ForwardCall do
         tracestate: Map.get(call, :tracestate),
         secret_token: Map.get(call, :secret_token),
         # The parts the call carries its caller's stamped references in
-        # (`Pipelines.SecretParts.of_call/3`): the call's exchange starts
+        # (`Pipelines.SecretParts.of_call/4`): the call's exchange starts
         # with them. A call that does not say (one not made by a Request
         # step) may carry them anywhere in its request.
         secrets: Map.get(call, :secrets, :unknown),

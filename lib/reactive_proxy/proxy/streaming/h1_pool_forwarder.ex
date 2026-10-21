@@ -1637,12 +1637,12 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # When no body step holds the body, it is read here, up to the cap, and
   # the references resolved where it is about to leave the proxy
   # (`BodyRewrite.resolve_secrets/4`); the recording keeps the body as it
-  # came (`:original_request_body`). A body over the cap, or in a coding
-  # the proxy cannot decode, streams on as it is. Every other request body
-  # streams on untouched: nothing the proxy holds is scanned for it. A body
-  # the step sent from its file (a client's body no step changed,
-  # `Plugins.Request`) holds no reference a step stamped, so what streams
-  # on past the cap loses nothing.
+  # came (`:original_request_body`). A body it cannot read for them (over
+  # the cap, in a coding the proxy cannot decode, a failed spool) fails the
+  # call closed when the call names its body among the parts carrying
+  # references (`stamped_call_body?/1`), and streams on as it is when it
+  # does not. Every other request body streams on untouched: nothing the
+  # proxy holds is scanned for it.
   defp resolve_forward_call_body(%{forward_call: %{}} = state, %{body_mode: mode} = parsed)
        when mode != :none do
     hold =
@@ -1667,41 +1667,22 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           {:ok, resolved} ->
             {:ok, state, put_rewritten_request_body(parsed, entity, resolved, nil)}
 
+          # Held, but in a coding the proxy cannot decode or that decodes
+          # past the cap.
           {:skip, reason} ->
-            Logger.warning(
-              "[H1PoolForwarder] a Request step's call body was not read for " <>
-                "secret references (#{reason}); sent as it came"
-            )
-
-            {:ok, state, parsed}
+            unread_call_body(state, parsed, reason)
 
           {:error, reason} ->
             fail_request_body_read(state, parsed, {:secret_reference, reason}, entity)
         end
 
-      {:over_hold, state, _reason} ->
-        {:ok, state, parsed}
+      # Over the cap, or the spool failed with every byte still in memory:
+      # what was read is back in `recv_buffer`.
+      {:over_hold, state, unheld} ->
+        unread_call_body(state, parsed, unheld.message)
 
-      # The spool failed with every byte still in memory: they are back in
-      # `recv_buffer`. A body that carries stamped references cannot go on
-      # unresolved, so the call fails closed; any other streams on as it
-      # came.
       {:skip, state, unheld} ->
-        if stamped_call_body?(state) do
-          Logger.error(
-            "[H1PoolForwarder] a Request step's call body carries secret references " <>
-              "and could not be read for them (#{unheld.reason}); the call fails closed"
-          )
-
-          fail_request_body_read(state, parsed, {:secret_reference, :spool_failed}, <<>>)
-        else
-          Logger.warning(
-            "[H1PoolForwarder] a Request step's call body was not read for " <>
-              "secret references (#{unheld.reason}); sent as it came"
-          )
-
-          {:ok, state, parsed}
-        end
+        unread_call_body(state, parsed, unheld.message)
 
       :failed ->
         :failed
@@ -1709,6 +1690,27 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp resolve_forward_call_body(state, parsed), do: {:ok, state, parsed}
+
+  # A call body the door could not read for references. One that carries
+  # stamped references cannot go on unresolved, so the call fails closed
+  # and nothing reaches the upstream; any other streams on as it came.
+  defp unread_call_body(state, parsed, reason) do
+    if stamped_call_body?(state) do
+      Logger.error(
+        "[H1PoolForwarder] a Request step's call body carries secret references " <>
+          "and could not be read for them (#{reason}); the call fails closed"
+      )
+
+      fail_request_body_read(state, parsed, {:secret_reference, reason}, <<>>)
+    else
+      Logger.warning(
+        "[H1PoolForwarder] a Request step's call body was not read for " <>
+          "secret references (#{reason}); sent as it came"
+      )
+
+      {:ok, state, parsed}
+    end
+  end
 
   # Whether a Request step's call body carries its caller's stamped
   # references: the call has its caller's token, and its body is among the
