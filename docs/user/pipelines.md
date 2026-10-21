@@ -3839,8 +3839,11 @@ saved pipeline nested among others they also run the pipelines outside
 it on that exchange, as the editor does: their
 [On error](#on-the-way-out) takes an error this pipeline's own leaves
 unanswered, and their response side runs [on the way
-out](#on-the-way-out). The variables those pipelines set are not put in
-for you, as the editor's [inputs](#inputs-from-other-pipelines) are.
+out](#on-the-way-out). They also start from what those pipelines set on
+the exchange, as the editor's [inputs](#inputs-from-other-pipelines)
+do: the variables, the values written to inner parameters and the
+context. A value you pass in `outer_values` or `context_values`
+replaces the recorded one of the same name.
 Above it, **Preview against:** names the exchange it runs on and offers
 the ones there are:
 
