@@ -123,7 +123,8 @@ defmodule ReactiveProxy.Pipelines.VarRefs do
 
   # A Lua source without its comments (`-- …` to the end of the line, and
   # `--[[ … ]]` with any number of `=`), so a variable a comment names is
-  # no read. Strings are kept whole: a `--` inside one is no comment.
+  # no read. Strings, quoted and long (`[[ … ]]`), are kept whole: a `--`
+  # inside one is no comment.
   defp without_comments(source), do: strip(source, []) |> IO.iodata_to_binary()
 
   defp strip(<<>>, acc), do: Enum.reverse(acc)
@@ -146,6 +147,26 @@ defmodule ReactiveProxy.Pipelines.VarRefs do
           [_comment, after_comment] -> strip(after_comment, ["\n" | acc])
           [_last] -> Enum.reverse(acc)
         end
+    end
+  end
+
+  # A long string (`[[ … ]]`, `[=[ … ]=]`) is kept whole too: a `--` inside
+  # one is no comment.
+  defp strip(<<"[", rest::binary>> = text, acc) do
+    case Regex.run(~r/\A(=*)\[/, rest) do
+      [open, level] ->
+        body = binary_part(rest, byte_size(open), byte_size(rest) - byte_size(open))
+
+        case :binary.split(body, "]" <> level <> "]") do
+          [string, after_string] ->
+            strip(after_string, ["]#{level}]", string, "[#{open}" | acc])
+
+          [_unclosed] ->
+            Enum.reverse([text | acc])
+        end
+
+      nil ->
+        strip(rest, ["[" | acc])
     end
   end
 
