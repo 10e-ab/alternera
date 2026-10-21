@@ -1129,8 +1129,6 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
     end
   end
 
-  # The variables a node reads itself: a step whole, a container's own
-  # conditions and settings without the nodes it holds.
   # A node and what it reads itself. An element that is not a node (a
   # section the shape checks have not yet refused) reads nothing.
   defp node_var_reads(node, path) when is_map(node),
@@ -1138,6 +1136,8 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
 
   defp node_var_reads(_other, path), do: {path, []}
 
+  # The variables a node reads itself: a step whole, a container's own
+  # conditions and settings without the nodes it holds.
   defp own_var_reads(node) when is_map(node) do
     own =
       case Node.type(node) do
