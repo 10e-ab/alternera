@@ -72,6 +72,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   alias ReactiveProxy.Compression
   alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.Pipelines.Body
+  alias ReactiveProxy.Pipelines.Store.ResponseFill
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.BodyTee
   alias ReactiveProxy.Proxy.CredentialRedaction
@@ -190,7 +191,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
               # decompression decide on. At emit the exchange's metadata
               # (`ctx.metadata.directives`) supersedes them, since a pipeline
               # decided by the request body applies after the head.
-              directives: %{}
+              directives: %{},
+              # A response cache's copy of the upstream's body
+              # (`Pipelines.Store.ResponseFill`, spec 062 S4), opened by the
+              # door at the response head: `capture_response_data/2` feeds
+              # it the payload as it came (before the capture-time
+              # decompression), `capture_response_trailers/2` the trailers.
+              # The door finalizes it where the body ended cleanly
+              # (`finish_cache_fill/1`); `replace_response/4` and `emit/2`
+              # discard what is left, so every other end gives it up.
+              response_cache_fill: nil
   end
 
   @typedoc "Connection-level context the codec passes at emit time."
@@ -600,7 +610,55 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   def capture_response_trailers(%Accumulator{} = acc, []), do: acc
 
   def capture_response_trailers(%Accumulator{} = acc, trailers) when is_list(trailers) do
-    %{acc | response_trailers: acc.response_trailers ++ trailers}
+    %{
+      acc
+      | response_trailers: acc.response_trailers ++ trailers,
+        response_cache_fill: ResponseFill.trailers(acc.response_cache_fill, trailers)
+    }
+  end
+
+  @doc """
+  Puts a response cache's fill (`Pipelines.Store.ResponseFill.open/2`) on
+  the accumulator: the response body captured from here on is kept for it
+  as well. A fill already there is discarded first; nil puts none.
+  """
+  @spec open_cache_fill(Accumulator.t(), ResponseFill.t() | nil) :: Accumulator.t()
+  def open_cache_fill(%Accumulator{} = acc, fill) do
+    ResponseFill.discard(acc.response_cache_fill, "aborted")
+    %{acc | response_cache_fill: fill}
+  end
+
+  @doc "Whether a response cache keeps a copy of this response's body."
+  @spec cache_fill?(Accumulator.t() | nil) :: boolean()
+  def cache_fill?(%Accumulator{response_cache_fill: fill}), do: ResponseFill.keeping?(fill)
+  def cache_fill?(_acc), do: false
+
+  @doc """
+  The response body ended cleanly: the response cache's copy is stored
+  (`ResponseFill.finalize/1`) and taken off the accumulator.
+  """
+  @spec finish_cache_fill(Accumulator.t()) :: Accumulator.t()
+  def finish_cache_fill(%Accumulator{response_cache_fill: nil} = acc), do: acc
+
+  def finish_cache_fill(%Accumulator{response_cache_fill: fill} = acc) do
+    _ = ResponseFill.finalize(fill)
+    %{acc | response_cache_fill: nil}
+  end
+
+  @doc "Adds trailers to the response cache's copy only (not to the recording)."
+  @spec cache_fill_trailers(Accumulator.t(), [{binary(), binary()}]) :: Accumulator.t()
+  def cache_fill_trailers(%Accumulator{} = acc, []), do: acc
+
+  def cache_fill_trailers(%Accumulator{} = acc, trailers),
+    do: %{acc | response_cache_fill: ResponseFill.trailers(acc.response_cache_fill, trailers)}
+
+  @doc "The response cache's copy is given up: `reason` is its bypass reason."
+  @spec discard_cache_fill(Accumulator.t(), String.t()) :: Accumulator.t()
+  def discard_cache_fill(%Accumulator{response_cache_fill: nil} = acc, _reason), do: acc
+
+  def discard_cache_fill(%Accumulator{response_cache_fill: fill} = acc, reason) do
+    ResponseFill.discard(fill, reason)
+    %{acc | response_cache_fill: nil}
   end
 
   @doc """
@@ -615,6 +673,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
           Accumulator.t()
   def replace_response(%Accumulator{} = acc, status, headers, body) do
     if acc.response_body_tee, do: BodyTee.discard(acc.response_body_tee)
+    acc = discard_cache_fill(acc, "aborted")
 
     %{
       acc
@@ -635,6 +694,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   def capture_response_data(%Accumulator{} = acc, <<>>), do: acc
 
   def capture_response_data(%Accumulator{} = acc, payload) when is_binary(payload) do
+    acc = %{acc | response_cache_fill: ResponseFill.feed(acc.response_cache_fill, payload)}
+
     # `response_wire_size` counts the raw (possibly compressed) payload bytes
     # on every path — it is the on-the-wire size `emit/2` reports, independent
     # of whether the tee stores raw or decoded bytes.
@@ -921,6 +982,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   """
   @spec emit(Accumulator.t(), ctx()) :: {:ok, map()} | :noop
   def emit(%Accumulator{} = acc, %{tenant_id: nil}) do
+    acc = discard_cache_fill(acc, "aborted")
     finish_response_decompressor(acc)
     :noop
   end
@@ -929,11 +991,16 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   # throughput telemetry, so a throwaway replay is fully invisible. Normal
   # traffic never sets this key (absent ⇒ record).
   def emit(%Accumulator{} = acc, %{record_exchange: false}) do
+    acc = discard_cache_fill(acc, "aborted")
     finish_response_decompressor(acc)
     :noop
   end
 
   def emit(%Accumulator{} = acc, ctx) when is_map(ctx) do
+    # A response cache's copy the door did not store by now is given up:
+    # the body did not end cleanly (`finish_cache_fill/1`).
+    acc = discard_cache_fill(acc, "aborted")
+
     # Release the streaming decompressor (zlib port / NIF resource) now that the
     # body is fully captured. (Abnormal paths that never reach emit rely on the
     # codec process's exit to reclaim it.)

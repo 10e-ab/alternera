@@ -22,6 +22,7 @@ defmodule ReactiveProxy.Mcp.StoreTools do
   alias ReactiveProxy.Mcp.ErrorLog
   alias ReactiveProxy.Pipelines.Store
   alias ReactiveProxy.Pipelines.Store.Limits
+  alias ReactiveProxy.Pipelines.Store.ResponseFill
   alias ReactiveProxy.Pipelines.StoreConfig
 
   @per_instance "Entries are kept in memory on this proxy instance only, and are lost when it restarts."
@@ -163,7 +164,10 @@ defmodule ReactiveProxy.Mcp.StoreTools do
           }
 
           {:ok,
-           if(secret?, do: Map.put(base, :secret, true), else: Map.put(base, :value, entry.value))}
+           if(secret?,
+             do: Map.put(base, :secret, true),
+             else: Map.put(base, :value, ResponseFill.plain(entry.value))
+           )}
 
         :miss ->
           {:ok,

@@ -1,44 +1,68 @@
 defmodule ReactiveProxy.Pipelines.Store.ResponseFill do
   @moduledoc """
-  Keeps an upstream response for a response cache (spec 062 S3): the door
-  calls `store/2` with the response as it came from the upstream (status,
-  headers in the case it had, the whole held body, trailers) once its
-  body has ended, for each fill the runner marked
-  (`Pipelines.Runner.response_fills/1`), and `Runner.abandon_response_fills/1`
-  on every other end.
+  Keeps an upstream response for a response cache (spec 062 S3, S4,
+  research R8, R9): a copy of the body taken beside the client's, never in
+  its way.
+
+  The door opens a fill at the response head for the fills the runner
+  marked (`open/2`, `Pipelines.Runner.response_fills/1`), with the head as
+  the upstream sent it (status, headers in their own case, before the
+  response steps). Each piece of the upstream's body, de-chunked but not
+  decompressed, goes in with `feed/2` after the door wrote it to the
+  client; trailers with `trailers/2`. When the body ended cleanly the door
+  calls `finalize/1`, which stores the response and completes the flight;
+  on every other end `discard/2`, which drops the copy and abandons the
+  flight, so its waiters run uncached. The doors carry the fill on the
+  recording accumulator (`Streaming.Recording`), which feeds it where it
+  captures the response body and discards what is left when it emits.
+
+  The copy is a `Proxy.BodyTee`: in memory up to the spill threshold (the
+  container's `limits.spill_threshold_bytes`, else the tenant's
+  `cache_spill_threshold_bytes`), past it in a file under
+  `{storage}/tenants/<tenant>/cache/`, mode 0600. The in-memory part claims
+  `Proxy.HeldBytesBudget` while the body streams; a refused claim sends the
+  copy to a file from the first byte. The copy is dropped the moment it
+  goes past the body limit (`limits.max_body_bytes`, else the tenant's
+  `cache_max_body_bytes`; the smaller of the two, Q11): its memory or file
+  is released at once and the flight abandoned while the client's stream
+  goes on (FR-038).
 
   The entry is a `:response` value of plain data:
-  `%{"status", "headers" => [[name, value]], "body", "trailers"}`. A body
-  over the cache's body limit (`limits.max_body_bytes`, else the tenant's
-  `cache_max_body_bytes`) or the store's value limit is not kept
-  (`:too_large`). Either way the flight ends: its waiters get the entry,
-  or run uncached.
-
-  In this slice the body is kept in memory, inline; a body the door
-  spooled to a file is read when it is within the limits. Keeping large
-  bodies on disk and serving them as a stream come with the streamed
-  bodies (S4). The trailers are stored but a hit does not send them yet
-  (`Runner`'s `hit_answer/2` answers with status, headers and body): a
-  hit of a response that had trailers comes without them until then.
+  `%{"status", "headers" => [[name, value]], "body", "trailers"}`. The
+  body is a binary, or `{:file, path, size}` for a spilled one, kept at
+  `tenants/<tenant>/cache/<hash of the store>/<n>.body`. The store
+  releases that file when the entry is replaced, evicted or deleted
+  (`Store.Writer`); `Store.Sweeper` removes every `tenants/*/cache` at
+  boot (D1). A hit reads the file through a hard link of its own
+  (`Pipelines.Body.link/1`), so an eviction during a long download does
+  not take the bytes away.
 
   The headers are kept without the ones that frame or belong to the
   upstream's connection (`Connection`, `Keep-Alive`, `Transfer-Encoding`,
   `Content-Length`, `TE`, `Trailer`, `Upgrade`, `Proxy-Connection`, and
   any `Connection` names): the body is kept decoded, and the door that
   serves a hit frames it itself, on HTTP/2 without connection headers.
-
-  A container's own `max_body_bytes` never raises the tenant's
-  `cache_max_body_bytes` (Q11): the smaller of the two applies.
   """
 
   require Logger
 
+  alias ReactiveProxy.BodyStorage
   alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.Store
   alias ReactiveProxy.Pipelines.Store.Flight
+  alias ReactiveProxy.Proxy.BodyTee
+  alias ReactiveProxy.Proxy.HeldBytesBudget
   alias ReactiveProxy.Settings
 
   require Body
+
+  @file_mode 0o600
+
+  defstruct [:fills, :head, :tee, :claim, :cap, :dir, trailers: [], dropped: nil]
+
+  @type t :: %__MODULE__{}
+
+  @type head :: %{status: 100..599, headers: [{String.t(), String.t()}]}
 
   @type response :: %{
           status: 100..599,
@@ -47,59 +71,333 @@ defmodule ReactiveProxy.Pipelines.Store.ResponseFill do
           trailers: [{String.t(), String.t()}]
         }
 
-  @doc "Stores `response` for `fill`: `:ok`, or `{:bypass, reason}` when it is not kept."
-  @spec store(map(), response()) :: :ok | {:bypass, String.t()}
-  def store(fill, response) do
-    size = body_size(response.body)
+  @doc """
+  A fill for the response whose head is `head`, or nil for no fills. All
+  `fills` (one per response cache the exchange passed) share the copy;
+  each is stored under its own limit.
+  """
+  @spec open([map()], head()) :: t() | nil
+  def open([], _head), do: nil
 
-    result =
-      if size > max_body_bytes(fill),
-        do: {:bypass, "too_large"},
-        else: put(fill, response)
+  def open([first | _] = fills, head) do
+    cap = fills |> Enum.map(&max_body_bytes/1) |> Enum.max()
+    threshold = fills |> Enum.map(&spill_threshold/1) |> Enum.min() |> min(cap)
+    dir = cache_dir(first.tenant)
 
-    finish(fill, result)
+    {threshold, claim} =
+      case HeldBytesBudget.claim(threshold) do
+        {:ok, claim} -> {threshold, claim}
+        {:error, :budget_exhausted} -> {0, nil}
+      end
+
+    %__MODULE__{
+      fills: fills,
+      head: head,
+      cap: cap,
+      dir: dir,
+      claim: claim,
+      tee:
+        BodyTee.init(
+          on_overflow: :spill_to_file,
+          threshold: threshold,
+          file_mode: @file_mode,
+          path: Path.join(dir, "fill-#{System.unique_integer([:positive])}.body")
+        )
+    }
+    |> make_dir(threshold)
   end
 
-  defp put(fill, response) do
+  # The spill file's directory, made when the copy may need it.
+  defp make_dir(%__MODULE__{} = fill, threshold) when threshold >= fill.cap, do: fill
+
+  defp make_dir(%__MODULE__{} = fill, _threshold) do
+    case File.mkdir_p(fill.dir) do
+      :ok ->
+        fill
+
+      {:error, reason} ->
+        Logger.error(
+          "Pipeline response cache: could not make #{fill.dir}: #{inspect(reason)}; " <>
+            "the response is not kept"
+        )
+
+        drop(fill, "aborted")
+    end
+  end
+
+  @doc "Adds a piece of the upstream's body. Past the body limit the copy is dropped."
+  @spec feed(t() | nil, iodata()) :: t() | nil
+  def feed(nil, _bytes), do: nil
+  def feed(%__MODULE__{dropped: reason} = fill, _bytes) when is_binary(reason), do: fill
+
+  def feed(%__MODULE__{} = fill, bytes) do
+    tee = BodyTee.capture(fill.tee, bytes)
+
+    if tee.total_size > fill.cap,
+      do: drop(%{fill | tee: tee}, "too_large"),
+      else: %{fill | tee: tee}
+  end
+
+  @doc "Adds the upstream's trailers."
+  @spec trailers(t() | nil, [{String.t(), String.t()}] | nil) :: t() | nil
+  def trailers(nil, _trailers), do: nil
+  def trailers(fill, nil), do: fill
+  def trailers(%__MODULE__{dropped: reason} = fill, _list) when is_binary(reason), do: fill
+  def trailers(%__MODULE__{} = fill, list), do: %{fill | trailers: fill.trailers ++ list}
+
+  @doc "Whether the copy is still being kept (not dropped)."
+  @spec keeping?(t() | nil) :: boolean()
+  def keeping?(%__MODULE__{dropped: nil}), do: true
+  def keeping?(_fill), do: false
+
+  @doc """
+  The body ended cleanly: stores the response for each fill and completes
+  its flight. `:ok`, or `{:bypass, reason}` when it was not kept.
+  """
+  @spec finalize(t() | nil) :: :ok | {:bypass, String.t()}
+  def finalize(nil), do: :ok
+  def finalize(%__MODULE__{dropped: reason}) when is_binary(reason), do: {:bypass, reason}
+
+  # The memory claim is given back once the body is stored: the store's
+  # own limits count it from there. It is given back in `after` so that a
+  # store that raises (a crashed writer, an unreadable spill file) never
+  # leaves the instance's held-bytes budget short until the process dies.
+  def finalize(%__MODULE__{} = fill) do
+    store_copy(fill)
+  after
+    HeldBytesBudget.release(fill.claim)
+  end
+
+  defp store_copy(fill) do
+    case BodyTee.finalize(fill.tee) do
+      {:inline, body, _size, false} ->
+        fill.fills |> Enum.map(&store_one(fill, &1, body, byte_size(body))) |> first_result()
+
+      {:file, path, size} ->
+        results = Enum.map(fill.fills, &store_one(fill, &1, {:file, path, size}, size))
+        remove_copy(path)
+        first_result(results)
+
+      other ->
+        Logger.error(
+          "Pipeline response cache: the copy of the body was lost (#{inspect(other)}); " <>
+            "the response is not kept"
+        )
+
+        Enum.each(fill.fills, &give_up/1)
+        {:bypass, "aborted"}
+    end
+  end
+
+  @doc """
+  The body did not end cleanly (the client went away, the upstream broke
+  off, a body step failed): the copy is dropped and the flights abandoned.
+  """
+  @spec discard(t() | nil, String.t()) :: :ok
+  def discard(nil, _reason), do: :ok
+  def discard(%__MODULE__{dropped: dropped}, _reason) when is_binary(dropped), do: :ok
+
+  def discard(%__MODULE__{} = fill, reason) do
+    _ = drop(fill, reason)
+    :ok
+  end
+
+  @doc """
+  Stores a response held whole (`store/2` for a body in hand): `:ok`, or
+  `{:bypass, reason}` when it is not kept.
+  """
+  @spec store(map(), response()) :: :ok | {:bypass, String.t()}
+  def store(fill, response) do
+    open = open([fill], %{status: response.status, headers: response.headers})
+
+    response.body
+    |> chunks()
+    |> Enum.reduce(open, &feed(&2, &1))
+    |> trailers(Map.get(response, :trailers) || [])
+    |> finalize()
+  end
+
+  defp chunks(body) when is_binary(body), do: [body]
+  defp chunks(body) when Body.is_body(body), do: Body.stream(body)
+  defp chunks(_none), do: []
+
+  @doc """
+  An entry's value as a step, a script or a tool sees it: a body kept in
+  a file is not read, it shows as nil with its size in `"body_bytes"`.
+  """
+  @spec plain(term()) :: term()
+  def plain(%{"body" => {:file, _path, size}} = value),
+    do: value |> Map.put("body", nil) |> Map.put("body_bytes", size)
+
+  def plain(value), do: value
+
+  @doc """
+  An entry a hit is about to serve, its file body (if it has one) behind a
+  hard link of the hit's own: an eviction or a replacement while the body
+  streams to the client removes only the store's name. The link is a held
+  file (`Proxy.BodySpool.held_file?/1`) in the tenant's body directory, so
+  the door releases it when the response is out (`Pipelines.Body.release/1`)
+  and `TempFileCleanup` takes one a crash left behind; reading it keeps it
+  fresh (`Pipelines.Body.stream/2`). `:gone` when the file went before the
+  link was made.
+  """
+  @spec pin(map(), String.t()) :: {:ok, map()} | :gone
+  def pin(%{value: %{"body" => {:file, path, size}} = value} = entry, tenant) do
+    link =
+      BodyStorage.generate_file_path(
+        "#{System.unique_integer([:positive])}-held-response",
+        tenant,
+        "",
+        "application/octet-stream"
+      )
+
+    case File.ln(path, link) do
+      :ok ->
+        {:ok, %{entry | value: %{value | "body" => {:file, link, size}}}}
+
+      {:error, reason} ->
+        Logger.warning(
+          "Pipeline response cache: the cached body #{path} could not be read: #{inspect(reason)}"
+        )
+
+        :gone
+    end
+  rescue
+    error ->
+      Logger.error("Pipeline response cache: could not pin a cached body: #{inspect(error)}")
+      :gone
+  end
+
+  def pin(entry, _tenant), do: {:ok, entry}
+
+  @doc "The directory a tenant's cached bodies spill to."
+  @spec cache_dir(String.t()) :: Path.t()
+  def cache_dir(tenant),
+    do: Path.join([BodyStorage.storage_root(), "tenants", to_string(tenant), "cache"])
+
+  # -- storing --------------------------------------------------------------
+
+  defp first_result(results), do: Enum.find(results, :ok, &(&1 != :ok))
+
+  defp store_one(fill, target, body, size) do
+    if size > max_body_bytes(target) do
+      finish(target, {:bypass, "too_large"})
+    else
+      case own_body(target, body) do
+        {:ok, kept} -> finish(target, put(target, fill, kept))
+        :error -> finish(target, {:bypass, "aborted"})
+      end
+    end
+  end
+
+  # A spilled body gets a name of its own under the store's directory (a
+  # hard link to the copy, which is removed after): each store releases
+  # its own file.
+  defp own_body(_target, body) when is_binary(body), do: {:ok, body}
+
+  defp own_body(target, {:file, path, size}) do
+    dir = Path.join(cache_dir(target.tenant), store_dir(target.ref))
+    dest = Path.join(dir, "#{System.unique_integer([:positive])}.body")
+
+    with :ok <- File.mkdir_p(dir),
+         :ok <- File.ln(path, dest) do
+      {:ok, {:file, dest, size}}
+    else
+      {:error, reason} ->
+        Logger.error(
+          "Pipeline response cache #{target.cache_id}: could not keep the body at #{dest}: " <>
+            inspect(reason)
+        )
+
+        :error
+    end
+  end
+
+  # The copy's own name, once each store has a link of its own. A file left
+  # behind lasts until the boot sweep of `tenants/*/cache`.
+  defp remove_copy(path) do
+    case File.rm(path) do
+      :ok ->
+        :ok
+
+      {:error, :enoent} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "Pipeline response cache: could not remove the copy #{path}: #{inspect(reason)}"
+        )
+    end
+  end
+
+  defp store_dir(ref) do
+    :sha256
+    |> :crypto.hash(:erlang.term_to_binary(ref))
+    |> Base.url_encode64(padding: false)
+    |> binary_part(0, 22)
+  end
+
+  defp put(target, fill, body) do
     value = %{
-      "status" => response.status,
-      "headers" => response.headers |> end_to_end() |> pairs(),
-      "body" => read(response.body),
-      "trailers" => pairs(Map.get(response, :trailers) || [])
+      "status" => fill.head.status,
+      "headers" => fill.head.headers |> end_to_end() |> pairs(),
+      "body" => body,
+      "trailers" => pairs(fill.trailers)
     }
 
     opts =
-      [kind: :response, overrides: fill.limits] ++
-        if(fill.ttl, do: [ttl: fill.ttl], else: [])
+      [kind: :response, overrides: target.limits] ++
+        if(target.ttl, do: [ttl: target.ttl], else: [])
 
-    case Store.put(fill.tenant, fill.ref, fill.key, value, opts) do
+    case Store.put(target.tenant, target.ref, target.key, value, opts) do
       :ok ->
         {:ok, value}
 
       {:error, :store_value_too_large} ->
+        Body.release(file_body(body))
         {:bypass, "too_large"}
 
       {:error, reason} ->
+        Body.release(file_body(body))
+
         Logger.error(
-          "Pipeline response cache #{fill.cache_id}: the response was not stored: #{inspect(reason)}"
+          "Pipeline response cache #{target.cache_id}: the response was not stored: #{inspect(reason)}"
         )
 
         {:bypass, "aborted"}
     end
   end
 
-  defp finish(fill, {:ok, value}) do
-    with {flight_key, leader} <- fill.flight,
+  defp file_body({:file, _path, _size} = body), do: body
+  defp file_body(_body), do: nil
+
+  defp finish(target, {:ok, value}) do
+    with {flight_key, leader} <- target.flight,
          do: Flight.complete(flight_key, leader, %{value: value, kind: :response, age_s: 0})
 
     :ok
   end
 
-  defp finish(fill, {:bypass, _reason} = bypass) do
-    with {flight_key, leader} <- fill.flight, do: Flight.abandon(flight_key, leader)
-    Store.count_bypass(fill.tenant, fill.ref)
+  defp finish(target, {:bypass, _reason} = bypass) do
+    give_up(target)
     bypass
   end
+
+  defp give_up(target) do
+    with {flight_key, leader} <- target.flight, do: Flight.abandon(flight_key, leader)
+    Store.count_bypass(target.tenant, target.ref)
+  end
+
+  # Drops the copy at once: its memory and file go, the flights are
+  # abandoned, and later pieces are not kept.
+  defp drop(%__MODULE__{} = fill, reason) do
+    if fill.tee, do: BodyTee.discard(fill.tee)
+    HeldBytesBudget.release(fill.claim)
+    Enum.each(fill.fills, &give_up/1)
+    %{fill | tee: nil, claim: nil, trailers: [], dropped: reason}
+  end
+
+  # -- limits ---------------------------------------------------------------
 
   defp max_body_bytes(fill) do
     tenant_cap = Settings.store_settings(fill.tenant).cache_max_body_bytes
@@ -110,13 +408,12 @@ defmodule ReactiveProxy.Pipelines.Store.ResponseFill do
     end
   end
 
-  defp body_size(body) when is_binary(body), do: byte_size(body)
-  defp body_size(body) when Body.is_body(body), do: Body.size(body)
-  defp body_size(_none), do: 0
-
-  defp read(body) when is_binary(body), do: body
-  defp read(body) when Body.is_body(body), do: Body.read(body)
-  defp read(_none), do: <<>>
+  defp spill_threshold(fill) do
+    case Map.get(fill.limits || %{}, "spill_threshold_bytes") do
+      limit when is_integer(limit) -> limit
+      _none -> Settings.store_settings(fill.tenant).cache_spill_threshold_bytes
+    end
+  end
 
   @hop_by_hop ~w(connection keep-alive transfer-encoding content-length te trailer upgrade proxy-connection)
 

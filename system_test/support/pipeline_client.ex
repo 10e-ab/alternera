@@ -20,7 +20,10 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
   written on its own; `chunked: true` sends an HTTP/1.1 body without a
   length. Responses are read whole (`read: :full`) or only
   hashed (`read: :hash`). `abort_after: n` closes the connection after `n`
-  body bytes went out; `stall: {n, ms}` pauses `ms` after `n` body bytes.
+  body bytes went out; `stall: {n, ms}` pauses `ms` after `n` body bytes;
+  `read_until: n` stops reading the response after `n` body bytes and
+  closes the connection (a client that goes away mid-download; the result
+  has `error: :read_cut`).
   The result always carries the timing of the head and of the first body
   byte, relative to the start (`*_ms`) and as `System.monotonic_time/1`
   milliseconds (`*_at`, comparable with `PipelineUpstream.timing/2`), for
@@ -497,7 +500,8 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
         hash: :crypto.hash_init(:sha256),
         started: started,
         request_bytes_sent: sent,
-        sent_done_at: System.monotonic_time(:millisecond)
+        sent_done_at: System.monotonic_time(:millisecond),
+        read_until: Keyword.get(opts, :read_until)
       })
 
     acc = absorb(early, ref, acc)
@@ -515,7 +519,7 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
         | body: if(is_list(acc.body), do: IO.iodata_to_binary(acc.body), else: nil),
           body_sha256: :crypto.hash_final(acc.hash)
       }
-      |> Map.drop([:hash, :started, :done?])
+      |> Map.drop([:hash, :started, :done?, :read_until])
 
     {result, conn}
   end
@@ -524,13 +528,21 @@ defmodule ReactiveProxy.SystemTest.PipelineClient do
     case Mint.HTTP.recv(conn, 0, @recv_timeout) do
       {:ok, conn, responses} ->
         acc = absorb(responses, ref, acc)
-        if acc.done?, do: {acc, conn}, else: read_loop(conn, ref, acc)
+
+        cond do
+          acc.done? -> {acc, conn}
+          cut?(acc) -> {%{acc | error: :read_cut, done?: true}, conn}
+          true -> read_loop(conn, ref, acc)
+        end
 
       {:error, conn, reason, responses} ->
         acc = absorb(responses, ref, acc)
         if acc.done?, do: {acc, conn}, else: {%{acc | error: reason, done?: true}, conn}
     end
   end
+
+  defp cut?(%{read_until: limit, body_bytes: bytes}) when is_integer(limit), do: bytes >= limit
+  defp cut?(_acc), do: false
 
   defp absorb(responses, ref, acc) do
     Enum.reduce(responses, acc, fn
