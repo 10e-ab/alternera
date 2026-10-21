@@ -4651,7 +4651,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     end
   end
 
-  # A response cache (around Upstream) keys on the host too by default.
+  # A response cache (around Upstream) keys on the origin too by default.
   defp default_cache_key(node) do
     if Flow.pivot_cache?(node),
       do: CacheKey.response_default(),

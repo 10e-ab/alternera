@@ -70,4 +70,37 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKeyTest do
     assert CacheKey.error(CacheKey.default()) == nil
     assert CacheKey.error(CacheKey.response_default()) == nil
   end
+
+  describe "the origin: ${scheme} and ${port}" do
+    defp origin(request), do: CacheKey.resolve("${scheme} ${host} ${port}", %{request: request})
+
+    test "read the request's own scheme and port" do
+      assert origin(%{scheme: "https", host: "h", port: 8443}) == {:ok, "https h 8443"}
+      assert origin(%{scheme: :http, host: "h", port: 10_007}) == {:ok, "http h 10007"}
+    end
+
+    test "a request without them reads its URL, then the scheme's default port" do
+      assert origin(%{host: "h", url: "https://h:9443/a"}) == {:ok, "https h 9443"}
+      assert origin(%{host: "h", url: "https://h/a"}) == {:ok, "https h 443"}
+      assert origin(%{host: "h", url: "/a"}) == {:ok, "http h 80"}
+      assert origin(%{scheme: "https", host: "h"}) == {:ok, "https h 443"}
+    end
+
+    test "the response default holds both: origins that differ in either make two keys" do
+      at = fn scheme, port ->
+        CacheKey.resolve(CacheKey.response_default(), %{
+          request: %{method: "GET", scheme: scheme, host: "localhost", port: port, path: "/fast"}
+        })
+      end
+
+      assert at.("http", 10_007) == {:ok, "GET http localhost 10007 /fast?"}
+      assert at.("http", 9999) != at.("http", 10_007)
+      assert at.("https", 10_007) != at.("http", 10_007)
+    end
+
+    test "are part of the grammar" do
+      assert CacheKey.error("${scheme}://${host}:${port}${path}") =~ "text between them"
+      assert CacheKey.error("${scheme}://${host}:${port}/${path}") == nil
+    end
+  end
 end

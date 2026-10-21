@@ -37,6 +37,8 @@ defmodule ReactiveProxy.SystemTest.PipelineCacheTest do
         called.
     11. A request with `Authorization` is not cached.
     12. `Accept-Encoding` makes an entry of its own (A4).
+    13. A Store step's invalidate naming the response cache removes the
+        entry of every `Accept-Encoding`: both are called again after it.
 
   Every request uses a path of its own as the key, so the matrix rows,
   which share the tenant's stores, never see each other's entries. The
@@ -178,6 +180,26 @@ defmodule ReactiveProxy.SystemTest.PipelineCacheTest do
     })
 
     H.create_pipeline!(ctx, "/rcache", "/rcache", %{
+      implementation: [
+        %{
+          "type" => "cache",
+          "id" => "rc",
+          "ttl" => 60,
+          "steps" => [H.upstream_step() |> Map.put("id", "up")]
+        }
+      ]
+    })
+
+    # The same, with a Store invalidate of its entry in Before when the
+    # request carries `x-rc-drop`. A prefix of its own: `/rcache` would
+    # match its paths too.
+    H.create_pipeline!(ctx, "/rdrop", "/rdrop", %{
+      before: [
+        H.choice([
+          {[%{"type" => "header", "name" => "x-rc-drop", "operator" => "exists"}],
+           [store(%{"operation" => "invalidate", "cache" => "rc", "inputs" => %{"method" => "GET"}})]}
+        ])
+      ],
       implementation: [
         %{
           "type" => "cache",
@@ -330,6 +352,30 @@ defmodule ReactiveProxy.SystemTest.PipelineCacheTest do
     PipelineMatrix.send!(ctx, path: path, test_id: test_id, headers: [{"accept-encoding", "identity"}])
     PipelineMatrix.send!(ctx, path: path, test_id: test_id, headers: [{"accept-encoding", "identity"}])
     assert upstream_calls(ctx, test_id) == 2
+  end
+
+  test "13. an invalidate removes the entry of every Accept-Encoding", ctx do
+    path = unique("/rdrop")
+    test_id = "rc-#{System.unique_integer([:positive])}"
+    identity = [{"accept-encoding", "identity"}]
+    send = fn headers -> PipelineMatrix.send!(ctx, path: path, test_id: test_id, headers: headers) end
+
+    # Both variants filled, then both answered from the cache.
+    for headers <- [[], identity, [], identity] do
+      response = send.(headers)
+      assert response.status == 200, "#{ctx.label}: #{response.status} #{inspect(response.error)}"
+    end
+
+    assert upstream_calls(ctx, test_id) == 2
+
+    # The invalidating request misses and fills the plain variant again;
+    # the identity variant is gone too, so it calls once more.
+    dropped = send.([{"x-rc-drop", "1"}])
+    assert dropped.status == 200, "#{ctx.label}: #{dropped.status} #{inspect(dropped.error)}"
+    assert upstream_calls(ctx, test_id) == 3
+
+    assert send.(identity).status == 200
+    assert upstream_calls(ctx, test_id) == 4, "#{ctx.label}: the identity entry survived"
   end
 
   test "9. without a wait, each miss calls; the entry is there after", ctx do

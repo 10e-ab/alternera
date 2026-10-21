@@ -484,7 +484,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     removed, variables, step outputs, a body they changed, a Respond or
     Return); a hit replays that without running them, as edits, so the
     exchange's own headers stay. Every key but steps is optional. The key
-    is a template of ${method}, ${path}, ${query}, ${host}, ${client_ip},
+    is a template of ${method}, ${path}, ${query}, ${host}, ${port},
+    ${scheme}, ${client_ip},
     ${header.<name>}, ${var.<name>}, ${steps.<id>.<output>},
     ${input.<name>}, ${path.<name>} and ${body} (which makes the cache wait
     for the body); a part that does not resolve (a variable no step set,
@@ -499,7 +500,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     to fill it. Its outputs: ${steps.<cache id>.status} (hit, miss or
     bypass), .key, .age (on a hit), .reason (on a bypass). A cache holds
     no continue. With upstream as its only step, alone in implementation
-    (or alone in a try there), it is a response cache: a GET or HEAD whose
+    (or alone in a try there), it is a response cache, keyed by default on
+    "${method} ${scheme} ${host} ${port} ${path}?${query}": a GET or HEAD whose
     key (with the request's Accept-Encoding added) holds a stored response
     is answered from it with Age, the upstream not called, and before and
     after still run; on a miss the upstream's response is kept, as it
@@ -511,7 +513,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     X-Cache-Status. Cache-Control, Vary and Expires are not read. Entries are per proxy instance, lost on
     restart. A Store step {"operation": "invalidate", "cache": "<cache
     id>", "inputs": {"path": "/rates/${var.cur}"}} removes the entry the
-    container would use with those parts in place of the request's.
+    container would use with those parts in place of the request's (of a
+    response cache, the entry of every Accept-Encoding).
     Branch, catch and cache conditions use the conditions below (no body conditions) plus
     {"type": "var", "name": "kind", "path": "<optional dot path inside it>", "operator": "#{ops(FlowCheck.var_operators())}", "value": "x"},
     {"type": "step", "id": "<an earlier step's id>", "output": "body", "key" | "path": "<optional>", "operator": ..., "value": ...}

@@ -54,6 +54,32 @@ defmodule ReactiveProxy.Pipelines.Store.Writer do
     {:reply, {:ok, Enum.count(keys, &remove(&1, :deleted))}, state}
   end
 
+  # The entries whose key starts with `prefix`: a response cache's
+  # Accept-Encoding variants of one key (`Store.delete_prefix/3`). A key
+  # stored by its hash is matched on its readable key.
+  def handle_call({:delete_prefix, tenant, store_ref, prefix}, _from, state) do
+    n = byte_size(prefix)
+
+    starts = fn k ->
+      {:andalso, {:>=, {:byte_size, k}, n}, {:==, {:binary_part, k, 0, n}, prefix}}
+    end
+
+    hashed =
+      {:andalso, {:>=, {:byte_size, :"$1"}, 7}, {:==, {:binary_part, :"$1", 0, 7}, "sha256:"}}
+
+    count =
+      Table.by_store()
+      |> :ets.select([
+        {{{tenant, store_ref, :_}, :"$1"}, [{:orelse, starts.(:"$1"), hashed}], [:"$1"]}
+      ])
+      |> Enum.filter(fn k ->
+        String.starts_with?(k, prefix) or readable_starts_with?({tenant, store_ref, k}, prefix)
+      end)
+      |> Enum.count(&remove({tenant, store_ref, &1}, :deleted))
+
+    {:reply, {:ok, count}, state}
+  end
+
   # A store that is gone for good (a cache container's entries of an old
   # pipeline version): its entries and its counters.
   def handle_call({:drop_store, tenant, store_ref}, _from, state) do
@@ -174,6 +200,16 @@ defmodule ReactiveProxy.Pipelines.Store.Writer do
   # `why` is `:evicted` (counted), `:expired`, `:replaced` or `:deleted`.
   # A replaced row's file is `write/6`'s to release: the new entry may
   # keep it.
+  defp readable_starts_with?(key, prefix) do
+    case :ets.lookup(Table.entries(), key) do
+      [{^key, entry, _read, _seq, _expires_at, _indexed}] ->
+        String.starts_with?(entry.readable_key, prefix)
+
+      [] ->
+        false
+    end
+  end
+
   defp remove({tenant, store_ref, _k} = key, why) do
     case :ets.take(Table.entries(), key) do
       [{^key, entry, _read, seq, _expires_at, _indexed}] ->

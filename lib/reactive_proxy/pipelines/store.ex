@@ -284,6 +284,22 @@ defmodule ReactiveProxy.Pipelines.Store do
   end
 
   @doc """
+  Removes every key that starts with `prefix`: `{:ok, count}`. A key
+  longer than 1 KiB, stored by its hash, is compared by its readable
+  first 4 KiB, as `entries/3` does. A response cache's invalidate uses
+  it to remove each Accept-Encoding variant of one key.
+  """
+  @spec delete_prefix(tenant(), store_ref(), String.t()) ::
+          {:ok, non_neg_integer()} | {:error, error()}
+  def delete_prefix(tenant, store_ref, prefix)
+      when is_binary(tenant) and is_binary(prefix) and prefix != "" do
+    with :ok <- valid_ref(store_ref),
+         do: call(tenant, {:delete_prefix, tenant, store_ref, prefix})
+  end
+
+  def delete_prefix(_tenant, _store_ref, _prefix), do: {:error, :store_invalid_value}
+
+  @doc """
   The keys of one store, oldest first. Options: `:limit` (default 100,
   at most 1000) and `:after`, the `next` cursor of a previous page.
   Each key: `key` (readable), `stored_key`, `kind`, `bytes`,

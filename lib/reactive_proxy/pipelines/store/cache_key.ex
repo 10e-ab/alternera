@@ -7,8 +7,10 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKey do
   bypasses (`key_unresolved`).
 
     * `${method}`, `${path}` (without the query), `${query}` (the query
-      string, `""` when there is none), `${host}` and `${client_ip}`:
-      the request as the walk stands;
+      string, `""` when there is none), `${host}` (without the port),
+      `${port}` (the port the request is addressed to, the scheme's
+      default when it names none), `${scheme}` (`http` or `https`) and
+      `${client_ip}`: the request as the walk stands;
     * `${header.<name>}`: a request header, any case; absent is
       unresolved (a header sent more than once reads its values joined
       with `", "`);
@@ -48,7 +50,7 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKey do
   @default "${method} ${path}?${query}"
   @placeholder ~r/\$\{([^}]*)\}/
   @name "[A-Za-z_][A-Za-z0-9_-]*"
-  @simple ~w(method path query host client_ip body)
+  @simple ~w(method path query host port scheme client_ip body)
   @dotted ~r/\A(header|var|steps|input|path|body)\.(.+)\z/s
   @named ~r/\A#{@name}/
   @step_named ~r/\A#{@name}\.#{@name}/
@@ -59,12 +61,14 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKey do
 
   @doc """
   The key a response cache (a cache around Upstream) uses when it sets
-  none: the default with the host, since one pipeline may match many
-  hosts (the forward proxy, a wildcard site) and each host's response is
-  its own.
+  none: the default with the origin (scheme, host and port), since one
+  pipeline may match many origins (the forward proxy, a wildcard site)
+  and each one's response is its own: `localhost:9999` and
+  `localhost:10007`, or `http` and `https` of one host, are different
+  servers. `GET https example.com 443 /rates?`.
   """
   @spec response_default() :: String.t()
-  def response_default, do: "${method} ${host} ${path}?${query}"
+  def response_default, do: "${method} ${scheme} ${host} ${port} ${path}?${query}"
 
   @doc """
   Why `template` is not a key, or nil: not text, empty, a placeholder
@@ -78,7 +82,7 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKey do
         "the key is empty"
 
       bad = Enum.find(placeholders(template), &(not known?(&1))) ->
-        "the key's ${#{bad}} is not one of method, path, query, host, client_ip, " <>
+        "the key's ${#{bad}} is not one of method, path, query, host, port, scheme, client_ip, " <>
           "header.<name>, var.<name>, steps.<id>.<output>, input.<name>, path.<name>, body"
 
       String.contains?(template, "{{secret.") ->
@@ -250,6 +254,8 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKey do
   defp value("client_ip", data), do: {:ok, HttpUtils.request_fact(:client_ip, request(data))}
   defp value("query", data), do: {:ok, query(request(data))}
   defp value("host", data), do: {:ok, to_string(Map.get(request(data), :host) || "")}
+  defp value("scheme", data), do: {:ok, scheme(request(data))}
+  defp value("port", data), do: {:ok, port(request(data))}
 
   defp value("body", data) do
     case body(data) do
@@ -273,6 +279,31 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKey do
   defp dotted("body", path, data), do: body_at(data, path)
 
   defp request(data), do: Map.get(data, :request) || %{}
+
+  defp scheme(request) do
+    case Map.get(request, :scheme) do
+      nil -> (url_part(request, :scheme) || "http") |> String.downcase()
+      scheme -> scheme |> to_string() |> String.downcase()
+    end
+  end
+
+  # A request names no port only when it is the scheme's default (the
+  # codecs fill it in, a preview's URL may leave it out): `http://h` and
+  # `http://h:80` are one origin and make one key.
+  defp port(request) do
+    case Map.get(request, :port) || url_part(request, :port) do
+      port when is_integer(port) -> Integer.to_string(port)
+      port when is_binary(port) and port != "" -> port
+      _none -> if scheme(request) == "https", do: "443", else: "80"
+    end
+  end
+
+  defp url_part(request, part) do
+    case Map.get(request, :url) do
+      url when is_binary(url) -> Map.get(URI.parse(url), part)
+      _none -> nil
+    end
+  end
 
   defp query(request) do
     case Map.get(request, :query_string) do

@@ -480,15 +480,25 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   # The pipeline's cache containers by id, for the Store steps that
-  # invalidate one (`with_cache_target/2`).
+  # invalidate one (`with_cache_target/2`). A response cache (a cache
+  # around the Upstream step) keys its entries as `response_cache/3` and
+  # `response_key/5` do: its own default key, and an Accept-Encoding
+  # variant per entry (`response?`).
   defp cache_containers(lists) when is_map(lists) do
     for {node, _path} <- Node.flatten(stored_nodes(lists), ""),
         is_map(node) and Node.type(node) == :cache,
         id = Node.id(node),
-        into: %{},
-        do:
-          {id,
-           %{key: node_get(node, "key") || CacheKey.default(), store: node_get(node, "store")}}
+        into: %{} do
+      response? = Flow.pivot_cache?(node)
+      default = if response?, do: CacheKey.response_default(), else: CacheKey.default()
+
+      {id,
+       %{
+         key: node_get(node, "key") || default,
+         store: node_get(node, "store"),
+         response?: response?
+       }}
+    end
   end
 
   # A Store step's invalidate names a container of its own pipeline: it
@@ -503,7 +513,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
           nil
 
         %{store: store} = container when is_binary(store) and store != "" ->
-          %{key: container.key, ref: {:named, store}}
+          %{key: container.key, ref: {:named, store}, response?: container.response?}
 
         container ->
           case Map.get(identity, :pipeline_id) do
@@ -513,7 +523,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
             pipeline ->
               %{
                 key: container.key,
-                ref: {:private, to_string(pipeline), Map.get(identity, :cache_version, "0"), id}
+                ref: {:private, to_string(pipeline), Map.get(identity, :cache_version, "0"), id},
+                response?: container.response?
               }
           end
       end
@@ -4500,7 +4511,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   # The key, with the request's `Accept-Encoding` after it (A4): a body
   # kept compressed never reaches a client that did not ask for it. A
-  # line break, which no header value holds, keeps the two apart.
+  # line break, which no header value holds, keeps the two apart; a Store
+  # step's invalidate removes every variant by the part before it
+  # (`Plugins.Store`).
   defp response_key(cache, request, ex, last, tenant) do
     data = %{
       request: Map.drop(request, [:pipeline_vars, :pipeline_state, :pipeline_result]),

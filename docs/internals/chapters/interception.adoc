@@ -2802,7 +2802,8 @@ as a choice after a body step is, and its head-only steps are
 `stranded`.
 
 *The key.* `Store.CacheKey` resolves the key with a grammar of its own
-(`${query}`, `${header.<name>}` beside the request facts, variables,
+(`${query}`, `${host}`, `${port}`, `${scheme}`, `${header.<name>}`
+beside the request facts, variables,
 step outputs, inputs, path values and the body). Unlike a template, a
 placeholder that is absent does not become `""`: the key is
 `:unresolved` and the container bypasses with `key_unresolved` (Q1).
@@ -2890,7 +2891,14 @@ container of its pipeline. `prepare/2` gives it the container's key
 template and store ref (`cache_target` in its options); the step
 resolves the key on its own exchange with its `inputs` in place of the
 placeholders they name (`CacheKey.resolve/3`) and deletes the entry. In
-a dry run it only looks.
+a dry run it only looks. A response cache (`Flow.pivot_cache?/1`) is
+marked `response?` there and keyed by `CacheKey.response_default/0`
+when it sets no key, as the lookup keys it: the step resolves the key
+with the line break the lookup puts before the `Accept-Encoding`, and
+`Store.delete_prefix/3` removes every entry that starts with it, one
+per encoding a client asked with. The writer selects the candidates
+with a match spec on `binary_part/3`; a key stored by its hash (over
+1 KiB) is compared on its readable first 4 KiB.
 
 [[response-cache]]
 ==== The response cache
@@ -2907,8 +2915,10 @@ in any other cache.
 upstream would be called (`finish_unanswered/3`), `look_up_response/3`
 applies the request rules (GET or HEAD; no `Authorization` unless
 `cache_authorized`), resolves the key (without one of its own,
-`CacheKey.response_default/0`, which adds `${host}` to the container's
-default: a pipeline may match many hosts) with the request's normalised
+`CacheKey.response_default/0`,
+`${method} ${scheme} ${host} ${port} ${path}?${query}`: a pipeline may
+match many origins, and `localhost:9999` and `localhost:10007` are two
+servers; `${port}` is the scheme's default when the request names none) with the request's normalised
 `Accept-Encoding` after a line break (A4: lower case, spaces dropped,
 sorted), applies `skip_lookup_when` and looks the key up:
 
