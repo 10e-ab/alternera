@@ -855,6 +855,22 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
       refute upstream =~ token
     end
 
+    # A spool that cannot spill fails with every byte it read still in
+    # memory: they go back, and the body goes on as it came.
+    test "one whose spool fails goes on as it came", ctx do
+      ref = WireSecrets.stamp("TOKEN", WireSecrets.new_token())
+      bytes = String.duplicate("s", 100_000) <> ref
+      body = source_file(ctx, bytes)
+      break_storage(ctx.scratch)
+
+      assert {{:ok, %{status: 200}}, _} =
+               via_call(ctx, "/spool-failed", %{method: "POST", body: body})
+
+      assert_receive {:upstream_request, upstream}, 5_000
+      [_head, sent] = :binary.split(upstream, "\r\n\r\n")
+      assert sent == bytes
+    end
+
     # Over the tenant's cap the forward door does not read the call's body
     # for references: it streams on as it came.
     test "one over the tenant's cap goes on as it came", ctx do

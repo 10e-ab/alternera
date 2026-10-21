@@ -2857,7 +2857,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
       :error ->
         candidates = pipelines |> Enum.take(acc.failing + 1) |> Enum.reverse()
-        handled = handle_error(candidates, acc.value, phase, acc.body, acc.ex)
+        body_opts = Map.take(acc, [:unheld, :bodiless?, :refused, :cap])
+        handled = handle_error(candidates, acc.value, phase, acc.body, acc.ex, body_opts)
         result = %{result | outcomes: add_handler_outcomes(acc.per, pipelines, handled)}
 
         case handled.summary do
@@ -3138,7 +3139,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
     items = failed ++ rest
     candidates = Enum.map(items, &elem(&1, 0))
     current = if st.phase == :response, do: st.msg, else: st.body
-    handled = handle_error(candidates, error, st.phase, current, st.ex)
+    handled = handle_error(candidates, error, st.phase, current, st.ex, st.opts)
 
     st =
       Enum.reduce(handled.outcomes_by_handler, st, fn {handler_id, outcomes}, acc ->
@@ -3494,6 +3495,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
   inner pipeline's On error can hand an outer one what it worked out (an
   API's own status and codes for a shared error answer).
 
+  In a body phase run for a body not held, `body_opts` are the phase's
+  (`run_body/6`'s `unheld:`, `bodiless:`, `refused:` and `cap:`, as
+  `:unheld`, `:bodiless?`, `:refused` and `:cap`): a handler's body steps
+  are skipped, run or refused as the flow's are, and whether a handler
+  refuses is its own pipeline's `over_limit` (`refuses_unheld?/1`). A
+  refused step fails the handler, so its error goes on outward.
+
   When none answers the last error fails the exchange closed. Returns
   `%{summary, outcomes_by_handler, handlers, handled_by}`: `summary` is the
   stop the codec acts on (`status: :respond` with the answer, or `:error`
@@ -3502,8 +3510,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
   ran; `handlers` every pipeline whose On error ran; `handled_by` the one
   that answered, nil when none did.
   """
-  @spec handle_error([map()], Error.t(), phase(), term(), exchange()) :: map()
-  def handle_error(candidates, %Error{} = error, phase, current, exchange) do
+  @spec handle_error([map()], Error.t(), phase(), term(), exchange(), map()) :: map()
+  def handle_error(candidates, %Error{} = error, phase, current, exchange, body_opts \\ %{}) do
     direction = if phase in [:request, :request_body], do: :request, else: :response
 
     start = %{error: error, by_handler: [], handlers: [], current: current, exchange: exchange}
@@ -3511,7 +3519,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
     candidates
     |> Enum.filter(&(on_error_nodes(&1, direction) != []))
     |> Enum.reduce_while(start, fn handler, acc ->
-      case run_on_error(handler, acc.error, phase, direction, acc.current, acc.exchange) do
+      case run_on_error(
+             handler,
+             acc.error,
+             phase,
+             {direction, body_opts},
+             acc.current,
+             acc.exchange
+           ) do
         {:respond, summary, outcomes} ->
           {:halt,
            %{
@@ -3576,7 +3591,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # `{:error, error, outcomes, vars}`: the error the next handler gets (its
   # own, with `cause`, when it failed) and the variables as the handler left
   # them.
-  defp run_on_error(handler, error, phase, direction, current, exchange) do
+  defp run_on_error(handler, error, phase, {direction, body_opts}, current, exchange) do
     exchange = normalize_exchange(exchange)
     budget_key = {pipeline_id(handler), :on_error}
 
@@ -3584,6 +3599,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       handler
       |> new_frame(phase, :on_error, %{exchange | error: error})
       |> Map.merge(%{handler?: true, budget_key: budget_key})
+      |> Map.merge(handler_body_opts(handler, body_opts))
       |> put_current(phase, current)
 
     {status, value, frame} = walk(on_error_nodes(handler, direction), frame)
@@ -3623,6 +3639,16 @@ defmodule ReactiveProxy.Pipelines.Runner do
         {:error, error, outcomes, frame_vars(frame)}
     end
   end
+
+  # The body phase's options for a handler's frame. The refusal's
+  # `pipelines` name the flows that refuse; a handler refuses when its own
+  # pipeline does, whether or not its flow holds the body.
+  defp handler_body_opts(handler, %{refused: %{} = refused} = body_opts) do
+    ids = if refuses_unheld?(handler), do: [pipeline_id(handler)], else: []
+    %{body_opts | refused: %{refused | pipelines: ids}}
+  end
+
+  defp handler_body_opts(_handler, body_opts), do: body_opts
 
   defp error_summary(error, handled_by) do
     %{

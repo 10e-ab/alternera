@@ -786,6 +786,11 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
 
   # `always?`: the phase runs even when no pipeline refuses and no step
   # must run (`refused/5`, whose callers act on its exchange).
+  #
+  # The refusal goes with the phase whenever it runs, its `pipelines` the
+  # flows that refuse and hold the body (none, when no flow does): an error
+  # a step raises still reaches On error, and a handler refuses by its own
+  # pipeline's `over_limit` (`Runner.handle_error/6`).
   defp refuse_unheld(pipelines, side, %Unheld{} = unheld, content_type, exchange, always?) do
     phase = phase(side)
 
@@ -795,30 +800,28 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
           Runner.holding_body_steps?([pipeline], phase),
           do: Runner.pipeline_id(pipeline)
 
+    refused = [
+      unheld: unheld.reason,
+      refused: %{
+        type: Unheld.error_type(unheld),
+        message: unheld.message,
+        status: Unheld.status(unheld, side),
+        pipelines: ids
+      }
+    ]
+
     cond do
       ids != [] ->
-        result =
-          Runner.run_body(pipelines, phase, <<>>, content_type, exchange,
-            unheld: unheld.reason,
-            refused: %{
-              type: Unheld.error_type(unheld),
-              message: unheld.message,
-              status: Unheld.status(unheld, side),
-              pipelines: ids
-            }
-          )
-
+        result = Runner.run_body(pipelines, phase, <<>>, content_type, exchange, refused)
         log_refusal(result.exchange, side, unheld)
         {:unchanged, result.outcomes, result.exchange}
 
       always? ->
-        result =
-          Runner.run_body(pipelines, phase, <<>>, content_type, exchange, unheld: unheld.reason)
-
+        result = Runner.run_body(pipelines, phase, <<>>, content_type, exchange, refused)
         {:unchanged, result.outcomes, result.exchange}
 
       true ->
-        run_without_body(pipelines, side, unheld.reason, content_type, exchange, [])
+        run_without_body(pipelines, side, unheld.reason, content_type, exchange, refused)
     end
   end
 
@@ -853,7 +856,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
           <<>>,
           content_type,
           exchange,
-          [unheld: reason] ++ opts
+          Keyword.put_new(opts, :unheld, reason)
         )
 
       {:unchanged, result.outcomes, result.exchange}

@@ -2483,7 +2483,9 @@ references as any client's text and resolves them at its own upstream
 write with its parent's token; with no body step to hold the call's body,
 `H1PoolForwarder.resolve_forward_call_body/2` reads it up to the cap and
 resolves it through `BodyRewrite.resolve_secrets/5`, keeping the
-original for the recording. A body over the cap streams on as it came; a
+original for the recording. A body over the cap streams on as it came,
+and so does one whose spool fails with every byte still in memory (the
+bytes go back to the receive buffer, logged at warning); a
 body the step sent from its file is the client's, which no step stamped,
 so it loses nothing there. The form decides the value: in a header the
 value as it is, refused with a CR, LF or NUL (a header is never dropped
@@ -3359,7 +3361,19 @@ body transformations are off is never refused. The kinds:
   message naming the reason (`Unheld`'s `message`: the cap or limit in
   bytes where the codec passes the hold, the coding, the content type).
   Its policy, a try or On error decides what the client gets, as for any
-  failed step; a refusal that ended the steps is logged as a warning. A
+  failed step; a refusal that ended the steps is logged as a warning. On
+  error runs on the same body not held: `handle_error/6` takes the
+  phase's `unheld:`, `bodiless:`, `refused:` and `cap:` into each
+  handler's frame (`handler_body_opts/2`), with `refused:` naming the
+  handler's own pipeline when its `over_limit` refuses and none when it
+  bypasses. `unheld/5` passes `refused:` whenever the phase runs, its
+  `pipelines` empty when no refusing flow holds the body (the flows then
+  run as for `unheld:` alone), so an error a step raises there (a
+  bypassing pipeline's Validate or Fail) still meets a refusing handler.
+  A handler's step that holds the body fails the same way
+  (its error goes on outward, the exchange failing closed when no
+  handler answers), a bypassing handler's is skipped, and a Respond or
+  Fail in On error still answers or fails. A
   step holds the body (`Runner.holds_body?/2`) when it asks for that
   phase's body and is neither phase-free (Respond, Fail, a phase-neutral
   step) nor one that follows the body step before it (`follows?`); a
@@ -3427,7 +3441,9 @@ as traffic gets it and answers the request as a head step's would, or
 `{:skipped, reason}` when no step had to run. A body over a refusing
 pipeline's limit goes through `BodyRewrite.refused/5`, so the preview
 shows the `body_too_large` failure and the 413 or 502 (or the On error
-answer) traffic gets. A gap of the recording's own (no body stored, one
+answer) traffic gets. The way out holds the outer pipelines' body the
+same way (`way_out_body/3`, described with the preview's inputs below). A
+gap of the recording's own (no body stored, one
 recorded in part, stored compressed, unreadable, or over the preview's
 in-memory bound under a limit of 0) is never traffic's: it refuses
 nothing, and the phase runs without the body only for the steps that
@@ -5004,10 +5020,24 @@ answered, the way out starts from that one (`answered_outside/2` puts
 its id in `answered_at`), so only the pipelines outside it run their
 response side. `outer_on_error` lists each outer handler's outcomes,
 masked like the others.
-The way-out body phase holds the body as `run_body/6` holds the own
-pipeline's (`BodyRewrite.hold_cap/3` over the cascade, refused by
-`BodyRewrite.refused/5` over a refusing limit, else run `unheld:`), on
-the sample while sampling, and the response it compares against is this
+The way-out body phase holds the body as `body/6` holds the own
+pipeline's (`way_out_body/3`), on the sample while sampling: what traffic
+would not hold is classified the same way and in the same order (a
+response without a body, the tenant's body transformations off, what
+the head this pipeline's response side started from says through
+`response_unheld/1` or `played_unheld/1`, a `206`, an event stream or a
+coding the proxy cannot decode, then a body over
+`BodyRewrite.hold_cap/3` over the cascade, `Unheld.over_hold/2`), and
+runs the phase as the codecs do (`BodyRewrite.unheld/5`, and
+`BodyRewrite.refused/5` over a refusing limit), so a refusing outer
+pipeline's body step fails `body_unavailable` or `body_too_large` and its
+On error answers as on traffic, while a bypassing one's is listed
+skipped. When no step had to run (`{:skip, reason}`) the phase still runs
+`unheld:`, so each body step is listed skipped. A held run gets `cap:`,
+and a bypassing result over it is not sent on, since traffic sends the
+original body. A body the recording does not give in full is a gap of
+the preview's own: the phase runs `unheld:` and refuses nothing. The
+response it compares against is this
 pipeline's as the result shows it, its own body sample and the content
 type its body steps set included. `PreviewInputs` also answers `marks`,
 the header marks of the executions' summaries (`StepVars.header_marks/1`);

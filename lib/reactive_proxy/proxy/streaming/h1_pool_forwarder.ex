@@ -1682,6 +1682,16 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:over_hold, state, _reason} ->
         {:ok, state, parsed}
 
+      # The spool failed with every byte still in memory: they are back in
+      # `recv_buffer`, and the body streams on as it came.
+      {:skip, state, unheld} ->
+        Logger.warning(
+          "[H1PoolForwarder] a Request step's call body was not read for " <>
+            "secret references (#{unheld.reason}); sent as it came"
+        )
+
+        {:ok, state, parsed}
+
       :failed ->
         :failed
     end

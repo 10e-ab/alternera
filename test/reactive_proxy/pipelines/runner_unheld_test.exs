@@ -11,6 +11,8 @@ defmodule ReactiveProxy.Pipelines.RunnerUnheldTest do
   use ExUnit.Case, async: true
 
   alias ReactiveProxy.Pipelines.Runner
+  alias ReactiveProxy.Proxy.Streaming.BodyRewrite
+  alias ReactiveProxy.Proxy.Streaming.BodyRewrite.Unheld
 
   @append %{
     "plugin" => "transform",
@@ -198,6 +200,95 @@ defmodule ReactiveProxy.Pipelines.RunnerUnheldTest do
       assert result.status == :cont
       assert [[%{outcome: :failed}, %{outcome: :failed}]] = result.outcomes
       assert Runner.stop(result.exchange) == nil
+    end
+  end
+
+  # On error runs in the body phase it failed in, on the same body: one
+  # not held is refused, skipped or run in a handler as in the flow, by the
+  # handler's own pipeline's `over_limit`.
+  describe "run_body/6 with On error on a body not held" do
+    defp handling(over_limit, flow, on_error) do
+      Runner.prepare_pipeline(
+        %{
+          id: "p",
+          name: "p",
+          on_receive: flow,
+          on_send: [],
+          on_error: on_error,
+          over_limit: over_limit
+        },
+        %{tenant_id: "t", pipeline_id: "p", pipeline_name: "p"}
+      )
+    end
+
+    test "a refusing handler's body step fails, its error goes outward, the exchange fails closed" do
+      pipelines = [handling("refuse", [@append], [@append, @respond])]
+      result = Runner.run_body(pipelines, :request_body, <<>>, nil, nil, refusal(["p"]))
+
+      assert result.status == :error
+
+      assert %{status: :error, error: %{type: "body_too_large", cause: cause}} =
+               Runner.stop(result.exchange)
+
+      assert cause.type == "body_too_large"
+
+      assert [[%{outcome: :failed, error_type: "body_too_large"}, handler_append]] =
+               result.outcomes
+
+      assert handler_append.outcome == :failed
+      assert handler_append.error_type == "body_too_large"
+    end
+
+    test "a handler with only a Respond still answers" do
+      pipelines = [handling("refuse", [@append], [@respond])]
+      result = Runner.run_body(pipelines, :request_body, <<>>, nil, nil, refusal(["p"]))
+
+      assert %{status: :respond, answer: %{status: 200, body: "answered"}} =
+               Runner.stop(result.exchange)
+    end
+
+    # No flow holds the body, so no flow step is refused, but the error a
+    # bypassing inner pipeline's Fail raises reaches an outer pipeline that
+    # refuses: its On error body step fails as a flow step would.
+    test "a refusing handler's body step fails although no flow step holds the body" do
+      outer = prepared_as("outer", %{on_error: [@append, @respond]})
+
+      inner =
+        Runner.prepare_pipeline(
+          %{
+            id: "inner",
+            name: "inner",
+            on_receive: [@append, @fail],
+            on_send: [],
+            on_error: [],
+            over_limit: "bypass"
+          },
+          %{tenant_id: "t", pipeline_id: "inner", pipeline_name: "inner"}
+        )
+
+      assert {:unchanged, [outer_outcomes, inner_outcomes], exchange} =
+               BodyRewrite.unheld([outer, inner], :request, Unheld.transformations_off())
+
+      assert [%{outcome: :skipped}, %{outcome: :failed, error_type: "refused"}] = inner_outcomes
+      assert [%{outcome: :failed, error_type: "body_unavailable"}] = outer_outcomes
+
+      assert %{status: :error, error: %{type: "body_unavailable", status: 502}} =
+               Runner.stop(exchange)
+    end
+
+    test "a bypassing handler's body step is skipped and its Respond answers" do
+      pipelines = [handling("bypass", [@append, @fail], [@append, @respond])]
+      result = Runner.run_body(pipelines, :request_body, <<>>, nil, nil, refusal([]))
+
+      assert [[flow_append, %{outcome: :failed}, handler_append, %{outcome: :responded}]] =
+               result.outcomes
+
+      assert flow_append.outcome == :skipped
+      assert handler_append.outcome == :skipped
+      assert handler_append.summary.reason == "body over the limit"
+
+      assert %{status: :respond, answer: %{status: 200, body: "answered"}} =
+               Runner.stop(result.exchange)
     end
   end
 
