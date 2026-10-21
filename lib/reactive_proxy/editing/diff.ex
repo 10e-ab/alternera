@@ -45,6 +45,7 @@ defmodule ReactiveProxy.Editing.Diff do
     |> meta(wanted)
     |> labels(wanted)
     |> parameters(wanted)
+    |> context(wanted)
     |> linked_exchange(wanted)
     |> conditions("match", current["conditions"] || [], wanted["conditions"] || [])
     |> removals(wanted)
@@ -90,6 +91,15 @@ defmodule ReactiveProxy.Editing.Diff do
   end
 
   defp parameters(acc, _wanted), do: acc
+
+  # The context declaration travels whole (`set_context`).
+  defp context(acc, %{"context" => wanted}) when is_list(wanted) do
+    if wanted == (acc.doc["context"] || []),
+      do: acc,
+      else: step(acc, %{"type" => "set_context", "context" => wanted})
+  end
+
+  defp context(acc, _wanted), do: acc
 
   defp linked_exchange(acc, wanted) do
     if Map.has_key?(wanted, "source_exchange_id") and

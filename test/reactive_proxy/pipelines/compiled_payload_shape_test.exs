@@ -21,6 +21,7 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
     :body_conditions,
     :body_max_bytes,
     :cache_version,
+    :context,
     :deadline_ms,
     :directives,
     :flow,
@@ -115,6 +116,24 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
     assert inner.outer_fills == ["health"]
     refute Map.has_key?(outer, :expects)
     refute Map.has_key?(inner, :provides)
+  end
+
+  test "a compiled pipeline carries the context it declares (spec 063)" do
+    wrapper =
+      stored_pipeline()
+      |> Map.merge(%{
+        "context" => [%{"name" => "request_id"}],
+        "implementation" => [%{"id" => "next", "plugin" => "continue"}]
+      })
+
+    {:ok, result} =
+      Pipelines.Compiler.compile_pipelines(Ecto.UUID.generate(), [wrapper], version: 1)
+
+    {_request, [compiled]} = result.module_name.evaluate_cascade(request())
+
+    assert compiled.context == [
+             %{"name" => "request_id", "type" => "text", "description" => ""}
+           ]
   end
 
   test "a module compiled now returns the evaluator's shape, passed through as it is" do

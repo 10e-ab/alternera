@@ -377,7 +377,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         :if={
           @inputs &&
             (@inputs.rows != [] or Map.get(@inputs, :parameters) != nil or
-               Map.get(@inputs, :way_in, []) != [])
+               Map.get(@inputs, :context) != nil or Map.get(@inputs, :way_in, []) != [])
         }
         inputs={@inputs}
         target={@target}
@@ -417,22 +417,37 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   (`inputs[call][<name>]`), started from what a recorded call passed or
   the default, and "Run as a call" (`inputs[as_call]`), which has the
   preview bind them as a call does. An empty field passes nothing.
+
+  `context` is the Context group (`#pipeline-preview-context`, spec 063):
+  the context the pipelines around this one would have written, a name
+  and a value per row (`inputs[context][<index>][name|value]`,
+  `pipeline-preview-context-<index>-name|value`), passed to the run as
+  `inputs.context`; **Add** (`preview_context_add`) and a row's remove
+  (`preview_context_remove`) go to `target`. An empty value passes
+  nothing.
   """
   attr :inputs, :map,
     required: true,
-    doc: "`%{rows, ran?, parameters}`; `parameters` nil or `%{as_call?, rows}`"
+    doc:
+      "`%{rows, ran?, parameters, context}`; `parameters` nil or `%{as_call?, rows}`, `context` nil or `%{rows, edited?}`"
 
   attr :target, :any, required: true
 
   def inputs(assigns) do
     parameters = Map.get(assigns.inputs, :parameters)
     parameter_rows = if parameters, do: parameters.rows, else: []
+    context = Map.get(assigns.inputs, :context)
+    context_rows = if context, do: context.rows, else: []
 
     assigns =
       assigns
       |> assign(:groups, Enum.group_by(assigns.inputs.rows, & &1.group))
       |> assign(:parameters, parameters)
-      |> assign(:count, length(assigns.inputs.rows) + length(parameter_rows))
+      |> assign(:context, context)
+      |> assign(
+        :count,
+        length(assigns.inputs.rows) + length(parameter_rows) + length(context_rows)
+      )
       |> assign(
         :pipelines,
         assigns.inputs.rows
@@ -442,7 +457,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       )
       |> assign(
         :edited?,
-        Enum.any?(assigns.inputs.rows ++ parameter_rows, & &1.edited?)
+        Enum.any?(assigns.inputs.rows ++ parameter_rows, & &1.edited?) or
+          (context != nil and Map.get(context, :edited?, false))
       )
       |> assign(:way_in, Map.get(assigns.inputs, :way_in, []))
       |> assign(:scope, Map.get(assigns.inputs, :scope))
@@ -476,7 +492,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         class="mt-2"
       >
         <.section
-          :if={@inputs.rows != [] or @parameters}
+          :if={@inputs.rows != [] or @parameters != nil or @context != nil}
           id="pipeline-preview-inputs-values"
           title="Values"
           remember="inputs_values"
@@ -556,6 +572,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             </div>
           </div>
           <.parameters :if={@parameters} parameters={@parameters} />
+          <.context_values :if={@context} context={@context} target={@target} />
           <button
             :if={@edited?}
             type="button"
@@ -702,6 +719,77 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
               {row.description}
             </p>
           </div>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  # The Context group of `inputs/1`, inside its form.
+  attr :context, :map, required: true
+  attr :target, :any, required: true
+
+  defp context_values(assigns) do
+    ~H"""
+    <div id="pipeline-preview-context">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h5 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
+          Context
+        </h5>
+        <button
+          type="button"
+          id="pipeline-preview-context-add"
+          phx-click="preview_context_add"
+          phx-target={@target}
+          class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-md bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
+        >
+          <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
+        </button>
+      </div>
+      <p class="text-xs text-gray-500 dark:text-gray-400">
+        What the pipelines around this one would have written to the context, read as <code class="font-mono">context.&lt;name&gt;</code>. An empty value passes nothing.
+      </p>
+      <div class="mt-1 space-y-1">
+        <div
+          :for={{row, index} <- Enum.with_index(@context.rows)}
+          id={"pipeline-preview-context-#{index}"}
+          data-context={row.name}
+          class="flex items-center gap-2"
+        >
+          <input
+            type="text"
+            id={"pipeline-preview-context-#{index}-name"}
+            name={"inputs[context][#{index}][name]"}
+            value={row.name}
+            placeholder="name"
+            aria-label="Context name"
+            autocomplete="off"
+            spellcheck="false"
+            phx-debounce="500"
+            class="w-40 min-w-0 rounded-md border border-gray-300 dark:border-gray-600 px-2 py-1 font-mono text-xs bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+          />
+          <input
+            type="text"
+            id={"pipeline-preview-context-#{index}-value"}
+            name={"inputs[context][#{index}][value]"}
+            value={row.value}
+            placeholder="value"
+            aria-label={"Value of context #{row.name}"}
+            autocomplete="off"
+            phx-debounce="500"
+            class="flex-1 min-w-0 rounded-md border border-gray-300 dark:border-gray-600 px-2 py-1 font-mono text-xs bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100"
+          />
+          <button
+            type="button"
+            id={"pipeline-preview-context-#{index}-remove"}
+            phx-click="preview_context_remove"
+            phx-value-index={index}
+            phx-target={@target}
+            aria-label={"Remove context #{row.name}"}
+            class="shrink-0 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+          >
+            <.icon name="hero-trash" class="h-3 w-3" />
+          </button>
         </div>
       </div>
     </div>
@@ -1331,30 +1419,32 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       |> Enum.uniq()
       |> Enum.sort_by(&{is_nil(&1), &1})
 
-    for name <- names do
-      preview =
-        case Map.fetch(values, name) do
-          {:ok, value} -> format_value(value)
-          :error -> nil
-        end
+    for name <- names,
+        do: output_row(name, prefix, values, written, Map.get(recorded, name), recorded?)
+  end
 
-      record = Map.get(recorded, name)
-      recorded_text = if record && record.state == :ok, do: record.text
+  defp output_row(name, prefix, values, written, record, recorded?) do
+    preview =
+      case Map.fetch(values, name) do
+        {:ok, value} -> format_value(value)
+        :error -> nil
+      end
 
-      %{
-        name: name || "all",
-        label: if(name, do: prefix <> name, else: String.trim_trailing(prefix, ".")),
-        preview: preview,
-        recorded: recorded_text,
-        recorded_state: record && record.state,
-        written?: name in written,
-        # Against a recording at all, a value only one side has differs
-        # too; one the record cut or redacted cannot be compared.
-        differs?:
-          recorded? and (is_nil(record) or record.state == :ok) and
-            not same_value?(recorded_text, preview)
-      }
-    end
+    recorded_text = if record && record.state == :ok, do: record.text
+
+    %{
+      name: name || "all",
+      label: if(name, do: prefix <> name, else: String.trim_trailing(prefix, ".")),
+      preview: preview,
+      recorded: recorded_text,
+      recorded_state: record && record.state,
+      written?: name in written,
+      # Against a recording at all, a value only one side has differs
+      # too; one the record cut or redacted cannot be compared.
+      differs?:
+        recorded? and (is_nil(record) or record.state == :ok) and
+          not same_value?(recorded_text, preview)
+    }
   end
 
   # Two shown values hold the same value: the same text, or the same JSON

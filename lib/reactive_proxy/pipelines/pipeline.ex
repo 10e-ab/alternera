@@ -130,6 +130,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         :after,
         :on_error,
         :parameters,
+        :context,
         :deadline_ms,
         :body_max_bytes,
         :over_limit,
@@ -266,6 +267,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
         :after,
         :on_error,
         :parameters,
+        :context,
         :deadline_ms,
         :body_max_bytes,
         :over_limit,
@@ -402,6 +404,7 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       argument :after, {:array, :map}
       argument :on_error, {:array, :map}
       argument :parameters, {:array, :map}
+      argument :context, {:array, :map}
       argument :deadline_ms, :integer
       argument :body_max_bytes, :integer
       argument :over_limit, :string
@@ -443,8 +446,10 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       argument :over_limit, :string
 
       argument :parameters, {:array, :map}
+      argument :context, {:array, :map}
       argument :inputs, :map
       argument :outer_values, :map
+      argument :context_values, :map
 
       run fn input, context ->
         ApiActions.preview(input.arguments, context)
@@ -713,6 +718,14 @@ defmodule ReactiveProxy.Pipelines.Pipeline do
       public? true
 
       description ~s|The pipeline's parameters, like a function signature, in order: [{"name": a letter or _ first, then letters, digits and _ (at most 64), "required": true or false (default false), "type": "text" (default), "number", "boolean" or "json", "kind": "input" (default) or "inner", "default": the value an omitted optional one gets (not on a required one; it must convert to the type), "description": text}], at most 32, each name once. Both kinds are read as input (the location {"in": "input", "name": ...}, ${input.<name>}, an input condition, Lua input.<name>). Empty: nothing is declared, and a Call passes any input. Declared: a step may read only these names (save refuses another). An input parameter is passed by a Call step or Lua pipeline.call: a caller passing a name not declared, or an inner parameter, is refused at save, one omitting a required one is warned about; at run time, before any step runs, an omitted optional one gets its default, each value is converted (number and boolean also take their text, json parses a text), and a missing required one, a value that does not convert or a name not declared fails the Call with input_error. Only an omitted input is missing: an empty text is a value. An inner parameter belongs to a pipeline whose Implementation is a Continue: the pipelines inside it fill it with a To row to {"in": "outer", "name": ...}, and it is read only once the pipelines inside have answered (in After, On error, or a catch around the Continue; save refuses a read before), as written or else its default. Save refuses an inner pipeline writing a name no wrapper around it declares, and warns about an endpoint that matches and does not fill a required one. At run time, when the response comes back through the Continue from an endpoint that fills any of them, a required one missing or of the wrong type fails the Continue with input_error before the After runs. A call skips a wrapper's Continue, so a called wrapper reads its inner parameters as missing (or their defaults).|
+    end
+
+    attribute :context, {:array, :map} do
+      allow_nil? false
+      default []
+      public? true
+
+      description ~s|What this pipeline establishes for itself, the pipelines inside it and the pipelines they call, in order: [{"name": a letter or _ first, then letters, digits and _ (at most 64), "type": "text" (default), "number", "boolean" or "json", "description": text}], at most 32, each name once, no name shared with parameters. Only this pipeline writes a name, once, from a Before step that runs on the request head, with a To row to {"in": "context", "name": ...}; it is read as context.<name> by this pipeline, every pipeline inside it and every pipeline they call (${context.<name>}, {"in": "context", "name": ...}, a context condition, Lua context.<name>). A value not written reads as missing.|
     end
 
     attribute :deadline_ms, :integer do

@@ -311,7 +311,9 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   as a variable is; and `${input.<name>}`, an input of the call the
   pipeline runs in or a wrapper's inner parameter, from
   `data[:pipeline_input]` (`Pipelines.CallInputs`), with an optional path
-  after it, read the same way; these substituted last, so no other
+  after it, read the same way, and `${context.<name>}`, a context value
+  the pipeline sees (spec 063), from `data[:pipeline_context]`, likewise;
+  these substituted last, so no other
   placeholder's value is read as one. A value without `${` or `{{` is returned as it
   came: most rewritten header values are literals, and the replacement
   passes cost more than the rest of a header rewrite together.
@@ -359,7 +361,11 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
     |> String.replace("${path}", fn _ -> request_fact(:path, data) end)
     |> substitute_allowed_methods(data)
     |> substitute_path_params(data[:path_params])
-    |> substitute_outputs_and_inputs(data[:pipeline_steps], data[:pipeline_input])
+    |> substitute_outputs_and_inputs(
+      data[:pipeline_steps],
+      data[:pipeline_input],
+      data[:pipeline_context]
+    )
   end
 
   @path_param ~r/\$\{path\.([A-Za-z_][A-Za-z0-9_]{0,63})\}/
@@ -390,17 +396,17 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
 
   @step_output StepOutputs.template()
 
-  # `${input.<name>}`, with an optional path.
-  @input ~r/\$\{input\.([A-Za-z_][A-Za-z0-9_]{0,63})(?:\.([^}]*))?\}/
+  # `${input.<name>}` and `${context.<name>}` (spec 063), with an optional path.
+  @input ~r/\$\{(input|context)\.([A-Za-z_][A-Za-z0-9_]{0,63})(?:\.([^}]*))?\}/
 
   # An earlier step's output (`Pipelines.StepOutputs`) and an input of the
   # call the pipeline runs in or an inner parameter
   # (`Pipelines.CallInputs`), read as a variable is: a string as it is,
   # any other value as JSON, nothing when missing. All in one pass, so no
   # value is read as another's template.
-  defp substitute_outputs_and_inputs(value, steps, inputs) do
+  defp substitute_outputs_and_inputs(value, steps, inputs, context) do
     steps? = String.contains?(value, "${steps.")
-    late? = String.contains?(value, "${input.")
+    late? = String.contains?(value, "${input.") or String.contains?(value, "${context.")
 
     case {steps?, late?} do
       {false, false} ->
@@ -410,7 +416,7 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
         substitute_step_outputs(value, steps)
 
       {false, true} ->
-        substitute_inputs(value, inputs)
+        substitute_inputs(value, inputs, context)
 
       {true, true} ->
         # Split on the inputs and substitute the steps in the text
@@ -419,7 +425,7 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
         |> Enum.with_index()
         |> Enum.map_join(fn
           {placeholder, index} when rem(index, 2) == 1 ->
-            substitute_inputs(placeholder, inputs)
+            substitute_inputs(placeholder, inputs, context)
 
           {text, _index} ->
             substitute_step_outputs(text, steps)
@@ -433,9 +439,10 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
     end)
   end
 
-  defp substitute_inputs(value, inputs) do
-    Regex.replace(@input, value, fn _whole, name, rest ->
-      CallInputs.fetch(inputs, name, JsonPath.segments(rest)) |> as_text()
+  defp substitute_inputs(value, inputs, context) do
+    Regex.replace(@input, value, fn _whole, namespace, name, rest ->
+      source = if namespace == "context", do: context, else: inputs
+      CallInputs.fetch(source, name, JsonPath.segments(rest)) |> as_text()
     end)
   end
 

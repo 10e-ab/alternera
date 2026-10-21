@@ -89,7 +89,13 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
      %{
        "name" => "the parameter: letters, digits and _, at most 64, not starting with a digit"
      },
-     "An Outer pipeline parameter: an inner parameter of the pipelines around this one (write only, by a To row or a step's target); each wrapper that declares it reads it as input after its Continue."}
+     "An Outer pipeline parameter: an inner parameter of the pipelines around this one (write only, by a To row or a step's target); each wrapper that declares it reads it as input after its Continue."},
+    {"context", %{in: :context, name: "c"},
+     %{
+       "name" => "a context name: letters, digits and _, at most 64, not starting with a digit",
+       "path" => "optional: a JSON dot path inside it (read only; a write is whole)"
+     },
+     "A context value: written once by the pipeline that declares it, from a Before step on the request head; read by it, the pipelines inside it and the pipelines they call; missing when not written."}
   ]
 
   @doc "The plugins and the vocabulary: what `describe_pipelines` returns."
@@ -312,6 +318,19 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
         "name" => "an input of the call the pipeline runs in, or an inner parameter",
         "path" => "optional: a JSON path inside the input",
         "value" => "compared as text; a JSON value as its JSON; absent when not passed"
+      },
+      sides: ["request", "response", "on_error"]
+    }
+  end
+
+  defp node_condition("context") do
+    %{
+      type: "context",
+      operators: FlowCheck.var_operators(),
+      keys: %{
+        "name" => "a context name this pipeline or one around it declares",
+        "path" => "optional: a JSON path inside the value",
+        "value" => "compared as text; a JSON value as its JSON; absent when not written"
       },
       sides: ["request", "response", "on_error"]
     }

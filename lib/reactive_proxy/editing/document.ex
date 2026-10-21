@@ -10,7 +10,8 @@ defmodule ReactiveProxy.Editing.Document do
   `"body_max_bytes"`, `"over_limit"`, `"conditions"`, `"labels"`,
   `"parameters"` (the declared parameters, call and wrapper ones,
   `Pipelines.Declarations`, set as a whole with `set_parameters`),
-  `"source_exchange_id"` and the four
+  `"context"` (the context it owns, `Pipelines.ContextDeclarations`, set
+  as a whole with `set_context`), `"source_exchange_id"` and the four
   lists of `Pipelines.Flow` (Before, Implementation, After, On error) as
   node lists (`Pipelines.Node`). Two additions
   live only in the document and are stripped by `to_stored/1`:
@@ -105,7 +106,7 @@ defmodule ReactiveProxy.Editing.Document do
   def from_stored(pipeline) when is_map(pipeline) do
     fields =
       Map.new(
-        @meta_fields ++ ~w(conditions labels parameters source_exchange_id),
+        @meta_fields ++ ~w(conditions labels parameters context source_exchange_id),
         fn field ->
           {field, read(pipeline, field)}
         end
@@ -122,6 +123,7 @@ defmodule ReactiveProxy.Editing.Document do
       |> Map.update!("conditions", &condition_list/1)
       |> Map.update!("labels", &(&1 || %{}))
       |> Map.update!("parameters", &parameter_list/1)
+      |> Map.update!("context", &parameter_list/1)
       |> Map.put(@seq, 0)
 
     mint_missing(doc)
@@ -146,6 +148,7 @@ defmodule ReactiveProxy.Editing.Document do
           "conditions" => [],
           "labels" => %{},
           "parameters" => [],
+          "context" => [],
           "source_exchange_id" => nil
         },
         stringify(fields)
@@ -169,6 +172,11 @@ defmodule ReactiveProxy.Editing.Document do
     |> then(fn stored ->
       if Map.has_key?(doc, "parameters"),
         do: Map.put(stored, :parameters, parameter_list(doc["parameters"])),
+        else: stored
+    end)
+    |> then(fn stored ->
+      if Map.has_key?(doc, "context"),
+        do: Map.put(stored, :context, parameter_list(doc["context"])),
         else: stored
     end)
     |> Map.merge(
@@ -468,6 +476,16 @@ defmodule ReactiveProxy.Editing.Document do
 
   defp run(_doc, "set_parameters", _op),
     do: {:error, {:invalid, "set_parameters takes parameters, a list"}}
+
+  # The context declaration as a whole (spec 063), as the parameters.
+  defp run(doc, "set_context", %{"context" => context} = op) when is_list(context) do
+    if Enum.all?(context, &is_map/1),
+      do: {:ok, Map.put(doc, "context", context), op},
+      else: {:error, {:invalid, "context must be a list of objects"}}
+  end
+
+  defp run(_doc, "set_context", _op),
+    do: {:error, {:invalid, "set_context takes context, a list"}}
 
   defp run(doc, "set_linked_exchange", op) do
     case op["exchange_id"] do

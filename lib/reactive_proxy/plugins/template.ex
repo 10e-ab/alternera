@@ -34,6 +34,7 @@ defmodule ReactiveProxy.Plugins.Template do
       |> Map.put(:pipeline_error, Map.get(view, :error))
       |> Map.put(:pipeline_steps, Map.get(view, :steps))
       |> Map.put(:pipeline_input, Map.get(view, :input))
+      |> Map.put(:pipeline_context, Map.get(view, :context))
       |> Map.put(:tenant_vars, Map.get(view, :tenant_vars))
       |> Map.put(:allow_secret?, Keyword.get(opts, :allow_secret?, true))
 

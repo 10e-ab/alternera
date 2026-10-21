@@ -124,8 +124,12 @@ defmodule ReactiveProxy.ExportImport.Exporter do
   end
 
   # What the pipeline declares (spec 059): its parameters, call and
-  # wrapper ones.
-  defp declarations(rule), do: %{"parameters" => Map.get(rule, :parameters) || []}
+  # wrapper ones, and the context it owns (spec 063).
+  defp declarations(rule),
+    do: %{
+      "parameters" => Map.get(rule, :parameters) || [],
+      "context" => Map.get(rule, :context) || []
+    }
 
   @doc "The names of pipelines by id, for `export_pipeline/2`."
   @spec pipeline_names([map()]) :: %{String.t() => String.t()}

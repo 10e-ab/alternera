@@ -1999,6 +1999,41 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             <pre class="mt-1 font-mono text-xs text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-2 max-h-96 overflow-auto whitespace-pre-wrap break-all">{var.fold.pretty}</pre>
           </details>
         </div>
+        <%!-- The context the step wrote (spec 063), each as
+             `context.<name>`, shown and folded as the variables are: no
+             icon, so nothing here trips the stream carve-out. --%>
+        <div
+          :if={row.context != []}
+          id={"#{@id}-#{row.position}-context"}
+          class="mt-1 ml-4 text-xs"
+        >
+          <span class="text-gray-600 dark:text-gray-300">Context</span>
+          <span
+            :for={entry <- row.context}
+            :if={entry.fold == nil}
+            data-context={entry.name}
+            class="ml-1 font-mono text-gray-600 dark:text-gray-300 break-all"
+          >
+            {entry.name} = {entry.text}
+          </span>
+          <details
+            :for={entry <- row.context}
+            :if={entry.fold}
+            data-context={entry.name}
+            data-context-kind={entry.fold.kind}
+            phx-mounted={JS.ignore_attributes(["open"])}
+            class="mt-1"
+          >
+            <summary class="cursor-pointer select-none font-mono text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
+              {entry.name}
+              <span class="ml-1 px-1 py-0.5 rounded font-sans font-medium bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300">
+                {entry.fold.kind}
+              </span>
+              <span class="ml-1 font-sans text-gray-500 dark:text-gray-400">{entry.fold.size}</span>
+            </summary>
+            <pre class="mt-1 font-mono text-xs text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-2 max-h-96 overflow-auto whitespace-pre-wrap break-all">{entry.fold.pretty}</pre>
+          </details>
+        </div>
         <%!-- The values the step left for the later steps of its pipeline
              (`Pipelines.StepOutputs`), shown and folded as the variables
              are: no icon, so nothing here trips the stream carve-out. --%>
@@ -2159,6 +2194,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       response: response,
       bodies: bodies,
       vars: step |> shown_vars(assigns.vars_scope, marks) |> Enum.map(&folded_var/1),
+      context: step |> shown_context(assigns.vars_scope, marks) |> Enum.map(&folded_var/1),
       outputs: step |> shown_outputs(assigns.vars_scope) |> Enum.map(&folded_var/1)
     }
   end
@@ -2391,6 +2427,35 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         tenant_id = if is_binary(scope), do: scope
         vars |> StepVars.shown(tenant_id, scope, marks) |> Enum.sort()
     end
+  end
+
+  # The context the step wrote (spec 063: `context` on its entry, name =>
+  # value, in the phase that wrote it), each as `context.<name>`, sorted,
+  # as text: masked under `scope` as a variable of that name is.
+  defp shown_context(step, scope, marks) do
+    context =
+      [step | Enum.map([:request_body, :response, :response_body], &detail(step, &1))]
+      |> Enum.filter(&is_map/1)
+      |> Enum.map(&detail(&1, :context))
+      |> Enum.filter(&(is_map(&1) and map_size(&1) > 0))
+      |> Enum.reduce(%{}, &Map.merge(&2, &1))
+
+    shown =
+      cond do
+        context == %{} ->
+          %{}
+
+        scope == nil ->
+          StepVars.shown(context, nil, :unmasked, marks)
+
+        true ->
+          tenant_id = if is_binary(scope), do: scope
+          StepVars.shown(context, tenant_id, scope, marks)
+      end
+
+    shown
+    |> Enum.map(fn {name, text} -> {"context.#{name}", text} end)
+    |> Enum.sort()
   end
 
   # The values the pipelines inside a wrapper wrote to its inner

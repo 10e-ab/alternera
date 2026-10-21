@@ -40,6 +40,33 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   `pipeline-nesting-wrapper-<id>`) with their inner parameters and
   whether this pipeline, as edited, fills each.
 
+  ## Context
+
+  The **Context** panel (`#pipeline-context`, spec 063 FR-020) edits the
+  pipeline's `context` (`Pipelines.ContextDeclarations`): one row per
+  name (`pipeline-context-<index>-<field>`: name, type, description),
+  **Add** and a row's remove. The rows are one editing field,
+  `{"meta", "context"}`, sent to the session whole (`set_context`). A
+  line names the context names the steps write (`ContextRefs.write_sites/1`)
+  that the rows do not declare (`#pipeline-context-undeclared`); save
+  refuses those, and a save refusal on `context` is shown under the panel
+  (`#pipeline-context-errors`). The declared names are the To place
+  Context's suggestions (`LocationPicker`, `name_hints[:context]`), which
+  is offered as a To place only while there are any. In the nesting lists
+  a wrapper row names the context it declares, the names this pipeline
+  reads marked (`-context-<name>`, `data-reads`), and an endpoint row the
+  context names it reads (`-reads-<name>`).
+
+  The preview's **Context** group (`#pipeline-preview-context`) holds the
+  values the pipelines around this one would have written, name and value
+  rows (`inputs[context][<index>][name|value]`) passed to the run as
+  `inputs.context`. It starts from the names the wrappers around this
+  pipeline declare and the names its steps read, less the ones it declares
+  itself, each with the value an outer pipeline wrote on the previewed
+  exchange when that was recorded whole and is shown unmasked, else empty.
+  An empty value passes nothing; a value is converted to the type its
+  wrapper declares it with.
+
   ## The sections
 
   Before runs on the request (request targets only), After on the
@@ -353,6 +380,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Pipelines.BodySample
   alias ReactiveProxy.Pipelines.CallInputs
   alias ReactiveProxy.Pipelines.Catalogue
+  alias ReactiveProxy.Pipelines.ContextDeclarations
+  alias ReactiveProxy.Pipelines.ContextRefs
   alias ReactiveProxy.Pipelines.Declarations
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.JsonPaths
@@ -400,7 +429,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # (which checks for itself that it may). A watcher points and has a
   # caret too.
   @read_only_events ~w(toggle_history run_preview set_preview_source preview_sampling
-    preview_full_body preview_inputs_change preview_inputs_reset editing_focus editing_blur
+    preview_full_body preview_inputs_change preview_inputs_reset preview_context_add
+    preview_context_remove editing_focus editing_blur
     editing_cursor editing_start_editing toggle_change_diff toggle_activity_all
     editing_mark_seen editing_mark_open)
 
@@ -538,7 +568,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> convert_map_to_list()
       |> PathParams.names()
 
-    Map.put(name_hints || %{}, :path, Enum.map(names, &{&1, nil}))
+    context = pipeline |> Map.get(:context) |> List.wrap() |> context_names()
+
+    (name_hints || %{})
+    |> Map.put(:path, Enum.map(names, &{&1, nil}))
+    # The declared context names, the To place Context's suggestions; none
+    # leaves the place out of the To pickers (`LocationPicker`).
+    |> Map.put(:context, Enum.map(context, &{&1, nil}))
   end
 
   # A message of the editing session, forwarded by the page
@@ -649,6 +685,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           labels: pipeline.labels || %{}
       }
       |> Map.put(:parameters, parameter_rows(Map.get(pipeline, :parameters)))
+      |> Map.put(:context, context_rows(Map.get(pipeline, :context)))
 
     changeset = build_changeset(pipeline)
     socket_tenant_id = assigns[:tenant_id] || socket.assigns[:tenant_id]
@@ -666,6 +703,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign(:form_params, %{})
       |> assign(:form_error, nil)
       |> assign(:parameter_errors, [])
+      |> assign(:context_errors, [])
       |> assign(:condition_types, ConditionEditor.match_types())
       |> assign_new(:proxy_user_options, fn ->
         ProxyUserCondition.options(assigns[:tenant_id], assigns[:current_user])
@@ -705,6 +743,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign_new(:preview_parameters_for, fn -> nil end)
       |> assign_new(:preview_parameter_edits, fn -> %{} end)
       |> assign_new(:preview_as_call, fn -> nil end)
+      # The preview's Context group (spec 063): nil until the user edits
+      # it (the rows are then worked out from the wrappers), else the rows.
+      |> assign_new(:preview_context, fn -> nil end)
       |> assign_new(:response_paths_cache, fn -> nil end)
       # Sampling a large response body while editing, for this editor
       # session only (`Pipelines.BodySample`); `preview_full` while the
@@ -955,7 +996,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     given
     |> Map.take(
       Enum.map(Document.meta_fields(), &String.to_existing_atom/1) ++
-        [:conditions, :labels, :parameters, :source_exchange_id | Flow.keys()]
+        [:conditions, :labels, :parameters, :context, :source_exchange_id | Flow.keys()]
     )
     |> Map.reject(fn {_field, value} -> is_nil(value) end)
   end
@@ -1003,6 +1044,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> Map.put(:conditions, match_conditions(doc["conditions"], current.conditions))
       |> Map.put(:labels, doc["labels"] || %{})
       |> Map.put(:parameters, parameter_rows(doc["parameters"]))
+      |> Map.put(:context, context_rows(doc["context"]))
 
     socket
     |> assign(:pipeline, pipeline)
@@ -1069,6 +1111,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         match_conditions: conditions,
         labels: socket.assigns.pipeline.labels,
         parameters: stored_parameters(Map.get(socket.assigns.pipeline, :parameters)),
+        context: Map.get(socket.assigns.pipeline, :context) || [],
         meta: form_meta(socket),
         linked_exchange_id: socket.assigns.linked_exchange_id,
         strip: &strip_direction/2
@@ -1769,7 +1812,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
     Pipelines.Pipeline
     |> Ash.Query.select(
-      [:id, :name, :parameters, :host_pattern, :priority, :enabled, :conditions] ++
+      [:id, :name, :parameters, :context, :host_pattern, :priority, :enabled, :conditions] ++
         Flow.keys()
     )
     |> Ash.Query.sort(name: :asc)
@@ -1814,6 +1857,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       enabled: pipeline.enabled,
       conditions: pipeline.conditions || [],
       parameters: pipeline.parameters || [],
+      # The context it declares (`Nesting.context_names/1`) and the names
+      # it reads (`ContextRefs.reads/1`), for the nesting rows.
+      context: pipeline.context || [],
+      context_reads: ContextRefs.reads(pipeline),
       implementation: Enum.take(pipeline.implementation || [], 1),
       outer_fills: Nesting.outer_fills(pipeline)
     }
@@ -1960,6 +2007,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     |> assign(:preview_parameters, [])
     |> assign(:preview_parameters_for, nil)
     |> assign(:preview_parameter_edits, %{})
+    |> assign(:preview_context, nil)
     |> assign(:json_paths, @no_json_paths)
     |> assign(:name_hints, NameHints.none())
   end
@@ -2773,6 +2821,46 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     {:noreply, socket}
   end
 
+  # ── declared context (spec 063 FR-020) ─────────────────────────────────
+
+  defp editor_event("add_context", _params, socket) do
+    rows = Map.get(socket.assigns.pipeline, :context) || []
+
+    if length(rows) >= ContextDeclarations.max() do
+      Logger.warning(
+        "PipelinesLive.Editor ignored add_context: #{ContextDeclarations.max()} declared already"
+      )
+
+      {:noreply, socket}
+    else
+      {:noreply, put_context(socket, rows ++ [new_context("")])}
+    end
+  end
+
+  defp editor_event("remove_context", %{"index" => index}, socket) do
+    rows = Map.get(socket.assigns.pipeline, :context) || []
+
+    case parameter_index(index, rows) do
+      {:ok, at} ->
+        {:noreply, put_context(socket, List.delete_at(rows, at))}
+
+      :error ->
+        Logger.warning("PipelinesLive.Editor ignored remove_context #{inspect(index)}")
+        {:noreply, socket}
+    end
+  end
+
+  defp editor_event("context_change", %{"context" => submitted}, socket)
+       when is_map(submitted) do
+    pipeline = socket.assigns.pipeline
+    {:noreply, put_context(socket, put_submitted_context(pipeline, submitted).context)}
+  end
+
+  defp editor_event("context_change", params, socket) do
+    Logger.warning("PipelinesLive.Editor ignored a context change: #{inspect(Map.keys(params))}")
+    {:noreply, socket}
+  end
+
   defp editor_event("validate", %{"pipeline" => pipeline_params} = params, socket) do
     # Merge the current conditions with params
     pipeline = socket.assigns.pipeline
@@ -2868,6 +2956,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         pipeline =
           socket.assigns.pipeline
           |> put_submitted_parameters(Map.get(params, "parameters"))
+          |> put_submitted_context(Map.get(params, "context"))
 
         socket = assign(socket, :pipeline, pipeline)
 
@@ -2892,6 +2981,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           |> Map.put("sections", stored)
           |> Map.put("labels", pipeline.labels || %{})
           |> Map.put("parameters", stored_parameters(Map.get(pipeline, :parameters)))
+          |> Map.put("context", Map.get(pipeline, :context) || [])
 
         socket = assign(socket, :sections, sections)
 
@@ -3517,6 +3607,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
      socket
      |> assign(:preview_input_edits, edits)
      |> put_parameter_edits(params)
+     |> put_preview_context(params)
      |> refresh_preview()}
   end
 
@@ -3527,7 +3618,28 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
      socket
      |> assign(:preview_input_edits, @no_input_edits)
      |> assign(:preview_parameter_edits, %{})
+     |> assign(:preview_context, nil)
      |> refresh_preview()}
+  end
+
+  # The preview's Context group (spec 063): a row more, or one less.
+  defp editor_event("preview_context_add", _params, socket) do
+    rows = preview_context_rows(socket.assigns) ++ [%{"name" => "", "value" => ""}]
+    {:noreply, socket |> assign(:preview_context, rows) |> refresh_preview()}
+  end
+
+  defp editor_event("preview_context_remove", %{"index" => index}, socket) do
+    rows = preview_context_rows(socket.assigns)
+
+    case parameter_index(index, rows) do
+      {:ok, at} ->
+        {:noreply,
+         socket |> assign(:preview_context, List.delete_at(rows, at)) |> refresh_preview()}
+
+      :error ->
+        Logger.warning("PipelinesLive.Editor ignored preview_context_remove #{inspect(index)}")
+        {:noreply, socket}
+    end
   end
 
   defp editor_event("run_preview", _params, socket) do
@@ -3857,10 +3969,168 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp preview_input_values(socket) do
     values = recorded_input_values(socket)
 
+    values =
+      case preview_context_values(socket.assigns) do
+        context when map_size(context) == 0 -> values
+        context -> Map.put(values, :context, context)
+      end
+
     case preview_call(socket.assigns) do
       nil -> values
       call -> Map.put(values, :call, call)
     end
+  end
+
+  # The Context group's rows as posted (`inputs[context][<index>][name |
+  # value]`), in their order; the group's fields are all in the form, so
+  # a change event carries every row.
+  defp put_preview_context(socket, %{"context" => %{} = submitted}) do
+    rows =
+      submitted
+      |> Enum.flat_map(fn {index, fields} ->
+        case {Integer.parse(to_string(index)), fields} do
+          {{at, ""}, %{} = fields} ->
+            row = %{
+              "name" => posted_text(fields["name"]),
+              "value" => posted_text(fields["value"])
+            }
+
+            [{at, row}]
+
+          _other ->
+            Logger.warning(
+              "PipelinesLive.Editor ignored preview context fields #{inspect(index)}"
+            )
+
+            []
+        end
+      end)
+      |> Enum.sort_by(&elem(&1, 0))
+      |> Enum.map(&elem(&1, 1))
+
+    assign(socket, :preview_context, rows)
+  end
+
+  defp put_preview_context(socket, _params), do: socket
+
+  defp posted_text(value) when is_binary(value), do: value
+  defp posted_text(_value), do: ""
+
+  # The Context group's rows: as the user left them, else the names the
+  # wrappers around this pipeline declare and the names its steps read,
+  # less those it declares itself, each with its recorded value.
+  defp preview_context_rows(%{preview_context: rows}) when is_list(rows), do: rows
+
+  defp preview_context_rows(assigns) do
+    recorded = recorded_context(assigns)
+
+    for name <- preview_context_names(assigns),
+        do: %{"name" => name, "value" => Map.get(recorded, name, "")}
+  end
+
+  defp preview_context_names(assigns) do
+    stored = stored_sections(assigns.sections)
+    own = context_names(Map.get(assigns.pipeline, :context) || [])
+
+    wrapper_names =
+      assigns
+      |> preview_context_wrappers(stored)
+      |> Enum.flat_map(& &1.context)
+
+    (wrapper_names ++ ContextRefs.reads(stored))
+    |> Enum.uniq()
+    |> Enum.reject(&(&1 in own))
+  end
+
+  defp preview_context_wrappers(assigns, stored) do
+    subject = nesting_subject(assigns.pipeline, stored, assigns.form)
+    Nesting.wrappers(subject, Map.get(assigns, :nesting_pipelines) || [])
+  end
+
+  # The context the outer pipelines wrote on the previewed exchange, as
+  # recorded (`PreviewInputs`' `way_in`, each step's `context`): a value
+  # recorded whole, not redacted and shown to the viewer unmasked, as
+  # text; any other is left out (its row starts empty).
+  defp recorded_context(assigns) do
+    way_in = Map.get(assigns.preview_inputs, :way_in, [])
+
+    written =
+      for pipeline <- way_in,
+          step <- Map.get(pipeline, :steps, []),
+          is_map(step),
+          context = Map.get(step, :context) || Map.get(step, "context"),
+          is_map(context),
+          {name, value} <- context,
+          into: %{},
+          do: {to_string(name), value}
+
+    if written == %{} do
+      %{}
+    else
+      scope = MaskingAccess.scope(assigns.current_user, assigns.tenant_id)
+      shown = StepVars.shown(written, assigns.tenant_id, scope)
+
+      for {name, value} <- written,
+          not match?(%{"$cut" => true}, value),
+          not redacted_name?(name, assigns.tenant_id),
+          text = PreviewInputs.text(value),
+          Map.get(shown, name) == text,
+          into: %{},
+          do: {name, text}
+    end
+  end
+
+  defp redacted_name?(name, tenant_id) do
+    probe = %{name => "probe"}
+    ReactiveProxy.DataRedactor.redact_headers(probe, tenant_id) != probe
+  end
+
+  # What the preview runs with as `inputs.context` (name => value): the
+  # rows with a valid name and a value, each converted to the type the
+  # wrapper declaring it gives it (as typed when it does not convert).
+  defp preview_context_values(assigns) do
+    rows = preview_context_rows(assigns)
+
+    if rows == [] do
+      %{}
+    else
+      stored = stored_sections(assigns.sections)
+
+      declared =
+        assigns
+        |> preview_context_wrappers(stored)
+        |> Enum.flat_map(&(Map.get(&1.pipeline, :context) || []))
+
+      for %{"name" => name, "value" => value} <- rows,
+          name = String.trim(name),
+          CallInputs.name?(name),
+          value != "",
+          into: %{},
+          do: {name, preview_context_value(value, ContextDeclarations.type_of(declared, name))}
+    end
+  end
+
+  defp preview_context_value(text, nil), do: text
+
+  defp preview_context_value(text, type) do
+    case ContextDeclarations.convert(text, type) do
+      {:ok, value} -> value
+      :error -> text
+    end
+  end
+
+  # The Context group as the preview panel lists it (`PreviewPanel.inputs/1`):
+  # nil while there is nothing to fill (no row, and no wrapper declares a
+  # name nor do the steps read one).
+  defp preview_context_group(assigns) do
+    rows = preview_context_rows(assigns)
+
+    if rows == [] and (is_nil(assigns.preview_context) or preview_context_names(assigns) == []),
+      do: nil,
+      else: %{
+        rows: Enum.map(rows, &%{name: &1["name"], value: &1["value"]}),
+        edited?: not is_nil(assigns.preview_context)
+      }
   end
 
   defp recorded_input_values(socket) do
@@ -3924,6 +4194,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       rows: rows,
       ran?: inputs.ran?,
       parameters: preview_parameter_rows(assigns),
+      context: preview_context_group(assigns),
       recorded: recorded_output_rows(inputs, assigns.tenant_id, scope, marks),
       # The outer pipelines' recorded request side, and the scope its
       # variables and URLs are masked under (`step_outcomes/1`).
@@ -4390,7 +4661,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       over_limit: over_limit(Ecto.Changeset.get_field(form.source, :over_limit)),
       step_outputs: Map.get(socket.assigns, :step_outputs) || %{},
       # A preview run as a call binds the caller's values by it.
-      parameters: stored_parameters(Map.get(pipeline, :parameters))
+      parameters: stored_parameters(Map.get(pipeline, :parameters)),
+      # The context its steps write (spec 063).
+      context: Map.get(pipeline, :context) || []
     }
   end
 
@@ -4478,6 +4751,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           on_error: Map.get(sections, "on_error", []),
           labels: params["labels"] || %{},
           parameters: params["parameters"] || [],
+          context: params["context"] || [],
           # The Linked Exchange box (a seed from an exchange starts
           # linked to it), never from the form.
           source_exchange_id: socket.assigns.linked_exchange_id
@@ -4523,6 +4797,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       on_error: Map.get(sections, "on_error", []),
       labels: params["labels"] || %{},
       parameters: params["parameters"] || [],
+      context: params["context"] || [],
       # The Linked Exchange box; `ValidateSourceExchange` checks a new link.
       source_exchange_id: socket.assigns.linked_exchange_id
     }
@@ -5054,6 +5329,106 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   defp put_submitted_parameters(pipeline, _submitted), do: pipeline
 
+  # The declared context as the panel edits it: the stored form
+  # (`ContextDeclarations`), string keys, `type` and `description` set.
+  defp context_rows(context) when is_list(context) do
+    for %{} = row <- context do
+      row = Map.new(row, fn {key, value} -> {to_string(key), value} end)
+
+      %{
+        "name" => to_string(Map.get(row, "name") || ""),
+        "type" => Map.get(row, "type") || "text",
+        "description" => to_string(Map.get(row, "description") || "")
+      }
+    end
+  end
+
+  defp context_rows(_context), do: []
+
+  defp new_context(name), do: %{"name" => name, "type" => "text", "description" => ""}
+
+  defp put_context(socket, rows) do
+    socket
+    |> assign(:pipeline, Map.put(socket.assigns.pipeline, :context, rows))
+    |> assign(:context_errors, [])
+    # The preview's steps write by the declaration.
+    |> refresh_preview()
+  end
+
+  # The fields the panel posts (`context[<index>][<field>]`), on top of the
+  # rows: a change event carries one field, the submitted form all.
+  defp put_submitted_context(pipeline, submitted) when is_map(submitted) do
+    rows = Map.get(pipeline, :context) || []
+
+    rows =
+      Enum.reduce(submitted, rows, fn {index, fields}, rows ->
+        case {parameter_index(index, rows), fields} do
+          {{:ok, at}, %{} = fields} ->
+            List.update_at(rows, at, &put_context_fields(&1, fields))
+
+          _other ->
+            Logger.warning(
+              "PipelinesLive.Editor ignored context fields #{inspect(index)}: " <>
+                "#{length(rows)} context name(s) declared"
+            )
+
+            rows
+        end
+      end)
+
+    Map.put(pipeline, :context, rows)
+  end
+
+  defp put_submitted_context(pipeline, _submitted), do: pipeline
+
+  defp put_context_fields(row, fields) do
+    ~w(name type description)
+    |> Enum.filter(&Map.has_key?(fields, &1))
+    |> Enum.reduce(row, fn field, row -> put_context_field(row, field, fields[field]) end)
+  end
+
+  defp put_context_field(row, "type", value) when is_binary(value) do
+    if value in Declarations.types() do
+      Map.put(row, "type", value)
+    else
+      Logger.warning("PipelinesLive.Editor ignored context type #{inspect(value)}")
+      row
+    end
+  end
+
+  defp put_context_field(row, field, value)
+       when field in ["name", "description"] and is_binary(value),
+       do: Map.put(row, field, value)
+
+  defp put_context_field(row, field, value) do
+    Logger.warning(
+      "PipelinesLive.Editor ignored context field #{field} = #{inspect(value, limit: 5)}"
+    )
+
+    row
+  end
+
+  # The context names the steps write (`ContextRefs.write_sites/1`) the
+  # rows do not declare, once each, in the steps' order.
+  defp undeclared_context_writes(sections, rows) do
+    declared = rows |> ContextDeclarations.names() |> Enum.reject(&(&1 in [nil, ""]))
+
+    sections
+    |> stored_sections()
+    |> ContextRefs.write_sites()
+    |> Enum.map(& &1.name)
+    |> Enum.uniq()
+    |> Enum.reject(&(&1 in declared))
+  end
+
+  # The declared context names that can be one, once each, in order.
+  defp context_names(rows) do
+    rows
+    |> ContextDeclarations.names()
+    |> Enum.filter(&CallInputs.name?/1)
+    |> Enum.uniq()
+  end
+
   # `required` before `default`: a required row takes no new default.
   defp put_parameter_fields(row, fields) do
     ~w(name kind type required default description)
@@ -5149,7 +5524,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       priority: Ecto.Changeset.get_field(changeset, :priority),
       enabled: Ecto.Changeset.get_field(changeset, :enabled),
       conditions: EditorTree.conditions_list(pipeline.conditions),
-      parameters: stored_parameters(Map.get(pipeline, :parameters))
+      parameters: stored_parameters(Map.get(pipeline, :parameters)),
+      context: Map.get(pipeline, :context) || []
     }
     |> Map.merge(stored)
   end
@@ -5189,16 +5565,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       for %{field: :parameters, message: message} when is_binary(message) <- errors,
           do: message
 
+    context_errors =
+      for %{field: :context, message: message} when is_binary(message) <- errors,
+          do: message
+
     socket
     |> assign(:step_errors, step_errors)
     |> assign(:form_error, form_error)
     |> assign(:parameter_errors, parameter_errors)
+    |> assign(:context_errors, context_errors)
   end
 
   defp assign_save_error(socket, error) do
     socket
     |> assign(:step_errors, %{})
     |> assign(:parameter_errors, [])
+    |> assign(:context_errors, [])
     |> assign(:form_error, format_error(error))
   end
 
@@ -5477,6 +5859,138 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     """
   end
 
+  # The Context panel (spec 063 FR-020): the names this pipeline
+  # establishes for itself, the pipelines inside it and those they call,
+  # one row each, `context[<index>][<field>]`, each field its own change
+  # (`context_change`). One editing field, `{"meta", "context"}`: the rows
+  # travel to the session as one `set_context`.
+  attr :context, :list, required: true
+  attr :undeclared, :list, required: true
+  attr :errors, :list, required: true
+  attr :read_only, :boolean, required: true
+  attr :collab, :any, required: true
+  attr :myself, :any, required: true
+
+  defp context_panel(assigns) do
+    assigns =
+      assign(assigns,
+        types: Declarations.types(),
+        full?: length(assigns.context) >= ContextDeclarations.max()
+      )
+
+    ~H"""
+    <div
+      id="pipeline-context"
+      data-editing-node="meta"
+      data-editing-field="context"
+      class="relative border-t border-gray-200 dark:border-gray-700 pt-4"
+    >
+      <div class="flex items-center justify-between gap-2 mb-1">
+        <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+          Context <.help_link topic={:pipeline_context} />
+        </h4>
+        <button
+          :if={not @read_only}
+          type="button"
+          id="pipeline-context-add"
+          phx-click="add_context"
+          phx-target={@myself}
+          disabled={@full?}
+          class="inline-flex items-center px-3 py-1 text-xs font-medium rounded-md bg-blue-600 text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
+        </button>
+      </div>
+      <EditingPresence.in_field collab={@collab} node="meta" field="context" />
+      <p id="pipeline-context-note" class="mb-2 text-xs text-gray-500 dark:text-gray-300">
+        Values this pipeline establishes once, from a Before step with a To row to Context, for itself, the pipelines inside it and the pipelines they call, each read as <code class="font-mono">context.&lt;name&gt;</code>.
+      </p>
+      <p
+        :if={@context == []}
+        id="pipeline-context-empty"
+        class="text-xs text-gray-500 dark:text-gray-300"
+      >
+        None declared.
+      </p>
+      <div class="space-y-2">
+        <div
+          :for={{row, index} <- Enum.with_index(@context)}
+          id={"pipeline-context-#{index}-row"}
+          class="p-2 flex flex-wrap items-center gap-2 bg-gray-50 dark:bg-gray-800 rounded"
+        >
+          <input
+            type="text"
+            id={"pipeline-context-#{index}-name"}
+            name={"context[#{index}][name]"}
+            value={row["name"]}
+            placeholder="name"
+            aria-label="Context name"
+            autocomplete="off"
+            spellcheck="false"
+            phx-change="context_change"
+            phx-debounce="300"
+            phx-target={@myself}
+            class="w-40 min-w-0 px-2 py-1 text-sm font-mono border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          />
+          <select
+            id={"pipeline-context-#{index}-type"}
+            name={"context[#{index}][type]"}
+            aria-label="Context type"
+            phx-change="context_change"
+            phx-target={@myself}
+            class="px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          >
+            {Phoenix.HTML.Form.options_for_select(@types, row["type"] || "text")}
+          </select>
+          <input
+            type="text"
+            id={"pipeline-context-#{index}-description"}
+            name={"context[#{index}][description]"}
+            value={row["description"]}
+            placeholder="Description, shown to the pipelines inside"
+            aria-label="Context description"
+            autocomplete="off"
+            phx-change="context_change"
+            phx-debounce="300"
+            phx-target={@myself}
+            class="flex-1 min-w-0 px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          />
+          <button
+            :if={not @read_only}
+            type="button"
+            id={"pipeline-context-#{index}-remove"}
+            phx-click="remove_context"
+            phx-value-index={index}
+            phx-target={@myself}
+            class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 flex-shrink-0"
+            aria-label={"Remove context #{row["name"]}"}
+          >
+            <.icon name="hero-trash" class="h-3 w-3" />
+          </button>
+        </div>
+      </div>
+      <p
+        :if={@undeclared != []}
+        id="pipeline-context-undeclared"
+        role="note"
+        class="mt-2 flex items-start gap-1 text-xs text-amber-700 dark:text-amber-300"
+      >
+        <.icon name="hero-exclamation-triangle" class="mt-px h-3.5 w-3.5 shrink-0" />
+        <span>Writes {Enum.join(@undeclared, ", ")}, not declared</span>
+      </p>
+      <.callout
+        :if={@errors != []}
+        id="pipeline-context-errors"
+        kind={:error}
+        size={:sm}
+        class="mt-2"
+      >
+        <p :for={message <- @errors}>{message}</p>
+      </.callout>
+    </div>
+    """
+  end
+
   # The kinds a parameter row's select offers (spec 063 D7): From the
   # inner pipelines only on a wrapper, or on a row that already is one
   # (kept shown; save refuses it).
@@ -5513,11 +6027,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         inner: inner,
         wrappers: Nesting.wrappers(subject, pipelines),
         names: wrapper_names(Map.get(assigns.pipeline, :parameters) || []),
-        fills: Nesting.outer_fills(stored)
+        fills: Nesting.outer_fills(stored),
+        context_reads: ContextRefs.reads(stored)
       )
 
     ~H"""
-    <.nesting_panel inner={@inner} wrappers={@wrappers} names={@names} fills={@fills} />
+    <.nesting_panel
+      inner={@inner}
+      wrappers={@wrappers}
+      names={@names}
+      fills={@fills}
+      context_reads={@context_reads}
+    />
     """
   end
 
@@ -5531,6 +6052,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   attr :wrappers, :list, required: true
   attr :names, :list, required: true
   attr :fills, :list, required: true
+  attr :context_reads, :list, default: []
 
   defp nesting_panel(assigns) do
     ~H"""
@@ -5565,6 +6087,20 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               name={name}
               fills?={name in entry.outer_fills}
             />
+            <span
+              :if={entry.pipeline.context_reads != []}
+              id={"pipeline-nesting-inner-#{entry.pipeline.id}-reads"}
+              class="inline-flex flex-wrap items-center gap-1 text-gray-600 dark:text-gray-300"
+            >
+              reads
+              <span
+                :for={name <- entry.pipeline.context_reads}
+                id={"pipeline-nesting-inner-#{entry.pipeline.id}-reads-#{name}"}
+                class="font-mono"
+              >
+                context.{name}
+              </span>
+            </span>
           </li>
         </ul>
       </div>
@@ -5603,6 +6139,33 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               required?={value["required"] == true}
               fills?={value["name"] in @fills}
             />
+            <span
+              :if={entry.context != []}
+              id={"pipeline-nesting-wrapper-#{entry.pipeline.id}-context"}
+              class="inline-flex flex-wrap items-center gap-1 text-gray-600 dark:text-gray-300"
+            >
+              context
+              <span
+                :for={name <- entry.context}
+                id={"pipeline-nesting-wrapper-#{entry.pipeline.id}-context-#{name}"}
+                data-reads={to_string(name in @context_reads)}
+                title={
+                  if(name in @context_reads,
+                    do: "this pipeline reads context.#{name}",
+                    else: "this pipeline does not read context.#{name}"
+                  )
+                }
+                class={[
+                  "font-mono",
+                  if(name in @context_reads,
+                    do: "font-semibold text-green-700 dark:text-green-300",
+                    else: "text-gray-500 dark:text-gray-400"
+                  )
+                ]}
+              >
+                {name}
+              </span>
+            </span>
           </li>
         </ul>
       </div>
@@ -9839,6 +10402,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                     continue?={continue?(@sections)}
                     undeclared={undeclared_reads(@sections, Map.get(@pipeline, :parameters) || [])}
                     errors={@parameter_errors}
+                    read_only={@read_only}
+                    collab={@collab}
+                    myself={@myself}
+                  />
+
+                  <.context_panel
+                    context={Map.get(@pipeline, :context) || []}
+                    undeclared={
+                      undeclared_context_writes(@sections, Map.get(@pipeline, :context) || [])
+                    }
+                    errors={@context_errors}
                     read_only={@read_only}
                     collab={@collab}
                     myself={@myself}

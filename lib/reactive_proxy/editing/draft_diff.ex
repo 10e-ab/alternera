@@ -75,6 +75,7 @@ defmodule ReactiveProxy.Editing.DraftDiff do
     (meta_items(base, draft) ++
        label_items(base, draft) ++
        parameter_items(base, draft) ++
+       context_items(base, draft) ++
        condition_items(base, draft) ++ node_items(base, draft, renames))
     |> Enum.map(&attribute(&1, log, renames))
   end
@@ -102,6 +103,12 @@ defmodule ReactiveProxy.Editing.DraftDiff do
     from = base["parameters"] || []
     to = draft["parameters"] || []
     if from == to, do: [], else: [item(:changed, "meta", "parameters", nil, from, to)]
+  end
+
+  defp context_items(base, draft) do
+    from = base["context"] || []
+    to = draft["context"] || []
+    if from == to, do: [], else: [item(:changed, "meta", "context", nil, from, to)]
   end
 
   defp condition_items(base, draft) do
@@ -292,6 +299,9 @@ defmodule ReactiveProxy.Editing.DraftDiff do
 
   defp touches?(entry, %{node: "meta", field: "parameters"}, _ids),
     do: entry["type"] == "set_parameters"
+
+  defp touches?(entry, %{node: "meta", field: "context"}, _ids),
+    do: entry["type"] == "set_context"
 
   defp touches?(entry, %{node: "meta", field: field}, _ids),
     do: entry["type"] == "set_meta" and entry["field"] == field

@@ -214,6 +214,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
           optional(:error) => map() | nil,
           optional(:steps) => map(),
           optional(:input) => map(),
+          optional(:context) => map(),
           optional(:call) => %{pid: pid(), ref: reference()} | nil,
           optional(:tenant_vars) => TenantVars.scope() | nil,
           optional(:allow_secret?) => boolean(),
@@ -389,6 +390,10 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
     # when none.
     {input, st} = to_lua(json_object(Map.get(env, :input) || %{}), st, markers)
     {:ok, st} = :luerl.set_table_keys(["input"], input, st)
+    # `context`: the context values the pipeline sees (spec 063), a copy:
+    # nothing a script does to it reaches the context.
+    {context, st} = to_lua(json_object(Map.get(env, :context) || %{}), st, markers)
+    {:ok, st} = :luerl.set_table_keys(["context"], context, st)
 
     # The error a catch or On error handles; `error` is Lua's own function.
     {err, st} =

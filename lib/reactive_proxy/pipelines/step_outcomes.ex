@@ -200,8 +200,13 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
     # The record keeps a cut copy of a large value (`StepVars.cut/1`): the
     # summary copies the variables after every step that wrote, and its
     # outputs (`Pipelines.StepOutputs`) are cut alike.
-    # A Call step's inputs (spec 059) are values like the variables.
-    base |> put_cut(outcome, :vars) |> put_cut(outcome, :outputs) |> put_cut(outcome, :inputs)
+    # A Call step's inputs (spec 059) and a step's context writes (spec 063)
+    # are values like the variables.
+    base
+    |> put_cut(outcome, :vars)
+    |> put_cut(outcome, :outputs)
+    |> put_cut(outcome, :inputs)
+    |> put_cut(outcome, :context)
   end
 
   defp put_cut(base, outcome, key) do

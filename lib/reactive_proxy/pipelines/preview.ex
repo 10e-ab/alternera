@@ -223,7 +223,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
   After, as the pipelines inside it would have left them.
   `outer_values` (name => value) are the values the pipelines inside a
   wrapper write to its inner parameters (spec 059 Q10), put in with
-  `inner`; `call` (name => value) the inputs a caller passes, for a
+  `inner`; `context` (name => value) the context the pipelines around it
+  wrote (spec 063), which every step reads; `call` (name => value) the inputs a caller passes, for a
   pipeline another calls: the preview then runs it as a Call runs it
   (`as_call/3`), so the values are bound as a call binds them (a failure
   is the Call's `input_error`), its result is the response, and the
@@ -259,16 +260,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
     request_body = stored_body(exchange, :request)
 
-    # The run's own token, as a door mints one per exchange: a step played
-    # for real, and "call upstream now", resolve what the steps stamped
-    # with it.
-    token = WireSecrets.new_token()
-
-    request =
-      exchange
-      |> request_from_exchange(tenant_id, request_body)
-      |> Map.put(:secret_token, token)
-      |> with_start_vars(Map.get(inputs, :start))
+    request = preview_request(exchange, tenant_id, request_body, inputs)
 
     {request_result, request_handled} =
       prepared
@@ -315,7 +307,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
     forwarded =
       after_request
       |> forwarded_request(shared, request_body, request_body_result)
-      |> PreviewUpstream.with_wire(token)
+      |> PreviewUpstream.with_wire(request.secret_token)
 
     source =
       no_upstream_source(
@@ -496,21 +488,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
       {body_result, shared} = way_out_body(cascade, head_result, ctx)
       stop = stop_of(head_result) || (body_result && body_result.stop)
 
-      {after_head, after_body} =
-        case LocalAnswer.for_stop(stop) do
-          {_kind, answer} ->
-            {%{status: answer.status, headers: Map.new(answer.headers)}, answer.body}
-
-          nil ->
-            headers =
-              case shared.response do
-                %{headers: headers} when is_map(headers) -> headers
-                _none -> head_result.message.headers
-              end
-
-            {%{status: head_result.message.status, headers: Map.new(headers)},
-             (body_result && body_result.body) || ctx.before_body}
-        end
+      {after_head, after_body} = way_out_after(stop, shared, head_result, body_result, ctx)
 
       before = ctx.before || head
 
@@ -545,6 +523,25 @@ defmodule ReactiveProxy.Pipelines.Preview do
   # changed, judged in the order the steps ran (the head phase, from this
   # pipeline outward, then the body phase), from the variables the
   # response side began with.
+  # The response head and body after the outer pipelines: an answer one of
+  # them gave, or the response as they left it.
+  defp way_out_after(stop, shared, head_result, body_result, ctx) do
+    case LocalAnswer.for_stop(stop) do
+      {_kind, answer} ->
+        {%{status: answer.status, headers: Map.new(answer.headers)}, answer.body}
+
+      nil ->
+        headers =
+          case shared.response do
+            %{headers: headers} when is_map(headers) -> headers
+            _none -> head_result.message.headers
+          end
+
+        {%{status: head_result.message.status, headers: Map.new(headers)},
+         (body_result && body_result.body) || ctx.before_body}
+    end
+  end
+
   defp way_out_entries(outer, head_result, body_result, start_vars) do
     own = length(outer)
     run_order = Enum.to_list(own..0//-1)
@@ -730,6 +727,30 @@ defmodule ReactiveProxy.Pipelines.Preview do
     do: Map.put(request, :pipeline_vars, vars)
 
   defp with_start_vars(request, _vars), do: request
+
+  # The request the run starts from, with the run's own token, as a door
+  # mints one per exchange: a step played for real, and "call upstream
+  # now", resolve what the steps stamped with it.
+  defp preview_request(exchange, tenant_id, request_body, inputs) do
+    exchange
+    |> request_from_exchange(tenant_id, request_body)
+    |> Map.put(:secret_token, WireSecrets.new_token())
+    |> with_start_vars(Map.get(inputs, :start))
+    |> with_given_context(Map.get(inputs, :context))
+  end
+
+  # The context the pipelines around this one wrote (`:inputs`' `context`,
+  # spec 063), on the runner's state as a door's request carries it. It
+  # has no owner, so every step of the previewed pipeline reads it
+  # (`Runner`'s `visible_context/1`).
+  defp with_given_context(request, values) when is_map(values) and map_size(values) > 0 do
+    context =
+      Map.new(values, fn {name, value} -> {to_string(name), %{value: value, owner: nil}} end)
+
+    Map.update(request, :pipeline_state, %{context: context}, &Map.put(&1, :context, context))
+  end
+
+  defp with_given_context(request, _values), do: request
 
   # The preview of a pipeline another calls, run as a call (`:inputs`'
   # `call`, spec 059 FR-009): a caller of one Call step, the pipeline as
@@ -1544,7 +1565,9 @@ defmodule ReactiveProxy.Pipelines.Preview do
         body_max_bytes: Map.get(pipeline, :body_max_bytes),
         over_limit: Map.get(pipeline, :over_limit),
         # What a call binds when the preview runs it as one (`as_call/3`).
-        parameters: Map.get(pipeline, :parameters) || []
+        parameters: Map.get(pipeline, :parameters) || [],
+        # The context its steps may write (spec 063).
+        context: Map.get(pipeline, :context) || []
       },
       Runner.prepare(sections, %{
         tenant_id: tenant_id,
@@ -2511,9 +2534,22 @@ defmodule ReactiveProxy.Pipelines.Preview do
   end
 
   defp mask_vars(%{vars: vars} = outcome, tenant_id, scope, marks),
-    do: %{outcome | vars: StepVars.shown(vars, tenant_id, scope, marks)}
+    do:
+      mask_context(
+        %{outcome | vars: StepVars.shown(vars, tenant_id, scope, marks)},
+        tenant_id,
+        scope,
+        marks
+      )
 
-  defp mask_vars(outcome, _tenant_id, _scope, _marks), do: outcome
+  defp mask_vars(outcome, tenant_id, scope, marks),
+    do: mask_context(outcome, tenant_id, scope, marks)
+
+  # The context a step wrote (spec 063), masked as variables of those names.
+  defp mask_context(%{context: %{} = context} = outcome, tenant_id, scope, marks),
+    do: %{outcome | context: StepVars.shown(context, tenant_id, scope, marks)}
+
+  defp mask_context(outcome, _tenant_id, _scope, _marks), do: outcome
 
   defp mask_rewrite(%{"type" => type} = rewrite, tenant_id, scope)
        when type in ["headers", "header", "query"] do

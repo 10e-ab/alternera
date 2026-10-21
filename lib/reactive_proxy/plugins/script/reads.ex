@@ -304,6 +304,18 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
     walk_suffix(suffix, acc)
   end
 
+  # `context.name…` / `context["name"]…`: a context value the script reads
+  # (spec 063), for the save's check that a pipeline around declares it.
+  defp walk({:., _line, {:NAME, _name_line, "context"}, suffix}, acc) do
+    acc =
+      case first_field(suffix) do
+        {:ok, name} -> record(acc, "context.#{name}")
+        :error -> record(acc, "context")
+      end
+
+    walk_suffix(suffix, acc)
+  end
+
   defp walk({:., _line, prefix, suffix}, acc), do: walk_suffix(suffix, walk(prefix, acc))
 
   defp walk({:NAME, _line, name}, acc) when name in @bases, do: unknown(acc)
@@ -314,6 +326,7 @@ defmodule ReactiveProxy.Plugins.Script.Reads do
   defp walk({:NAME, _line, "steps"}, acc), do: steps_unknown(acc)
 
   defp walk({:NAME, _line, "vars"}, acc), do: record(acc, "vars")
+  defp walk({:NAME, _line, "context"}, acc), do: record(acc, "context")
 
   defp walk(node, acc) when is_tuple(node), do: node |> Tuple.to_list() |> walk(acc)
   defp walk(nodes, acc) when is_list(nodes), do: Enum.reduce(nodes, acc, &walk/2)

@@ -12,6 +12,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
   alias ReactiveProxy.HostPattern.Upgrade
   alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Pipelines.Changes.ValidateSections
+  alias ReactiveProxy.Pipelines.ContextDeclarations
+  alias ReactiveProxy.Pipelines.ContextRefs
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.Pipeline
@@ -474,7 +476,11 @@ defmodule ReactiveProxy.ExportImport.Importer do
     settings_summary =
       if parsed.settings, do: %{update: 1}, else: %{update: 0}
 
-    errors = errors ++ parsed.errors ++ test_errors ++ pipeline_errors
+    errors =
+      errors ++
+        parsed.errors ++
+        test_errors ++ pipeline_errors ++ context_read_errors(parsed.pipelines, tenant_id)
+
     changes = test_changes ++ pipeline_changes
 
     warnings =
@@ -749,6 +755,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     after: [],
     on_error: [],
     parameters: [],
+    context: [],
     deadline_ms: 10_000,
     body_max_bytes: nil,
     over_limit: "refuse",
@@ -919,6 +926,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
       {"after", :after},
       {"on_error", :on_error},
       {"parameters", :parameters},
+      {"context", :context},
       {"deadline_ms", :deadline_ms},
       {"body_max_bytes", :body_max_bytes},
       {"over_limit", :over_limit},
@@ -1082,6 +1090,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
       names: Map.new(existing_pipelines, &{&1.name, to_string(&1.id)})
     }
 
+    refused = context_refusals(pipelines, tenant_id)
+
     {results, written, targets} =
       Enum.reduce(pipelines, {results, [], targets}, fn pipeline_data, {acc, written, targets} ->
         name = pipeline_data["name"]
@@ -1089,6 +1099,10 @@ defmodule ReactiveProxy.ExportImport.Importer do
         data = remap_calls(pipeline_data, targets)
 
         case {existing, mode} do
+          _refused when is_map_key(refused, name) ->
+            Logger.error("Failed to import pipeline '#{name}': #{Enum.join(refused[name], "; ")}")
+            {update_in(acc, [:pipelines, :failed], &(&1 + 1)), written, targets}
+
           {nil, _} ->
             case create_pipeline_from_import(data, tenant_id, actor) do
               {:ok, created} ->
@@ -1746,6 +1760,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
       after: import_section(data, "after"),
       on_error: import_section(data, "on_error"),
       parameters: data["parameters"],
+      context: data["context"],
       deadline_ms: data["deadline_ms"],
       body_max_bytes: data["body_max_bytes"],
       over_limit: data["over_limit"],
@@ -1891,6 +1906,59 @@ defmodule ReactiveProxy.ExportImport.Importer do
             tenant_id
           ) do
       "Pipeline #{inspect(pipeline["name"])}: #{warning}"
+    end
+  end
+
+  # A context read of a name no pipeline declares, of the import or of the
+  # tenant's (spec 063 C30): the save skips its checks against the tenant on
+  # an import, the pipelines landing together, so the import checks them
+  # all at once.
+  defp context_read_errors(pipelines, tenant_id) do
+    for {name, messages} <- context_refusals(pipelines, tenant_id),
+        message <- messages,
+        do: "Pipeline #{inspect(name)}: #{message}"
+  end
+
+  # The pipelines refused for it, by name, with their messages.
+  defp context_refusals(pipelines, tenant_id) do
+    pipelines = Enum.filter(pipelines, &is_map/1)
+
+    case Enum.flat_map(pipelines, &ContextRefs.reads/1) do
+      [] ->
+        %{}
+
+      _reads ->
+        declared =
+          Enum.flat_map(pipelines, &ContextDeclarations.names(&1["context"])) ++
+            stored_context_names(tenant_id)
+
+        for pipeline <- pipelines,
+            name <- ContextRefs.reads(pipeline),
+            name not in declared,
+            reduce: %{} do
+          acc ->
+            message =
+              "reads context #{name}, which no pipeline of the import or of this tenant declares"
+
+            Map.update(acc, pipeline["name"], [message], &(&1 ++ [message]))
+        end
+    end
+  end
+
+  defp stored_context_names(tenant_id) do
+    Pipeline
+    |> Ash.Query.select([:id, :context])
+    |> Ash.read(authorize?: false, tenant: tenant_id)
+    |> case do
+      {:ok, stored} ->
+        Enum.flat_map(stored, &ContextDeclarations.names(&1.context))
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read the tenant's context for the import check: #{inspect(error)}"
+        )
+
+        []
     end
   end
 

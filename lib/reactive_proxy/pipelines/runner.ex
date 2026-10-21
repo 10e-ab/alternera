@@ -319,7 +319,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
           optional(:answered_own) => boolean(),
           optional(:building) => building() | nil,
           optional(:steps) => %{StepOutputs.scope_key() => StepOutputs.scope()},
-          optional(:path_params) => %{String.t() => %{String.t() => String.t()}}
+          optional(:path_params) => %{String.t() => %{String.t() => String.t()}},
+          # Context (spec 063): each name's value and the pipeline that wrote
+          # it, and the matched pipelines in the order they were entered.
+          optional(:context) => %{String.t() => %{value: term(), owner: String.t() | nil}},
+          optional(:cascade) => [String.t()]
         }
 
   @typedoc """
@@ -689,8 +693,74 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   # What a step's view reads of its scope: the step outputs and the inputs
   # of the call the frame runs in (`Pipelines.CallInputs`).
-  defp put_scope(view, frame),
-    do: view |> Map.put(:steps, scope_outputs(frame)) |> Map.put(:input, call_input(frame))
+  defp put_scope(view, frame) do
+    view
+    |> Map.put(:steps, scope_outputs(frame))
+    |> Map.put(:input, call_input(frame))
+    |> Map.put(:context, visible_context(frame))
+    |> Map.put(:context_types, context_types(frame.pipeline))
+  end
+
+  # The context a frame sees (spec 063 FR-022): the names its own pipeline
+  # wrote, and those of a pipeline entered before the matched pipeline it
+  # runs for (`ex.cascade`), so the pipelines inside an owner and the ones
+  # they call read it and the ones outside never do. A called pipeline also
+  # sees what the pipelines that called it wrote (`:callers`). A name with
+  # no owner (a preview's given context) is seen everywhere.
+  defp visible_context(frame) do
+    context = Map.get(frame.ex, :context) || %{}
+
+    if context == %{} do
+      %{}
+    else
+      cascade = Map.get(frame.ex, :cascade) || []
+      own = pipeline_id(frame.pipeline)
+      position = Map.get(frame, :position) || own
+      limit = Enum.find_index(cascade, &(&1 == position)) || length(cascade)
+      callers = Map.get(frame, :callers, [])
+
+      for {name, %{value: value, owner: owner}} <- context,
+          owner in [nil, own] or owner in callers or
+            (Enum.find_index(cascade, &(&1 == owner)) || limit + 1) <= limit,
+          into: %{},
+          do: {name, value}
+    end
+  end
+
+  # The names the frame's pipeline declares as context, with their types:
+  # the only ones its steps may write (`Plugins.Location`).
+  defp context_types(pipeline) do
+    for entry <- Map.get(pipeline || %{}, :context) || [], into: %{} do
+      {to_string(entry["name"] || entry[:name]),
+       to_string(entry["type"] || entry[:type] || "text")}
+    end
+  end
+
+  # A step's context writes (the names its view holds that the exchange does
+  # not yet) taken into the exchange, owned by the frame's pipeline.
+  defp put_context(ex, frame, view) do
+    owner = pipeline_id(frame.pipeline)
+
+    case new_context(ex, view) do
+      added when added == %{} ->
+        ex
+
+      added ->
+        owned = Map.new(added, fn {name, value} -> {name, %{value: value, owner: owner}} end)
+        Map.put(ex, :context, Map.merge(Map.get(ex, :context) || %{}, owned))
+    end
+  end
+
+  # The names a step's view holds that the exchange does not yet: what the
+  # step wrote.
+  defp new_context(ex, view) do
+    known = Map.get(ex, :context) || %{}
+
+    for {name, value} <- Map.get(view, :context) || %{},
+        not Map.has_key?(known, name),
+        into: %{},
+        do: {name, value}
+  end
 
   # A frame's inputs: those of the call it runs in, else, in a matched
   # wrapper, its inner parameters as the pipelines inside it wrote them
@@ -1796,7 +1866,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
       answered_own: false,
       building: nil,
       steps: %{},
-      path_params: %{}
+      path_params: %{},
+      context: %{},
+      cascade: []
     }
   end
 
@@ -1830,7 +1902,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
       answered_own: answered_own?(Map.get(request, :pipeline_result)),
       building: Map.get(state, :building),
       steps: Map.get(state, :steps, %{}),
-      path_params: Map.get(state, :path_params, %{})
+      path_params: Map.get(state, :path_params, %{}),
+      context: Map.get(state, :context, %{}),
+      cascade: Map.get(state, :cascade, [])
     }
   end
 
@@ -2050,6 +2124,20 @@ defmodule ReactiveProxy.Pipelines.Runner do
         params -> Map.put(state, :path_params, params)
       end
 
+    # Context, and the order the matched pipelines were entered in, once
+    # there is any (spec 063).
+    state =
+      case Map.get(frame.ex, :context) do
+        context when context in [nil, %{}] -> state
+        context -> Map.put(state, :context, context)
+      end
+
+    state =
+      case Map.get(frame.ex, :cascade) do
+        cascade when cascade in [nil, []] -> state
+        cascade -> Map.put(state, :cascade, cascade)
+      end
+
     Map.put(request, :pipeline_state, state)
   end
 
@@ -2077,10 +2165,20 @@ defmodule ReactiveProxy.Pipelines.Runner do
   """
   @spec cascade_step(map(), map()) :: {map(), map(), boolean()}
   def cascade_step(pipeline, request) do
-    result = run_request(pipeline, put_path_params(request, pipeline))
+    request = request |> put_path_params(pipeline) |> put_cascade(pipeline)
+    result = run_request(pipeline, request)
     applied = applied(pipeline, result)
     continue? = match?(%{kind: :continue}, pivot(pipeline)) and result.status == :cont
     {result.message, applied, continue?}
+  end
+
+  # The matched pipelines in the order they were entered, for context's
+  # visibility (spec 063 FR-022): a frame sees a name its own pipeline or
+  # one entered before it wrote (`visible_context/1`).
+  defp put_cascade(request, pipeline) do
+    state = Map.get(request, :pipeline_state) || %{}
+    cascade = Map.get(state, :cascade, []) ++ [pipeline_id(pipeline)]
+    Map.put(request, :pipeline_state, Map.put(state, :cascade, cascade))
   end
 
   # The values `pipeline`'s path template matched in the request path as
@@ -3099,7 +3197,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
       response: st.msg,
       vars: st.ex.vars,
       error: error,
-      all_steps: Map.get(st.ex, :steps, %{})
+      all_steps: Map.get(st.ex, :steps, %{}),
+      ex: st.ex
     }
 
     case Enum.split_while(rest, fn {pipeline, _index} ->
@@ -3319,8 +3418,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp matching_catch(pipeline, error, subject) do
     # A catch around the pivot reads its own pipeline's step outputs.
+    # and the context that pipeline sees.
     steps = subject |> Map.get(:all_steps, %{}) |> Map.get(top_scope_key(pipeline), %{})
-    subject = Map.put(subject, :steps, steps)
+
+    context =
+      visible_context(%{ex: subject.ex, pipeline: pipeline, position: pipeline_id(pipeline)})
+
+    subject = subject |> Map.put(:steps, steps) |> Map.put(:context, context)
 
     pipeline
     |> pivot_catches()
@@ -3727,6 +3831,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
       outcomes: [],
       scope: pipeline_id(pipeline) || "",
       budget_key: pipeline_id(pipeline),
+      # The matched pipeline the frame runs for (a call keeps its caller's):
+      # which context it sees (`visible_context/1`).
+      position: pipeline_id(pipeline),
       deadline_ms: Map.get(pipeline, :deadline_ms) || @default_deadline_ms,
       handler?: false,
       last_value: nil
@@ -3881,6 +3988,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       vars: frame_vars(frame),
       steps: scope_outputs(frame),
       input: call_input(frame),
+      context: visible_context(frame),
       error: frame.ex.error
     }
   end
@@ -5426,13 +5534,15 @@ defmodule ReactiveProxy.Pipelines.Runner do
       writes ->
         case write_all(with_limits(head_view(frame, new_message), frame), writes, frame) do
           {:ok, view} ->
+            written = new_context(frame.ex, view)
+
             frame =
               %{frame | directives: directives}
               |> from_head_view(view)
               |> note_building(frame, step)
 
             applied = outcome(step, frame, :applied, summary, nil)
-            {:applied, frame, with_vars(applied, view.vars)}
+            {:applied, frame, applied |> with_vars(view.vars) |> with_context(written)}
 
           {:error, reason} ->
             {:failed, step_error(step, frame, "write_refused", reason), frame}
@@ -5475,10 +5585,16 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   defp from_head_view(%{phase: :request} = frame, view),
-    do: %{frame | msg: put_vars(view.request, view.vars)} |> building_from_view(view)
+    do:
+      %{frame | msg: put_vars(view.request, view.vars), ex: put_context(frame.ex, frame, view)}
+      |> building_from_view(view)
 
   defp from_head_view(%{phase: :response} = frame, view),
-    do: %{frame | msg: view.response, ex: %{frame.ex | vars: view.vars}}
+    do: %{
+      frame
+      | msg: view.response,
+        ex: put_context(%{frame.ex | vars: view.vars}, frame, view)
+    }
 
   defp put_vars(request, vars) when map_size(vars) == 0, do: Map.delete(request, :pipeline_vars)
   defp put_vars(request, vars), do: Map.put(request, :pipeline_vars, vars)
@@ -6017,8 +6133,16 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp body_writes(step, frame, new_body, new_type, writes, summary) do
     case write_all(with_limits(body_view(frame, new_body), frame), writes, frame) do
       {:ok, view} ->
+        context = new_context(frame.ex, view)
         response = if building_frame?(frame), do: frame.ex.response, else: view.response
-        ex = %{frame.ex | vars: view.vars, request: view.request, response: response}
+
+        ex =
+          put_context(
+            %{frame.ex | vars: view.vars, request: view.request, response: response},
+            frame,
+            view
+          )
+
         body = view |> Map.fetch!(body_key(frame.phase)) |> Body.wrap()
 
         written =
@@ -6027,7 +6151,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
           |> note_building(frame, step)
 
         applied = outcome(step, written, :applied, summary, nil)
-        {:ok, written, with_vars(applied, view.vars)}
+        {:ok, written, applied |> with_vars(view.vars) |> with_context(context)}
 
       {:error, reason} ->
         {:error, "write_refused", reason}
@@ -6293,6 +6417,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
           ex: frame.ex |> Map.put(:call_depth, depth + 1) |> Map.put(:input, inputs)
       }
       |> Map.put(:call_entry?, entry?)
+      # The pipelines that called this one, which context it sees of
+      # theirs (`visible_context/1`); its `position` is its caller's.
+      |> Map.put(:callers, [pipeline_id(frame.pipeline) | Map.get(frame, :callers, [])])
       |> put_frame_path_params(%{})
       |> fresh_scope(entry?)
 
@@ -6819,6 +6946,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # A step that wrote records the variables after it, when there are any.
   defp with_vars(outcome, vars) when map_size(vars) == 0, do: outcome
   defp with_vars(outcome, vars), do: Map.put(outcome, :vars, vars)
+
+  # And the context it wrote (spec 063 C13), recorded, redacted and masked
+  # as its variables are.
+  defp with_context(outcome, context) when map_size(context) == 0, do: outcome
+  defp with_context(outcome, context), do: Map.put(outcome, :context, context)
 
   # ── helpers ────────────────────────────────────────────────────────────
 

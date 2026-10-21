@@ -114,8 +114,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTransformLocationsTest do
            )
 
     # A path parameter is read only (spec 056 S3); an inner parameter is
-    # written only, on every side (spec 059 Q10).
-    assert kind_options(view, "source") == ~w(query request_headers request_body vars path)
+    # written only, on every side (spec 059 Q10); context is read on every
+    # side and a To place only while the pipeline declares a name (spec 063).
+    assert kind_options(view, "source") ==
+             ~w(query request_headers request_body vars context path)
 
     assert kind_options(view, "target") == ~w(query request_headers request_body vars outer)
   end
@@ -203,7 +205,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTransformLocationsTest do
       view |> kind_options("source", card) |> Enum.split_with(&String.starts_with?(&1, "steps:"))
 
     # Every kind but the inner parameter, which is written only.
-    assert length(places) == 7
+    assert length(places) == 8
     # The pivot before it leaves its outputs to read (`Pipelines.StepOutputs`).
     assert outputs != []
 

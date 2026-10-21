@@ -766,6 +766,8 @@ defmodule ReactiveProxy.Pipelines.Evaluator do
       # none, so none is checked or read until the tenant recompiles.
       inner_parameters: get_pipeline_field(pipeline_map, :inner_parameters, []),
       outer_fills: get_pipeline_field(pipeline_map, :outer_fills, []),
+      # Spec 063: the context it declares, which its steps may write.
+      context: get_pipeline_field(pipeline_map, :context, []),
       # Spec 062: the version its cache containers' own entries are kept
       # under (`Runner.prepare/2`); an older payload has no containers.
       cache_version: get_pipeline_field(pipeline_map, :cache_version)

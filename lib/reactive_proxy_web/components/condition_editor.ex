@@ -94,6 +94,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
     {"Variable", "var"},
     {"Step Output", "step"},
     {"Input", "input"},
+    {"Context", "context"},
     {"Response Status", "response_status"},
     {"Response Header", "response_header"},
     {"Error", "error"}
@@ -291,6 +292,9 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
 
   def default_condition("input", _name_key),
     do: %{"type" => "input", "name" => "", "operator" => "equals", "value" => ""}
+
+  def default_condition("context", _name_key),
+    do: %{"type" => "context", "name" => "", "operator" => "equals", "value" => ""}
 
   def default_condition("response_status", _name_key),
     do: %{"type" => "response_status", "operator" => "class", "value" => "5xx"}
@@ -804,10 +808,18 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
     """
   end
 
-  # An input of the call the pipeline runs in (`Pipelines.CallInputs`):
-  # read as a variable is.
-  defp fields(%{condition: %{"type" => "input"}} = assigns) do
-    assigns = assign(assigns, :operators, @var_operators)
+  # An input of the call the pipeline runs in (`Pipelines.CallInputs`), or
+  # a context value a pipeline around it wrote (spec 063): read as a
+  # variable is.
+  defp fields(%{condition: %{"type" => type}} = assigns) when type in ["input", "context"] do
+    assigns =
+      assign(assigns,
+        operators: @var_operators,
+        name_label: if(type == "context", do: "Context", else: "Input"),
+        path_label:
+          if(type == "context", do: "Path inside the value", else: "Path inside the input")
+      )
+
     valueless? = valueless?(Map.get(assigns.condition, "operator", "equals"))
     assigns = assign(assigns, :valueless?, valueless?)
 
@@ -823,7 +835,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         field="name"
         condition={@condition}
         opts={@opts}
-        label="Input"
+        label={@name_label}
         placeholder="name"
       />
       <.field_input
@@ -831,7 +843,7 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
         field="path"
         condition={@condition}
         opts={@opts}
-        label="Path inside the input"
+        label={@path_label}
         placeholder="path, e.g. items.0.sku (optional)"
       />
       <.field_select

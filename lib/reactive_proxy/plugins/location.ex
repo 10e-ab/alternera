@@ -108,6 +108,7 @@ defmodule ReactiveProxy.Plugins.Location do
 
   alias ReactiveProxy.Pipelines.Body
   alias ReactiveProxy.Pipelines.CallInputs
+  alias ReactiveProxy.Pipelines.ContextDeclarations
   alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Proxy.Response
@@ -126,7 +127,8 @@ defmodule ReactiveProxy.Plugins.Location do
     :steps,
     :path,
     :input,
-    :outer
+    :outer,
+    :context
   ]
   @kind_names Enum.map(@kinds, &Atom.to_string/1)
   @bodies [:request_body, :response_body]
@@ -157,6 +159,7 @@ defmodule ReactiveProxy.Plugins.Location do
           | :path
           | :input
           | :outer
+          | :context
 
   @typedoc """
   A parsed location: `name` for a query parameter, a header or a variable,
@@ -181,7 +184,7 @@ defmodule ReactiveProxy.Plugins.Location do
             }
           | %{in: :path, name: String.t()}
           | %{
-              required(:in) => :input | :outer,
+              required(:in) => :input | :outer | :context,
               required(:name) => String.t(),
               optional(:path) => JsonPath.segments()
             }
@@ -298,7 +301,7 @@ defmodule ReactiveProxy.Plugins.Location do
       cond do
         kind in @bodies -> ["in", "path"]
         kind == :outer -> ["in", "name"]
-        kind in [:vars, :input] -> ["in", "name", "path"]
+        kind in [:vars, :input, :context] -> ["in", "name", "path"]
         true -> ["in", "name"]
       end
 
@@ -390,15 +393,14 @@ defmodule ReactiveProxy.Plugins.Location do
     end
   end
 
-  defp parse_address(kind, settings) when kind in [:input, :outer] do
+  defp parse_address(kind, settings) when kind in [:input, :outer, :context] do
     name = Map.get(settings, "name")
     name = if is_binary(name), do: String.trim(name), else: name
-    what = if kind == :input, do: "an input", else: "an outer pipeline parameter"
 
     cond do
       not CallInputs.name?(name) ->
         {:error,
-         "#{what} needs a name: a letter or _ first, then letters, digits and _ (at most 64)"}
+         "#{named_what(kind)} needs a name: a letter or _ first, then letters, digits and _ (at most 64)"}
 
       is_nil(Map.get(settings, "path")) ->
         {:ok, %{in: kind, name: name}}
@@ -415,6 +417,10 @@ defmodule ReactiveProxy.Plugins.Location do
   end
 
   defp parse_address(kind, settings), do: parse_name(kind, settings)
+
+  defp named_what(:input), do: "an input"
+  defp named_what(:outer), do: "an outer pipeline parameter"
+  defp named_what(:context), do: "a context name"
 
   # The query or a head's headers without a name is all of them; a
   # variable always needs one.
@@ -462,7 +468,7 @@ defmodule ReactiveProxy.Plugins.Location do
   end
 
   def to_settings(%{in: kind, name: name, path: segments})
-      when kind in [:vars, :input],
+      when kind in [:vars, :input, :context],
       do: %{"in" => Atom.to_string(kind), "name" => name, "path" => Enum.join(segments, ".")}
 
   def to_settings(%{in: kind, path: nil}), do: %{"in" => Atom.to_string(kind)}
@@ -484,7 +490,8 @@ defmodule ReactiveProxy.Plugins.Location do
   def side(%{in: kind}) when kind in [:response_headers, :response_body, :response_status],
     do: :response
 
-  def side(%{in: kind}) when kind in [:vars, :error, :steps, :input, :outer], do: :exchange
+  def side(%{in: kind}) when kind in [:vars, :error, :steps, :input, :outer, :context],
+    do: :exchange
 
   @doc """
   Whether a step of an Implementation of own steps may write `location`
@@ -521,6 +528,11 @@ defmodule ReactiveProxy.Plugins.Location do
       {:error,
        "the #{describe(location)} is written by the pipelines inside a wrapper; the wrapper " <>
          "reads it as input #{name}"}
+
+  # Context is written whole, once (spec 063 FR-021).
+  def allowed(%{in: :context, path: [_ | _]} = location, _direction, :write),
+    do:
+      {:error, "the #{describe(location)} cannot be written at a path: context is written whole"}
 
   def allowed(%{name: nil} = location, _direction, :write) do
     {:error, "the #{describe(location)} cannot be written at once: name one"}
@@ -602,6 +614,11 @@ defmodule ReactiveProxy.Plugins.Location do
     do: "input #{name} at #{Enum.join(segments, ".")}"
 
   def describe(%{in: :input, name: name}), do: "input #{name}"
+
+  def describe(%{in: :context, name: name, path: [_ | _] = segments}),
+    do: "context #{name} at #{Enum.join(segments, ".")}"
+
+  def describe(%{in: :context, name: name}), do: "context #{name}"
 
   def describe(%{in: :outer, name: name}), do: "outer pipeline parameter #{name}"
   def describe(%{in: :response_status}), do: "response status"
@@ -748,6 +765,17 @@ defmodule ReactiveProxy.Plugins.Location do
       {:file, _path, _size} = body when path == nil -> {:ok, body}
       body when path == nil -> {:ok, as_binary(body)}
       body -> with :ok <- readable(body), do: read_path(as_binary(body), path)
+    end
+  end
+
+  # The context the frame sees (`view.context`: the names its owner wrote
+  # and it may read, `Pipelines.Runner`), a value or a value inside it.
+  def read(%{in: :context, name: name} = location, view) do
+    with {:ok, value} <- Map.fetch(Map.get(view, :context) || %{}, name),
+         {:ok, value} <- JsonPath.dig(value, Map.get(location, :path, [])) do
+      {:ok, value}
+    else
+      :error -> :missing
     end
   end
 
@@ -936,6 +964,22 @@ defmodule ReactiveProxy.Plugins.Location do
   # it stands (an unset one starts as an empty object, JSON text is
   # decoded and stays decoded), and the whole variable written back, so
   # its limits are checked on what it holds after the write.
+  # Context (spec 063 FR-021, FR-021b, FR-025): written once, whole, by the
+  # pipeline that declares the name (`view.context_types`, name to type),
+  # converted to that type and held to the variable byte cap. Not a
+  # variable: it counts toward no variable cap.
+  def write(%{in: :context, name: name}, value, view) do
+    context = Map.get(view, :context) || %{}
+
+    with :ok <- unset_context(context, name),
+         {:ok, type} <- declared_context(view, name),
+         {:ok, converted} <- converted_context(name, value, type),
+         {:ok, encoded} <- encode(converted),
+         :ok <- context_size(name, encoded, var_bytes(view)) do
+      {:ok, Map.put(view, :context, Map.put(context, name, converted))}
+    end
+  end
+
   def write(%{in: :vars, name: name, path: [_ | _] = segments} = location, value, view) do
     with {:ok, root} <- var_root(view.vars, name),
          {:ok, updated} <- prefixed_put(location, root, segments, value) do
@@ -1051,6 +1095,32 @@ defmodule ReactiveProxy.Plugins.Location do
       error ->
         error
     end
+  end
+
+  defp unset_context(context, name) do
+    if Map.has_key?(context, name),
+      do: {:error, "context #{name} is already set: context is written once"},
+      else: :ok
+  end
+
+  defp declared_context(view, name) do
+    case Map.get(Map.get(view, :context_types) || %{}, name) do
+      nil -> {:error, "context #{name} is not declared by this pipeline"}
+      type -> {:ok, type}
+    end
+  end
+
+  defp converted_context(name, value, type) do
+    case ContextDeclarations.convert(value, type) do
+      {:ok, converted} -> {:ok, converted}
+      :error -> {:error, "context #{name} must be a #{type}"}
+    end
+  end
+
+  defp context_size(name, encoded, max_bytes) do
+    if byte_size(encoded) > max_bytes,
+      do: {:error, "context #{name} would hold #{byte_size(encoded)} bytes, over #{max_bytes}"},
+      else: :ok
   end
 
   defp check_var(vars, name, encoded, max_bytes) do

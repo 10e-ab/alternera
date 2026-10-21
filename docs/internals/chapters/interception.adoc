@@ -1475,6 +1475,29 @@ the layers in `run_response_phase/4`, which `run_response/3`,
   message, so there they are worked out on each read. Nothing is left on
   the exchange for another pipeline, and two wrappers that declare one
   name as different types each read their own.
+* context (spec 063, a pipeline's `context` declarations,
+  `Pipelines.ContextDeclarations`) flows the other way, inward. The
+  runner's state (`:pipeline_state`, so `exchange/1` lifts it into the
+  exchange for the later phases and `with_state/2` puts it back) holds
+  `context`, name to `%{value, owner}`, and `cascade`, the ids of the
+  matched pipelines in the order `cascade_step/2` entered them
+  (`put_cascade/2`). A frame's `position` is the matched pipeline it
+  runs for (`new_frame/4`); a call frame keeps its caller's and adds the
+  caller to `:callers` (`run_callee_flow/5`, which Lua's `pipeline.call`
+  also goes through). `visible_context/1` gives a frame the names whose
+  owner is its own pipeline, one of its callers, or a pipeline entered
+  no later than its position, so the pipelines inside an owner, and the
+  ones they call, read it and a pipeline entered before it never does;
+  a name with no owner is seen everywhere. `put_scope/2` puts those on a
+  step's view (`:context`) with the frame pipeline's declared types
+  (`:context_types`), which `Location.write/3` checks a write against
+  (declared, not yet set, converted, held to the variable cap); the
+  write-back (`from_head_view/2`, `body_writes/6`) takes the names new on
+  the view into the exchange owned by the frame's pipeline
+  (`put_context/3`) and lists them on the step's outcome (`:context`,
+  redacted and cut as the outcome's variables are). Branch and catch
+  conditions read the same names (`subject/1`; `surface/4`'s subject
+  works them out per pipeline in `matching_catch/3`).
 
 The request body phase runs forward over the applied pipelines as
 before.
@@ -1654,7 +1677,25 @@ wrapper that matches or may match declares; it warns about required
 inner parameters an endpoint that matches does not fill and about two
 wrappers declaring one name as different types. That part also runs on
 every save of a pipeline that declares inner parameters, and on a
-match change of one that fills any. A module compiled before these settings
+match change of one that fills any. For context (spec 063), on a write
+that changes `context`, the parameters, a section or the match, it
+checks the declaration (`ContextDeclarations.errors/1`, refused on the
+`context` field, stored normalized) and refuses a name that is also a
+parameter; of the writes (`ContextRefs.write_sites/1`, To rows and
+targets to `{"in": "context"}`) it refuses an undeclared name, one
+outside Before, one from a Before step whose prepared `needs` hold
+`:request_body`, and two sites of one name unless they part in two
+branches of one choice (`ContextRefs.exclusive?/2`). Against the
+tenant's other pipelines, read once for the save and kept on the
+changeset for the inner parameter checks, it refuses a read
+(`ContextRefs.node_reads/2`) of a name no pipeline declares and a
+declared name that a pipeline around it (`Nesting.wrappers/2`) or
+inside it (`Nesting.inside/2`) declares too, and warns about a read
+that neither the pipeline, the wrappers that may wrap it, nor the same
+for each pipeline calling it (`Callers.callers_in/2`, at any depth)
+declares. An import skips the tenant checks; `Importer` refuses a
+pipeline whose context reads neither the import nor the tenant
+declares. A module compiled before these settings
 existed holds Call options without `inputs` and `targets`, which run as
 none.
 

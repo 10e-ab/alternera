@@ -43,6 +43,16 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   target on every side and never as a source (`Location.allowed/3`
   refuses reading it); the save refuses a write no wrapper declares
   (`Changes.ValidateDeclarations`).
+
+  Context (`{"in": "context", "name": …}`, spec 063 FR-020) is a source
+  on every side, a name and an optional path inside its value. As a
+  target it is a name and no path (context is written whole), offered
+  only while the pipeline declares context: the pipeline editor puts the
+  declared names in the hints (`name_hints[:context]`), which suggest
+  them in the name field; without any, the To place is left out unless a
+  stored target already names it. The save refuses a write of an
+  undeclared name, or from anywhere but Before
+  (`Changes.ValidateDeclarations`).
   """
   use ReactiveProxyWeb, :html
 
@@ -56,12 +66,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
     {"response_body", "Response body"},
     {"vars", "Variable"},
     {"outer", "Outer pipeline parameter"},
+    {"context", "Context"},
     {"path", "Path parameter"}
   ]
 
-  @request_kinds ~w(query request_headers request_body vars outer path)
-  # The kinds named like a variable: a name and a path inside it.
-  @named_values ["vars"]
+  @request_kinds ~w(query request_headers request_body vars outer context path)
+  # The kinds named like a variable: a name and a path inside it (context
+  # takes the path only when read).
+  @named_values ["vars", "context"]
   # The kinds a step reads only, and the ones it writes only
   # (`Plugins.Location.allowed/3`).
   @read_only ["path"]
@@ -83,7 +95,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   def kinds("source", "request"), do: readable(only(@request_kinds))
   def kinds(_target, "answer"), do: writable(@kinds)
   def kinds(_target, "request"), do: writable(only(@request_kinds))
-  def kinds("target", "response"), do: only(~w(response_headers response_body vars outer))
+
+  def kinds("target", "response"),
+    do: only(~w(response_headers response_body vars outer context))
 
   @doc """
   The kind a role names when nothing is stored: the side's whole body, and
@@ -226,28 +240,34 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   defp put(settings, role, kind, address, path, side) do
     location =
       cond do
-        kind in @bodies and address == "" ->
-          %{"in" => kind}
-
         kind in @bodies ->
-          %{"in" => kind, "path" => address}
+          body_location(kind, address)
 
         # The query or the headers without a name: all of them (a source).
         # An Outer pipeline parameter is a name only, kept while it is typed.
         kind not in @nameless_ok and String.trim(address) == "" ->
           %{"in" => kind}
 
-        kind in @named_values and String.trim(path) != "" ->
-          %{"in" => kind, "name" => address, "path" => String.trim(path)}
-
         true ->
-          %{"in" => kind, "name" => address}
+          named_location(role, kind, address, String.trim(path))
       end
 
     if location == %{"in" => default_body(role, side)},
       do: Map.delete(settings, role),
       else: Map.put(settings, role, location)
   end
+
+  defp body_location(kind, ""), do: %{"in" => kind}
+  defp body_location(kind, address), do: %{"in" => kind, "path" => address}
+
+  # Context is written whole: a target takes no path.
+  defp named_location("target", "context", address, _path),
+    do: %{"in" => "context", "name" => address}
+
+  defp named_location(_role, kind, address, path) when kind in @named_values and path != "",
+    do: %{"in" => kind, "name" => address, "path" => path}
+
+  defp named_location(_role, kind, address, _path), do: %{"in" => kind, "name" => address}
 
   @doc """
   The suggestions a field gets, by kind, as the `SuggestInput` hook reads
@@ -273,6 +293,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
       "response_body" => encode.(Map.get(json_paths, :response, [])),
       "vars" => nil,
       "outer" => nil,
+      "context" => encode.(names.(:context)),
       "path" => encode.(names.(:path))
     }
   end
@@ -348,6 +369,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   defp placeholder(kind, _role) when kind in @bodies, do: "JSON path (empty: the whole body)"
   defp placeholder("vars", _role), do: "Variable name"
   defp placeholder("outer", _role), do: "Outer pipeline parameter name"
+  defp placeholder("context", _role), do: "Context name"
   defp placeholder("path", _role), do: "Parameter of the path template, e.g. id"
   defp placeholder("query", "source"), do: "Parameter name (empty: all of them)"
   defp placeholder("query", _role), do: "Parameter name"
@@ -360,6 +382,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
   defp kind_icon(kind) when kind in @bodies, do: "hero-document-text"
   defp kind_icon("vars"), do: "hero-variable"
   defp kind_icon("outer"), do: "hero-arrow-up-on-square"
+  defp kind_icon("context"), do: "hero-globe-alt"
   defp kind_icon("response_status"), do: "hero-hashtag"
   defp kind_icon("steps:" <> _rest), do: "hero-arrow-down-on-square"
   defp kind_icon("path"), do: "hero-slash"
@@ -492,13 +515,27 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
     render_picker(assigns)
   end
 
+  # Context as a To place only while the pipeline declares a name (its
+  # names in the hints), or when the target stored already is one.
+  defp without_undeclared_context(kinds, "target", hints, kind) when kind != "context" do
+    if Map.get(hints || %{}, "context"),
+      do: kinds,
+      else: Enum.reject(kinds, &(elem(&1, 0) == "context"))
+  end
+
+  defp without_undeclared_context(kinds, _role, _hints, _kind), do: kinds
+
   defp step_placeholder("headers", true), do: "Header name"
   defp step_placeholder(_output, true), do: "Output name"
   defp step_placeholder(_output, false), do: "JSON path (empty: the whole value)"
 
   defp place_picker(assigns, location) do
     kind = location["in"]
-    kinds = assigns.kinds || kinds(assigns.role, assigns.side)
+
+    kinds =
+      (assigns.kinds || kinds(assigns.role, assigns.side))
+      |> without_undeclared_context(assigns.role, assigns.hints, kind)
+
     step_options = step_options(assigns.role, assigns.steps_before)
 
     assigns =
@@ -514,7 +551,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
               else: "(not allowed on the #{assigns.side})"
             ),
         address_field: "address",
-        path_label: "path inside the variable",
+        path_label:
+          if(kind == "context", do: "path inside the value", else: "path inside the variable"),
         body?: kind in @bodies,
         address:
           if(kind in @bodies,
@@ -522,7 +560,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.LocationPicker do
             else: Map.get(location, "name", "")
           ),
         named?: kind != "response_status",
-        var_path?: kind in @named_values,
+        var_path?: kind in @named_values and not (kind == "context" and assigns.role == "target"),
         var_path: Map.get(location, "path", ""),
         suggestions: Map.get(assigns.hints, kind),
         placeholder: placeholder(kind, assigns.role)
