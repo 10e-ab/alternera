@@ -82,16 +82,17 @@ defmodule ReactiveProxy.Plugins.Rewrite do
   @impl true
   def request(request, %{rewrites: rewrites} = opts, context) do
     transformed =
-      case {Map.get(context, :error), Map.get(context, :tenant_vars)} do
-        {nil, nil} ->
+      case {Map.get(context, :error), Map.get(context, :tenant_vars), view_context(context)} do
+        {nil, nil, nil} ->
           Head.apply_request(request, prepared(opts))
 
-        {error, tenant_vars} ->
+        {error, tenant_vars, pipeline_context} ->
           request
           |> Map.put(:pipeline_error, error)
           |> Map.put(:tenant_vars, tenant_vars)
+          |> Map.put(:pipeline_context, pipeline_context)
           |> Head.apply_request(prepared(opts))
-          |> Map.drop([:pipeline_error, :tenant_vars])
+          |> Map.drop([:pipeline_error, :tenant_vars, :pipeline_context])
       end
 
     {:cont, transformed, %{summary: %{rewrites: rewrites}}}
@@ -99,7 +100,8 @@ defmodule ReactiveProxy.Plugins.Rewrite do
 
   # A value may name an exchange variable (`${var.<name>}`), a request
   # fact (`${path}`, `${method}`, `${request_id}`, `${client_ip}`) or a
-  # path value (`${path.<name>}`). On the
+  # path value (`${path.<name>}`), or the context the pipeline sees
+  # (`${context.<name>}`, spec 063). On the
   # request both ride on the request itself; on the response they come
   # from the exchange view, the request as forwarded, which the step asks
   # for only then. In a catch or On error, `${error.<name>}` names the
@@ -115,7 +117,7 @@ defmodule ReactiveProxy.Plugins.Rewrite do
         Map.get(view, :vars, %{}),
         Map.get(context, :error),
         Map.get(context, :tenant_vars),
-        Map.get(view, :request)
+        with_context(Map.get(view, :request), view_context(context))
       )
 
     {:cont, transformed, %{summary: %{rewrites: rewrites}}}
@@ -123,9 +125,38 @@ defmodule ReactiveProxy.Plugins.Rewrite do
 
   @impl true
   def exchange?(%{direction: :response, rewrites: rewrites}), do: names_variable?(rewrites)
+  def exchange?(%{rewrites: rewrites}), do: names_context?(rewrites)
   def exchange?(_opts), do: false
 
-  @exchange_names ["${var.", "${path}", "${path.", "${method}", "${request_id}", "${client_ip}"]
+  # The context the step's pipeline sees (spec 063), on the view a step
+  # gets when it names `${context.` (`exchange?/1`); nil without one.
+  defp view_context(context) do
+    case Map.get(context, :view) do
+      %{context: %{} = pipeline_context} when map_size(pipeline_context) > 0 -> pipeline_context
+      _none -> nil
+    end
+  end
+
+  defp with_context(request, nil), do: request
+  defp with_context(nil, pipeline_context), do: %{pipeline_context: pipeline_context}
+
+  defp with_context(request, pipeline_context),
+    do: Map.put(request, :pipeline_context, pipeline_context)
+
+  defp names_context?(text) when is_binary(text), do: String.contains?(text, "${context.")
+  defp names_context?(list) when is_list(list), do: Enum.any?(list, &names_context?/1)
+  defp names_context?(map) when is_map(map), do: map |> Map.values() |> names_context?()
+  defp names_context?(_other), do: false
+
+  @exchange_names [
+    "${var.",
+    "${context.",
+    "${path}",
+    "${path.",
+    "${method}",
+    "${request_id}",
+    "${client_ip}"
+  ]
 
   defp names_variable?(text) when is_binary(text), do: String.contains?(text, @exchange_names)
   defp names_variable?(list) when is_list(list), do: Enum.any?(list, &names_variable?/1)

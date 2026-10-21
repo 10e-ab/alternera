@@ -157,6 +157,43 @@ defmodule ReactiveProxy.Pipelines.RunnerContextTest do
     assert %{"request_id" => %{value: "r1"}} = message.pipeline_state.context
   end
 
+  describe "a Rewrite reads it" do
+    defp set_header(name, value),
+      do: %{
+        "plugin" => "rewrite",
+        "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{name => value}}]}
+      }
+
+    test "on the request, after the write" do
+      message = cascade([owner([set_header("x-ctx", "id=${context.request_id}")])])
+      assert message.headers["x-ctx"] == "id=r1"
+    end
+
+    test "on the response: the owner's After and an inner pipeline's After" do
+      owner =
+        pipeline(
+          "owner",
+          [script(~s|return req.headers["x-id"]|, %{"in" => "context", "name" => "request_id"})],
+          [%{"name" => "request_id", "type" => "text"}],
+          [set_header("x-owner", "${context.request_id}")]
+        )
+
+      inner = pipeline("inner", [], [], [set_header("x-inner", "${context.request_id}")])
+
+      message = cascade([owner, inner])
+
+      result =
+        Runner.run_response(
+          [owner, inner],
+          %{status: 200, headers: %{}},
+          Runner.exchange(message)
+        )
+
+      assert result.message.headers["x-owner"] == "r1"
+      assert result.message.headers["x-inner"] == "r1"
+    end
+  end
+
   describe "calls (C18)" do
     setup do
       tenant = "tenant-#{System.unique_integer([:positive])}"

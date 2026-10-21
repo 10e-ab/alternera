@@ -897,7 +897,11 @@ documents one.
   (<<the-exchange>>); on the response `Rewrite.response/3` passes the
   view's variables to `Transform.Head.apply_response/3`, and
   `exchange?/1` asks for the view only for a response step one of whose
-  values names `${var.`. Transform takes two more optional keys, `source`
+  values names `${var.`. Context (spec 063) is not on the request: a
+  step of either side one of whose values names `${context.` asks for
+  the view, and `Rewrite` puts the view's context on the request (on the
+  response, with the request facts, as `:pipeline_context`) for the
+  resolve and takes it off again. Transform takes two more optional keys, `source`
   and `target`, `Plugins.Location` objects that default to the
   direction's whole body, and refuses one the direction may not read or
   write (`Location.allowed/3`). With both defaults (`in_place?`) it is the
