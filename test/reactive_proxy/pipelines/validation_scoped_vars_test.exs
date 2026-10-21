@@ -71,6 +71,19 @@ defmodule ReactiveProxy.Pipelines.ValidationScopedVarsTest do
     refute Enum.any?(result.errors, &(&1.message =~ "reads variable fine"))
   end
 
+  test "an atom-keyed choice reports a nested read once, at the step" do
+    choice = %{
+      type: :choice,
+      id: "pick",
+      branches: [%{when: [], steps: [respond("inner", "${var.ghost}")]}]
+    }
+
+    assert [{:before, message}] =
+             ReactiveProxy.Pipelines.FlowCheck.var_ref_errors(%{before: [choice]})
+
+    assert message =~ "step inner: reads variable ghost"
+  end
+
   test "a variable written in After may be read in Before: one pipeline (V1)", %{tenant_id: t} do
     result =
       Validation.validate(

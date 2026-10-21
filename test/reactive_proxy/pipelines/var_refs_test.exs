@@ -101,6 +101,8 @@ defmodule ReactiveProxy.Pipelines.VarRefsTest do
       source = ~S"""
       -- vars.commented is never read
       --[[ vars.block too ]]
+      --[==[ vars.levelled ]] still a comment ]==]
+      local quoted = "say \"--\" " .. vars.after_escape
       local s = "a -- b" .. vars.real
       local long = [[ -- not a comment ]] .. vars.after_long
       local level = [==[ ]] -- ]==] .. vars.after_level
@@ -108,7 +110,7 @@ defmodule ReactiveProxy.Pipelines.VarRefsTest do
       """
 
       assert VarRefs.reads(%{"before" => [script("s", source)]}) ==
-               ["after_level", "after_long", "indexed", "real"]
+               ["after_escape", "after_level", "after_long", "indexed", "real"]
     end
   end
 

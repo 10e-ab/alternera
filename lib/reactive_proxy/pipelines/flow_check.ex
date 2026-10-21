@@ -1135,13 +1135,34 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
   defp own_var_reads(node) when is_map(node) do
     own =
       case Node.type(node) do
-        :step -> node
-        :choice -> Map.update(node, "branches", [], &without_nodes/1) |> Map.delete("otherwise")
-        :try -> node |> Map.update("catches", [], &without_nodes/1) |> Map.delete("steps")
-        :cache -> Map.take(node, ["key", "skip_lookup_when", "store_when"])
+        :step ->
+          node
+
+        :choice ->
+          node |> without_nodes_at(["branches", :branches]) |> Map.drop(["otherwise", :otherwise])
+
+        :try ->
+          node |> without_nodes_at(["catches", :catches]) |> Map.drop(["steps", :steps])
+
+        :cache ->
+          Map.take(node, [
+            "key",
+            "skip_lookup_when",
+            "store_when",
+            :key,
+            :skip_lookup_when,
+            :store_when
+          ])
       end
 
     VarRefs.reads(own)
+  end
+
+  # A stored node has string keys, one built in code atom keys: both.
+  defp without_nodes_at(node, keys) do
+    Enum.reduce(keys, node, fn key, node ->
+      if Map.has_key?(node, key), do: Map.update!(node, key, &without_nodes/1), else: node
+    end)
   end
 
   defp without_nodes(list) when is_list(list),
