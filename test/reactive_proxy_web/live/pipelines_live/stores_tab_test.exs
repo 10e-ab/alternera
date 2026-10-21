@@ -209,10 +209,134 @@ defmodule ReactiveProxyWeb.PipelinesLive.StoresTabTest do
              )
   end
 
+  describe "New store" do
+    defp new_store(view, params) do
+      view |> element("#pipelines-stores-new") |> render_click()
+      assert has_element?(view, "#pipelines-store-new-form")
+
+      view
+      |> form("#pipelines-store-new-form", new_store: params)
+      |> render_submit()
+    end
+
+    defp config(tenant, name) do
+      StoreConfig.get_by_name(tenant.id, name, authorize?: false, tenant: tenant.id)
+    end
+
+    test "creates a store with the tenant defaults and opens it", ctx do
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      assert has_element?(view, "#pipelines-stores-empty")
+
+      new_store(view, %{name: "fresh"})
+
+      assert {:ok, config} = config(ctx.tenant, "fresh")
+      assert config.default_ttl_seconds == nil
+      assert config.max_entries == nil
+      assert config.max_value_bytes == nil
+      assert config.max_bytes == nil
+      refute config.secret
+      assert config.description == nil
+
+      assert has_element?(view, "#{row("fresh")} td[data-col=entries]", "0")
+      refute has_element?(view, "#pipelines-store-new-form")
+      assert has_element?(view, "#pipelines-store-panel[data-store=fresh]")
+      assert has_element?(view, "#pipelines-store-config-form")
+    end
+
+    test "creates a store with its settings", ctx do
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      new_store(view, %{
+        name: "tuned",
+        default_ttl_seconds: "60",
+        max_entries: "10",
+        max_value_bytes: "4096",
+        max_bytes: "100000",
+        secret: "true",
+        description: "Partner tokens"
+      })
+
+      assert {:ok, config} = config(ctx.tenant, "tuned")
+      assert config.default_ttl_seconds == 60
+      assert config.max_entries == 10
+      assert config.max_value_bytes == 4096
+      assert config.max_bytes == 100_000
+      assert config.secret
+      assert config.description == "Partner tokens"
+
+      assert has_element?(view, "#pipelines-store-secret-#{StoresTab.dom_key("tuned")}")
+    end
+
+    test "an invalid name is refused", ctx do
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      new_store(view, %{name: "bad name!"})
+
+      assert {:ok, nil} = config(ctx.tenant, "bad name!")
+      assert has_element?(view, "#pipelines-store-new-form", "Name must be")
+      assert has_element?(view, "#pipelines-store-new-form input[value='bad name!']")
+
+      view |> form("#pipelines-store-new-form", new_store: %{name: ""}) |> render_submit()
+      assert has_element?(view, "#pipelines-store-new-form", "Name must be")
+      refute has_element?(view, "#pipelines-stores-table")
+    end
+
+    test "a name that exists is refused and the row is kept", ctx do
+      {:ok, _} =
+        StoreConfig.upsert(ctx.tenant.id, "taken", %{max_entries: 20},
+          authorize?: false,
+          tenant: ctx.tenant.id
+        )
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      new_store(view, %{name: "taken", max_entries: "5"})
+
+      assert has_element?(view, "#pipelines-store-new-form", "already exists")
+      assert {:ok, %{max_entries: 20}} = config(ctx.tenant, "taken")
+    end
+
+    test "a number that is not whole is refused", ctx do
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      new_store(view, %{name: "nums", max_entries: "abc"})
+
+      assert has_element?(view, "#pipelines-store-new-form", "whole number")
+      assert {:ok, nil} = config(ctx.tenant, "nums")
+    end
+
+    test "Cancel closes the form", ctx do
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      view |> element("#pipelines-stores-new") |> render_click()
+      view |> element("#pipelines-store-new-cancel") |> render_click()
+
+      refute has_element?(view, "#pipelines-store-new-form")
+    end
+  end
+
   describe "a member who is not a tenant admin" do
     setup %{conn: conn, tenant: tenant} do
       member = MaskingFixtures.member(tenant, "log_viewer")
       {:ok, conn: log_in_user(conn, member)}
+    end
+
+    test "cannot create a store", ctx do
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      refute has_element?(view, "#pipelines-stores-new")
+
+      tab = with_target(view, @tab)
+      render_hook(tab, "new_store", %{})
+      refute has_element?(view, "#pipelines-store-new-form")
+
+      render_hook(tab, "create_store", %{"new_store" => %{"name" => "sneaky"}})
+
+      assert {:ok, nil} =
+               StoreConfig.get_by_name(ctx.tenant.id, "sneaky",
+                 authorize?: false,
+                 tenant: ctx.tenant.id
+               )
     end
 
     test "reads but cannot write", ctx do
