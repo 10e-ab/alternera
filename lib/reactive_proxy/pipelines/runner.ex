@@ -154,6 +154,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.Pipelines.CallInputs
   alias ReactiveProxy.Pipelines.CallTargets
   alias ReactiveProxy.Pipelines.Declarations
+  alias ReactiveProxy.Pipelines.ErrorAnswer
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Matcher
   alias ReactiveProxy.Pipelines.Nesting
@@ -3539,11 +3540,31 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp phase_heads(:response, msg, exchange), do: {exchange.request, msg}
   defp phase_heads(:response_body, _msg, exchange), do: {exchange.request, exchange.response}
 
-  # An error stop names the content type its fail-closed answer takes.
-  defp with_fail_closed_type(%{status: :error} = summary, request, failing, content_type),
-    do: Map.put(summary, :fail_closed_type, fail_closed_type(request, failing, content_type))
+  # An error stop names the content type its fail-closed answer takes, and
+  # carries that answer, built once for every door (`LocalAnswer.for_stop/1`).
+  defp with_fail_closed_type(%{status: :error} = summary, request, failing, content_type) do
+    type = fail_closed_type(request, failing, content_type)
+
+    summary
+    |> Map.put(:fail_closed_type, type)
+    |> Map.put(:fail_closed_answer, fail_closed_answer(summary.error, request, type))
+  end
 
   defp with_fail_closed_type(summary, _request, _failing, _content_type), do: summary
+
+  @doc """
+  The answer an exchange that fails closed on `error` sends
+  (`Pipelines.ErrorAnswer`): at the `pipeline_error_detail` of the
+  request's tenant, naming the request's id (the exchange's record id),
+  in `content_type` (`fail_closed_type/3`). Every error stop carries it
+  as `fail_closed_answer`.
+  """
+  @spec fail_closed_answer(Error.t(), map() | nil, String.t()) :: LocalAnswer.answer()
+  def fail_closed_answer(%Error{} = error, request, content_type) do
+    request = request || %{}
+    level = Settings.get_pipeline_error_detail(Map.get(request, :tenant_id))
+    ErrorAnswer.build(error, level, Map.get(request, :id) || "", content_type)
+  end
 
   @doc """
   The content type an exchange that fails closed answers with

@@ -321,7 +321,7 @@ policy, clears the tenant's upstream connection pools at once.
 The [**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings)
 card has two switches and two caps for request and response bodies,
 the spool threshold for the bodies pipelines hold, and the size of the
-Script cache. The
+Script cache and the pipeline error detail. The
 two caps are independent: they limit different things at different
 moments, and changing one does not change the other.
 
@@ -333,6 +333,7 @@ moments, and changing one does not change the other.
 | **Body inspection cap (bytes)** | 1,048,576 (1 MiB), 0 to 2,097,152 (2 MiB) | Bodies read *after* a test has matched, for assertions; response bodies recorded on bridged exchanges; bodies a pipeline transforms, unless its [body limit](pipelines.md#body-size) is larger; the largest a pipeline variable may be (never under 64 KiB). Not body conditions |
 | **Spool threshold (bytes)** | 1,048,576 (1 MiB), at least 65,536 (64 KiB), at most 1,073,741,824 (1 GiB) | How much of a body a pipeline holds for its body steps stays in memory; the rest is written to disk while the steps run. A pipeline's [Configuration](pipelines.md#the-configuration-plugin) step can set its own |
 | **Script cache (scripts)** | 256, 1 to 2,048 | How many [Script](pipelines.md#the-script-plugin) steps stay compiled between runs |
+| **Pipeline error detail** | None | What the [error answer](pipelines.md#the-error-answer) to a pipeline failure nothing answered names: None, Pipeline or Full |
 
 **Allow body matching** is off by default. While it is off no request
 body is held back for matching: a body condition never holds, so a pipeline
@@ -445,6 +446,19 @@ distinct scripts than the limit. A lower value takes effect the next time
 the tenant runs a script that is not kept. Emptying the box writes the
 default (256) back; a value under 1 or over 2,048 is refused when you
 save.
+
+**Pipeline error detail** decides what the
+[error answer](pipelines.md#the-error-answer) tells a client when a
+pipeline fails and no try or On error answers. **None** (the default)
+gives the error's code, a fixed message (a Fail step's own message
+always), the request id and an upstream's own error code and status.
+**Pipeline** adds the pipeline and the step that failed and the error's
+own message, for a test tenant whose pipeline authors want to go
+straight to the step. **Full** also adds the call a Request step made,
+its method and URL with a secret as its reference, and the upstream's
+own message. No level shows the upstream's body or any header. The
+execution record holds the whole error whatever the level, and the
+change is kept in the settings history like any other.
 
 The **HTTP Retry Policy** select offers **Disabled**, **Safe - GET/HEAD
 only** (the default), **Idempotent - Standard methods** and **All

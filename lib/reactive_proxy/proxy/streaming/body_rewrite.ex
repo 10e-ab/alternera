@@ -568,6 +568,7 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
       end)
 
     request = Map.get(exchange, :request)
+    type = Runner.fail_closed_type(request, request, content_type)
 
     stop = %{
       status: :error,
@@ -576,7 +577,8 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
       pipeline_id: error.pipeline_id,
       step_id: error.step_id,
       handled_by: nil,
-      fail_closed_type: Runner.fail_closed_type(request, request, content_type)
+      fail_closed_type: type,
+      fail_closed_answer: Runner.fail_closed_answer(error, request, type)
     }
 
     {:unchanged, outcomes, Map.put(exchange, :stop, stop)}
@@ -635,19 +637,22 @@ defmodule ReactiveProxy.Proxy.Streaming.BodyRewrite do
 
   # The exchange failed closed for a secret its request body names that
   # cannot be resolved: the stop a failed step leaves (`Runner.stop/1`), so
-  # the codec sends the fail-closed 502 and contacts no upstream. The error
+  # the codec sends the fail-closed answer and contacts no upstream. The error
   # names the reference, never a value.
   defp secret_failure(exchange, reason, content_type) do
     request = Map.get(exchange, :request)
+    type = Runner.fail_closed_type(request, request, content_type)
+    error = %Error{type: "connection", message: reason, status: 502}
 
     Map.put(exchange, :stop, %{
       status: :error,
       answer: nil,
-      error: %Error{type: "connection", message: reason, status: 502},
+      error: error,
       pipeline_id: nil,
       step_id: nil,
       handled_by: nil,
-      fail_closed_type: Runner.fail_closed_type(request, request, content_type)
+      fail_closed_type: type,
+      fail_closed_answer: Runner.fail_closed_answer(error, request, type)
     })
   end
 

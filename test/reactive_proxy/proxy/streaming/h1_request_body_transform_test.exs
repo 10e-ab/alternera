@@ -316,7 +316,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       {head, answer} = refused_post(tenant, "hello")
 
       assert head =~ ~r/^HTTP\/1.1 502/
-      assert answer == ~s({"error":"pipeline_failed"})
+      assert ~s({"error":{"code":") <> _ = answer
       refute_receive {:upstream_request, _}, 100
 
       assert {%{"status" => "failed"}, summary, false} = await_body_outcome(tenant.id, :request)
@@ -438,7 +438,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       {head, answer} = refused_post(tenant, String.duplicate("x", 32))
 
       assert head =~ ~r/^HTTP\/1.1 413/
-      assert answer == ~s({"error":"pipeline_failed"})
+      assert ~s({"error":{"code":") <> _ = answer
       refute_receive {:upstream_request, _}, 100
 
       assert {%{"status" => "failed", "error" => message}, summary, false} =
@@ -519,7 +519,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
         )
 
       assert head =~ ~r/^HTTP\/1.1 413/
-      assert answer == ~s({"error":"pipeline_failed"})
+      assert ~s({"error":{"code":") <> _ = answer
       refute_receive {:upstream_request, _}, 100
 
       assert {%{"status" => "failed"}, summary, false} = await_body_outcome(tenant.id, :request)
@@ -1075,8 +1075,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
           failed: true
         )
 
+      # The pipeline error answer, as a held body's failure gets it (R7).
       assert head =~ "HTTP/1.1 502"
-      assert response =~ "pipeline failed"
+      assert head =~ "Content-Type: application/json"
+      assert head =~ "Content-Language: en"
+      assert response =~ ~s({"error":{"code":"script_error","message":"A pipeline script failed.")
       refute response =~ "record 2"
 
       {outcome, summary, success} = await_body_outcome(tenant.id, :request)

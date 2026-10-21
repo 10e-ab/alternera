@@ -166,8 +166,8 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
       allowed_protocol_bridges, retry_policy, enable_response_decompression,
       ssl_verification_mode, ssl_skip_verification_hostnames, body_inspect_max_bytes,
       body_matching_enabled, body_transformations_enabled, body_match_max_bytes,
-      spool_threshold_bytes, script_cache_max_entries, streaming_bridge_h2_to_h1,
-      streaming_bridge_h1_to_h2, bridge_refusal_action.
+      spool_threshold_bytes, script_cache_max_entries, pipeline_error_detail,
+      streaming_bridge_h2_to_h1, streaming_bridge_h1_to_h2, bridge_refusal_action.
       """
 
       argument :outbound_protocol_preference, :atom do
@@ -241,6 +241,11 @@ defmodule ReactiveProxy.Mcp.SettingsTools do
 
       argument :script_cache_max_entries, :integer do
         description "How many compiled Script steps the tenant keeps ready to run, least recently used dropped first. Raise it when the tenant runs more distinct scripts than this. Default 256, minimum 1, maximum 2048."
+      end
+
+      argument :pipeline_error_detail, :atom do
+        description "What the OData error answering a pipeline failure no try and no On error answered tells the client: none (the error's code, a fixed message, the request id and an upstream's own code; the default), pipeline (also the pipeline, the step and the error's own message) or full (also the call a Request step made, a secret as its reference, and the upstream's own message)."
+        constraints one_of: [:none, :pipeline, :full]
       end
 
       argument :streaming_bridge_h2_to_h1, :atom do

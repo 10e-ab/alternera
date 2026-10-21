@@ -656,7 +656,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1MapScriptBodyTest do
 
       {head, body} = get(tenant, ok_response(~s({"a":1})))
       assert head =~ ~r/^HTTP\/1\.1 502/
-      assert body == ~s({"error":"pipeline_failed"})
+      assert ~s({"error":{"code":") <> _ = body
 
       [step] = await_execution_steps(tenant.id)
       assert %{"outcome" => "failed", "error_type" => "script_error"} = step

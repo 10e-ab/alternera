@@ -53,7 +53,7 @@ defmodule ReactiveProxy.Assistant.UiForms do
         pipeline_calls_send_traceparent allowed_inbound_protocols allowed_outbound_protocols
         retry_policy enable_response_decompression body_inspect_max_bytes
         body_matching_enabled body_transformations_enabled body_match_max_bytes
-        spool_threshold_bytes script_cache_max_entries streaming_bridge_h2_to_h1
+        spool_threshold_bytes script_cache_max_entries pipeline_error_detail streaming_bridge_h2_to_h1
         streaming_bridge_h1_to_h2 bridge_refusal_action)},
     {"file_storage", "File storage", ~w(save_large_payload_to_file_domains)},
     {"rate_limits", "Rate limiting", @rate_limit_fields},

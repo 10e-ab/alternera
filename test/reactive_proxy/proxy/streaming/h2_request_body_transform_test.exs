@@ -283,7 +283,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
       body_op("append", %{"value" => "!"})
     ])
 
-    assert {"502", ~s({"error":"pipeline_failed"})} =
+    assert {"502", ~s({"error":{"code":") <> _} =
              post(ctx.tenant, ctx.authority, "/orders", "hello")
 
     refute_receive {:upstream_hit, _}, 100
@@ -343,7 +343,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
 
     allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
 
-    assert {"413", ~s({"error":"pipeline_failed"})} =
+    assert {"413", ~s({"error":{"code":") <> _} =
              post(ctx.tenant, ctx.authority, "/orders", String.duplicate("x", 32))
   end
 
@@ -390,7 +390,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
     allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
     body = String.duplicate("x", 32)
 
-    assert {"413", ~s({"error":"pipeline_failed"})} =
+    assert {"413", ~s({"error":{"code":") <> _} =
              post(ctx.tenant, ctx.authority, "/orders", body)
 
     refute_receive {:upstream_hit, _}, 100
@@ -418,7 +418,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
         frame_size: 8
       )
 
-    assert {_conn, "413", ~s({"error":"pipeline_failed"}), _} = read_response(conn, 1)
+    assert {_conn, "413", ~s({"error":{"code":") <> _, _} = read_response(conn, 1)
     refute_receive {:upstream_hit, _}, 100
   end
 

@@ -767,7 +767,8 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       "spool_threshold_bytes" =>
         to_string(tenant.spool_threshold_bytes || Defaults.spool_threshold_bytes()),
       "script_cache_max_entries" =>
-        to_string(tenant.script_cache_max_entries || Defaults.script_cache_max_entries())
+        to_string(tenant.script_cache_max_entries || Defaults.script_cache_max_entries()),
+      "pipeline_error_detail" => to_string(tenant.pipeline_error_detail || :none)
     }
   end
 
@@ -926,6 +927,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTab do
       script_cache_max_entries:
         parse_integer_field(params["script_cache_max_entries"]) ||
           Defaults.script_cache_max_entries(),
+      pipeline_error_detail: safe_to_existing_atom(params["pipeline_error_detail"]) || :none,
       # T112: Bridge operator controls (FR-013).
       streaming_bridge_h2_to_h1: safe_to_existing_atom(params["streaming_bridge_h2_to_h1"]),
       streaming_bridge_h1_to_h2: safe_to_existing_atom(params["streaming_bridge_h1_to_h2"]),

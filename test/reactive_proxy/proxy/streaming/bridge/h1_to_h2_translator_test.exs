@@ -595,8 +595,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
           fields: %{body_max_bytes: 8, over_limit: "refuse", name: "small"}
         )
 
-      raw = recv_until(sock, "pipeline_failed", 5_000)
+      raw = recv_until(sock, "request_id", 5_000)
       assert raw =~ ~r/^HTTP\/1.1 502/
+      assert raw =~ ~s({"error":{"code":"body_too_large")
       refute raw =~ "rewritten"
 
       assert_receive {:h1_to_h2_translator, ^ref, {:exchange_done, %{status: 502}}}, 5_000
@@ -789,8 +790,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
           %{"action" => "replace", "value" => "rewritten"}
         ])
 
-      raw = recv_until(sock, "pipeline_failed", 5_000)
+      raw = recv_until(sock, "request_id", 5_000)
       assert raw =~ ~r/^HTTP\/1.1 502/
+      assert raw =~ ~s({"error":{"code":"body_unavailable")
 
       assert_receive {:h1_to_h2_translator, ^ref,
                       {:exchange_done, %{response_body_rewrite: {:unchanged, outcomes}}}},

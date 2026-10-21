@@ -13,10 +13,11 @@ defmodule ReactiveProxy.SystemTest.PipelineFailTest do
     1. Its type, its message template and its status reach On error as
        `${error.type}`, `${error.message}` and `${error.status}`, and the
        execution row records the step failed with that type.
-    2. Unhandled, the exchange fails closed: 502 with
-       `{"error":"pipeline_failed"}` for a JSON client and
-       `<error>pipeline_failed</error>` for an XML one; nothing internal is
-       shown.
+    2. Unhandled, the exchange fails closed with the pipeline error
+       answer (spec 065): an OData error for a JSON client and its XML form
+       for an XML one, with the Fail step's type as the code and its
+       message, which the author wrote for the client, plus the request id;
+       502, since the step sets no status.
 
   A Fail after a streamed response head (H1 close, H2 reset) needs a
   streaming response step and is covered with the streaming cases of G4.
@@ -65,17 +66,25 @@ defmodule ReactiveProxy.SystemTest.PipelineFailTest do
     xml = PipelineMatrix.send!(ctx, path: "/fail-closed/echo", headers: [{"accept", "application/xml"}])
 
     assert json.status == 502, "#{ctx.label}: #{json.status} #{inspect(json.error)}"
-    assert json.body == ~s({"error":"pipeline_failed"})
     assert PipelineClient.header(json, "content-type") =~ "json"
+    assert PipelineClient.header(json, "content-language") == "en"
+
+    # A Fail step's message is the client's at every detail level (FR-003);
+    # where it failed is not, at the default level.
+    assert %{
+             "error" => %{
+               "code" => "internal_detail",
+               "message" => "secret internal reason",
+               "innererror" => %{"request_id" => request_id} = inner
+             }
+           } = Jason.decode!(json.body)
+
+    assert inner == %{"request_id" => request_id}
+    assert request_id == H.recorded!(ctx, json.test_id).id
 
     assert xml.status == 502
-    assert xml.body =~ "<error>pipeline_failed</error>"
+    assert xml.body =~ "<code>internal_detail</code><message>secret internal reason</message>"
     assert PipelineClient.header(xml, "content-type") =~ "xml"
-
-    for response <- [json, xml] do
-      refute response.body =~ "secret internal reason"
-      refute response.body =~ "internal_detail"
-    end
   end
 end
 

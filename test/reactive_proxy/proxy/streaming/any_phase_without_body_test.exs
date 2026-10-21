@@ -244,7 +244,7 @@ defmodule ReactiveProxy.Proxy.Streaming.AnyPhaseWithoutBodyTest do
       response = h1(tenant, get(port, "/x"))
 
       assert response =~ "HTTP/1.1 502"
-      assert response =~ "pipeline_failed"
+      assert response =~ ~s({"error":{"code":")
       refute_received :upstream_called
     end
 

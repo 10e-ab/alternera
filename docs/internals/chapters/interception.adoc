@@ -3422,25 +3422,72 @@ forwarder, the holder codec and the H1→H2 bridge send the same bytes:
 `for_stop/1` gives `{:respond, answer}` for an answer (its
 `content_type` added as a header when the headers name none,
 `with_content_type/1`) and `{:fail_closed, answer}` for an error nobody
-answered: `502` and a body that names nothing internal (`fail_closed/1`):
-`{"error":"pipeline_failed"}` as `application/json`, or
-`<?xml version="1.0" encoding="UTF-8"?><error>pipeline_failed</error>`
-as `application/xml` or `text/xml`, after the stop's `fail_closed_type`.
-`Runner` puts that on every error stop it makes (`with_fail_closed_type/4`,
-in the phase stop and in `finish_cascade/2`) from
-`LocalAnswer.fail_closed_type/2`: the failing message's kind (its content
-type, a body phase's own before its head's; JSON or XML by
-`MediaType.kind/1`) when the request's `Accept` takes it, else the first
-media range of the `Accept` that is JSON or XML, else JSON. The ranges
-come by `q`, `q=0` left out (`MediaType.accepted/1`), and
+answered, where `answer` is the stop's own `fail_closed_answer`. An error
+stop without one raises: every place that makes an error stop stamps
+it, and a missed one must not go out as some other answer.
+
+The answer is built once, where the stop is made, by
+`Runner.fail_closed_answer/3`: `Pipelines.ErrorAnswer.build/4` on the
+error, the tenant's `pipeline_error_detail` (`Settings.get_pipeline_error_detail/1`,
+one `:ets.lookup_element` on the settings cache, read only on this path),
+the request's `id` (the exchange's record id, the one the monitor shows)
+and the stop's `fail_closed_type`. The places are `with_fail_closed_type/4`
+in the runner (the phase stop and `fail_cascade/3`, which
+`finish_cascade/2` calls), the two stop builders of `BodyRewrite` (a body
+step that failed after it ran, and a request body's secret that cannot be
+resolved), and the preview's `put_fail_closed_type/2` and
+`refused_stop/1`, which name the request `"preview"`. The preview's
+request has no exchange of its own, and its `id` stays unset because a
+Request step's trace falls back to it.
+
+`ErrorAnswer` is pure. The body is an OData error (JSON Format 4.01
+§21.1), encoded with `Jason.OrderedObject` so `code` and `message` come
+first, or, for an XML `fail_closed_type`, OData Atom 4.0's `<error>` in
+the namespace `http://docs.oasis-open.org/odata/ns/metadata`, built by
+hand with `ProxyHelpers.escape_xml/1`; the headers are `Content-Type` and
+`Content-Language: en`. `code` is the error's type. `message` is the
+error's own when a Fail step raised it (`error.step["plugin"] == "fail"`)
+or the level is `:pipeline` or `:full`, else `sentence/2`'s fixed sentence
+for the type (a guard test fails when a type in `Runner.Error.types/0`
+has none; any other slug gets "The pipeline failed."). The `innererror`
+chain is: the top error's context (`request_id`, plus at `:pipeline`
+`pipeline` and `step` from `error.step`, plus at `:full` `request`, the
+method and the URL rebuilt from `error.request`'s `url` and `query`); then
+each `cause` in turn, with its own `code`, `message` and the same fields;
+then, when the innermost error is `http_status` with a `response`, the
+upstream's level, `code` and `status`, plus its message at `:full`. The
+upstream's code and message are read from `response["body"]` when it
+decoded to an OData, Google or Problem Details object (a plain map or a
+`Jason.OrderedObject`); a body kept as text, not UTF-8 or cut at the
+error's cap gives the status text instead (`NOT_FOUND`). Codes are cut
+at 256 bytes, messages at 1,024 and the URL at 2,048, on a character
+boundary, ending in `…`. No other byte of the upstream's body, and no
+header, reaches the answer.
+
+`ErrorAnswer.status/1` is a Fail step's `status`, an `http_status`
+error's when it is 400..499, a `body_too_large` error's 413 or 502, and
+502 otherwise; another step's status (a Validate's 400, a Request step's
+504 on its own timeout) stays in the execution record.
+
+`LocalAnswer.fail_closed_type/2` chooses the content type, and `Runner`
+puts it on every error stop as `fail_closed_type`: the failing message's
+kind (its content type, a body phase's own before its head's; JSON or XML
+by `MediaType.kind/1`) when the request's `Accept` takes it, else the
+first media range of the `Accept` that is JSON or XML, else JSON. The
+ranges come by `q`, `q=0` left out (`MediaType.accepted/1`), and
 `application/xhtml+xml` is dropped: a browser asks for pages with it, not
 for XML. The `Accept` takes the kind when it is absent, has a range that
 matches the type (`*/*`, `type/*`, the type, `MediaType.matches?/2`) or
 one of the same kind, or has no JSON or XML range at all. `text/xml`
 stays `text/xml`, any other XML type is `application/xml`, any JSON one
-`application/json` (`fail_closed/1` applies the same mapping to what it is
-given). A stop without the key fails closed in JSON. The
-step, the type and the message go to the execution only. `put_recording/2`
+`application/json`. The whole error goes to the execution, whatever the
+answer shows.
+
+A streamed request body whose step fails (`{:pipeline_failed, error}`)
+gets the same answer on HTTP/1.1: `H1PoolForwarder.request_failure_answer/3`
+builds it from `parsed.exchange_record_id` and the tenant, and both the
+wire and the failure recording take its status and body. The holder
+codec resets the stream instead (`stream_failed/5`), on either side. `put_recording/2`
 puts the stop on the applied pipelines' executions
 (`StepOutcomes.record_stop/2`) and `answered_by: "pipeline"` on the meta
 for an answer, which `Streaming.Recording` writes to the new
@@ -3709,7 +3756,7 @@ must (`runs_unheld?/3`), else is `{:skipped, reason}`. `ApiActions.preview/3` re
 other than `refuse` or `bypass` and a `body_max_bytes` outside the
 attribute's range, since `hold_cap/3` reads anything but `"bypass"` as a
 refusal. The body of an answer the request side
-gave (a Respond, the fail-closed 502) that no response body step runs on
+gave (a Respond, the fail-closed answer) that no response body step runs on
 is shown as it is, marked `answer?`; the panel renders it whole and open
 in one pane, not as an "Unchanged" before/after behind a toggle. A
 response-side stop (a Respond in After or in On error, an error nothing
@@ -4322,8 +4369,9 @@ What the client sees:
   cut off, never one that looks complete) and the connection closes
   (`streamed_after_head_failed/5`).
 * H1 request: the upstream connection is dropped and the client gets
-  400 for the client's bytes, or `502 Bad gateway - pipeline failed` for
-  the pipeline's failure (`request_failure_status/1`).
+  400 for the client's bytes (`request_failure_status/1`), or the
+  pipeline error answer for the pipeline's failure
+  (`request_failure_answer/3`, <<local-answers>>).
 * H2, either side: `stream_failed/5` resets the stream (`RST_STREAM`
   `INTERNAL_ERROR`) and releases it with the termination.
 
@@ -5196,7 +5244,7 @@ without sending or recording anything:
   from what `Streaming.LocalAnswer.for_stop/1` gives traffic instead: an
   answer's status, headers and body, which the response head and body
   phases run on (`Streaming.MockResponseSteps` on traffic), or the
-  fail-closed 502, on which no response step runs and no body phase is
+  fail-closed answer, on which no response step runs and no body phase is
   shown;
 * each body phase a step asks for (`Runner.run_body/5`) on the recorded
   body, with the `Content-Type` of the side's head after the head phase

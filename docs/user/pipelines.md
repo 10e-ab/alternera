@@ -582,23 +582,12 @@ What follows is the step's **On failure** (`on_error` in the stored step):
 - **Fail**, the default: its side stops. The nearest enclosing try
   whose catch takes the error handles it; with none, the pipeline's
   [On error](#on-error) does. When nothing answers the error, the
-  exchange **fails closed**: the client gets `502` with the body
-  `{"error":"pipeline_failed"}` as `application/json`, which names
-  nothing internal, and the request is not forwarded (or the response is
-  not returned). A client of XML gets
-  `<?xml version="1.0" encoding="UTF-8"?><error>pipeline_failed</error>`
-  instead, as `application/xml` (or `text/xml`). The proxy answers in the
-  kind of the message that failed (the response's in After, the
-  request's in Before) when the client takes it: its `Accept` is
-  absent, ends in `*/*` as a browser's does, or names that kind or no
-  JSON or XML type at all. Otherwise it answers in the first JSON or XML
-  type the `Accept` asks for, and with neither, in JSON.
-  `application/xhtml+xml` in a browser's `Accept` asks for pages, not XML,
-  and does not count. A vendor type such as `application/vnd.api+json` gets the
-  plain JSON type, since the body follows no vendor's schema, and an XML
-  answer is a plain `<error>` element, not a SOAP fault. For any other
-  answer, answer the error yourself in [On error](#on-error). The
-  execution records the step, the type and the message.
+  exchange **fails closed**: the request is not forwarded (or the
+  response is not returned), and the client gets the
+  [error answer](#the-error-answer), an OData error that names the
+  error's type and the request id. For any other answer, answer the
+  error yourself in [On error](#on-error). The execution records the
+  step, the type and the message, whatever the answer shows.
 - **Go on** (`"on_error": "continue"`): the failure is recorded, the
   message stays as it was before the step, and the steps after it run.
   This is the step's error policy, not the [Continue](#the-sections) step;
@@ -609,6 +598,96 @@ streamed without a body step), there is nothing to answer with: the
 connection is closed (HTTP/1.1) or the stream reset (HTTP/2), and the
 error is recorded the same way. A failed step is logged with the tenant,
 the pipeline, the step and the type, never a body.
+
+### The error answer
+
+A failure that no try and no On error answers is answered with an error
+in the [OData](https://docs.oasis-open.org/odata/odata-json-format/v4.01/odata-json-format-v4.01.html#sec_ErrorResponse)
+format, with `Content-Language: en`:
+
+```json
+{"error": {"code": "http_status",
+           "message": "The upstream answered 404 Not Found.",
+           "innererror": {"request_id": "0199f0c4-7a10-7c3e-9d2b-3f2a1c9e4b11",
+                          "innererror": {"code": "ODP_RESOURCE_NOTFOUND", "status": 404}}}}
+```
+
+- `code` is the error's [type](#when-a-step-fails), or a Fail step's own.
+- `message` is a [Fail](#the-fail-plugin) step's message, which you wrote
+  for the client, at every level. For any other error it is a fixed
+  sentence per type that names nothing internal, unless the tenant's
+  detail level is raised (below).
+- `innererror` starts with `request_id`, the id the
+  [**Monitor**](app:/monitor?monitor_tab=http) shows for the exchange, for
+  a client to quote to support. When an On error (or a catch) failed while
+  handling another error, the next level is that error, with its own
+  `code` and `message`. When the innermost error is a Request step's call
+  that answered an error status (`http_status`), the last level is the
+  upstream's: its own error code and its status. The code is read from an
+  OData body (`error.code`), Google's (`error.status`) or a Problem Details
+  one (`type`, else `title`); otherwise it is the status in words,
+  `NOT_FOUND` or `SERVICE_UNAVAILABLE`.
+
+The status is a Fail step's `status` when it sets one; for `http_status`,
+the upstream's status when it is a 4xx (404 stays 404, the client's
+problem) and 502 for anything else; 413 for a request body over a
+[body limit](#body-size) and 502 for a response body over one; 502 for
+every other error. A Validate step's 400 reaches the client only through
+an On error.
+
+The tenant's **Pipeline error detail** on the
+[**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings) card
+decides what else the answer names ([Protocol](tenant-settings.md#protocol)):
+
+| Level | Adds |
+|---|---|
+| **None** (default) | nothing: the code, a fixed message, the request id and the upstream's code and status |
+| **Pipeline** | the pipeline and the step (`id`, `plugin`) that raised each error, and the error's own message (`the call answered 404`) |
+| **Full** | also the call a Request step made (`method`, `url`) and the upstream's own message |
+
+At **Pipeline**:
+
+```json
+{"error": {"code": "http_status", "message": "the call answered 404",
+           "innererror": {"request_id": "0199f0c4-…",
+                          "pipeline": "erp · get item",
+                          "step": {"id": "item", "plugin": "request"},
+                          "innererror": {"code": "ODP_RESOURCE_NOTFOUND", "status": 404}}}}
+```
+
+At **Full** the first level also holds
+`"request": {"method": "GET", "url": "https://…/PartCatalogSet(PartNo='100000001D')"}`
+and the upstream's level its `"message": "Resource not found."`. A step in
+a called pipeline is named as the callee's.
+
+At every level, the answer never holds the upstream's body (only its
+error code and, at Full, its message), any response header, or the
+request's headers or body. A secret in the call's URL shows as its
+reference, `{{secret.NAME}}`, never its value. Each read code is cut at
+256 bytes, each message at 1,024 and the URL at 2,048, ending in `…`.
+
+A client of XML gets the same in OData's XML form, as `application/xml`
+(or `text/xml`):
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?><error xmlns="http://docs.oasis-open.org/odata/ns/metadata"><code>http_status</code><message>The upstream answered 404 Not Found.</message><innererror><request_id>…</request_id><innererror><code>ODP_RESOURCE_NOTFOUND</code><status>404</status></innererror></innererror></error>
+```
+
+The proxy answers in the kind of the message that failed (the
+response's in After, the request's in Before) when the client takes it:
+its `Accept` is absent, ends in `*/*` as a browser's does, or names that
+kind or no JSON or XML type at all. Otherwise it answers in the first
+JSON or XML type the `Accept` asks for, and with neither, in JSON.
+`application/xhtml+xml` in a browser's `Accept` asks for pages, not XML,
+and does not count. A vendor type such as `application/vnd.api+json` gets
+the plain JSON type, since the body follows no vendor's schema. A HEAD
+request gets the status and headers without the body. The
+[preview](#previewing-against-the-recorded-exchange) shows the same answer at the tenant's
+level, with `"preview"` as the request id.
+
+A streamed request body whose step fails before the response gets this
+answer on HTTP/1.1; on HTTP/2 the stream is reset, as for a failure after
+the response head.
 
 ## On error
 
@@ -2804,10 +2883,16 @@ A **Fail** step fails on purpose, for a [try](#choice-and-try) or
 **Error type** is a slug of your choosing (`failed` when left out),
 **Message** a template, and **Status**, optional, a number of 100 to
 599 that On error can answer with (`"status": "${error.status}"` in a
-Respond). A Fail step with **On failure: Go on** is recorded as
+Respond). When nothing answers, the client gets the
+[error answer](#the-error-answer) with that status (502 without one),
+the type as its `code` and the message as its `message`, at every detail
+level: write the message for the client, and never put an internal
+reason in it. A Fail step with **On failure: Go on** is recorded as
 failed and the steps after it run, like any failed step. A script fails
 the same way with [`fail(type, message, status)`](#failing-on-purpose),
-when the decision is easier to make in the script.
+when the decision is easier to make in the script; unanswered, a
+script's failure is answered as any step's, 502 and a fixed message at
+the default detail level.
 
 ## The Validate plugin
 

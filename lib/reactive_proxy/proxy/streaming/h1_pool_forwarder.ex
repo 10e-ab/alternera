@@ -95,6 +95,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Testing.{AutoMockDispatch, BodyMatch, TestExecutor}
 
   @recv_timeout_default 30_000
+
+  # The head of the proxy's own text error answers (`send_error/4`).
+  @text_error_headers [{"Content-Type", "text/plain; charset=utf-8"}]
   # One source for the cap — `Http1Head` exists so the peek and the serving
   # path cannot enforce different numbers, and a second literal here is exactly
   # the drift it was created to prevent. Resolved at compile time so it can be
@@ -7556,9 +7559,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     # would double-record. The body matches what the inner phase
     # recorded: both derive from the same `reason` via
     # `request_failure_status/1` + `request_failure_body/2`.
-    case request_failure_status(reason) do
+    case request_failure_answer(state, parsed, reason) do
       :none -> :ok
-      status -> send_error_safe(state, status, request_failure_body(parsed, reason))
+      {status, headers, body} -> send_error_safe(state, status, body, headers)
     end
 
     emit_request_stop(state, parsed, started_us, nil, {:error, reason})
@@ -7604,9 +7607,6 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp request_failure_status({:client_framing, _}), do: 400
   # A streaming step could not go on with the client's body: its bytes.
   defp request_failure_status({:stream_filter_failed, _}), do: 400
-  # A streaming step failed on its own account: the exchange fails closed,
-  # as a held body's failure does (`LocalAnswer`).
-  defp request_failure_status({:pipeline_failed, _}), do: 502
   # The request body never completed — the client went silent or dripped
   # under the tenant's rate floor. Its fault, on THIS hop: 408, shared with
   # the other doors through `BodyRateFloor` so they cannot drift.
@@ -7634,16 +7634,35 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     "Bad request - a pipeline step could not read the request body (#{error.message})"
   end
 
-  # Names nothing internal; the step, the type and the message are in the
-  # execution record.
-  defp request_failure_body(_parsed, {:pipeline_failed, _error}),
-    do: "Bad gateway - pipeline failed"
-
   defp request_failure_body(_parsed, reason)
        when reason in [:inbound_body_timeout, :inbound_body_too_slow],
        do: BodyRateFloor.refusal_body(reason)
 
   defp request_failure_body(parsed, reason), do: upstream_502_body(parsed, reason)
+
+  # What the client gets for a request that failed while its body was
+  # forwarded: `{status, headers, body}`, or `:none` when the client is
+  # gone. A streaming step's own failure fails closed as a held body's does,
+  # with the pipeline error answer (`Runner.fail_closed_answer/3`); anything
+  # else is a text body naming the reason.
+  defp request_failure_answer(state, parsed, {:pipeline_failed, error}) do
+    request = %{
+      id: Map.get(parsed, :exchange_record_id),
+      tenant_id: state.tenant_id,
+      headers: headers_list_to_map(parsed.headers)
+    }
+
+    type = Runner.fail_closed_type(request, request, nil)
+    answer = Runner.fail_closed_answer(error, request, type)
+    {answer.status, answer.headers, answer.body}
+  end
+
+  defp request_failure_answer(_state, parsed, reason) do
+    case request_failure_status(reason) do
+      :none -> :none
+      status -> {status, @text_error_headers, request_failure_body(parsed, reason)}
+    end
+  end
 
   # Runs inside the NimblePool checkout fn — this IS the codec process.
   # Threads the H1Connection struct through every operation; socket I/O
@@ -7930,7 +7949,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     reason = classify_request_body_error(reason)
     termination = Termination.classify(reason)
 
-    case request_failure_status(reason) do
+    case request_failure_answer(state, parsed, reason) do
       :none ->
         # The client is gone: nothing is sent, so the row carries no
         # status — only who left and when (feature 038, FR-006).
@@ -7938,13 +7957,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           termination_phase: :request_body
         )
 
-      status ->
+      {status, _headers, body} ->
         emit_failure_recording(
           state,
           parsed,
           acc,
           status,
-          request_failure_body(parsed, reason),
+          body,
           termination: termination,
           termination_phase: :request_body
         )
@@ -11069,8 +11088,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # classification, connect refused, pool exhaustion) put it on the wire
   # instead of the bare status text — callers must record the same string
   # via `emit_failure_recording/5` so the monitor mirrors the wire.
-  defp send_error(state, code, body_override \\ nil) do
+  defp send_error(state, code, body_override \\ nil, headers \\ @text_error_headers) do
     body = body_override || http_status_body(code)
+    content = Enum.map_join(headers, fn {name, value} -> "#{name}: #{value}\r\n" end)
 
     retry_after =
       Enum.map_join(retry_after_headers(code), fn {name, value} -> "#{name}: #{value}\r\n" end)
@@ -11078,7 +11098,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     response =
       "HTTP/1.1 #{code} #{http_status_reason(code)}\r\n" <>
         "Content-Length: #{byte_size(body)}\r\n" <>
-        "Content-Type: text/plain; charset=utf-8\r\n" <>
+        content <>
         retry_after <>
         "Connection: close\r\n\r\n" <> body
 
@@ -11090,8 +11110,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp send_error_safe(state, code, body_override \\ nil) do
-    send_error(state, code, body_override)
+  defp send_error_safe(state, code, body_override \\ nil, headers \\ @text_error_headers) do
+    send_error(state, code, body_override, headers)
   rescue
     _ -> :ok
   catch

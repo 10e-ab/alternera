@@ -67,7 +67,7 @@ defmodule ReactiveProxy.SystemTest.PipelineRespondMoreTest do
     response = PipelineMatrix.send!(ctx, path: "/rsp-bad-status/echo")
 
     assert response.status == 502, "#{ctx.label}: #{response.status} #{inspect(response.error)}"
-    assert response.body =~ "pipeline_failed"
+    assert response.body =~ ~s({"error":{"code":"invalid_result")
 
     execution = H.execution!(ctx, response.test_id)
     H.assert_outcome(execution, "bad-status", "failed", error_type: "invalid_result")

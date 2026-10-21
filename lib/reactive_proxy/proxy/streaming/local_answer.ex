@@ -14,13 +14,13 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
       shaped (`Pipelines.Runner.run_response/3`), replaces the upstream's
       response as it stands.
     * `:error` — a failure no try and no On error answered: the exchange
-      fails closed with `fail_closed/1`, 502 and a short body that names
-      nothing internal, `{"error":"pipeline_failed"}` or, for a client of
-      XML, `<error>pipeline_failed</error>` (`fail_closed_type/2`, which
-      the runner puts on the stop as `fail_closed_type`); no step runs on
-      it. A `body_too_large` refusal keeps its own status, 413 for a
-      request body. The step id, the error type and the message go to the
-      execution record only.
+      fails closed with the answer the stop carries as
+      `fail_closed_answer`, an OData error built where the stop was made
+      (`Pipelines.Runner.fail_closed_answer/3`, `Pipelines.ErrorAnswer`):
+      its status, `Content-Type` (JSON, or XML for a client of XML,
+      `fail_closed_type/2`), `Content-Language` and body, at the tenant's
+      `pipeline_error_detail`; no step runs on it. The whole error goes to
+      the execution record, whatever the answer shows.
 
   When the response head has already gone to the client there is no
   answer to give: the codec closes the connection (HTTP/1.1) or resets the
@@ -38,10 +38,6 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
   alias ReactiveProxy.Pipelines.StepOutcomes
   alias ReactiveProxy.Proxy.ExchangeMetadata
 
-  @fail_closed_status 502
-  @fail_closed_body ~s({"error":"pipeline_failed"})
-  @fail_closed_xml_body ~s(<?xml version="1.0" encoding="UTF-8"?><error>pipeline_failed</error>)
-
   @type answer :: %{
           required(:status) => 100..599,
           required(:headers) => [{String.t(), String.t()}],
@@ -49,31 +45,6 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
           optional(:trailers) => [{String.t(), String.t()}],
           optional(:content_type) => String.t() | nil
         }
-
-  @doc """
-  The answer of an exchange that fails closed: 502, with a body of the
-  kind `content_type` names (`fail_closed_type/2`):
-  `<?xml version="1.0" encoding="UTF-8"?><error>pipeline_failed</error>`
-  for XML, `{"error":"pipeline_failed"}` for anything else (nil included).
-  The content type is the kind's own (`answer_type/1`), never a vendor type
-  the body does not follow.
-  """
-  @spec fail_closed(String.t() | nil) :: answer()
-  def fail_closed(content_type) do
-    content_type = answer_type(content_type)
-
-    body =
-      if MediaType.kind(content_type) == :xml,
-        do: @fail_closed_xml_body,
-        else: @fail_closed_body
-
-    %{
-      status: @fail_closed_status,
-      headers: [{"Content-Type", content_type}],
-      body: body,
-      content_type: content_type
-    }
-  end
 
   @doc """
   The content type a fail-closed answer takes: the kind of the message
@@ -137,15 +108,19 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswer do
   def for_stop(%{status: :respond, answer: %{} = answer}),
     do: {:respond, with_content_type(answer)}
 
-  # A body refused over a pipeline's limit keeps its 413 (request) or 502
-  # (response): the status says what the client did wrong. Any other
-  # failure's status stays in the execution record.
-  def for_stop(%{status: :error, error: %{type: "body_too_large", status: status}} = stop)
-      when status in [413, 502],
-      do: {:fail_closed, %{fail_closed(Map.get(stop, :fail_closed_type)) | status: status}}
+  # Every place that makes an error stop stamps its answer; a stop without
+  # one is a missed place, and fails here rather than going out as some
+  # other answer.
+  def for_stop(%{status: :error, fail_closed_answer: %{} = answer}),
+    do: {:fail_closed, answer}
 
   def for_stop(%{status: :error} = stop),
-    do: {:fail_closed, fail_closed(Map.get(stop, :fail_closed_type))}
+    do:
+      raise(ArgumentError,
+        message:
+          "an error stop without its fail_closed_answer " <>
+            "(step #{inspect(Map.get(stop, :step_id))}): every place that makes one stamps it"
+      )
 
   def for_stop(_stop), do: nil
 

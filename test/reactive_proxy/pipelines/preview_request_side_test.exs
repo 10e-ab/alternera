@@ -79,6 +79,7 @@ defmodule ReactiveProxy.Pipelines.PreviewRequestSideTest do
     assert result.request_stop.status == :error
     assert result.bodies.request == nil
     refute Enum.any?(result.request_outcomes, &(&1.id == "append" and &1.outcome == :applied))
-    assert result.response.before.status == 502
+    # The Fail step's status reaches the client (spec 065, D1).
+    assert result.response.before.status == 418
   end
 end

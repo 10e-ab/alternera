@@ -182,7 +182,7 @@ defmodule ReactiveProxy.Proxy.Streaming.ValidateUnheldBodyTest do
       Task.shutdown(task, :brutal_kill)
 
       assert response =~ "HTTP/1.1 502"
-      assert response =~ "pipeline_failed"
+      assert response =~ ~s({"error":{"code":")
       assert response =~ ~r/connection: close/i
       refute_received :upstream_called
     end
