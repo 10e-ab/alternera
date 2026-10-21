@@ -143,9 +143,19 @@ defmodule ReactiveProxy.Pipelines.PreviewOnErrorTest do
     result = run(pipeline(%{on_receive: [@fail]}), outer: [outermost, answering, filling()])
 
     assert result.request_stop.handled_by == "answering"
-    assert %{response: %{after: %{headers: headers}}} = result.way_out
+    # The one that answered and those inside it are not on the way out.
+    assert %{pipelines: [%{id: "outermost"}], response: %{after: %{headers: headers}}} =
+             result.way_out
+
     assert Map.has_key?(headers, "X-Outermost")
     refute Map.has_key?(headers, "X-Answering")
+  end
+
+  test "when the outermost pipeline's On error answered there is no way out" do
+    result = run(pipeline(%{on_receive: [@fail]}), outer: [answering(), filling()])
+
+    assert result.request_stop.handled_by == "answering"
+    assert result.way_out == nil
   end
 
   test "this pipeline's own On error comes first and its outcomes join the request's" do

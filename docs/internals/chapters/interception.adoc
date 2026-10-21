@@ -5041,9 +5041,13 @@ each handler starting from the variables the last one left. Its own
 handler's outcomes join `request_outcomes`; an answer becomes the
 request side's, with `answered_own: false` so its After stays off it,
 and the request stop carries `handled_by`. When an outer pipeline
-answered, the way out starts from that one (`answered_outside/2` puts
-its id in `answered_at`), so only the pipelines outside it run their
-response side. `outer_on_error` lists each outer handler's outcomes,
+answered, the way out runs only the pipelines outside that one
+(`outside_answer/2` cuts `:outer` before it; none when the outermost
+answered). Two more things the cascade does are done here too: the
+pipeline's path template values go on the request before its steps run
+(`Runner.put_path_params/2`, which `cascade_step/2` calls), so
+`${path.<name>}` resolves; and a request head phase that answered or
+failed ends the request side, so the request body phase does not run. `outer_on_error` lists each outer handler's outcomes,
 masked like the others.
 The way-out body phase holds the body as `run_body/6` holds the own
 pipeline's (`BodyRewrite.hold_cap/3` over the cascade, refused by
