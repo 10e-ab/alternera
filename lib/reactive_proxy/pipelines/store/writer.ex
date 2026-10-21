@@ -196,10 +196,8 @@ defmodule ReactiveProxy.Pipelines.Store.Writer do
     Table.bump({tenant, :tenant}, counts)
   end
 
-  # Removes the row of `key` and its index rows; true when there was one.
-  # `why` is `:evicted` (counted), `:expired`, `:replaced` or `:deleted`.
-  # A replaced row's file is `write/6`'s to release: the new entry may
-  # keep it.
+  # Whether the row of `key` has a readable key that starts with `prefix`
+  # (a key stored by its hash, `{:delete_prefix, …}`).
   defp readable_starts_with?(key, prefix) do
     case :ets.lookup(Table.entries(), key) do
       [{^key, entry, _read, _seq, _expires_at, _indexed}] ->
@@ -210,6 +208,10 @@ defmodule ReactiveProxy.Pipelines.Store.Writer do
     end
   end
 
+  # Removes the row of `key` and its index rows; true when there was one.
+  # `why` is `:evicted` (counted), `:expired`, `:replaced` or `:deleted`.
+  # A replaced row's file is `write/6`'s to release: the new entry may
+  # keep it.
   defp remove({tenant, store_ref, _k} = key, why) do
     case :ets.take(Table.entries(), key) do
       [{^key, entry, _read, seq, _expires_at, _indexed}] ->
