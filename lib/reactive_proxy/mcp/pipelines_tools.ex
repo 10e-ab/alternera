@@ -642,6 +642,11 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       you. Give pipeline_id to preview a stored pipeline, with any field
       given replacing its own; without it, the fields given are the
       pipeline. exchange_id defaults to the pipeline's linked exchange.
+      A stored pipeline nested in a cascade runs with the pipelines placed
+      before it on the exchange, as the editor's preview does: their On
+      error takes a request-side error this one leaves unanswered
+      (outer_on_error), and their response side runs on the way out
+      (way_out).
       The same as POST /tenants/:tenant_id/pipelines/preview.
       """
 

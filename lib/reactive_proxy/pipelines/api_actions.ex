@@ -25,6 +25,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.PipelineExecution
   alias ReactiveProxy.Pipelines.Preview
+  alias ReactiveProxy.Pipelines.PreviewInputs
   alias ReactiveProxy.Pipelines.PreviewUpstream
   alias ReactiveProxy.Pipelines.SavedStepOutputs
   alias ReactiveProxy.Pipelines.Step
@@ -110,10 +111,31 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
           draft -> stored |> preview_pipeline(%{}, tenant_id) |> Map.merge(draft_fields(draft))
         end
 
+      outer = outer_pipelines(stored, draft, source, actor, tenant_id)
+
       if Keyword.get(opts, :outcomes_only, false),
-        do: run_outcomes(pipeline, exchange, source),
-        else: run_preview(pipeline, exchange, source, actor, tenant_id, preview_inputs(arguments))
+        do: run_outcomes(pipeline, exchange, source, outer),
+        else:
+          run_preview(pipeline, exchange, source, actor, tenant_id,
+            inputs: preview_inputs(arguments),
+            outer: outer
+          )
     end
+  end
+
+  # The pipelines placed before the stored one on the previewed exchange,
+  # outermost first (`PreviewInputs`' `outer`), as the editor reads them:
+  # their request-side On error takes what this one leaves unanswered and
+  # their response side runs on the way out (`Preview.run/3`'s `:outer`).
+  # A draft's priority places it, as the editor's form does. None for an
+  # unsaved pipeline (no execution names it) or the copy of a deleted
+  # exchange (its executions went with it).
+  defp outer_pipelines(nil, _draft, _source, _actor, _tenant_id), do: []
+  defp outer_pipelines(_stored, _draft, %{copy_at: _}, _actor, _tenant_id), do: []
+
+  defp outer_pipelines(stored, draft, source, actor, tenant_id) do
+    priority = Map.get(draft || %{}, :priority) || stored.priority
+    PreviewInputs.load(source.id, stored.id, priority, actor, tenant_id).outer
   end
 
   defp draft_fields(draft) do
@@ -889,8 +911,8 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   # A raise is a failed request, not a crashed caller. Its message may
   # quote a recorded value, so the caller gets a fixed text and the log
   # keeps the detail.
-  defp run_outcomes(pipeline, exchange, source) do
-    {:ok, pipeline |> Preview.run(exchange) |> outcomes_only(source)}
+  defp run_outcomes(pipeline, exchange, source, outer) do
+    {:ok, pipeline |> Preview.run(exchange, outer: outer) |> outcomes_only(source)}
   rescue
     error ->
       Logger.error(
@@ -1017,10 +1039,10 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   end
 
   # A preview that raises is a failed request, not a crashed caller.
-  defp run_preview(pipeline, exchange, source, actor, tenant_id, inputs \\ nil) do
+  defp run_preview(pipeline, exchange, source, actor, tenant_id, opts \\ []) do
     {:ok,
      pipeline
-     |> Preview.run(exchange, inputs: inputs)
+     |> Preview.run(exchange, opts)
      |> shown(source, actor, tenant_id)}
   rescue
     error ->

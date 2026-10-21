@@ -3830,7 +3830,13 @@ The MCP tool `preview_pipeline` and the API route `POST
 exchange you name, or the linked one (its copy once it is gone); they
 take `inputs`, the [parameters](#declared-parameters) a caller passes a
 pipeline another calls, and `outer_values`, what the pipelines inside
-a wrapper write to its [inner parameters](#inner-parameters).
+a wrapper write to its [inner parameters](#inner-parameters). For a
+saved pipeline nested among others they also run the pipelines outside
+it on that exchange, as the editor does: their
+[On error](#on-the-way-out) takes an error this pipeline's own leaves
+unanswered, and their response side runs [on the way
+out](#on-the-way-out). The variables those pipelines set are not put in
+for you, as the editor's [inputs](#inputs-from-other-pipelines) are.
 Above it, **Preview against:** names the exchange it runs on and offers
 the ones there are:
 

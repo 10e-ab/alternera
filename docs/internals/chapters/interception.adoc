@@ -5174,7 +5174,12 @@ first, the response head and body this pipeline sent against what leaves
 the outermost, and the stop; `variables` are the vars that run ends
 with, `written` still judged on this pipeline's own. Disabled pipelines,
 a run as a call and an answer the proxy gave (fail closed, an answer-only
-site's 404) have no way out. The MCP and API preview pass no `:outer`.
+site's 404) have no way out. The MCP and API preview
+(`ApiActions.preview/3`) pass `:outer` too, read with
+`PreviewInputs.load/5` for a stored pipeline at its priority (a
+draft's, when it has one); an unsaved pipeline and the copy of a deleted
+exchange have none. They pass none of `PreviewInputs`' recorded values:
+`:inputs` holds only what the caller gave.
 On the request side `:outer` also takes errors: `Runner.run_request/2`
 runs no On error (the cascade's end does, `fail_cascade/3`), so
 `request_on_error/3` calls `Runner.handle_error/5` with this pipeline
