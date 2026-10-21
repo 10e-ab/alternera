@@ -77,8 +77,10 @@ defmodule ReactiveProxy.Plugin do
   response phase). A phase may fail on purpose with `{:error, type,
   message}` or `{:error, type, message, status}`: `type` is a slug
   (`Pipelines.Runner.Error`), `status` the status the error asks an
-  answer to have. In place of the status, a map `%{status:, outputs:,
-  header_vars:}` also hands the error what the step's To rows selected
+  answer to have. In place of the status, a map `%{status:, target:,
+  outputs:, header_vars:}` also names what in the request the error is
+  about (`error.target`, a Fail step's `error_target`) and hands the
+  error what the step's To rows selected
   from the result that failed (`error.outputs`,
   `Pipelines.Targets.selected/2`) and the marks of those a header row
   selected; a failed step still writes nothing. `outbound_us` is the time

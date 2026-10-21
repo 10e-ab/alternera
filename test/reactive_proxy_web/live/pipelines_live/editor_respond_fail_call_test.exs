@@ -187,6 +187,26 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRespondFailCallTest do
              ] = request_steps(pipeline, tenant)
 
       refute Map.has_key?(settings, "status")
+      refute Map.has_key?(settings, "error_target")
+    end
+
+    test "its error target is saved as typed", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_step(view, "fail")
+
+      assert has_element?(view, "label[for='#{@card}-error-target']", "Error target")
+
+      type_into(view, "#{@card}-type", "bad_request")
+      type_into(view, "#{@card}-error-target", "${path}")
+
+      save(view, pipeline)
+
+      assert [%{"plugin" => "fail", "settings" => %{"error_target" => "${path}"}}] =
+               request_steps(pipeline, tenant)
     end
   end
 

@@ -484,7 +484,7 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   # A variable's name, then an optional path after a dot (a name holds no
   # dot, so the first dot starts the path).
   @exchange_variable ~r/\$\{var\.([A-Za-z_][A-Za-z0-9_]{0,63})(?:\.([^}]*))?\}/
-  @error_field ~r/\$\{error\.(type|message|step_id|status|attempt)\}/
+  @error_field ~r/\$\{error\.(type|message|step_id|status|target|attempt)\}/
   @error_output ~r/\$\{error\.outputs\.([A-Za-z0-9_][A-Za-z0-9_.-]{0,319})\}/
   @error_detail ~r/\$\{error\.(step|request|response|cause)(?:\.([^}]*))?\}/
 

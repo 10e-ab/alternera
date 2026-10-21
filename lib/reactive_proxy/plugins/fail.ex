@@ -12,7 +12,11 @@ defmodule ReactiveProxy.Plugins.Fail do
   type. `message` is a template (`${var.<name>}`, `${error.<name>}`,
   `${path}`, …). `status` (100..599), when given, is the error's
   `error.status`, which On error can answer with (a Respond whose status
-  is `${error.status}`).
+  is `${error.status}`). `error_target`, a template of at most 256 bytes,
+  names what in the request the error is about (`q`, `${var.field}`): the
+  error's `error.target` and the OData `target` of the answer the client
+  gets when nothing answers it (`Pipelines.ErrorAnswer`). It resolves with
+  plain variables only, like `message`, and an empty result is no target.
 
   It fails wherever the walk reaches it, in either phase of its section
   (`any_phase?/1`).
@@ -29,16 +33,18 @@ defmodule ReactiveProxy.Plugins.Fail do
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Plugins.Template
 
-  @keys ~w(type message status)
+  @keys ~w(type message status error_target)
   @max_message_bytes 2_000
+  @max_target_bytes 256
 
   @impl true
   def init(settings) when is_map(settings) do
     with :ok <- known_keys(settings),
          {:ok, type} <- type(Map.get(settings, "type")),
          {:ok, message} <- message(Map.get(settings, "message")),
-         {:ok, status} <- status(Map.get(settings, "status")) do
-      {:ok, %{type: type, message: message, status: status}}
+         {:ok, status} <- status(Map.get(settings, "status")),
+         {:ok, target} <- error_target(Map.get(settings, "error_target")) do
+      {:ok, %{type: type, message: message, status: status, target: target}}
     else
       {:error, message} -> {:error, [message]}
     end
@@ -77,6 +83,17 @@ defmodule ReactiveProxy.Plugins.Fail do
     do: {:error, "the message is over #{@max_message_bytes} bytes"}
 
   defp message(_other), do: {:error, "the message must be text"}
+
+  defp error_target(nil), do: {:ok, nil}
+  defp error_target(""), do: {:ok, nil}
+
+  defp error_target(target) when is_binary(target) and byte_size(target) <= @max_target_bytes,
+    do: {:ok, target}
+
+  defp error_target(target) when is_binary(target),
+    do: {:error, "the error target is over #{@max_target_bytes} bytes"}
+
+  defp error_target(_other), do: {:error, "the error target must be text"}
 
   defp status(nil), do: {:ok, nil}
   defp status(""), do: {:ok, nil}
@@ -121,14 +138,27 @@ defmodule ReactiveProxy.Plugins.Fail do
     # variables only, never a secret.
     message = Template.resolve(opts.message, view, allow_secret?: false)
 
-    case opts.status do
-      nil -> {:error, opts.type, message}
-      status -> {:error, opts.type, message, status}
+    case {opts.status, Map.get(opts, :target)} do
+      {nil, nil} ->
+        {:error, opts.type, message}
+
+      {status, nil} ->
+        {:error, opts.type, message, status}
+
+      {status, target} ->
+        target = Template.resolve(target, view, allow_secret?: false)
+        {:error, opts.type, message, %{status: status, target: target}}
     end
   end
 
   @impl true
-  def templates(%{"message" => message}) when is_binary(message), do: [{message, :plain}]
+  def templates(settings) when is_map(settings) do
+    for key <- ["message", "error_target"],
+        template = Map.get(settings, key),
+        is_binary(template),
+        do: {template, :plain}
+  end
+
   def templates(_settings), do: []
 
   @impl true
@@ -157,7 +187,14 @@ defmodule ReactiveProxy.Plugins.Fail do
         required: false,
         range: {100, 599},
         description:
-          "The status the error asks an answer to have: `error.status` in a catch or On error."
+          "The status the error asks an answer to have: `error.status` in a catch or On error, and the status the client gets when nothing answers."
+      },
+      %{
+        key: "error_target",
+        type: :string,
+        required: false,
+        description:
+          "What in the request the error is about, a template (`q`, `${var.field}`; never a secret), at most #{@max_target_bytes} bytes: `error.target`, and the `target` of the error answer the client gets when nothing answers. Empty is none."
       }
     ]
   end

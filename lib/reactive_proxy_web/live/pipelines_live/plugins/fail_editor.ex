@@ -2,8 +2,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.FailEditor do
   @moduledoc """
   Editor for a Fail step's settings (`ReactiveProxy.Plugins.Fail`), mounted
   by the pipeline editor once per step: **Error type** (a slug; blank is
-  `failed`), **Message** (a template) and **Status** (100..599, optional:
-  the error's `error.status`, which On error can answer with).
+  `failed`), **Message** (a template), **Status** (100..599, optional:
+  the error's `error.status`, which On error can answer with) and
+  **Error target** (a template, optional: what in the request the error is
+  about, the `target` of the error answer).
 
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
@@ -19,7 +21,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.FailEditor do
 
   alias ReactiveProxyWeb.PipelinesLive.Editor
 
-  @fields %{"type" => "type", "message" => "message", "status" => "status"}
+  @fields %{
+    "type" => "type",
+    "message" => "message",
+    "status" => "status",
+    "error-target" => "error_target"
+  }
 
   @input_class "w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
 
@@ -95,7 +102,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.FailEditor do
   defp settings(settings) when is_map(settings) do
     settings
     |> Map.new(fn {key, value} -> {to_string(key), value} end)
-    |> Map.take(~w(type message status))
+    |> Map.take(~w(type message status error_target))
   end
 
   defp settings(_settings), do: %{}
@@ -163,6 +170,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.FailEditor do
             phx-debounce="300"
             phx-target={@myself}
             class={@input_class}
+          />
+        </div>
+        <div>
+          <label for={"#{@prefix}-error-target"} class={label_class()}>Error target</label>
+          <input
+            type="text"
+            id={"#{@prefix}-error-target"}
+            name={"#{@prefix}-error-target"}
+            value={text(@values["error_target"])}
+            placeholder="(none) what the error is about: q, ${var.field}"
+            autocomplete="off"
+            spellcheck="false"
+            phx-change="change"
+            phx-debounce="300"
+            phx-target={@myself}
+            class={[@input_class, "font-mono"]}
           />
         </div>
       </div>
