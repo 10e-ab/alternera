@@ -7,6 +7,7 @@ defmodule ReactiveProxy.Pipelines.ValidationScopedVarsTest do
   """
   use ReactiveProxy.DataCase, async: true
 
+  alias ReactiveProxy.Pipelines.FlowCheck
   alias ReactiveProxy.Pipelines.Validation
 
   setup do
@@ -79,7 +80,7 @@ defmodule ReactiveProxy.Pipelines.ValidationScopedVarsTest do
     }
 
     assert [{:before, message}] =
-             ReactiveProxy.Pipelines.FlowCheck.var_ref_errors(%{before: [choice]})
+             FlowCheck.var_ref_errors(%{before: [choice]})
 
     assert message =~ "step inner: reads variable ghost"
   end

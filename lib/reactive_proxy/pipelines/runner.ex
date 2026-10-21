@@ -2132,40 +2132,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
       building: Map.get(frame.ex, :building)
     }
 
-    # Absent while no step kept an output, as the request carried it before.
+    # Each only once it holds something, as the request carried them
+    # before: the step outputs a step kept, the path values the pipelines
+    # matched, context and the order the matched pipelines were entered in
+    # (spec 063), and the other pipelines' variables (S3).
     state =
-      case Map.get(frame.ex, :steps) do
-        steps when steps in [nil, %{}] -> state
-        steps -> Map.put(state, :steps, steps)
-      end
-
-    # Only an exchange whose pipelines matched path values carries them.
-    state =
-      case Map.get(frame.ex, :path_params) do
-        params when params in [nil, %{}] -> state
-        params -> Map.put(state, :path_params, params)
-      end
-
-    # Context, and the order the matched pipelines were entered in, once
-    # there is any (spec 063).
-    state =
-      case Map.get(frame.ex, :context) do
-        context when context in [nil, %{}] -> state
-        context -> Map.put(state, :context, context)
-      end
-
-    state =
-      case Map.get(frame.ex, :cascade) do
-        cascade when cascade in [nil, []] -> state
-        cascade -> Map.put(state, :cascade, cascade)
-      end
-
-    # Whose variables the request carries, and the other pipelines' (S3).
-    state =
-      case Map.get(frame.ex, :var_scopes) do
-        scopes when scopes in [nil, %{}] -> state
-        scopes -> Map.put(state, :var_scopes, scopes)
-      end
+      Enum.reduce([:steps, :path_params, :context, :cascade, :var_scopes], state, fn key, acc ->
+        put_nonempty(acc, key, Map.get(frame.ex, key))
+      end)
 
     state =
       if keep_var_owner?(frame.ex, request, state),
@@ -2174,6 +2148,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
     Map.put(request, :pipeline_state, state)
   end
+
+  defp put_nonempty(state, _key, value) when value in [nil, [], %{}], do: state
+  defp put_nonempty(state, key, value), do: Map.put(state, key, value)
 
   # Whose variables the request carries matters only while there are
   # some to put away, on the request or in the other pipelines' scopes:
