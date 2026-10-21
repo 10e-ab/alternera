@@ -3459,10 +3459,13 @@ upstream's level, `code` and `status`, plus its message at `:full`. The
 upstream's code and message are read from `response["body"]` when it
 decoded to an OData, Google or Problem Details object (a plain map or a
 `Jason.OrderedObject`); a body kept as text, not UTF-8 or cut at the
-error's cap gives the status text instead (`NOT_FOUND`). Codes are cut
-at 256 bytes, messages at 1,024 and the URL at 2,048, on a character
-boundary, ending in `…`. No other byte of the upstream's body, and no
-header, reaches the answer.
+error's cap gives the status text instead (`NOT_FOUND`). Codes and the
+pipeline's and step's names are cut at 256 bytes, messages at 1,024 and
+the URL at 2,048, on a character boundary, ending in `…`; every text is
+made valid UTF-8 first (`String.replace_invalid/1`), a query value that
+is not text is written with `inspect/1`, and the XML form drops the
+control characters XML 1.0 does not allow. No other byte of the
+upstream's body, and no header, reaches the answer.
 
 `ErrorAnswer.status/1` is a Fail step's `status`, an `http_status`
 error's when it is 400..499, a `body_too_large` error's 413 or 502, and

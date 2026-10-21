@@ -28,9 +28,11 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
     message.
 
   The upstream's body is read for its code and message only; no other
-  byte of it, and no header, reaches the answer. A read code is cut at
-  256 bytes, a message at 1024 and a URL at 2048, each
-  on a character boundary and ending in `…`.
+  byte of it, and no header, reaches the answer. A code and a pipeline's
+  or step's name are cut at 256 bytes, a message at 1024 and a URL at
+  2048, each on a character boundary and ending in `…`. Invalid UTF-8 is
+  repaired, and the XML form drops the control characters XML 1.0 does
+  not allow.
 
   The status is `status/1`'s. Pure: the caller passes the level, the
   request id and the content type (`LocalAnswer.fail_closed_type/2`).
@@ -48,6 +50,9 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
   @max_code_bytes 256
   @max_message_bytes 1024
   @max_url_bytes 2048
+
+  # The control characters XML 1.0 does not allow, even escaped.
+  @xml_illegal ~r/[\x{0}-\x{8}\x{B}\x{C}\x{E}-\x{1F}\x{FFFE}\x{FFFF}]/u
 
   @type level :: :none | :pipeline | :full
 
@@ -150,7 +155,7 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
       |> put_inner(inner_levels(error.cause, innermost(error), level))
 
     ordered([
-      {"code", error.type},
+      {"code", cut(error.type, @max_code_bytes)},
       {"message", message(error, level)},
       {"innererror", ordered(context)}
     ])
@@ -159,7 +164,7 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
   # The cause levels, outermost first, then the upstream's.
   defp inner_levels(%Error{} = cause, innermost, level) do
     fields =
-      [{"code", cause.type}, {"message", message(cause, level)}] ++
+      [{"code", cut(cause.type, @max_code_bytes)}, {"message", message(cause, level)}] ++
         where(cause, level)
 
     ordered(put_inner(fields, inner_levels(cause.cause, innermost, level)))
@@ -178,9 +183,9 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
 
   defp where(%Error{step: %{} = step} = error, level) do
     [
-      {"pipeline", text(Map.get(step, "pipeline_name"))},
+      {"pipeline", name(Map.get(step, "pipeline_name"))},
       {"step",
-       ordered([{"id", text(Map.get(step, "id"))}, {"plugin", text(Map.get(step, "plugin"))}])}
+       ordered([{"id", name(Map.get(step, "id"))}, {"plugin", name(Map.get(step, "plugin"))}])}
     ]
     |> Enum.reject(fn {_key, value} -> is_nil(value) end)
     |> Kernel.++(call(error, level))
@@ -202,10 +207,16 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
     "?" <>
       (params
        |> Enum.sort()
-       |> Enum.map_join("&", fn {name, value} -> "#{name}=#{value}" end))
+       |> Enum.map_join("&", fn {name, value} -> "#{scalar(name)}=#{scalar(value)}" end))
   end
 
   defp query(_params), do: ""
+
+  # A query value as text, whatever it holds: the answer to a failure must
+  # not fail itself.
+  defp scalar(value) when is_binary(value), do: value
+  defp scalar(value) when is_number(value) or is_atom(value), do: to_string(value)
+  defp scalar(value), do: inspect(value)
 
   defp message(%Error{} = error, level) do
     text =
@@ -312,6 +323,11 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
   defp text(value) when is_binary(value), do: String.replace_invalid(value)
   defp text(value), do: value
 
+  # A pipeline's or a step's name, as long as its author made it: cut as a
+  # code is.
+  defp name(value) when is_binary(value), do: cut(value, @max_code_bytes)
+  defp name(value), do: value
+
   # At most `max` bytes of valid text, cut on a character boundary, ending
   # in `…` when cut.
   defp cut(text, max), do: text |> text() |> cut_valid(max)
@@ -344,5 +360,7 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
 
   defp xml_value(%Jason.OrderedObject{values: fields}), do: xml_fields(fields)
   defp xml_value(value) when is_integer(value), do: Integer.to_string(value)
-  defp xml_value(value) when is_binary(value), do: ProxyHelpers.escape_xml(value)
+
+  defp xml_value(value) when is_binary(value),
+    do: value |> String.replace(@xml_illegal, "") |> ProxyHelpers.escape_xml()
 end

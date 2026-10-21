@@ -663,8 +663,10 @@ a called pipeline is named as the callee's.
 At every level, the answer never holds the upstream's body (only its
 error code and, at Full, its message), any response header, or the
 request's headers or body. A secret in the call's URL shows as its
-reference, `{{secret.NAME}}`, never its value. Each read code is cut at
-256 bytes, each message at 1,024 and the URL at 2,048, ending in `…`.
+reference, `{{secret.NAME}}`, never its value. Each code and each
+pipeline or step name is cut at 256 bytes, each message at 1,024 and
+the URL at 2,048, ending in `…`. Even at **None**, the upstream's own
+error code is shown, so a client can tell why the backend refused.
 
 A client of XML gets the same in OData's XML form, as `application/xml`
 (or `text/xml`):

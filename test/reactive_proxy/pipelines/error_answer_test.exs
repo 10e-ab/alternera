@@ -340,6 +340,45 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswerTest do
       end
     end
 
+    test "a pipeline's and a step's names are cut at 256 bytes" do
+      long = String.duplicate("n", 400)
+
+      error =
+        Error.new("crashed", "x",
+          step: %{"pipeline_name" => long, "id" => long, "plugin" => "script"}
+        )
+
+      %{"error" => %{"innererror" => inner}} = Jason.decode!(body(error, :pipeline))
+
+      assert byte_size(inner["pipeline"]) == 256
+      assert byte_size(inner["step"]["id"]) == 256
+    end
+
+    test "a query value that is not text still builds the answer" do
+      error = %{
+        erp_404()
+        | request: %{
+            "method" => "GET",
+            "url" => "https://a/p",
+            "query" => %{"n" => 7, "l" => ["x"]}
+          }
+      }
+
+      %{"error" => %{"innererror" => %{"request" => %{"url" => url}}}} =
+        Jason.decode!(body(error, :full))
+
+      assert url == ~s(https://a/p?l=["x"]&n=7)
+    end
+
+    test "the XML form drops control characters XML does not allow" do
+      error = Error.new("broken", "a\u0001b\u001Fc\td", step: %{"plugin" => "fail"})
+      xml = body(error, :none, "application/xml")
+
+      assert xml =~ "<message>abc\td</message>"
+      # JSON escapes them instead.
+      assert body(error, :none) =~ ~s("a\\u0001b\\u001Fc\\td")
+    end
+
     test "a read code is cut at 256 bytes, a URL at 2048" do
       error = %{
         erp_404()
