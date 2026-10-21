@@ -142,6 +142,7 @@ defmodule ReactiveProxy.Pipelines.Store.ResponseFill do
   @spec trailers(t() | nil, [{String.t(), String.t()}] | nil) :: t() | nil
   def trailers(nil, _trailers), do: nil
   def trailers(fill, nil), do: fill
+  def trailers(%__MODULE__{dropped: reason} = fill, _list) when is_binary(reason), do: fill
   def trailers(%__MODULE__{} = fill, list), do: %{fill | trailers: fill.trailers ++ list}
 
   @doc "Whether the copy is still being kept (not dropped)."
