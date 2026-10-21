@@ -37,6 +37,12 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
       parses, else text, at most `max_body_bytes/1`; nil when it is not
       UTF-8 text, with `"body_binary"` true), `"body_truncated"`,
       `"exchange_id"` (the call's own exchange); or nil.
+    * `answer` — the answer the proxy would give for this error when
+      nothing answers it (`Pipelines.ErrorAnswer`, at the tenant's
+      `pipeline_error_detail`): `"status"`, `"content_type"`, `"body"`.
+      Set when an On error or a catch starts handling a step's failure, so
+      it can send the default answer or change it; nil for an upstream
+      failure and anywhere else. Never recorded (`summary/1` drops it).
     * `cause` — the error an On error was handling when it failed itself,
       or a catch of the Try around a pivot when its own steps failed; the
       next handler outward gets this error with the original here. nil
@@ -59,6 +65,7 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
             step: nil,
             request: nil,
             response: nil,
+            answer: nil,
             cause: nil,
             outbound_us: nil
 
@@ -75,6 +82,7 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
           step: %{String.t() => term()} | nil,
           request: %{String.t() => term()} | nil,
           response: %{String.t() => term()} | nil,
+          answer: %{String.t() => term()} | nil,
           cause: t() | nil,
           outbound_us: non_neg_integer() | nil
         }
@@ -322,13 +330,15 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
       "outputs" => error.outputs,
       "step" => error.step,
       "request" => error.request,
-      "response" => error.response
+      "response" => error.response,
+      "answer" => error.answer
     }
   end
 
   @doc """
-  The error as recorded on an execution summary (atom keys, nils dropped),
-  with its `cause` nested one level: the cause's own cause is left out.
+  The error as recorded on an execution summary (atom keys, nils dropped,
+  `answer` left out), with its `cause` nested one level: the cause's own
+  cause is left out.
   """
   @spec summary(t()) :: map()
   def summary(%__MODULE__{} = error) do
@@ -342,11 +352,11 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
   end
 
   # `outbound_us` goes on the failed step's own summary (`Pipelines.Runner`),
-  # not on its error.
+  # not on its error. `answer` follows from the rest and is not recorded.
   defp flat_summary(error) do
     error
     |> Map.from_struct()
-    |> Map.delete(:outbound_us)
+    |> Map.drop([:outbound_us, :answer])
     |> Enum.reject(fn {_key, value} -> is_nil(value) end)
     |> Map.new()
   end

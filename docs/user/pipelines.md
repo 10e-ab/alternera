@@ -756,6 +756,7 @@ Besides its type, message and status, the error names what failed:
 |---|---|---|
 | `step` | any step's failure | `id`, `plugin`, `description`, `pipeline_id`, `pipeline_name` of the step that failed; a failure inside a [called pipeline](#the-call-pipeline-plugin) names the called pipeline's step |
 | `request` | a [Request](#the-request-plugin) step's failure | the call: `method`, `url` (scheme, host, port and path: `https://api.example.com:443/v2/orders`) and `query` (the parameters by name); a [secret](#tenant-variables-and-secrets) in them is its reference, never the value |
+| `answer` | a step's failure, in a catch or On error | the [error answer](#the-error-answer) the client would get if nothing answered, at the tenant's detail level: `status`, `content_type`, `body`; empty for an upstream failure; never recorded |
 | `response` | a Request step's `http_status` failure | the response that failed it: `status`, `headers` (lower-case names), `content_type`, `body` (JSON when it parses, else text; at most the tenant's body inspection cap and 1 MiB, `body_truncated` true when it was cut; left out when it is not text, with `body_binary` true) and `exchange_id`, the call's own exchange |
 
 A template reads each whole or at a dot path inside it,
@@ -774,6 +775,22 @@ may echo the request back, an error page or a `Location` quoting the
 URL, so send a credential in a header rather than the URL (a forward-side
 pipeline's choice), and copy `${error.response.body}` into an answer
 only where what the service said may reach the client.
+
+**Starting from the default answer.** `error.answer` lets a catch or On
+error send the answer the client would get anyway, or a changed one,
+without building it again. This Respond sends it as it is:
+
+```json
+{"plugin": "respond", "settings": {"status": "${error.answer.status}", "content_type": "application/json", "body": "${error.answer.body}"}}
+```
+
+A Script can decode `err.answer.body`, add to it (a field of your own
+API) and answer with the result. The answer follows the tenant's
+[detail level](#the-error-answer), so the handler does not need to read
+the setting. A Respond's content type is a literal; write the one the
+answer has (`application/json`, or `application/xml` for an XML API).
+The `answer` field is not on an upstream failure: the answer to that is
+the proxy's own.
 
 An **upstream failure** reaches On error too: the upstream could not be
 reached, reset the request or closed its connection before answering
@@ -2445,9 +2462,9 @@ preparing the script's input and taking its result.
 
 In a catch or On error a script reads the error it handles as `err`:
 `err.type`, `err.message`, `err.status`, `err.step_id`,
-`err.attempt`, `err.outputs` and [its details](#the-errors-details),
-`err.step`, `err.request` and `err.response` (nil when the error has
-none). (`error` stays Lua's own function.) Elsewhere `err` is `nil`.
+`err.attempt`, `err.target`, `err.outputs` and [its details](#the-errors-details),
+`err.step`, `err.request`, `err.response` and `err.answer` (nil when the
+error has none). (`error` stays Lua's own function.) Elsewhere `err` is `nil`.
 
 ### Failing on purpose
 

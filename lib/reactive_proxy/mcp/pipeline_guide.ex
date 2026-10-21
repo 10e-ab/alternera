@@ -578,7 +578,10 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     #{error_types()}.
     A Fail step may name its own type (a slug). In a catch and On error,
     ${error.type}, ${error.message}, ${error.status}, ${error.target}
-    resolve in templates,
+    resolve in templates; ${error.answer.status}, ${error.answer.content_type}
+    and ${error.answer.body} are the answer the client would get if nothing
+    answered (at the tenant's detail level; empty for an upstream failure),
+    so a Respond can send it as is or a Script can change it;
     and so do the failed step and its call, each whole or at a dot path:
     ${error.step.<path>} (id, plugin, description, pipeline_id,
     pipeline_name), ${error.request.<path>} (a Request step's call: method,

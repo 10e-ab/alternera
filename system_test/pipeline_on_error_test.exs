@@ -19,6 +19,8 @@ defmodule ReactiveProxy.SystemTest.PipelineOnErrorTest do
        `${error.status}` as the status.
     4. On error of an earlier pipeline in a continue cascade handles a
        later pipeline's failure.
+    5. On error reads the answer the client would get (`error.answer`,
+       spec 065 S3) and sends it as it is.
 
   Run with: ./system_test/run_system_test.sh system_test/pipeline_on_error_test.exs
   """
@@ -51,6 +53,15 @@ defmodule ReactiveProxy.SystemTest.PipelineOnErrorTest do
     H.create_pipeline!(ctx, "answers", "/onerror-answer", %{
       on_receive: [H.fail("not_found", "no route", %{"status" => 404})],
       on_error: [H.respond("${error.status}", "error: ${error.type}")]
+    })
+
+    H.create_pipeline!(ctx, "default answer", "/onerror-default", %{
+      on_receive: [H.fail("bad_request", "q is required", %{"status" => 400})],
+      on_error: [
+        H.respond("${error.answer.status}", "${error.answer.body}", %{
+          "content_type" => "application/json"
+        })
+      ]
     })
 
     H.create_pipeline!(ctx, "a first", "/onerror-cascade", %{
@@ -104,6 +115,22 @@ defmodule ReactiveProxy.SystemTest.PipelineOnErrorTest do
     assert response.status == 503, "#{ctx.label}: #{response.status} #{inspect(response.error)}"
     assert response.body == "handled by first"
     assert PipelineClient.header(response, "x-pipeline-upstream") == nil
+  end
+
+  test "5. On error sends the default answer as it is", ctx do
+    response = PipelineMatrix.send!(ctx, path: "/onerror-default/echo")
+
+    assert response.status == 400, "#{ctx.label}: #{response.status} #{inspect(response.error)}"
+
+    assert %{
+             "error" => %{
+               "code" => "bad_request",
+               "message" => "q is required",
+               "innererror" => %{"request_id" => request_id}
+             }
+           } = Jason.decode!(response.body)
+
+    assert request_id == H.recorded!(ctx, response.test_id).id
   end
 end
 
