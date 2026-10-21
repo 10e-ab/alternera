@@ -20,8 +20,11 @@ defmodule ReactiveProxyWeb.Live.Shared.ViewerModalParam do
       goes back in the browser's history (`push_event("history:back")`,
       `assets/js/app.js`), removing the entry the click added, so Back after
       closing lands where the user was before opening rather than on a
-      second copy of the same view. One opened from the URL has no entry of
-      ours to go back to: the page replaces the current one instead.
+      second copy of the same view. That entry is the current one only
+      while the URL still names the id the click put there: once the URL
+      moves to another value (a link, Forward), the click's entry is no
+      longer the one on top, and closing replaces the current entry instead,
+      as for a modal opened from the URL.
     * `dismissed/2` when the modal closes because the page is going
       somewhere else (a filter, another exchange): the parameter leaves the
       URL by replacing the entry, before the patches that follow.
@@ -45,7 +48,8 @@ defmodule ReactiveProxyWeb.Live.Shared.ViewerModalParam do
   def init(socket) do
     socket
     |> assign(:viewer_params_seen, %{})
-    |> assign(:viewer_params_pushed, MapSet.new())
+    # The id each click put in the URL, by parameter (`opened/3`).
+    |> assign(:viewer_params_pushed, %{})
   end
 
   @doc """
@@ -74,7 +78,7 @@ defmodule ReactiveProxyWeb.Live.Shared.ViewerModalParam do
         socket =
           socket
           |> assign(:viewer_params_seen, Map.put(seen, param, value))
-          |> then(fn s -> if value, do: s, else: forget_push(s, param) end)
+          |> forget_push_unless(param, value)
 
         apply.(socket, value)
     end
@@ -85,13 +89,13 @@ defmodule ReactiveProxyWeb.Live.Shared.ViewerModalParam do
           Phoenix.LiveView.Socket.t()
   def opened(socket, param, id) do
     send(self(), {:viewer_modal, param, {:opened, id}})
-    assign(socket, :viewer_params_pushed, MapSet.put(socket.assigns.viewer_params_pushed, param))
+    assign(socket, :viewer_params_pushed, Map.put(socket.assigns.viewer_params_pushed, param, id))
   end
 
   @doc "The modal's own controls closed it; see the moduledoc."
   @spec closed(Phoenix.LiveView.Socket.t(), String.t()) :: Phoenix.LiveView.Socket.t()
   def closed(socket, param) do
-    if MapSet.member?(socket.assigns.viewer_params_pushed, param) do
+    if Map.has_key?(socket.assigns.viewer_params_pushed, param) do
       socket |> forget_push(param) |> push_event("history:back", %{})
     else
       send(self(), {:viewer_modal, param, :closed})
@@ -133,6 +137,16 @@ defmodule ReactiveProxyWeb.Live.Shared.ViewerModalParam do
       assign(
         socket,
         :viewer_params_pushed,
-        MapSet.delete(socket.assigns.viewer_params_pushed, param)
+        Map.delete(socket.assigns.viewer_params_pushed, param)
       )
+
+  # The URL moved to `value`. The click's history entry is still the current
+  # one only when `value` is the id that click pushed (the patch it asked
+  # for arriving); any other value, none included, came from somewhere else.
+  defp forget_push_unless(socket, param, value) do
+    case Map.fetch(socket.assigns.viewer_params_pushed, param) do
+      {:ok, ^value} -> socket
+      _other -> forget_push(socket, param)
+    end
+  end
 end

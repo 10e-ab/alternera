@@ -855,6 +855,27 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTabTraceTest do
       assert has_element?(view, row(ctx.root.id) <> "[data-expanded]")
     end
 
+    # The click's history entry is the current one only while the URL still
+    # names the exchange it pushed: going back from a link's entry would
+    # reopen the trace the click opened rather than close this one.
+    test "after a link to another trace, closing replaces rather than goes back", ctx do
+      {:ok, view, _html} = monitor(ctx)
+      toggle_row(view, ctx.root.id)
+      open_modal(view, ctx.root.id)
+      assert Enum.any?(patches(view), &(&1 =~ "trace=#{ctx.root.id}"))
+
+      render_patch(view, "/monitor?monitor_tab=http&trace=#{ctx.grandchild.id}")
+      assert has_element?(view, member(ctx.grandchild) <> "[data-current]")
+      _link = patches(view)
+
+      view |> element("#trace-modal-close") |> render_click()
+
+      refute has_element?(view, "#trace-modal")
+      refute_push_event(view, "history:back", %{})
+      assert [closed] = patches(view)
+      refute closed =~ "trace="
+    end
+
     test "another trace in the URL (Forward, a link) opens that one", ctx do
       {:ok, view, _html} = monitor(ctx, "&trace=#{ctx.child.id}")
 
