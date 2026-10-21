@@ -3939,6 +3939,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {:ok, acc} when last != [] -> {send_inbound(state, last), acc}
       result -> result
     end
+  rescue
+    # A body file that cannot be read (`Body.stream/2` raises): the head is
+    # out, so the response can only be cut off; the connection closes.
+    error in File.Error ->
+      Logger.error(
+        "[H1PoolForwarder] an answer's body could not be read: #{Exception.message(error)}"
+      )
+
+      {{:error, {:body_unreadable, error.reason}}, acc}
   end
 
   defp answer_trailers(%{answer: %{} = answer}), do: Map.get(answer, :trailers) || []
