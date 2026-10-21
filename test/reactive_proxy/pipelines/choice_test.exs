@@ -376,6 +376,52 @@ defmodule ReactiveProxy.Pipelines.ChoiceTest do
     refute holds?.(on |> Map.put("key", "other") |> Map.put("operator", "exists"))
   end
 
+  test "an error condition on cause reads the error an On error was handling, at its path" do
+    cause =
+      Error.new("http_status", "the call answered 429",
+        response: %{"status" => 429},
+        step: %{"id" => "fetch"}
+      )
+
+    error = %{Error.new("step_failed", "the handler failed", step_id: "notify") | cause: cause}
+
+    holds? = fn error, condition ->
+      Matcher.node_matches?([condition], %{error: error, vars: %{}})
+    end
+
+    on = %{"type" => "error", "name" => "cause", "operator" => "equals"}
+
+    assert holds?.(error, on |> Map.put("path", "type") |> Map.put("value", "http_status"))
+    refute holds?.(error, on |> Map.put("path", "type") |> Map.put("value", "step_failed"))
+    assert holds?.(error, on |> Map.put("path", "response.status") |> Map.put("value", "429"))
+    assert holds?.(error, on |> Map.put("path", "step.id") |> Map.put("value", "fetch"))
+
+    exists = %{"type" => "error", "name" => "cause", "operator" => "exists"}
+    assert holds?.(error, exists)
+    refute holds?.(cause, exists)
+    refute holds?.(cause, on |> Map.put("path", "type") |> Map.put("value", "http_status"))
+  end
+
+  test "an error condition on a name no error has never holds" do
+    error = Error.new("teapot", "short and stout")
+
+    condition = %{
+      "type" => "error",
+      "name" => "moon",
+      "operator" => "equals",
+      "value" => "teapot"
+    }
+
+    refute Matcher.node_matches?([condition], %{error: error, vars: %{}})
+  end
+
+  test "an error condition with no name reads the type" do
+    error = Error.new("teapot", "short and stout")
+    condition = %{"type" => "error", "operator" => "equals", "value" => "teapot"}
+
+    assert Matcher.node_matches?([condition], %{error: error, vars: %{}})
+  end
+
   test "response_header operators" do
     p = fn op, value ->
       pipeline(%{

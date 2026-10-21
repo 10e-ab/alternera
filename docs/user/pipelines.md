@@ -484,7 +484,7 @@ On error too; to branch on what came back, use **Response Header**.
 | Context | a [context](#context) value a pipeline around this one (or this one) wrote, with an optional **Path** inside it, with the operators of a variable; a value not written is absent | `{"type": "context", "name": "request_id", "operator": "exists"}` |
 | Response status | in After, in a catch of the try around the pivot, or in On error: the status `equals` one, is `in_list` (`"400, 404"`), in a `class` (`"5xx"`) or a `range` (`"500-599"`) | `{"type": "response_status", "operator": "class", "value": "5xx"}` |
 | Response header | in After, in a catch of the try around the pivot, or in On error: a response header, named in any case, `equals`, `not_equals`, `contains` or matches (`regex`) a value, or `exists`; a header sent more than once is its values joined with `, ` | `{"type": "response_header", "name": "content-type", "operator": "contains", "value": "xml"}` |
-| Error | in a catch or On error: the error's `type`, `message`, `status`, `step_id` or `attempt`, or with `outputs` and a `key` a value the failed step's To rows selected ([Request](#statuses-errors-and-retries)), or `step`, `request` or `response` with an optional `path` inside it ([the error's details](#the-errors-details)), with the operators of a variable | `{"type": "error", "name": "response", "path": "status", "operator": "equals", "value": "429"}` |
+| Error | in a catch or On error: the error's `type`, `message`, `status`, `step_id` or `attempt`, or with `outputs` and a `key` a value the failed step's To rows selected ([Request](#statuses-errors-and-retries)), or `step`, `request` or `response` with an optional `path` inside it ([the error's details](#the-errors-details)), or `cause`, the error an On error was handling when it failed itself, with a `path` inside it (`type`, `response.status`; without one only `exists` and `not_empty`), with the operators of a variable | `{"type": "error", "name": "response", "path": "status", "operator": "equals", "value": "429"}` |
 
 `"negate": true` inverts any of them. A response status or response
 header condition in Before or among the Implementation's own steps is
@@ -635,7 +635,8 @@ then outward, pipeline by pipeline:
   [inner parameter](#inner-parameters) the outer pipeline declares
   makes that hand-over explicit;
 - an On error that fails passes its own error on, with the one it was
-  handling as `${error.cause.type}` (`err.cause` in a script).
+  handling as `${error.cause.type}` (`err.cause` in a script, and an
+  error condition `{"name": "cause", "path": "type"}` in a branch).
 
 The exchange fails closed only when no On error answers. The execution
 records every pipeline whose On error ran (`handlers`, in order) and the

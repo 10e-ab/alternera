@@ -1358,6 +1358,11 @@ recording redacts them as variables, a marked one as its header
 a catch of the Try around a pivot when its own steps failed; `Error.summary/1`
 records it nested one level, `Error.to_map/1` gives it to the `error`
 location and Lua (`err.cause`), and templates read `${error.cause.<path>}`.
+An Error condition reads it as `name: "cause"` with a `path` into that
+same map (`Matcher`, through `Error.to_map/1`); without a `path` save
+accepts only `exists` and `not_empty` (`FlowCheck`), since a whole error
+compares as nothing. An Error condition on a name `Matcher` does not know
+never holds, whatever its operator; save refuses one.
 
 Under a step's `fail` policy an error no try caught ends the pipeline's
 walk with `:error`; the cascade stops there (`cascade_step/2` returns
