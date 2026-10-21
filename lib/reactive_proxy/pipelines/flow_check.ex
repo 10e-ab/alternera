@@ -1264,9 +1264,8 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
       Map.get(condition, "name", "type") not in @error_fields ->
         "an error condition reads one of #{Enum.join(@error_fields, ", ")}"
 
-      condition["name"] == "outputs" and
-          not (is_binary(condition["key"]) and String.trim(condition["key"]) != "") ->
-        "an error condition on outputs needs a key: the variable a To row writes, or its output"
+      message = error_reference_error(condition["name"], condition, operator) ->
+        message
 
       operator not in @var_operators ->
         "operator #{inspect(operator)} is not one of #{Enum.join(@var_operators, ", ")}"
@@ -1278,6 +1277,24 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
         nil
     end
   end
+
+  # What `outputs` and `cause` need beside the name: a key, a path.
+  defp error_reference_error("outputs", condition, _operator) do
+    unless text?(condition["key"]),
+      do: "an error condition on outputs needs a key: the variable a To row writes, or its output"
+  end
+
+  # The cause is a whole error: only whether there is one can be asked of it
+  # without a path; a value is read inside it.
+  defp error_reference_error("cause", condition, operator) do
+    unless operator in ~w(exists not_empty) or text?(condition["path"]),
+      do:
+        "an error condition on cause needs a path to compare a value, like type or response.status; without one only exists and not_empty"
+  end
+
+  defp error_reference_error(_name, _condition, _operator), do: nil
+
+  defp text?(value), do: is_binary(value) and String.trim(value) != ""
 
   defp match_condition_error(condition) do
     case Condition.changeset(

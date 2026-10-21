@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Matching
   alias ReactiveProxy.Pipelines.CallInputs
+  alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Plugins.JsonPath
@@ -313,8 +314,10 @@ defmodule ReactiveProxy.Pipelines.Matcher do
       `attempt`, or `outputs` with a `key`: a value the failed step's To
       rows selected, `Runner.Error`'s `outputs`; or `step`, `request` or
       `response`, the failed step and its call, with an optional `path`
-      inside it, as for `var`), `operator` and `value` as for `var`;
-      never holds outside a catch or On error.
+      inside it, as for `var`; or `cause`, the error an On error was
+      handling when it failed itself, as `${error.cause}` reads it, with
+      an optional `path`), `operator` and `value` as for `var`; never
+      holds outside a catch or On error, nor on a name no error has.
 
   `negate` inverts any of them.
   """
@@ -387,23 +390,35 @@ defmodule ReactiveProxy.Pipelines.Matcher do
     compare_value(condition, found)
   end
 
-  @error_details ["step", "request", "response"]
+  @error_details ["step", "request", "response", "cause"]
+
+  @error_fields %{
+    "type" => :type,
+    "message" => :message,
+    "step_id" => :step_id,
+    "status" => :status,
+    "attempt" => :attempt
+  }
 
   defp evaluate_node_condition(%{"type" => "error"} = condition, subject) do
-    case Map.get(subject, :error) do
-      nil ->
+    case {Map.get(subject, :error), Map.get(condition, "name")} do
+      {nil, _name} ->
         false
 
-      error ->
-        value =
-          case Map.get(condition, "name") do
-            # A value the failed step's To rows selected, by its `key`.
-            "outputs" -> output_value(Map.get(error, :outputs), Map.get(condition, "key"))
-            name when name in @error_details -> error_detail(error, name, condition)
-            name -> error |> Map.from_struct() |> Map.get(error_field(name))
-          end
+      # A value the failed step's To rows selected, by its `key`.
+      {error, "outputs"} ->
+        error_holds?(condition, output_value(Map.get(error, :outputs), Map.get(condition, "key")))
 
-        compare_value(condition, if(is_nil(value), do: :error, else: {:ok, value}))
+      {error, name} when name in @error_details ->
+        error_holds?(condition, error_detail(error, name, condition))
+
+      {error, name} when is_map_key(@error_fields, name) ->
+        error_holds?(condition, Map.get(error, Map.fetch!(@error_fields, name)))
+
+      # A name no error has never holds, not even negated by its operator
+      # (`not_equals`); `FlowCheck` refuses it at save.
+      {_error, _unknown} ->
+        false
     end
   end
 
@@ -432,20 +447,14 @@ defmodule ReactiveProxy.Pipelines.Matcher do
     end
   end
 
-  @error_fields %{
-    "type" => :type,
-    "message" => :message,
-    "step_id" => :step_id,
-    "status" => :status,
-    "attempt" => :attempt
-  }
+  defp error_holds?(condition, value),
+    do: compare_value(condition, if(is_nil(value), do: :error, else: {:ok, value}))
 
-  defp error_field(name), do: Map.get(@error_fields, name, :type)
-
-  # The failed step and its call (`Runner.Error`), read at the condition's
-  # `path` as a variable is.
+  # The failed step and its call (`Runner.Error`), or the error an On error
+  # was handling (`cause`, as `${error.cause}` reads it: string keys, its own
+  # cause left out), read at the condition's `path` as a variable is.
   defp error_detail(error, name, condition) do
-    case Map.get(error, String.to_existing_atom(name)) do
+    case error_detail(error, name) do
       nil ->
         nil
 
@@ -456,6 +465,12 @@ defmodule ReactiveProxy.Pipelines.Matcher do
         end
     end
   end
+
+  defp error_detail(%Error{cause: %Error{}} = error, "cause"),
+    do: error |> Error.to_map() |> Map.fetch!("cause")
+
+  defp error_detail(_error, "cause"), do: nil
+  defp error_detail(error, name), do: Map.get(error, String.to_existing_atom(name))
 
   defp output_value(%{} = outputs, key) when is_binary(key), do: Map.get(outputs, key)
   defp output_value(_outputs, _key), do: nil

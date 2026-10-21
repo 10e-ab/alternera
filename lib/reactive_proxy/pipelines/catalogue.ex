@@ -368,7 +368,7 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
         "key" =>
           "with name outputs: a value the failed step's To rows selected, by the variable a row writes, else its output (headers.etag)",
         "path" =>
-          "with name step, request or response: optional, a dot path inside it (status, body.error.code, url)",
+          "with name step, request or response: optional, a dot path inside it (status, body.error.code, url); with name cause (the error an On error was handling when it failed itself): a dot path inside it (type, response.status), needed unless the operator is exists or not_empty",
         "value" => "compared as text"
       },
       sides: ["request", "response", "on_error"]

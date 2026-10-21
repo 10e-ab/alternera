@@ -332,6 +332,25 @@ defmodule ReactiveProxy.Pipelines.FlowCheckSectionsTest do
       assert m =~ "needs a key"
     end
 
+    test "an error condition on cause compares a value only at a path" do
+      cause = %{
+        "type" => "error",
+        "name" => "cause",
+        "operator" => "equals",
+        "value" => "timeout"
+      }
+
+      exists = %{"type" => "error", "name" => "cause", "operator" => "exists"}
+
+      assert {:ok, _} =
+               check(%{"on_error" => [choice([branch([Map.put(cause, "path", "type")])])]})
+
+      assert {:ok, _} = check(%{"on_error" => [choice([branch([exists])])]})
+
+      assert [m] = messages(check(%{"on_error" => [choice([branch([cause])])]}))
+      assert m =~ "needs a path"
+    end
+
     test "response_status only on the response side and in On error" do
       status = %{"type" => "response_status", "operator" => "class", "value" => "5xx"}
       assert {:ok, _} = check(response([choice([branch([status])])]))
