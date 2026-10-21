@@ -897,7 +897,7 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       allow_nil? true
       public? true
 
-      description ~s{"pipeline" when a pipeline answered the exchange itself (a Respond step, or its On error answering a failure) instead of the upstream, or replaced the upstream's response; nil otherwise. The pipeline execution says which pipeline and step.}
+      description ~s{"pipeline" when a pipeline answered the exchange itself (a Respond step, or its On error answering a failure) instead of the upstream, or replaced the upstream's response; "cache" when a response cache answered with a stored response, the upstream not called; nil otherwise. The pipeline execution says which pipeline and step.}
     end
 
     # What happened to the upstream on this exchange. Set by the recording

@@ -180,6 +180,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.Plugins.Script.Reads
   alias ReactiveProxy.Plugins.Script.Sandbox
   alias ReactiveProxy.Proxy.ExchangeMetadata
+  alias ReactiveProxy.Proxy.HeaderUtils
   alias ReactiveProxy.Proxy.Streaming.H1Grammar
   alias ReactiveProxy.Proxy.Streaming.LocalAnswer
   alias ReactiveProxy.Proxy.TraceContext
@@ -868,22 +869,84 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp prepare_pivot(node, identity) do
     path = Node.child_path("implementation", nil, 0)
 
-    if Flow.pivot?(node) do
-      %{kind: Flow.kind(node), id: Node.id(node), path: path, try_id: nil, catches: nil}
-    else
-      [step] = node_get(node, "steps")
-      ctx = %{section: :flow, side: :response, direction: "response", identity: identity}
-      {try_node, _} = prepare_try(node, path, ctx, false)
+    cond do
+      Flow.pivot?(node) ->
+        %{kind: Flow.kind(node), id: Node.id(node), path: path, try_id: nil, catches: nil}
 
-      %{
-        kind: Flow.kind(step),
-        id: Node.id(step),
-        path: Node.child_path(path, "try", 0),
-        try_id: Node.id(node),
-        try_path: path,
-        catches: try_node.catches
-      }
+      Flow.pivot_cache?(node) ->
+        [step] = node_get(node, "steps")
+
+        %{
+          kind: Flow.kind(step),
+          id: Node.id(step),
+          path: Node.child_path(path, "cache", 0),
+          try_id: nil,
+          catches: nil,
+          cache: response_cache(node, path, identity)
+        }
+
+      true ->
+        [inner] = node_get(node, "steps")
+        ctx = %{section: :flow, side: :response, direction: "response", identity: identity}
+        {try_node, _} = prepare_try(node, path, ctx, false)
+        inner_path = Node.child_path(path, "try", 0)
+
+        {step, step_path, cache} =
+          if Flow.pivot_cache?(inner) do
+            [step] = node_get(inner, "steps")
+
+            {step, Node.child_path(inner_path, "cache", 0),
+             response_cache(inner, inner_path, identity)}
+          else
+            {inner, inner_path, nil}
+          end
+
+        %{
+          kind: Flow.kind(step),
+          id: Node.id(step),
+          path: step_path,
+          try_id: Node.id(node),
+          try_path: path,
+          catches: try_node.catches
+        }
+        |> put_present(:cache, cache)
     end
+  end
+
+  @default_cache_statuses [200, 203, 204, 301, 404, 410]
+
+  # A cache around the Upstream step (spec 062 S3, the response cache):
+  # its settings as `visit_cache/2` reads a container's, and the response
+  # rules (FR-030). It is never walked: the cascade looks it up where the
+  # upstream would be called (`finish_cascade/2`), and the response head
+  # decides whether the upstream's response is kept (`record_pivot/3`).
+  defp response_cache(node, path, identity) do
+    response = node_get(node, "response") || %{}
+    get = fn key, atom, default -> Map.get(response, key, Map.get(response, atom, default)) end
+
+    %{
+      type: :cache,
+      id: Node.id(node) || path,
+      path: path,
+      disabled: Node.disabled?(node) or node_get(node, "disabled") == true,
+      waits?: false,
+      key: node_get(node, "key") || CacheKey.response_default(),
+      ttl: integer_setting(node_get(node, "ttl")),
+      store: node_get(node, "store"),
+      skip_lookup_when: List.wrap(node_get(node, "skip_lookup_when")),
+      store_when: node_get(node, "store_when"),
+      wait_ms: integer_setting(node_get(node, "wait_ms")),
+      limits: cache_limits(node_get(node, "limits")),
+      version: Map.get(identity, :cache_version) || "0",
+      dry_run?: Map.get(identity, :dry_run?) == true,
+      body_phase: nil,
+      response: %{
+        statuses: get.("statuses", :statuses, @default_cache_statuses),
+        cache_authorized: get.("cache_authorized", :cache_authorized, false) == true,
+        allow_set_cookie: get.("allow_set_cookie", :allow_set_cookie, false) == true,
+        status_header: get.("status_header", :status_header, false) == true
+      }
+    }
   end
 
   @doc """
@@ -1133,7 +1196,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp cache_limits(%{} = limits) do
     for {key, value} <- limits,
         key = to_string(key),
-        key in ~w(max_entries max_value_bytes max_bytes),
+        key in ~w(max_entries max_value_bytes max_bytes max_body_bytes),
         is_integer(value),
         into: %{},
         do: {key, value}
@@ -1830,9 +1893,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
   @spec needs_phase?([pipeline()], :response | :request_body | :response_body) :: boolean()
   def needs_phase?(pipelines, phase) do
     Enum.any?(pipelines, fn pipeline ->
-      Enum.any?(section_steps(pipeline, phase), &asks_for?(&1, phase))
+      Enum.any?(section_steps(pipeline, phase), &asks_for?(&1, phase)) or
+        (phase == :response and response_cache?(pipeline))
     end)
   end
+
+  # A response cache decides on the response head whether to keep it
+  # (`record_pivot/3`), so that phase runs for it.
+  defp response_cache?(pipeline), do: match?(%{cache: %{disabled: false}}, pivot(pipeline))
 
   # The directives that add to a tenant list rather than replace a value:
   # one pipeline must not cancel another's redaction.
@@ -2092,6 +2160,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
       match?(%{kind: :upstream}, pivot(last)) and Map.get(request, :no_upstream?) == true ->
         fail_cascade(request, applied, no_upstream_error(last))
 
+      match?(%{kind: :upstream, cache: %{disabled: false}}, pivot(last)) ->
+        look_up_response(request, applied, last)
+
       true ->
         {request, applied}
     end
@@ -2258,6 +2329,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp closing_fills(%Result{} = result) do
     close_open_fills(result.exchange)
+    abandon_response_fills(result.exchange)
     result
   end
 
@@ -3263,6 +3335,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # The pivot's outcome, at the start of its pipeline's response head
   # phase: the status of the response that came back up.
   defp record_pivot(%{phase: :response} = st, pipeline, index) do
+    st = check_response_fill(st, pipeline, index)
+
     case pivot(pipeline) do
       # A pivot no stored step stands for (`prepare/2` of the shape before
       # the flow) has no outcome of its own.
@@ -4203,6 +4277,416 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   def close_open_fills(_exchange), do: :ok
+
+  # ── the response cache (spec 062 S3) ─────────────────────────────────
+
+  # The innermost pipeline's Implementation is a cache around Upstream,
+  # and its request side went on: the upstream would be called now. A hit
+  # answers instead, as the pipeline's own answer (`own: true`, so its
+  # After and the outer response sides run on it) and recorded as the
+  # cache's; a miss leaves a fill in the exchange's decisions for the
+  # response side (`record_pivot/3`) and the door (`response_fill/1`).
+  defp look_up_response(request, applied, last) do
+    cache = pivot(last).cache
+    ex = exchange(request)
+    tenant = Map.get(last, :tenant_id) || Map.get(request, :tenant_id)
+    ref = response_cache_ref(cache, last)
+    decision_key = {pipeline_id(last) || "", {:cache, cache.id}}
+
+    {decision, info} = response_decision(cache, request, ex, last, tenant, ref)
+
+    outcome = response_cache_outcome(cache, decision, info)
+    applied = List.update_at(applied, -1, &put_cache_outcome(&1, outcome))
+
+    case decision do
+      {:hit, entry} ->
+        summary = %{
+          status: :respond,
+          answer: hit_answer(entry, cache),
+          error: nil,
+          pipeline_id: pipeline_id(last),
+          step_id: cache.id,
+          handled_by: nil,
+          own: true,
+          answered_by: "cache"
+        }
+
+        applied = List.update_at(applied, -1, &Map.put(&1, :result, summary))
+        {Map.put(request, :pipeline_result, summary), applied}
+
+      decision ->
+        {put_request_decision(request, decision_key, decision), applied}
+    end
+  end
+
+  defp response_cache_ref(%{store: store}, _pipeline) when is_binary(store) and store != "",
+    do: {:named, store}
+
+  defp response_cache_ref(cache, pipeline) do
+    case pipeline_id(pipeline) do
+      id when is_binary(id) -> {:private, id, cache.version, cache.id}
+      _none -> nil
+    end
+  end
+
+  defp response_decision(cache, request, ex, last, tenant, ref) do
+    method = request |> Map.get(:method, "GET") |> to_string() |> String.upcase()
+    headers = Map.get(request, :headers) || %{}
+
+    cond do
+      is_nil(tenant) or is_nil(ref) ->
+        {{:bypass, "unavailable"}, %{}}
+
+      method not in ["GET", "HEAD"] ->
+        {{:bypass, "method"}, %{}}
+
+      not cache.response.cache_authorized and
+          HeaderUtils.get_header_case_insensitive(headers, "authorization") != nil ->
+        {{:bypass, "authorization"}, %{}}
+
+      true ->
+        case response_key(cache, request, ex, last, tenant) do
+          :unresolved ->
+            Store.count_bypass(tenant, ref)
+            {{:bypass, "key_unresolved"}, %{}}
+
+          {:ok, key} ->
+            look_up_response_key(cache, request, ex, %{tenant: tenant, ref: ref, key: key})
+        end
+    end
+  end
+
+  # The key, with the request's `Accept-Encoding` after it (A4): a body
+  # kept compressed never reaches a client that did not ask for it. A
+  # line break, which no header value holds, keeps the two apart.
+  defp response_key(cache, request, ex, last, tenant) do
+    data = %{
+      request: Map.drop(request, [:pipeline_vars, :pipeline_state, :pipeline_result]),
+      vars: Map.get(request, :pipeline_vars) || %{},
+      steps: Map.get(ex.steps || %{}, top_scope_key(last), %{}),
+      input: nil,
+      path_params: Map.get(request, :path_params) || %{},
+      body: nil,
+      tenant_vars:
+        if(String.contains?(cache.key, "{{"),
+          do: TenantVars.scope(tenant, TenantVars.environment(last))
+        )
+    }
+
+    encodings = accept_encoding(Map.get(request, :headers) || %{})
+    CacheKey.resolve(cache.key <> "\n${accept_encoding}", data, %{"accept_encoding" => encodings})
+  end
+
+  # The codings a client accepts, in a stable form: lower case, each with
+  # its parameters, sorted.
+  defp accept_encoding(headers) do
+    case HeaderUtils.get_header_case_insensitive(headers, "accept-encoding") do
+      nil ->
+        ""
+
+      value ->
+        value
+        |> String.downcase()
+        |> String.split(",")
+        |> Enum.map(&String.replace(&1, ~r/\s+/, ""))
+        |> Enum.reject(&(&1 == ""))
+        |> Enum.sort()
+        |> Enum.join(",")
+    end
+  end
+
+  # A HEAD may be answered from an entry, never fill one: its response has
+  # no body, and under a key without `${method}` a GET would get that
+  # empty body (FR-033).
+  defp look_up_response_key(cache, request, ex, target) do
+    # A dry run looks up only; a HEAD is answered from an entry but never
+    # fills one (`:dry_run` and `:head` stand for what a miss may not do).
+    limit =
+      cond do
+        Map.get(ex, :dry_run?) == true or cache.dry_run? -> :dry_run
+        request |> Map.get(:method, "GET") |> to_string() |> String.upcase() == "HEAD" -> :head
+        true -> nil
+      end
+
+    if skip_lookup?(cache, request) do
+      Store.count_bypass(target.tenant, target.ref)
+      no_lookup(limit, cache, target)
+    else
+      case Store.lookup(target.tenant, target.ref, target.key) do
+        {:ok, %{kind: :response} = entry} -> {{:hit, entry}, target}
+        _miss -> response_miss(limit, cache, request, target)
+      end
+    end
+  end
+
+  defp skip_lookup?(%{skip_lookup_when: []}, _request), do: false
+
+  defp skip_lookup?(cache, request) do
+    subject = %{
+      request: request,
+      response: nil,
+      vars: Map.get(request, :pipeline_vars) || %{},
+      steps: %{},
+      input: nil,
+      error: nil
+    }
+
+    Matcher.node_matches?(cache.skip_lookup_when, subject)
+  end
+
+  # `skip_lookup_when` held: the response is fetched again and kept.
+  defp no_lookup(:dry_run, _cache, target),
+    do: {{:bypass, "dry_run"}, Map.put(target, :skipped_write, "dry_run")}
+
+  defp no_lookup(:head, _cache, target), do: {{:bypass, "head"}, target}
+
+  defp no_lookup(nil, cache, target),
+    do: {{:response_fill, response_fill(cache, target, nil, "skip_lookup")}, target}
+
+  defp response_miss(:dry_run, _cache, _request, target),
+    do: {{:bypass, "dry_run"}, Map.put(target, :skipped_write, "dry_run")}
+
+  defp response_miss(:head, _cache, _request, target) do
+    Store.count_bypass(target.tenant, target.ref)
+    {{:bypass, "head"}, target}
+  end
+
+  defp response_miss(nil, cache, request, target),
+    do: join_response_flight(cache, request, target)
+
+  defp join_response_flight(cache, request, target) do
+    flight_key = {target.tenant, target.ref, target.key}
+    leader = {self(), Map.get(request, :id) || make_ref()}
+    wait_ms = cache.wait_ms || Settings.store_settings(target.tenant).cache_wait_ms
+    wait_ms = Flight.wait_ms(wait_ms, nil)
+
+    case Flight.join(flight_key, leader, wait_ms, lead_ms: max(wait_ms, @default_deadline_ms * 6)) do
+      :lead ->
+        {{:response_fill, response_fill(cache, target, {flight_key, leader}, nil)}, target}
+
+      {:hit, entry} ->
+        {{:hit, entry}, target}
+
+      :go ->
+        Store.count_bypass(target.tenant, target.ref)
+        {{:bypass, "aborted"}, target}
+
+      :wait_timeout ->
+        Store.count_bypass(target.tenant, target.ref)
+        {{:bypass, "wait_timeout"}, target}
+    end
+  end
+
+  defp response_fill(cache, target, flight, reason),
+    do: %{
+      tenant: target.tenant,
+      ref: target.ref,
+      key: target.key,
+      flight: flight,
+      reason: reason,
+      ttl: cache.ttl,
+      limits: cache.limits,
+      cache_id: cache.id,
+      active?: false
+    }
+
+  defp response_cache_outcome(cache, decision, info) do
+    {status, reason, age} =
+      case decision do
+        {:hit, entry} ->
+          {"hit", nil, Map.get(entry, :age_s, 0)}
+
+        {:response_fill, %{reason: reason}} ->
+          {if(reason, do: "bypass", else: "miss"), reason, nil}
+
+        {:bypass, reason} ->
+          {"bypass", reason, nil}
+      end
+
+    cache_info =
+      %{status: status, key: shown_key(Map.put_new(info, :key, nil)), age_s: age, reason: reason}
+      |> Map.merge(Map.take(info, [:skipped_write]))
+      |> Map.reject(fn {_key, value} -> is_nil(value) end)
+
+    %{
+      id: cache.id,
+      path: cache.path,
+      section: :flow,
+      side: :request,
+      phase: :request,
+      plugin: nil,
+      type: :cache,
+      outcome: cache_status(status),
+      summary: %{},
+      error: nil,
+      cache: cache_info
+    }
+  end
+
+  defp put_cache_outcome(applied, outcome),
+    do: Map.update(applied, :step_outcomes, [outcome], &(&1 ++ [outcome]))
+
+  defp put_request_decision(request, key, decision) do
+    state = Map.get(request, :pipeline_state) || %{}
+    decisions = state |> Map.get(:decisions, %{}) |> Map.put(key, decision)
+    Map.put(request, :pipeline_state, Map.put(state, :decisions, decisions))
+  end
+
+  # A stored response as an answer: its status, its headers as they came
+  # (their case kept) and its body, with `Age` (FR-032) and, when the
+  # container asks, `X-Cache-Status`.
+  defp hit_answer(%{value: value} = entry, cache) do
+    headers = Enum.map(Map.get(value, "headers", []), fn [name, header] -> {name, header} end)
+    age = [{"Age", Integer.to_string(Map.get(entry, :age_s, 0))}]
+    status_header = if cache.response.status_header, do: [{"X-Cache-Status", "hit"}], else: []
+
+    %{
+      status: Map.fetch!(value, "status"),
+      headers: drop_headers(headers, ["age", "x-cache-status"]) ++ age ++ status_header,
+      body: Map.get(value, "body", <<>>),
+      content_type: nil
+    }
+  end
+
+  defp drop_headers(headers, names),
+    do: Enum.reject(headers, fn {name, _value} -> String.downcase(to_string(name)) in names end)
+
+  # At the response head of a pipeline whose response cache is filling:
+  # the response rules (FR-030, A3) and `store_when`. A response they
+  # refuse is sent as it is and not kept; one they keep is marked for the
+  # door (`response_fill/1`), which stores it when its body has ended.
+  defp check_response_fill(st, pipeline, index) do
+    with %{cache: %{} = cache} <- pivot(pipeline),
+         key = {pipeline_id(pipeline) || "", {:cache, cache.id}},
+         {:response_fill, fill} <- Map.get(st.ex.decisions, key) do
+      response = st.msg || %{}
+
+      case response_refusal(cache, response, st) do
+        nil ->
+          st = put_st_decision(st, key, {:response_fill, %{fill | active?: true}})
+          if cache.response.status_header, do: put_status_header(st, "miss"), else: st
+
+        reason ->
+          with {flight_key, leader} <- fill.flight, do: Flight.abandon(flight_key, leader)
+          Store.count_bypass(fill.tenant, fill.ref)
+          st = put_st_decision(st, key, {:done, "bypass"})
+
+          add_outcomes(st, index, [
+            %{
+              id: cache.id,
+              path: cache.path,
+              section: :flow,
+              side: :response,
+              phase: :response,
+              plugin: nil,
+              type: :cache,
+              outcome: :bypass,
+              summary: %{},
+              error: nil,
+              cache: %{status: "bypass", reason: reason}
+            }
+          ])
+      end
+    else
+      _none -> st
+    end
+  end
+
+  defp response_refusal(cache, response, st) do
+    headers = Map.get(response, :headers) || %{}
+
+    response_rule_refusal(cache, Map.get(response, :status), headers) ||
+      store_when_refusal(cache, response, st)
+  end
+
+  defp store_when_refusal(%{store_when: nil}, _response, _st), do: nil
+
+  defp store_when_refusal(cache, response, st) do
+    subject = %{
+      request: st.ex.request,
+      response: response,
+      vars: st.ex.vars,
+      steps: %{},
+      input: nil,
+      error: nil
+    }
+
+    unless Matcher.node_matches?(cache.store_when, subject), do: "store_when_false"
+  end
+
+  defp response_rule_refusal(cache, status, headers) do
+    type = HeaderUtils.get_header_case_insensitive(headers, "content-type") || ""
+
+    cond do
+      status == 206 ->
+        "partial_content"
+
+      status not in cache.response.statuses ->
+        "status"
+
+      String.starts_with?(String.downcase(type), "text/event-stream") ->
+        "event_stream"
+
+      not cache.response.allow_set_cookie and
+          HeaderUtils.get_header_case_insensitive(headers, "set-cookie") != nil ->
+        "set_cookie"
+
+      true ->
+        nil
+    end
+  end
+
+  defp put_st_decision(st, key, decision),
+    do: %{st | ex: %{st.ex | decisions: Map.put(st.ex.decisions, key, decision)}}
+
+  defp put_status_header(st, status) do
+    response = st.msg || %{}
+
+    headers =
+      HeaderUtils.put_header_case_insensitive(
+        Map.get(response, :headers) || %{},
+        "x-cache-status",
+        status
+      )
+
+    %{st | msg: Map.put(response, :headers, headers)}
+  end
+
+  @doc """
+  The response-cache fills of an exchange whose response the door should
+  keep (spec 062 S3): those the response head accepted. The door stores
+  each when the body has ended (`Store.ResponseFill.store/2`), or
+  abandons it (`abandon_response_fills/1`).
+  """
+  @spec response_fills(map() | nil) :: [map()]
+  def response_fills(%{decisions: decisions}) when is_map(decisions) do
+    for {_key, {:response_fill, %{active?: true} = fill}} <- decisions, do: fill
+  end
+
+  def response_fills(_exchange), do: []
+
+  @doc "Whether the exchange has a response-cache fill the door must give the held body to."
+  @spec response_fill?(map() | nil) :: boolean()
+  def response_fill?(exchange), do: response_fills(exchange) != []
+
+  @doc """
+  Abandons every response-cache fill of an exchange that ended without a
+  stored response: waiters run uncached.
+  """
+  #
+  # Safe to call more than once and after a fill was stored: a flight ends
+  # only for the leader that leads it (`Flight`), so a second call, or one
+  # after `ResponseFill.store/2` completed it, changes nothing. The doors
+  # rely on that and call it on every way out.
+  @spec abandon_response_fills(map() | nil) :: :ok
+  def abandon_response_fills(%{decisions: decisions}) when is_map(decisions) do
+    for {_key, {:response_fill, %{flight: {flight_key, leader}}}} <- decisions,
+        do: Flight.abandon(flight_key, leader)
+
+    :ok
+  end
+
+  def abandon_response_fills(_exchange), do: :ok
 
   defp record_container(frame, node, outcome, extra) do
     entry =

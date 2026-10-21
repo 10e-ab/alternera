@@ -2722,6 +2722,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     "wait_timeout" => "waited for another fill too long",
     "aborted" => "the fill it waited for was given up",
     "dry_run" => "a dry run looks up only",
+    "head" => "a HEAD is answered from an entry but never stores one",
     "secret" => "a step wrote a secret reference",
     "unavailable" => "no tenant or pipeline to keep it under"
   }

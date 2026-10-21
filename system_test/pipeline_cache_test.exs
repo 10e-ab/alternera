@@ -29,15 +29,26 @@ defmodule ReactiveProxy.SystemTest.PipelineCacheTest do
     9. With `wait_ms: 0` they do not wait: ten calls, and the entry
        is there after.
 
+  The response cache around the upstream call (spec 062 S3, T058), held
+  bodies:
+
+    10. A miss calls the upstream; the hit answers from the stored
+        response with `Age`, recorded `answered_by: "cache"`, upstream not
+        called.
+    11. A request with `Authorization` is not cached.
+    12. `Accept-Encoding` makes an entry of its own (A4).
+
   Every request uses a path of its own as the key, so the matrix rows,
   which share the tenant's stores, never see each other's entries. The
   Request step's call carries `x-test-request-id: cache<path>`, so the
-  upstream counts the calls of one key (`PipelineUpstream.seen/2`). The
-  response cache (around the upstream call) arrives with S3 and S4.
+  upstream counts the calls of one key (`PipelineUpstream.seen/2`); the
+  response cache's upstream calls are counted by the client's own test id.
+  Streamed bodies through the response cache arrive with S4.
 
   Run with: ./system_test/run_system_test.sh system_test/pipeline_cache_test.exs
   """
 
+  alias ReactiveProxy.SystemTest.PipelineClient
   alias ReactiveProxy.SystemTest.PipelineMatrix
   alias ReactiveProxy.SystemTest.PipelineUpstream
 
@@ -165,10 +176,31 @@ defmodule ReactiveProxy.SystemTest.PipelineCacheTest do
       ]
     })
 
+    H.create_pipeline!(ctx, "/rcache", "/rcache", %{
+      implementation: [
+        %{
+          "type" => "cache",
+          "id" => "rc",
+          "ttl" => 60,
+          "steps" => [H.upstream_step() |> Map.put("id", "up")]
+        }
+      ]
+    })
+
     {:ok, ctx}
   end
 
   defp store(settings), do: %{"plugin" => "store", "settings" => settings}
+
+  # Two requests to one path with one test id, so the upstream counts both.
+  defp twice(ctx, path, headers \\ []) do
+    test_id = "rc-#{System.unique_integer([:positive])}"
+    first = PipelineMatrix.send!(ctx, path: path, test_id: test_id, headers: headers)
+    second = PipelineMatrix.send!(ctx, path: path, test_id: test_id, headers: headers)
+    {first, second, test_id}
+  end
+
+  defp upstream_calls(ctx, test_id), do: ctx.upstreams |> PipelineUpstream.seen(test_id) |> length()
 
   # The calls the Request step inside a cache made for `path`.
   defp calls(ctx, path), do: ctx.upstreams |> PipelineUpstream.seen("cache" <> path) |> length()
@@ -262,6 +294,41 @@ defmodule ReactiveProxy.SystemTest.PipelineCacheTest do
     assert calls(ctx, path) == 1, "#{ctx.label}: #{inspect(Enum.frequencies(bodies))}"
     assert Enum.count(bodies, &(&1 == "miss 200")) == 1
     assert Enum.all?(bodies, &(&1 in ["miss 200", "hit 200"]))
+  end
+
+  test "10. the response cache answers the second request from the first", ctx do
+    path = unique("/rcache")
+    # Each its own test id: the upstream counts each, and the hit's row is
+    # its own.
+    miss = PipelineMatrix.send!(ctx, path: path)
+    hit = PipelineMatrix.send!(ctx, path: path)
+
+    assert miss.status == 200, "#{ctx.label}: #{miss.status} #{inspect(miss.error)}"
+    assert hit.status == 200, "#{ctx.label}: #{hit.status} #{inspect(hit.error)}"
+    assert hit.body == miss.body
+    assert PipelineClient.header(hit, "x-pipeline-upstream") == "1"
+    assert PipelineClient.header(hit, "age") != nil
+    assert upstream_calls(ctx, miss.test_id) == 1
+    assert upstream_calls(ctx, hit.test_id) == 0
+
+    recorded = H.recorded!(ctx, hit.test_id)
+    assert recorded.answered_by == "cache"
+    assert recorded.upstream == "not_called"
+  end
+
+  test "11. a request with Authorization is not cached", ctx do
+    {_first, second, test_id} = twice(ctx, unique("/rcache"), [{"authorization", "Bearer st"}])
+    assert second.status == 200, "#{ctx.label}: #{second.status}"
+    assert upstream_calls(ctx, test_id) == 2
+  end
+
+  test "12. Accept-Encoding makes an entry of its own", ctx do
+    path = unique("/rcache")
+    test_id = "rc-#{System.unique_integer([:positive])}"
+    PipelineMatrix.send!(ctx, path: path, test_id: test_id)
+    PipelineMatrix.send!(ctx, path: path, test_id: test_id, headers: [{"accept-encoding", "identity"}])
+    PipelineMatrix.send!(ctx, path: path, test_id: test_id, headers: [{"accept-encoding", "identity"}])
+    assert upstream_calls(ctx, test_id) == 2
   end
 
   test "9. without a wait, each miss calls; the entry is there after", ctx do

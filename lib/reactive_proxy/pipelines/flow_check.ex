@@ -224,7 +224,7 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
   defp check_top(:implementation, nodes, base) do
     pivot? =
       match?([node | _] when is_map(node), nodes) and
-        (Flow.pivot?(hd(nodes)) or Flow.pivot_try?(hd(nodes)))
+        (Flow.pivot?(hd(nodes)) or Flow.pivot_try?(hd(nodes)) or Flow.pivot_cache?(hd(nodes)))
 
     nodes
     |> Enum.with_index()
@@ -266,10 +266,14 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
   end
 
   defp pivot_name(node) do
-    step =
-      if Flow.pivot_try?(node), do: hd(Map.get(node, "steps", Map.get(node, :steps))), else: node
-
+    step = if Flow.pivot?(node), do: node, else: pivot_inside(node)
     "#{plugin_name(step)} #{Node.id(step) || ""}" |> String.trim()
+  end
+
+  # The pivot in a Try or a cache around it, at any of the two depths.
+  defp pivot_inside(node) do
+    inner = hd(Map.get(node, "steps", Map.get(node, :steps)))
+    if Flow.pivot?(inner), do: inner, else: pivot_inside(inner)
   end
 
   defp plugin_name(step) do
@@ -768,19 +772,10 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
     {steps, step_errors} =
       case Map.get(node, "steps") do
         [_ | _] = list ->
-          if Enum.any?(list, &(is_map(&1) and Flow.pivot?(&1))),
-            do:
-              {list,
-               [
-                 err(
-                   ctx,
-                   node,
-                   path,
-                   "a cache cannot hold Continue or Upstream yet: caching around the upstream " <>
-                     "call is not supported in this version"
-                 )
-               ]},
-            else: check_list(list, path, "cache", %{ctx | slot: :nested})
+          case Enum.find(list, &(is_map(&1) and Flow.pivot?(&1))) do
+            nil -> check_list(list, path, "cache", %{ctx | slot: :nested})
+            pivot -> cache_pivot(list, pivot, node, path, ctx)
+          end
 
         list when is_list(list) or is_nil(list) ->
           {[], [err(ctx, node, path, "a cache needs at least one step")]}
@@ -791,9 +786,14 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
 
     disabled? = Map.get(node, "disabled") == true
 
+    kept =
+      if response_cache?(node, ctx),
+        do: @cache_keys -- ["disabled"],
+        else: @cache_keys -- ["disabled", "response"]
+
     node =
       node
-      |> Map.take(@cache_keys -- ["disabled", "response"])
+      |> Map.take(kept)
       |> Map.merge(%{"type" => "cache", "steps" => steps})
       |> then(fn node -> if disabled?, do: Map.put(node, "enabled", false), else: node end)
       |> normalize_identity()
@@ -801,13 +801,39 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
     {node, errors ++ step_errors}
   end
 
+  # A cache whose only step is the pivot: around Upstream, alone in
+  # Implementation (or alone in a Try there), it is the response cache
+  # (spec 062 S3); around Continue it is refused (A2), and so is a pivot
+  # in any other cache.
+  defp cache_pivot(list, pivot, node, path, ctx) do
+    message =
+      cond do
+        Flow.kind(pivot) == :continue ->
+          "a cache can wrap an Upstream step; caching around Continue is not supported yet"
+
+        response_cache?(node, ctx) ->
+          nil
+
+        true ->
+          "a cache around Upstream stands only in Implementation, alone (or alone in a Try), " <>
+            "with Upstream as its only step"
+      end
+
+    case message do
+      nil -> check_list(list, path, "cache", %{ctx | slot: :cache_alone})
+      message -> {list, [err(ctx, node, path, message)]}
+    end
+  end
+
+  defp response_cache?(node, ctx),
+    do: ctx.slot in [:top, :try_alone] and Flow.pivot_cache?(node)
+
   defp cache_setting_errors(node, path, ctx) do
     [
-      if(Map.has_key?(node, "response"),
-        do:
-          "response is for a cache around the upstream call, which this version does not " <>
-            "support yet"
+      if(Map.has_key?(node, "response") and not response_cache?(node, ctx),
+        do: "response is for a cache around the Upstream step only"
       ),
+      if(response_cache?(node, ctx), do: response_rules_error(Map.get(node, "response"))),
       if(Map.has_key?(node, "key"), do: CacheKey.error(Map.get(node, "key"))),
       bounded(
         node,
@@ -832,9 +858,39 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
     ]
     |> Enum.reject(&is_nil/1)
     |> Enum.map(&err(ctx, node, path, &1))
-    |> Enum.concat(cache_conditions(node, "skip_lookup_when", path, ctx))
-    |> Enum.concat(cache_conditions(node, "store_when", path, ctx))
+    |> Enum.concat(
+      cache_conditions(node, "skip_lookup_when", path, condition_ctx(node, ctx, :request))
+    )
+    |> Enum.concat(
+      cache_conditions(node, "store_when", path, condition_ctx(node, ctx, :response))
+    )
   end
+
+  # A response cache looks up before the upstream call and decides to
+  # keep on the response head: its conditions read those.
+  defp condition_ctx(node, ctx, side),
+    do: if(response_cache?(node, ctx), do: %{ctx | side: side}, else: ctx)
+
+  @response_rule_keys ~w(statuses cache_authorized allow_set_cookie status_header)
+
+  defp response_rules_error(nil), do: nil
+
+  defp response_rules_error(%{} = rules),
+    do: Enum.find_value(rules, fn {key, value} -> response_rule_error(to_string(key), value) end)
+
+  defp response_rules_error(_other), do: "response must be an object"
+
+  defp response_rule_error(key, _value) when key not in @response_rule_keys,
+    do: "response.#{key} is not a rule (#{Enum.join(@response_rule_keys, ", ")})"
+
+  defp response_rule_error("statuses", value) do
+    unless is_list(value) and value != [] and
+             Enum.all?(value, &(is_integer(&1) and &1 in 100..599)),
+           do: "response.statuses must be a list of HTTP statuses"
+  end
+
+  defp response_rule_error(key, value),
+    do: unless(is_boolean(value), do: "response.#{key} must be true or false")
 
   defp bounded(node, key, min, max, message) do
     case Map.fetch(node, key) do
@@ -1300,7 +1356,7 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
     name = if id == "continue", do: "Continue", else: "Upstream"
 
     place =
-      if ctx.section == :implementation and ctx.slot in [:top, :try_alone],
+      if ctx.section == :implementation and ctx.slot in [:top, :try_alone, :cache_alone],
         do: [],
         else: [
           err(ctx, step, path, "#{name} stands only in Implementation, alone (or alone in a Try)")

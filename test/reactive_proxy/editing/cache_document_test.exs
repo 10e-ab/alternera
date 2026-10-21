@@ -96,6 +96,60 @@ defmodule ReactiveProxy.Editing.CacheDocumentTest do
     assert %{"type" => "set_cache", "id" => "rates", "field" => "store", "value" => "rates"} in ops
   end
 
+  test "set_cache sets a response cache's rules whole, and an empty object removes them" do
+    response_doc =
+      Document.from_stored(%{
+        name: "Rates",
+        host_pattern: "api.example.com",
+        priority: 100,
+        enabled: true,
+        conditions: [],
+        before: [],
+        implementation: [
+          %{"id" => "rc", "type" => "cache", "steps" => [%{"id" => "up", "plugin" => "upstream"}]}
+        ],
+        after: [],
+        on_error: []
+      })
+
+    rules = %{"statuses" => [200, 404], "status_header" => true}
+
+    {doc, applied} =
+      apply!(response_doc, %{
+        "type" => "set_cache",
+        "id" => "rc",
+        "field" => "response",
+        "value" => rules
+      })
+
+    assert applied["field"] == "response"
+    assert Document.find(doc, "rc")["response"] == rules
+
+    {doc, _} =
+      apply!(doc, %{"type" => "set_cache", "id" => "rc", "field" => "response", "value" => %{}})
+
+    refute Map.has_key?(Document.find(doc, "rc"), "response")
+
+    {doc, _} =
+      apply!(doc, %{"type" => "set_cache", "id" => "rc", "field" => "response", "value" => rules})
+
+    {doc, _} =
+      apply!(doc, %{"type" => "set_cache", "id" => "rc", "field" => "response", "value" => nil})
+
+    refute Map.has_key?(Document.find(doc, "rc"), "response")
+
+    # A diff carries a changed `response` as one set_cache.
+    wanted =
+      Map.update!(response_doc, "implementation", fn [node] ->
+        [Map.put(node, "response", rules)]
+      end)
+
+    assert %{"type" => "set_cache", "id" => "rc", "field" => "response", "value" => rules} in Diff.diff(
+             response_doc,
+             wanted
+           ).ops
+  end
+
   test "round-trips to the stored shape" do
     stored = Document.to_stored(doc())
 

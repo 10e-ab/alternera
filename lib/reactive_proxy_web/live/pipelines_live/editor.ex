@@ -125,7 +125,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   **Limits**, each blank at its default) and two condition lists edited
   like a branch's When, **Skip the lookup when** and **Keep the result
   only when**; in an editing session each setting travels as a
-  `set_cache` operation (`Editing.Diff`).
+  `set_cache` operation (`Editing.Diff`). A cache whose only step is the
+  Upstream step, alone in Implementation or alone in a Try there, is the
+  response cache: its empty steps offer Upstream (never Continue) as an
+  empty Try's do, it stays pinned with the pivot, and its panel adds the
+  **Response rules** (`response`: **Statuses** through
+  `set_cache_field`, three checkboxes through `set_cache_rule`).
 
   ## A node's card
 
@@ -360,6 +365,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   alias ReactiveProxy.Pipelines.SavedStepOutputs
   alias ReactiveProxy.Pipelines.SiteUpstream
   alias ReactiveProxy.Pipelines.StepVars
+  alias ReactiveProxy.Pipelines.Store.CacheKey
   alias ReactiveProxy.Pipelines.TenantVars
   alias ReactiveProxy.Pipelines.VarRefs
   alias ReactiveProxy.Plugins
@@ -482,7 +488,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   @container_types ["choice", "try", "cache"]
   # A cache's settings its panel edits, as `set_cache_field` names them.
   # (`EditorTree.cache_limits/0` names the three limits.)
-  @cache_fields ~w(key ttl store wait_ms max_entries max_value_bytes max_bytes)
+  # `statuses` is a response cache's rule, its text kept in `response`.
+  @cache_fields ~w(key ttl store wait_ms max_entries max_value_bytes max_bytes statuses)
 
   @doc """
   Called by a step editor (a plugin's LiveComponent) with the step's new
@@ -3211,6 +3218,30 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp editor_event("set_cache_field", params, socket),
     do: ignore_part(socket, "set_cache_field", params)
 
+  # A response cache's yes/no rule (`cache_rule[<cache key>][<rule>]`,
+  # a hidden "false" before the checkbox's "true").
+  defp editor_event("set_cache_rule", %{"_target" => ["cache_rule", key, rule]} = params, socket) do
+    case get_in(params, ["cache_rule", key, rule]) do
+      value when value in ["true", "false"] ->
+        if rule in EditorTree.cache_rules(),
+          do:
+            change_container(
+              socket,
+              key,
+              :cache,
+              "set_cache_rule",
+              &%{&1 | response: Map.put(&1.response, rule, value == "true")}
+            ),
+          else: ignore_part(socket, "set_cache_rule", params)
+
+      _ ->
+        ignore_part(socket, "set_cache_rule", params)
+    end
+  end
+
+  defp editor_event("set_cache_rule", params, socket),
+    do: ignore_part(socket, "set_cache_rule", params)
+
   # The match's condition picker.
   defp editor_event("add_condition", %{"condition_type" => condition_type}, socket)
        when condition_type != "" do
@@ -4579,13 +4610,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   # The lists that hold the pivot alone, where no picker adds: an
-  # Implementation with a pivot and the body of the Try around it.
-  defp pivot_list?(sections, list_key) do
-    case EditorTree.pivot_try(sections) do
-      nil -> list_key == "implementation" and EditorTree.pivot_index(sections) != nil
-      try_node -> list_key in ["implementation", try_node.key <> "/try"]
-    end
-  end
+  # Implementation with a pivot and the body of the Try or cache around it.
+  defp pivot_list?(sections, list_key), do: list_key in EditorTree.pivot_lists(sections)
 
   # The sections that open folded: those with no steps, so an empty
   # On error does not take room from the ones that do something.
@@ -4693,7 +4719,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp pivot_offered?(plugin, site, sections, list_key),
     do:
       pivot_place?(sections, list_key) and
-        not (plugin.__plugin__().id == "upstream" and site == :answer_only)
+        pivot_fits?(plugin.__plugin__().id, site, list_key)
+
+  # Whether a pivot plugin (by id) may stand at a pivot place: Upstream
+  # not on an answer-only site, Continue not in a cache.
+  defp pivot_fits?("upstream", site, _list_key), do: site != :answer_only
+  defp pivot_fits?(_continue, _site, list_key), do: not cache_place?(list_key)
 
   # The lists where a pivot may be added: an empty Implementation, and the
   # empty steps of a Try that is Implementation's only node. A pivot
@@ -4920,6 +4951,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   # One cache setting, as typed: a limit into `limits`, the key into
   # `cache_key` (the node's `key` is the editor's own).
   defp put_cache_field(node, "key", text), do: %{node | cache_key: text}
+
+  defp put_cache_field(node, "statuses", text),
+    do: %{node | response: Map.put(node.response, "statuses", text)}
 
   defp put_cache_field(node, field, text) when field in ["ttl", "store", "wait_ms"],
     do: Map.put(node, String.to_existing_atom(field), text)
@@ -6135,6 +6169,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       pipeline_id: assigns.pipeline_id,
       pivot_key: EditorTree.pivot_key(sections),
       pivot_try: EditorTree.pivot_try(sections),
+      pivot_cache: EditorTree.pivot_cache(sections),
       pivot_lists: pivot_lists(sections),
       pivot_state: pivot_state(sections),
       pivot_place: pivot_place(sections),
@@ -6371,14 +6406,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   # The list whose picker offers Continue and Upstream (`pivot_place?/2`),
-  # or nil.
+  # or nil: an empty Implementation, the empty steps of a Try that is its
+  # only node, and the empty steps of a cache that is its only node or
+  # that Try's only step (there Upstream only: `cache_place?/1`).
   defp pivot_place(sections) do
     case Map.get(sections, "implementation", []) do
       [] -> "implementation"
       [%{kind: :try, steps: [], key: key}] -> key <> "/try"
+      [%{kind: :cache, steps: [], key: key}] -> key <> "/cache"
+      [%{kind: :try, steps: [%{kind: :cache, steps: [], key: key}]}] -> key <> "/cache"
       _other -> nil
     end
   end
+
+  # Whether a pivot place is a cache's steps, where Continue is not
+  # offered: a cache wraps an Upstream, never a Continue (`FlowCheck`).
+  defp cache_place?(list_key), do: is_binary(list_key) and String.ends_with?(list_key, "/cache")
 
   # The ids of the pipeline's caches, as they are or will be on save, for
   # a Store step's Invalidate (`StoreEditor`).
@@ -6391,13 +6434,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   # The list keys that hold the pivot alone (`pivot_list?/2`): no picker
   # there, and no drop.
-  defp pivot_lists(sections) do
-    case {EditorTree.pivot_index(sections), EditorTree.pivot_try(sections)} do
-      {nil, _try} -> []
-      {_index, nil} -> ["implementation"]
-      {_index, try_node} -> ["implementation", try_node.key <> "/try"]
-    end
-  end
+  defp pivot_lists(sections), do: EditorTree.pivot_lists(sections)
 
   # On a folded section's or container card's header: chips of the others
   # inside it (`EditingInside.clients_inside/3`) and the note of what one
@@ -6548,7 +6585,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         <option value="" selected>{@prompt}</option>
         <%!-- Continue and Upstream first, where a pivot may stand alone:
              an empty Implementation, the empty steps of a Try that is
-             its only node. --%>
+             its only node, those of a cache there (Upstream only). --%>
         <optgroup :if={@pivots != []} label="Where the response comes from">
           <.plugin_option :for={plugin <- @pivots} plugin={plugin} />
         </optgroup>
@@ -6617,12 +6654,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   # The pivots a picker on `list_key` offers: Continue and Upstream where
   # a pivot may stand alone (`pivot_place/1`), Upstream not while the host
-  # reaches only an answer-only site; none elsewhere.
+  # reaches only an answer-only site, Continue not in a cache; none
+  # elsewhere.
   defp offered_pivots(%{pivot_place: list_key} = ctx, list_key) do
     ctx.available
-    |> Enum.filter(
-      &(pivot_plugin?(&1) and not (&1.__plugin__().id == "upstream" and ctx.site == :answer_only))
-    )
+    |> Enum.filter(&(pivot_plugin?(&1) and pivot_fits?(&1.__plugin__().id, ctx.site, list_key)))
     |> Enum.sort_by(&(&1.__plugin__().id != "continue"))
   end
 
@@ -6642,6 +6678,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp add_button_class,
     do:
       "inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-gray-300 text-gray-700 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+
+  # Whether a node is the pivot or the Try or cache around it.
+  defp pinned?(node, ctx) do
+    node.key == ctx.pivot_key or (ctx.pivot_try != nil and node.key == ctx.pivot_try.key) or
+      (ctx.pivot_cache != nil and node.key == ctx.pivot_cache.key)
+  end
 
   # One node's card: a plugin step, a choice or a try.
   attr :node, :map, required: true
@@ -6666,12 +6708,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> assign(:error?, error?)
       |> assign(:collapsed?, Map.get(node, :collapsed, false) and not error?)
       |> assign(:enabled?, node_enabled?(node))
-      # The pivot and the Try around it stay where they are: no drag
-      # handle, no move up or down.
-      |> assign(
-        :pinned?,
-        node.key == ctx.pivot_key or (ctx.pivot_try != nil and node.key == ctx.pivot_try.key)
-      )
+      # The pivot and the Try and cache around it stay where they are: no
+      # drag handle, no move up or down.
+      |> assign(:pinned?, pinned?(node, ctx))
       |> assign(
         :accent,
         EditingPresence.node_accent(ctx.collab, Map.get(node, :doc_id), ring: not error?)
@@ -7864,7 +7903,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         <code class="font-mono">{"${steps.#{@id}.status}"}</code>
         (hit, miss or bypass), <code class="font-mono">.key</code>,
         <code class="font-mono">.age</code>
-        and <code class="font-mono">.reason</code>. A cache cannot hold Continue or Upstream.
+        and <code class="font-mono">.reason</code>. A cache cannot hold Continue; alone around the Upstream step in Implementation (or in a Try there) it is a response cache.
       </p>
       <div id={"#{@dom}-cache-settings"} class="grid grid-cols-1 md:grid-cols-4 gap-3">
         <.cache_field
@@ -7873,7 +7912,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           field="key"
           label="Key"
           value={@node.cache_key}
-          placeholder="${method} ${path}?${query}"
+          placeholder={
+            if EditorTree.pivot_cache?(@node),
+              do: CacheKey.response_default(),
+              else: CacheKey.default()
+          }
           wide
           mono
           ctx={@ctx}
@@ -7953,6 +7996,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         label="Keep only when"
         note="After a miss, what the steps did is kept only when these all hold; none, it is always kept."
       />
+      <.cache_response_rules :if={EditorTree.pivot_cache?(@node)} node={@node} dom={@dom} ctx={@ctx} />
       <div
         id={"#{@dom}-cache"}
         class="pl-3 border-l-2 border-indigo-300 dark:border-indigo-700 space-y-2"
@@ -7966,6 +8010,64 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           ctx={@ctx}
         />
       </div>
+    </div>
+    """
+  end
+
+  # A response cache's rules (`"response"`): the statuses it keeps, as
+  # text (`set_cache_field`), and its three yes/no rules
+  # (`set_cache_rule`). Shown only on a cache around the Upstream step.
+  attr :node, :map, required: true
+  attr :dom, :string, required: true
+  attr :ctx, :map, required: true
+
+  defp cache_response_rules(assigns) do
+    assigns =
+      assign(assigns, :rules, [
+        {"cache_authorized", "Cache authorized requests"},
+        {"allow_set_cookie", "Allow Set-Cookie"},
+        {"status_header", "Add X-Cache-Status"}
+      ])
+
+    ~H"""
+    <div id={"#{@dom}-cache-response"} class="space-y-2">
+      <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">Response rules</span>
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+        <.cache_field
+          node={@node}
+          dom={@dom}
+          field="statuses"
+          label="Statuses"
+          value={@node.response["statuses"]}
+          placeholder="200, 203, 204, 301, 404, 410"
+          wide
+          mono
+          ctx={@ctx}
+        />
+      </div>
+      <div class="flex flex-wrap items-center gap-4">
+        <label
+          :for={{rule, label} <- @rules}
+          class="inline-flex items-center gap-1 text-xs text-gray-700 dark:text-gray-300"
+        >
+          <input type="hidden" name={"cache_rule[#{@node.key}][#{rule}]"} value="false" />
+          <input
+            type="checkbox"
+            id={"#{@dom}-cache-#{rule}"}
+            name={"cache_rule[#{@node.key}][#{rule}]"}
+            value="true"
+            checked={@node.response[rule] == true}
+            data-editing-node={Map.get(@node, :doc_id)}
+            data-editing-field="response"
+            phx-change="set_cache_rule"
+            phx-target={@ctx.myself}
+            class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+          /> {label}
+        </label>
+      </div>
+      <p id={"#{@dom}-cache-response-help"} class="text-xs text-gray-500 dark:text-gray-300">
+        A response cache stores the upstream's response as it came; Before and After run on every request, a hit carries <code class="font-mono">Age</code>. Statuses are the ones kept (blank, the default); a body over the cache's value limit is not kept, nor yet a streamed one.
+      </p>
     </div>
     """
   end

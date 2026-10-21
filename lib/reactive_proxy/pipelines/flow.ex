@@ -55,7 +55,12 @@ defmodule ReactiveProxy.Pipelines.Flow do
   }
 
   @type side :: :request | :implementation | :response | :on_error
-  @type pivot :: %{kind: :continue | :upstream, id: String.t() | nil, in_try: map() | nil}
+  @type pivot :: %{
+          kind: :continue | :upstream,
+          id: String.t() | nil,
+          in_try: map() | nil,
+          in_cache: map() | nil
+        }
   @type split :: %{request: [map()], pivot: pivot() | nil, own: [map()], response: [map()]}
 
   @doc "The keys a pipeline's steps are stored under, as atoms (the three sections and On error)."
@@ -182,7 +187,9 @@ defmodule ReactiveProxy.Pipelines.Flow do
   pivot, the Implementation's own steps when it holds no pivot (`own`,
   else `[]`) and After (`response`). A pivot alone in a Try is the pivot,
   with the Try as its `in_try` (its catches run when a failure surfaces
-  at the pivot). Takes stored or prepared nodes, under section keys.
+  at the pivot); an Upstream alone in a cache (the response cache, spec
+  062 S3), with the cache as its `in_cache`, the cache alone in a Try
+  too. Takes stored or prepared nodes, under section keys.
   """
   @spec split(map()) :: split()
   def split(map) when is_map(map) do
@@ -202,11 +209,21 @@ defmodule ReactiveProxy.Pipelines.Flow do
   defp pivot_of_implementation([node | _rest]) when is_map(node) do
     cond do
       pivot?(node) ->
-        %{kind: kind(node), id: Node.id(node), in_try: nil}
+        %{kind: kind(node), id: Node.id(node), in_try: nil, in_cache: nil}
+
+      pivot_cache?(node) ->
+        [step] = try_steps(node)
+        %{kind: kind(step), id: Node.id(step), in_try: nil, in_cache: node}
 
       pivot_try?(node) ->
-        [step] = try_steps(node)
-        %{kind: kind(step), id: Node.id(step), in_try: node}
+        [inner] = try_steps(node)
+
+        if pivot_cache?(inner) do
+          [step] = try_steps(inner)
+          %{kind: kind(step), id: Node.id(step), in_try: node, in_cache: inner}
+        else
+          %{kind: kind(inner), id: Node.id(inner), in_try: node, in_cache: nil}
+        end
 
       true ->
         nil
@@ -215,14 +232,28 @@ defmodule ReactiveProxy.Pipelines.Flow do
 
   defp pivot_of_implementation(_implementation), do: nil
 
-  @doc "Whether a node is a Try whose only step is a pivot."
+  @doc "Whether a node is a Try whose only step is a pivot, or a cache around one (`pivot_cache?/1`)."
   @spec pivot_try?(map()) :: boolean()
   def pivot_try?(node) when is_map(node) do
     Node.type(node) == :try and not Node.disabled?(node) and
-      match?([step] when is_map(step), try_steps(node)) and pivot?(hd(try_steps(node)))
+      match?([step] when is_map(step), try_steps(node)) and
+      (pivot?(hd(try_steps(node))) or pivot_cache?(hd(try_steps(node))))
   end
 
   def pivot_try?(_node), do: false
+
+  @doc """
+  Whether a node is a cache whose only step is an Upstream: the response
+  cache (spec 062 S3). A disabled one is still the pivot's place: its
+  Upstream runs, uncached.
+  """
+  @spec pivot_cache?(map()) :: boolean()
+  def pivot_cache?(node) when is_map(node) do
+    Node.type(node) == :cache and match?([step] when is_map(step), try_steps(node)) and
+      kind(hd(try_steps(node))) == :upstream
+  end
+
+  def pivot_cache?(_node), do: false
 
   defp try_steps(node) do
     case Map.get(node, "steps", Map.get(node, :steps)) do
@@ -263,7 +294,7 @@ defmodule ReactiveProxy.Pipelines.Flow do
 
     cond do
       holds?(request, id) -> :request
-      pivot && (pivot.id == id or (pivot.in_try && Node.id(pivot.in_try) == id)) -> :pivot
+      pivot && pivot_holds?(pivot, id) -> :pivot
       holds?(own, id) -> :implementation
       holds?(response, id) -> :response
       true -> nil
@@ -271,6 +302,11 @@ defmodule ReactiveProxy.Pipelines.Flow do
   end
 
   defp holds?(nodes, id), do: id in Node.ids(nodes)
+
+  defp pivot_holds?(pivot, id) do
+    pivot.id == id or (pivot.in_try != nil and Node.id(pivot.in_try) == id) or
+      (Map.get(pivot, :in_cache) != nil and Node.id(pivot.in_cache) == id)
+  end
 
   @doc """
   Every node of a pipeline's sections and On error and below, depth first,

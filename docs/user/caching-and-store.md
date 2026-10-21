@@ -171,6 +171,62 @@ A whole answer kept per customer, with a Respond inside:
  ]}
 ```
 
+### The response cache
+
+A cache whose only step is **Upstream**, standing alone in
+Implementation (or alone in a try there), caches the upstream's
+response. Continue cannot be cached.
+
+* A **GET** or **HEAD** whose key holds a stored response is answered
+  from it: the status, the headers and the body the upstream sent, with
+  an `Age` header saying how old it is. The upstream is not called, and
+  the recorded exchange says it was answered from the cache.
+* Before and After run on every request, hit or miss. The stored
+  response is the upstream's as it came, before After changed it; After
+  shapes it again for each request.
+* On a miss the upstream's response is kept when all of these hold
+  (the first three can be changed on the container):
+  * its status is one of 200, 203, 204, 301, 404 and 410;
+  * it has no `Set-Cookie` header (with **Allow Set-Cookie** on, the
+    stored cookie goes to every request with the same key: turn it on
+    only for a cookie that is the same for everyone, or put what tells
+    clients apart in the key);
+  * the request had no `Authorization` header;
+  * it is not a 206 Partial Content or an event stream;
+  * its body ends within the cache's body limit (default 50 MB).
+* Without a key of its own, the response cache keys on
+  `${method} ${host} ${path}?${query}`: the host is in it, so a pipeline
+  that matches several hosts never answers one host with another's
+  response. A key you set is used as it is.
+* The request's `Accept-Encoding` is part of the key, so a compressed
+  body never reaches a client that did not ask for it. The default key
+  holds the method, so a HEAD is never answered from a GET's entry. A
+  HEAD never stores an entry (its response has no body); under a key
+  without the method it is answered from the GET's.
+* **Add X-Cache-Status** adds `X-Cache-Status: hit` or `miss` to the
+  response.
+* The cache keeps entries for its own lifetime and never serves an
+  expired entry.
+
+**The key alone decides who shares an entry.** The response cache does
+not read `Cache-Control`, `Vary` or `Expires`. A response marked
+`Cache-Control: private` or `no-store`, or one that varies by a header
+the key leaves out (`Vary: Cookie`, `Vary: Accept-Language`), is still
+kept and served to every request with the same key. Put such a header in
+the key (`${header.Accept-Language}`), keep responses that must not be
+shared out of the cache, or exclude them with a **Store when** condition
+on the response (`response_header` `cache-control` contains `private`).
+
+Whatever the response cache does not keep reaches the client unchanged.
+Trailers the upstream sent after the body are kept, but a hit does not
+send them yet.
+In this version the response cache keeps responses whose body the
+proxy holds, in memory: it holds the body of a response it may keep, up
+to the tenant's body inspection limit, and keeps it when it also fits
+the store's largest value (1 MiB unless the container's limits or the
+store say otherwise). A larger body goes to the client as usual and is
+not kept.
+
 ### Invalidating an entry
 
 A Store step with the operation **invalidate** removes the entry a cache

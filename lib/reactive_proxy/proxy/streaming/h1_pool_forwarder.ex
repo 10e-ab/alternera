@@ -43,6 +43,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   alias ReactiveProxy.Pipelines.BodyMatch, as: PipelinesBodyMatch
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.StepOutcomes
+  alias ReactiveProxy.Pipelines.Store.ResponseFill
   alias ReactiveProxy.Pipelines.WireSecrets
   alias ReactiveProxy.Proxy.AuthRenewal
   alias ReactiveProxy.Proxy.BodySpool
@@ -1064,14 +1065,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
       {parsed, status, headers, served_body} = pipeline_answer_after_steps(state, parsed, stop)
       keep_alive? = parsed.keep_alive? and drain_outcome == :complete
       wire_body = if answer_has_body?(parsed.method, status), do: served_body, else: <<>>
-      response_bytes = build_mock_response_bytes(parsed, status, headers, wire_body, keep_alive?)
+
+      {response_bytes, sent_headers} =
+        answer_bytes(parsed, status, headers, served_body, wire_body, keep_alive?)
+
       sent = send_inbound(state, response_bytes)
 
       acc0
       |> Recording.capture_response_headers(
         status_pseudo(status) ++ mock_resp_headers_list(headers)
       )
-      |> Recording.put_response_sent_headers(mock_sent_headers(parsed, wire_body, keep_alive?))
+      |> Recording.put_response_sent_headers(sent_headers)
       |> Recording.capture_response_data(wire_body)
       |> emit_answer_recording(state, parsed)
 
@@ -3826,6 +3830,37 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp resolve_mock_body(other), do: to_string(other)
 
+  # A HEAD answer carries the `Content-Length` its GET would (RFC 9110
+  # §9.3.2), and no body: a response cache's hit of a GET's entry, or a
+  # Respond's answer. A status that has no body by the protocol keeps its
+  # empty framing.
+  defp answer_bytes(%{method: "HEAD"}, status, headers, served_body, _wire, keep_alive?)
+       when is_binary(served_body) and status not in 100..199 and status not in [204, 304] do
+    conn = if keep_alive?, do: "keep-alive", else: "close"
+    length = Integer.to_string(byte_size(served_body))
+    sent = [{"Connection", conn}, {"Content-Length", length}]
+    {head_only_bytes(status, headers, conn, length), sent}
+  end
+
+  defp answer_bytes(parsed, status, headers, _served_body, wire_body, keep_alive?),
+    do:
+      {build_mock_response_bytes(parsed, status, headers, wire_body, keep_alive?),
+       mock_sent_headers(parsed, wire_body, keep_alive?)}
+
+  defp head_only_bytes(status, headers, conn, length) do
+    header_block =
+      headers
+      |> mock_resp_headers_list()
+      |> Enum.reject(fn {k, _} ->
+        String.downcase(k) in ["content-length", "transfer-encoding", "connection"]
+      end)
+      |> reject_forbidden_octets()
+      |> Enum.map_join("", fn {k, v} -> "#{k}: #{v}\r\n" end)
+
+    "HTTP/1.1 #{status} #{http_status_reason(status)}\r\nConnection: #{conn}\r\n" <>
+      header_block <> "Content-Length: #{length}\r\n\r\n"
+  end
+
   defp build_mock_response_bytes(parsed, status, headers, body, keep_alive?) do
     headers_list = mock_resp_headers_list(headers)
 
@@ -5835,6 +5870,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp start_bridge(state, parsed, request_line, headers, owner, has_body?, rec_acc) do
+    # The bridge does not keep a response for a response cache in this
+    # slice (spec 062 S3): its fill is given up, so waiters go upstream.
+    Runner.abandon_response_fills(exchange_of(parsed))
+
     case H1ToH2Translator.start(
            state.inbound_socket,
            request_line,
@@ -8061,6 +8100,18 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     {parsed, status, resp_headers, raw_resp_head} =
       maybe_apply_response_transformations(parsed, status, resp_headers, raw_resp_head)
 
+    # A response cache keeping this response (spec 062 S3) keeps it as the
+    # upstream sent it, before the response steps: its status and headers
+    # in their own case.
+    parsed =
+      if Runner.response_fill?(exchange_of(parsed)),
+        do:
+          Map.put(parsed, :cache_upstream_head, %{
+            status: upstream_status,
+            headers: restore_response_header_case(parsed, upstream_headers)
+          }),
+        else: parsed
+
     acc =
       Recording.capture_response_headers(
         acc,
@@ -8237,9 +8288,13 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     cond do
       # A step that requires the body failed because it could not be held.
       stop = Runner.stop(exchange_of(parsed)) ->
+        Runner.abandon_response_fills(exchange_of(parsed))
         answer_response(state, conn, parsed, acc, status, resp_headers, stop)
 
       plan = Map.get(parsed, :response_stream) ->
+        # A streamed body is not kept in this slice (spec 062 S3).
+        Runner.abandon_response_fills(exchange_of(parsed))
+
         recv_streamed_body(
           state,
           conn,
@@ -8250,7 +8305,11 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           plan
         )
 
-      rewrite != [] or spy_needs_response_body?(parsed, conn, status, parsed.method) ->
+      # A response cache keeping this response holds its body too, as a
+      # body step does: it is stored when the body has ended
+      # (`finalize_spy_body/7`), and given up on every other end.
+      rewrite != [] or Map.has_key?(parsed, :cache_upstream_head) or
+          spy_needs_response_body?(parsed, conn, status, parsed.method) ->
         try do
           recv_spy_buffered_body(
             state,
@@ -8262,6 +8321,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           )
         after
           HeldBytesBudget.release(Map.get(parsed, :response_held_claim))
+          Runner.abandon_response_fills(exchange_of(parsed))
         end
 
       # T103: a spy matched but asserts only on URL/headers (or no
@@ -9051,9 +9111,36 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
           answer_response(state, conn, parsed, acc, status, resp_headers, stop)
       end
 
+    keep_cached_response(parsed, result, body, conn)
     Enum.each([body, elem(sent_body, 1) | Map.get(parsed, :held_bodies, [])], &release_if_file/1)
     result
   end
+
+  # The response a response cache waits for (spec 062 S3), stored once it
+  # went to the client whole: the upstream's head, its body as it came
+  # (before the response steps) and its trailers. The copy is always the
+  # upstream's: After runs again on every hit (A1), so what its steps
+  # block or redact is blocked or redacted on a hit too. A response a
+  # step answered in place of (a stop), or one that did not reach the
+  # client, is not kept; the caller's `after` gives the fill up
+  # (`Runner.abandon_response_fills/1`).
+  defp keep_cached_response(%{cache_upstream_head: head} = parsed, result, body, conn)
+       when not is_tuple(result) or elem(result, 0) != :error do
+    if Runner.stop(exchange_of(parsed)) == nil do
+      for fill <- Runner.response_fills(exchange_of(parsed)) do
+        ResponseFill.store(fill, %{
+          status: head.status,
+          headers: head.headers,
+          body: body,
+          trailers: List.wrap(conn.response_trailers)
+        })
+      end
+    end
+
+    :ok
+  end
+
+  defp keep_cached_response(_parsed, _result, _body, _conn), do: :ok
 
   defp body_bytes(body) when is_binary(body), do: byte_size(body)
   defp body_bytes(body), do: Body.size(body)

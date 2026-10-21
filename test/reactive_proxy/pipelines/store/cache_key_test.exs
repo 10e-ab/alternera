@@ -68,5 +68,6 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKeyTest do
     assert CacheKey.error("${header.a}${header.b}:${path}") =~ "text between them"
     assert CacheKey.error("${header.a}:${header.b}") == nil
     assert CacheKey.error(CacheKey.default()) == nil
+    assert CacheKey.error(CacheKey.response_default()) == nil
   end
 end
