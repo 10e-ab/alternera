@@ -145,7 +145,7 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
   # first as in the OData examples.
   defp tree(error, level, request_id) do
     context =
-      [{"request_id", to_string(request_id)}]
+      [{"request_id", text(to_string(request_id))}]
       |> Kernel.++(where(error, level))
       |> put_inner(inner_levels(error.cause, innermost(error), level))
 
@@ -178,8 +178,9 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
 
   defp where(%Error{step: %{} = step} = error, level) do
     [
-      {"pipeline", Map.get(step, "pipeline_name")},
-      {"step", ordered([{"id", Map.get(step, "id")}, {"plugin", Map.get(step, "plugin")}])}
+      {"pipeline", text(Map.get(step, "pipeline_name"))},
+      {"step",
+       ordered([{"id", text(Map.get(step, "id"))}, {"plugin", text(Map.get(step, "plugin"))}])}
     ]
     |> Enum.reject(fn {_key, value} -> is_nil(value) end)
     |> Kernel.++(call(error, level))
@@ -190,7 +191,7 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
   defp call(%Error{request: %{"method" => method, "url" => url} = request}, :full)
        when is_binary(method) and is_binary(url) do
     url = cut(url <> query(Map.get(request, "query")), @max_url_bytes)
-    [{"request", ordered([{"method", method}, {"url", url}])}]
+    [{"request", ordered([{"method", text(method)}, {"url", url}])}]
   end
 
   defp call(_error, _level), do: []
@@ -305,11 +306,19 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
 
   # ── cuts and encoders ─────────────────────────────────────────────────
 
-  # At most `max` bytes, cut on a character boundary, ending in `…` when
-  # cut.
-  defp cut(text, max) when byte_size(text) <= max, do: text
+  # Text the answer carries is UTF-8, whatever the error held: a message a
+  # script or a Fail step built from body bytes may not be, and would
+  # otherwise fail the encoding. An invalid sequence becomes U+FFFD.
+  defp text(value) when is_binary(value), do: String.replace_invalid(value)
+  defp text(value), do: value
 
-  defp cut(text, max) do
+  # At most `max` bytes of valid text, cut on a character boundary, ending
+  # in `…` when cut.
+  defp cut(text, max), do: text |> text() |> cut_valid(max)
+
+  defp cut_valid(text, max) when byte_size(text) <= max, do: text
+
+  defp cut_valid(text, max) do
     ellipsis = "…"
     keep = max - byte_size(ellipsis)
     prefix = binary_part(text, 0, keep)

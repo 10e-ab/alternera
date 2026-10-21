@@ -329,6 +329,17 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswerTest do
       assert String.ends_with?(message, "…")
     end
 
+    test "text that is not valid UTF-8 is repaired, not a crash" do
+      bad = "bad " <> <<0xFF, 0xFE>> <> " bytes"
+      error = Error.new("broken", bad, step: %{"plugin" => "fail", "id" => <<0xC3>>})
+
+      for level <- ErrorAnswer.levels(), type <- ["application/json", "application/xml"] do
+        body = ErrorAnswer.build(error, level, @id, type).body
+        assert String.valid?(body)
+        assert body =~ "bad \uFFFD"
+      end
+    end
+
     test "a read code is cut at 256 bytes, a URL at 2048" do
       error = %{
         erp_404()
