@@ -1187,8 +1187,10 @@ caller passes a value on as an [input](#inputs-and-the-result).
 A step can ask which methods the request's path would have been answered
 with: `${allowed_methods}` in a template (`GET, POST`, empty when
 none) and `req.allowed_methods` in a script (a list, empty when none).
-They list the methods of the pipelines whose host pattern and conditions
-all hold for the request except their **Method** condition. One
+They list the methods of the pipelines that answer the request
+themselves (an Implementation of **Upstream** or of their own steps)
+and whose host pattern and conditions all hold for the request except
+their **Method** condition. One
 last-resort pipeline with no conditions can then answer like an API
 framework does, with no list of the API's paths of its own:
 `DELETE /v1/ping`, where only a `GET /v1/ping` pipeline exists, gets
@@ -1204,6 +1206,13 @@ Which pipelines count:
   condition, and its host pattern, holds. A list of
   methods counts all of them; two Method conditions count only the
   methods both name.
+- A pipeline whose Implementation is **Continue** never counts: matching
+  it means the request goes on, not that the path is answered. A wrapper
+  on paths ending in `/health` limited to `GET` therefore does not make
+  `DELETE /other-api/v1/health` a 405 when no pipeline serves that path.
+  On a site with an upstream, a `GET` that a Continue sends on to the
+  upstream is not listed either; write that path's `Allow` out, or give
+  its pipeline an **Upstream** Implementation.
 - A pipeline without a Method condition matches every method, so it
   never makes a 405. Neither does a negated Method condition ("not
   DELETE"), which no `Allow` header can express, nor a pipeline with a

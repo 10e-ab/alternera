@@ -20,6 +20,7 @@ defmodule ReactiveProxy.Pipelines.AllowedMethodsTest do
 
   defp path(value), do: %{"type" => "path", "operator" => "equals", "pattern" => value}
   defp method(value), do: %{"type" => "method", "value" => value}
+  defp pivot(plugin), do: %{"id" => plugin, "plugin" => plugin, "settings" => %{}}
 
   # A pipeline as the compiler takes it.
   defp pipeline(name, priority, conditions, attrs \\ %{}) do
@@ -46,7 +47,8 @@ defmodule ReactiveProxy.Pipelines.AllowedMethodsTest do
         id: p["id"],
         priority: p["priority"],
         host_pattern: p["host_pattern"],
-        conditions: p["conditions"]
+        conditions: p["conditions"],
+        implementation: p["implementation"]
       }
     end
   end
@@ -162,6 +164,39 @@ defmodule ReactiveProxy.Pipelines.AllowedMethodsTest do
       assert both(pipelines, request("GET", "/a")) == []
     end
 
+    test "a Continue pipeline never contributes: a method-limited wrapper lists no method" do
+      health = %{"type" => "path", "operator" => "regex", "pattern" => "/health$"}
+
+      pipelines = [
+        pipeline("health wrapper", 10, [health, method("GET")], %{
+          "implementation" => [pivot("continue")]
+        }),
+        pipeline("sapi health", 20, [path("/sapi/v1/health"), method("GET")]),
+        pipeline("not found", 900, [])
+      ]
+
+      assert both(pipelines, request("DELETE", "/other-api/v1/health")) == []
+      assert both(pipelines, request("DELETE", "/sapi/v1/health")) == ["GET"]
+    end
+
+    test "a Continue inside a Try is still a Continue; an Upstream ends the set and counts" do
+      try_continue = %{"type" => "try", "steps" => [pivot("continue")], "catches" => []}
+
+      pipelines = [
+        pipeline("wrapped", 10, [path("/a"), method("PUT")], %{
+          "implementation" => [try_continue]
+        }),
+        pipeline("disabled continue", 15, [path("/a"), method("PATCH")], %{
+          "implementation" => [Map.put(pivot("continue"), "enabled", false)]
+        }),
+        pipeline("upstream", 20, [path("/a"), method("GET")], %{
+          "implementation" => [pivot("upstream")]
+        })
+      ]
+
+      assert both(pipelines, request("POST", "/a")) == ["PATCH", "GET"]
+    end
+
     test "a condition other than the method that fails keeps the pipeline out" do
       header = %{
         "type" => "header",
@@ -197,7 +232,10 @@ defmodule ReactiveProxy.Pipelines.AllowedMethodsTest do
     definitions = compiled(api()).match_definitions()
 
     assert Enum.map(definitions, & &1.priority) == [10, 20, 30, 900]
-    assert %{host_pattern: @host, conditions: [_, _]} = hd(definitions)
+    assert %{host_pattern: @host, conditions: [_, _], continue?: false} = hd(definitions)
+
+    wrapper = pipeline("wrapper", 5, [method("GET")], %{"implementation" => [pivot("continue")]})
+    assert %{continue?: true} = hd(compiled([wrapper | api()]).match_definitions())
   end
 
   describe "${allowed_methods}" do
