@@ -19,6 +19,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.StoresTab do
   key, clear store and the settings form. A blank settings field stores
   nil, which falls back to the tenant's Store and cache settings.
 
+  New store (tenant admins only) creates a StoreConfig row by name, with
+  the same settings fields, before anything writes to the store; a name
+  that already has a row is refused rather than overwritten, and the new
+  store opens with no entries.
+
   The parent passes `tenant_id`, `current_user` and `write_access` (the
   `PipelineWriteAccess.check/2` result it computed for the same user and
   tenant). The lists load when the component first renders and when the
@@ -46,6 +51,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.StoresTab do
   # bare `lookup_key` / `config_max_entries` on a page full of forms.
   @lookup_form_id "pipelines-store-lookup"
   @config_form_id "pipelines-store-config"
+  @new_form_id "pipelines-store-new"
+  @name_rule "Name must be 1–64 letters, digits, underscore, dot or hyphen"
   @empty_stats %{
     entries: 0,
     bytes: 0,
@@ -65,6 +72,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.StoresTab do
      |> assign(:tenant_stats, @empty_stats)
      |> assign(:stores, [])
      |> assign(:private_stores, [])
+     |> close_new_store()
      |> reset_selection()}
   end
 
@@ -80,7 +88,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.StoresTab do
       |> assign(:can_write, PipelineWriteAccess.granted?(access))
       |> assign(:tenant_id, assigns.tenant_id)
 
-    socket = if tenant_changed?, do: socket |> reset_selection() |> load(), else: socket
+    socket =
+      if tenant_changed?,
+        do: socket |> close_new_store() |> reset_selection() |> load(),
+        else: socket
 
     {:ok, socket}
   end
@@ -99,6 +110,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.StoresTab do
 
   defp lookup_form(key), do: to_form(%{"key" => key}, as: :lookup, id: @lookup_form_id)
   defp config_form(params), do: to_form(params, as: :config, id: @config_form_id)
+  defp new_form(params), do: to_form(params, as: :new_store, id: @new_form_id)
+
+  defp close_new_store(socket) do
+    socket
+    |> assign(:new_form, nil)
+    |> assign(:new_error, nil)
+  end
 
   # -- events ---------------------------------------------------------------
 
@@ -201,6 +219,32 @@ defmodule ReactiveProxyWeb.PipelinesLive.StoresTab do
     end)
   end
 
+  def handle_event("new_store", _params, socket) do
+    with_write(socket, "create a store", fn socket ->
+      socket
+      |> assign(:new_form, new_form(%{"secret" => "false"}))
+      |> assign(:new_error, nil)
+    end)
+  end
+
+  def handle_event("cancel_new_store", _params, socket) do
+    {:noreply, close_new_store(socket)}
+  end
+
+  def handle_event("validate_new_store", %{"new_store" => params}, socket) do
+    if socket.assigns.new_form do
+      {:noreply, assign(socket, :new_form, new_form(params))}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("create_store", %{"new_store" => params}, socket) do
+    with_write(socket, "create a store", fn socket ->
+      create_store(socket, params)
+    end)
+  end
+
   def handle_event("validate_config", %{"config" => params}, socket) do
     {:noreply, assign(socket, :config_form, config_form(params))}
   end
@@ -267,6 +311,53 @@ defmodule ReactiveProxyWeb.PipelinesLive.StoresTab do
         socket
         |> assign(:config_form, config_form(params))
         |> assign(:config_error, message)
+    end
+  end
+
+  defp create_store(socket, params) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+    name = String.trim(params["name"] || "")
+    opts = [actor: user, tenant: tenant_id]
+
+    result =
+      with {:name, true} <- {:name, Store.valid_name?(name)},
+           {:ok, attrs} <- config_attrs(params),
+           {:ok, nil} <- StoreConfig.get_by_name(tenant_id, name, opts) do
+        StoreConfig.create(Map.merge(attrs, %{tenant_id: tenant_id, name: name}), opts)
+      else
+        {:name, false} -> {:refused, @name_rule}
+        {:error, message} when is_binary(message) -> {:refused, message}
+        {:ok, _existing} -> {:refused, "A store named #{name} already exists"}
+        {:error, error} -> {:error, error}
+      end
+
+    case result do
+      {:ok, _config} ->
+        socket
+        |> put_flash(:info, "Created store #{name}")
+        |> close_new_store()
+        |> load()
+        |> assign(:selected, name)
+        |> open_store()
+
+      {:refused, message} ->
+        Logger.warning(
+          "StoresTab refused to create store #{inspect(name)} in tenant #{tenant_id}: #{message}"
+        )
+
+        socket
+        |> assign(:new_form, new_form(params))
+        |> assign(:new_error, message)
+
+      {:error, error} ->
+        Logger.error(
+          "StoresTab could not create store #{inspect(name)} in tenant #{tenant_id}: " <>
+            inspect(error)
+        )
+
+        socket
+        |> assign(:new_form, new_form(params))
+        |> assign(:new_error, ReactiveProxy.ErrorMessage.human(error))
     end
   end
 

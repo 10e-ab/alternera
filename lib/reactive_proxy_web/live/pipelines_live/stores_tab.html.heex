@@ -56,12 +56,166 @@
 
   <%!-- Named stores --%>
   <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow rounded-lg">
-    <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
+    <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between gap-4">
       <h2 class="text-lg font-medium text-gray-900 dark:text-white">Named stores</h2>
+      <button
+        :if={@can_write}
+        type="button"
+        id="pipelines-stores-new"
+        phx-click="new_store"
+        phx-target={@myself}
+        class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
+      >
+        <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> New store
+      </button>
     </div>
+
+    <%!-- New store --%>
+    <div
+      :if={@can_write && @new_form}
+      id="pipelines-store-new-panel"
+      class="px-4 py-4 border-b border-gray-200 dark:border-gray-700"
+    >
+      <h3 class="text-sm font-medium text-gray-900 dark:text-white">New store</h3>
+      <p class="text-xs text-gray-500 dark:text-gray-300 mb-2">
+        An empty field uses the tenant's Store and cache settings.
+      </p>
+      <.form
+        for={@new_form}
+        id="pipelines-store-new-form"
+        phx-change="validate_new_store"
+        phx-submit="create_store"
+        phx-target={@myself}
+        class="space-y-2"
+      >
+        <div>
+          <label
+            for={@new_form[:name].id}
+            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          >Name</label>
+          <input
+            type="text"
+            id={@new_form[:name].id}
+            name={@new_form[:name].name}
+            value={@new_form[:name].value}
+            required
+            maxlength="64"
+            autocomplete="off"
+            placeholder="letters, digits, _ . -"
+            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          />
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-x-4">
+          <div class="mb-2">
+            <label
+              for={@new_form[:default_ttl_seconds].id}
+              class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+            >Default time to live (seconds, 0 = never expires)</label>
+            <input
+              type="number"
+              id={@new_form[:default_ttl_seconds].id}
+              name={@new_form[:default_ttl_seconds].name}
+              value={@new_form[:default_ttl_seconds].value}
+              min="0"
+              class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            />
+          </div>
+          <div class="mb-2">
+            <label
+              for={@new_form[:max_entries].id}
+              class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+            >Most entries</label>
+            <input
+              type="number"
+              id={@new_form[:max_entries].id}
+              name={@new_form[:max_entries].name}
+              value={@new_form[:max_entries].value}
+              min="1"
+              class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            />
+          </div>
+          <div class="mb-2">
+            <label
+              for={@new_form[:max_value_bytes].id}
+              class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+            >Largest value (bytes)</label>
+            <input
+              type="number"
+              id={@new_form[:max_value_bytes].id}
+              name={@new_form[:max_value_bytes].name}
+              value={@new_form[:max_value_bytes].value}
+              min="1"
+              class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            />
+          </div>
+          <div class="mb-2">
+            <label
+              for={@new_form[:max_bytes].id}
+              class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+            >Most memory (bytes)</label>
+            <input
+              type="number"
+              id={@new_form[:max_bytes].id}
+              name={@new_form[:max_bytes].name}
+              value={@new_form[:max_bytes].value}
+              min="1"
+              class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+            />
+          </div>
+        </div>
+        <label
+          for={@new_form[:secret].id}
+          class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300"
+        >
+          <input type="hidden" name={@new_form[:secret].name} value="false" />
+          <input
+            type="checkbox"
+            id={@new_form[:secret].id}
+            name={@new_form[:secret].name}
+            value="true"
+            checked={Phoenix.HTML.Form.normalize_value("checkbox", @new_form[:secret].value)}
+            class="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 dark:border-gray-600 dark:bg-gray-700"
+          /> Secret: never show or record this store's values
+        </label>
+        <div>
+          <label
+            for={@new_form[:description].id}
+            class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+          >Description</label>
+          <input
+            type="text"
+            id={@new_form[:description].id}
+            name={@new_form[:description].name}
+            value={@new_form[:description].value}
+            maxlength="500"
+            class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+          />
+        </div>
+        <.callout :if={@new_error} kind={:error} size={:sm}>{@new_error}</.callout>
+        <div class="flex justify-end gap-2">
+          <button
+            type="button"
+            id="pipelines-store-new-cancel"
+            phx-click="cancel_new_store"
+            phx-target={@myself}
+            class="px-4 py-2 text-sm font-medium rounded-md border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            id="pipelines-store-new-save"
+            class="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700"
+          >
+            Create store
+          </button>
+        </div>
+      </.form>
+    </div>
+
     <%= if @stores == [] do %>
       <p id="pipelines-stores-empty" class="px-4 py-6 text-sm text-gray-500 dark:text-gray-300">
-        No stores yet. A Store step or a script's store.put creates one with its first write.
+        No stores yet. New store creates one with its settings; a Store step or a script's store.put creates one with its first write.
       </p>
     <% else %>
       <div class="overflow-x-auto">

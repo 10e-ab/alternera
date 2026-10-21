@@ -17,6 +17,8 @@ every script of the tenant reads and writes the same stores.
 A store is a name, 1 to 64 of the characters `A-Z a-z 0-9 _ . -`. It
 needs no setting up: the first write to a name creates it, with the
 tenant's defaults (see [Store and cache](tenant-settings.md#store-and-cache)).
+To give a store its own settings before anything writes to it, create it
+with **New store** on the [Stores tab](#the-stores-tab).
 Keys are text; a key over 1024 bytes is stored under its SHA-256, so
 keys built from long URLs never fail. Values are plain data: text,
 numbers, true and false, null, lists and objects.
@@ -336,8 +338,11 @@ tenant's totals. Cache containers with entries of their own are listed
 apart, under the pipeline and container they belong to, with their
 bypasses. From there an admin can look
 up a key, delete one, clear a store, and set a store's lifetime, limits,
-description and **Secret** flag. The settings are kept in the database
-and shared by every instance; the entries are not.
+description and **Secret** flag. **New store** creates a store by name,
+with any of those settings (blank ones keep the tenant's defaults); it
+opens empty, and a name that already exists is refused rather than
+overwritten. The settings are kept in the database and shared by every
+instance; the entries are not.
 
 The MCP tools `list_stores`, `list_store_keys`, `get_store_entry`,
 `delete_store_entry`, `clear_store` and `update_store_config` do the same
