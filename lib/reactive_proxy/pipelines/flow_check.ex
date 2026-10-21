@@ -1118,8 +1118,7 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
 
     for {list, nodes} <- lists,
         is_list(nodes),
-        {id, read} <-
-          Node.walk(nodes, list, fn node, path -> {Node.id(node) || path, own_var_reads(node)} end),
+        {id, read} <- Node.walk(nodes, list, &node_var_reads/2),
         name <- read,
         name not in written do
       section = list |> to_string() |> String.to_existing_atom()
@@ -1132,6 +1131,13 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
 
   # The variables a node reads itself: a step whole, a container's own
   # conditions and settings without the nodes it holds.
+  # A node and what it reads itself. An element that is not a node (a
+  # section the shape checks have not yet refused) reads nothing.
+  defp node_var_reads(node, path) when is_map(node),
+    do: {Node.id(node) || path, own_var_reads(node)}
+
+  defp node_var_reads(_other, path), do: {path, []}
+
   defp own_var_reads(node) when is_map(node) do
     own =
       case Node.type(node) do

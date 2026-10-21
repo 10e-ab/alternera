@@ -72,6 +72,10 @@ defmodule ReactiveProxy.Pipelines.ValidationScopedVarsTest do
     refute Enum.any?(result.errors, &(&1.message =~ "reads variable fine"))
   end
 
+  test "an element that is not a node reads nothing; it does not raise" do
+    assert FlowCheck.var_ref_errors(%{"before" => [nil, "x"]}) == []
+  end
+
   test "an atom-keyed choice reports a nested read once, at the step" do
     choice = %{
       type: :choice,
