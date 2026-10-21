@@ -1211,8 +1211,11 @@ Which pipelines count:
   on paths ending in `/health` limited to `GET` therefore does not make
   `DELETE /other-api/v1/health` a 405 when no pipeline serves that path.
   On a site with an upstream, a `GET` that a Continue sends on to the
-  upstream is not listed either; write that path's `Allow` out, or give
-  its pipeline an **Upstream** Implementation.
+  upstream is not listed either, and a new pipeline there starts with a
+  Continue: give an endpoint pipeline an **Upstream** Implementation, or
+  write that path's `Allow` out. Before this rule a Continue pipeline
+  counted, so a last-resort pipeline on such a site may now answer `404`
+  where it answered `405`.
 - A pipeline without a Method condition matches every method, so it
   never makes a 405. Neither does a negated Method condition ("not
   DELETE"), which no `Allow` header can express, nor a pipeline with a

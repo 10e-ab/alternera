@@ -12,15 +12,16 @@ defmodule ReactiveProxy.Pipelines.AllowedMethods do
   Upstream or its own steps, `Pipelines.Flow`), has at least one enabled
   `method` condition that is not negated, has no condition on the request
   body (the body is not known when a head-time step reads the list), and
-  matches the request once its method conditions are taken away (`Matcher.matches?/2`: the
-  host pattern with its port, and every other condition). Its methods are
-  its method conditions' values, `{{NAME}}` resolved as the matcher
-  resolves it, upcased: a list value is any of its methods, and two method
-  conditions allow only the methods both name. A pipeline without a
-  method condition matches every method and never contributes; a negated
-  method condition ("anything but DELETE") is no list an `Allow` header
-  can carry, so its pipeline does not contribute either. The result is
-  de-duplicated, in pipeline priority order, and implies no `HEAD`.
+  matches the request once its method conditions are taken away
+  (`Matcher.matches?/2`: the host pattern with its port, and every other
+  condition). Its methods are its method conditions' values, `{{NAME}}`
+  resolved as the matcher resolves it, upcased: a list value is any of
+  its methods, and two method conditions allow only the methods both
+  name. A pipeline without a method condition matches every method and
+  never contributes; a negated method condition ("anything but DELETE")
+  is no list an `Allow` header can carry, so its pipeline does not
+  contribute either. The result is de-duplicated, in pipeline priority
+  order, and implies no `HEAD`.
 
   A pipeline whose Implementation is a Continue never contributes: its
   match says the request goes on, not that anything answers the path. A

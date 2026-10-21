@@ -844,8 +844,9 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       changes (in words), and pipelines: every pipeline that matched, in
       evaluation order, with its steps' outcomes, and allowed_methods: the
       methods of the pipelines that end the matched set (not a continue)
-      and match the request but for their method condition, what ${allowed_methods} and req.allowed_methods read (a
-      404 pipeline answers 405 with Allow when it is not empty), and
+      and match the request but for their method condition, what
+      ${allowed_methods} and req.allowed_methods read (a 404 pipeline
+      answers 405 with Allow when it is not empty), and
       wrapper_parameters: for each matched wrapper's inner parameter, the
       wrapper, the parameter's name, required and type, the endpoint the
       request reaches (endpoint_id, endpoint_name; null when a Continue

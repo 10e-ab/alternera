@@ -326,17 +326,18 @@ goes on to the next pipeline, not that the path is served: a wrapper on
 `/any-api/v1/health`, which no endpoint serves, and a `GET` there falls
 through the wrapper to the last-resort pipeline as well. The cost falls
 on a site with an upstream, where a method-limited Continue may go on to
-the upstream: its method is not listed, and such a path's `Allow` is
-written out or its pipeline made an Upstream.
+the upstream, and a new pipeline there starts with a Continue
+(`Flow.default_implementation(:reverse)`): its method is not listed, and
+such a path's `Allow` is written out or its pipeline made an Upstream.
 
 Any other pipeline contributes when it has at least one enabled `method`
 condition, none of them negated, no body condition
 (`Matcher.body_condition?/1`: the body is not there when a head step
 reads the list), and `Matcher.matches?/2` holds for its host pattern and
-its other conditions. Its methods are the method
-conditions' values after `Matching.substitute_variables/2` with
-`Matcher.condition_variables/2`, upcased; a list value is any of them and
-two method conditions give their intersection. A pipeline without a
+its other conditions. Its methods are the method conditions' values
+after `Matching.substitute_variables/2` with
+`Matcher.condition_variables/2`, upcased; a list value is any of them
+and two method conditions give their intersection. A pipeline without a
 method condition matches every method and so never stands for a 405; a
 negated one ("not DELETE") has no `Allow` list. The result is in
 priority order without duplicates, and `HEAD` is never implied.
