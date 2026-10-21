@@ -401,7 +401,8 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   }
 
   defp evaluate_node_condition(%{"type" => "error"} = condition, subject) do
-    case {Map.get(subject, :error), Map.get(condition, "name")} do
+    # No name reads the type, as `FlowCheck` accepts it.
+    case {Map.get(subject, :error), Map.get(condition, "name", "type")} do
       {nil, _name} ->
         false
 

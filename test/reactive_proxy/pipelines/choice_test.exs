@@ -415,6 +415,13 @@ defmodule ReactiveProxy.Pipelines.ChoiceTest do
     refute Matcher.node_matches?([condition], %{error: error, vars: %{}})
   end
 
+  test "an error condition with no name reads the type" do
+    error = Error.new("teapot", "short and stout")
+    condition = %{"type" => "error", "operator" => "equals", "value" => "teapot"}
+
+    assert Matcher.node_matches?([condition], %{error: error, vars: %{}})
+  end
+
   test "response_header operators" do
     p = fn op, value ->
       pipeline(%{
