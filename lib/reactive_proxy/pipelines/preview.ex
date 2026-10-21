@@ -1683,10 +1683,11 @@ defmodule ReactiveProxy.Pipelines.Preview do
   # An answer an outer pipeline's On error gave goes out through the
   # pipelines outside that one only (`:outer` is outermost first): it and
   # the ones inside it are not on the way out, and when the outermost
-  # answered there is none.
+  # answered there is none. `handled_by` is `Runner.pipeline_id/1` of the
+  # same map, so the ids compare as they are.
   defp outside_answer(outer, %{handled_by: by, outer: [_ | _] = handlers}) do
     if Enum.any?(handlers, &(&1.pipeline_id == by)),
-      do: Enum.take_while(outer, &(to_string(Map.get(&1, :id)) != by)),
+      do: Enum.take_while(outer, &(Runner.pipeline_id(&1) != by)),
       else: outer
   end
 
