@@ -13,7 +13,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
       recorded request (`Pipelines.Matcher`), with the request body
       available to body conditions;
     * **request** — the request before and after the request phase
-      (`Pipelines.Runner.run_request/2`), the directives its Configuration
+      (`Pipelines.Runner.run_request/2`, with the path template's values
+      put on it as the cascade puts them), the directives its Configuration
       steps would set, and each step's outcome. It runs whether or not the
       pipeline matches, so a pipeline still being written shows its effect.
       A disabled step does not run in any phase and is listed as
@@ -260,7 +261,10 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
     request_body = stored_body(exchange, :request)
 
-    request = preview_request(exchange, tenant_id, request_body, inputs)
+    request =
+      exchange
+      |> preview_request(tenant_id, request_body, inputs)
+      |> with_path_params(pipeline, call)
 
     {request_result, request_handled} =
       prepared
@@ -285,12 +289,13 @@ defmodule ReactiveProxy.Pipelines.Preview do
     request_type = header(after_request.headers, "content-type")
 
     {request_body_result, shared} =
-      body(
+      request_body(
+        request_result,
         prepared,
-        :request_body,
+        exchange,
         request_body,
         request_type,
-        Map.put(body_opts, :head_unheld, request_unheld(exchange, request_body)),
+        body_opts,
         shared
       )
 
@@ -330,9 +335,8 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
     shared = with_inner_vars(shared, prepared, source, inner_vars(inputs))
     # The exchange as the response side starts, for the outer pipelines'
-    # run (`way_out/2`): an answer an outer pipeline's On error gave goes
-    # out through the pipelines outside that one only.
-    response_shared = answered_outside(shared, request_handled)
+    # run (`way_out/2`).
+    response_shared = shared
     {response, shared} = response(prepared, exchange, shared, source)
     response_type = response && header(response.after.headers, "content-type")
     response_input = response_input(exchange, source)
@@ -384,7 +388,9 @@ defmodule ReactiveProxy.Pipelines.Preview do
     response = with_response_content_type(response, new_content_type(bodies.response))
 
     {way_out, end_vars} =
-      way_out(Keyword.get(opts, :outer) || [], %{
+      (Keyword.get(opts, :outer) || [])
+      |> outside_answer(request_handled)
+      |> way_out(%{
         pipeline: pipeline,
         tenant_id: tenant_id,
         call: call,
@@ -1727,16 +1733,36 @@ defmodule ReactiveProxy.Pipelines.Preview do
 
   defp with_handled_by(stop, _handled), do: stop
 
-  # An answer an outer pipeline's On error gave: on the way out only the
-  # pipelines outside that one run their response side (`Runner`'s
-  # `answered_at`), this one and those between not.
-  defp answered_outside(shared, %{handled_by: by, outer: outer}) when outer != [] do
-    if Enum.any?(outer, &(&1.pipeline_id == by)),
-      do: %{shared | answered_at: by, answered_own: false},
-      else: shared
+  # The request body phase. A request head phase that answered or failed
+  # ends the request side: no request body step runs after it, as on
+  # traffic.
+  defp request_body(%{status: :cont}, prepared, exchange, stored, type, opts, shared) do
+    opts = Map.put(opts, :head_unheld, request_unheld(exchange, stored))
+    body(prepared, :request_body, stored, type, opts, shared)
   end
 
-  defp answered_outside(shared, _handled), do: shared
+  defp request_body(_stopped, _prepared, _exchange, _stored, _type, _opts, shared),
+    do: {nil, shared}
+
+  # An answer an outer pipeline's On error gave goes out through the
+  # pipelines outside that one only (`:outer` is outermost first): it and
+  # the ones inside it are not on the way out, and when the outermost
+  # answered there is none. `handled_by` is `Runner.pipeline_id/1` of the
+  # same map, so the ids compare as they are.
+  defp outside_answer(outer, %{handled_by: by, outer: [_ | _] = handlers}) do
+    if Enum.any?(handlers, &(&1.pipeline_id == by)),
+      do: Enum.take_while(outer, &(Runner.pipeline_id(&1) != by)),
+      else: outer
+  end
+
+  defp outside_answer(outer, _handled), do: outer
+
+  # The path values the pipeline's path template matches in the request,
+  # put on it as the cascade puts them (`Runner.put_path_params/2`), so its
+  # steps read `${path.<name>}` as on traffic. A run as a call reads its
+  # inputs instead.
+  defp with_path_params(request, _pipeline, call) when not is_nil(call), do: request
+  defp with_path_params(request, pipeline, nil), do: Runner.put_path_params(request, pipeline)
 
   # An answer on the request side is the pipeline's own: its After runs on
   # it when its Implementation made it (its own steps, a Respond among

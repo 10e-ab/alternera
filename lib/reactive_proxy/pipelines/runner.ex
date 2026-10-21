@@ -2183,12 +2183,17 @@ defmodule ReactiveProxy.Pipelines.Runner do
     Map.put(request, :pipeline_state, Map.put(state, :cascade, cascade))
   end
 
-  # The values `pipeline`'s path template matched in the request path as
-  # it stands (after an earlier pipeline's Rewrite), kept in the runner's
-  # state by pipeline (`ex.path_params`) and put on the request as
-  # `:path_params` for its own steps: the previous pipeline's do not reach
-  # this one (`Pipelines.PathParams`).
-  defp put_path_params(request, pipeline) do
+  @doc """
+  The values `pipeline`'s path template matched in the request path as
+  it stands (after an earlier pipeline's Rewrite), kept in the runner's
+  state by pipeline (`ex.path_params`) and put on the request as
+  `:path_params` for its own steps: the previous pipeline's do not reach
+  this one (`Pipelines.PathParams`). `cascade_step/2` puts them before a
+  pipeline's request side; the editor's preview, which runs one pipeline
+  with `run_request/2`, does the same.
+  """
+  @spec put_path_params(map(), map()) :: map()
+  def put_path_params(request, pipeline) do
     case PathParams.extract(pipeline, Map.get(request, :path)) do
       params when params == %{} ->
         Map.delete(request, :path_params)
