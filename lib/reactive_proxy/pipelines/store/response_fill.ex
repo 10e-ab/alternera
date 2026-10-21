@@ -158,9 +158,15 @@ defmodule ReactiveProxy.Pipelines.Store.ResponseFill do
   def finalize(nil), do: :ok
   def finalize(%__MODULE__{dropped: reason}) when is_binary(reason), do: {:bypass, reason}
 
+  # The memory claim is given back once the body is stored: the store's
+  # own limits count it from there.
   def finalize(%__MODULE__{} = fill) do
+    store_copy(fill)
+  after
     HeldBytesBudget.release(fill.claim)
+  end
 
+  defp store_copy(fill) do
     case BodyTee.finalize(fill.tee) do
       {:inline, body, _size, false} ->
         fill.fills |> Enum.map(&store_one(fill, &1, body, byte_size(body))) |> first_result()
