@@ -752,7 +752,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   # The names a step's view holds that the exchange does not yet: what the
-  # step wrote.
+  # step wrote. A name is written once (spec 063 C10): `Location.write/3`
+  # refuses a second write of a set name, so a name the exchange already
+  # holds is never an overwrite to take.
   defp new_context(ex, view) do
     known = Map.get(ex, :context) || %{}
 
@@ -3417,8 +3419,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   defp matching_catch(pipeline, error, subject) do
-    # A catch around the pivot reads its own pipeline's step outputs.
-    # and the context that pipeline sees.
+    # A catch around the pivot reads its own pipeline's step outputs and
+    # the context that pipeline sees.
     steps = subject |> Map.get(:all_steps, %{}) |> Map.get(top_scope_key(pipeline), %{})
 
     context =
