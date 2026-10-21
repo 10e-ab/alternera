@@ -1010,7 +1010,11 @@ can hold one (its **From** reads a place a step may have written a secret
 reference into) and it is larger than the cap, the call is not sent and
 the step fails `http_status` with 502, since the reference would
 otherwise reach the service unresolved. A larger body that can hold
-none is sent as it is.
+none is sent as it is. A pipeline on the call's host with body steps
+does not change this: whatever its steps do with the body (or skip, with
+body transformations off or under **Bypass**), the body that is sent is
+searched, failing the same way when it cannot be; a larger body limit on
+that pipeline raises the cap.
 
 A test or mock created from such an exchange copies the reference text
 into its condition, where it is compared literally, and matches the
