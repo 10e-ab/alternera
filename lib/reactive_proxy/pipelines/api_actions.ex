@@ -19,6 +19,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   alias Ash.Error.Action.InvalidArgument
   alias Ash.Error.Forbidden
   alias Ash.Error.Query.NotFound
+  alias ReactiveProxy.DataRedactor
   alias ReactiveProxy.MaskingAccess
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.MatchTest
@@ -29,6 +30,7 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   alias ReactiveProxy.Pipelines.PreviewUpstream
   alias ReactiveProxy.Pipelines.SavedStepOutputs
   alias ReactiveProxy.Pipelines.Step
+  alias ReactiveProxy.Pipelines.StepVars
   alias ReactiveProxy.Pipelines.Validation
   alias ReactiveProxy.Plugins
   alias ReactiveProxy.Proxy.HttpExchange
@@ -111,31 +113,36 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
           draft -> stored |> preview_pipeline(%{}, tenant_id) |> Map.merge(draft_fields(draft))
         end
 
-      outer = outer_pipelines(stored, draft, source, actor, tenant_id)
+      recorded = recorded_inputs(stored, draft, source, actor, tenant_id)
 
       if Keyword.get(opts, :outcomes_only, false),
-        do: run_outcomes(pipeline, exchange, source, outer),
+        do: run_outcomes(pipeline, exchange, source, recorded.outer),
         else:
           run_preview(pipeline, exchange, source, actor, tenant_id,
-            inputs: preview_inputs(arguments),
-            outer: outer
+            inputs: preview_inputs(arguments, recorded, actor, tenant_id),
+            outer: recorded.outer,
+            marks: recorded.marks
           )
     end
   end
 
-  # The pipelines placed before the stored one on the previewed exchange,
-  # outermost first (`PreviewInputs`' `outer`), as the editor reads them:
-  # their request-side On error takes what this one leaves unanswered and
-  # their response side runs on the way out (`Preview.run/3`'s `:outer`).
-  # A draft's priority places it, as the editor's form does. None for an
+  # What the pipelines around the stored one did on the previewed exchange
+  # (`PreviewInputs`), as the editor reads it: the variables and context
+  # they wrote, which the preview starts from; the pipelines placed before
+  # it (`outer`), whose request-side On error takes what this one leaves
+  # unanswered and whose response side runs on the way out
+  # (`Preview.run/3`'s `:outer`); and the header marks of their steps. A
+  # draft's priority places it, as the editor's form does. None for an
   # unsaved pipeline (no execution names it) or the copy of a deleted
   # exchange (its executions went with it).
-  defp outer_pipelines(nil, _draft, _source, _actor, _tenant_id), do: []
-  defp outer_pipelines(_stored, _draft, %{copy_at: _}, _actor, _tenant_id), do: []
+  defp recorded_inputs(nil, _draft, _source, _actor, _tenant_id), do: PreviewInputs.none()
 
-  defp outer_pipelines(stored, draft, source, actor, tenant_id) do
+  defp recorded_inputs(_stored, _draft, %{copy_at: _}, _actor, _tenant_id),
+    do: PreviewInputs.none()
+
+  defp recorded_inputs(stored, draft, source, actor, tenant_id) do
     priority = Map.get(draft || %{}, :priority) || stored.priority
-    PreviewInputs.load(source.id, stored.id, priority, actor, tenant_id).outer
+    PreviewInputs.load(source.id, stored.id, priority, actor, tenant_id)
   end
 
   defp draft_fields(draft) do
@@ -520,9 +527,9 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
       {:error, "Playing the step failed: #{Exception.message(error)}"}
   end
 
-  defp shown(result, source, actor, tenant_id) do
+  defp shown(result, source, actor, tenant_id, marks \\ %{}) do
     result
-    |> Preview.mask(MaskingAccess.scope(actor, tenant_id))
+    |> Preview.mask(MaskingAccess.scope(actor, tenant_id), marks)
     |> Map.put(:exchange, source)
     |> Preview.external()
   end
@@ -1022,28 +1029,78 @@ defmodule ReactiveProxy.Pipelines.ApiActions do
   defp type_of(%{type: type}), do: type
   defp type_of(_error), do: nil
 
-  # The values the preview stands in for (spec 059): `inputs`, the
-  # parameters a caller passes a pipeline another calls, and
-  # `outer_values`, what the pipelines inside a wrapper write to its
-  # inner parameters; and `context_values`, the context the pipelines
-  # around it wrote (spec 063).
-  defp preview_inputs(arguments) do
-    case {Map.get(arguments, :inputs), Map.get(arguments, :outer_values),
-          Map.get(arguments, :context_values)} do
-      {nil, nil, nil} ->
-        nil
+  # The values the preview stands in for, as the editor's preview starts
+  # from them: what the pipelines around it recorded on the exchange
+  # (`PreviewInputs.values/1`: the variables it starts with, what the
+  # pipelines inside it changed, the values they wrote to its inner
+  # parameters, and `recorded_context/3`), with what the caller passes
+  # over them, name by name: `inputs`, the parameters a caller passes a
+  # pipeline another calls (spec 059); `outer_values`, what the pipelines
+  # inside a wrapper write to its inner parameters (merged over the
+  # recorded ones, `Preview`'s `inner_vars/1`); and `context_values`, the
+  # context the pipelines around it wrote (spec 063).
+  defp preview_inputs(arguments, recorded, actor, tenant_id) do
+    context =
+      recorded
+      |> recorded_context(actor, tenant_id)
+      |> Map.merge(Map.new(Map.get(arguments, :context_values) || %{}, &by_name/1))
 
-      {call, written, context} ->
-        %{start: %{}, inner: %{}, call: call, outer_values: written, context: context}
+    recorded
+    |> PreviewInputs.values()
+    |> Map.merge(%{
+      call: Map.get(arguments, :inputs),
+      outer_values: Map.get(arguments, :outer_values),
+      context: if(context == %{}, do: nil, else: context)
+    })
+  end
+
+  defp by_name({name, value}), do: {to_string(name), value}
+
+  # The context the outer pipelines wrote on the exchange, as recorded
+  # (`PreviewInputs`' `way_in`, each step's `context`), as the editor's
+  # Context group starts from it: a value recorded whole, not redacted and
+  # shown to the actor unmasked; any other is left out.
+  defp recorded_context(%{way_in: way_in}, actor, tenant_id) do
+    written =
+      for pipeline <- way_in,
+          step <- Map.get(pipeline, :steps, []),
+          is_map(step),
+          context = Map.get(step, :context) || Map.get(step, "context"),
+          is_map(context),
+          {name, value} <- context,
+          into: %{},
+          do: {to_string(name), value}
+
+    if written == %{} do
+      %{}
+    else
+      shown = StepVars.shown(written, tenant_id, MaskingAccess.scope(actor, tenant_id))
+
+      for {name, value} <- written,
+          not match?(%{"$cut" => true}, value),
+          not redacted_name?(name, tenant_id),
+          Map.get(shown, name) == PreviewInputs.text(value),
+          into: %{},
+          do: {name, value}
     end
   end
 
+  defp redacted_name?(name, tenant_id) do
+    probe = %{name => "probe"}
+    DataRedactor.redact_headers(probe, tenant_id) != probe
+  end
+
   # A preview that raises is a failed request, not a crashed caller.
+  # `:marks`, the recorded steps' header marks (`PreviewInputs`' `marks`),
+  # go to `Preview.mask/3`, so a variable an outer pipeline wrote from a
+  # header stays masked as that header.
   defp run_preview(pipeline, exchange, source, actor, tenant_id, opts \\ []) do
+    {marks, opts} = Keyword.pop(opts, :marks, %{})
+
     {:ok,
      pipeline
      |> Preview.run(exchange, opts)
-     |> shown(source, actor, tenant_id)}
+     |> shown(source, actor, tenant_id, marks)}
   rescue
     error ->
       Logger.error(

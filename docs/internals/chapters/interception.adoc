@@ -5205,8 +5205,16 @@ site's 404) have no way out. The MCP and API preview
 (`ApiActions.preview/3`) pass `:outer` too, read with
 `PreviewInputs.load/5` for a stored pipeline at its priority (a
 draft's, when it has one); an unsaved pipeline and the copy of a deleted
-exchange have none. They pass none of `PreviewInputs`' recorded values:
-`:inputs` holds only what the caller gave.
+exchange have none. The same load gives the preview's `:inputs` as the
+editor starts them: `PreviewInputs.values/1` (`start`, and `inner` with
+the recorded inner parameter values), and as `context` the context the
+outer pipelines' request-side steps recorded (`way_in`, each step entry's
+`context`), only a value recorded whole, not redacted and shown to the
+caller unmasked, as the editor's Context group takes it. What the caller
+gives goes over them name by name: `outer_values` merged over the
+recorded inner parameter values, `context_values` over the recorded
+context; `inputs` is `call` (no recorded call's inputs are read). `marks` goes to `Preview.mask/3`, so a variable an
+outer pipeline wrote from a response header is masked as that header.
 On the request side `:outer` also takes errors: `Runner.run_request/2`
 runs no On error (the cascade's end does, `fail_cascade/3`), so
 `request_on_error/3` calls `Runner.handle_error/5` with this pipeline

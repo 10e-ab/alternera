@@ -4,7 +4,9 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPreviewOuterTest do
   preview) of a pipeline nested in a cascade runs with the pipelines
   placed before it on the exchange (`PreviewInputs`' `outer`), as the
   editor's preview does: their response side runs on the way out, and
-  their On error takes what this pipeline's own leaves unanswered.
+  their On error takes what this pipeline's own leaves unanswered; and
+  it starts from the variables and context they recorded on the exchange,
+  with what the caller passes over them.
   """
   use ReactiveProxy.DataCase, async: true
 
@@ -75,7 +77,15 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPreviewOuterTest do
 
     own = nested(tenant, 50, %{implementation: [@answer]})
 
-    execution(tenant, exchange, outer, 0)
+    execution(tenant, exchange, outer, 0, [
+      %{
+        "path" => "before/0",
+        "outcome" => "applied",
+        "vars" => %{"request_id" => "r-1"},
+        "context" => %{"label" => "acme"}
+      }
+    ])
+
     execution(tenant, exchange, own, 1)
 
     {:ok, exchange: exchange, own: own, outer: outer, context: %{actor: actor, tenant: tenant.id}}
@@ -106,14 +116,31 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPreviewOuterTest do
     |> Ash.create!(tenant: tenant.id)
   end
 
-  defp execution(tenant, exchange, pipeline, order) do
+  defp execution(tenant, exchange, pipeline, order, steps \\ []) do
     PipelineFactory.insert_pipeline_execution(%{
       tenant_id: tenant.id,
       pipeline_id: pipeline.id,
       exchange_id: exchange.id,
-      summary: %{"format" => 2, "pipeline_order" => order, "steps" => []}
+      summary: %{"format" => 2, "pipeline_order" => order, "steps" => steps}
     })
   end
+
+  # Continue, then an After step that puts `value` on the response as
+  # `x-seen`.
+  defp seeing(value) do
+    %{
+      implementation: [@continue],
+      after: [
+        %{
+          "id" => "seen",
+          "plugin" => "rewrite",
+          "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"x-seen" => value}}]}
+        }
+      ]
+    }
+  end
+
+  defp seen(result), do: get_in(result, ["response", "after", "headers", "x-seen"])
 
   defp preview(ctx, arguments \\ %{}) do
     assert {:ok, result} =
@@ -136,5 +163,28 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPreviewOuterTest do
     assert [%{"pipeline_id" => outer_id}] = result["outer_on_error"]
     assert outer_id == ctx.outer.id
     assert Jason.encode!(result) =~ "outer handled"
+  end
+
+  test "an After step reads the variable an outer pipeline recorded", ctx do
+    assert ctx |> preview(seeing("[${var.request_id}]")) |> seen() == "[r-1]"
+  end
+
+  test "a step reads the context an outer pipeline recorded", ctx do
+    assert ctx |> preview(seeing("[${context.label}]")) |> seen() == "[acme]"
+  end
+
+  test "a context value the caller passes replaces the recorded one", ctx do
+    arguments = Map.put(seeing("[${context.label}]"), :context_values, %{"label" => "given"})
+
+    assert ctx |> preview(arguments) |> seen() == "[given]"
+  end
+
+  test "an unsaved pipeline starts from no recorded value", ctx do
+    assert {:ok, result} =
+             seeing("[${var.request_id}]")
+             |> Map.merge(%{host_pattern: "outer.example.test", exchange_id: ctx.exchange.id})
+             |> ApiActions.preview(ctx.context)
+
+    assert result |> Jason.encode!() |> Jason.decode!() |> seen() == "[]"
   end
 end

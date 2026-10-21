@@ -646,7 +646,10 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       before it on the exchange, as the editor's preview does: their On
       error takes a request-side error this one leaves unanswered
       (outer_on_error), and their response side runs on the way out
-      (way_out).
+      (way_out). It starts from what the pipelines around it recorded on
+      the exchange: their variables, the values written to its inner
+      parameters and the context; outer_values and context_values
+      replace a recorded value of the same name.
       The same as POST /tenants/:tenant_id/pipelines/preview.
       """
 
