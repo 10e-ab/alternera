@@ -4191,6 +4191,14 @@ exchange, placed by priority as for the
 The [Values](#outputs) show the variables after them. A preview run as
 a call has no way out: the caller gets the result.
 
+An error no try caught on the request goes to [On error](#on-error) as
+on traffic: this pipeline's own first, then that of the pipelines
+outside it that wrap it, inner to outer, so an API's own error branch
+and a shared error answer further out show in the preview as they
+answer live. **On error of the pipelines outside** lists what each of
+them did, and the request's answer names the one that answered. On the
+way out only the pipelines outside that one run their response side.
+
 ### Steps
 
 The editor shows four sections top to bottom, **Before**,

@@ -761,6 +761,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         stop={Map.get(@result, :request_stop)}
         outcomes={@result.request_outcomes ++ body_outcomes(@result.bodies.request)}
         way_out={way_out_count(@result)}
+        handlers={Map.get(@result, :outer_on_error, [])}
       />
       <.stop
         :if={@result.response}
@@ -872,6 +873,39 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
             <.step_output step_id={step.step_id} saved={step.saved_output} viewer={@viewer} />
           </:step_controls>
         </PipelineExecutionComponents.step_outcomes>
+      </.section>
+
+      <.section
+        :if={Map.get(@result, :outer_on_error, []) != []}
+        id="pipeline-preview-outer-on-error-section"
+        title="On error of the pipelines outside"
+        remember="outer_on_error"
+      >
+        <:summary>
+          <PipelineExecutionComponents.outcome_counts
+            id="pipeline-preview-outer-on-error-section-counts"
+            steps={Enum.flat_map(@result.outer_on_error, & &1.outcomes)}
+          />
+        </:summary>
+        <p class="text-xs text-gray-500 dark:text-gray-300">
+          What this pipeline's own On error left unanswered on the request went on to the On error
+          of the pipelines outside it, inner to outer, as on live traffic.
+        </p>
+        <div
+          :for={{handler, index} <- Enum.with_index(@result.outer_on_error)}
+          id={"pipeline-preview-outer-on-error-#{index}"}
+          data-pipeline-id={handler.pipeline_id}
+          class="mt-2"
+        >
+          <p class="text-xs font-medium text-gray-700 dark:text-gray-200">
+            {handler.name || handler.pipeline_id} · On error
+          </p>
+          <PipelineExecutionComponents.step_outcomes
+            id={"pipeline-preview-outer-on-error-#{index}-steps"}
+            steps={handler.outcomes}
+            proxy_user_names={@proxy_user_names}
+          />
+        </div>
       </.section>
 
       <.upstream
@@ -1360,13 +1394,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :outcomes, :list, default: []
   attr :way_out, :integer, default: 0, doc: "how many pipelines the answer goes back out through"
 
+  attr :handlers, :list,
+    default: [],
+    doc: "the outer pipelines' On error that ran on the request (`Preview`'s `outer_on_error`)"
+
   defp stop(assigns) do
     responder =
       Enum.find(Enum.reverse(assigns.outcomes || []), &(Map.get(&1, :outcome) == :responded))
 
     assigns =
       assigns
-      |> assign(:responder, responder && Map.get(responder, :id))
+      |> assign(
+        :responder,
+        answered_by(assigns.stop, assigns.handlers) ||
+          (responder && "step #{Map.get(responder, :id)}")
+      )
       |> assign(:answered_in, answered_in(assigns.phase, responder))
 
     ~H"""
@@ -1378,7 +1420,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
       size={:sm}
     >
       <:title>
-        {answered_title(@answered_in, @phase)}{if @responder, do: " by step #{@responder}", else: ""}: {answer_status(
+        {answered_title(@answered_in, @phase)}{if @responder, do: " by #{@responder}", else: ""}: {answer_status(
           @stop.answer
         )}
       </:title>
@@ -1397,6 +1439,18 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     </.callout>
     """
   end
+
+  # An outer pipeline whose On error answered, by name (`Preview`'s
+  # `outer_on_error`); this pipeline's own answers through one of its
+  # steps, which the outcomes name.
+  defp answered_by(%{handled_by: id}, handlers) when is_binary(id) do
+    case Enum.find(handlers, &(&1.pipeline_id == id)) do
+      %{name: name} when is_binary(name) -> "the On error of #{name}"
+      _own -> nil
+    end
+  end
+
+  defp answered_by(_stop, _handlers), do: nil
 
   # Where on the request side the answer came from, by the answering step's
   # path: Before (`on_receive` in the shape before the sections) answers
