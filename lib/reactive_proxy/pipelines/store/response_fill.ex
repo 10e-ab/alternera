@@ -159,7 +159,9 @@ defmodule ReactiveProxy.Pipelines.Store.ResponseFill do
   def finalize(%__MODULE__{dropped: reason}) when is_binary(reason), do: {:bypass, reason}
 
   # The memory claim is given back once the body is stored: the store's
-  # own limits count it from there.
+  # own limits count it from there. It is given back in `after` so that a
+  # store that raises (a crashed writer, an unreadable spill file) never
+  # leaves the instance's held-bytes budget short until the process dies.
   def finalize(%__MODULE__{} = fill) do
     store_copy(fill)
   after
