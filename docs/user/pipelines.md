@@ -1798,7 +1798,11 @@ holds none, so a request script that sets a header from `req.headers`
 does not hold or delay the request. A response script that names
 `req.body` has the request body kept until the response. When the text
 uses `req` or `res` in a way that cannot be followed (`local r = req`,
-`req[name]`) the step holds every body its section allows. Under the
+`req[name]`) the step holds every body its section allows. A `local`,
+a function parameter or a loop variable you name `req` or `res` is your
+own variable, not the exchange's: `local res = err.response` and then
+`res.body` in an On error script reads the failed call's response and
+holds no body. Under the
 code, **Reads** says what the step reads: `req.headers, res.body`, or
 "anything" for one that cannot be followed. The step outputs it names
 (`steps.langs.body`, `steps["langs"].status`) are read the same way, so
@@ -2297,7 +2301,8 @@ gone in the next. A call has limits:
 - **Time**: the step's [timeout](#timeouts-and-the-deadline) (10
   seconds unless set), or the pipeline's budget left when that is less.
   A script still running then is stopped.
-- **Memory**: sixteen machine words per byte of the bodies it gets, at least
+- **Memory**: sixteen machine words per byte of what it gets (the bodies,
+  the variables, the earlier steps' outputs and the inputs), at least
   128 MiB, for everything the call holds. A single string operation
   (`string.rep`, `table.concat`, `string.format`, `string.gsub`,
   `json.encode`, `xml.encode`) that would build a string larger than a quarter of that

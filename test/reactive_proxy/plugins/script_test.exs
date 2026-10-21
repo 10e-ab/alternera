@@ -727,6 +727,69 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
       assert result("return tostring(rawget(_G, 'eprint') == nil)") == "true"
     end
 
+    test "string.gmatch iterates matches; Luerl's own refuses every call" do
+      # A set with ^, an escaped -, a class, captures, positions and
+      # empty matches, as Lua 5.4 gives them.
+      assert encode(
+               ~s|(function() local t = {} for w in string.gmatch("a-b/c", "[^-/]+") do t[#t + 1] = w end return t end)()|
+             ) ==
+               ~s(["a","b","c"])
+
+      assert encode(
+               ~s|(function() local t = {} for w in ("2026-10-21"):gmatch("[^%-]+") do t[#t + 1] = w end return t end)()|
+             ) ==
+               ~s(["2026","10","21"])
+
+      assert encode(
+               ~s|(function() local t = {} for k, v in string.gmatch("a=1, b=2", "(%w+)=(%w+)") do t[#t + 1] = k .. v end return t end)()|
+             ) ==
+               ~s(["a1","b2"])
+
+      assert encode(
+               ~s|(function() local t = {} for p in string.gmatch("abc", "()b") do t[#t + 1] = p end return t end)()|
+             ) ==
+               ~s([2])
+
+      assert encode(
+               ~s|(function() local t = {} for w in string.gmatch("a,,b", "[^,]*") do t[#t + 1] = w end return t end)()|
+             ) ==
+               ~s(["a","","b"])
+
+      assert encode(
+               ~s|(function() local t = {} for w in string.gmatch("^a^b", "^%a") do t[#t + 1] = w end return t end)()|
+             ) ==
+               ~s(["^a","^b"])
+
+      assert {:error, :script_error, "line 1: bad argument" <> _} =
+               capture(fn -> run("return string.gmatch({}, 'a')") end)
+    end
+
+    test "a local function can call itself" do
+      # Luerl compiles `local function f` as two `local f`s, the body
+      # seeing the first, nil one; `Lua.prepare/1` compiles it as Lua does.
+      assert encode(
+               """
+               (function()
+                 local function depth(v)
+                   if type(v) ~= "table" then return 0 end
+                   local deepest = 0
+                   for _, child in pairs(v) do
+                     deepest = math.max(deepest, depth(child))
+                   end
+                   return deepest + 1
+                 end
+                 return depth(payload)
+               end)()
+               """,
+               ~s({"a": {"b": {"c": 1}}, "d": [1]})
+             ) == "3"
+
+      assert result(
+               "local function f(n) if n > 0 then return f(n - 1) end return 'done' end return f(3)"
+             ) ==
+               "done"
+    end
+
     test "what is left is the safe library" do
       assert encode("arr(string.upper('a'), math.floor(2.5), table.concat({1, 2}, '-'))") ==
                ~s(["A",2,"1-2"])
@@ -864,6 +927,24 @@ defmodule ReactiveProxy.Plugins.ScriptTest do
                res: %{body: "de"},
                vars: %{"big" => String.duplicate("x", 1_000), "n" => 1}
              }) == 3 + 2 + 1_000 + :erlang.external_size(1)
+
+      # The step outputs, input and context a call gets count too: a
+      # script that decodes a large earlier step's output is sized to it.
+      big = String.duplicate("y", 800_000)
+
+      assert Sandbox.input_bytes(%{
+               req: %{body: nil},
+               res: nil,
+               vars: %{},
+               steps: %{"lookup" => %{"body" => big, "status" => 200}},
+               input: %{"id" => "abc"},
+               context: %{"request_id" => "r1"}
+             }) == 800_000 + :erlang.external_size(200) + 3 + 2
+
+      assert Sandbox.max_heap_words(
+               Sandbox.input_bytes(%{steps: %{"s" => %{"body" => big <> big <> big}}})
+             ) ==
+               2_400_000 * 16
 
       assert Sandbox.max_heap_words(0) == 16 * 1024 * 1024
       assert Sandbox.max_heap_words(2_000_000) == 32_000_000

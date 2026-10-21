@@ -2220,8 +2220,11 @@ whose text is over 65,536 bytes, the variable floor, becomes
 `%{"$cut" => true, "bytes" => n, "head" => …}`, which `StepVars.shown/4`
 reads as its head and its size. A value any tenant may hold is recorded
 whole; only a body-sized one is cut.
-The Script sandbox sizes its memory limit from the bodies and the
-variables a call gets (`Sandbox.input_bytes/1`).
+The Script sandbox sizes its memory limit from the bodies, the
+variables, the step outputs, `input` and `context` a call gets
+(`Sandbox.input_bytes/1`): `Script.Lua.run/3` turns every step output in
+the view into Lua tables in the call process, read by the script or not,
+so all of them count, not only those the source names.
 
 A plugin opts in with `exchange?/1` (the default, from `use
 ReactiveProxy.Plugin`, is false): `Runner.prepare_with/5` stores it, and
@@ -4597,8 +4600,8 @@ A Script step is `{"direction", "language": "lua", "source", "mode",
 "target"}`; the source is at most 64 KiB and `target` a
 `Plugins.Location`, the direction's whole body when absent, refused when
 the direction may not write it. `Plugins.Script.Settings.init/1` parses
-the source with `:luerl_comp.string/2` and refuses a syntax error with
-its line, and returns `%{direction, source, hash, target, reads}`, the
+the source with `Script.Lua.check/1` (the compile `prepare/1` uses) and
+refuses a syntax error with its line, and returns `%{direction, source, hash, target, reads}`, the
 hash being the source's SHA-256 and `reads` `Script.Reads.analyse/1` of
 the source: plain data, no Luerl state.
 
@@ -4612,7 +4615,13 @@ the name `vars` records `vars`. Any other use of `req` or `res` (a
 the script declares) and any use of `_G`, `_ENV`, `rawget`, `rawset`,
 `rawequal`, `load`, `loadstring`, `dofile`, `require`, `getfenv`,
 `setfenv` or `debug` makes the result `unknown: true`, as does a source
-that does not parse. `requirements/1` names the side's body phase when
+that does not parse. The walk follows Lua's scopes (`walk_block/3`): a
+`local`, a function parameter or a loop variable with one of those names
+(or `steps`, `vars`, `input`, `context`) is the script's own variable
+from its declaration to the end of its block, so `local call, res =
+err.request, err.response` followed by `res.body` records nothing and
+leaves an On error script a head step; `local req = req` still reads
+the global in its value and is `unknown`. `requirements/1` names the side's body phase when
 `Reads.reads_body?/2` says the script reads its own side's body (an
 `unknown` result reads every body) or the target is that body, and the
 side's head phase otherwise; `keeps_request_body?/1` is true for a
@@ -4656,7 +4665,12 @@ own, which writes to the node's standard output), `debug`,
 `collectgarbage` and `string.dump` set to nil (`Script.Lua.removed_globals/0`;
 `string.dump` goes with the `string` table every string's metatable
 points at); `string.rep`, `string.format`, `string.gsub` and
-`table.concat` replaced by `Script.Limits`; the helpers `obj`, `arr`,
+`table.concat` replaced by `Script.Limits`; `string.gmatch` replaced by
+`Script.Lua.lua_gmatch/2` (Luerl 1.5.1's raises "bad argument" for every
+call; this one iterates over `:luerl_lib_string.find/3`, keeping its
+position under a private key per iterator, skipping an empty match where
+the previous one ended and taking a leading `^` as a plain character, as
+Lua 5.4 does); the helpers `obj`, `arr`,
 `map`, `merge` (a new object from its arguments in key order, objects
 under one key merged deep, `@order` written for it as `obj` writes it),
 `blank` and `omit_blank` (a blank value becomes the `omit` marker, a
@@ -4670,7 +4684,15 @@ which `call/5` and the record calls return as `{:error, {:script_fail,
 turns into the step's `{:error, type, message}` or `{:error, type,
 message, status}`; a record script's keeps its type and message only)
 and `stream` (it does nothing: the line is read from the text,
-`Reads.stream/1`), and the `json` and `xml` tables; and the chunk loaded. A Luerl state is an
+`Reads.stream/1`), and the `json` and `xml` tables; and the chunk loaded. The chunk is
+compiled by `compile/1`, not `:luerl.load/2`: Luerl 1.5.1's normaliser
+turns `local function f() … end` into `local f = nil; local f =
+function() … end`, whose body sees the first, nil `f`, so a recursive
+local function fails with "attempt to call a nil value". `compile/1`
+parses (`:luerl_comp.string/2` with `to_parse`), rewrites each such
+statement to Lua's own meaning, `local f; f = function() … end`
+(`local_functions/1`), compiles the tree with `:luerl_comp.chunk/2` and
+loads it with `:luerl_emul.load_chunk/2`. A Luerl state is an
 immutable term. Every call runs on the prepared one and drops what it
 leaves, so a global one call sets is not there for the next, and one
 tenant's data is never in another's state.

@@ -41,7 +41,6 @@ defmodule ReactiveProxy.Plugins.Script.ReadsTest do
           "local k = 'body' return req[k]",
           "return f(req)",
           "return req",
-          "local req = {} return req.body",
           "return _G.req.body",
           "return _ENV['req'].body",
           "return rawget(_G, 'req')",
@@ -51,6 +50,53 @@ defmodule ReactiveProxy.Plugins.Script.ReadsTest do
         ] do
       assert %{unknown: true} = fields(source), source
     end
+  end
+
+  test "a local, parameter or loop variable named like a global shadows it" do
+    # An On error script reading the failed call's response by the name
+    # `res` reads no body of the exchange, so it is no body step.
+    assert fields("""
+           local call, res = err.request, err.response
+           if res.body.error then return call.url end
+           """) == %{fields: [], unknown: false}
+
+    refute Reads.reads_body?(fields("local res = err.response return res.body"), "res")
+    assert fields("local req = {} return req.body") == %{fields: [], unknown: false}
+
+    assert fields("local function f(req) return req.body end return f(1)") == %{
+             fields: [],
+             unknown: false
+           }
+
+    assert fields("for _, res in ipairs(x) do local y = res.body end") == %{
+             fields: [],
+             unknown: false
+           }
+
+    assert fields("for res = 1, 2 do local y = res end") == %{fields: [], unknown: false}
+    assert fields("repeat local res = 1 until res.body") == %{fields: [], unknown: false}
+    assert fields("local steps = {} return steps.a.b") == %{fields: [], unknown: false}
+
+    # The value is read before the local exists, and the local ends with
+    # its block.
+    assert %{unknown: true} = fields("local req = req return req.body")
+
+    assert fields("do local res = 1 end return res.body") == %{
+             fields: ["res.body"],
+             unknown: false
+           }
+
+    assert fields("if x then local res = err.response end return res.status") ==
+             %{fields: ["res.status"], unknown: false}
+
+    assert fields("local function f(res) return res.body end return f(res.headers)") ==
+             %{fields: ["res.headers"], unknown: false}
+
+    assert fields("local function f() local res = 1 end return res.body") ==
+             %{fields: ["res.body"], unknown: false}
+
+    assert fields("local x = function(req) return req end return steps.a.b") ==
+             %{fields: ["steps.a.b"], unknown: false}
   end
 
   test "reads_body?/2 and describe/1" do
