@@ -350,7 +350,8 @@ defmodule ReactiveProxy.Pipelines.RunnerStepOutputsTest do
       {request, _a, true} = Runner.cascade_step(a, @request)
       {request, _c, true} = Runner.cascade_step(c, request)
 
-      assert request.pipeline_vars["a_seen"] == "from A"
+      # A's variables are its own (spec 063 S3): put away while C runs.
+      assert Runner.exchange(request).var_scopes["A"]["a_seen"] == "from A"
       assert request.pipeline_vars["c_before"] == "nil"
       assert request.pipeline_vars["c_after"] == "from C"
 

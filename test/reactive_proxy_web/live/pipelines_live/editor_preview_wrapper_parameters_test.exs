@@ -50,9 +50,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
         after: [
           script("health-header", "return input.health", %{
             "target" => %{"in" => "response_headers", "name" => "x-health"}
-          }),
-          script("visit", "return vars.visit", %{
-            "target" => %{"in" => "response_headers", "name" => "x-visit"}
           })
         ],
         source_exchange_id: exchange.id
@@ -138,7 +135,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
   test "the inner group lists the inner parameter by its name, not the reserved key", ctx do
     view = open(ctx)
 
-    assert has_element?(view, "#pipeline-preview-input-inner-visit-value[value='v-1']")
+    # The endpoint's own variable is its own (spec 063 S3, E9): never an input.
+    refute has_element?(view, "#pipeline-preview-input-inner-visit")
     assert has_element?(view, "#pipeline-preview-input-inner-outer-health-value[value='up']")
     assert has_element?(view, "#pipeline-preview-input-inner-outer-health", "outer.health")
     refute has_element?(view, "[id*='@wrapper']")
@@ -173,8 +171,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
   test "Reads variables names the variable read, never the reserved key", ctx do
     view = open(ctx)
 
-    assert has_element?(view, "#pipeline-var-read-visit[data-unset='false']")
     refute has_element?(view, "[id='pipeline-var-read-@wrapper']")
+    refute has_element?(view, "[id='pipeline-var-read-@outer']")
   end
 
   test "the Response section's outputs list what the exchange ends with", ctx do
@@ -188,7 +186,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
            )
 
     assert has_element?(view, "#pipeline-preview-output-outer-health", "up")
-    assert has_element?(view, "#pipeline-preview-output-var-visit[data-written='false']", "v-1")
     # The recording ended the same way: nothing differs.
     refute has_element?(view, "#pipeline-preview-outputs-content [data-differs='true']")
     refute render(view) =~ "@wrapper"
@@ -201,20 +198,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
              view,
              "#pipeline-preview-output-outer-health[data-written='true']",
              "up"
-           )
-
-    # The recording ended with the inner pipeline's variable too, which
-    # this pipeline alone does not set.
-    assert has_element?(
-             view,
-             "#pipeline-preview-output-var-visit[data-differs='true'] [data-column='recorded']",
-             "v-1"
-           )
-
-    assert has_element?(
-             view,
-             "#pipeline-preview-output-var-visit [data-column='preview']",
-             "not set"
            )
   end
 
@@ -241,7 +224,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
 
     assert has_element?(
              view,
-             "#pipeline-preview-input-inner-visit [data-by='#{ctx.endpoint.name}']",
+             "#pipeline-preview-input-inner-outer-health [data-by='#{ctx.endpoint.name}']",
              "set by"
            )
 

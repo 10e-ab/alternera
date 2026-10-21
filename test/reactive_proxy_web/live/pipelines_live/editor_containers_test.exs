@@ -40,7 +40,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
           name: "Containers #{System.unique_integer([:positive])}",
           host_pattern: "containers.example.com",
           priority: 50,
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+          # Writes the variable the tests' conditions read: a pipeline's
+          # variables are its own, so the save refuses a read of one no
+          # step of it writes (spec 063 S3).
+          on_error: [
+            %{
+              "id" => "set-kind",
+              "plugin" => "script",
+              "settings" => %{
+                "language" => "lua",
+                "source" => ~s|return {tier = "a"}|,
+                "target" => %{"in" => "vars", "name" => "kind"}
+              }
+            }
+          ]
         },
         authorize?: false,
         tenant: tenant.id
@@ -417,7 +431,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorContainersTest do
       |> element("#pipeline-condition-#{key}-name")
       |> render_change(%{
         "_target" => ["condition", key, "name"],
-        "condition" => %{key => %{"name" => "x"}}
+        "condition" => %{key => %{"name" => "kind"}}
       })
 
       save(view, pipeline)

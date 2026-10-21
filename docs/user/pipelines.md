@@ -629,11 +629,11 @@ then outward, pipeline by pipeline:
   response sides of the pipelines outside it run on the answer (never
   its own);
 - an On error that finishes without answering passes the same error to
-  the next outer pipeline's, together with the variables it wrote, so an
-  inner pipeline can work out part of the answer (its own status or
-  codes) and leave the rest to a shared On error further out; a
-  [inner parameter](#inner-parameters) the outer pipeline declares
-  makes that hand-over explicit;
+  the next outer pipeline's. Each reads its own pipeline's variables, so
+  an inner pipeline that works out part of the answer (its own status or
+  codes) and leaves the rest to a shared On error further out hands it
+  over in an [inner parameter](#inner-parameters) the outer pipeline
+  declares;
 - an On error that fails passes its own error on, with the one it was
   handling as `${error.cause.type}` (`err.cause` in a script, and an
   error condition `{"name": "cause", "path": "type"}` in a branch).
@@ -768,7 +768,7 @@ needs one, a name or a JSON path:
 | Query parameter | a parameter of the request's query, by name; without a name, all of them | `{"in": "query", "name": "page"}` |
 | Request header, Response header | a header, by name, whatever its case; without a name, all of them | `{"in": "request_headers", "name": "X-User-Id"}` |
 | Request body, Response body | the whole body, or the JSON value at a path such as `user.id` | `{"in": "response_body", "path": "user.id"}` |
-| Variable | a variable of the exchange, by name, with an optional `path` inside it | `{"in": "vars", "name": "order", "path": "items"}` |
+| Variable | a variable of this pipeline, by name, with an optional `path` inside it | `{"in": "vars", "name": "order", "path": "items"}` |
 | Response status | the response's status code, a number of 100 to 599 | `{"in": "response_status"}` |
 | Error | in a catch or On error, the error handled: `type`, `message`, `status`, `step_id` or `attempt`; read only | `{"in": "error", "name": "type"}` |
 | Step output | an earlier step's [output](#step-outputs), with an optional `key` or `path`; read only | `{"in": "steps", "id": "langs", "output": "headers", "key": "etag"}` |
@@ -806,12 +806,20 @@ written status that would turn a response with a body into one without
 (1xx, 204, 304), or the reverse, is not applied: the upstream's status is
 kept and a warning logged.
 
-A **variable** carries a value from one step to a later one for one
-exchange: set on the request, it is read on the response, by later
-steps of the same pipeline and of pipelines that run after it. It holds
+A **variable** carries a value from one step to a later one of the
+same pipeline, for one exchange: set on the request, it is read on the
+response. Each pipeline has its own variables: another pipeline on the
+same exchange may use the same name for a value of its own, and never
+reads this one. A pipeline another calls starts each call with none, and
+the caller's are as they were when the call returns. To give a value to
+another pipeline, use [context](#context) (from a wrapper to the
+pipelines inside it), an [inner parameter](#inner-parameters) (from the
+pipelines inside back to their wrapper) or a call's
+[inputs and result](#inputs-and-the-result). A save refuses a step that
+reads a variable no step of its pipeline writes, naming it. It holds
 any JSON value, as large as the tenant's **Body inspection cap**
 ([tenant settings](tenant-settings.md)) as JSON, but never less than
-64 KiB, so a variable can hold a request or response body. An exchange
+64 KiB, so a variable can hold a request or response body. A pipeline
 holds at most 64 of them; a step that would go over either limit fails.
 The [Executions](#executions) tab records a value of up to 64 KiB whole,
 and of a larger one its first 64 KiB, marked "(cut, N bytes)" with its
@@ -1772,7 +1780,7 @@ globals:
 |--------|---------------|
 | `req` | The request: `req.headers` (values by name, names in lower case; a header sent twice as its values joined with `, `), `req.query` (parameters by name, joined the same way), `req.body` and `req.content_type`; and what a template reads of it: `req.path` (`${path}`, without the query), `req.method` (`${method}`), `req.request_id` (`${request_id}`), `req.timestamp` (`${timestamp}`, Unix seconds, a number), `req.client_ip` (`${client_ip}`), `req.path_params` (the values of the pipeline's [path template](#path-templates) by name, `${path.<name>}`; an empty table without one) and `req.allowed_methods` (a list, `${allowed_methods}`: see [Answering 405](#answering-405-when-the-path-takes-another-method)). On a response step, the request as it was forwarded |
 | `res` | On a response step, the response: `res.headers`, `res.body` and `res.content_type`. `nil` on a request step |
-| `vars` | The exchange's [variables](#sources-targets-and-variables), by name |
+| `vars` | This pipeline's [variables](#sources-targets-and-variables), by name |
 | `context` | The [context](#context) the pipelines around this one (and this one) wrote, by name; a copy |
 | `steps` | The [outputs](#step-outputs) of the earlier steps of the pipeline, read only: `steps["item"].body` (a table when the body is JSON), `.status`, `.headers["etag"]`, `.outputs.ids`; `steps.ghost` is `nil` for a step that did not run, and writing to `steps` stops the script |
 | `tenant.var("NAME")`, `tenant.secret("NAME")` | The tenant's [variables](#tenant-variables-and-secrets): a plain one's value, and a secret one's reference text `{{secret.NAME}}`, which the proxy resolves where it sends a request; a name it does not define, or one of the other kind, stops the script and fails the step with `unresolved_variable` |
@@ -2372,10 +2380,13 @@ id, as a [Call pipeline](#the-call-pipeline-plugin) step would: its
 Before, own Implementation steps and After, on the side the script's
 step stands on.
 It runs on the exchange as the step started it, plus what earlier calls
-in the same script wrote, not on the script's own changes to `req`,
-`res` or `vars`; afterwards the script reads what the call left, and
-what the called pipeline wrote stays on the exchange whatever the script
-returns.
+in the same script wrote, not on the script's own changes to `req` or
+`res`; afterwards the script reads `req` and `res` as the call left
+them, and what the called pipeline wrote to them stays on the exchange
+whatever the script returns. The called pipeline's variables are its
+own: each call starts with none, and the script's `vars` are the same
+after the call as before it. What the called pipeline works out comes
+back as its result.
 
 ```lua
 pipeline.call("tax")
@@ -2867,7 +2878,11 @@ current exchange:
 It runs the called pipeline's Before, its Implementation's own steps and
 its After, in that order, on the side the Call step stands on (from a
 catch or On error, the side of the error), on the message as it stands;
-what the called pipeline writes is there for the steps after the call.
+what the called pipeline writes to the request or the response is there
+for the steps after the call. Its variables are its own: each call
+starts with none, and the caller's are as they were when it returns.
+What the called pipeline works out comes back as its
+[result](#inputs-and-the-result).
 A Continue or Upstream in the called pipeline's Implementation is
 skipped: a call runs a pipeline's steps, it does not hand the request
 on. So a pipeline that matches traffic with a pivot can be called too.
@@ -4395,13 +4410,12 @@ reads and writes no body is marked **runs on the head**: it runs before
 the body arrives and holds nothing. The preview's step rows carry the
 same marks, though the preview itself always holds the body.
 
-Above the sections, **Reads variables** lists the exchange variables the
-steps read: `vars.name` and `vars["name"]` in a script, `${var.name}` in
-a template. These are what the pipeline counts on other pipelines to
-set. A name that nothing sets is marked **not set anywhere**: no step of
-this pipeline writes it, no step of the tenant's other pipelines does,
-and the previewed exchange did not record it. A name built while the
-script runs (`vars[k]`) is not found. Beside it, **Reads step outputs**
+Above the sections, **Reads variables** lists the variables the steps
+read: `vars.name` and `vars["name"]` in a script (not in a comment),
+`${var.name}` in a template, a variable as a From and a Variable
+condition. A name no step of this pipeline writes is marked **not
+written here**, and the save refuses it: a pipeline's variables are its
+own. A name built while the script runs (`vars[k]`) is not found. Beside it, **Reads step outputs**
 lists the [step outputs](#step-outputs) the steps read, as `id.output`,
 and **any step** when a script picks the step while it runs.
 

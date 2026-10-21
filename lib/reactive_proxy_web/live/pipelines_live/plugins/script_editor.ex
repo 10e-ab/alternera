@@ -561,7 +561,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.ScriptEditor do
             (a string, or nil when it is not held) and <code class="font-mono">content_type</code>;
             <code class="font-mono">req.query</code>
             has the query parameters. <code class="font-mono">vars</code>
-            holds the exchange's variables.
+            holds this pipeline's variables.
           </p>
           <p>
             What it returns goes where the <strong>Result</strong>

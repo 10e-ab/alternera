@@ -429,8 +429,10 @@ defmodule ReactiveProxy.Pipelines.RunnerCallInputsTest do
         "settings" => %{
           "language" => "lua",
           "source" =>
-            ~s|return (vars.log or "") .. ((steps["mark"] and steps["mark"].body) and "seen" or "fresh") .. ","|,
-          "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "log"}}]
+            ~s|return (req.headers["x-log"] or "") .. ((steps["mark"] and steps["mark"].body) and "seen" or "fresh") .. ","|,
+          "targets" => [
+            %{"output" => "body", "to" => %{"in" => "request_headers", "name" => "X-Log"}}
+          ]
         }
       }
 
@@ -441,7 +443,7 @@ defmodule ReactiveProxy.Pipelines.RunnerCallInputsTest do
         "plugin" => "script",
         "settings" => %{
           "language" => "lua",
-          "source" => ~s|pipeline.call("part") pipeline.call("part") return vars.log|,
+          "source" => ~s|pipeline.call("part") pipeline.call("part") return req.headers["x-log"]|,
           "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "out"}}]
         }
       }

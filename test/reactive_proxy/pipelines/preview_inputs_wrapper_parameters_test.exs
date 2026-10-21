@@ -3,8 +3,10 @@ defmodule ReactiveProxy.Pipelines.PreviewInputsWrapperParametersTest do
   `PreviewInputs` and `VarRefs` with the values the pipelines inside a
   wrapper wrote to its inner parameters (spec 059 FR-027, Q10), held in
   the variables under `Location.outer_key/0`: never listed or read as a
-  variable; in the inner group one input per value, `wrapper.<name>`, put
-  back under the key by `values/2`, an edit included.
+  variable; in the inner group one input per value, `outer.<name>`, put
+  back under the key by `values/2`, an edit included. The inner
+  pipeline's own variables (`visit`) are its own (spec 063 S3, E9): never
+  an input.
   """
   use ExUnit.Case, async: true
 
@@ -45,7 +47,7 @@ defmodule ReactiveProxy.Pipelines.PreviewInputsWrapperParametersTest do
   test "the inner group lists each written value as wrapper.<name>" do
     inputs = PreviewInputs.of_executions(cascade(), "own", 50)
 
-    assert Enum.map(inputs.inner, & &1.name) == ["visit", "outer.health", "outer.region"]
+    assert Enum.map(inputs.inner, & &1.name) == ["outer.health", "outer.region"]
     refute Enum.any?(inputs.inner ++ inputs.start, &(&1.name == @key))
 
     assert %{outer: "region", value: %{"name" => "eu"}, state: :ok} =
@@ -59,24 +61,19 @@ defmodule ReactiveProxy.Pipelines.PreviewInputsWrapperParametersTest do
     ]
 
     inputs = PreviewInputs.of_executions(executions, "own", 50)
-    assert Enum.map(inputs.start, & &1.name) == ["a"]
+    assert inputs.start == []
   end
 
   test "values/2 puts them back under the key, an edit by its wrapper.<name> too" do
     inputs = PreviewInputs.of_executions(cascade(), "own", 50)
 
     assert PreviewInputs.values(inputs).inner == %{
-             "visit" => "v-1",
              @key => %{"health" => "up", "region" => %{"name" => "eu"}}
            }
 
-    edited =
-      PreviewInputs.values(inputs, %{inner: %{"outer.health" => "down", "visit" => "v-2"}})
+    edited = PreviewInputs.values(inputs, %{inner: %{"outer.health" => "down"}})
 
-    assert edited.inner == %{
-             "visit" => "v-2",
-             @key => %{"health" => "down", "region" => %{"name" => "eu"}}
-           }
+    assert edited.inner == %{@key => %{"health" => "down", "region" => %{"name" => "eu"}}}
   end
 
   test "inner parameter values cut short together are one input, not put in" do
@@ -111,11 +108,11 @@ defmodule ReactiveProxy.Pipelines.PreviewInputsWrapperParametersTest do
     assert VarRefs.writes(sections) == []
   end
 
-  test "final is the last snapshot the recording holds, wrapper values by name" do
+  test "final is this pipeline's last snapshot and the inner parameter values, by name" do
     inputs = PreviewInputs.of_executions(cascade(), "own", 50)
 
+    # The inner pipeline's `visit` is its own.
     assert Enum.map(inputs.final, &{&1.name, &1.value}) == [
-             {"visit", "v-1"},
              {"outer.health", "up"},
              {"outer.region", %{"name" => "eu"}}
            ]
@@ -148,7 +145,6 @@ defmodule ReactiveProxy.Pipelines.PreviewInputsWrapperParametersTest do
     inputs = PreviewInputs.of_executions(cascade(), "own", 50)
 
     assert Enum.map(inputs.inner, &{&1.name, &1.by}) == [
-             {"visit", "inner pipeline"},
              {"outer.health", "inner pipeline"},
              {"outer.region", "inner pipeline"}
            ]

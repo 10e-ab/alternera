@@ -4,18 +4,17 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
   the editor's preview (`Pipelines.Preview`'s `:inputs`), which runs the
   pipeline on its own.
 
-  A pipeline nested in a cascade reads what the others wrote: the outer
-  pipelines' Before steps run first (a request id, a timestamp), and the
-  inner ones run inside its Continue, so its After steps see what they
-  wrote too (a dependency's health). The preview runs neither, so without
-  these the pipeline's steps see no such variable. Two groups:
+  A pipeline's variables are its own (spec 063 S3): no other pipeline's
+  reach it, so of the two groups `start` is always empty and `inner`
+  holds only what the pipelines inside a wrapper wrote to its inner
+  parameters by the time the response came back through its Continue
+  (below). Context the pipelines around it wrote comes in its own group
+  (`Preview`'s `:inputs` `context`). The groups:
 
-    * `start`: the variables as they stood when the pipeline began, written
-      by the request side of the pipelines outside it;
-    * `inner`: what the pipelines inside it added or changed by the time
-      the response came back through its Continue, as names and the values
-      they ended with. Only these are put in at the Continue, so an edit to
-      the pipeline's own Before steps still shows in the preview.
+    * `start`: none (kept for the shape the editor reads);
+    * `inner`: the inner parameter values, as names and the values they
+      ended with, put in at the Continue, so an edit to the pipeline's own
+      Before steps still shows in the preview.
 
   They come from the exchange's pipeline executions: each step that wrote a
   variable records the exchange's variables as they stood after it
@@ -35,9 +34,9 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
   puts it back under that key (typed over too); `start` leaves them out,
   as only the pipelines inside write them.
 
-  A third list, `final`, is what the exchange ended with on the recording:
-  the last variables snapshot of every pipeline that ran, this one
-  included, in the order they ran then. The editor's Outputs block sets it
+  A third list, `final`, is what this pipeline's variables ended with on
+  the recording (its last snapshot; the others' are their own), with the
+  inner parameter values the exchange ended with. The editor's Outputs block sets it
   beside what the preview ends with; it is never put in. The wrapper
   parameters' values are listed in it as in `inner`.
 
@@ -355,20 +354,20 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
 
     outer? = fn write -> Map.fetch!(place, write.execution) < own_place end
 
-    start_writes =
-      Enum.filter(writes, &(outer?.(&1) and &1.phase in [:request, :request_body]))
-
     inner_writes = Enum.reject(writes, outer?)
     names = Map.new(executions, &{execution_key(&1), pipeline_name(&1)})
 
+    # A pipeline's variables are its own (spec 063 S3, E9): none of the
+    # others' reach it, so `start` is empty and `inner` holds only what the
+    # pipelines inside wrote to this one's inner parameters.
     %{
-      start:
-        inputs(
-          start_writes |> applied(place) |> Map.delete(@outer),
-          writers(start_writes, place, names)
-        ),
-      inner: inputs(applied(inner_writes, place), writers(inner_writes, place, names)),
-      final: inputs(final_vars(all_writes)),
+      start: [],
+      inner:
+        inner_writes
+        |> applied(place)
+        |> inputs(writers(inner_writes, place, names))
+        |> Enum.filter(&Map.has_key?(&1, :outer)),
+      final: inputs(final_vars(all_writes, own_keys)),
       outer: outer_pipelines(keyed, index, own_place),
       way_in: way_in(keyed, index, own_place),
       # The summaries, not the executions: `header_marks/1` passes structs by.
@@ -414,10 +413,19 @@ defmodule ReactiveProxy.Pipelines.PreviewInputs do
 
   # The variables the exchange ended with on the recording: the last
   # snapshot in the order the pipelines ran then (`recorded_writes/1`).
-  defp final_vars(writes) do
+  # What this pipeline's variables ended with on the recording (spec 063
+  # S3: the others' are their own), and the inner parameter values the
+  # exchange ended with, under their key.
+  defp final_vars(writes, own_keys) do
+    own =
+      case writes |> Enum.filter(&MapSet.member?(own_keys, &1.execution)) |> List.last() do
+        %{vars: %{} = vars} -> Map.delete(vars, @outer)
+        nil -> %{}
+      end
+
     case List.last(writes) do
-      %{vars: %{} = vars} -> vars
-      nil -> %{}
+      %{vars: %{@outer => %{} = outer}} -> Map.put(own, @outer, outer)
+      _none -> own
     end
   end
 

@@ -1418,9 +1418,17 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
             })
           ]
         }),
+        # Its variables are its own (spec 063 S3): it writes the token it
+        # reads.
         pipeline(%{
           "priority" => 20,
           "steps" => [
+            step("transform", %{
+              "direction" => "request",
+              "source" => %{"in" => "request_headers", "name" => "x-token"},
+              "target" => %{"in" => "vars", "name" => "token"},
+              "actions" => [%{"action" => "prepend", "value" => "t-"}]
+            }),
             step("rewrite", %{
               "direction" => "request",
               "rewrites" => [%{"type" => "headers", "set" => %{"X-Joined" => "${var.token}"}}]

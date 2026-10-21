@@ -210,12 +210,13 @@ defmodule ReactiveProxy.Plugins.ScriptExchangeTest do
 
     test "the call runs on the exchange as the step started it, not the script's edits",
          %{tenant: t} do
-      # The callee copies X-User-Id into a variable.
+      # The callee copies X-User-Id into another header (its variables are
+      # its own).
       copy = %{
         "plugin" => "transform",
         "settings" => %{
           "source" => %{"in" => "request_headers", "name" => "X-User-Id"},
-          "target" => %{"in" => "vars", "name" => "seen"}
+          "target" => %{"in" => "request_headers", "name" => "X-Seen"}
         }
       }
 
@@ -224,7 +225,7 @@ defmodule ReactiveProxy.Plugins.ScriptExchangeTest do
       p =
         caller(
           t,
-          ~s|req.headers["x-user-id"] = "edited" pipeline.call("tax") return vars.seen|
+          ~s|req.headers["x-user-id"] = "edited" pipeline.call("tax") return req.headers["x-seen"]|
         )
 
       assert Runner.run_request(p, @request).message.pipeline_vars["out"] == "42"

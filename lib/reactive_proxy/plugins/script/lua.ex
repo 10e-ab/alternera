@@ -23,7 +23,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   repeated header's values joined with ", "), `body` (a Lua string, nil
   when the body is not held), `content_type` (or nil) and, for `req`,
   `query` (parameters by name, repeated ones joined); and `vars`, the
-  exchange's variables as JSON values; and `steps`, the outputs the
+  pipeline's own variables as JSON values; and `steps`, the outputs the
   earlier steps of the pipeline left (`Pipelines.StepOutputs`), read only:
   `steps["id"].body`, `.status`, `.headers[name]`, `.outputs[name]`, nil
   for a step that did not run. Luerl strings are Erlang binaries,
@@ -1002,11 +1002,21 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
     {:ok, st} = :luerl.set_table_keys(["req"], req, st)
     {res, st} = if env.res, do: message_table(env.res, st, markers), else: {nil, st}
     {:ok, st} = :luerl.set_table_keys(["res"], res, st)
-    vars = env.vars || %{}
-    {lua_vars, st} = to_lua(json_object(Map.delete(vars, Location.outer_key())), st, markers)
-    {:ok, st} = :luerl.set_table_keys(["vars"], lua_vars, st)
+    st = put_vars_table(env, st, markers)
     put_incoming(env, st)
   end
+
+  # A `pipeline.call` leaves the script's `vars` as they are: the called
+  # pipeline's variables are its own (spec 063 S3), so its reply has none.
+  defp put_vars_table(%{vars: vars}, st, markers) do
+    {lua_vars, st} =
+      to_lua(json_object(Map.delete(vars || %{}, Location.outer_key())), st, markers)
+
+    {:ok, st} = :luerl.set_table_keys(["vars"], lua_vars, st)
+    st
+  end
+
+  defp put_vars_table(_env, st, _markers), do: st
 
   # The content type of the step's own message (`env.own`, `:req` or
   # `:res`) as the step got it or a `pipeline.call` left it, for
@@ -1458,7 +1468,8 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
   @doc false
   # `pipeline.call(name[, inputs])`: asks the process running the step to
   # run the pipeline with `inputs` (a table, its `input`) (`Script.Sandbox`)
-  # and waits for it; `req`, `res` and `vars` are then what the call left.
+  # and waits for it; `req` and `res` are then what the call left, `vars` the
+  # script's own as they were (the callee's variables are its own).
   # Returns the callee's result, or true when it has none; a failure is
   # raised with the called pipeline's message.
   def lua_pipeline_call([name | rest], st) when is_binary(name) do
@@ -1470,7 +1481,7 @@ defmodule ReactiveProxy.Plugins.Script.Lua do
 
       receive do
         {^ref, :call_reply, {:ok, env}} ->
-          st = put_messages(env, st, markers)
+          st = put_messages(Map.delete(env, :vars), st, markers)
 
           case Map.get(env, :result) do
             nil ->

@@ -729,11 +729,6 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       # exchange (`Pipelines.PreviewInputs`), and the values typed over
       # them, for this editor session only.
       |> assign_new(:preview_inputs, fn -> PreviewInputs.none() end)
-      # The variables the tenant's other pipelines write, for the Reads
-      # line's check (`Pipelines.VarRefs`), read once per editor session.
-      |> assign_new(:tenant_var_writes, fn assigns ->
-        VarRefs.tenant_writes(socket_tenant_id, assigns[:current_user], pipeline.id)
-      end)
       |> assign_new(:preview_input_edits, fn -> @no_input_edits end)
       # The preview of a pipeline another calls (spec 059 FR-009): a field
       # per parameter (`PreviewInputs.load_parameters/4`), the declaration
@@ -3816,25 +3811,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  # The variables the steps read (`VarRefs.reads/1`), and those of them
-  # nothing sets: no step of this pipeline (as the editor holds it) or of
-  # the tenant's other pipelines writes them, and the previewed exchange
-  # did not record them for this pipeline (`preview_inputs`).
+  # The variables the steps read (`VarRefs.reads/1`), and those of them no
+  # step of this pipeline (as the editor holds it) writes: a pipeline's
+  # variables are its own (spec 063 S3, E8), so nothing else sets them.
   defp var_refs(assigns) do
     stored = stored_sections(assigns.sections)
     reads = VarRefs.reads(stored)
-
-    recorded =
-      for group <- [:start, :inner],
-          input <- Map.fetch!(assigns.preview_inputs, group),
-          do: input.name
-
-    known =
-      stored
-      |> VarRefs.writes()
-      |> MapSet.new()
-      |> MapSet.union(assigns.tenant_var_writes)
-      |> MapSet.union(MapSet.new(recorded))
+    known = stored |> VarRefs.writes() |> MapSet.new()
 
     %{reads: reads, unknown: Enum.reject(reads, &MapSet.member?(known, &1))}
   end
@@ -6781,8 +6764,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         only where the value goes to the upstream. <.help_link topic={:pipeline_variables} />
       </p>
 
-      <%!-- The exchange variables the steps read: what this pipeline
-           counts on the others to set. A name nothing sets is flagged. --%>
+      <%!-- The variables the steps read. A pipeline's variables are its own
+           (spec 063 S3): a name no step of this pipeline writes is flagged. --%>
       <p
         :if={@var_refs.reads != []}
         id="pipeline-var-reads"
@@ -6796,9 +6779,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           title={
             if(name in @var_refs.unknown,
               do:
-                "Nothing sets it: no step of this pipeline or of the tenant's other pipelines writes it, and the previewed exchange did not record it",
-              else:
-                "Set by a step of this pipeline, another pipeline, or recorded on the previewed exchange"
+                "No step of this pipeline writes it: a variable holds a value for the steps of one pipeline. To take a value from another pipeline, read context or declare a parameter",
+              else: "Set by a step of this pipeline"
             )
           }
           class={[
@@ -6809,7 +6791,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
             )
           ]}
         >
-          {name}<span :if={name in @var_refs.unknown}> · not set anywhere</span>
+          {name}<span :if={name in @var_refs.unknown}> · not written here</span>
         </code>
       </p>
 

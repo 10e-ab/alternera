@@ -232,7 +232,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRequestTest do
     add_step(view, "request")
 
     type_into(view, "#{@card}-method", "POST")
-    type_into(view, "#{@card}-url", "https://api.example.test/translate?lang=${var.lang}")
+    type_into(view, "#{@card}-url", "https://api.example.test/translate?lang=${var.translation}")
     view |> element("##{@card}-header-add") |> render_click()
     type_into(view, "#{@card}-header-0-name", "Accept")
     type_into(view, "#{@card}-header-0-value", "application/json")
@@ -255,7 +255,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRequestTest do
 
     assert settings == %{
              "method" => "POST",
-             "url" => "https://api.example.test/translate?lang=${var.lang}",
+             "url" => "https://api.example.test/translate?lang=${var.translation}",
              "headers" => [%{"name" => "Accept", "value" => "application/json"}],
              "source" => %{"in" => "request_body"},
              "targets" => [

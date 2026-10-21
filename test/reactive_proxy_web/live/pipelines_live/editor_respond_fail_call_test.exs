@@ -142,7 +142,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRespondFailCallTest do
       add_step(view, "respond")
 
       type_into(view, "#{@card}-body", "dropped")
-      type_into(view, "#{@card}-body-from-in", "vars")
+      type_into(view, "#{@card}-body-from-in", "request_headers")
       refute has_element?(view, "##{@card}-body")
       type_into(view, "#{@card}-body-from-address", "result")
       type_into(view, "#{@card}-status", "201")
@@ -151,7 +151,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorRespondFailCallTest do
 
       assert [%{"settings" => settings}] = request_steps(pipeline, tenant)
       assert settings["status"] == 201
-      assert settings["body_from"] == %{"in" => "vars", "name" => "result"}
+      assert settings["body_from"] == %{"in" => "request_headers", "name" => "result"}
       refute Map.has_key?(settings, "body")
     end
   end

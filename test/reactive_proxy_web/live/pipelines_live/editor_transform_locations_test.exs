@@ -161,7 +161,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTransformLocationsTest do
     |> element("##{path_name}")
     |> render_change(%{"_target" => [path_name], path_name => "items.0"})
 
-    pick(view, "target", "vars", "ctx")
+    pick(view, "target", "vars", "order")
     target_path = "pipeline-step-before-0-loc-target-path"
 
     view
@@ -172,13 +172,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorTransformLocationsTest do
 
     assert %{
              "source" => %{"in" => "vars", "name" => "order", "path" => "items.0"},
-             "target" => %{"in" => "vars", "name" => "ctx", "path" => "first"}
+             "target" => %{"in" => "vars", "name" => "order", "path" => "first"}
            } = stored(pipeline, tenant)
 
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
     assert has_element?(view, "##{path_name}[value='items.0']")
-    # Renaming the variable keeps its path.
+    # Renaming the variable keeps its path (the step writes what it reads:
+    # a pipeline's variables are its own, spec 063 S3).
     pick_address(view, "source", "items")
+    pick_address(view, "target", "items")
     save(view, pipeline)
     assert %{"source" => %{"name" => "items", "path" => "items.0"}} = stored(pipeline, tenant)
   end

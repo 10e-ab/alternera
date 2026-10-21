@@ -1,14 +1,13 @@
 defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewInputsTest do
   @moduledoc """
-  The editor for a pipeline nested in a cascade:
+  The editor for a pipeline nested in a cascade (spec 063 S3, E8, E9):
 
-    * the preview's Inputs block lists the variables the other pipelines
-      gave it on the exchange (`Pipelines.PreviewInputs`): the outer ones'
-      at the start, the inner ones' at its Continue, and the preview runs
-      with them, so an After step reading what an inner pipeline set
-      works; a value typed over one runs instead, and Reset goes back;
-    * the Reads variables line names what its steps read and flags a name
-      nothing sets (`Pipelines.VarRefs`);
+    * a pipeline's variables are its own: the preview's Inputs block lists
+      none of the variables the other pipelines wrote on the exchange
+      (`Pipelines.PreviewInputs`), and the preview runs After with the
+      pipeline's own;
+    * the Reads variables line names what its steps read and checks it
+      against this pipeline's own writes (`Pipelines.VarRefs`);
     * a Script step that reads and writes no body says it runs on the
       head, not that it holds the body.
   """
@@ -60,12 +59,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewInputsTest do
         50,
         %{
           "implementation" => [continue()],
+          "before" => [
+            script("set-own", "return 'mine'", %{"target" => %{"in" => "vars", "name" => "own"}})
+          ],
           "after" => [
-            script("health-header", "return vars.health", %{
-              "target" => %{"in" => "response_headers", "name" => "x-health"}
-            }),
-            script("ghost", "return vars.nowhere", %{
-              "target" => %{"in" => "response_headers", "name" => "x-ghost"}
+            script("own-header", "return vars.own", %{
+              "target" => %{"in" => "response_headers", "name" => "x-own"}
             })
           ]
         },
@@ -133,46 +132,25 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewInputsTest do
     view
   end
 
-  test "the Inputs block lists what the outer and the inner pipelines set", ctx do
+  test "the Inputs block lists none of the other pipelines' variables (E9)", ctx do
     view = open(ctx)
 
-    assert has_element?(view, "#pipeline-preview-inputs")
-
-    assert has_element?(
-             view,
-             "#pipeline-preview-input-start-request_id-value[value='r-1']"
-           )
-
-    assert has_element?(view, "#pipeline-preview-input-inner-health-value[value='up']")
-    refute has_element?(view, "#pipeline-preview-input-inner-request_id")
+    refute has_element?(view, "#pipeline-preview-input-start-request_id")
+    refute has_element?(view, "#pipeline-preview-input-inner-health")
   end
 
-  test "the preview runs After with what the inner pipeline set, and with what is typed over it",
-       ctx do
+  test "the preview runs After with the pipeline's own variable", ctx do
     view = open(ctx)
 
-    assert render(view) =~ "x-health"
-    assert has_element?(view, "#pipeline-preview", "up")
-
-    view
-    |> form("#pipeline-preview-inputs-form", %{"inputs" => %{"inner" => %{"health" => "down"}}})
-    |> render_change()
-
-    assert has_element?(view, "#pipeline-preview-input-inner-health[data-edited='true']")
-    assert has_element?(view, "#pipeline-preview", "down")
-
-    view |> element("#pipeline-preview-inputs-reset") |> render_click()
-
-    assert has_element?(view, "#pipeline-preview-input-inner-health[data-edited='false']")
-    refute has_element?(view, "#pipeline-preview-inputs-reset")
+    assert render(view) =~ "x-own"
+    assert has_element?(view, "#pipeline-preview", "mine")
   end
 
-  test "Reads variables names what the steps read and flags a name nothing sets", ctx do
+  test "Reads variables checks a name against this pipeline's own writes (E8)", ctx do
     view = open(ctx)
 
-    # The inner pipeline writes `health`.
-    assert has_element?(view, "#pipeline-var-read-health[data-unset='false']")
-    assert has_element?(view, "#pipeline-var-read-nowhere[data-unset='true']", "not set anywhere")
+    assert has_element?(view, "#pipeline-var-read-own[data-unset='false']")
+    refute has_element?(view, "#pipeline-var-read-health")
   end
 
   test "a Script step that reads and writes no body runs on the head", ctx do

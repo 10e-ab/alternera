@@ -71,20 +71,38 @@ defmodule ReactiveProxy.Pipelines.RunnerFlowTest do
     |> Map.merge(Runner.prepare(sections, %{tenant_id: "t", pipeline_id: id, pipeline_name: id}))
   end
 
-  # Appends `letter` to the variable `name`.
-  defp mark(id, name, letter),
+  # Appends `letter` to the header `name` of the message the step works on:
+  # a header every pipeline sees, where a variable is each pipeline's own
+  # (spec 063 S3).
+  defp mark(id, side, name, letter),
     do: %{
       "id" => id,
       "plugin" => "script",
       "settings" => %{
         "language" => "lua",
-        "source" => ~s|return (vars.#{name} or "") .. "#{letter}"|,
-        "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => name}}]
+        "source" => ~s|return (#{side}.headers["#{name}"] or "") .. "#{letter}"|,
+        "targets" => [%{"output" => "body", "to" => %{"in" => "#{place(side)}", "name" => name}}]
       }
     }
 
-  defp above(letter), do: mark("above-#{letter}", "order", letter)
-  defp below(letter), do: mark("below-#{letter}", "back", String.downcase(letter))
+  defp place("req"), do: "request_headers"
+  defp place("res"), do: "response_headers"
+
+  defp above(letter), do: mark("above-#{letter}", "req", "x-order", letter)
+  defp below(letter), do: mark("below-#{letter}", "res", "x-back", String.downcase(letter))
+
+  # The order the response sides ran in, off the response (or the answer
+  # that replaced it).
+  defp back(%{answer: %{headers: headers}}) when not is_nil(headers),
+    do: header(headers, "x-back")
+
+  defp back(%{message: %{headers: headers}}), do: header(headers, "x-back")
+
+  defp header(headers, name),
+    do:
+      Enum.find_value(headers, fn {key, value} ->
+        if String.downcase(to_string(key)) == name, do: value
+      end)
 
   defp continue(id \\ "next"), do: %{"id" => id, "plugin" => "continue"}
   defp upstream(id \\ "upstream"), do: %{"id" => id, "plugin" => "upstream"}
@@ -166,12 +184,12 @@ defmodule ReactiveProxy.Pipelines.RunnerFlowTest do
 
       assert Enum.map(applied, & &1.id) == ["A", "B", "C"]
       refute Map.has_key?(request, :pipeline_result)
-      assert request.pipeline_vars["order"] == "ABC"
+      assert request.headers["x-order"] == "ABC"
 
       result = Runner.run_response(applied, @response, Runner.exchange(request))
 
       assert result.status == :cont
-      assert result.exchange.vars["back"] == "cba"
+      assert back(result) == "cba"
 
       # One list of outcomes per pipeline, in the order the pipelines were
       # given, whatever order their response sides ran in; each starts with
@@ -241,14 +259,14 @@ defmodule ReactiveProxy.Pipelines.RunnerFlowTest do
                step_id: "make"
              } = request.pipeline_result
 
-      assert request.pipeline_vars["order"] == "ABC"
+      assert request.headers["x-order"] == "ABC"
 
       answer = request.pipeline_result.answer
       response = %{status: answer.status, headers: Map.new(answer.headers), body: answer.body}
       result = Runner.run_response(applied, response, Runner.exchange(request))
 
       assert result.status == :cont
-      assert result.exchange.vars["back"] == "cba"
+      assert back(result) == "cba"
 
       assert [
                [%{id: "next"}, %{id: "below-A"}],
@@ -274,7 +292,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFlowTest do
       response = %{status: answer.status, headers: Map.new(answer.headers), body: answer.body}
       result = Runner.run_response(applied, response, Runner.exchange(request))
 
-      assert result.exchange.vars["back"] == "c"
+      assert back(result) == "c"
     end
 
     test "a response target written on the request side of a pivotless flow is the response" do
@@ -318,7 +336,7 @@ defmodule ReactiveProxy.Pipelines.RunnerFlowTest do
       response = %{status: answer.status, headers: Map.new(answer.headers), body: answer.body}
       result = Runner.run_response(applied, response, Runner.exchange(request))
 
-      assert result.exchange.vars["back"] == "ba"
+      assert back(result) == "ba"
       assert [[_pivot_a, _below_a], [_pivot_b, _below_b], []] = result.outcomes
     end
   end
@@ -355,8 +373,12 @@ defmodule ReactiveProxy.Pipelines.RunnerFlowTest do
       assert result.status == :respond
       assert %{status: 503, body: "caught teapot"} = result.answer
       assert {"x-a", "1"} in Enum.to_list(result.answer.headers)
-      # C below ran first, B failed, A's catch answered, A below ran on it.
-      assert result.exchange.vars["back"] == "ca"
+      # C below ran first, B failed, A's catch answered, A below ran on it
+      # (the catch's answer replaced the response C's step had written).
+      assert [%{id: "below-C", outcome: :applied}] =
+               result.outcomes |> List.last() |> Enum.filter(&(&1.id == "below-C"))
+
+      assert back(result) == "a"
       # The answer is A's catch's; the error it caught is B's.
       assert %{
                status: :respond,
@@ -424,7 +446,9 @@ defmodule ReactiveProxy.Pipelines.RunnerFlowTest do
 
       assert result.status == :respond
       assert %{status: 500, body: "A: teapot"} = result.answer
-      assert result.exchange.vars["back"] == "c"
+      # C below ran; A's On error answer replaced the response it wrote.
+      assert [%{id: "below-C", outcome: :applied}] =
+               result.outcomes |> List.last() |> Enum.filter(&(&1.id == "below-C"))
 
       assert %{status: :respond, handled_by: "A", handlers: ["B", "A"]} =
                Runner.stop(result.exchange)
@@ -442,10 +466,10 @@ defmodule ReactiveProxy.Pipelines.RunnerFlowTest do
       {request, applied} = cascade([a, c, d])
 
       assert Enum.map(applied, & &1.id) == ["A", "C"]
-      assert request.pipeline_vars["order"] == "AC"
+      assert request.headers["x-order"] == "AC"
 
       result = Runner.run_response(applied, @response, Runner.exchange(request))
-      assert result.exchange.vars["back"] == "ca"
+      assert back(result) == "ca"
     end
   end
 

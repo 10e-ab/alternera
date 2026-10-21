@@ -156,7 +156,14 @@ defmodule ReactiveProxy.Plugins.ScriptRequestAttributesTest do
       before: [],
       implementation: [
         set.("X-In-Callee", "[${path.id}]"),
-        script(~s|return tostring(next(req.path_params))|, "callee_seen")
+        %{
+          "plugin" => "script",
+          "settings" => %{
+            "language" => "lua",
+            "source" => ~s|return tostring(next(req.path_params))|,
+            "target" => %{"in" => "request_headers", "name" => "X-Callee-Seen"}
+          }
+        }
       ],
       after: [],
       on_error: []
@@ -183,7 +190,7 @@ defmodule ReactiveProxy.Plugins.ScriptRequestAttributesTest do
     {request, _applied, _continue?} = Runner.cascade_step(caller, @request)
 
     assert request.headers["X-In-Callee"] == "[]"
-    assert vars(request)["callee_seen"] == "nil"
+    assert request.headers["X-Callee-Seen"] == "nil"
     assert request.headers["X-After"] == "[x/y]"
   end
 end

@@ -215,9 +215,10 @@ defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
       assert result.valid
     end
 
-    test "a wrapper with no inner parameters keeps variables as the channel (FR-026)", %{
-      tenant_id: t
-    } do
+    test "a wrapper reading a variable inside pipelines wrote is refused: variables are no channel (spec 063 V3)",
+         %{
+           tenant_id: t
+         } do
       read_var = %{
         read_input("health")
         | "settings" => %{
@@ -235,7 +236,8 @@ defmodule ReactiveProxy.Pipelines.ValidationWrapperParametersTest do
           pipeline: wrapper(t)
         )
 
-      assert result.valid
+      refute result.valid
+      assert Enum.any?(result.errors, &(&1.message =~ "reads variable health, which no step"))
     end
   end
 

@@ -68,6 +68,47 @@ defmodule ReactiveProxy.Pipelines.VarRefsTest do
     assert VarRefs.writes(nil) == []
   end
 
+  describe "reads/1, spec 063 S3" do
+    test "a vars location a step reads and a var condition are reads; a write is not" do
+      sections = %{
+        "before" => [
+          %{
+            "id" => "t",
+            "plugin" => "transform",
+            "settings" => %{
+              "source" => %{"in" => "vars", "name" => "from_var"},
+              "target" => %{"in" => "vars", "name" => "written"}
+            }
+          },
+          %{
+            "id" => "pick",
+            "type" => "choice",
+            "branches" => [
+              %{
+                "when" => [%{"type" => "var", "name" => "cond_var", "operator" => "exists"}],
+                "steps" => []
+              }
+            ]
+          }
+        ]
+      }
+
+      assert VarRefs.reads(sections) == ["cond_var", "from_var"]
+      assert VarRefs.writes(sections) == ["written"]
+    end
+
+    test "a Lua comment names no read; a string holding -- is no comment" do
+      source = ~S"""
+      -- vars.commented is never read
+      --[[ vars.block too ]]
+      local s = "a -- b" .. vars.real
+      return s .. vars["indexed"]
+      """
+
+      assert VarRefs.reads(%{"before" => [script("s", source)]}) == ["indexed", "real"]
+    end
+  end
+
   describe "step_reads/1" do
     test "locations, templates, step conditions and a script's steps table" do
       sections = %{
