@@ -2483,9 +2483,13 @@ references as any client's text and resolves them at its own upstream
 write with its parent's token; with no body step to hold the call's body,
 `H1PoolForwarder.resolve_forward_call_body/2` reads it up to the cap and
 resolves it through `BodyRewrite.resolve_secrets/5`, keeping the
-original for the recording. A body over the cap streams on as it came,
-and so does one whose spool fails with every byte still in memory (the
-bytes go back to the receive buffer, logged at warning); a
+original for the recording. A body over the cap streams on as it came.
+One whose spool fails with every byte still in memory goes back to the
+receive buffer: when it carries the caller's references (the call has
+its caller's token and names `request_body` among its parts,
+`stamped_call_body?/1`), the call fails closed with a 502 and nothing
+reaches the upstream, since the references cannot go on unresolved; any
+other streams on as it came, logged at warning. A
 body the step sent from its file is the client's, which no step stamped,
 so it loses nothing there. The form decides the value: in a header the
 value as it is, refused with a CR, LF or NUL (a header is never dropped
