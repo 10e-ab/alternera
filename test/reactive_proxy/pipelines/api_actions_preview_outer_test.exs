@@ -165,8 +165,10 @@ defmodule ReactiveProxy.Pipelines.ApiActionsPreviewOuterTest do
     assert Jason.encode!(result) =~ "outer handled"
   end
 
-  test "an After step reads the variable an outer pipeline recorded", ctx do
-    assert ctx |> preview(seeing("[${var.request_id}]")) |> seen() == "[r-1]"
+  test "an outer pipeline's recorded variable does not reach the pipeline inside (spec 063 S3)",
+       ctx do
+    # Its variables are its own: context is how it hands a value inward.
+    assert ctx |> preview(seeing("[${var.request_id}]")) |> seen() == "[]"
   end
 
   test "a step reads the context an outer pipeline recorded", ctx do
