@@ -138,7 +138,7 @@ defmodule ReactiveProxy.Pipelines.VarRefs do
                binary_part(rest, byte_size(open), byte_size(rest) - byte_size(open)),
                close
              ) do
-          [_comment, after_comment] -> strip(after_comment, acc)
+          [_comment, after_comment] -> strip(after_comment, [" " | acc])
           [_unclosed] -> Enum.reverse(acc)
         end
 
