@@ -17,6 +17,7 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
   alias ReactiveProxyWeb.Live.Hooks.VisibilityHook
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.Live.Shared.MaskingReveal
+  alias ReactiveProxyWeb.Live.Shared.ViewerModalParam
   alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.PipelineWriteAccess
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
@@ -37,6 +38,9 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
 
   # Collapsible field groups in expanded HTTP exchange details (details_collapsed URL param)
   @details_groups ReactiveProxyWeb.Components.HttpExchangeComponents.details_groups()
+
+  # The HTTP tab's viewer modals' URL parameters (spec 066).
+  @viewer_params ReactiveProxyWeb.ViewerModals.params_for_route(__MODULE__, :index)
 
   @doc """
   What the assistant sidebar is told is selected here (spec 057, FR-014):
@@ -159,6 +163,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     url_params =
       params
       |> Map.put("monitor_tab", new_tab)
+      # The viewer modals are the HTTP tab's (spec 066).
+      |> then(fn p -> if new_tab == "http", do: p, else: Map.drop(p, @viewer_params) end)
       |> Map.put("time_range", time_range_str)
       |> put_time_anchor(new_time_anchor)
       |> FrozenWindow.put_param(new_paused_at)
@@ -611,6 +617,16 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     {:noreply, elem(handle_event("view_ws_messages", params, socket), 1)}
   end
 
+  # The HTTP tab's viewer modals (spec 066, `ViewerModalParam`): `trace` and
+  # `pipeline_executions`, each the exchange the modal shows. Opening adds a
+  # history entry, so Back closes the modal and a reload opens it again;
+  # closing one the URL opened, or a value HttpTab refused, replaces the
+  # entry. Closing one opened by a click never comes here: HttpTab goes back
+  # in the browser's history instead, and the patch that follows reaches
+  # handle_params.
+  def handle_info({:viewer_modal, param, outcome}, socket) when param in @viewer_params,
+    do: {:noreply, patch_viewer_param(socket, param, outcome)}
+
   def handle_info({:http_tab, {:clear_filters_storage, _}}, socket) do
     {:noreply, push_event(socket, "clear_filters_storage", %{})}
   end
@@ -710,6 +726,25 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
      |> assign(:message_count, 0)
      |> assign(:last_health_check_time, now)}
   end
+
+  defp patch_viewer_param(socket, param, outcome) do
+    url_params = ViewerModalParam.next_params(socket.assigns.url_params, param, outcome)
+    current_uri = build_current_uri(url_params)
+
+    if current_uri == socket.assigns.current_uri do
+      assign(socket, :url_params, url_params)
+    else
+      socket
+      |> assign(:url_params, url_params)
+      |> assign(:current_uri, current_uri)
+      |> push_patch(to: current_uri, replace: ViewerModalParam.replace?(outcome))
+    end
+  end
+
+  @doc false
+  # For `ReactiveProxyWeb.ViewerModalsTest`: a viewer modal's parameter must
+  # not be one of the monitor's filter keys.
+  def tab_filter_keys, do: @tab_filter_keys
 
   # Rows recorded since the freeze — the "N pending" badge. Counted from the
   # anchor rather than accumulated from broadcasts, which never arrive while

@@ -40,6 +40,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.Live.Shared.MaskingReveal
+  alias ReactiveProxyWeb.Live.Shared.ViewerModalParam
   alias ReactiveProxyWeb.PipelineWriteAccess
   alias ReactiveProxyWeb.ProxyMonitor.HttpTabStatistics
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
@@ -189,6 +190,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
      # `open_trace_modal` read. It opens over the table and changes nothing
      # under it.
      |> assign(:trace_modal, nil)
+     # The trace and pipeline-executions modals' URL parameters (spec 066),
+     # `trace` and `pipeline_executions`, which the page passes down as
+     # `viewer_params` (`ViewerModalParam`).
+     |> ViewerModalParam.init()
      |> stream_configure(:http_exchanges,
        dom_id: &"http_exchanges-#{&1.id}"
      )
@@ -355,6 +360,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       |> sync_parent_assigns(assigns)
       |> sync_optional_assigns(assigns)
       |> maybe_initialize(assigns)
+      |> sync_viewer_params(assigns)
       |> reload_for_masking(reload?)
       |> load_skipped_http_stats()
 
@@ -782,18 +788,15 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     if current_user && tenant_id do
       case load_pipeline_executions_for_exchange(exchange_id, tenant_id, current_user) do
         {:ok, executions} ->
+          # The page puts the exchange in the URL as `pipeline_executions`
+          # (spec 066), adding a history entry.
           {:noreply,
-           assign(socket, :pipeline_executions_modal, %{
-             exchange_id: exchange_id,
-             executions: executions,
-             changes:
-               ExchangeChanges.load(
-                 exchange_id,
-                 executions,
-                 current_user,
-                 tenant_id
-               )
-           })}
+           socket
+           |> assign(
+             :pipeline_executions_modal,
+             pipeline_executions_modal(exchange_id, executions, socket)
+           )
+           |> ViewerModalParam.opened("pipeline_executions", exchange_id)}
 
         {:error, error} ->
           Logger.error(
@@ -808,7 +811,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   def handle_event("close_pipeline_executions_modal", _params, socket) do
-    {:noreply, assign(socket, :pipeline_executions_modal, nil)}
+    {:noreply,
+     socket
+     |> assign(:pipeline_executions_modal, nil)
+     |> ViewerModalParam.closed("pipeline_executions")}
   end
 
   # HTTP exchange table events - forward to parent for now since they involve
@@ -1148,6 +1154,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     case Ecto.UUID.cast(parent_id) do
       {:ok, parent_id} ->
         expanded_rows = MapSet.new([parent_id])
+        # `trace` leaves the URL before the expansion's and the filter's patches.
+        socket = dismiss_trace_modal(socket)
         RowExpansion.notify(@expanded_param, expanded_rows)
 
         socket =
@@ -1204,6 +1212,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   def handle_event("show_trace", %{"trace" => trace}, socket) do
     case TraceContext.from_input(trace) do
       {:ok, trace_id} ->
+        socket = dismiss_trace_modal(socket)
         RowExpansion.notify(@expanded_param, MapSet.new())
 
         socket =
@@ -1236,7 +1245,10 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
          {:ok, %{trace_count: _count} = exchange} <-
            Map.fetch(socket.assigns.expanded_exchange_cache, id) do
       modal = read_trace_modal(exchange, socket.assigns.tenant_id)
-      {:noreply, assign(socket, :trace_modal, modal)}
+
+      # The page puts the exchange in the URL as `trace`, adding a history
+      # entry, so Back closes the modal and a reload opens it again.
+      {:noreply, socket |> assign(:trace_modal, modal) |> ViewerModalParam.opened("trace", id)}
     else
       _not_openable ->
         Logger.warning(
@@ -1249,8 +1261,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   end
 
   # The trace modal's close control, Escape and the backdrop. Reads nothing.
+  # `trace` leaves the URL (`ViewerModalParam.closed/2`).
   def handle_event("close_trace_modal", _params, socket) do
-    {:noreply, close_trace_modal(socket)}
+    {:noreply, socket |> close_trace_modal() |> ViewerModalParam.closed("trace")}
   end
 
   # A member's row in the trace modal: its exchange's details open under it,
@@ -3088,6 +3101,118 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
         assign(socket, :trace_modal, nil)
     end
   end
+
+  # The viewer modals' URL parameters (spec 066), as the page passes them
+  # down: `trace`, the exchange whose trace the modal shows, and
+  # `pipeline_executions`, the exchange whose pipeline executions it lists.
+  # `ViewerModalParam.sync/4` acts only on a change.
+  defp sync_viewer_params(socket, %{viewer_params: params}) do
+    socket
+    |> ViewerModalParam.sync("trace", params["trace"], &apply_trace_param/2)
+    |> ViewerModalParam.sync(
+      "pipeline_executions",
+      params["pipeline_executions"],
+      &apply_pipeline_executions_param/2
+    )
+  end
+
+  defp sync_viewer_params(socket, _assigns), do: socket
+
+  defp apply_trace_param(socket, nil), do: close_trace_modal(socket)
+
+  defp apply_trace_param(socket, id) do
+    case socket.assigns.trace_modal do
+      %{opened_from: ^id} -> socket
+      _other -> open_trace_from_param(socket, id)
+    end
+  end
+
+  # The trace modal from the URL (a reload, a remount, Back or Forward, a
+  # link). There is no expanded row to start from, so the exchange is read
+  # first, as the user: one of another tenant, or one they may not read,
+  # stops there and nothing about it is shown (FR-015, FR-016). Its trace is
+  # then counted, as an expanded row counts it, and read as a click reads
+  # it. A value that opens nothing is logged and leaves the URL.
+  defp open_trace_from_param(socket, value) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+
+    with {:ok, id} <- Ecto.UUID.cast(value),
+         {:ok, exchange} <- Ash.get(HttpExchange, id, actor: user, tenant: tenant_id),
+         count when count > 1 <-
+           ExchangeTrace.count(tenant_id, TraceContext.effective(exchange), around: id) do
+      exchange = Map.put(exchange, :trace_count, count)
+
+      socket
+      |> close_trace_modal()
+      |> assign(:trace_modal, read_trace_modal(exchange, tenant_id))
+    else
+      reason ->
+        socket
+        |> close_trace_modal()
+        |> ViewerModalParam.refused("trace", value, refusal(reason, tenant_id))
+    end
+  end
+
+  # "Show all N in the table" and a member's Open filter the table from the
+  # trace modal and close it: `trace` leaves the URL first, so the patches
+  # that follow (the expansion's, the filter's) no longer carry it.
+  defp dismiss_trace_modal(%{assigns: %{trace_modal: nil}} = socket), do: socket
+  defp dismiss_trace_modal(socket), do: ViewerModalParam.dismissed(socket, "trace")
+
+  defp apply_pipeline_executions_param(socket, nil),
+    do: assign(socket, :pipeline_executions_modal, nil)
+
+  defp apply_pipeline_executions_param(socket, id) do
+    case socket.assigns.pipeline_executions_modal do
+      %{exchange_id: ^id} -> socket
+      _other -> open_pipeline_executions_from_param(socket, id)
+    end
+  end
+
+  # The pipeline-executions modal from the URL. The exchange is read first,
+  # as the user, as for the trace modal; an exchange no pipeline ran on has
+  # nothing to list and opens nothing either.
+  defp open_pipeline_executions_from_param(socket, value) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+
+    with {:ok, id} <- Ecto.UUID.cast(value),
+         {:ok, _exchange} <- Ash.get(HttpExchange, id, actor: user, tenant: tenant_id),
+         {:ok, [_ | _] = executions} <-
+           load_pipeline_executions_for_exchange(id, tenant_id, user) do
+      assign(
+        socket,
+        :pipeline_executions_modal,
+        pipeline_executions_modal(id, executions, socket)
+      )
+    else
+      reason ->
+        socket
+        |> assign(:pipeline_executions_modal, nil)
+        |> ViewerModalParam.refused("pipeline_executions", value, refusal(reason, tenant_id))
+    end
+  end
+
+  defp pipeline_executions_modal(exchange_id, executions, socket) do
+    %{
+      exchange_id: exchange_id,
+      executions: executions,
+      changes:
+        ExchangeChanges.load(
+          exchange_id,
+          executions,
+          socket.assigns.current_user,
+          socket.assigns.tenant_id
+        )
+    }
+  end
+
+  defp refusal(:error, _tenant_id), do: "not an exchange id"
+
+  defp refusal({:error, error}, tenant_id),
+    do: "not readable in tenant #{tenant_id} (#{inspect(error)})"
+
+  defp refusal(count, _tenant_id) when is_integer(count), do: "the exchange is alone in its trace"
+  defp refusal({:ok, []}, _tenant_id), do: "no pipeline ran on the exchange"
 
   defp forget_trace_member_peeks(socket, ids) do
     ids

@@ -2486,6 +2486,13 @@ window.addEventListener("phx:pipeline_scroll_to_node", (e) => {
   scrollToWhenDrawn(`[data-node-key="${CSS.escape(key)}"]`, flash === true);
 });
 
+// Closing a viewer modal that a click opened (spec 066). The click added a
+// history entry carrying the modal's URL parameter; going back removes it,
+// so Back after closing lands where the user was before opening instead of
+// on a second copy of the same view, as replacing the entry would leave.
+// The popstate reaches handle_params, which finds the modal already closed.
+window.addEventListener("phx:history:back", () => history.back());
+
 // Scroll to an element once it is drawn, trying for ~30 frames, and
 // optionally ring it with the shared editing flash.
 function scrollToWhenDrawn(selector, flash) {

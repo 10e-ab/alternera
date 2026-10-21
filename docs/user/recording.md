@@ -487,6 +487,12 @@ pipeline, the one that most often made the response. Beside the cards,
 below them on narrower screens, is
 [what the pipelines changed](#what-the-pipelines-changed).
 
+The open window is kept in the address as a `pipeline_executions`
+parameter naming the exchange, on the monitor and in
+[Search](search.md) alike: reloading the page opens it again and
+**Back** closes it. An exchange that is gone, belongs to another tenant
+or had no pipeline run on it opens the page without the window.
+
 ### What the pipelines changed
 
 **Changes on this exchange** shows what the pipelines did to an exchange,
@@ -610,6 +616,13 @@ with the other filters cleared; the chip's **×** removes it.
 The chip's filter is the `trace_id` parameter of the monitor's address,
 which takes the 32 digits, the id with dashes, or a whole `traceparent`
 value. In [search](search.md) the same filter is the **Trace ID** field.
+
+The open trace window is kept in the address too, as a `trace` parameter
+naming the exchange it was opened from. Reloading the page opens the
+window again on the same trace, **Back** closes it, and the address opens
+it for anyone else who can read that tenant's traffic. An address whose
+exchange is gone, belongs to another tenant or is alone in its trace opens
+the monitor without the window.
 
 A pipeline's calls can carry the trace to the services they call, as a
 `traceparent` header, so those services' logs can be matched to the

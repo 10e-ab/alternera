@@ -34,6 +34,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.MaskingReveal
   alias ReactiveProxyWeb.Live.Shared.TreePaths
+  alias ReactiveProxyWeb.Live.Shared.ViewerModalParam
   alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.PipelineWriteAccess
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
@@ -315,6 +316,10 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:current_saved_search, nil)
       |> assign(:memory_usage, format_memory(get_memory()))
       |> assign(:pipeline_executions_modal, nil)
+      # Its URL parameter, `pipeline_executions` (spec 066), synced on every
+      # URL change by the hook below rather than inside handle_params/3.
+      |> ViewerModalParam.init()
+      |> attach_hook(:viewer_modals, :handle_params, &sync_viewer_params/3)
       |> assign(:type_cache, %{})
       |> assign(:browser_tab_id, browser_tab_id)
       |> assign(:result_cache_key, ResultCache.key(current_user, tenant_id, browser_tab_id))
@@ -1305,18 +1310,15 @@ defmodule ReactiveProxyWeb.SearchLive do
     if current_user && tenant_id do
       case load_pipeline_executions_for_exchange(exchange_id, tenant_id, current_user) do
         {:ok, executions} ->
+          # The exchange goes in the URL as `pipeline_executions` (spec 066),
+          # with a new history entry.
           {:noreply,
-           assign(socket, :pipeline_executions_modal, %{
-             exchange_id: exchange_id,
-             executions: executions,
-             changes:
-               ExchangeChanges.load(
-                 exchange_id,
-                 executions,
-                 current_user,
-                 tenant_id
-               )
-           })}
+           socket
+           |> assign(
+             :pipeline_executions_modal,
+             pipeline_executions_modal(exchange_id, executions, socket)
+           )
+           |> ViewerModalParam.opened("pipeline_executions", exchange_id)}
 
         {:error, error} ->
           Logger.error(
@@ -1331,7 +1333,10 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   def handle_event("close_pipeline_executions_modal", _params, socket) do
-    {:noreply, assign(socket, :pipeline_executions_modal, nil)}
+    {:noreply,
+     socket
+     |> assign(:pipeline_executions_modal, nil)
+     |> ViewerModalParam.closed("pipeline_executions")}
   end
 
   # Handle create_mock - opens the editor for a test with type :mock
@@ -2308,6 +2313,21 @@ defmodule ReactiveProxyWeb.SearchLive do
   end
 
   @impl true
+  # The pipeline-executions modal's URL parameter (spec 066,
+  # `ViewerModalParam`): opening adds a history entry, closing one the URL
+  # opened or a refused value replaces it. The patch changes no filter, so
+  # handle_params/3 runs no search for it.
+  def handle_info({:viewer_modal, "pipeline_executions" = param, outcome}, socket) do
+    url_params = ViewerModalParam.next_params(socket.assigns.url_params, param, outcome)
+    path = build_uri_with_all_params("/search", url_params, socket.assigns.filters)
+
+    {:noreply,
+     socket
+     |> assign(:url_params, url_params)
+     |> assign(:current_uri, path)
+     |> push_patch(to: path, replace: ViewerModalParam.replace?(outcome))}
+  end
+
   def handle_info(:load_data, socket) do
     {:noreply, load_and_filter_data(socket)}
   end
@@ -7041,6 +7061,75 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   # Loads all pipeline executions recorded for a given HTTP exchange (typically 1-3),
   # with the pipeline loaded for display in the pipeline-executions modal.
+  defp sync_viewer_params(params, _uri, socket) do
+    {:cont,
+     ViewerModalParam.sync(
+       socket,
+       "pipeline_executions",
+       params["pipeline_executions"],
+       &apply_pipeline_executions_param/2
+     )}
+  end
+
+  defp apply_pipeline_executions_param(socket, nil),
+    do: assign(socket, :pipeline_executions_modal, nil)
+
+  defp apply_pipeline_executions_param(socket, id) do
+    case socket.assigns.pipeline_executions_modal do
+      %{exchange_id: ^id} -> socket
+      _other -> open_pipeline_executions_from_param(socket, id)
+    end
+  end
+
+  # The modal from the URL: the exchange is read first, as the user, so one
+  # of another tenant or one they may not read opens nothing and says
+  # nothing about it; an exchange no pipeline ran on has nothing to list.
+  defp open_pipeline_executions_from_param(socket, value) do
+    %{current_tenant_id: tenant_id, current_user: user} = socket.assigns
+
+    with {:ok, id} <- Ecto.UUID.cast(value),
+         {:ok, _exchange} <-
+           Ash.get(ReactiveProxy.Proxy.HttpExchange, id, actor: user, tenant: tenant_id),
+         {:ok, [_ | _] = executions} <-
+           load_pipeline_executions_for_exchange(id, tenant_id, user) do
+      assign(
+        socket,
+        :pipeline_executions_modal,
+        pipeline_executions_modal(id, executions, socket)
+      )
+    else
+      reason ->
+        socket
+        |> assign(:pipeline_executions_modal, nil)
+        |> ViewerModalParam.refused(
+          "pipeline_executions",
+          value,
+          pipeline_executions_refusal(reason, tenant_id)
+        )
+    end
+  end
+
+  defp pipeline_executions_refusal(:error, _tenant_id), do: "not an exchange id"
+
+  defp pipeline_executions_refusal({:error, error}, tenant_id),
+    do: "not readable in tenant #{tenant_id} (#{inspect(error)})"
+
+  defp pipeline_executions_refusal({:ok, []}, _tenant_id), do: "no pipeline ran on the exchange"
+
+  defp pipeline_executions_modal(exchange_id, executions, socket) do
+    %{
+      exchange_id: exchange_id,
+      executions: executions,
+      changes:
+        ExchangeChanges.load(
+          exchange_id,
+          executions,
+          socket.assigns.current_user,
+          socket.assigns.current_tenant_id
+        )
+    }
+  end
+
   defp load_pipeline_executions_for_exchange(exchange_id, tenant_id, current_user) do
     # `pipeline_executions` is partitioned: `exchange_id` alone cannot prune and is
     # refused by `RequireTimeRange`. An execution is written at or after its

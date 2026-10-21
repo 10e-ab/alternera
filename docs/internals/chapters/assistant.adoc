@@ -503,8 +503,9 @@ LiveComponent rendered by `Layouts.app` with a toggle in the navbar
 `LiveUserAuth` calls `Live.Hooks.AssistantHook.attach/1` on every
 authenticated mount; for anyone else it does nothing, so a page whose user
 cannot have the assistant pays no subscription and no process. For a
-super admin it assigns the default page context and attaches two hooks to
-the LiveView: one for `handle_info`, one for `handle_event`. A
+super admin it assigns the default page context and attaches three hooks
+to the LiveView: one for `handle_info`, one for `handle_event`, and one
+for `handle_params` that keeps the open viewer modal (below). A
 LiveComponent cannot subscribe or read its parent's assigns, so the
 LiveView does both:
 
@@ -525,12 +526,36 @@ LiveView does both:
   `send_update/3`. The same JS hook ticks the permission card's countdown.
 * The send form is untargeted, so its event reaches the LiveView, whose
   hook builds the page context at send time (`AssistantHook.page_context/1`:
-  the default, the tab's current tenant, and what the LiveView's own
-  `assistant_page_context/1` callback says is selected, where it defines
-  one) and hands it to the component. When the page's tenant is not the
+  the default, the tab's current tenant, the open viewer modal, and what
+  the LiveView's own `assistant_page_context/1` callback says is selected,
+  where it defines one) and hands it to the component. When the page's tenant is not the
   conversation's, the sidebar switches the conversation before sending.
   The toggle event persists `assistant_sidebar_open` and replaces
   `@current_user`, so the layout re-renders open or closed.
+
+The open viewer modal comes from the URL, read on the server. A viewer
+modal keeps the id of what it shows in a query parameter of its own (see
+the web application chapter's URL state section), and
+`ReactiveProxyWeb.ViewerModals` lists them: the LiveView, the parameter,
+the modal's name. The `handle_params` hook reads the page's entries from
+the params on every URL change and assigns `:assistant_modal`, `{name, id}`
+or `nil`; `page_context/1` adds it as `PageContext` `modal` and `modal_id`,
+which `PageContext.new/1` keeps only together and only id-like. Only the
+listed parameters are read: the rest of the query string holds filters,
+which can be text from recorded traffic, and the context carries ids so
+that the tenant's data-access level stays the one gate on what the agent
+reads. Nothing is read from the page in the browser. The hook reads the
+entries of the page and its live action, so the test editor and the test
+version history, both `TestsLive`, are told apart. The prompt names each
+modal with what its id is, for example `open modal trace (the trace of
+exchange <id>)`, and then a tool that reads exactly what the modal shows:
+`search_http_proxy_logs` for the trace and pipeline-executions modals'
+exchange, at the `masked` and `unmasked` levels only, and
+`list_test_versions`, `get_tenant_certificate` or `list_upstream_ca_certs`
+at every level. A test execution gets no tool: none reads one by id. The
+traffic levels get the `app:/monitor?monitor_tab=http&trace=<exchange id>`
+link form, and `AppLinks` accepts every route's viewer-modal parameters
+from the same list, plus the test version history's route.
 
 The sidebar is a fixed panel under the header at `z-30`, below the
 modals' `z-50`. Every `reactive_modal` carries its own **Assistant**

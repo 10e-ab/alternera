@@ -100,6 +100,7 @@
       details_collapsed_groups={@details_collapsed_groups}
       initial_expanded={Map.get(@url_params, "http_expanded", "")}
       initial_page={Map.get(@url_params, "http_page")}
+      viewer_params={Map.take(@url_params, ["trace", "pipeline_executions"])}
     />
 
     <%!-- Passthrough Statistics (only for passthrough tab) --%>

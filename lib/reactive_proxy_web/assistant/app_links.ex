@@ -102,6 +102,11 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   # id-like value, `{name, rule}` a value `value_ok?/2` accepts. `step` is the
   # pipeline editor's (R2: a step's stored id), `group` the tenant settings
   # tab's. The test editor has no steps to bring into view, so it takes none.
+  # Each route's viewer-modal parameters (`trace` on the monitor,
+  # `certificate` on the tenant page, spec 066) are added from
+  # `ReactiveProxyWeb.ViewerModals`, the list the assistant's page context is
+  # read from, so a modal the context names is one it can link to; the test
+  # version history is a route of its own.
   @agent_params %{
     {ProxyMonitorLive, :index} => ~w(id http_expanded websocket_expanded) ++ @traffic_filters,
     {SearchLive, :index} => ~w(exchange_id search_expanded) ++ @traffic_filters,
@@ -109,11 +114,16 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
     {PipelinesLive.Index, :edit} => ~w(step),
     {TestsLive, :index} => ~w(tests_row_expanded),
     {TestsLive, :edit} => [],
+    {TestsLive, :history} => [],
     {TenantShowLive, :show} => ~w(group),
     # A page of the user guide; its heading goes in the fragment, see
     # guide_fragment/2.
     {DocsLive, :show} => []
   }
+  @agent_params Map.new(@agent_params, fn {{module, action} = route, params} ->
+                  {route,
+                   params ++ ReactiveProxyWeb.ViewerModals.params_for_route(module, action)}
+                end)
 
   @id_like ~r/\A[\w:.\-]{1,80}\z/u
   # Status terms as `QueryBuilder.apply_status_filter/2` reads them: codes or

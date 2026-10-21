@@ -15,6 +15,7 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
 
   alias ReactiveProxy.ErrorMessage
   alias ReactiveProxyWeb.Live.Shared.Pagination
+  alias ReactiveProxyWeb.Live.Shared.ViewerModalParam
 
   @impl true
   def mount(socket) do
@@ -29,6 +30,8 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
       |> assign(:show_generate_cert_form, false)
       |> assign(:show_upload_cert_form, false)
       |> assign(:selected_certificate, nil)
+      # Its URL parameter, `certificate` (spec 066).
+      |> ViewerModalParam.init()
       |> assign(:selected_domain_cert_id, nil)
       |> assign(:all_domain_certificates, [])
       |> assign(:domain_certificates, [])
@@ -62,7 +65,37 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
         socket
       end
 
-    {:ok, socket}
+    {:ok, sync_viewer_params(socket, assigns)}
+  end
+
+  # Only when the page passed its parameters: an update without them says
+  # nothing about the modal.
+  defp sync_viewer_params(socket, %{viewer_params: params}),
+    do:
+      ViewerModalParam.sync(
+        socket,
+        "certificate",
+        params["certificate"],
+        &apply_certificate_param/2
+      )
+
+  defp sync_viewer_params(socket, _assigns), do: socket
+
+  # The certificate-details modal from the URL (spec 066): the tenant's own
+  # certificates are loaded above, so an id that is not among them names no
+  # certificate of this tenant and opens nothing.
+  defp apply_certificate_param(socket, nil), do: assign(socket, :selected_certificate, nil)
+
+  defp apply_certificate_param(socket, id) do
+    case Enum.find(socket.assigns.all_certificates, &(to_string(&1.id) == id)) do
+      nil ->
+        socket
+        |> assign(:selected_certificate, nil)
+        |> ViewerModalParam.refused("certificate", id, "no such certificate in this tenant")
+
+      cert ->
+        assign(socket, :selected_certificate, cert)
+    end
   end
 
   @impl true
@@ -83,12 +116,25 @@ defmodule ReactiveProxyWeb.TenantShow.CertificatesTab do
   end
 
   def handle_event("view_cert_details", %{"id" => id}, socket) do
-    cert = Enum.find(socket.assigns.all_certificates, &(&1.id == id))
-    {:noreply, assign(socket, :selected_certificate, cert)}
+    case Enum.find(socket.assigns.all_certificates, &(&1.id == id)) do
+      nil ->
+        Logger.warning(
+          "[CertificatesTab] view_cert_details for unknown certificate #{inspect(id)}"
+        )
+
+        {:noreply, socket}
+
+      cert ->
+        {:noreply,
+         socket
+         |> assign(:selected_certificate, cert)
+         |> ViewerModalParam.opened("certificate", id)}
+    end
   end
 
   def handle_event("close_cert_details", _params, socket) do
-    {:noreply, assign(socket, :selected_certificate, nil)}
+    {:noreply,
+     socket |> assign(:selected_certificate, nil) |> ViewerModalParam.closed("certificate")}
   end
 
   def handle_event("generate_certificate", %{"certificate" => params}, socket) do

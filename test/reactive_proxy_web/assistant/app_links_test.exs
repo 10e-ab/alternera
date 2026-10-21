@@ -42,6 +42,45 @@ defmodule ReactiveProxyWeb.Assistant.AppLinksTest do
     end
   end
 
+  describe "viewer modals (spec 066)" do
+    test "the monitor with its trace modal open" do
+      assert {:ok, "/monitor?monitor_tab=http&trace=#{@id}"} ==
+               link("app:/monitor?monitor_tab=http&trace=#{@id}")
+    end
+
+    test "a trace value that is not id-like stays text" do
+      assert :error == link("app:/monitor?monitor_tab=http&trace=a%2Fb")
+      assert :error == link("app:/monitor?monitor_tab=http&trace=#{String.duplicate("a", 81)}")
+    end
+
+    test "the trace parameter belongs to the monitor only" do
+      assert :error == link("app:/search?search_type=http&trace=#{@id}")
+    end
+
+    test "every page's viewer-modal parameters" do
+      assert {:ok, "/monitor?monitor_tab=http&pipeline_executions=#{@id}"} ==
+               link("app:/monitor?monitor_tab=http&pipeline_executions=#{@id}")
+
+      assert {:ok, "/search?search_type=http&pipeline_executions=#{@id}"} ==
+               link("app:/search?search_type=http&pipeline_executions=#{@id}")
+
+      assert {:ok, "/tests?execution_id=#{@id}"} == link("app:/tests?execution_id=#{@id}")
+
+      expected = "/tenants/#{@tenant}?tenants_tab=certificates&certificate=#{@id}"
+
+      assert {:ok, ^expected} =
+               link("app:/tenants/{tenant}?tenants_tab=certificates&certificate=#{@id}")
+    end
+
+    test "the test version history, a route of its own" do
+      assert {:ok, "/tests/#{@id}/history"} == link("app:/tests/#{@id}/history")
+    end
+
+    test "a parameter on a route it does not belong to stays text" do
+      assert :error == link("app:/tests/#{@id}/edit?execution_id=#{@id}")
+    end
+  end
+
   describe "user guide links" do
     test "a page, or a page at one of its headings" do
       assert {:ok, "/docs/getting-started"} == link("app:/docs/getting-started")

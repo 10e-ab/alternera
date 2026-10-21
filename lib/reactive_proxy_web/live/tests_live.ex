@@ -25,6 +25,7 @@ defmodule ReactiveProxyWeb.TestsLive do
   alias ReactiveProxyWeb.Live.Shared.CompiledVersions
   alias ReactiveProxyWeb.Live.Shared.ExpansionIds
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
+  alias ReactiveProxyWeb.Live.Shared.ViewerModalParam
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias ReactiveProxyWeb.Tests.ExecutionsTab
   alias ReactiveProxyWeb.Tests.ScenariosTab
@@ -1877,6 +1878,25 @@ defmodule ReactiveProxyWeb.TestsLive do
   # A save that keeps the editor open (feature 055, G2): the page holds the
   # stored test the editor now holds, so the editor keeps its state.
   @impl true
+  # The tests list's execution modal (spec 066, `ViewerModalParam`):
+  # `execution_id`. Opening adds a history entry; closing one the URL opened,
+  # or a refused value, replaces it. Nothing changes when the URL already
+  # says so (closing the failure review, which the URL never named).
+  def handle_info({:viewer_modal, "execution_id" = param, outcome}, socket) do
+    url_params = ViewerModalParam.next_params(socket.assigns.url_params, param, outcome)
+    current_uri = build_current_uri(url_params)
+
+    if current_uri == socket.assigns.current_uri do
+      {:noreply, assign(socket, :url_params, url_params)}
+    else
+      {:noreply,
+       socket
+       |> assign(:url_params, url_params)
+       |> assign(:current_uri, current_uri)
+       |> push_patch(to: current_uri, replace: ViewerModalParam.replace?(outcome))}
+    end
+  end
+
   def handle_info({:test_saved, {:kept_open, test}}, socket) do
     {:noreply,
      socket

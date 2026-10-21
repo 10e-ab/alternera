@@ -200,6 +200,15 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
     end
   end
 
+  # Every patch the view has pushed so far.
+  defp patches(view, acc \\ []) do
+    path = assert_patch(view, 200)
+    patches(view, [path | acc])
+  rescue
+    # assert_patch raises an ArgumentError when no patch arrives in time.
+    ArgumentError -> Enum.reverse(acc)
+  end
+
   defp open_execution_modal(conn, test_record, execution) do
     {:ok, view, _html} = live(conn, "/tests?tests_view=table")
 
@@ -669,6 +678,79 @@ defmodule ReactiveProxyWeb.TestsListTabTest do
   end
 
   describe "execution modal via URL" do
+    # Spec 066: a click puts the execution in the URL too, as
+    # `execution_id`, so a reload keeps it open and Back closes it.
+    test "a click adds execution_id, and closing goes back", %{conn: conn, tenant: tenant} do
+      test_record = create_test_record(tenant)
+      execution = create_test_execution(tenant, test_record, %{execution_result: :success})
+
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      expand_test_row(view, test_record.id)
+      expand_executions_section(view, test_record.id)
+
+      view
+      |> element(
+        ~s([phx-click="show_execution_details"][phx-value-execution-id="#{execution.id}"])
+      )
+      |> render_click()
+
+      assert render(view) =~ "Execution Details"
+
+      # The row expansion patches the URL too.
+      assert Enum.any?(patches(view), &(&1 =~ "execution_id=#{execution.id}"))
+
+      view |> element("#test-execution-details-modal") |> render_keydown(%{"key" => "Escape"})
+
+      refute render(view) =~ "Execution Details"
+      assert_push_event(view, "history:back", %{})
+    end
+
+    test "Back (the URL without execution_id) closes it", %{conn: conn, tenant: tenant} do
+      test_record = create_test_record(tenant)
+      execution = create_test_execution(tenant, test_record, %{execution_result: :success})
+
+      {:ok, view, html} = live(conn, "/tests?execution_id=#{execution.id}")
+      assert html =~ "Execution Details"
+
+      render_patch(view, "/tests")
+      refute render(view) =~ "Execution Details"
+    end
+
+    test "closing one the URL opened takes execution_id out", %{conn: conn, tenant: tenant} do
+      test_record = create_test_record(tenant)
+      execution = create_test_execution(tenant, test_record, %{execution_result: :success})
+
+      {:ok, view, _html} = live(conn, "/tests?execution_id=#{execution.id}")
+
+      view |> element("#test-execution-details-modal") |> render_keydown(%{"key" => "Escape"})
+
+      refute render(view) =~ "Execution Details"
+      refute assert_patch(view) =~ "execution_id="
+    end
+
+    test "an unknown or another tenant's execution is refused and taken out", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      other = create_tenant(%{name: "Other #{System.unique_integer([:positive])}"})
+      other_execution = create_test_execution(other, create_test_record(other))
+      _mine = create_test_record(tenant)
+
+      for value <- [Ecto.UUID.generate(), other_execution.id] do
+        log =
+          ExUnit.CaptureLog.capture_log(fn ->
+            {:ok, view, _html} = live(conn, "/tests?execution_id=#{value}")
+
+            refute render(view) =~ "Execution Details"
+            refute assert_patch(view) =~ "execution_id="
+          end)
+
+        assert log =~ "execution_id=#{inspect(value)}", "#{value}: #{log}"
+        assert log =~ "not readable", "#{value}: #{log}"
+      end
+    end
+
     test "execution_id URL param opens execution modal", %{conn: conn, tenant: tenant} do
       test_record = create_test_record(tenant)
 

@@ -17,7 +17,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
 
   use ReactiveProxyWeb.ConnCase, async: true
 
+  import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
+
   import ReactiveProxy.TestHelpers
   import ReactiveProxy.PipelineFactory
   import Ecto.Query, only: [from: 2]
@@ -520,6 +522,76 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
       view |> element("#pipelines-badge-#{ex.id}") |> render_click()
 
       assert has_element?(view, "#pipeline-executions-modal-content")
+    end
+  end
+
+  # Spec 066: the open executions modal is kept in the URL as
+  # `pipeline_executions`, the exchange whose executions it lists.
+  describe "the pipeline executions modal in the URL" do
+    test "the badge adds the parameter, and closing goes back", ctx do
+      ex = transformed_exchange(ctx)
+      {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&time_range=60")
+      assert_row_rendered(view, ex.id)
+
+      view |> element("#http-tab #pipelines-badge-#{ex.id}") |> render_click()
+
+      assert has_element?(view, "#pipeline-executions-modal-content")
+      assert_patch(view) =~ "pipeline_executions=#{ex.id}"
+
+      view |> element("#http-pipeline-executions-modal") |> render_keydown(%{"key" => "Escape"})
+
+      refute has_element?(view, "#pipeline-executions-modal-content")
+      assert_push_event(view, "history:back", %{})
+    end
+
+    test "the monitor opens it from the URL; Back closes it", ctx do
+      ex = transformed_exchange(ctx)
+
+      {:ok, view, _html} =
+        live(ctx.conn, "/monitor?monitor_tab=http&time_range=60&pipeline_executions=#{ex.id}")
+
+      assert has_element?(view, "#pipeline-executions-modal-content")
+
+      render_patch(view, "/monitor?monitor_tab=http&time_range=60")
+      refute has_element?(view, "#pipeline-executions-modal-content")
+    end
+
+    test "Search opens it from the URL; closing takes the parameter out", ctx do
+      ex = transformed_exchange(ctx)
+
+      {:ok, view, _html} =
+        live(ctx.conn, "/search?search_type=http&pipeline_executions=#{ex.id}")
+
+      assert has_element?(view, "#pipeline-executions-modal-content")
+
+      view
+      |> element("#search-pipeline-executions-modal")
+      |> render_keydown(%{"key" => "Escape"})
+
+      refute has_element?(view, "#pipeline-executions-modal-content")
+      refute assert_patch(view) =~ "pipeline_executions="
+    end
+
+    test "a value that opens nothing is refused and taken out, at both doors", ctx do
+      without = exchange(ctx.tenant, %{})
+
+      for path <- ["/monitor?monitor_tab=http&time_range=60", "/search?search_type=http"],
+          {value, reason} <- [
+            {"not-an-id", "not an exchange id"},
+            {Uniq.UUID.uuid7(), "not readable"},
+            {without.id, "no pipeline ran"}
+          ] do
+        log =
+          capture_log(fn ->
+            {:ok, view, _html} = live(ctx.conn, path <> "&pipeline_executions=#{value}")
+
+            refute has_element?(view, "#pipeline-executions-modal-content"), "#{path} #{value}"
+            refute assert_patch(view) =~ "pipeline_executions="
+          end)
+
+        assert log =~ "pipeline_executions=#{inspect(value)}", "#{path} #{value}: #{log}"
+        assert log =~ reason, "#{path} #{value}: #{log}"
+      end
     end
   end
 
