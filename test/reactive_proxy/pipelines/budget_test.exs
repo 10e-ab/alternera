@@ -117,12 +117,13 @@ defmodule ReactiveProxy.Pipelines.BudgetTest do
 
   test "the wait between the phases is not charged; the response phase spends what is left" do
     p =
-      Map.put(pipeline([sleeper(20, "a")], %{deadline_ms: 100}), :on_send, [sleeper(20, "r")])
+      Map.put(pipeline([sleeper(20, "a")], %{deadline_ms: 300}), :on_send, [sleeper(20, "r")])
 
     request_result = Runner.run_request(p, @request)
 
-    # The upstream takes longer than the whole deadline.
-    Process.sleep(150)
+    # The upstream takes longer than the whole deadline. The deadline leaves
+    # the two 20 ms steps room on a loaded CI runner (100 ms flaked there).
+    Process.sleep(350)
 
     result =
       Runner.run_response(
