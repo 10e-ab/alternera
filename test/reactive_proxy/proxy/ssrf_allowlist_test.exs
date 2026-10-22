@@ -51,6 +51,27 @@ defmodule ReactiveProxy.Proxy.SsrfAllowlistTest do
     end
   end
 
+  describe "matching" do
+    test "ignores case, on both doors" do
+      assert {:ok, [~c"LocalHost"]} =
+               SsrfProtection.resolve_connection("LocalHost", 80,
+                 allowlist: SsrfProtection.allowlist()
+               )
+
+      assert :ok =
+               SsrfProtection.check_reverse_upstream_literal("127.0.0.1",
+                 allowlist: ["127.0.0.1"]
+               )
+
+      # Not allowed, so it is looked up; the resolver stands in for DNS.
+      assert {:error, :dns_resolution_failed} =
+               SsrfProtection.resolve_connection("Elsewhere", 80,
+                 allowlist: ["localhost"],
+                 resolver: fn _name, _family -> {:error, :nxdomain} end
+               )
+    end
+  end
+
   describe "normalize/1" do
     test "trims, lowercases, drops blanks and duplicates, keeps the order" do
       assert {:ok, ["mule.local", "a", "10.0.0.7", "fd00::1"]} =

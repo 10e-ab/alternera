@@ -96,9 +96,8 @@ environment's hosts beside them, as described under
 
 An entry is compared with the host exactly as the request or the site
 writes it, before any lookup: `app.internal.example.com` does not allow
-`10.0.0.7`, even when the name resolves there, and the comparison is
-case-sensitive. The card on Admin → System saves hosts in lowercase, the
-way clients write them. Development and test builds start with
+`10.0.0.7`, even when the name resolves there. Case does not matter:
+`App.Internal.example.com` is the same name. Development and test builds start with
 `localhost,127.0.0.1`; a release starts with an empty list.
 
 What an entry allows depends on which way the traffic flows:
