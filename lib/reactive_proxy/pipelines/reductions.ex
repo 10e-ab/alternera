@@ -14,7 +14,13 @@ defmodule ReactiveProxy.Pipelines.Reductions do
   plugin result carrying a number back. The running sum lives in the
   process dictionary under one key, read and written only by this module:
   it is measurement context of the kind `Logger` metadata is, and a
-  process that never ran a sandbox call never has it.
+  process that never ran a sandbox call never has it. It only grows: a
+  step's count is a difference of two readings, never the sum itself.
+
+  A helper process that is killed (a Script call stopped at its deadline
+  or its memory limit, or one that crashed) sends no count, so that step
+  records only what the waiting process spent: an undercount, on a step
+  that failed anyway.
 
   `:erlang.process_info/2` for `:reductions` is a BIF that reads a counter
   in the process's own structure; a step costs two of them.

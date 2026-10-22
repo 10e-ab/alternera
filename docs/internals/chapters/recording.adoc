@@ -542,7 +542,9 @@ step runs its Lua in a sandbox process of its own
 process that waited adds it to a running sum in its process dictionary
 (`Reductions.add_elsewhere/1`), which `now/0` reads with the process's own
 count, so the step's difference holds both without a plugin result
-carrying it. Unlike time, the count does not move with the machine's
+carrying it. A sandbox process that is killed (its deadline, its memory
+limit) or crashes sends no count, so that failed step records only the
+waiting process's part. Unlike time, the count does not move with the machine's
 load, which makes it the figure to compare builds on
 (<<testing-and-observatory>>). The two `:erlang.process_info/2` reads
 and the two map writes come to about 6 reductions per step, against some
