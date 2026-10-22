@@ -14,7 +14,8 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
   * `code` is the error's type. `message` is a Fail step's own message at
     every level; for any other error it is a fixed sentence per type at
     `:none` (`sentence/2`) and the error's own message at `:pipeline` and
-    `:full`.
+    `:full`. `target` is the Fail step's `error_target`, when it resolved
+    to text, and never names a pipeline, a step or a URL.
   * `innererror` nests outermost first, each level the cause of the one
     above: the top error's context (`request_id`); the error an On error
     or catch was handling when it failed itself (`Runner.Error.cause`),
@@ -28,11 +29,11 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
     message.
 
   The upstream's body is read for its code and message only; no other
-  byte of it, and no header, reaches the answer. A code and a pipeline's
-  or step's name are cut at 256 bytes, a message at 1024 and a URL at
-  2048, each on a character boundary and ending in `…`. Invalid UTF-8 is
-  repaired, and the XML form drops the control characters XML 1.0 does
-  not allow.
+  byte of it, and no header, reaches the answer. A code, a target and a
+  pipeline's or step's name are cut at 256 bytes, a message at 1024 and a
+  URL at 2048, each on a character boundary and ending in `…`. Invalid
+  UTF-8 is repaired, and the XML form drops the control characters XML
+  1.0 does not allow.
 
   The status is `status/1`'s. Pure: the caller passes the level, the
   request id and the content type (`LocalAnswer.fail_closed_type/2`).
@@ -55,6 +56,10 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
   @xml_illegal ~r/[\x{0}-\x{8}\x{B}\x{C}\x{E}-\x{1F}\x{FFFE}\x{FFFF}]/u
 
   @type level :: :none | :pipeline | :full
+
+  @doc "The most bytes of a target the answer carries."
+  @spec max_target_bytes() :: pos_integer()
+  def max_target_bytes, do: @max_code_bytes
 
   @doc "The detail levels, least first."
   @spec levels() :: [level()]
@@ -155,11 +160,10 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
       |> Kernel.++(where(error, level))
       |> put_inner(inner_levels(error.cause, innermost(error), level))
 
-    ordered([
-      {"code", cut(error.type, @max_code_bytes)},
-      {"message", message(error, level)},
-      {"innererror", ordered(context)}
-    ])
+    ordered(
+      [{"code", cut(error.type, @max_code_bytes)}, {"message", message(error, level)}] ++
+        target(error) ++ [{"innererror", ordered(context)}]
+    )
   end
 
   # The cause levels, outermost first, then the upstream's.
@@ -218,6 +222,11 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
   defp scalar(value) when is_binary(value), do: value
   defp scalar(value) when is_number(value) or is_atom(value), do: to_string(value)
   defp scalar(value), do: inspect(value)
+
+  defp target(%Error{target: target}) when is_binary(target) and target != "",
+    do: [{"target", cut(target, @max_code_bytes)}]
+
+  defp target(_error), do: []
 
   defp message(%Error{} = error, level) do
     text =
@@ -329,10 +338,13 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
   defp name(value) when is_binary(value), do: cut(value, @max_code_bytes)
   defp name(value), do: value
 
-  # At most `max` bytes of valid text, cut on a character boundary, ending
-  # in `…` when cut.
-  defp cut(nil, _max), do: ""
-  defp cut(text, max), do: text |> text() |> cut_valid(max)
+  @doc """
+  At most `max` bytes of `text`, made valid UTF-8 and cut on a character
+  boundary, ending in `…` when cut; nil is `""`.
+  """
+  @spec cut(String.t() | nil, pos_integer()) :: String.t()
+  def cut(nil, _max), do: ""
+  def cut(text, max), do: text |> text() |> cut_valid(max)
 
   defp cut_valid(text, max) when byte_size(text) <= max, do: text
 

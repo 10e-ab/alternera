@@ -397,6 +397,7 @@ defmodule ReactiveProxy.Pipelines.Matcher do
     "message" => :message,
     "step_id" => :step_id,
     "status" => :status,
+    "target" => :target,
     "attempt" => :attempt
   }
 

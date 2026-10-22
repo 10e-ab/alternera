@@ -14,6 +14,9 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
     * `status` — the status the error asks the answer to have (set by a
       Fail step, or the status the proxy itself would have answered an
       upstream failure with), or nil.
+    * `target` — what in the request the error is about, as a Fail step's
+      `error_target` resolved (`q`, a field's name), or nil; the OData
+      `target` of the error answer (`Pipelines.ErrorAnswer`).
     * `outputs` — what the failed step's To rows selected from the result
       that failed (a Request step's status and headers on `http_status`),
       by the variable a row writes, else its output
@@ -50,6 +53,7 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
             pipeline_id: nil,
             attempt: 1,
             status: nil,
+            target: nil,
             outputs: nil,
             header_vars: nil,
             step: nil,
@@ -65,6 +69,7 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
           pipeline_id: String.t() | nil,
           attempt: pos_integer(),
           status: 100..599 | nil,
+          target: String.t() | nil,
           outputs: map() | nil,
           header_vars: map() | nil,
           step: %{String.t() => term()} | nil,
@@ -265,6 +270,7 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
       pipeline_id: Keyword.get(opts, :pipeline_id),
       attempt: Keyword.get(opts, :attempt, 1),
       status: Keyword.get(opts, :status),
+      target: Keyword.get(opts, :target),
       outputs: Keyword.get(opts, :outputs),
       header_vars: Keyword.get(opts, :header_vars),
       step: Keyword.get(opts, :step),
@@ -312,6 +318,7 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
       "pipeline_id" => error.pipeline_id,
       "attempt" => error.attempt,
       "status" => error.status,
+      "target" => error.target,
       "outputs" => error.outputs,
       "step" => error.step,
       "request" => error.request,

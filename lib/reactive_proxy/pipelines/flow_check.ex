@@ -92,7 +92,7 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
   @match_types ~w(path method header headers query protocol port client_ip proxy_user url boolean)
   @var_operators ~w(equals not_equals exists not_empty contains regex)
   @status_operators ~w(equals in_list class range)
-  @error_fields ~w(type message step_id status attempt outputs step request response cause)
+  @error_fields ~w(type message step_id status target attempt outputs step request response cause)
   @var_name ~r/\A[A-Za-z_][A-Za-z0-9_]{0,63}\z/
   @legacy_keys ~w(on_receive on_send continue)
   @legacy_atoms %{"on_receive" => :on_receive, "on_send" => :on_send, "continue" => :continue}

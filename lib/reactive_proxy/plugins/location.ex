@@ -138,7 +138,7 @@ defmodule ReactiveProxy.Plugins.Location do
   @var_name ~r/\A[A-Za-z_][A-Za-z0-9_]{0,63}\z/
   @max_vars 64
   @max_var_bytes 65_536
-  @error_names ~w(type message step_id status attempt step request response)
+  @error_names ~w(type message step_id status target attempt step request response)
   # Where the values the pipelines inside a wrapper wrote to its inner
   # parameters are held (`:outer`): in the variables, under a key no
   # variable name can be, so they travel and are recorded with them and

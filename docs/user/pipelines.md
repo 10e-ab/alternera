@@ -484,7 +484,7 @@ On error too; to branch on what came back, use **Response Header**.
 | Context | a [context](#context) value a pipeline around this one (or this one) wrote, with an optional **Path** inside it, with the operators of a variable; a value not written is absent | `{"type": "context", "name": "request_id", "operator": "exists"}` |
 | Response status | in After, in a catch of the try around the pivot, or in On error: the status `equals` one, is `in_list` (`"400, 404"`), in a `class` (`"5xx"`) or a `range` (`"500-599"`) | `{"type": "response_status", "operator": "class", "value": "5xx"}` |
 | Response header | in After, in a catch of the try around the pivot, or in On error: a response header, named in any case, `equals`, `not_equals`, `contains` or matches (`regex`) a value, or `exists`; a header sent more than once is its values joined with `, ` | `{"type": "response_header", "name": "content-type", "operator": "contains", "value": "xml"}` |
-| Error | in a catch or On error: the error's `type`, `message`, `status`, `step_id` or `attempt`, or with `outputs` and a `key` a value the failed step's To rows selected ([Request](#statuses-errors-and-retries)), or `step`, `request` or `response` with an optional `path` inside it ([the error's details](#the-errors-details)), or `cause`, the error an On error was handling when it failed itself, with a `path` inside it (`type`, `response.status`; without one only `exists` and `not_empty`), with the operators of a variable | `{"type": "error", "name": "response", "path": "status", "operator": "equals", "value": "429"}` |
+| Error | in a catch or On error: the error's `type`, `message`, `status`, `target`, `step_id` or `attempt`, or with `outputs` and a `key` a value the failed step's To rows selected ([Request](#statuses-errors-and-retries)), or `step`, `request` or `response` with an optional `path` inside it ([the error's details](#the-errors-details)), or `cause`, the error an On error was handling when it failed itself, with a `path` inside it (`type`, `response.status`; without one only `exists` and `not_empty`), with the operators of a variable | `{"type": "error", "name": "response", "path": "status", "operator": "equals", "value": "429"}` |
 
 `"negate": true` inverts any of them. A response status or response
 header condition in Before or among the Implementation's own steps is
@@ -528,7 +528,7 @@ A **try** runs its steps and catches their failures. Each **catch** has
 error goes on to the enclosing try or out of the section once the
 catch's steps have run. The first catch that takes the error runs;
 inside it the error is readable as `${error.type}`, `${error.message}`,
-`${error.status}`, `${error.step_id}` and `${error.attempt}`, with
+`${error.status}`, `${error.target}`, `${error.step_id}` and `${error.attempt}`, with
 [its details](#the-errors-details) (`${error.step.id}`,
 `${error.response.status}`, …), as the **Error** location of a
 Transform source and as `err` in a Script. A
@@ -613,6 +613,9 @@ format, with `Content-Language: en`:
 ```
 
 - `code` is the error's [type](#when-a-step-fails), or a Fail step's own.
+- `target`, only when a [Fail](#the-fail-plugin) step's **Error target**
+  resolved to text, is what in the request the error is about (`q`). It
+  never names a pipeline, a step or a URL.
 - `message` is a [Fail](#the-fail-plugin) step's message, which you wrote
   for the client, at every level. For any other error it is a fixed
   sentence per type that names nothing internal, unless the tenant's
@@ -664,10 +667,11 @@ a called pipeline is named as the callee's.
 At every level, the answer never holds the upstream's body (only its
 error code and, at Full, its message), any response header, or the
 request's headers or body. A secret in the call's URL shows as its
-reference, `{{secret.NAME}}`, never its value. Each code and each
-pipeline or step name is cut at 256 bytes, each message at 1,024 and
-the URL at 2,048, ending in `…`. Even at **None**, the upstream's own
-error code is shown, so a client can tell why the backend refused.
+reference, `{{secret.NAME}}`, never its value. Each code, the target
+and each pipeline or step name is cut at 256 bytes, each message at
+1,024 and the URL at 2,048, ending in `…`. Even at **None**, the
+upstream's own error code is shown, so a client can tell why the backend
+refused.
 
 A client of XML gets the same in OData's XML form, as `application/xml`
 (or `text/xml`):
@@ -852,7 +856,7 @@ needs one, a name or a JSON path:
 | Request body, Response body | the whole body, or the JSON value at a path such as `user.id` | `{"in": "response_body", "path": "user.id"}` |
 | Variable | a variable of this pipeline, by name, with an optional `path` inside it | `{"in": "vars", "name": "order", "path": "items"}` |
 | Response status | the response's status code, a number of 100 to 599 | `{"in": "response_status"}` |
-| Error | in a catch or On error, the error handled: `type`, `message`, `status`, `step_id` or `attempt`; read only | `{"in": "error", "name": "type"}` |
+| Error | in a catch or On error, the error handled: `type`, `message`, `status`, `target`, `step_id` or `attempt`; read only | `{"in": "error", "name": "type"}` |
 | Step output | an earlier step's [output](#step-outputs), with an optional `key` or `path`; read only | `{"in": "steps", "id": "langs", "output": "headers", "key": "etag"}` |
 | Path parameter | a value of the pipeline's [path template](#path-templates), by name; read only | `{"in": "path", "name": "id"}` |
 | Input | in a called pipeline, an [input](#inputs-and-the-result) its Call step passed, or in a wrapper after its Continue, an [inner parameter](#inner-parameters); with an optional `path`; read only, missing when not passed | `{"in": "input", "name": "item_number"}` |
@@ -2890,7 +2894,16 @@ Respond). When nothing answers, the client gets the
 [error answer](#the-error-answer) with that status (502 without one),
 the type as its `code` and the message as its `message`, at every detail
 level: write the message for the client, and never put an internal
-reason in it. A Fail step with **On failure: Go on** is recorded as
+reason in it. **Error target**, optional, a template of at most 256
+bytes, names what in the request the error is about:
+
+```json
+{"plugin": "fail", "settings": {"type": "bad_request", "status": 400, "message": "q is required", "error_target": "q"}}
+```
+
+It is the answer's `target` and `${error.target}` in a catch or On
+error. Like the message it takes plain variables (`${var.field}`), never
+a secret, and when it resolves to nothing there is no target. A Fail step with **On failure: Go on** is recorded as
 failed and the steps after it run, like any failed step. A script fails
 the same way with [`fail(type, message, status)`](#failing-on-purpose),
 when the decision is easier to make in the script; unanswered, a

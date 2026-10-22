@@ -18,6 +18,8 @@ defmodule ReactiveProxy.SystemTest.PipelineFailTest do
        for an XML one, with the Fail step's type as the code and its
        message, which the author wrote for the client, plus the request id;
        502, since the step sets no status.
+    3. A Fail step's `error_target` is the answer's OData `target`, with
+       its status (spec 065 S2).
 
   A Fail after a streamed response head (H1 close, H2 reset) needs a
   streaming response step and is covered with the streaming cases of G4.
@@ -42,6 +44,12 @@ defmodule ReactiveProxy.SystemTest.PipelineFailTest do
     H.create_pipeline!(ctx, "handled", "/fail-handled", %{
       on_receive: [Map.put(H.fail("not_found", "no route for ${method} ${path}", %{"status" => 404}), "id", "fail-step")],
       on_error: [H.respond("${error.status}", "${error.type}|${error.message}|${error.status}")]
+    })
+
+    H.create_pipeline!(ctx, "target", "/fail-target", %{
+      on_receive: [
+        H.fail("bad_request", "q is required", %{"status" => 400, "error_target" => "q"})
+      ]
     })
 
     H.create_pipeline!(ctx, "closed", "/fail-closed", %{
@@ -85,6 +93,22 @@ defmodule ReactiveProxy.SystemTest.PipelineFailTest do
     assert xml.status == 502
     assert xml.body =~ "<code>internal_detail</code><message>secret internal reason</message>"
     assert PipelineClient.header(xml, "content-type") =~ "xml"
+  end
+
+  test "3. a Fail step's error_target is the answer's target", ctx do
+    response =
+      PipelineMatrix.send!(ctx, path: "/fail-target/echo", headers: [{"accept", "application/json"}])
+
+    assert response.status == 400, "#{ctx.label}: #{response.status} #{inspect(response.error)}"
+
+    assert %{
+             "error" => %{
+               "code" => "bad_request",
+               "message" => "q is required",
+               "target" => "q",
+               "innererror" => %{"request_id" => _}
+             }
+           } = Jason.decode!(response.body)
   end
 end
 

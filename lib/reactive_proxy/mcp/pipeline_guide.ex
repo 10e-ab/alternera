@@ -219,8 +219,10 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     and the matched set ends; refused on a site with no upstream.
     """,
     "fail" => """
-    settings: {"type": "<slug>" (default failed), "message": "<template>", "status": 404}
-    Unanswered, the type, the message and the status reach the client.
+    settings: {"type": "<slug>" (default failed), "message": "<template>", "status": 404,
+               "error_target": "<template>" (optional, at most 256 bytes: what in the
+               request the error is about, e.g. "q"; ${error.target})}
+    Unanswered, the type, the message, the status and the target reach the client.
     """,
     "call" => """
     settings: {"pipeline_id": "<id>",
@@ -575,7 +577,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     on with the message as it was. The proxy's own error types:
     #{error_types()}.
     A Fail step may name its own type (a slug). In a catch and On error,
-    ${error.type}, ${error.message}, ${error.status} resolve in templates,
+    ${error.type}, ${error.message}, ${error.status}, ${error.target}
+    resolve in templates,
     and so do the failed step and its call, each whole or at a dot path:
     ${error.step.<path>} (id, plugin, description, pipeline_id,
     pipeline_name), ${error.request.<path>} (a Request step's call: method,

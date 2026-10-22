@@ -1340,7 +1340,8 @@ error on unchanged.
 
 An error is a `Runner.Error`: `type` (a slug, `Error.valid_type?/1`),
 `message`, `step_id`, `pipeline_id`, `attempt`, an optional `status`
-(100..599), `step` (the failed step, set by `step_error/5` on every step
+(100..599), an optional `target` (a Fail step's `error_target`, resolved;
+nil when empty, `Runner.target/1`), `step` (the failed step, set by `step_error/5` on every step
 failure: `"id"`, `"plugin"`, `"description"` from the prepared step,
 `"pipeline_id"`, `"pipeline_name"`), and, from a step whose To rows
 selected something from the result that failed, `outputs` and
@@ -2203,7 +2204,7 @@ path: segments | nil}` for `:request_body` and `:response_body` (nil is
 the whole body), `%{in: :response_status}` (the status, read as an integer
 and written as one of 100..599) and `%{in: :error, name: field}` (the
 error a catch or On error handles, `type`, `message`, `step_id`,
-`status`, `attempt`, `step`, `request` or `response`; read only, missing
+`status`, `target`, `attempt`, `step`, `request` or `response`; read only, missing
 elsewhere), stored as `{"in",
 "name" | "path"}` and checked by `Location.parse/1`: a header name must be a token (`H1Grammar.token?/1`),
 a variable name `[A-Za-z_][A-Za-z0-9_]{0,63}`, a name at most 256 bytes,
@@ -3449,7 +3450,8 @@ hand with `ProxyHelpers.escape_xml/1`; the headers are `Content-Type` and
 error's own when a Fail step raised it (`error.step["plugin"] == "fail"`)
 or the level is `:pipeline` or `:full`, else `sentence/2`'s fixed sentence
 for the type (a guard test fails when a type in `Runner.Error.types/0`
-has none; any other slug gets "The pipeline failed."). The `innererror`
+has none; any other slug gets "The pipeline failed."). `target` is the
+error's `target` when it is text, cut at 256 bytes. The `innererror`
 chain is: the top error's context (`request_id`, plus at `:pipeline`
 `pipeline` and `step` from `error.step`, plus at `:full` `request`, the
 method and the URL rebuilt from `error.request`'s `url` and `query`); then
