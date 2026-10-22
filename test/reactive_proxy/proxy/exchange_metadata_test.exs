@@ -220,30 +220,73 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadataTest do
         )
         |> ExchangeMetadata.put_pipeline_time()
 
-      assert meta.pipeline_time == %{match: 8, request: 100, response: 2_899, outbound: 0}
+      assert meta.pipeline_time == %{
+               match: 8,
+               request: 100,
+               response: 2_899,
+               outbound: 0,
+               reductions: 0
+             }
 
       assert ExchangeMetadata.facts(meta) == %{
                "pipeline_time" => %{
                  "match" => 8,
                  "request" => 100,
                  "response" => 2_899,
-                 "outbound" => 0
+                 "outbound" => 0,
+                 "reductions" => 0
                }
              }
 
-      # A row recorded before `outbound` existed reads it as nil.
+      # A row recorded before `outbound` and `reductions` existed reads them
+      # as nil.
       assert ExchangeMetadata.get(
                %{"pipeline_time" => %{"match" => 8, "request" => 100, "response" => 2_899}},
                :pipeline_time
              ) ==
-               %{match: 8, request: 100, response: 2_899, outbound: nil}
+               %{match: 8, request: 100, response: 2_899, outbound: nil, reductions: nil}
+    end
+
+    test "reductions are every phase's steps', called pipelines' included" do
+      meta =
+        applied(
+          [
+            %{
+              phase: :request,
+              time_us: 30,
+              reductions: 1_000,
+              request_body: %{phase: :request_body, time_us: 5, reductions: 200},
+              calls: [%{phase: :request, time_us: 3, reductions: 40}]
+            },
+            %{
+              phase: :response,
+              time_us: 6,
+              reductions: 300,
+              response_body: %{phase: :response_body, time_us: 7, reductions: 4}
+            },
+            # A step recorded before reductions were counted adds nothing.
+            %{phase: :request, time_us: 1}
+          ],
+          60
+        )
+        |> ExchangeMetadata.put_pipeline_time()
+
+      assert meta.pipeline_time.reductions == 1_544
+
+      assert [%{id: "p", reductions: 1_544}] = ExchangeMetadata.pipeline_costs(meta)
     end
 
     test "a window shorter than its steps' sum reads as no matching time" do
       meta =
         applied([%{phase: :request, time_us: 70}], 60) |> ExchangeMetadata.put_pipeline_time()
 
-      assert meta.pipeline_time == %{match: 0, request: 70, response: 0, outbound: 0}
+      assert meta.pipeline_time == %{
+               match: 0,
+               request: 70,
+               response: 0,
+               outbound: 0,
+               reductions: 0
+             }
     end
 
     test "a phase the door timed counts whole, in place of its steps' own time" do
@@ -263,7 +306,14 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadataTest do
         |> ExchangeMetadata.put_pipeline_time()
 
       # The response body ran without a span (streamed): its steps' time.
-      assert meta.pipeline_time == %{match: 10, request: 430, response: 90, outbound: 0}
+      assert meta.pipeline_time == %{
+               match: 10,
+               request: 430,
+               response: 90,
+               outbound: 0,
+               reductions: 0
+             }
+
       assert meta.pipeline_phase_us == %{request_body: 400, response: 20, response_body: nil}
       refute Map.has_key?(ExchangeMetadata.facts(meta), "pipeline_phase_us")
     end

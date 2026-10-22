@@ -97,12 +97,16 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
   spent waiting on calls outside the proxy (a Request step's calls,
   `Pipelines.StepOutcomes.outbound_time/1`): the called services' time, not
   the proxy's. A row recorded before it existed reads it as nil.
+  `reductions` is not a time: the reductions every applied pipeline's steps
+  spent, every phase's (`Pipelines.StepOutcomes.total_reductions/1`), the
+  work counter builds are compared on; nil on a row recorded before it.
   """
   @type pipeline_time :: %{
           match: non_neg_integer(),
           request: non_neg_integer(),
           response: non_neg_integer(),
-          outbound: non_neg_integer() | nil
+          outbound: non_neg_integer() | nil,
+          reductions: non_neg_integer() | nil
         }
 
   @typedoc """
@@ -119,7 +123,7 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
     test_kind: %{type: {:enum, [:mock, :spy]}, merge: :last, persist: true},
     auth_renewal: %{type: {:enum, [:renewed, :failed]}, merge: :last, persist: true},
     pipeline_time: %{
-      type: {:map, [:match, :request, :response, :outbound]},
+      type: {:map, [:match, :request, :response, :outbound, :reductions]},
       merge: :last,
       persist: true
     },
@@ -288,7 +292,9 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
   (`pipeline_phase_us`) and, for a phase without a span, its steps' own
   time from the execution data (`Pipelines.StepOutcomes.step_time/1`),
   and the part of it spent waiting on outbound calls
-  (`Pipelines.StepOutcomes.outbound_time/1`), once every phase has run. Nothing when no pipeline applied.
+  (`Pipelines.StepOutcomes.outbound_time/1`), and the steps' reductions
+  (`Pipelines.StepOutcomes.total_reductions/1`), once every phase has run.
+  Nothing when no pipeline applied.
   """
   @spec put_pipeline_time(t()) :: t()
   def put_pipeline_time(%__MODULE__{pipelines_applied: true} = meta) do
@@ -302,7 +308,8 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
       match: max(window - steps.request, 0),
       request: steps.request + phase.(:request_body),
       response: phase.(:response) + phase.(:response_body),
-      outbound: StepOutcomes.outbound_time(meta.pipelines)
+      outbound: StepOutcomes.outbound_time(meta.pipelines),
+      reductions: StepOutcomes.total_reductions(meta.pipelines)
     })
   end
 
@@ -311,7 +318,8 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
   @doc """
   Each applied pipeline's own share of the exchange, for the per-pipeline
   metrics: its steps' own time on the request side (head and body) and the
-  response side, and whether its execution failed. The phases' cost around
+  response side, its steps' reductions (every phase's), and whether its
+  execution failed. The phases' cost around
   the steps (`pipeline_phase_us`) is the exchange's, shared by every
   pipeline, so it is in `pipeline_time` and in none of these.
   """
@@ -320,6 +328,7 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
             id: String.t(),
             request_us: non_neg_integer(),
             response_us: non_neg_integer(),
+            reductions: non_neg_integer(),
             failed?: boolean()
           }
         ]
@@ -331,6 +340,7 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
         id: id,
         request_us: steps.request + steps.request_body,
         response_us: steps.response + steps.response_body,
+        reductions: StepOutcomes.total_reductions([pipeline]),
         failed?: match?(%{execution_data: %{success: false}}, pipeline)
       }
     end

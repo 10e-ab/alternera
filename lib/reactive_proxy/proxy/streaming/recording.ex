@@ -1123,7 +1123,8 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
             match_us: match,
             request_us: request,
             response_us: response,
-            outbound_us: Map.get(time, :outbound) || 0
+            outbound_us: Map.get(time, :outbound) || 0,
+            reductions: Map.get(time, :reductions) || 0
           },
           %{tenant_id: tenant_id, pipelines: ExchangeMetadata.pipeline_costs(meta)}
         )

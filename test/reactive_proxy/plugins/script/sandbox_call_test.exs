@@ -7,6 +7,7 @@ defmodule ReactiveProxy.Plugins.Script.SandboxCallTest do
   """
   use ExUnit.Case, async: true
 
+  alias ReactiveProxy.Pipelines.Reductions
   alias ReactiveProxy.Plugins.Script.Reaper
   alias ReactiveProxy.Plugins.Script.ReaperTable
   alias ReactiveProxy.Plugins.Script.Sandbox
@@ -37,6 +38,20 @@ defmodule ReactiveProxy.Plugins.Script.SandboxCallTest do
     assert {:ok, "done", _type} = run(~s(return "done"), timeout_ms: 1_000)
     assert Process.info(self(), :messages) == {:messages, []}
     assert monitored(self()) == []
+  end
+
+  # The call process's work is the step's: it comes back with the result
+  # and counts toward this process's `Pipelines.Reductions.now/0`, though
+  # this process only waited.
+  test "the call process's reductions count toward the process that asked" do
+    source = "local n = 0\nfor i = 1, 20000 do n = n + i end\nreturn tostring(n)"
+    own = Reductions.own()
+    counted = Reductions.now()
+
+    assert {:ok, "200010000", _type} = run(source, timeout_ms: 5_000)
+
+    elsewhere = Reductions.now() - counted - (Reductions.own() - own)
+    assert elsewhere >= 20_000
   end
 
   test "the deadline stops a call: the process is gone and the mailbox clean" do

@@ -75,6 +75,7 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
   for after the deadline is refused.
   """
 
+  alias ReactiveProxy.Pipelines.Reductions
   alias ReactiveProxy.Plugins.Script.Cache
   alias ReactiveProxy.Plugins.Script.Lua
   alias ReactiveProxy.Plugins.Script.Reaper
@@ -165,12 +166,14 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
 
     # The call process puts itself under the reaper before it runs anything:
     # were this process to do it after the spawn, a kill between the two
-    # would leave a call nobody watches.
+    # would leave a call nobody watches. Its result goes with its own
+    # reductions, which count toward the step's (`Pipelines.Reductions`).
     {worker, monitor} =
       :erlang.spawn_opt(
         fn ->
           :ok = Reaper.watch(caller, self(), deadline, reaper, reaper_table)
-          send(caller, {ref, job.()})
+          result = job.()
+          send(caller, {ref, {:done, result, Reductions.own()}})
         end,
         spawn_opts
       )
@@ -202,8 +205,9 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
     remaining = call.deadline - System.monotonic_time(:millisecond)
 
     receive do
-      {^ref, result} ->
+      {^ref, {:done, result, reductions}} ->
         Process.demonitor(monitor, [:flush])
+        Reductions.add_elsewhere(reductions)
         {result, calls && calls.state}
 
       {:call_pipeline, ^ref, from, name} ->
@@ -399,8 +403,9 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
       spawn_monitor(fn -> records_watch(caller, ref, job, spawn_opts, max_bytes) end)
 
     receive do
-      {^ref, {:ready, worker, head_out}} ->
+      {^ref, {:ready, worker, head_out, reductions}} ->
         Process.demonitor(monitor, [:flush])
+        Reductions.add_elsewhere(reductions)
 
         {:ok,
          %{
@@ -452,9 +457,13 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
       send(worker, {ref, :batch, elements})
 
       receive do
-        {^ref, {:batch, result}} -> result
+        {^ref, {:batch, result, reductions}} ->
+          Reductions.add_elsewhere(reductions)
+          result
+
         # The watchdog's own verdicts (`:memory_limit`, a crash) come bare.
-        {^ref, result} -> result
+        {^ref, result} ->
+          result
       after
         timeout ->
           stop_records(handle)
@@ -478,8 +487,12 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
       send(worker, {ref, :tail, object, stats})
 
       receive do
-        {^ref, {:tail, result}} -> result
-        {^ref, result} -> result
+        {^ref, {:tail, result, reductions}} ->
+          Reductions.add_elsewhere(reductions)
+          result
+
+        {^ref, result} ->
+          result
       after
         timeout ->
           stop_records(handle)
@@ -562,8 +575,9 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
 
     case result do
       {:ok, records} ->
-        send(caller, {ref, {:ready, self(), records.head_out}})
-        records_loop(caller, ref, records, records, 0, idle_ms)
+        reported = Reductions.own()
+        send(caller, {ref, {:ready, self(), records.head_out, reported}})
+        records_loop(caller, ref, {records, records, 0, reported}, idle_ms)
 
       other ->
         send(caller, {ref, other})
@@ -577,26 +591,31 @@ defmodule ReactiveProxy.Plugins.Script.Sandbox do
   end
 
   # `snapshot` is the state just after setup, put back every
-  # `@records_per_reset` records.
-  defp records_loop(caller, ref, records, snapshot, count, idle_ms) do
+  # `@records_per_reset` records. Each answer carries the reductions the
+  # worker spent since its last one (`reported` is its count then), which
+  # the caller adds to the step's (`Pipelines.Reductions`).
+  defp records_loop(caller, ref, {records, snapshot, count, reported}, idle_ms) do
     receive do
       {^ref, :batch, elements} ->
         case Lua.call_each(records, elements) do
           {:ok, outputs, records} ->
-            send(caller, {ref, {:batch, {:ok, outputs}}})
+            now = Reductions.own()
+            send(caller, {ref, {:batch, {:ok, outputs}, now - reported}})
             count = count + length(elements)
 
             if count >= @records_per_reset,
-              do: records_loop(caller, ref, snapshot, snapshot, 0, idle_ms),
-              else: records_loop(caller, ref, records, snapshot, count, idle_ms)
+              do: records_loop(caller, ref, {snapshot, snapshot, 0, now}, idle_ms),
+              else: records_loop(caller, ref, {records, snapshot, count, now}, idle_ms)
 
           other ->
-            send(caller, {ref, {:batch, other}})
+            send(caller, {ref, {:batch, other, Reductions.own() - reported}})
         end
 
       {^ref, :tail, object, stats} ->
-        send(caller, {ref, {:tail, Lua.call_tail(records, object, stats)}})
-        records_loop(caller, ref, records, snapshot, count, idle_ms)
+        result = Lua.call_tail(records, object, stats)
+        now = Reductions.own()
+        send(caller, {ref, {:tail, result, now - reported}})
+        records_loop(caller, ref, {records, snapshot, count, now}, idle_ms)
     after
       idle_ms -> :ok
     end

@@ -160,6 +160,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
   alias ReactiveProxy.Pipelines.Nesting
   alias ReactiveProxy.Pipelines.Node
   alias ReactiveProxy.Pipelines.PathParams
+  alias ReactiveProxy.Pipelines.Reductions
   alias ReactiveProxy.Pipelines.Runner.Error
   alias ReactiveProxy.Pipelines.Runner.Result
   alias ReactiveProxy.Pipelines.SavedStepOutputs
@@ -2590,6 +2591,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
           bytes_in: non_neg_integer(),
           bytes_out: non_neg_integer(),
           time_us: non_neg_integer(),
+          reductions: non_neg_integer(),
           client?: boolean(),
           step: map()
         }
@@ -2740,7 +2742,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
   piece, passed through the filters after it), and each filter's summary
   with the bytes it took and gave and `time_us`, the time spent in its
   plugin (`stream_init/2`, every `stream_chunk/2` and `stream_finish/1`;
-  waiting for the body is not counted), by its key (`stream_outcomes/2`).
+  waiting for the body is not counted), and `reductions`, the same calls'
+  reductions (`Pipelines.Reductions`), by its key (`stream_outcomes/2`).
   `{:error, failure}` when a filter cannot finish (a body that ended early).
   """
   @spec stream_finish([stream_filter()]) ::
@@ -2749,14 +2752,15 @@ defmodule ReactiveProxy.Pipelines.Runner do
     filters
     |> Enum.reduce_while({[], <<>>}, fn filter, {summaries, input} ->
       with {mid, filter} <- feed(filter, input),
-           {:ok, last, summary, finish_us} <- finish_filter(filter) do
+           {:ok, last, summary, finish} <- finish_filter(filter) do
         last = filter |> client_piece(last) |> IO.iodata_to_binary()
 
         summary =
           Map.merge(summary, %{
             bytes_in: filter.bytes_in,
             bytes_out: filter.bytes_out + byte_size(last),
-            time_us: filter.time_us + finish_us
+            time_us: filter.time_us + finish.us,
+            reductions: filter.reductions + finish.reductions
           })
 
         {:cont, {[{filter.key, summary} | summaries], mid <> last}}
@@ -2775,15 +2779,17 @@ defmodule ReactiveProxy.Pipelines.Runner do
   def stream_outcomes(outcomes, summaries) when is_list(outcomes),
     do: Enum.map(outcomes, &stream_outcomes(&1, summaries))
 
-  # A streamed step's time is its filter's (`stream_init/2`, every chunk and
-  # `stream_finish/1`), which replaces the time it took to plan.
+  # A streamed step's time and reductions are its filter's (`stream_init/2`,
+  # every chunk and `stream_finish/1`), which replace what it took to plan.
+  # The reductions go on the outcome, not into the plugin's summary.
   def stream_outcomes(%{stream_key: key} = outcome, summaries) do
     summary = Map.get(summaries, key, %{})
 
     outcome
     |> Map.delete(:stream_key)
-    |> Map.update!(:summary, &Map.merge(&1, summary))
+    |> Map.update!(:summary, &Map.merge(&1, Map.delete(summary, :reductions)))
     |> put_time(Map.get(summary, :time_us))
+    |> put_reductions(Map.get(summary, :reductions))
   end
 
   def stream_outcomes(%{steps: steps} = outcome, summaries) when is_list(steps),
@@ -2844,7 +2850,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp feed(filter, <<>>), do: {<<>>, filter}
 
   defp feed(filter, input) do
-    {us, result} = :timer.tc(fn -> filter.module.stream_chunk(input, filter.state) end)
+    {us, {reductions, result}} =
+      :timer.tc(fn ->
+        Reductions.measure(fn -> filter.module.stream_chunk(input, filter.state) end)
+      end)
 
     case result do
       {:ok, out, state} ->
@@ -2856,7 +2865,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
            | state: state,
              bytes_in: filter.bytes_in + byte_size(input),
              bytes_out: filter.bytes_out + byte_size(out),
-             time_us: filter.time_us + us
+             time_us: filter.time_us + us,
+             reductions: filter.reductions + reductions
          }}
 
       {:error, type, message} ->
@@ -2865,10 +2875,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
   end
 
   defp finish_filter(filter) do
-    {us, result} = :timer.tc(fn -> filter.module.stream_finish(filter.state) end)
+    {us, {reductions, result}} =
+      :timer.tc(fn -> Reductions.measure(fn -> filter.module.stream_finish(filter.state) end) end)
 
     case result do
-      {:ok, last, summary} -> {:ok, last, summary, us}
+      {:ok, last, summary} -> {:ok, last, summary, %{us: us, reductions: reductions}}
       {:error, type, message} -> {:error, stream_failure(filter, type, message)}
     end
   end
@@ -5117,19 +5128,27 @@ defmodule ReactiveProxy.Pipelines.Runner do
     # written what it meant to.
     frame = note_secret_parts(frame, step, context)
 
+    reductions = Reductions.now()
     started = System.monotonic_time(:microsecond)
-    {outcome, called_us} = step |> call_step(context, frame) |> pop_called_us()
+    {outcome, called} = step |> call_step(context, frame) |> pop_called()
     elapsed_us = System.monotonic_time(:microsecond) - started
+    reductions = Reductions.now() - reductions
 
     # A call step's callee charged its own steps to the same budget, and
-    # so did the pipelines a script called (`pipeline.call`).
-    charged_us = if Map.get(step, :call?) == true, do: 0, else: elapsed_us - called_us
+    # so did the pipelines a script called (`pipeline.call`). Their
+    # reductions are their steps' too.
+    {charged_us, own_reductions} =
+      if Map.get(step, :call?) == true,
+        do: {0, 0},
+        else: {elapsed_us - called.us, max(reductions - called.reductions, 0)}
+
     frame = charge(frame, charged_us)
+    spent = %{us: charged_us, reductions: own_reductions}
 
     outcome
-    |> charge_outcome(charged_us)
+    |> charge_outcome(spent)
     |> overrun(step, frame, elapsed_us, timeout_ms, time_left_ms)
-    |> settle(step, frame, time_left_ms < timeout_ms, charged_us)
+    |> settle(step, frame, time_left_ms < timeout_ms, spent)
   end
 
   # The request phase runs provisionally while `Pipelines.BodyMatch` decides
@@ -5138,29 +5157,37 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp provisional?(%{phase: :request, msg: %{body_match: :assumed}}), do: true
   defp provisional?(_frame), do: false
 
-  defp pop_called_us({:applied, frame, %{called_us: us} = out}),
-    do: {{:applied, frame, Map.delete(out, :called_us)}, us}
+  defp pop_called({:applied, frame, %{called_us: us, called_reductions: reductions} = out}),
+    do:
+      {{:applied, frame, Map.drop(out, [:called_us, :called_reductions])},
+       %{us: us, reductions: reductions}}
 
-  defp pop_called_us(outcome), do: {outcome, 0}
+  defp pop_called(outcome), do: {outcome, %{us: 0, reductions: 0}}
 
   # The step's own time goes on its outcome (`time_us`) as well as off the
   # budget: what it charged, so a call step records 0 and the steps it
   # called record theirs, and a script's `pipeline.call`s are not counted
   # twice. Summing every outcome of an exchange therefore gives its step
-  # time (`Pipelines.StepOutcomes.step_time/1`).
-  defp charge_outcome({:applied, frame, out}, us),
-    do: {:applied, charge(frame, us), Map.put(out, :time_us, us)}
+  # time (`Pipelines.StepOutcomes.step_time/1`). Its reductions
+  # (`Pipelines.Reductions`) are counted the same way, a Script's sandbox
+  # process's included.
+  defp charge_outcome({:applied, frame, out}, spent),
+    do: {:applied, charge(frame, spent.us), put_spent(out, spent)}
 
-  defp charge_outcome({:skip, frame, out}, us),
-    do: {:skip, charge(frame, us), Map.put(out, :time_us, us)}
+  defp charge_outcome({:skip, frame, out}, spent),
+    do: {:skip, charge(frame, spent.us), put_spent(out, spent)}
 
-  defp charge_outcome({:respond, answer, frame, out}, us),
-    do: {:respond, answer, charge(frame, us), Map.put(out, :time_us, us)}
+  defp charge_outcome({:respond, answer, frame, out}, spent),
+    do: {:respond, answer, charge(frame, spent.us), put_spent(out, spent)}
 
-  defp charge_outcome({:return, value, frame, out}, us),
-    do: {:return, value, charge(frame, us), Map.put(out, :time_us, us)}
+  defp charge_outcome({:return, value, frame, out}, spent),
+    do: {:return, value, charge(frame, spent.us), put_spent(out, spent)}
 
-  defp charge_outcome({:failed, error, frame}, us), do: {:failed, error, charge(frame, us)}
+  defp charge_outcome({:failed, error, frame}, spent),
+    do: {:failed, error, charge(frame, spent.us)}
+
+  defp put_spent(out, %{us: us, reductions: reductions}),
+    do: out |> Map.put(:time_us, us) |> Map.put(:reductions, reductions)
 
   # A step that ran past its time has its result discarded: `timeout` when
   # its own timeout was the limit, `deadline` when the pipeline's budget was.
@@ -5196,16 +5223,17 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp settle({:return, value, frame, out}, _step, _frame0, _budget_bound?, _us),
     do: {:return, value, record(frame, out)}
 
-  defp settle({:failed, %Error{type: "timeout"} = error, _frame}, step, frame, true, us),
-    do: fail_step(step, frame, %{error | type: "deadline"}, us)
+  defp settle({:failed, %Error{type: "timeout"} = error, _frame}, step, frame, true, spent),
+    do: fail_step(step, frame, %{error | type: "deadline"}, spent)
 
-  defp settle({:failed, error, _frame}, step, frame, _budget_bound?, us),
-    do: fail_step(step, frame, error, us)
+  defp settle({:failed, error, _frame}, step, frame, _budget_bound?, spent),
+    do: fail_step(step, frame, error, spent)
 
   # A failed step is logged, emitted and recorded; under `continue` the walk
-  # goes on with the frame as it was before the step. `time_us` is the time
-  # it ran, nil for a step that never started (the deadline was spent).
-  defp fail_step(step, frame, %Error{} = error, time_us \\ nil) do
+  # goes on with the frame as it was before the step. `spent` is the time it
+  # ran and its reductions, nil for a step that never started (the deadline
+  # was spent).
+  defp fail_step(step, frame, %Error{} = error, spent \\ nil) do
     log_failure(step, frame, error)
 
     # The time a failed step waited on its calls stays outbound time
@@ -5216,7 +5244,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       step
       |> outcome(frame, :failed, summary, error.message)
       |> Map.put(:error_type, error.type)
-      |> put_time(time_us)
+      |> then(&if(spent, do: put_spent(&1, spent), else: &1))
 
     frame = record(frame, out)
 
@@ -6020,10 +6048,14 @@ defmodule ReactiveProxy.Pipelines.Runner do
           |> Map.put(:content_type, frame.content_type)
           |> with_view(step, fn -> body_view(frame, nil) end)
 
-        {us, started} =
-          :timer.tc(fn -> apply_plugin(step.module, :stream_init, [step.opts, context]) end)
+        {us, {reductions, started}} =
+          :timer.tc(fn ->
+            Reductions.measure(fn ->
+              apply_plugin(step.module, :stream_init, [step.opts, context])
+            end)
+          end)
 
-        planned(started, step, frame, plan, us)
+        planned(started, step, frame, plan, %{us: us, reductions: reductions})
 
       {:holds, reason} ->
         label = "step #{Map.get(step, :id) || Map.get(step, :path)} (#{step.plugin})"
@@ -6032,28 +6064,28 @@ defmodule ReactiveProxy.Pipelines.Runner do
     end
   end
 
-  # `init_us`: the time `stream_init/2` took, the first part of the step's
-  # `time_us` (`stream_finish/1` adds the rest).
-  defp planned({:ok, first, state}, step, frame, plan, init_us),
-    do: plan_filter(step, frame, plan, first, state, init_us)
+  # `init`: the time and reductions `stream_init/2` took, the first part of
+  # the step's `time_us` and `reductions` (`stream_finish/1` adds the rest).
+  defp planned({:ok, first, state}, step, frame, plan, init),
+    do: plan_filter(step, frame, plan, first, state, init)
 
-  defp planned({:ok, first, state, %{content_type: type}}, step, frame, plan, init_us) do
+  defp planned({:ok, first, state, %{content_type: type}}, step, frame, plan, init) do
     case ReactiveProxy.Plugin.check_content_type(type) do
       :ok ->
-        plan_filter(step, %{frame | content_type: type}, plan, first, state, init_us)
+        plan_filter(step, %{frame | content_type: type}, plan, first, state, init)
 
       {:error, reason} ->
         {:failed, step_error(step, frame, "invalid_content_type", reason), frame}
     end
   end
 
-  defp planned({:error, type, message}, step, frame, _plan, _init_us),
+  defp planned({:error, type, message}, step, frame, _plan, _init),
     do: {:failed, step_error(step, frame, type, message), frame}
 
-  defp planned({:skip, reason}, step, frame, _plan, _init_us),
+  defp planned({:skip, reason}, step, frame, _plan, _init),
     do: {:skip, frame, outcome(step, frame, :skipped, %{reason: reason}, nil)}
 
-  defp plan_filter(step, frame, plan, first, state, init_us) do
+  defp plan_filter(step, frame, plan, first, state, init) do
     filter = %{
       # Unique by construction: it ties the filter's summary back to its
       # outcome (`stream_outcomes/2`) whatever the step's path.
@@ -6063,7 +6095,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
       state: state,
       bytes_in: 0,
       bytes_out: 0,
-      time_us: init_us,
+      time_us: init.us,
+      reductions: init.reductions,
       client?: frame.phase == :response_body,
       step: failure_identity(step, frame)
     }
@@ -6907,12 +6940,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp call_handler(step, frame) do
     %{
-      state: %{frame: frame, outs: [], called_us: 0},
+      state: %{frame: frame, outs: [], called_us: 0, called_reductions: 0},
       run: fn target, state, time_left_ms -> lua_call(step, target, state, time_left_ms) end
     }
   end
 
   defp lua_call(step, {target, inputs}, %{frame: frame} = state, time_left_ms) do
+    reductions = Reductions.now()
     started = System.monotonic_time(:microsecond)
 
     # Each call of the script's is a call of its own: fresh step outputs
@@ -6934,7 +6968,13 @@ defmodule ReactiveProxy.Pipelines.Runner do
       |> restore_budget(budget, cap)
 
     us = System.monotonic_time(:microsecond) - started
-    state = %{state | called_us: state.called_us + us}
+    reductions = Reductions.now() - reductions
+
+    state = %{
+      state
+      | called_us: state.called_us + us,
+        called_reductions: state.called_reductions + reductions
+    }
 
     case result do
       {:applied, sub, out} ->
@@ -7003,15 +7043,25 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   # The frame after the pipelines a script called, the step's own result
   # applied on it; their outcomes nest under the step.
-  defp adopt_calls(_frame, %{calls_state: %{frame: called, outs: outs, called_us: us}}),
-    do: {called, {Enum.reverse(outs), us}}
+  defp adopt_calls(
+         _frame,
+         %{
+           calls_state: %{frame: called, outs: outs, called_us: us, called_reductions: reductions}
+         }
+       ),
+       do: {called, {Enum.reverse(outs), us, reductions}}
 
   defp adopt_calls(frame, _extras), do: {frame, nil}
 
   defp put_calls(result, nil), do: result
 
-  defp put_calls({:applied, frame, out}, {outs, us}),
-    do: {:applied, frame, out |> Map.put(:calls, outs) |> Map.put(:called_us, us)}
+  defp put_calls({:applied, frame, out}, {outs, us, reductions}),
+    do:
+      {:applied, frame,
+       out
+       |> Map.put(:calls, outs)
+       |> Map.put(:called_us, us)
+       |> Map.put(:called_reductions, reductions)}
 
   defp put_calls(result, _calls), do: result
 
@@ -7339,6 +7389,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp put_time(outcome, us) when is_integer(us), do: Map.put(outcome, :time_us, us)
   defp put_time(outcome, _none), do: outcome
+
+  defp put_reductions(outcome, n) when is_integer(n), do: Map.put(outcome, :reductions, n)
+  defp put_reductions(outcome, _none), do: outcome
 
   defp outcome(step, frame, outcome, summary, error) do
     base = %{

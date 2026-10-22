@@ -4,7 +4,8 @@ defmodule ReactiveProxy.Pipelines.PipelineExecution do
 
   One row per pipeline that ran on an exchange. `summary` holds the
   pipeline-level timings and mode plus, under `steps`, each step's plugin,
-  outcome and the plugin's own summary; `success` is false and
+  outcome, own time and reductions and the plugin's own summary;
+  `reductions` is the steps' reductions in all; `success` is false and
   `error_message` set when a step failed.
 
   The table is partitioned (list by tenant, range by UUIDv7 id) and has no
@@ -47,6 +48,7 @@ defmodule ReactiveProxy.Pipelines.PipelineExecution do
         :conditions_matched,
         :summary,
         :execution_time_us,
+        :reductions,
         :success,
         :error_message
       ]
@@ -191,6 +193,14 @@ defmodule ReactiveProxy.Pipelines.PipelineExecution do
     end
 
     attribute :execution_time_us, :integer do
+      public? true
+    end
+
+    # The reductions the execution's steps spent, every phase's
+    # (`Pipelines.StepOutcomes.total_reductions/1`); each step's own count
+    # is on its entry in `summary.steps`. Nil on a row written before steps
+    # counted them.
+    attribute :reductions, :integer do
       public? true
     end
 

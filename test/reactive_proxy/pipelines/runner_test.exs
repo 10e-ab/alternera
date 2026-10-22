@@ -41,6 +41,21 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
     def describe(_settings), do: "halter"
   end
 
+  defmodule Spinner do
+    use ReactiveProxy.Plugin,
+      id: "spinner",
+      name: "Spinner",
+      description: "Does 20,000 additions on the request.",
+      feature: nil
+
+    def init(_settings), do: {:ok, %{}}
+
+    def request(request, _opts, _context) do
+      _sum = Enum.reduce(1..20_000, 0, &+/2)
+      {:cont, request}
+    end
+  end
+
   defmodule Sleeper do
     use ReactiveProxy.Plugin,
       id: "sleeper",
@@ -438,6 +453,29 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
         assert slept_us >= 5_000
         assert %{outcome: :failed, time_us: failed_us} = failed
         assert is_integer(failed_us) and failed_us >= 0
+      end)
+    end
+
+    # The work a step did goes on its outcome beside its time
+    # (`Pipelines.Reductions`), applied or failed.
+    test "each outcome carries the reductions its step spent" do
+      %{flow: %{request: [rewrite]}} = Runner.prepare(%{on_receive: [header_step("X-A", "1")]})
+
+      pipeline =
+        pipeline(%{on_receive: [rewrite, raw(Spinner), raw(Boom, %{policy: :continue})]})
+
+      capture_log(fn ->
+        assert %Result{outcomes: [applied, spun, failed]} =
+                 Runner.run_request(pipeline, @request)
+
+        assert %{outcome: :applied, reductions: rewrite_reductions} = applied
+        assert is_integer(rewrite_reductions) and rewrite_reductions > 0
+        assert %{outcome: :applied, reductions: spun_reductions} = spun
+        # 20,000 additions over a range are some 10,000 reductions.
+        assert spun_reductions >= 10_000
+        assert spun_reductions > rewrite_reductions
+        assert %{outcome: :failed, reductions: failed_reductions} = failed
+        assert is_integer(failed_reductions) and failed_reductions >= 0
       end)
     end
 

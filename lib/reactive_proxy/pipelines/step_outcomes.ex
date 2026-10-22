@@ -35,7 +35,8 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
     :branch,
     :caught,
     :cache,
-    :time_us
+    :time_us,
+    :reductions
   ]
   @phases [:request, :request_body, :response, :response_body]
 
@@ -157,7 +158,8 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
   outcome, the keys a recording keeps): the step id (absent for a step
   without one), `path`, `section`, `side`, `phase`, the plugin (or `type` for a
   container), the outcome, `time_us` (the step's own time, its calls'
-  excluded; absent for a container and a step that did not run), the
+  excluded; absent for a container and a step that did not run) and
+  `reductions` (its reductions alike, `Pipelines.Reductions`), the
   plugin's summary, the error and its type,
   a choice's `branch`, a try's `caught`, a cache container's `cache`
   (`status`, `key`, `age_s`, `reason`, `skipped_write`), a call's nested `calls`, the
@@ -223,36 +225,48 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
   nested in them included. A pipeline without execution data adds nothing.
   """
   @spec step_time([map()]) :: %{atom() => non_neg_integer()}
-  def step_time(pipelines) when is_list(pipelines) do
+  def step_time(pipelines) when is_list(pipelines), do: by_phase(pipelines, :time_us)
+
+  @doc """
+  The reductions the pipelines' steps spent (`Pipelines.Reductions`), by
+  phase, over the same entries `step_time/1` walks. An entry recorded
+  before steps counted them adds nothing.
+  """
+  @spec step_reductions([map()]) :: %{atom() => non_neg_integer()}
+  def step_reductions(pipelines) when is_list(pipelines), do: by_phase(pipelines, :reductions)
+
+  @doc "`step_reductions/1` over every phase: the steps' reductions in all."
+  @spec total_reductions([map()]) :: non_neg_integer()
+  def total_reductions(pipelines) when is_list(pipelines),
+    do: pipelines |> step_reductions() |> Map.values() |> Enum.sum()
+
+  defp by_phase(pipelines, key) do
     zero = Map.new(@phases, &{&1, 0})
 
     for %{execution_data: %{summary: %{steps: steps}}} <- pipelines,
         step <- steps,
         reduce: zero,
-        do: (acc -> entry_time(step, acc))
+        do: (acc -> entry_sum(step, key, acc))
   end
 
-  defp entry_time(entry, acc) when is_map(entry) do
+  defp entry_sum(entry, key, acc) when is_map(entry) do
     acc =
-      case entry do
-        %{phase: phase, time_us: us} when phase in @phases and is_integer(us) ->
-          Map.update!(acc, phase, &(&1 + us))
-
-        _entry ->
-          acc
+      case {Map.get(entry, :phase), Map.get(entry, key)} do
+        {phase, n} when phase in @phases and is_integer(n) -> Map.update!(acc, phase, &(&1 + n))
+        _entry -> acc
       end
 
-    acc = Enum.reduce(List.wrap(Map.get(entry, :calls)), acc, &entry_time/2)
+    acc = Enum.reduce(List.wrap(Map.get(entry, :calls)), acc, &entry_sum(&1, key, &2))
 
     Enum.reduce(@phases, acc, fn phase, acc ->
       case Map.get(entry, phase) do
-        %{} = later -> entry_time(later, acc)
+        %{} = later -> entry_sum(later, key, acc)
         _none -> acc
       end
     end)
   end
 
-  defp entry_time(_entry, acc), do: acc
+  defp entry_sum(_entry, _key, acc), do: acc
 
   @doc """
   The time the applied pipelines' steps waited on calls outside the proxy,

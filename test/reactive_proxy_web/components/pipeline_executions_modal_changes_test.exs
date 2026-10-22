@@ -638,4 +638,27 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionsModalChangesTest do
       assert count(doc, "#pipeline-changes-request-none") == 1
     end
   end
+
+  test "the header sums every execution's reductions; each card shows its own" do
+    exchange = exchange(%{})
+
+    executions = [
+      Map.put(execution("e1", []), :reductions, 12_000),
+      Map.put(execution("e2", []), :reductions, 345),
+      # A row written before steps counted them adds nothing.
+      execution("e3", [])
+    ]
+
+    doc = render_modal(exchange, executions)
+
+    assert text(doc, "#pipeline-executions-header-reductions") =~ "12,345"
+    assert String.trim(text(doc, "#pipeline-execution-card-e1-reductions")) == "12.0k red"
+    assert String.trim(text(doc, "#pipeline-execution-card-e2-reductions")) == "345 red"
+    assert count(doc, "#pipeline-execution-card-e3-reductions") == 0
+  end
+
+  test "no reductions line for executions written before they were counted" do
+    doc = render_modal(exchange(%{}), [execution("e1", [])])
+    assert count(doc, "#pipeline-executions-header-reductions") == 0
+  end
 end

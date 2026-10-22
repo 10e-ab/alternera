@@ -1,8 +1,9 @@
 defmodule ReactiveProxy.Telemetry.PipelineMetricSnapshot do
   @moduledoc """
   One pipeline's cost for one minute on one node: how many exchanges it
-  applied to, how many of its executions failed and were written, and its
-  steps' own time on the request and the response side. Written by
+  applied to, how many of its executions failed and were written, its
+  steps' own time on the request and the response side, and their
+  reductions per exchange (`Pipelines.Reductions`). Written by
   `Telemetry.PerformanceMetrics` at each flush, one row per pipeline that
   applied or had an execution written in the interval, beside the tenant's
   `PerformanceMetricSnapshot`. The Metrics tab's per-pipeline table reads it
@@ -62,7 +63,9 @@ defmodule ReactiveProxy.Telemetry.PipelineMetricSnapshot do
         :request_avg,
         :request_p95,
         :response_avg,
-        :response_p95
+        :response_p95,
+        :reductions_avg,
+        :reductions_p95
       ]
     end
 
@@ -206,6 +209,21 @@ defmodule ReactiveProxy.Telemetry.PipelineMetricSnapshot do
     end
 
     attribute :response_p95, :float do
+      allow_nil? false
+      default 0.0
+      public? true
+      constraints min: 0
+    end
+
+    attribute :reductions_avg, :float do
+      allow_nil? false
+      default 0.0
+      public? true
+      constraints min: 0
+      description "Average of its steps' reductions per exchange, every phase's"
+    end
+
+    attribute :reductions_p95, :float do
       allow_nil? false
       default 0.0
       public? true

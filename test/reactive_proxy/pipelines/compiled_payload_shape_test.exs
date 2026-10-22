@@ -343,6 +343,6 @@ defmodule ReactiveProxy.Pipelines.CompiledPayloadShapeTest do
       Map.update!(
         pipeline,
         :step_outcomes,
-        &Enum.map(&1, fn out -> Map.delete(out, :time_us) end)
+        &Enum.map(&1, fn out -> Map.drop(out, [:time_us, :reductions]) end)
       )
 end

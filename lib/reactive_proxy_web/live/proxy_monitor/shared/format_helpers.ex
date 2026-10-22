@@ -93,4 +93,30 @@ defmodule ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers do
     seconds = us / 1_000_000
     "#{:erlang.float_to_binary(seconds, decimals: 1)}s"
   end
+
+  @doc """
+  A reduction count (`Pipelines.Reductions`, the BEAM's work counter) in
+  short: `842`, `12.3k`, `1.24M`. `format_reductions_exact/1` gives every
+  digit, for a title.
+  """
+  def format_reductions(nil), do: "-"
+  def format_reductions(n) when is_number(n) and n < 1000, do: "#{round(n)}"
+
+  def format_reductions(n) when is_number(n) and n < 1_000_000,
+    do: "#{:erlang.float_to_binary(n / 1000, decimals: 1)}k"
+
+  def format_reductions(n) when is_number(n),
+    do: "#{:erlang.float_to_binary(n / 1_000_000, decimals: 2)}M"
+
+  @doc "A reduction count with every digit, thousands separated: `12,345`."
+  def format_reductions_exact(nil), do: "-"
+
+  def format_reductions_exact(n) when is_number(n) do
+    n
+    |> round()
+    |> Integer.to_string()
+    |> String.reverse()
+    |> String.replace(~r/(\d{3})(?=\d)/, "\\1,")
+    |> String.reverse()
+  end
 end

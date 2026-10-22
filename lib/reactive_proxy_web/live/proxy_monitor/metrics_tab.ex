@@ -55,6 +55,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
   alias ReactiveProxyWeb.SafeParams
 
@@ -94,7 +95,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   @pipelines_sort_param "pipelines_sort"
   @pipelines_sort_dir_param "pipelines_sort_dir"
   @pipelines_page_param "pipelines_page"
-  @pipelines_sort_fields ~w(name matched failed request_avg request_p95 response_avg response_p95 executions_written)a
+  @pipelines_sort_fields ~w(name matched failed request_avg request_p95 response_avg response_p95 reductions_avg reductions_p95 executions_written)a
   @pipelines_default_sort_field :matched
   @pipelines_default_sort_direction :desc
 
@@ -2319,6 +2320,11 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     default: :none,
     doc: "The worst minute's p95, shown under the rows as the latency cards show it."
 
+  attr :unit, :atom,
+    default: :us,
+    values: [:us, :reductions],
+    doc: "What the figures count: µs, or reductions (`Pipelines.Reductions`)."
+
   attr :rest, :global
 
   def overhead_card(assigns) do
@@ -2334,20 +2340,32 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         {@title}
       </h4>
       <div class="space-y-1">
-        <.stat_row scope={:tenant} label="Avg" value={format_microseconds(@avg)} />
+        <.stat_row scope={:tenant} label="Avg" value={format_overhead(@avg, @unit)} />
         <.stat_row
           scope={:tenant}
           label="P95"
-          value={format_microseconds(@p95)}
+          value={format_overhead(@p95, @unit)}
           tone="text-yellow-700 dark:text-yellow-400"
         />
       </div>
       <p :if={@p95_worst != :none} class="mt-2 text-xs text-gray-600 dark:text-gray-300">
-        Worst minute P95: {format_microseconds(@p95_worst)}
+        Worst minute P95: {format_overhead(@p95_worst, @unit)}
       </p>
     </div>
     """
   end
+
+  defp format_overhead(value, :us), do: format_microseconds(value)
+  defp format_overhead(value, :reductions), do: format_reductions(value)
+
+  @doc """
+  A reduction count (`Pipelines.Reductions`) for a tile or a table cell:
+  `12.3k`, or `-` when nothing was counted.
+  """
+  def format_reductions(value) when is_number(value) and value > 0,
+    do: FormatHelpers.format_reductions(value)
+
+  def format_reductions(_value), do: "-"
 
   @doc """
   The share of the window's requests a pipeline applied to, as a tile hint,

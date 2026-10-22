@@ -443,10 +443,16 @@ The cards, top to bottom:
   the request phases and the response phases, a held body's decoding and
   encoding included. **Outbound** is the part of request and response the
   steps spent waiting on calls outside the proxy (Request steps), averaged
-  over the same exchanges, those without a call counting 0. **Per pipeline** lists each pipeline that applied in
+  over the same exchanges, those without a call counting 0.
+  **Reductions** is not a time: the work the steps did per exchange, as
+  the Erlang VM counts it, every phase's (a Script's own process
+  included). It does not change with the machine's load, so it is the
+  figure to compare across builds or after changing a pipeline.
+  **Per pipeline** lists each pipeline that applied in
   the range: how many exchanges it **Matched**, how many of its
   executions **Failed**, its own steps' time as **Request avg**,
-  **Request p95**, **Response avg** and **Response p95**, and the
+  **Request p95**, **Response avg** and **Response p95**, its steps'
+  **Reductions avg** and **Reductions p95** per exchange, and the
   **Executions** written for it. Each p95 there is the worst minute's in
   the range, since a percentile cannot be rebuilt across minutes. The
   averages in this section are exact; each p95 is accurate to within

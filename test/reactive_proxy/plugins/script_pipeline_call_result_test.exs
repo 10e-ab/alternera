@@ -103,6 +103,39 @@ defmodule ReactiveProxy.Plugins.ScriptPipelineCallResultTest do
              "true"
   end
 
+  # The callee's steps record their own reductions; the calling step's are
+  # its own work, its sandbox process's included, and not the callee's
+  # (`Pipelines.Reductions`), as its time is.
+  test "the calling step's reductions leave out the pipeline it called", %{tenant: t} do
+    spin = "local n = 0\nfor i = 1, 40000 do n = n + i end\nreturn tostring(n)"
+    cache(t, [callee(t, [script("spin", spin, "unused")])])
+
+    p =
+      %{id: "caller", name: "caller", tenant_id: t}
+      |> Map.merge(
+        Runner.prepare(
+          %{before: [script("s", ~s|return tostring(pipeline.call("part-id"))|, "out")]},
+          %{tenant_id: t, pipeline_id: "caller"}
+        )
+      )
+
+    assert %{status: :cont, outcomes: [caller]} = Runner.run_request(p, @request)
+
+    callee_reductions = caller |> Map.get(:calls) |> nested_reductions()
+    assert callee_reductions >= 40_000
+    assert is_integer(caller.reductions) and caller.reductions > 0
+    assert caller.reductions < callee_reductions
+  end
+
+  defp nested_reductions(outcomes) when is_list(outcomes),
+    do: outcomes |> Enum.map(&nested_reductions/1) |> Enum.sum()
+
+  defp nested_reductions(%{} = outcome),
+    do:
+      (Map.get(outcome, :reductions) || 0) +
+        nested_reductions(Map.get(outcome, :steps) || []) +
+        nested_reductions(Map.get(outcome, :calls) || [])
+
   test "an input not passed reads as nil in the callee", %{tenant: t} do
     cache(t, [
       callee(t, [
