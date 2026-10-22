@@ -40,6 +40,32 @@ limit maxfiles 65536 200000
 * hard nofile 65536
 ```
 
+### Listen Queue Cap (somaxconn)
+
+The proxy listens with a backlog of 1024, but the kernel caps every listen
+queue at `somaxconn`, and macOS defaults it to 128. When more connections
+arrive at once than the queue holds, the client sees
+`connect_failed: %Mint.TransportError{reason: :econnreset}` on connect or
+`request_failed: %Mint.TransportError{reason: :closed}` on its first
+request, while the direct-to-mock baseline (100 ports, so 100 queues) stays
+at 100%. The Peak (300 concurrent) and Overload (1000 concurrent) scenarios
+fail on it.
+
+`./scripts/start_server.sh` warns when it is below 1024. Raise it once with
+`./scripts/setup_somaxconn.sh`: it asks for the sudo password and installs
+the setting where the system applies it at every boot (a LaunchDaemon on
+macOS, `/etc/sysctl.d` on Linux); `--uninstall` removes it. By hand, until
+reboot:
+
+```bash
+sysctl kern.ipc.somaxconn                # macOS: check
+sudo sysctl -w kern.ipc.somaxconn=1024   # macOS: raise
+sudo sysctl -w net.core.somaxconn=1024   # Linux (modern kernels default to 4096)
+```
+
+Restart the proxy after raising it: a listen socket keeps the cap it was
+opened with.
+
 ### Recommended Minimums
 
 | Scenario | File Descriptors | Notes |
