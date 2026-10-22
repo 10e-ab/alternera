@@ -562,6 +562,30 @@ defmodule ReactiveProxyWeb.ImportLive do
                 </ul>
               </div>
             </div>
+
+            <%!-- A link per kind the import actually wrote: a pipelines-only
+                 import must not end on "Go to Tests". --%>
+            <div
+              :if={written?(@results.tests) || written?(@results.pipelines)}
+              class="flex justify-end gap-2 mt-6"
+            >
+              <.link
+                :if={written?(@results.tests)}
+                id="import-results-go-to-tests"
+                navigate={~p"/tests"}
+                class="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-md"
+              >
+                Go to Tests
+              </.link>
+              <.link
+                :if={written?(@results.pipelines)}
+                id="import-results-go-to-pipelines"
+                navigate={~p"/pipelines"}
+                class="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-md"
+              >
+                Go to Pipelines
+              </.link>
+            </div>
           </div>
         <% end %>
       </div>
@@ -806,4 +830,7 @@ defmodule ReactiveProxyWeb.ImportLive do
   defp upload_error_to_string(:not_accepted), do: "Invalid file type. Use .yaml, .yml, or .zip"
   defp upload_error_to_string(:too_many_files), do: "Only one file at a time"
   defp upload_error_to_string(err), do: inspect(err)
+
+  # Whether an import wrote records of a kind, so the Results step links there.
+  defp written?(counts), do: Map.get(counts, :created, 0) + Map.get(counts, :updated, 0) > 0
 end

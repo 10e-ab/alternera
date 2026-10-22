@@ -272,7 +272,9 @@ in groups (recording, protocol, rate limits and so on). Under each card
 every failure is listed by name with its reason: a test or pipeline as
 `<name>: <reason>`, a refused settings group as, say, "connection quota:
 … must be greater than or equal to 1". A resource that fails validation
-is listed without stopping the rest. Imported
+is listed without stopping the rest. Below the cards, **Go to Tests** and
+**Go to Pipelines** appear for whichever kind the import created or
+updated. Imported
 tests and pipelines are ordinary tests and pipelines afterwards — a
 pipeline still has to be compiled where compiled matching is in use, and
 a mock whose body arrived as a reference is stored like any other body.
