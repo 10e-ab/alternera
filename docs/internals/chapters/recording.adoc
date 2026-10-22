@@ -572,11 +572,19 @@ the `metadata` column once every phase has run
 `request`, the request-head steps plus the request body phase;
 `response`, the response head phase plus the response body phase. A
 phase with a span counts its span; one without (a streamed body, an On
-error run after the upstream failed) counts its steps' own time, through
-`StepOutcomes.step_time/1`. `outbound` is the part of `request` and
+error run after the upstream failed) counts its steps' own time.
+`StepOutcomes.costs/1` reads the steps' time, outbound time and
+reductions from the execution data in one walk over every entry, the
+later phases' and the called pipelines' included. It runs several times
+per exchange (twice through `put_pipeline_time/1`, once per applied
+pipeline for the metrics, once for each execution record), so it is one
+pass with a tuple for the sums. A walk per figure, with a closure over
+the phases per entry, was most of the roughly 900 reductions per exchange
+that a first version of the counting added under the `headers` profile.
+`outbound` is the part of `request` and
 `response` the steps spent waiting on calls outside the proxy: each
-entry's `summary.outbound_us` over the entries `step_time/1` walks, a
-called pipeline's included (`StepOutcomes.outbound_time/1`). A Request
+entry's `summary.outbound_us`, a
+called pipeline's included. A Request
 step sets it, the sum of its calls' `time_us`, every attempt and redirect,
 on a failed outcome too (`Runner.Error.outbound_us`, kept off the error
 the pipeline reads). A Call step to another pipeline is no outbound call;
@@ -584,7 +592,7 @@ the Request steps of the pipeline it called are. The upstream behind
 Continue is outside pipeline time already. A row recorded before
 `outbound` existed reads it as nil. `reductions` is no time: every
 applied pipeline's steps' reductions, every phase's, called pipelines'
-included (`StepOutcomes.total_reductions/1`); the match window is not
+included; the match window is not
 counted. A row recorded before it reads it as nil. The wait for a held body is in none of them,
 and neither is the execution's record, which is built and written off the
 request path. A request phase that `Pipelines.BodyMatch` ran

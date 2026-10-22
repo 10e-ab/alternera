@@ -290,15 +290,15 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
   Sets `pipeline_time` from the engine's request window
   (`pipeline_evaluation_time_us`), what the door spent on the later phases
   (`pipeline_phase_us`) and, for a phase without a span, its steps' own
-  time from the execution data (`Pipelines.StepOutcomes.step_time/1`),
-  and the part of it spent waiting on outbound calls
-  (`Pipelines.StepOutcomes.outbound_time/1`), and the steps' reductions
-  (`Pipelines.StepOutcomes.total_reductions/1`), once every phase has run.
-  Nothing when no pipeline applied.
+  time from the execution data, with the part of it spent waiting on
+  outbound calls and the steps' reductions, all from one walk over the
+  execution data (`Pipelines.StepOutcomes.costs/1`), once every phase has
+  run. Nothing when no pipeline applied.
   """
   @spec put_pipeline_time(t()) :: t()
   def put_pipeline_time(%__MODULE__{pipelines_applied: true} = meta) do
-    steps = StepOutcomes.step_time(meta.pipelines)
+    costs = StepOutcomes.costs(meta.pipelines)
+    steps = costs.time
     window = meta.pipeline_evaluation_time_us || 0
 
     spent = meta.pipeline_phase_us || %{}
@@ -308,8 +308,8 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
       match: max(window - steps.request, 0),
       request: steps.request + phase.(:request_body),
       response: phase.(:response) + phase.(:response_body),
-      outbound: StepOutcomes.outbound_time(meta.pipelines),
-      reductions: StepOutcomes.total_reductions(meta.pipelines)
+      outbound: costs.outbound,
+      reductions: costs.reductions
     })
   end
 
@@ -334,13 +334,14 @@ defmodule ReactiveProxy.Proxy.ExchangeMetadata do
         ]
   def pipeline_costs(%__MODULE__{pipelines: pipelines}) do
     for %{id: id} = pipeline <- pipelines, is_binary(id) do
-      steps = StepOutcomes.step_time([pipeline])
+      costs = StepOutcomes.costs([pipeline])
+      steps = costs.time
 
       %{
         id: id,
         request_us: steps.request + steps.request_body,
         response_us: steps.response + steps.response_body,
-        reductions: StepOutcomes.total_reductions([pipeline]),
+        reductions: costs.reductions,
         failed?: match?(%{execution_data: %{success: false}}, pipeline)
       }
     end

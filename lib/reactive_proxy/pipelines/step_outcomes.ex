@@ -38,7 +38,6 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
     :time_us,
     :reductions
   ]
-  @phases [:request, :request_body, :response, :response_body]
 
   @doc """
   Records `outcomes` (pipeline key → that pipeline's outcomes for `phase`,
@@ -218,89 +217,102 @@ defmodule ReactiveProxy.Pipelines.StepOutcomes do
     end
   end
 
-  @doc """
-  The step time the pipelines' execution data records, in µs, by the phase
-  each step ran in (`request`, `request_body`, `response`, `response_body`):
-  every entry's `time_us`, the later phases' sub-entries and the calls
-  nested in them included. A pipeline without execution data adds nothing.
+  @typedoc """
+  What the applied pipelines' steps cost an exchange (`costs/1`): their own
+  time by phase, the part of it spent waiting on calls outside the proxy,
+  and their reductions.
   """
+  @type costs :: %{
+          time: %{atom() => non_neg_integer()},
+          outbound: non_neg_integer(),
+          reductions: non_neg_integer()
+        }
+
+  @doc """
+  What the pipelines' execution data records their steps cost, in one walk
+  over every entry, the later phases' sub-entries and the calls nested in
+  them included (a pipeline without execution data adds nothing):
+
+    * `time`, in µs, by the phase each step ran in (`request`,
+      `request_body`, `response`, `response_body`): each entry's `time_us`;
+    * `outbound`, in µs: each entry's `summary.outbound_us` (a Request
+      step's calls, every attempt and redirect, its failed ones too), a
+      called pipeline's included. Part of the steps' time, not added to it;
+    * `reductions`: each entry's `reductions` (`Pipelines.Reductions`), every
+      phase's. An entry recorded before steps counted them adds nothing.
+
+  It runs on every exchange a pipeline applied to, more than once, so it is
+  one pass with a tuple for the sums rather than one walk per figure.
+  """
+  @spec costs([map()]) :: costs()
+  def costs(pipelines) when is_list(pipelines) do
+    {request, request_body, response, response_body, outbound, reductions} =
+      for %{execution_data: %{summary: %{steps: steps}}} <- pipelines,
+          step <- steps,
+          reduce: {0, 0, 0, 0, 0, 0},
+          do: (acc -> walk(step, acc))
+
+    %{
+      time: %{
+        request: request,
+        request_body: request_body,
+        response: response,
+        response_body: response_body
+      },
+      outbound: outbound,
+      reductions: reductions
+    }
+  end
+
+  @doc "`costs/1`'s `time`: the steps' own time in µs by phase."
   @spec step_time([map()]) :: %{atom() => non_neg_integer()}
-  def step_time(pipelines) when is_list(pipelines), do: by_phase(pipelines, :time_us)
+  def step_time(pipelines) when is_list(pipelines), do: costs(pipelines).time
 
-  @doc """
-  The reductions the pipelines' steps spent (`Pipelines.Reductions`), by
-  phase, over the same entries `step_time/1` walks. An entry recorded
-  before steps counted them adds nothing.
-  """
-  @spec step_reductions([map()]) :: %{atom() => non_neg_integer()}
-  def step_reductions(pipelines) when is_list(pipelines), do: by_phase(pipelines, :reductions)
-
-  @doc "`step_reductions/1` over every phase: the steps' reductions in all."
-  @spec total_reductions([map()]) :: non_neg_integer()
-  def total_reductions(pipelines) when is_list(pipelines),
-    do: pipelines |> step_reductions() |> Map.values() |> Enum.sum()
-
-  defp by_phase(pipelines, key) do
-    zero = Map.new(@phases, &{&1, 0})
-
-    for %{execution_data: %{summary: %{steps: steps}}} <- pipelines,
-        step <- steps,
-        reduce: zero,
-        do: (acc -> entry_sum(step, key, acc))
-  end
-
-  defp entry_sum(entry, key, acc) when is_map(entry) do
-    acc =
-      case {Map.get(entry, :phase), Map.get(entry, key)} do
-        {phase, n} when phase in @phases and is_integer(n) -> Map.update!(acc, phase, &(&1 + n))
-        _entry -> acc
-      end
-
-    acc = Enum.reduce(List.wrap(Map.get(entry, :calls)), acc, &entry_sum(&1, key, &2))
-
-    Enum.reduce(@phases, acc, fn phase, acc ->
-      case Map.get(entry, phase) do
-        %{} = later -> entry_sum(later, key, acc)
-        _none -> acc
-      end
-    end)
-  end
-
-  defp entry_sum(_entry, _key, acc), do: acc
-
-  @doc """
-  The time the applied pipelines' steps waited on calls outside the proxy,
-  in µs: each entry's `summary.outbound_us` (a Request step's calls, every
-  attempt and redirect, its failed ones too), over the same entries
-  `step_time/1` walks, a called pipeline's included. Part of the steps'
-  time, not added to it.
-  """
+  @doc "`costs/1`'s `outbound`: the steps' time waiting on outbound calls, in µs."
   @spec outbound_time([map()]) :: non_neg_integer()
-  def outbound_time(pipelines) when is_list(pipelines) do
-    for %{execution_data: %{summary: %{steps: steps}}} <- pipelines,
-        step <- steps,
-        reduce: 0,
-        do: (acc -> entry_outbound(step, acc))
+  def outbound_time(pipelines) when is_list(pipelines), do: costs(pipelines).outbound
+
+  @doc "`costs/1`'s `reductions`: the steps' reductions, every phase's."
+  @spec total_reductions([map()]) :: non_neg_integer()
+  def total_reductions(pipelines) when is_list(pipelines), do: costs(pipelines).reductions
+
+  defp walk(%{} = entry, acc) do
+    acc
+    |> add_time(Map.get(entry, :phase), Map.get(entry, :time_us))
+    |> add_outbound(Map.get(entry, :summary))
+    |> add_reductions(Map.get(entry, :reductions))
+    |> walk_calls(Map.get(entry, :calls))
+    |> walk_later(Map.get(entry, :request))
+    |> walk_later(Map.get(entry, :request_body))
+    |> walk_later(Map.get(entry, :response))
+    |> walk_later(Map.get(entry, :response_body))
   end
 
-  defp entry_outbound(entry, acc) when is_map(entry) do
-    acc =
-      case entry do
-        %{summary: %{outbound_us: us}} when is_integer(us) and us > 0 -> acc + us
-        _entry -> acc
-      end
+  defp walk(_none, acc), do: acc
 
-    acc = Enum.reduce(List.wrap(Map.get(entry, :calls)), acc, &entry_outbound/2)
+  # A later phase's sub-entry, under the key named after its phase.
+  defp walk_later(acc, %{} = later), do: walk(later, acc)
+  defp walk_later(acc, _none), do: acc
 
-    Enum.reduce(@phases, acc, fn phase, acc ->
-      case Map.get(entry, phase) do
-        %{} = later -> entry_outbound(later, acc)
-        _none -> acc
-      end
-    end)
-  end
+  # The sums are positions in the accumulator: the four phases' time, then
+  # outbound time, then reductions.
+  defp add_time(acc, :request, us) when is_integer(us), do: add(acc, 1, us)
+  defp add_time(acc, :request_body, us) when is_integer(us), do: add(acc, 2, us)
+  defp add_time(acc, :response, us) when is_integer(us), do: add(acc, 3, us)
+  defp add_time(acc, :response_body, us) when is_integer(us), do: add(acc, 4, us)
+  defp add_time(acc, _phase, _us), do: acc
 
-  defp entry_outbound(_entry, acc), do: acc
+  defp add_outbound(acc, %{outbound_us: us}) when is_integer(us) and us > 0, do: add(acc, 5, us)
+  defp add_outbound(acc, _summary), do: acc
+
+  defp add_reductions(acc, n) when is_integer(n), do: add(acc, 6, n)
+  defp add_reductions(acc, _none), do: acc
+
+  defp add(acc, position, n),
+    do: :erlang.setelement(position, acc, :erlang.element(position, acc) + n)
+
+  defp walk_calls(acc, [call | rest]), do: walk_calls(walk(call, acc), rest)
+  defp walk_calls(acc, _done), do: acc
 
   # The entry for the outcome's node, by path; a node the request phase did
   # not visit gets an entry of its own.
