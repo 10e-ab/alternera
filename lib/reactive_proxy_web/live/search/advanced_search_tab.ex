@@ -33,6 +33,7 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
       |> assign(:search_loading, assigns[:search_loading] || false)
       |> assign(:current_saved_search, assigns.current_saved_search)
       |> assign(:query_modified, assigns.query_modified)
+      |> assign(:table_layout, assigns[:table_layout])
       |> assign(:saved_searches, assigns.saved_searches)
       |> assign(
         :show_save_dialog,
@@ -341,6 +342,8 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
 
     user_id = socket.assigns.current_user.id
 
+    table_layout_id = linked_table_layout_id(socket.assigns, params)
+
     result =
       if socket.assigns.current_saved_search do
         attrs = %{
@@ -350,7 +353,8 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
           search_mode: "advanced",
           search_type: socket.assigns.target.id(),
           simple_query: nil,
-          shared: shared
+          shared: shared,
+          table_layout_id: table_layout_id
         }
 
         SavedSearch.update(socket.assigns.current_saved_search, attrs,
@@ -367,7 +371,8 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
           simple_query: nil,
           tenant_id: tenant_id,
           user_id: user_id,
-          shared: shared
+          shared: shared,
+          table_layout_id: table_layout_id
         }
 
         SavedSearch.create(attrs, actor: socket.assigns.current_user, tenant: tenant_id)
@@ -460,5 +465,18 @@ defmodule ReactiveProxyWeb.Search.AdvancedSearchTab do
      |> assign(:current_saved_search, nil)
      |> assign(:query_modified, false)
      |> assign(:query_structure, updated_query)}
+  end
+
+  # The layout the saved search opens with, linked (a later edit to the
+  # layout shows in the search): the one on screen, else the one it already
+  # links, unless the user unticked it. Saving on the built-in columns, or
+  # while the linked layout cannot be read, keeps the link it had.
+  defp linked_table_layout_id(assigns, params) do
+    if params["link_table_layout"] == "true" do
+      case assigns[:table_layout] do
+        %{id: id} -> id
+        nil -> assigns.current_saved_search && assigns.current_saved_search.table_layout_id
+      end
+    end
   end
 end

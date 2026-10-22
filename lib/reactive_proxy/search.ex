@@ -1,6 +1,6 @@
 defmodule ReactiveProxy.Search do
   @moduledoc """
-  The Search domain for managing saved searches and query functionality.
+  The Search domain for managing saved searches, table layouts and query functionality.
   """
 
   use Ash.Domain,
@@ -8,6 +8,8 @@ defmodule ReactiveProxy.Search do
 
   resources do
     resource ReactiveProxy.Search.SavedSearch
+    resource ReactiveProxy.Search.TableLayout
+    resource ReactiveProxy.Search.TableLayoutDefault
   end
 
   authorization do

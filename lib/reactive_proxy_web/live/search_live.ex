@@ -6,6 +6,10 @@ defmodule ReactiveProxyWeb.SearchLive do
   use ReactiveProxyWeb, :live_view
 
   import ReactiveProxyWeb.Search.TargetComponents, only: [target_component: 1]
+
+  import ReactiveProxyWeb.Search.TableLayoutComponents,
+    only: [columns_button: 1, columns_modal: 1, save_columns_button: 1]
+
   use ReactiveProxyWeb.PaletteAction
   require Logger
   require Ash.Query
@@ -40,6 +44,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.ScanCap
   alias ReactiveProxyWeb.Search.ResultCache
+  alias ReactiveProxyWeb.Search.TableLayouts
   alias ReactiveProxyWeb.Search.Targets
   alias ReactiveProxyWeb.Search.TimeRangeFilters
   alias ReactiveProxyWeb.TestWriteAccess
@@ -133,12 +138,14 @@ defmodule ReactiveProxyWeb.SearchLive do
   @non_filter_keys ["row_limit" | @time_range_keys]
 
   # URL keys that belong to one type's results and must not survive a switch
-  # to another: the sort, the tree grouping and the expansion state. The
+  # to another: the sort, the tree grouping, the table layout and the
+  # expansion state. The
   # monitor forwards its own keys when it links here (`ScanCap`), so those are
   # dropped too.
   @type_scoped_keys ~w[search_sort search_dir search_group_by search_tree_sort search_tree_dir
                        search_expanded search_tree_expanded search_tree_exchanges advanced_query
-                       websocket_messages_expanded ws_messages_page msg_url msg_direction monitor_tab]
+                       websocket_messages_expanded ws_messages_page msg_url msg_direction monitor_tab
+                       table_layout]
 
   # What a type switch keeps from the URL: the tenant, the time range, the
   # mode and the panel/chart state. Everything else describes the outgoing type.
@@ -220,6 +227,8 @@ defmodule ReactiveProxyWeb.SearchLive do
   @sort_param "search_sort"
   @sort_dir_param "search_dir"
   @view_state_params [@sort_param, @sort_dir_param | @expansion_params]
+
+  @table_layout_events TableLayouts.events()
 
   # The sort the table falls back to when the URL carries none is the
   # target's `default_sort/0`; it is kept out of the URL so default views get
@@ -314,6 +323,8 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:query_structure, query_structure)
       |> assign(:saved_searches, saved_searches)
       |> assign(:current_saved_search, nil)
+      |> TableLayouts.init()
+      |> assign(:table_layout_form, empty_table_layout_form())
       |> assign(:memory_usage, format_memory(get_memory()))
       |> assign(:pipeline_executions_modal, nil)
       # Its URL parameter, `pipeline_executions` (spec 066), synced on every
@@ -990,6 +1001,31 @@ defmodule ReactiveProxyWeb.SearchLive do
         end
 
       {:noreply, socket}
+    end
+  end
+
+  # -- Table layouts (ReactiveProxyWeb.Search.TableLayouts) --
+
+  def handle_event(event, params, socket) when event in @table_layout_events do
+    layout_before = TableLayouts.selected_id(socket)
+    url_before = TableLayouts.url_value(socket)
+    socket = TableLayouts.handle_event(event, params, socket)
+
+    # A new layout saved: the form starts empty again for the next one.
+    socket =
+      if event == "save_table_layout_as" and TableLayouts.selected_id(socket) != layout_before do
+        assign(socket, :table_layout_form, empty_table_layout_form())
+      else
+        socket
+      end
+
+    # Only a new selection changes the URL. Patching on every event pruned
+    # the expanded rows: the hook reports its widths as the table mounts,
+    # before a reload's search has loaded the rows they name.
+    if TableLayouts.url_value(socket) == url_before do
+      {:noreply, socket}
+    else
+      {:noreply, push_view_state_to_url(socket)}
     end
   end
 
@@ -2779,7 +2815,22 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   def handle_info({:load_saved_search, saved_search}, socket) do
     # New search — clear expansion state before building the URL (see load_search).
-    socket = reset_view_state(socket)
+    # The search opens with the layout it links, when the viewer may read it.
+    socket =
+      socket
+      |> reset_view_state()
+      |> TableLayouts.select_linked(saved_search.table_layout_id)
+
+    socket =
+      assign(
+        socket,
+        :url_params,
+        put_or_drop_param(
+          socket.assigns.url_params,
+          TableLayouts.param(),
+          TableLayouts.url_value(socket)
+        )
+      )
 
     url =
       build_search_url(%{
@@ -4817,6 +4868,8 @@ defmodule ReactiveProxyWeb.SearchLive do
         |> assign(:target, target)
         |> assign(:search_type, target.id())
         |> assign(:url_params, url_params)
+        # Layouts are per type: the new type's list, and its default.
+        |> TableLayouts.load()
 
       case Map.pop(current_snapshots(socket.assigns.type_cache, socket), target.id()) do
         {nil, cache} ->
@@ -5997,6 +6050,7 @@ defmodule ReactiveProxyWeb.SearchLive do
               ResultCache.key(user, tenant.id, socket.assigns[:browser_tab_id])
             )
             |> assign(:saved_searches, saved_searches)
+            |> TableLayouts.load()
             # The tenant switcher navigates to the same route, so this process
             # lives on: the other types' snapshots belong to the old tenant.
             |> assign(:type_cache, %{})
@@ -6478,6 +6532,8 @@ defmodule ReactiveProxyWeb.SearchLive do
     assign(socket, :url_params, url_params)
   end
 
+  defp empty_table_layout_form, do: to_form(%{"name" => "", "shared" => "false"})
+
   defp put_or_drop_param(params, key, nil), do: Map.delete(params, key)
   defp put_or_drop_param(params, key, value), do: Map.put(params, key, value)
 
@@ -6686,6 +6742,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     )
     |> put_or_drop_param(@sort_param, sort)
     |> put_or_drop_param(@sort_dir_param, dir)
+    |> put_or_drop_param(TableLayouts.param(), TableLayouts.url_value(socket))
   end
 
   # nil/nil for the default sort keeps it out of the URL entirely.
@@ -6738,6 +6795,7 @@ defmodule ReactiveProxyWeb.SearchLive do
     |> assign(:tree_expanded, parse_id_set(params[@tree_expanded_param]))
     |> assign(:sort_field, sort_field)
     |> assign(:sort_direction, sort_direction)
+    |> TableLayouts.sync_param(params[TableLayouts.param()])
   end
 
   # Restores the table sort from the URL. Without this a reload would re-run the

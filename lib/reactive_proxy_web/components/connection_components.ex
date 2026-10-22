@@ -37,6 +37,19 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
     doc:
       "MapSet of expanded row ids. Passing it switches the table to server-driven expansion, which is what lets an expanded row survive a re-render (the client-side hook cannot)."
 
+  attr :table_layout, :string,
+    default: nil,
+    doc: "`reactive_expandable_table/1`'s `layout`: the Search page's table layout, as JSON"
+
+  attr :column_widths_event, :string,
+    default: nil,
+    doc: "`reactive_expandable_table/1`'s `widths_event`"
+
+  attr :extra_columns, :list,
+    default: [],
+    doc:
+      "The Search page's extra columns (`ReactiveProxyWeb.Search.ExtraColumns`), hidden until a table layout shows them"
+
   def inbound_connection_table(assigns) do
     ~H"""
     <%!-- Distinct table id per direction: the ResizableTable hook keys its
@@ -46,6 +59,8 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
           (which only sees the inbound columns) and pin the outbound Host
           column, so the table stopped filling the screen. --%>
     <.reactive_expandable_table
+      layout={@table_layout}
+      widths_event={@column_widths_event}
       id="connections-stream-inbound"
       expanded_ids={@expanded_rows}
       expand_event="toggle_expand"
@@ -110,6 +125,16 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
           {format_close_reason(conn.close_reason)}
         </span>
       </:col>
+      <:col
+        :let={row}
+        :for={extra <- @extra_columns}
+        label={extra.label}
+        class={extra.class}
+        field={extra.field}
+        sortable={extra.sortable}
+      >
+        <ReactiveProxyWeb.Search.ExtraColumns.cell column={extra} row={row} timezone={@timezone} />
+      </:col>
       <:expanded :let={conn}>
         <.inbound_connection_details
           conn={conn}
@@ -149,10 +174,25 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
     default: nil,
     doc: "MapSet of expanded row ids — see inbound_connection_table/1."
 
+  attr :table_layout, :string,
+    default: nil,
+    doc: "`reactive_expandable_table/1`'s `layout`: the Search page's table layout, as JSON"
+
+  attr :column_widths_event, :string,
+    default: nil,
+    doc: "`reactive_expandable_table/1`'s `widths_event`"
+
+  attr :extra_columns, :list,
+    default: [],
+    doc:
+      "The Search page's extra columns (`ReactiveProxyWeb.Search.ExtraColumns`), hidden until a table layout shows them"
+
   def outbound_connection_table(assigns) do
     ~H"""
     <%!-- See the inbound table above for why the id is per-direction. --%>
     <.reactive_expandable_table
+      layout={@table_layout}
+      widths_event={@column_widths_event}
       id="connections-stream-outbound"
       expanded_ids={@expanded_rows}
       expand_event="toggle_expand"
@@ -204,6 +244,16 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
         <span class="text-xs text-gray-500 dark:text-gray-300 truncate">
           {format_close_reason(conn.close_reason)}
         </span>
+      </:col>
+      <:col
+        :let={row}
+        :for={extra <- @extra_columns}
+        label={extra.label}
+        class={extra.class}
+        field={extra.field}
+        sortable={extra.sortable}
+      >
+        <ReactiveProxyWeb.Search.ExtraColumns.cell column={extra} row={row} timezone={@timezone} />
       </:col>
       <:expanded :let={conn}>
         <.outbound_connection_details

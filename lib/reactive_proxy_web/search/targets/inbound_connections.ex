@@ -31,6 +31,7 @@ defmodule ReactiveProxyWeb.Search.Targets.InboundConnections do
   alias ReactiveProxy.Proxy.InboundConnection
   alias ReactiveProxy.Search.{Fields, Timeline, TimelineTransferBytes}
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  alias ReactiveProxyWeb.Search.ExtraColumns
   alias ReactiveProxyWeb.Search.Targets.ConnectionRows
 
   @default_filters %{
@@ -64,7 +65,21 @@ defmodule ReactiveProxyWeb.Search.Targets.InboundConnections do
     :disconnected_at,
     :close_reason,
     :bytes_sent,
-    :bytes_received
+    :bytes_received,
+    # Extra columns (`table_columns/0`)
+    :cipher_suite,
+    :alpn_protocol,
+    :sni_hostname,
+    :auth_method,
+    :total_request_count,
+    :close_initiator,
+    :goaway_error_code,
+    :tls_session_resumed,
+    :local_port,
+    :time_to_first_request_ms,
+    :idle_ms_at_close,
+    :streams_refused_count,
+    :instance_id
   ]
 
   @timeline_graphs [
@@ -244,7 +259,11 @@ defmodule ReactiveProxyWeb.Search.Targets.InboundConnections do
   # -- sort --
 
   @impl true
-  def sort_fields, do: ~w(id connected_at target_host connection_type)a
+  def sort_fields,
+    do:
+      ~w(id connected_at target_host connection_type)a ++
+        ExtraColumns.sort_fields(table_columns())
+
   @impl true
   def unrestricted_sort_fields, do: [:id, :connected_at]
   @impl true
@@ -364,12 +383,17 @@ defmodule ReactiveProxyWeb.Search.Targets.InboundConnections do
   attr :sort_direction, :atom, required: true
   attr :sort_restricted, :boolean, required: true
   attr :expanded_rows, :any, required: true
+  attr :table_layout, :string, default: nil
+  attr :column_widths_event, :string, default: nil
   attr :rest, :global, include: ~w()
 
   @impl true
   def results_table(assigns) do
     ~H"""
     <.inbound_connection_table
+      table_layout={@table_layout}
+      column_widths_event={@column_widths_event}
+      extra_columns={ExtraColumns.of(table_columns())}
       stream={@stream}
       timezone={@timezone}
       displayed_count={@displayed_count}
@@ -383,6 +407,46 @@ defmodule ReactiveProxyWeb.Search.Targets.InboundConnections do
       actions={false}
     />
     """
+  end
+
+  # The keys are the `data-col-id`s `inbound_connection_table/1` gives its columns
+  # (their labels, slugified), in its order.
+  @impl true
+  def table_columns do
+    [
+      %{key: "connected", label: "Connected", display: "block"},
+      %{key: "type", label: "Type", display: "block"},
+      %{key: "client-ip", label: "Client IP", display: "block"},
+      %{key: "target-host", label: "Target Host", display: "block", fill: true},
+      %{key: "tls", label: "TLS", display: "block"},
+      %{key: "to-proxy", label: "To proxy", display: "block"},
+      %{key: "handshake", label: "Handshake", display: "block"},
+      %{key: "duration", label: "Duration", display: "block"},
+      %{key: "status", label: "Status", display: "block"},
+      %{key: "close-reason", label: "Close Reason", display: "block"},
+      # Hidden until a layout shows them (ExtraColumns).
+      ExtraColumns.column("Connection UUID", :id, :mono, "w-80"),
+      ExtraColumns.column("Connection ID", :connection_id, :mono, "w-32"),
+      ExtraColumns.column("Disconnected", :disconnected_at, :datetime, "w-48"),
+      ExtraColumns.column("Client Port", :client_port, :integer, "w-24"),
+      ExtraColumns.column("Target Port", :target_port, :integer, "w-24"),
+      ExtraColumns.column("Local Port", :local_port, :integer, "w-24"),
+      ExtraColumns.column("Cipher Suite", :cipher_suite, :mono, "w-64"),
+      ExtraColumns.column("ALPN", :alpn_protocol, :text, "w-24"),
+      ExtraColumns.column("SNI Hostname", :sni_hostname, :text, "w-48"),
+      ExtraColumns.column("TLS Resumed", :tls_session_resumed, :bool, "w-28"),
+      ExtraColumns.column("Client Cert", :client_cert_fingerprint, :mono, "w-64"),
+      ExtraColumns.column("Auth Method", :auth_method, :text, "w-32"),
+      ExtraColumns.column("Requests", :total_request_count, :integer, "w-24"),
+      ExtraColumns.column("Bytes Sent", :bytes_sent, :bytes, "w-28"),
+      ExtraColumns.column("Bytes Received", :bytes_received, :bytes, "w-28"),
+      ExtraColumns.column("First Request After", :time_to_first_request_ms, :duration_ms, "w-36"),
+      ExtraColumns.column("Idle At Close", :idle_ms_at_close, :duration_ms, "w-32"),
+      ExtraColumns.column("Close Initiator", :close_initiator, :text, "w-32"),
+      ExtraColumns.column("GOAWAY Error", :goaway_error_code, :text, "w-32"),
+      ExtraColumns.column("Streams Refused", :streams_refused_count, :integer, "w-32"),
+      ExtraColumns.column("Instance", :instance_id, :text, "w-48")
+    ]
   end
 
   attr :row, :map, required: true

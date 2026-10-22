@@ -47,9 +47,24 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
     doc:
       "MapSet of expanded row ids. Passing it switches the table to server-driven expansion, which is what lets an expanded row survive a re-render (the client-side hook cannot)."
 
+  attr :table_layout, :string,
+    default: nil,
+    doc: "`reactive_expandable_table/1`'s `layout`: the Search page's table layout, as JSON"
+
+  attr :column_widths_event, :string,
+    default: nil,
+    doc: "`reactive_expandable_table/1`'s `widths_event`"
+
+  attr :extra_columns, :list,
+    default: [],
+    doc:
+      "The Search page's extra columns (`ReactiveProxyWeb.Search.ExtraColumns`), hidden until a table layout shows them"
+
   def certificate_error_table(assigns) do
     ~H"""
     <.reactive_expandable_table
+      layout={@table_layout}
+      widths_event={@column_widths_event}
       id={@id}
       expanded_ids={@expanded_rows}
       expand_event="toggle_expand"
@@ -104,6 +119,16 @@ defmodule ReactiveProxyWeb.CertificateErrorComponents do
         <div class="line-clamp-2" data-title-from-text>
           {error.error_message}
         </div>
+      </:col>
+      <:col
+        :let={row}
+        :for={extra <- @extra_columns}
+        label={extra.label}
+        class={extra.class}
+        field={extra.field}
+        sortable={extra.sortable}
+      >
+        <ReactiveProxyWeb.Search.ExtraColumns.cell column={extra} row={row} timezone={@timezone} />
       </:col>
       <:expanded :let={error}>
         <.certificate_error_details

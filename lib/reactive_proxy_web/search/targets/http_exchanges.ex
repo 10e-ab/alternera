@@ -16,11 +16,25 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   import ReactiveProxyWeb.Filters.ReactiveFilterCheckboxGroup
 
   alias ReactiveProxy.Proxy.HttpExchange
+  alias ReactiveProxy.ReverseProxy.SiteCache
   alias ReactiveProxy.Search.{Fields, MaskedSearch, QueryBuilder, Timeline}
   alias ReactiveProxy.Search.{TimelineBodySize, TimelineResponseTime, TimelineStatusCodes}
   alias ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges
   alias ReactiveProxyWeb.Live.Shared.MaskingReveal
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
+  alias ReactiveProxyWeb.Search.ExtraColumns
+
+  # The extra columns' fields (`table_columns/0`) that the built-in ones
+  # do not select already.
+  @extra_column_fields [
+    :auth_method,
+    :auth_ip,
+    :forwarded_host,
+    :forwarded_url,
+    :first_byte_response_time_us,
+    :inbound_connection_id,
+    :outbound_connection_id
+  ]
 
   # Base fields needed for table display (excludes large body/header fields)
   @table_display_fields [
@@ -213,9 +227,9 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   @impl true
   def select_fields(filters) do
     if needs_extra_fields_for_filters?(filters) do
-      @table_display_fields ++ @text_filter_fields
+      @table_display_fields ++ @extra_column_fields ++ @text_filter_fields
     else
-      @table_display_fields
+      @table_display_fields ++ @extra_column_fields
     end
   end
 
@@ -235,12 +249,16 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
       :executed_test_id,
       :test_execution_id,
       :test_assertion_failed,
-      # The pipelines' time, whole and in two halves (calculations over
-      # `metadata`): the in-memory sort of a scan reads them off the row
-      # like a column.
+      # The pipelines' time, whole, in two halves and the execution half's
+      # two phases (calculations over `metadata`): the in-memory sort of a
+      # scan reads them off the row like a column.
       :pipeline_time_us,
       :pipeline_match_us,
       :pipeline_execution_us,
+      :pipeline_request_us,
+      :pipeline_response_us,
+      # Mock or spy (the `test_kind` fact of `metadata`), for its column.
+      :test_kind,
       proxy_user:
         Ash.Query.select(ReactiveProxy.Accounts.ProxyUser, [:id, :username, :display_name])
     ]
@@ -332,6 +350,12 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
 
   defp body_type_from_id(_), do: nil
 
+  # The Proxy User column: nil (shown as "-") for an exchange no proxy user
+  # made, where the details say "Unknown".
+  defp proxy_user_column(%{proxy_user: %{display_name: name}}) when is_binary(name), do: name
+  defp proxy_user_column(%{proxy_user: %{username: name}}) when is_binary(name), do: name
+  defp proxy_user_column(_exchange), do: nil
+
   defp proxy_user_name(exchange) do
     case exchange.proxy_user do
       %{display_name: display_name} when is_binary(display_name) -> display_name
@@ -346,7 +370,8 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   def sort_fields,
     do:
       ~w(id requested_at method url status_code response_time_us pipeline_time_us pipeline_match_us
-           pipeline_execution_us)a
+           pipeline_execution_us)a ++
+        ExtraColumns.sort_fields(table_columns())
 
   # Always allowed (indexed / cheap) even when the result set is too large
   # for general column sorting. Must be a subset of sort_fields/0.
@@ -622,6 +647,8 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   attr :sort_restricted, :boolean, required: true
   attr :expanded_rows, :any, required: true
   attr :return_to, :string, default: nil
+  attr :table_layout, :string, default: nil
+  attr :column_widths_event, :string, default: nil
 
   @impl true
   def results_table(assigns) do
@@ -651,8 +678,73 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
       expanded_rows={@expanded_rows}
       return_to={@return_to}
       group_toggle_event="toggle_details_group"
+      table_layout={@table_layout}
+      column_widths_event={@column_widths_event}
+      extra_columns={ExtraColumns.of(table_columns())}
     />
     """
+  end
+
+  # The keys are the `data-col-id`s `http_exchange_table/1` gives its
+  # columns (their labels, slugified), in its order; the display is each
+  # cell's own where its responsive classes show it. Dir is a column only
+  # where the reverse-proxy ingress can run, as in the table.
+  @impl true
+  def table_columns do
+    [
+      %{key: "timestamp", label: "Timestamp", display: "block"},
+      %{key: "url", label: "URL", display: "block", fill: true},
+      %{key: "method", label: "Method", display: "block"},
+      %{key: "status", label: "Status", display: "block"},
+      %{key: "dir", label: "Dir", display: "flex"},
+      %{key: "protocol", label: "Protocol", display: "flex"},
+      %{key: "time", label: "Time", display: "block"},
+      %{key: "size", label: "Size", display: "block"},
+      %{key: "pipelines", label: "Pipelines", display: "flex"},
+      %{key: "test", label: "Test", display: "flex"},
+      # Hidden until a layout shows them (ExtraColumns).
+      ExtraColumns.column("Exchange ID", :id, :mono, "w-80"),
+      ExtraColumns.column("Responded", :responded_at, :datetime, "w-48"),
+      ExtraColumns.column("Client IP", :client_ip, :mono, "w-36"),
+      ExtraColumns.column("Proxy User", &proxy_user_column/1, :text, "w-40"),
+      ExtraColumns.column("Auth Method", :auth_method, :text, "w-32"),
+      ExtraColumns.column("Auth IP", :auth_ip, :mono, "w-36"),
+      ExtraColumns.column("Forwarded Host", :forwarded_host, :text, "w-48"),
+      ExtraColumns.column("Forwarded URL", :forwarded_url, :url, "w-80"),
+      ExtraColumns.column("ALPN", :alpn_protocol, :text, "w-24"),
+      ExtraColumns.column("HTTP/2 Stream", :http2_stream_id, :integer, "w-28"),
+      ExtraColumns.column("Multiplexed", :http2_multiplexed, :bool, "w-28"),
+      ExtraColumns.column("TTFB", :first_byte_response_time_us, :duration_us, "w-24"),
+      ExtraColumns.column("Request Size", :request_body_size, :bytes, "w-28"),
+      ExtraColumns.column("Response Size", :response_body_size, :bytes, "w-28"),
+      ExtraColumns.column("Delivered Bytes", :response_delivered_bytes, :bytes, "w-32"),
+      ExtraColumns.column("Advertised Bytes", :response_advertised_bytes, :bytes, "w-32"),
+      ExtraColumns.column("Retries", :retry_count, :integer, "w-20"),
+      ExtraColumns.column("Outcome", :termination, :text, "w-32"),
+      ExtraColumns.column("Outcome Phase", :termination_phase, :text, "w-32"),
+      ExtraColumns.column("Outcome Reason", :termination_reason, :text, "w-40"),
+      ExtraColumns.column("Answered By", :answered_by, :text, "w-32"),
+      ExtraColumns.column("Upstream", :upstream, :text, "w-40"),
+      ExtraColumns.column("On Error", :on_error, :text, "w-28"),
+      ExtraColumns.column("Pipeline Time", :pipeline_time_us, :duration_us, "w-32"),
+      ExtraColumns.column("Pipeline Match", :pipeline_match_us, :duration_us, "w-32"),
+      ExtraColumns.column("Pipeline Execution", :pipeline_execution_us, :duration_us, "w-36"),
+      ExtraColumns.column("Pipeline Request", :pipeline_request_us, :duration_us, "w-36"),
+      ExtraColumns.column("Pipeline Response", :pipeline_response_us, :duration_us, "w-36"),
+      ExtraColumns.column("Pipeline Engine", :pipeline_evaluation_time_us, :duration_us, "w-32"),
+      ExtraColumns.column("Evaluation Mode", :pipeline_evaluation_mode, :text, "w-32"),
+      ExtraColumns.column("Test Matching", :test_matching_time_us, :duration_us, "w-32"),
+      ExtraColumns.column("Test Matching Mode", :test_matching_mode, :text, "w-36"),
+      ExtraColumns.column("Test Kind", :test_kind, :text, "w-24"),
+      ExtraColumns.column("Assertion Failed", :test_assertion_failed, :bool, "w-32"),
+      ExtraColumns.column("Test ID", :executed_test_id, :mono, "w-80"),
+      ExtraColumns.column("Test Execution", :test_execution_id, :mono, "w-80"),
+      ExtraColumns.column("Trace ID", :trace_id, :mono, "w-80"),
+      ExtraColumns.column("Called By", :parent_exchange_id, :mono, "w-80"),
+      ExtraColumns.column("Inbound Connection", :inbound_connection_id, :mono, "w-80"),
+      ExtraColumns.column("Outbound Connection", :outbound_connection_id, :mono, "w-80")
+    ]
+    |> Enum.filter(&(&1.key != "dir" or SiteCache.installation_enabled?()))
   end
 
   attr :row, :map, required: true

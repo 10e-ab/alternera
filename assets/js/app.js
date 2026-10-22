@@ -28,6 +28,7 @@ import VariableInput from "./hooks/variable_input";
 import SuggestInput from "./hooks/suggest_input";
 import ResetPicker from "./hooks/reset_picker";
 import ResizableTable from "./hooks/resizable_table";
+import LayoutTable from "./hooks/layout_table";
 import ObservatoryChart from "./hooks/observatory_chart";
 import { commandPaletteData, paletteButtonData, CommandPaletteHook } from "./hooks/command_palette";
 import { tenantSwitcherData, TenantSwitcherHook } from "./hooks/tenant_switcher";
@@ -1530,6 +1531,73 @@ const SortableGroupBy = {
   }
 };
 
+// The Search page's Columns dialog: drag the shown columns into order, and
+// slide a row to its new place when it moves (a column just added flashes).
+// The pushed list is the shown keys in their new DOM order. The dragged row
+// is moved back before the push, so the DOM stays LiveView's: the server's
+// re-render puts it where it was dropped.
+const SortableColumns = {
+  mounted() { this._init(); },
+  // A shown row that changes place slides there (FLIP): its position before
+  // the patch is taken here, and updated() starts it from there. A row just
+  // added is scrolled into view and highlighted instead.
+  beforeUpdate() {
+    this._before = new Map();
+    this.el.querySelectorAll('.table-layout-column').forEach(row => {
+      this._before.set(row.id, row.getBoundingClientRect().top);
+    });
+  },
+  updated() {
+    this._init();
+    const before = this._before || new Map();
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // A column just added: brought into view at once, then a short
+    // highlight, so nothing else moves while the eye finds it.
+    const added = [...this.el.querySelectorAll('.table-layout-column')].find(row => !before.has(row.id));
+    if (added) {
+      added.scrollIntoView({ block: 'nearest' });
+      if (!reduce) {
+        added.animate([{ backgroundColor: 'rgba(59, 130, 246, 0.18)' }, { backgroundColor: 'transparent' }],
+          { duration: 900, easing: 'ease-out' });
+      }
+      return;
+    }
+    // Rows that moved (reordered, or closing the gap of one removed) slide
+    // from where they were.
+    if (reduce) return;
+    this.el.querySelectorAll('.table-layout-column').forEach(row => {
+      const dy = before.get(row.id) - row.getBoundingClientRect().top;
+      if (Math.abs(dy) < 1) return;
+      row.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }],
+        { duration: 200, easing: 'ease' });
+    });
+  },
+  destroyed() { if (this._sortable) this._sortable.destroy(); },
+  _init() {
+    if (this._sortable) this._sortable.destroy();
+    const hook = this;
+    this._sortable = new Sortable(this.el, {
+      animation: 150,
+      handle: '.drag-handle',
+      draggable: '.table-layout-column',
+      ghostClass: 'opacity-50',
+      onStart(evt) {
+        hook._nextSibling = evt.item.nextSibling;
+      },
+      onEnd(evt) {
+        if (evt.oldIndex === evt.newIndex) return;
+        const keys = Array.from(hook.el.querySelectorAll('.table-layout-column'))
+          .filter(el => el.dataset.shown === 'true')
+          .map(el => el.dataset.key);
+        // Put the row back where LiveView rendered it: the list stays
+        // LiveView's to patch, and the server re-renders it in the new order.
+        hook.el.insertBefore(evt.item, hook._nextSibling);
+        hook.pushEvent("reorder_table_columns", { keys: keys });
+      }
+    });
+  }
+};
+
 // Sortable Hook for drag and drop reordering of conditions in advanced search
 const SortableConditions = {
   _initSortable() {
@@ -2381,6 +2449,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     SortableConditions: SortableConditions,
     SortableNodes: SortableNodes,
     SortableGroupBy: SortableGroupBy,
+    SortableColumns: SortableColumns,
     AddLabel: AddLabel,
     SortableSteps: SortableSteps,
     PrettifyJson: PrettifyJson,
@@ -2402,6 +2471,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     TogglePasswordVisibility: TogglePasswordVisibility,
     PageVisibility: PageVisibility,
     ResizableTable: ResizableTable,
+    LayoutTable: LayoutTable,
     TreeRecursiveToggle: TreeRecursiveToggle,
     CollapseLabel: CollapseLabel,
     CollapseLabelContainer: CollapseLabelContainer,

@@ -100,6 +100,31 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
     default: true,
     doc: "whether columns can be resized by dragging"
 
+  attr :layout, :string,
+    default: nil,
+    doc: """
+    A table layout as JSON, `{"columns": [{"key", "width", "display"}],
+    "hidden": [key], "fit": "window" | "scroll", "fill": key | null}`: the
+    columns that show, in order, with their widths (null: natural) and the
+    CSS display each one is forced to, the keys of those that do not, how
+    they meet a narrow window, and the column that fills the rest. Keys are
+    the columns' `data-col-id`s. The LayoutTable hook turns it into CSS
+    (`order`, `display`, widths), so a change re-sends only this attribute
+    and none of the streamed rows. nil keeps the columns as written, with
+    the widths the browser remembers, fitted to the window. Read only with
+    `widths_event`.
+    """
+
+  attr :widths_event, :string,
+    default: nil,
+    doc: """
+    Event pushed with `%{"widths" => %{key => px}}` after a resize, an
+    auto-fit or a reset, and once on mount. Setting it swaps the
+    ResizableTable hook for LayoutTable, which also reads `layout` and fits
+    the widths to the window (the Search page). With a `layout` the widths
+    are the server's to keep; without one the browser keeps them.
+    """
+
   attr :expanded_ids, :any,
     default: nil,
     doc:
@@ -163,16 +188,30 @@ defmodule ReactiveProxyWeb.Components.ReactiveExpandableTable do
     <div class={@class}>
       <div
         id={"resizable-table-#{@id}"}
-        phx-hook={@resizable && "ResizableTable"}
+        phx-hook={@resizable && if(@widths_event, do: "LayoutTable", else: "ResizableTable")}
         data-table-id={@id}
+        data-layout={@resizable && @layout}
+        data-widths-event={@resizable && @widths_event}
         data-palette-table
-        class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg overflow-hidden"
+        class={[
+          "bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg overflow-hidden",
+          @widths_event && "rp-layout-table"
+        ]}
       >
         <div class="overflow-x-auto">
-          <div class="w-full min-w-0">
+          <%!-- rp-table-inner and rp-table-head are the LayoutTable hook's:
+               it widens the inner box past the window when the columns do
+               not fit, and measures the header cells. --%>
+          <div class="rp-table-inner w-full min-w-0">
             <%!-- Header row --%>
             <div class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500 relative">
-              <div class={["flex items-center w-full", @resizable && "pr-6"]}>
+              <div class={["rp-table-head flex items-center w-full", @resizable && "pr-6"]}>
+                <%!-- The rows start with the expand chevron; the same box
+                     here puts each header over its column (the LayoutTable
+                     hook also measures it). --%>
+                <div class="rp-head-chevron-spacer flex-shrink-0 pl-2 -mr-2" aria-hidden="true">
+                  <span class="block w-3.5"></span>
+                </div>
                 <div
                   :for={col <- @col_states}
                   data-col-id={col.id}

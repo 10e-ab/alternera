@@ -438,6 +438,24 @@
               placeholder="Optional description"
             >{@save_form[:description].value || (@current_saved_search && @current_saved_search.description) || ""}</textarea>
           </div>
+          <%!-- The layout the search opens with: the one on screen, else the
+               one an updated search already links. --%>
+          <div :if={
+            @table_layout ||
+              (@current_saved_search && @current_saved_search.table_layout_id)
+          }>
+            <.input
+              type="checkbox"
+              name="link_table_layout"
+              id="link-table-layout-checkbox"
+              checked={true}
+              label={
+                if @table_layout,
+                  do: "Open with the table layout \"#{@table_layout.name}\"",
+                  else: "Keep opening with its table layout"
+              }
+            />
+          </div>
           <%= if ReactiveProxy.Licensing.feature_enabled?(:multi_tenant) do %>
             <div class="flex items-center">
               <input

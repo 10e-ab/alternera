@@ -33,6 +33,7 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketSessions do
   alias ReactiveProxy.Search.{Fields, QueryBuilder, Timeline, TimelineTransferBytes}
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  alias ReactiveProxyWeb.Search.ExtraColumns
 
   @default_filters %{
     "id" => "",
@@ -294,7 +295,9 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketSessions do
   # -- sort --
 
   @impl true
-  def sort_fields, do: ~w(id connected_at status upstream_host)a
+  def sort_fields,
+    do: ~w(id connected_at status upstream_host)a ++ ExtraColumns.sort_fields(table_columns())
+
   @impl true
   def unrestricted_sort_fields, do: [:id, :connected_at]
   @impl true
@@ -442,12 +445,17 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketSessions do
   attr :sort_restricted, :boolean, required: true
   attr :expanded_rows, :any, required: true
   attr :peek, :map, default: nil
+  attr :table_layout, :string, default: nil
+  attr :column_widths_event, :string, default: nil
   attr :rest, :global, include: ~w()
 
   @impl true
   def results_table(assigns) do
     ~H"""
     <.websocket_session_table
+      table_layout={@table_layout}
+      column_widths_event={@column_widths_event}
+      extra_columns={ExtraColumns.of(table_columns())}
       id="ws-sessions-stream"
       stream={@stream}
       timezone={@timezone}
@@ -462,6 +470,38 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketSessions do
       peek={assigns[:peek]}
     />
     """
+  end
+
+  # The keys are the `data-col-id`s `websocket_session_table/1` gives its columns
+  # (their labels, slugified), in its order.
+  @impl true
+  def table_columns do
+    [
+      %{key: "connected-at", label: "Connected At", display: "block"},
+      %{key: "url", label: "URL", display: "block", fill: true},
+      %{key: "status", label: "Status", display: "block"},
+      %{key: "upstream-host", label: "Upstream Host", display: "block"},
+      %{key: "duration", label: "Duration", display: "block"},
+      %{key: "messages", label: "Messages", display: "block"},
+      %{key: "bytes", label: "Bytes", display: "block"},
+      # Hidden until a layout shows them (ExtraColumns).
+      ExtraColumns.column("Session ID", :id, :mono, "w-80"),
+      ExtraColumns.column("Disconnected At", :disconnected_at, :datetime, "w-48"),
+      ExtraColumns.column("Client IP", :client_ip, :mono, "w-36"),
+      ExtraColumns.column("Client Port", :client_port, :integer, "w-24"),
+      ExtraColumns.column("Upstream Port", :upstream_port, :integer, "w-28"),
+      ExtraColumns.column("Protocol", :protocol, :text, "w-32"),
+      ExtraColumns.column("Bytes Sent", :bytes_sent, :bytes, "w-28"),
+      ExtraColumns.column("Bytes Received", :bytes_received, :bytes, "w-28"),
+      ExtraColumns.column("Messages Sent", :messages_sent, :integer, "w-28"),
+      ExtraColumns.column("Messages Received", :messages_received, :integer, "w-32"),
+      ExtraColumns.column("Recording Skipped", :messages_recording_skipped, :integer, "w-32"),
+      ExtraColumns.column("Recording Stopped", :recording_stopped_reason, :text, "w-40"),
+      ExtraColumns.column("Close Code", :close_code, :integer, "w-24"),
+      ExtraColumns.column("Close Reason", :close_reason, :text, "w-48"),
+      ExtraColumns.column("Inbound Connection", :inbound_connection_id, :mono, "w-80"),
+      ExtraColumns.column("Instance", :instance_id, :text, "w-48")
+    ]
   end
 
   attr :row, :map, required: true

@@ -25,6 +25,7 @@ defmodule ReactiveProxyWeb.Search.Targets.OutboundConnections do
   alias ReactiveProxy.Search.{Fields, Timeline, TimelineTransferBytes}
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  alias ReactiveProxyWeb.Search.ExtraColumns
   alias ReactiveProxyWeb.Search.Targets.ConnectionRows
 
   @default_filters %{
@@ -53,7 +54,20 @@ defmodule ReactiveProxyWeb.Search.Targets.OutboundConnections do
     :disconnected_at,
     :close_reason,
     :bytes_sent,
-    :bytes_received
+    :bytes_received,
+    # Extra columns (`table_columns/0`)
+    :cipher_suite,
+    :alpn_protocol,
+    :server_cert_subject,
+    :server_cert_issuer,
+    :server_cert_valid_until,
+    :total_request_count,
+    :connection_reuse_count,
+    :tcp_connect_duration_us,
+    :goaway_error_code,
+    :tls_session_resumed,
+    :max_concurrent_streams,
+    :instance_id
   ]
 
   @timeline_graphs [
@@ -171,7 +185,9 @@ defmodule ReactiveProxyWeb.Search.Targets.OutboundConnections do
   # -- sort --
 
   @impl true
-  def sort_fields, do: ~w(id connected_at host pool_type)a
+  def sort_fields,
+    do: ~w(id connected_at host pool_type)a ++ ExtraColumns.sort_fields(table_columns())
+
   @impl true
   def unrestricted_sort_fields, do: [:id, :connected_at]
   @impl true
@@ -289,12 +305,17 @@ defmodule ReactiveProxyWeb.Search.Targets.OutboundConnections do
   attr :sort_direction, :atom, required: true
   attr :sort_restricted, :boolean, required: true
   attr :expanded_rows, :any, required: true
+  attr :table_layout, :string, default: nil
+  attr :column_widths_event, :string, default: nil
   attr :rest, :global, include: ~w()
 
   @impl true
   def results_table(assigns) do
     ~H"""
     <.outbound_connection_table
+      table_layout={@table_layout}
+      column_widths_event={@column_widths_event}
+      extra_columns={ExtraColumns.of(table_columns())}
       stream={@stream}
       timezone={@timezone}
       displayed_count={@displayed_count}
@@ -308,6 +329,41 @@ defmodule ReactiveProxyWeb.Search.Targets.OutboundConnections do
       actions={false}
     />
     """
+  end
+
+  # The keys are the `data-col-id`s `outbound_connection_table/1` gives its columns
+  # (their labels, slugified), in its order.
+  @impl true
+  def table_columns do
+    [
+      %{key: "connected", label: "Connected", display: "block"},
+      %{key: "pool", label: "Pool", display: "block"},
+      %{key: "host", label: "Host", display: "block", fill: true},
+      %{key: "type", label: "Type", display: "block"},
+      %{key: "tls", label: "TLS", display: "block"},
+      %{key: "handshake", label: "Handshake", display: "block"},
+      %{key: "duration", label: "Duration", display: "block"},
+      %{key: "status", label: "Status", display: "block"},
+      %{key: "close-reason", label: "Close Reason", display: "block"},
+      # Hidden until a layout shows them (ExtraColumns).
+      ExtraColumns.column("Connection ID", :id, :mono, "w-80"),
+      ExtraColumns.column("Port", :port, :integer, "w-20"),
+      ExtraColumns.column("Disconnected", :disconnected_at, :datetime, "w-48"),
+      ExtraColumns.column("TCP Connect", :tcp_connect_duration_us, :duration_us, "w-28"),
+      ExtraColumns.column("Cipher Suite", :cipher_suite, :mono, "w-64"),
+      ExtraColumns.column("ALPN", :alpn_protocol, :text, "w-24"),
+      ExtraColumns.column("TLS Resumed", :tls_session_resumed, :bool, "w-28"),
+      ExtraColumns.column("Server Cert Subject", :server_cert_subject, :text, "w-64"),
+      ExtraColumns.column("Server Cert Issuer", :server_cert_issuer, :text, "w-64"),
+      ExtraColumns.column("Cert Valid Until", :server_cert_valid_until, :datetime, "w-48"),
+      ExtraColumns.column("Requests", :total_request_count, :integer, "w-24"),
+      ExtraColumns.column("Reuse Count", :connection_reuse_count, :integer, "w-28"),
+      ExtraColumns.column("Max Streams", :max_concurrent_streams, :integer, "w-28"),
+      ExtraColumns.column("Bytes Sent", :bytes_sent, :bytes, "w-28"),
+      ExtraColumns.column("Bytes Received", :bytes_received, :bytes, "w-28"),
+      ExtraColumns.column("GOAWAY Error", :goaway_error_code, :text, "w-32"),
+      ExtraColumns.column("Instance", :instance_id, :text, "w-48")
+    ]
   end
 
   attr :row, :map, required: true

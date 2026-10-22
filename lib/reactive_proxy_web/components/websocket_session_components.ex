@@ -54,9 +54,24 @@ defmodule ReactiveProxyWeb.Components.WebSocketSessionComponents do
     default: true,
     doc: "Whether the panel's buttons are the monitor's events (see the moduledoc)"
 
+  attr :table_layout, :string,
+    default: nil,
+    doc: "`reactive_expandable_table/1`'s `layout`: the Search page's table layout, as JSON"
+
+  attr :column_widths_event, :string,
+    default: nil,
+    doc: "`reactive_expandable_table/1`'s `widths_event`"
+
+  attr :extra_columns, :list,
+    default: [],
+    doc:
+      "The Search page's extra columns (`ReactiveProxyWeb.Search.ExtraColumns`), hidden until a table layout shows them"
+
   def websocket_session_table(assigns) do
     ~H"""
     <.reactive_expandable_table
+      layout={@table_layout}
+      widths_event={@column_widths_event}
       id={@id}
       expanded_ids={@expanded_rows}
       expand_event="toggle_expand"
@@ -109,6 +124,16 @@ defmodule ReactiveProxyWeb.Components.WebSocketSessionComponents do
       </:col>
       <:col :let={session} label="Bytes" class="hidden xl:block w-40">
         ↑ {format_bytes(session.bytes_sent)} ↓ {format_bytes(session.bytes_received)}
+      </:col>
+      <:col
+        :let={row}
+        :for={extra <- @extra_columns}
+        label={extra.label}
+        class={extra.class}
+        field={extra.field}
+        sortable={extra.sortable}
+      >
+        <ReactiveProxyWeb.Search.ExtraColumns.cell column={extra} row={row} timezone={@timezone} />
       </:col>
       <:expanded :let={session}>
         <.websocket_session_details

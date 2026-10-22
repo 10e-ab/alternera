@@ -458,6 +458,19 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   attr :empty_message, :string, default: "No HTTP exchanges found"
 
+  attr :table_layout, :string,
+    default: nil,
+    doc: "`reactive_expandable_table/1`'s `layout`: the Search page's table layout, as JSON"
+
+  attr :column_widths_event, :string,
+    default: nil,
+    doc: "`reactive_expandable_table/1`'s `widths_event`"
+
+  attr :extra_columns, :list,
+    default: [],
+    doc:
+      "The Search page's extra columns (`ReactiveProxyWeb.Search.ExtraColumns`), hidden until a table layout shows them"
+
   def http_exchange_table(assigns) do
     ~H"""
     <.reactive_expandable_table
@@ -475,6 +488,8 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       expanded_ids={@expanded_rows}
       expand_event="toggle_expand"
       expand_target={@target}
+      layout={@table_layout}
+      widths_event={@column_widths_event}
     >
       <:col
         label="Timestamp"
@@ -596,12 +611,15 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
       <:col
         :let={exchange}
         label="Pipelines"
-        class="hidden xl:flex xl:flex-col xl:items-start xl:justify-center xl:py-1 gap-px w-32"
+        class="max-xl:hidden flex flex-col items-start justify-center xl:py-1 gap-px w-32"
         field={:pipeline_time_us}
         sortable
       >
         <%!-- Full size for up to two items; with the timing badge and two
-              outcome pills all three go compact, to stay within the row. --%>
+              outcome pills all three go compact, to stay within the row.
+              Hidden with max-xl: rather than hidden + xl:flex, so a Search
+              table layout that shows the column on a narrower window (by
+              forcing display: flex) keeps it a column. --%>
         <.pipelines_applied_badge
           compact={pipelines_cell_compact?(exchange)}
           pipelines_applied={Map.get(exchange, :pipelines_applied, false)}
@@ -632,6 +650,16 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           show_details={Map.get(assigns, :show_test_details, true)}
           return_to={@return_to}
         />
+      </:col>
+      <:col
+        :let={row}
+        :for={extra <- @extra_columns}
+        label={extra.label}
+        class={extra.class}
+        field={extra.field}
+        sortable={extra.sortable}
+      >
+        <ReactiveProxyWeb.Search.ExtraColumns.cell column={extra} row={row} timezone={@timezone} />
       </:col>
       <:expanded :let={exchange}>
         <.http_exchange_details
