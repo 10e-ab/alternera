@@ -168,6 +168,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   @flush_interval_ms 60_000
   # Broadcast pool stats every 5 seconds
   @pool_stats_broadcast_interval_ms 5_000
+  # Requests a window needs before its reductions per request means anything
+  # (`reductions_min_requests/0`)
+  @reductions_min_requests 100
 
   # Recording buffers whose depth gauge folds into the system snapshot.
   # The telemetry label maps to the snapshot column prefix.
@@ -211,6 +214,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     # delta between two readings, so the first tick after a start, an enable or
     # a reset can only lay down a baseline — see `InstanceHealth.sample_cpu/2`.
     scheduler_prev: nil,
+    # Previous cumulative reductions reading, the same contract as
+    # `scheduler_prev`: dropped wherever that is, so a gap is never charged to
+    # a window (`InstanceHealth.sample_reductions/1`).
+    reductions_prev: nil,
     # `{bytes, :container | :host}` — the memory limit this runtime is bound
     # by. Refreshed once per flush rather than per tick: a cgroup limit changes
     # on the order of deployments, and the read is a sysfs open.
@@ -850,6 +857,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         # window's utilisation. Drop the baseline so the next tick lays down a
         # fresh one instead of differencing across the gap.
         scheduler_prev: nil,
+        reductions_prev: nil,
         flush_timer: reschedule_flush(state)
     }
 
@@ -887,7 +895,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         queue_sample_timer: nil,
         active_tenants: MapSet.new(),
         last_reclaimed: reclaimed_now,
-        scheduler_prev: nil
+        scheduler_prev: nil,
+        reductions_prev: nil
     }
 
     {:reply, :ok, new_state}
@@ -908,6 +917,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         active_tenants: updated_active_tenants,
         last_reclaimed: reclaimed_now,
         scheduler_prev: nil,
+        reductions_prev: nil,
         flush_timer: reschedule_flush(state)
     }
 
@@ -1461,6 +1471,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       cpu_dirty_cpu: new_gauge(),
       cpu_dirty_io: new_gauge(),
       load_per_core: new_gauge(),
+      # Reductions the node ran in the window, summed tick by tick. A count,
+      # not a gauge: the minute's rate and its cost per request are both this
+      # divided by something.
+      reductions: 0,
       beam_memory_total: new_gauge(),
       beam_memory_processes: new_gauge(),
       beam_memory_binary: new_gauge(),
@@ -1537,6 +1551,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   #     "what is it right now", and a gauge cannot give that back.
   defp fold_instance_gauges(state) do
     {cpu, scheduler_prev} = InstanceHealth.sample_cpu(state.scheduler_prev)
+    {reductions, reductions_prev} = InstanceHealth.sample_reductions(state.reductions_prev)
     load = InstanceHealth.sample_load()
     memory = InstanceHealth.sample_memory()
     counts = InstanceHealth.sample_counts()
@@ -1544,6 +1559,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     system =
       state.metrics.system
       |> fold_cpu(cpu)
+      |> Map.update!(:reductions, &(&1 + reductions))
       |> fold_load(load)
       # Set from the BEAM, NOT from the load sample. `sample_load/0` returns nil
       # whenever os_mon cannot answer, and leaving the count alone then writes
@@ -1564,6 +1580,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       state
       | metrics: %{state.metrics | system: system},
         scheduler_prev: scheduler_prev,
+        reductions_prev: reductions_prev,
         last_instance_sample: %{cpu: cpu, load: load, memory: memory, counts: counts}
     }
   end
@@ -1909,7 +1926,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         snapshot_at,
         interval_seconds,
         reclaimed_delta,
-        InstanceHealth.memory_ceiling()
+        InstanceHealth.memory_ceiling(),
+        window_requests(state.metrics.tenants)
       )
 
       updated_active_tenants =
@@ -1925,6 +1943,12 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
       {count, snapshots ++ zero_snapshots, updated_active_tenants, reclaimed_now}
     end
+  end
+
+  # Requests every tenant's window counted on this node, the divisor of the
+  # node's reductions per request.
+  defp window_requests(tenants) do
+    Enum.reduce(tenants, 0, fn {_tenant_id, window}, acc -> acc + window.total_requests end)
   end
 
   defp write_tenant_snapshots(tenants, snapshot_at, interval_seconds) do
@@ -2150,7 +2174,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
          snapshot_at,
          interval_seconds,
          reclaimed_delta,
-         memory_ceiling
+         memory_ceiling,
+         requests
        ) do
     secure = calculate_stats(system.secure_handshake)
     db_queue = calculate_stats(system.db_queue)
@@ -2211,6 +2236,10 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       }
       |> Map.merge(depth_attrs(system.depth))
       |> Map.merge(instance_health_attrs(system, memory_ceiling))
+      # Counts rather than a rate or a ratio, so the timeline can divide sums
+      # across nodes: reductions per request is all nodes' reductions over all
+      # nodes' requests, never an average of each node's ratio.
+      |> Map.merge(%{reductions: system.reductions, requests: requests})
 
     case SystemMetricSnapshot.create(attrs, actor: ReactiveProxy.SystemActor.new()) do
       {:ok, _} ->
@@ -3109,11 +3138,39 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         # climbing while connections stay flat is the leak.
         ratio: if(connections > 0, do: Float.round(sockets / connections, 2))
       },
-      processes: %{count: counts.process_count, limit: counts.process_limit}
+      processes: %{count: counts.process_count, limit: counts.process_limit},
+      reductions: reductions_live_view(state)
     }
 
     %{state | instance_health_last: live}
   end
+
+  @doc """
+  The fewest requests a window must hold before its reductions per request
+  is shown. The node runs background work (the dashboard, Oban, the
+  recorders) whether or not traffic flows, and divided by a handful of
+  requests that reads as a cost the requests never had.
+  """
+  @spec reductions_min_requests() :: pos_integer()
+  def reductions_min_requests, do: @reductions_min_requests
+
+  # The current window so far, for the live tile: the node's rate, and its
+  # cost per request once the window holds `@reductions_min_requests`. nil
+  # while collection is off, when the window accumulates nothing.
+  defp reductions_live_view(%__MODULE__{enabled: true, start_time: start} = state)
+       when is_integer(start) do
+    elapsed_s = (System.monotonic_time(:millisecond) - start) / 1000
+    reductions = state.metrics.system.reductions
+    requests = window_requests(state.metrics.tenants)
+
+    %{
+      per_second: if(elapsed_s >= 1, do: round(reductions / elapsed_s)),
+      per_request: if(requests >= @reductions_min_requests, do: round(reductions / requests)),
+      requests: requests
+    }
+  end
+
+  defp reductions_live_view(_state), do: nil
 
   defp cpu_live_view(%{cpu: cpu, load: load}) when is_map(cpu) do
     Map.merge(cpu, %{

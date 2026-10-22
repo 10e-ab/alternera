@@ -447,7 +447,9 @@ The cards, top to bottom:
   **Reductions** is not a time: the work the steps did per exchange, as
   the Erlang VM counts it, every phase's (a Script's own process
   included). It does not change with the machine's load, so it is the
-  figure to compare across builds or after changing a pipeline.
+  figure to compare across builds or after changing a pipeline. It is the
+  steps' share only; **Instance Health**'s reductions per request is the
+  whole node's work per request, pipelines and all.
   **Per pipeline** lists each pipeline that applied in
   the range: how many exchanges it **Matched**, how many of its
   executions **Failed**, its own steps' time as **Request avg**,
@@ -488,7 +490,9 @@ The cards, top to bottom:
   body steps of a pipeline set to Refuse and lets the body through
   untouched for one set to Bypass ([body size](pipelines.md#body-size)). Live.
 - **Instance Health** — CPU (normal, dirty CPU and dirty IO
-  schedulers), host load per core, **Runtime Memory** (total,
+  schedulers), host load per core, **Reductions** (the rate so far this
+  minute and the cost per request, which waits for 100 requests in the
+  minute), **Runtime Memory** (total,
   processes, binary, ETS) against its **Ceiling** (the container limit or
   host total), ports and processes against their limits, sockets, and
   sockets per open connection. Live; "unavailable" until two samples
@@ -515,8 +519,8 @@ The cards, top to bottom:
 The timeline chart draws one graph at a time, chosen from the picker:
 **Req/sec**, **Response Time**, **Errors**, **WebSocket**, **TLS
 Handshake**, **Proxy Overhead**, **Pipelines**, **Recording Queue**, **Queues**,
-**Pools**, **Stream Budget**, **Memory / Window**, **CPU**, **Runtime
-Memory** and **Ports / Processes**. **Proxy Overhead** draws one line
+**Pools**, **Stream Budget**, **Memory / Window**, **CPU**,
+**Reductions**, **Runtime Memory** and **Ports / Processes**. **Proxy Overhead** draws one line
 per stage (authentication, pipelines, test matching): the average time
 each took per minute before the upstream call, with its p95 in the
 tooltip and a gap for a minute with no requests. **Pipelines** draws
@@ -589,6 +593,19 @@ host's own figure and counts everything on the machine, including the
 database or another instance. A minute with fewer than two samples, such
 as the first after a start, is drawn as a gap, not as 0 %.
 
+**Reductions count work, not time.** A reduction is the runtime's own
+unit of work, roughly one function call. The **Reductions** graph plots
+the rate per second and, on the right-hand axis, the cost per request:
+the minute's reductions divided by the requests every tenant served on
+the node. No clock is involved, so a busy host or another program on the
+machine does not move it, which makes the cost per request the steadiest
+figure for comparing two builds; lower is better. Work done in native
+code is undercounted, TLS encryption above all, so a TLS-heavy load
+costs more than the figure says. The cost per request is drawn only for
+a minute with at least 100 requests: the node's background work divided
+by a handful of requests reads as a cost they never had. A minute
+recorded before the proxy counted reductions is a gap, not a 0.
+
 **Sockets are not connections.** A TLS connection holds more than one
 port, so a healthy proxy sits well above one socket per connection. Watch
 the trend of sockets per open connection on **Instance Health**, not the
@@ -629,7 +646,9 @@ queues are summed, as are **Pools**, **Runtime Memory** and **Ports /
 Processes**. **Memory / Window** takes the lowest node and **Stream
 Budget** the most constrained budget, since free RAM does not add up
 across machines. **CPU** takes the busiest node: two nodes at 60 % are
-not a cluster at 120 %. On the tenant graphs, **Req/sec**, **Errors**
+not a cluster at 120 %. **Reductions** adds the nodes' rates together,
+and its cost per request is all nodes' reductions over all nodes'
+requests. On the tenant graphs, **Req/sec**, **Errors**
 and **WebSocket** add the nodes together. **Response Time** and **TLS
 Handshake** average across nodes weighted by how many requests or
 handshakes each node timed, and their P95 lines, and the Response Time

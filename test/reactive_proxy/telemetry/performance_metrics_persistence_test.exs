@@ -167,6 +167,40 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetricsPersistenceTest do
     end
   end
 
+  describe "reductions and requests are per-interval counts" do
+    test "the system row carries the window's reductions and every tenant's requests",
+         %{tenant: tenant} do
+      other = create_tenant(%{})
+      emit_total_request(tenant.id, :http1)
+      emit_total_request(tenant.id, :http1)
+      emit_total_request(other.id, :http2)
+
+      :sys.replace_state(PerformanceMetrics, fn state ->
+        put_in(state.metrics.system.reductions, 12_345)
+      end)
+
+      flush!()
+
+      row = List.last(system_rows())
+      assert row.requests == 3
+      # The 500ms tick may add its own delta between the replace and the flush.
+      assert row.reductions >= 12_345
+    end
+
+    test "a reset drops the baseline, so the gap is never charged to a window" do
+      # A stale baseline of 1 would charge the node's whole boot history to
+      # the next window.
+      :sys.replace_state(PerformanceMetrics, fn state -> %{state | reductions_prev: 1} end)
+      PerformanceMetrics.reset()
+
+      state = :sys.get_state(PerformanceMetrics)
+
+      # Either no tick has run since the reset, or the one that did only laid
+      # down the baseline and charged nothing.
+      assert state.reductions_prev == nil or state.metrics.system.reductions == 0
+    end
+  end
+
   describe "unsampled minimums are nil, not zero (S6)" do
     test "a tenant minute with traffic but no budget samples", %{tenant: tenant} do
       emit_total_request(tenant.id, :http1)

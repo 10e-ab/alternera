@@ -55,7 +55,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.Periods
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
-  alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.TabVisit
   alias ReactiveProxyWeb.SafeParams
 
@@ -216,18 +215,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
     {"stream_budget", "Stream Budget", "hero-scale"},
     {"memory_window", "Memory / Window", "hero-cpu-chip"},
     {"cpu", "CPU", "hero-bolt"},
+    {"reductions", "Reductions", "hero-cog-6-tooth"},
     {"beam_memory", "Runtime Memory", "hero-circle-stack"},
     {"ports_processes", "Ports / Processes", "hero-server-stack"}
   ]
 
   # Series read from `SystemMetricSnapshot` (per node) rather than from the
   # tenant's rows.
-  @system_timeline_graphs ~w(recording_depth queue_pressure memory_window cpu beam_memory ports_processes)
+  @system_timeline_graphs ~w(recording_depth queue_pressure memory_window cpu reductions beam_memory ports_processes)
 
   # Series whose current-minute point comes from live node/tenant STATE —
   # pool registries, budget counters, RAM — rather than from the aggregator's
   # in-memory traffic window.
-  @live_state_graphs ~w(recording_depth queue_pressure pools stream_budget memory_window cpu beam_memory ports_processes)
+  @live_state_graphs ~w(recording_depth queue_pressure pools stream_budget memory_window cpu reductions beam_memory ports_processes)
 
   @timeline_graph_keys Enum.map(@timeline_graphs, &elem(&1, 0))
   @default_timeline_graph "response_time"
@@ -323,6 +323,18 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         "runtime polls those itself. Load per core is the host's own " <>
         "one-minute average and counts everything on the machine, not just " <>
         "the proxy — read it on the right-hand axis.",
+    "reductions" =>
+      "Work this node's runtime did, counted in reductions: one is roughly a " <>
+        "function call. No clock is involved, so a busy host or a noisy " <>
+        "neighbour does not move it, which makes per request the steadiest " <>
+        "figure for comparing two builds — lower is better. Work done in " <>
+        "native code is undercounted, TLS encryption above all. Per request " <>
+        "reads on the right-hand axis and is only drawn for a minute that " <>
+        "served at least #{PerformanceMetrics.reductions_min_requests()} " <>
+        "requests: the node's background work divided by a handful of " <>
+        "requests reads as a cost they never had. Across several nodes the " <>
+        "rates are added together, and per request is every node's " <>
+        "reductions over every node's requests.",
     "beam_memory" =>
       "Memory held by the proxy runtime itself, split by what holds it. " <>
         "Binary is request and response bodies and TLS buffers, and is where a " <>
@@ -1970,6 +1982,24 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   def format_load(value) when is_number(value), do: "#{Float.round(value / 1, 2)}"
   def format_load(_), do: "-"
 
+  @doc """
+  A reduction count in compact form: `1.2M`, `24.3k`.
+
+  Rates run from millions to billions a second and costs in the tens of
+  thousands per request, so the magnitude is the reading and the digits past
+  the first three are noise.
+  """
+  def format_reductions(value) when is_number(value) do
+    cond do
+      value >= 1_000_000_000 -> "#{Float.round(value / 1_000_000_000, 1)}G"
+      value >= 1_000_000 -> "#{Float.round(value / 1_000_000, 1)}M"
+      value >= 1_000 -> "#{Float.round(value / 1_000, 1)}k"
+      true -> "#{round(value)}"
+    end
+  end
+
+  def format_reductions(_), do: "-"
+
   @doc "A count against the limit the runtime would refuse at."
   def format_against_limit(count, limit) when is_integer(count) and is_integer(limit),
     do: "#{format_number(count)} / #{format_number(limit)}"
@@ -2359,15 +2389,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
   defp format_overhead(value, :reductions), do: format_reductions(value)
 
   @doc """
-  A reduction count (`Pipelines.Reductions`) for a tile or a table cell:
-  `12.3k`, or `-` when nothing was counted.
-  """
-  def format_reductions(value) when is_number(value) and value > 0,
-    do: FormatHelpers.format_reductions(value)
-
-  def format_reductions(_value), do: "-"
-
-  @doc """
   The share of the window's requests a pipeline applied to, as a tile hint,
   or nil when nothing was served.
   """
@@ -2685,6 +2706,19 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
 
   defp live_bucket("cpu", _stats), do: nil
 
+  # nil while collection is off: the window counts nothing, and a 0 rate
+  # would draw an idle node.
+  defp live_bucket("reductions", %{instance_health: %{reductions: reductions}})
+       when is_map(reductions) do
+    %{
+      per_second: Map.get(reductions, :per_second),
+      per_request: Map.get(reductions, :per_request)
+    }
+    |> provisional_at()
+  end
+
+  defp live_bucket("reductions", _stats), do: nil
+
   defp live_bucket("beam_memory", %{instance_health: %{memory: memory}}) when is_map(memory) do
     %{
       total: Map.get(memory, :total),
@@ -2941,6 +2975,38 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTab do
         dirty_io: max_across_nodes(rows, :cpu_dirty_io_avg),
         load_per_core: max_across_nodes(rows, :load_per_core_avg)
       }
+    end)
+  end
+
+  def format_snapshots_as_buckets("reductions", snapshots) do
+    snapshots
+    |> group_by_minute()
+    |> Enum.map(fn {at, rows} ->
+      reductions = sum_across_nodes(rows, :reductions)
+      requests = sum_across_nodes(rows, :requests)
+
+      # Work SUMS across nodes, unlike a CPU percentage: two nodes running a
+      # million reductions a second each are a cluster running two million.
+      # Per request divides the sums, never averages the nodes' ratios — an
+      # idle node's ratio is its background work over a handful of requests,
+      # and would weigh as much as the node carrying the traffic.
+      #
+      # A minute whose rows all read 0 reductions was not measured: the rows
+      # predate the columns, which default to 0. A running node always does
+      # some work, so 0 here is never a reading, and drawing it would claim
+      # an idle cluster.
+      if reductions == 0 do
+        %{t: DateTime.to_iso8601(at), per_second: nil, per_request: nil}
+      else
+        %{
+          t: DateTime.to_iso8601(at),
+          per_second: round(rate_across_nodes(rows, &num(&1, :reductions))),
+          per_request:
+            if(requests >= PerformanceMetrics.reductions_min_requests(),
+              do: round(reductions / requests)
+            )
+        }
+      end
     end)
   end
 

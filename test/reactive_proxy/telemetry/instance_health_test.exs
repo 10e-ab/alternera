@@ -102,6 +102,21 @@ defmodule ReactiveProxy.Telemetry.InstanceHealthTest do
     end
   end
 
+  test "sample_reductions with no baseline returns no delta but a baseline" do
+    assert {0, current} = InstanceHealth.sample_reductions(nil)
+    assert is_integer(current) and current > 0
+  end
+
+  test "sample_reductions against a baseline returns what ran since it" do
+    {0, prev} = InstanceHealth.sample_reductions(nil)
+    _ = Enum.reduce(1..10_000, 0, &(&1 + &2))
+
+    {delta, current} = InstanceHealth.sample_reductions(prev)
+
+    assert delta > 0
+    assert current == prev + delta
+  end
+
   test "sample_counts returns counts within limits" do
     counts = InstanceHealth.sample_counts()
 

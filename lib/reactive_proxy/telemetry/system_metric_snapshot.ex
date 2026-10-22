@@ -133,7 +133,9 @@ defmodule ReactiveProxy.Telemetry.SystemMetricSnapshot do
         :socket_ports_max,
         :process_count_avg,
         :process_count_max,
-        :process_limit
+        :process_limit,
+        :reductions,
+        :requests
       ]
     end
 
@@ -566,6 +568,13 @@ defmodule ReactiveProxy.Telemetry.SystemMetricSnapshot do
     attribute :process_count_avg, :float, default: 0.0, public?: true, constraints: [min: 0]
     attribute :process_count_max, :integer, default: 0, public?: true, constraints: [min: 0]
     attribute :process_limit, :integer, default: 0, public?: true, constraints: [min: 0]
+
+    # Reductions this node ran over the interval and the requests every tenant
+    # served on it, as counts: the timeline divides their sums across nodes
+    # for the rate (by `interval_seconds`) and the cost per request. A busy
+    # node runs more than 2^31 reductions a minute, hence a bigint column.
+    attribute :reductions, :integer, default: 0, public?: true, constraints: [min: 0]
+    attribute :requests, :integer, default: 0, public?: true, constraints: [min: 0]
 
     timestamps()
   end
