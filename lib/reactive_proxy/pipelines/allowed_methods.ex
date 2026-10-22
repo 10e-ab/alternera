@@ -9,7 +9,8 @@ defmodule ReactiveProxy.Pipelines.AllowedMethods do
   path exists under another method, and `404` where it does not.
 
   A pipeline counts when it ends the matched set (its Implementation is an
-  Upstream or its own steps, `Pipelines.Flow`), has at least one enabled
+  Upstream or its own steps, `Pipelines.Flow`; an empty one is own steps
+  that make no response, and counts too), has at least one enabled
   `method` condition that is not negated, has no condition on the request
   body (the body is not known when a head-time step reads the list), and
   matches the request once its method conditions are taken away

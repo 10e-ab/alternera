@@ -320,7 +320,8 @@ conditions answers `405` with `Allow` where the list is not empty and
 `candidates/2` takes a list of pipelines and the request. A pipeline
 whose Implementation is a Continue (`AllowedMethods.continue?/1`:
 `Flow.pivot_kind/1`, so a Continue inside a Try counts as one and a
-disabled one does not) never contributes. Its match means the request
+disabled one does not) never contributes; an empty Implementation is
+own steps and ends the set, so it does. Its match means the request
 goes on to the next pipeline, not that the path is served: a wrapper on
 `/health$` limited to `GET` would otherwise put `GET` in the list for
 `/any-api/v1/health`, which no endpoint serves, and a `GET` there falls
