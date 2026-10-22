@@ -42,7 +42,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
         each result carries its `trace_id`)
       - Termination (string: "completed" | "client_aborted" | "upstream_aborted" |
         "proxy_refused" | "proxy_error" | "terminated" (any of the four); rows recorded before terminations
-        existed count as delivered)
+        existed count as completed)
       - All fields search (string, supports | for OR - case-insensitive substring match over
         method, URL, request and response headers, and request and response text bodies; the
         URL match covers the URL a pipeline forwarded the request to as well)
@@ -123,7 +123,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       end
 
       argument :termination, :string do
-        description "Filter by how the exchange ended: 'delivered' (includes rows recorded " <>
+        description "Filter by how the exchange ended: 'completed' (includes rows recorded " <>
                       "before terminations existed), 'client_aborted', 'upstream_aborted', " <>
                       "'proxy_refused', 'proxy_error', or 'terminated' (any of the four)"
       end
@@ -262,7 +262,7 @@ defmodule ReactiveProxy.Mcp.ProxyTools do
       end
 
       argument :termination, :string do
-        description "Filter by how the exchange ended: 'delivered' (includes rows recorded " <>
+        description "Filter by how the exchange ended: 'completed' (includes rows recorded " <>
                       "before terminations existed), 'client_aborted', 'upstream_aborted', " <>
                       "'proxy_refused', 'proxy_error', or 'terminated' (any of the four)"
       end
