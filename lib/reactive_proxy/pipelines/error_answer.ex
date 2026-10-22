@@ -57,6 +57,10 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
 
   @type level :: :none | :pipeline | :full
 
+  @doc "The most bytes of a target the answer carries."
+  @spec max_target_bytes() :: pos_integer()
+  def max_target_bytes, do: @max_code_bytes
+
   @doc "The detail levels, least first."
   @spec levels() :: [level()]
   def levels, do: @levels
@@ -334,10 +338,13 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
   defp name(value) when is_binary(value), do: cut(value, @max_code_bytes)
   defp name(value), do: value
 
-  # At most `max` bytes of valid text, cut on a character boundary, ending
-  # in `…` when cut.
-  defp cut(nil, _max), do: ""
-  defp cut(text, max), do: text |> text() |> cut_valid(max)
+  @doc """
+  At most `max` bytes of `text`, made valid UTF-8 and cut on a character
+  boundary, ending in `…` when cut; nil is `""`.
+  """
+  @spec cut(String.t() | nil, pos_integer()) :: String.t()
+  def cut(nil, _max), do: ""
+  def cut(text, max), do: text |> text() |> cut_valid(max)
 
   defp cut_valid(text, max) when byte_size(text) <= max, do: text
 

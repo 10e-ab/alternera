@@ -6420,8 +6420,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp present(%{} = map) when map_size(map) > 0, do: map
   defp present(_none), do: nil
 
-  # A Fail step's `error_target`, resolved: an empty one is no target.
-  defp target(target) when is_binary(target) and target != "", do: target
+  # A Fail step's `error_target`, resolved: an empty one is no target, and
+  # one longer than the answer carries is cut as the answer cuts it, so the
+  # record and a handler see what the client sees.
+  defp target(target) when is_binary(target) and target != "",
+    do: ErrorAnswer.cut(target, ErrorAnswer.max_target_bytes())
+
   defp target(_none), do: nil
 
   # ── pipeline calls ─────────────────────────────────────────────────────

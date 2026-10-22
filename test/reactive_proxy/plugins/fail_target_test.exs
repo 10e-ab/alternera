@@ -34,8 +34,8 @@ defmodule ReactiveProxy.Plugins.FailTargetTest do
     )
   end
 
-  defp cascade(pipeline) do
-    {request, one, _continue?} = Runner.cascade_step(pipeline, @request)
+  defp cascade(pipeline, request \\ @request) do
+    {request, one, _continue?} = Runner.cascade_step(pipeline, request)
     {request, _applied} = Runner.finish_cascade(request, [one])
     request.pipeline_result
   end
@@ -129,6 +129,25 @@ defmodule ReactiveProxy.Plugins.FailTargetTest do
                cascade(
                  pipeline(%{on_receive: [fail(%{"error_target" => "z"})], on_error: on_error})
                )
+    end
+
+    test "a resolved target is cut as the answer cuts it, for the record too" do
+      result =
+        cascade(pipeline(%{on_receive: [fail(%{"error_target" => "${path}${path}"})]}))
+
+      assert result.error.target == "/orders/orders"
+
+      long = "/" <> String.duplicate("t", 400)
+
+      result =
+        cascade(pipeline(%{on_receive: [fail(%{"error_target" => "${path}"})]}), %{
+          @request
+          | path: long,
+            url: "http://h" <> long
+        })
+
+      assert byte_size(result.error.target) == 256
+      assert String.ends_with?(result.error.target, "…")
     end
 
     test "an empty result is no target" do
