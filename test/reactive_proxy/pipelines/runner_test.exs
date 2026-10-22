@@ -54,6 +54,9 @@ defmodule ReactiveProxy.Pipelines.RunnerTest do
       _sum = Enum.reduce(1..20_000, 0, &+/2)
       {:cont, request}
     end
+
+    def editor, do: __MODULE__
+    def describe(_settings), do: "spinner"
   end
 
   defmodule Sleeper do
