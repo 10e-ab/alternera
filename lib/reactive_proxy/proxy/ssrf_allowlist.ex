@@ -130,15 +130,8 @@ defmodule ReactiveProxy.Proxy.SsrfAllowlist do
   """
   @spec normalize([String.t()] | String.t()) ::
           {:ok, [String.t()]} | {:error, [{String.t(), String.t()}]}
-  def normalize(input) when is_binary(input),
-    do: input |> String.split([",", "\n", "\r", " ", "\t"]) |> normalize()
-
-  def normalize(entries) when is_list(entries) do
-    hosts =
-      entries
-      |> Enum.map(&(&1 |> to_string() |> String.trim() |> String.downcase()))
-      |> Enum.reject(&(&1 == ""))
-      |> Enum.uniq()
+  def normalize(input) when is_binary(input) or is_list(input) do
+    hosts = entries(input)
 
     errors =
       Enum.flat_map(hosts, fn host ->
@@ -153,6 +146,22 @@ defmodule ReactiveProxy.Proxy.SsrfAllowlist do
       length(hosts) > @max_entries -> {:error, [{"", "at most #{@max_entries} hosts"}]}
       true -> {:ok, hosts}
     end
+  end
+
+  @doc """
+  The entries of a submitted list as `normalize/1` reads them, valid or
+  not: split on commas, whitespace and newlines when a string, each one
+  trimmed and lowercased, blanks dropped, duplicates kept once in order.
+  """
+  @spec entries([String.t()] | String.t()) :: [String.t()]
+  def entries(input) when is_binary(input),
+    do: input |> String.split([",", "\n", "\r", " ", "\t"]) |> entries()
+
+  def entries(input) when is_list(input) do
+    input
+    |> Enum.map(&(&1 |> to_string() |> String.trim() |> String.downcase()))
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
   end
 
   @doc """

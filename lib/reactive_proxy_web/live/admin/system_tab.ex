@@ -564,17 +564,7 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
     socket
     |> assign(:ssrf_form, to_form(%{"hosts" => text}, as: :ssrf_allowlist))
     |> assign(:ssrf_errors, errors)
-    |> assign(:ssrf_in_env, Enum.filter(ssrf_entries(text), &(&1 in configured)))
-  end
-
-  # The entries as `SsrfAllowlist.normalize/1` reads them, valid or not,
-  # for the "already in the environment" hint.
-  defp ssrf_entries(text) do
-    text
-    |> String.split([",", "\n", "\r", " ", "\t"])
-    |> Enum.map(&(&1 |> String.trim() |> String.downcase()))
-    |> Enum.reject(&(&1 == ""))
-    |> Enum.uniq()
+    |> assign(:ssrf_in_env, Enum.filter(SsrfAllowlist.entries(text), &(&1 in configured)))
   end
 
   ## Assistant card

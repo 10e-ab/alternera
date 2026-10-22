@@ -679,7 +679,9 @@ hosts that are allowed, from two places:
 A host is written as requests and sites write it, because the proxy
 compares the names before it looks anything up: `mule.local` does not
 allow the address it resolves to, and `10.0.0.7` does not allow a name
-that resolves there. An entry is a host name or an IP address, without
+that resolves there. An allowed name is trusted whatever it resolves to
+when the proxy connects, after a DNS change too, so allow only names
+whose DNS you control. An entry is a host name or an IP address, without
 a scheme, port, path or brackets, and is saved in lowercase. A
 link-local or cloud metadata address, such as `169.254.169.254`, is
 refused: an allowed host on the forward proxy is connected to without
