@@ -486,7 +486,7 @@ defmodule ReactiveProxy.Proxy.HttpUtils do
   @exchange_variable ~r/\$\{var\.([A-Za-z_][A-Za-z0-9_]{0,63})(?:\.([^}]*))?\}/
   @error_field ~r/\$\{error\.(type|message|step_id|status|target|attempt)\}/
   @error_output ~r/\$\{error\.outputs\.([A-Za-z0-9_][A-Za-z0-9_.-]{0,319})\}/
-  @error_detail ~r/\$\{error\.(step|request|response|cause)(?:\.([^}]*))?\}/
+  @error_detail ~r/\$\{error\.(step|request|response|cause|answer)(?:\.([^}]*))?\}/
 
   defp substitute_error_fields(value, error) do
     if String.contains?(value, "${error.") do

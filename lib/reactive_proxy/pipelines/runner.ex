@@ -2982,7 +2982,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
       :error ->
         candidates = pipelines |> Enum.take(acc.failing + 1) |> Enum.reverse()
-        body_opts = Map.take(acc, [:unheld, :bodiless?, :refused, :cap])
+
+        body_opts =
+          acc
+          |> Map.take([:unheld, :bodiless?, :refused, :cap])
+          |> Map.put(:failing_type, acc.content_type)
+
         handled = handle_error(candidates, acc.value, phase, acc.body, acc.ex, body_opts)
         result = %{result | outcomes: add_handler_outcomes(acc.per, pipelines, handled)}
 
@@ -3265,7 +3270,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
     items = failed ++ rest
     candidates = Enum.map(items, &elem(&1, 0))
     current = if st.phase == :response, do: st.msg, else: st.body
-    handled = handle_error(candidates, error, st.phase, current, st.ex, st.opts)
+    body_opts = Map.put(st.opts, :failing_type, st.content_type)
+    handled = handle_error(candidates, error, st.phase, current, st.ex, body_opts)
 
     st =
       Enum.reduce(handled.outcomes_by_handler, st, fn {handler_id, outcomes}, acc ->
@@ -3416,10 +3422,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # as the Try's `caught` outcome, as a catch in a walk is.
   defp walk_catch(pipeline, handler, error, st) do
     pivot = pivot(pipeline)
+    {request, failing} = handler_heads(st.phase, st.msg, st.ex)
+    readable = with_answer(error, request, failing, st.content_type)
 
     frame =
       pipeline
-      |> new_frame(st.phase, :flow, %{st.ex | error: error})
+      |> new_frame(st.phase, :flow, %{st.ex | error: readable})
       |> Map.merge(%{msg: st.msg, body: st.body, content_type: st.content_type, handler?: true})
       |> Map.merge(st.opts)
       |> enter_vars()
@@ -3528,6 +3536,34 @@ defmodule ReactiveProxy.Pipelines.Runner do
       st
       | per: Map.update(st.per, index, Enum.reverse(outcomes), &(Enum.reverse(outcomes) ++ &1))
     }
+
+  # The error as a handler (On error, a catch) reads it: with the answer the
+  # proxy would give for it unanswered, built as the stop's would be
+  # (`with_fail_closed_type/4`), so the handler can send it or change it.
+  # An upstream failure (`upstream_failure/5`, no step) gets none: its
+  # client answer is each codec's own.
+  defp with_answer(%Error{step: nil, step_id: nil} = error, _request, _failing, _type),
+    do: error
+
+  defp with_answer(%Error{} = error, request, failing, content_type) do
+    type = fail_closed_type(request, failing, content_type)
+    answer = fail_closed_answer(error, request, type)
+
+    %{
+      error
+      | answer: %{
+          "status" => answer.status,
+          "content_type" => answer.content_type,
+          "body" => answer.body
+        }
+    }
+  end
+
+  # The request and the head of the message that failed, for a handler of
+  # `phase`: `current` is the message in a head phase (`put_current/3`).
+  defp handler_heads(:request, current, _exchange), do: {current, current}
+  defp handler_heads(:response, current, exchange), do: {exchange.request, current}
+  defp handler_heads(phase, _current, exchange), do: phase_heads(phase, nil, exchange)
 
   # A handler's own failure carries the error it was handling.
   defp with_cause(%Error{} = own, %Error{} = cause), do: %{own | cause: cause}
@@ -3758,9 +3794,18 @@ defmodule ReactiveProxy.Pipelines.Runner do
     exchange = normalize_exchange(exchange)
     budget_key = {pipeline_id(handler), :on_error}
 
+    # The answer is built from what the stop's would be: the request, the
+    # failing head and, in a body phase, the body's own content type
+    # (`:failing_type`, which is not a frame option).
+    {request, failing} = handler_heads(phase, current, exchange)
+    {failing_type, body_opts} = Map.pop(body_opts, :failing_type)
+
     frame =
       handler
-      |> new_frame(phase, :on_error, %{exchange | error: error})
+      |> new_frame(phase, :on_error, %{
+        exchange
+        | error: with_answer(error, request, failing, failing_type)
+      })
       |> Map.merge(%{handler?: true, budget_key: budget_key})
       |> Map.merge(handler_body_opts(handler, body_opts))
       |> put_current(phase, current)
@@ -4109,7 +4154,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
           record_container(frame, node, :caught, %{caught: %{catch: index, type: error.type}})
 
         saved = {frame.ex.error, frame.handler?}
-        handling = %{frame | ex: %{frame.ex | error: error}, handler?: true}
+        {request, failing} = handler_heads(frame.phase, frame.msg, frame.ex)
+        readable = with_answer(error, request, failing, frame.content_type)
+        handling = %{frame | ex: %{frame.ex | error: readable}, handler?: true}
 
         case walk_nodes(handler.steps, handling) do
           {:cont, _value, frame} ->
