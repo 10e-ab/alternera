@@ -166,12 +166,15 @@ defmodule ReactiveProxy.Proxy.AcceptWorker do
         # A client that reset its connection before it was accepted. It says
         # nothing about the listener, so the next accept goes ahead at once;
         # the 100 ms pause below for it let a burst of such resets park
-        # every worker.
-        {:error, :econnaborted} ->
+        # every worker. On macOS the same reset arrives as `:einval`:
+        # `gen_tcp.accept` copies the listen socket's options onto the new
+        # socket, setsockopt on a socket the peer has reset fails with EINVAL,
+        # and `prim_inet` closes that socket and returns the error.
+        {:error, reason} when reason in [:econnaborted, :einval] ->
           :telemetry.execute(
             [:reactive_proxy, :accept_worker, :error],
             %{},
-            %{worker_id: worker_id, reason: :econnaborted}
+            %{worker_id: worker_id, reason: reason}
           )
 
           {:noreply, state, {:continue, :accept}}

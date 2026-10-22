@@ -152,8 +152,9 @@ defmodule ReactiveProxy.ReverseProxy.Listener do
         # Listen socket closed — listener shutting down.
         :ok
 
-      # A client that reset before it was accepted; see `AcceptWorker`.
-      {:error, :econnaborted} ->
+      # A client that reset before it was accepted (`:einval` on macOS); see
+      # `AcceptWorker`.
+      {:error, reason} when reason in [:econnaborted, :einval] ->
         accept_loop(listen_socket, mode, worker_id)
 
       {:error, :emfile} ->
