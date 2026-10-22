@@ -27,9 +27,12 @@ defmodule ReactiveProxy.Pipelines.AllowedMethods do
   match says the request goes on, not that anything answers the path. A
   wrapper limited to `GET` on `/health$` would otherwise list `GET` for
   `/any-api/health`, which no endpoint serves and which a `GET` then
-  reaches the last-resort pipeline with as well. On a site with an
-  upstream this leaves out a Continue that goes on to the upstream; such
-  a path's `Allow` is written out, or its pipeline made an Upstream.
+  reaches the last-resort pipeline with as well. Behind a last-resort
+  pipeline with no conditions no Continue reaches the upstream, so the
+  rule loses a method only where the reading pipeline has a method
+  condition of its own that the Continue's method fails (a "not GET"
+  pipeline behind a `GET` Continue that goes on to the upstream); such a
+  pipeline writes its `Allow` out.
 
   The pipelines are the set the request was evaluated against, named by
   the request's `:pipeline_set` (`Pipelines.Evaluator`: the compiled

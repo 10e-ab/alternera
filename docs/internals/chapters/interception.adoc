@@ -324,11 +324,15 @@ disabled one does not) never contributes. Its match means the request
 goes on to the next pipeline, not that the path is served: a wrapper on
 `/health$` limited to `GET` would otherwise put `GET` in the list for
 `/any-api/v1/health`, which no endpoint serves, and a `GET` there falls
-through the wrapper to the last-resort pipeline as well. The cost falls
-on a site with an upstream, where a method-limited Continue may go on to
-the upstream, and a new pipeline there starts with a Continue
-(`Flow.default_implementation(:reverse)`): its method is not listed, and
-such a path's `Allow` is written out or its pipeline made an Upstream.
+through the wrapper to the last-resort pipeline as well. A last-resort
+pipeline with no conditions matches every request, so behind it no
+Continue reaches the upstream: an endpoint in front of it has to end the
+set to answer at all, which is also what makes it count (a new pipeline
+on a site with an upstream starts with a Continue,
+`Flow.default_implementation(:reverse)`). The rule loses a method only
+when the reading pipeline has a method condition of its own that the
+Continue's method fails, so the request under that method passes it and
+goes on to the upstream; such a pipeline writes its `Allow` out.
 
 Any other pipeline contributes when it has at least one enabled `method`
 condition, none of them negated, no body condition
