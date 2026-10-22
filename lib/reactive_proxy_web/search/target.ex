@@ -10,7 +10,8 @@ defmodule ReactiveProxyWeb.Search.Target do
   an HTTP exchange and a WebSocket message is a callback here: the Ash
   resource and raw table, the simple form and its filters, the advanced
   field catalogue, the columns a row carries, how a row's details load, the
-  sortable columns, the tree dimensions and the timeline graphs.
+  sortable columns, the table columns a layout can arrange, the tree
+  dimensions and the timeline graphs.
 
   Adding a traffic type is one module implementing this behaviour, one
   entry in the `@targets` list of `ReactiveProxyWeb.Search.Targets` and one
@@ -33,6 +34,23 @@ defmodule ReactiveProxyWeb.Search.Target do
   @type tenant_id :: String.t() | nil
   @type sort :: {atom(), :asc | :desc}
   @type timeline_graph :: {id :: String.t(), label :: String.t(), icon :: String.t()}
+
+  @typedoc """
+  A column of the results table a table layout can show, hide, move and
+  size. `key` is the column's `data-col-id` (its label, slugified, in
+  `reactive_expandable_table`); `display` is the CSS display the cell has
+  where the table's own responsive classes show it, so a layout can show it
+  at any window width. `fill` marks the column that takes the width the
+  others leave unless a layout names another (one per type); `extra` marks
+  an extra column (`ReactiveProxyWeb.Search.ExtraColumns`).
+  """
+  @type table_column :: %{
+          required(:key) => String.t(),
+          required(:label) => String.t(),
+          required(:display) => String.t(),
+          optional(:fill) => boolean(),
+          optional(:extra) => boolean()
+        }
 
   # -- identity --
 
@@ -163,6 +181,13 @@ defmodule ReactiveProxyWeb.Search.Target do
   @doc "The expanded details under a tree leaf."
   @callback row_details(map()) :: Phoenix.LiveView.Rendered.t()
 
+  @doc """
+  The results table's columns, in their built-in order, for table layouts
+  (`ReactiveProxyWeb.Search.TableLayouts`). `[]`, the default, offers no
+  layouts for the type.
+  """
+  @callback table_columns() :: [table_column]
+
   defmacro __using__(_opts) do
     quote do
       @behaviour ReactiveProxyWeb.Search.Target
@@ -182,7 +207,11 @@ defmodule ReactiveProxyWeb.Search.Target do
       @impl true
       def log_summary(row), do: %{id: String.slice(row.id, 0, 8)}
 
+      @impl true
+      def table_columns, do: []
+
       defoverridable list_filter_keys: 0,
+                     table_columns: 0,
                      simple_timeline_ecto: 3,
                      prepare_rows: 2,
                      tree_error?: 1,

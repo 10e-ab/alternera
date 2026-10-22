@@ -61,9 +61,24 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
     default: nil,
     doc: "MapSet of expanded row IDs for server-side expansion tracking"
 
+  attr :table_layout, :string,
+    default: nil,
+    doc: "`reactive_expandable_table/1`'s `layout`: the Search page's table layout, as JSON"
+
+  attr :column_widths_event, :string,
+    default: nil,
+    doc: "`reactive_expandable_table/1`'s `widths_event`"
+
+  attr :extra_columns, :list,
+    default: [],
+    doc:
+      "The Search page's extra columns (`ReactiveProxyWeb.Search.ExtraColumns`), hidden until a table layout shows them"
+
   def websocket_message_table(assigns) do
     ~H"""
     <.reactive_expandable_table
+      layout={@table_layout}
+      widths_event={@column_widths_event}
       id={@id}
       rows={@stream}
       row_id={fn message -> message.id end}
@@ -110,6 +125,16 @@ defmodule ReactiveProxyWeb.Components.WebSocketMessageComponents do
         <div class="truncate">
           {format_payload_preview(message.payload_preview)}
         </div>
+      </:col>
+      <:col
+        :let={row}
+        :for={extra <- @extra_columns}
+        label={extra.label}
+        class={extra.class}
+        field={extra.field}
+        sortable={extra.sortable}
+      >
+        <ReactiveProxyWeb.Search.ExtraColumns.cell column={extra} row={row} timezone={@timezone} />
       </:col>
       <:expanded :let={message}>
         <.websocket_message_details

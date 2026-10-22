@@ -119,6 +119,9 @@ const ResizableTable = {
     const headers = this.el.querySelectorAll('[data-col-id]');
     headers.forEach(header => {
       const colId = header.dataset.colId;
+      // A column that is not showing (hidden by a responsive class) has no
+      // width to keep; locking it at 0 would leave it 0 wide once it shows.
+      if (header.offsetWidth === 0) return;
       // Leave flex-grow columns (e.g. the URL column) flexible: freezing one
       // at its current pixel width bakes a viewport-dependent value into
       // localStorage, which overflows the row on narrower windows and pushes

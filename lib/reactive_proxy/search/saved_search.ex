@@ -14,6 +14,10 @@ defmodule ReactiveProxy.Search.SavedSearch do
   postgres do
     table "saved_searches"
     repo ReactiveProxy.Repo
+
+    references do
+      reference :table_layout, on_delete: :nilify
+    end
   end
 
   code_interface do
@@ -35,7 +39,8 @@ defmodule ReactiveProxy.Search.SavedSearch do
         :search_type,
         :tenant_id,
         :user_id,
-        :shared
+        :shared,
+        :table_layout_id
       ]
     end
 
@@ -47,7 +52,8 @@ defmodule ReactiveProxy.Search.SavedSearch do
         :search_mode,
         :simple_query,
         :search_type,
-        :shared
+        :shared,
+        :table_layout_id
       ]
     end
   end
@@ -156,6 +162,14 @@ defmodule ReactiveProxy.Search.SavedSearch do
     belongs_to :user, ReactiveProxy.Accounts.User do
       allow_nil? true
       attribute_writable? false
+    end
+
+    # The columns the search opens with (`TableLayout`); nil, or a layout
+    # the viewer may not read, leaves the viewer's own default.
+    belongs_to :table_layout, ReactiveProxy.Search.TableLayout do
+      allow_nil? true
+      attribute_writable? true
+      public? true
     end
   end
 end

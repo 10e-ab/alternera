@@ -30,6 +30,7 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketMessages do
   alias ReactiveProxyWeb.Live.Shared.MaskingReveal
   alias ReactiveProxyWeb.Live.Shared.WebSocketMessageLoader, as: Loader
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
+  alias ReactiveProxyWeb.Search.ExtraColumns
 
   # Every filter the simple form knows about, with its empty value. The
   # selects use "" for "All" so the generic active-filter count works.
@@ -200,8 +201,12 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketMessages do
 
   # -- rows --
 
+  # The extra columns' fields (`table_columns/0`) the loader does not
+  # select already.
+  @extra_column_fields [:opcode, :is_masked, :is_compressed, :is_fragmented]
+
   @impl true
-  def select_fields(_filters), do: Loader.base_fields()
+  def select_fields(_filters), do: Loader.base_fields() ++ @extra_column_fields
   @impl true
   def row_loads, do: [session: Loader.session_row_fields()]
 
@@ -237,7 +242,9 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketMessages do
   # -- sort --
 
   @impl true
-  def sort_fields, do: ~w(id timestamp payload_size direction)a
+  def sort_fields,
+    do: ~w(id timestamp payload_size direction)a ++ ExtraColumns.sort_fields(table_columns())
+
   @impl true
   def unrestricted_sort_fields, do: [:id, :timestamp]
   @impl true
@@ -396,12 +403,17 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketMessages do
   attr :sort_restricted, :boolean, required: true
   attr :expanded_rows, :any, required: true
   attr :peek, :map, default: nil
+  attr :table_layout, :string, default: nil
+  attr :column_widths_event, :string, default: nil
   attr :rest, :global, include: ~w()
 
   @impl true
   def results_table(assigns) do
     ~H"""
     <.websocket_message_table
+      table_layout={@table_layout}
+      column_widths_event={@column_widths_event}
+      extra_columns={ExtraColumns.of(table_columns())}
       id="ws-messages-stream"
       stream={@stream}
       timezone={@timezone}
@@ -416,6 +428,30 @@ defmodule ReactiveProxyWeb.Search.Targets.WebSocketMessages do
       peek={assigns[:peek]}
     />
     """
+  end
+
+  # The keys are the `data-col-id`s `websocket_message_table/1` gives its columns
+  # (their labels, slugified), in its order.
+  @impl true
+  def table_columns do
+    [
+      %{key: "timestamp", label: "Timestamp", display: "block"},
+      %{key: "url", label: "URL", display: "block"},
+      %{key: "direction", label: "Direction", display: "block"},
+      %{key: "size", label: "Size", display: "block"},
+      %{key: "session", label: "Session", display: "block"},
+      %{key: "seq", label: "Seq", display: "block"},
+      %{key: "payload-preview", label: "Payload Preview", display: "block", fill: true},
+      # Hidden until a layout shows them (ExtraColumns).
+      ExtraColumns.column("Message ID", :id, :mono, "w-80"),
+      ExtraColumns.column("Session ID", :session_id, :mono, "w-80"),
+      ExtraColumns.column("Type", :message_type, :text, "w-24"),
+      ExtraColumns.column("Opcode", :opcode, :integer, "w-20"),
+      ExtraColumns.column("Truncated", :is_truncated, :bool, "w-24"),
+      ExtraColumns.column("Masked", :is_masked, :bool, "w-24"),
+      ExtraColumns.column("Compressed", :is_compressed, :bool, "w-28"),
+      ExtraColumns.column("Fragmented", :is_fragmented, :bool, "w-28")
+    ]
   end
 
   attr :row, :map, required: true

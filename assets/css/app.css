@@ -166,6 +166,20 @@
    * click rather than on the round trip — the same instant the chevron turns.
    * A collapsed row's hover is excluded from an expanded one, as the class
    * list's either/or did. */
+  /* The Search table's first column, held in view while a table wider than
+   * the window scrolls (assets/js/hooks/layout_table.js writes the sticky
+   * rule; these are the opaque backgrounds it needs, the table's own and the
+   * header's). */
+  .rp-layout-table {
+    --rp-sticky-row-bg: var(--color-white);
+    --rp-sticky-head-bg: var(--color-gray-100);
+  }
+
+  [data-theme="dark"] .rp-layout-table {
+    --rp-sticky-row-bg: var(--color-gray-800);
+    --rp-sticky-head-bg: var(--color-gray-700);
+  }
+
   .rp-row {
     transition-property: all;
     transition-timing-function: var(--default-transition-timing-function);

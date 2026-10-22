@@ -1375,6 +1375,50 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       description "Microseconds the applied pipelines' request and response phases cost the " <>
                     "exchange, steps and held bodies included; 0 when no pipeline applied."
     end
+
+    # Each phase of `pipeline_execution_us` on its own, for the Search
+    # table's columns: 0 when no pipeline applied, nil for a row with
+    # pipelines recorded before `pipeline_time` existed.
+    calculate :pipeline_request_us,
+              :integer,
+              expr(
+                fragment(
+                  "CASE WHEN cardinality(?) > 0 THEN (?->'pipeline_time'->>'request')::bigint ELSE 0 END",
+                  applied_pipeline_ids,
+                  metadata
+                )
+              ) do
+      public? true
+
+      description "Microseconds the applied pipelines' request phase cost the exchange, steps " <>
+                    "and a held request body included; 0 when no pipeline applied."
+    end
+
+    calculate :pipeline_response_us,
+              :integer,
+              expr(
+                fragment(
+                  "CASE WHEN cardinality(?) > 0 THEN (?->'pipeline_time'->>'response')::bigint ELSE 0 END",
+                  applied_pipeline_ids,
+                  metadata
+                )
+              ) do
+      public? true
+
+      description "Microseconds the applied pipelines' response phase cost the exchange, steps " <>
+                    "and a held response body included; 0 when no pipeline applied."
+    end
+
+    # The `test_kind` fact of `metadata` (`ExchangeMetadata`), so the
+    # Search table can show and sort it as a column.
+    calculate :test_kind,
+              :string,
+              expr(fragment("?->>'test_kind'", metadata)) do
+      public? true
+
+      description ~s{"mock" when a mock answered the exchange, "spy" when a spy watched it; } <>
+                    "nil when no test ran."
+    end
   end
 
   @doc """

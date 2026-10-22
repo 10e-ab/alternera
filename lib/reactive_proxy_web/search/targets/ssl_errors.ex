@@ -33,6 +33,7 @@ defmodule ReactiveProxyWeb.Search.Targets.SslErrors do
   alias ReactiveProxy.Proxy.CertificateError
   alias ReactiveProxy.Search.{Fields, QueryBuilder, Timeline, TimelineErrorDirections}
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
+  alias ReactiveProxyWeb.Search.ExtraColumns
 
   # Every filter the simple form knows about, with its empty value. The
   # selects use "" for "All" so the generic active-filter count works.
@@ -217,7 +218,11 @@ defmodule ReactiveProxyWeb.Search.Targets.SslErrors do
   # -- sort --
 
   @impl true
-  def sort_fields, do: ~w(id occurred_at host port error_type error_direction)a
+  def sort_fields,
+    do:
+      ~w(id occurred_at host port error_type error_direction)a ++
+        ExtraColumns.sort_fields(table_columns())
+
   @impl true
   def unrestricted_sort_fields, do: [:id, :occurred_at]
   @impl true
@@ -362,12 +367,17 @@ defmodule ReactiveProxyWeb.Search.Targets.SslErrors do
   attr :sort_direction, :atom, required: true
   attr :sort_restricted, :boolean, required: true
   attr :expanded_rows, :any, required: true
+  attr :table_layout, :string, default: nil
+  attr :column_widths_event, :string, default: nil
   attr :rest, :global, include: ~w()
 
   @impl true
   def results_table(assigns) do
     ~H"""
     <.certificate_error_table
+      table_layout={@table_layout}
+      column_widths_event={@column_widths_event}
+      extra_columns={ExtraColumns.of(table_columns())}
       id="ssl-errors-stream"
       stream={@stream}
       timezone={@timezone}
@@ -382,6 +392,25 @@ defmodule ReactiveProxyWeb.Search.Targets.SslErrors do
       actions={false}
     />
     """
+  end
+
+  # The keys are the `data-col-id`s `certificate_error_table/1` gives its columns
+  # (their labels, slugified), in its order.
+  @impl true
+  def table_columns do
+    [
+      %{key: "timestamp", label: "Timestamp", display: "block"},
+      %{key: "direction", label: "Direction", display: "block"},
+      %{key: "host", label: "Host", display: "block"},
+      %{key: "port", label: "Port", display: "block"},
+      %{key: "error-type", label: "Error Type", display: "block"},
+      %{key: "error-message", label: "Error Message", display: "block", fill: true},
+      # Hidden until a layout shows them (ExtraColumns).
+      ExtraColumns.column("Error ID", :id, :mono, "w-80"),
+      ExtraColumns.column("HTTP Exchange", :http_exchange_id, :mono, "w-80"),
+      ExtraColumns.column("Inbound Connection", :inbound_connection_id, :mono, "w-80"),
+      ExtraColumns.column("Instance", :instance_id, :text, "w-48")
+    ]
   end
 
   attr :row, :map, required: true

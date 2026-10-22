@@ -398,6 +398,90 @@ time range that holds no more rows than the threshold, then fetches the
 whole set in that order with one query until the sort returns to
 Timestamp.
 
+### Table layouts
+
+**Columns**, above the table on the left, opens a dialog that chooses
+which columns the table shows and in what order. **Shown, in order**
+lists the table's columns: drag one by its handle or use its arrows to
+move it, and its ✕ to remove it. **Available** lists the others; click
+one to add it at the end. Available is sorted by name, so a column you
+remove lands in its place there. The table always keeps at least one
+column.
+Available also lists values the table leaves out by default, such
+as an HTTP exchange's **Exchange ID**, **Client IP**, **Proxy User**,
+**TTFB**, **Retries**, **Outcome** and **Trace ID**, its pipeline times
+(**Pipeline Time**, **Pipeline Match**, **Pipeline Execution** and its
+**Pipeline Request** and **Pipeline Response** phases, **Pipeline Engine**,
+**Evaluation Mode**) and its tests (**Test Matching**, **Test Matching
+Mode**, **Test Kind**, **Assertion Failed**, **Test ID**, **Test
+Execution**), or a connection's
+**Cipher Suite**, **ALPN** and **Requests**; none of them shows on the
+built-in columns. Nothing that masking can hide is among them (headers,
+query strings and bodies), and a URL column shows the URL without its
+query string. Every extra column sorts like the
+table's own, under the same **Search Sort Limit** (see [the
+table](#the-table)), except **Proxy User**. A column a layout shows
+stays on screen at any window width, where the built-in columns drop
+some on narrow windows.
+
+#### Column widths
+
+Widths are set on the table itself: drag a column's right edge, or
+double-click the edge to fit the column to its contents; the icon at the
+end of the header row clears every width you set. One column, marked
+with the arrows in the dialog, fills the width the others leave (URL on
+HTTP, Payload Preview on WebSocket messages, the host or the message on
+the other types): its width is its minimum, and it grows into whatever
+room is left. Click the arrows on another column to make it the one, or
+on the filling column again to have none fill, in which case the rows
+may end short of the window.
+
+The dialog's **When the columns are wider than the window** decides how
+the table meets the window:
+
+- **Fit to window** (the default) keeps the whole table in the window:
+  every column shrinks in proportion, down to a narrow minimum (a short
+  header's width, else 72 pixels with the header clipped; 120 for the
+  filling column). Dragging a column wider takes the room from the
+  others, as far as their minimums allow, and the widths you see are
+  what the layout keeps, so a narrower window shrinks them all alike.
+  Only when even the minimums do not fit does the table scroll, and then
+  a column you gave a width keeps it.
+- **Scroll horizontally** keeps every column at the width you gave it, or
+  its natural width, and scrolls the table sideways when they do not
+  fit.
+
+While the table scrolls sideways its first column stays in view.
+
+#### Saving
+
+The built-in columns are not changed in place: a change to them (a width
+dragged, a column shown, hidden or moved, the fit or the fill) makes an
+unsaved layout, and the browser keeps nothing. While the columns on
+screen differ from the layout, the **Columns** button carries a dot and
+a **Save** button appears beside it: on your own layout it writes the
+changes into it; on the built-in columns, or a layout someone else
+shared, it reads **Save as…** and opens the dialog at **Save as new**.
+
+In the dialog every change shows on the table at once. **Use** keeps
+what is on screen (still unsaved until you save it); **Cancel**, the
+close button, Escape and a click outside take back what changed since
+the dialog opened, or since a save in it. **Save as new** stores the
+columns and widths on screen as a named layout (up to 255 characters),
+which **Share with all users in this tenant** makes available to every
+member (with the `multi_tenant` feature, as for saved searches).
+**Layout** picks between **Built-in columns** and the layouts you saved
+and those others shared; a shared layout you did not create can be used
+and changed on screen, and saved only as a new layout. On your own
+layout, **Save to** writes the changes into it, **Discard changes** goes
+back to it and **Delete** removes it after a confirmation. **Use as my
+default** makes the layout on screen the one the Search page opens with
+for you in this tenant; on the built-in columns it goes back to them.
+
+Each traffic type has its own columns, so a layout belongs to the type it
+was saved on: the dialog lists only that type's layouts, and you have a
+default per type.
+
 ## Advanced search
 
 [Advanced search](app:/search?search_tab=advanced) builds a condition
@@ -500,6 +584,15 @@ search you did not create loads but cannot be changed. **Share with all
 users in this tenant** on the save dialog needs the `multi_tenant`
 feature. A saved search belongs to the tenant it was saved in.
 
+With a [table layout](#table-layouts) on screen, the save dialog offers
+**Open with the table layout "…"**, ticked: loading the search then
+selects that layout. The search links the layout rather than copying it,
+so a later change to the layout shows in the search. Updating a search
+that links a layout while the built-in columns are on screen offers **Keep
+opening with its table layout**, ticked; untick it to unlink. A viewer who cannot
+read the layout (a personal one, or one that was deleted) keeps their own
+columns.
+
 An assistant connected over MCP can list, save, change, delete and run
 the same saved searches ([saving a search](mcp.md#saving-a-search)); what
 it saves appears under **Load** like any other.
@@ -591,6 +684,7 @@ address bar reproduces it for another member of the tenant:
 | `search_view`, `search_group_by`, `search_tree_sort`, `search_tree_dir` | Table or tree, the grouping keys (`none` for a flat list) and the sort |
 | `search_expanded`, `search_tree_expanded`, `search_tree_exchanges` | Which rows and groups are open: the first fifty of each, as the last twelve characters of their ids |
 | `search_sort`, `search_dir`         | The table sort, omitted at the default                    |
+| `table_layout`                      | The [table layout](#table-layouts)'s id, or `default` for the built-in columns; omitted when it is your default. A reader who cannot read the layout gets the built-in columns; unsaved changes are not in the URL |
 | `timeline_graph`, `timeline_collapsed`, `search_filters_collapsed`, `details_collapsed` | Chart and panel state |
 
 ### Linking to one exchange

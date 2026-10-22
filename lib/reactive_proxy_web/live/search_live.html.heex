@@ -120,6 +120,7 @@
         search_loading={@search_loading}
         current_saved_search={@current_saved_search}
         query_modified={@query_modified}
+        table_layout={@table_layout}
         saved_searches={Enum.filter(@saved_searches, &(&1.search_type == @search_type))}
         show_save_dialog={@show_save_dialog}
         show_load_dialog={@show_load_dialog}
@@ -240,7 +241,19 @@
           <.icon name="hero-chevron-double-up" class="w-3.5 h-3.5" /> Collapse all
         </button>
       </div>
-      <div :if={@view_mode != :tree}></div>
+      <%!-- Table view: the Columns button, where the tree has its grouping. --%>
+      <div :if={@view_mode != :tree} class="flex items-center gap-2">
+        <.columns_button
+          :if={TableLayouts.available?(@target)}
+          table_layout={@table_layout}
+          modified={@table_layout_modified}
+        />
+        <.save_columns_button
+          :if={TableLayouts.available?(@target) and @table_layout_modified}
+          table_layout={@table_layout}
+          current_user={@current_user}
+        />
+      </div>
 
       <div class="flex items-center gap-2">
         <span class="text-xs text-gray-600 dark:text-gray-300">View:</span>
@@ -371,6 +384,8 @@
         sort_restricted={@sort_restricted}
         expanded_rows={@expanded_rows}
         return_to={@current_uri}
+        table_layout={TableLayouts.layout_json(@target, @table_columns, @table_fit, @table_fill)}
+        column_widths_event={TableLayouts.available?(@target) && TableLayouts.widths_event()}
       />
 
       <%!-- Pagination Controls --%>
@@ -382,6 +397,20 @@
         next_event="next_page"
       />
     </div>
+
+    <.columns_modal
+      :if={@show_columns_modal}
+      table_layouts={@table_layouts}
+      table_layout={@table_layout}
+      default_id={@table_layout_default_id}
+      modified={@table_layout_modified}
+      columns={TableLayouts.dialog_columns(@target, @table_columns, @table_builtin_shown)}
+      save_as={@columns_modal_save_as}
+      fit={@table_fit}
+      fill_key={TableLayouts.fill_key(@target, @table_columns, @table_fill, @table_builtin_shown)}
+      current_user={@current_user}
+      form={@table_layout_form}
+    />
 
     <%!-- Pipeline executions modal --%>
     <.reactive_modal

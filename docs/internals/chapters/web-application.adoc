@@ -918,6 +918,126 @@ a graph never loaded to the end is queried. A replay does not re-anchor
 a relative range, so the chart a type comes back with covers the window
 its rows were scanned in.
 
+=== The Search page's table layouts
+
+A table layout is a named choice of the results table's columns:
+`Search.TableLayout` stores the type it belongs to (`search_type`), the
+columns that show in order as `%{"key" => key, "width" => px | nil}`
+(`Search.Changes.NormalizeLayoutColumns` refuses an empty list, a repeated
+key, a key that is not a slug and a width outside 20–4000) and `shared`.
+Ownership and sharing follow `Search.SavedSearch`: the owner updates and
+deletes, a shared layout is readable by every enabled member. A saved
+search links one through `table_layout_id` (`ON DELETE SET NULL`), and
+`Search.TableLayoutDefault` holds one default per user, tenant and type
+(an upsert on user and type, `ON DELETE CASCADE` from the layout).
+
+A type takes part by returning its columns from the `table_columns/0`
+target callback: the key is the column's `data-col-id` (its label,
+slugified, in `reactive_expandable_table/1`) and `display` is the CSS
+display the cell has where its responsive classes show it. Every target
+returns its columns; the callback's default, `[]`, hides the **Columns**
+button for a type that does not. Each type's `results_table/1` passes the
+`table_layout` and `column_widths_event` assigns through to its table
+component, and `SearchTableLayoutTest` renders every type's header and
+compares its `data-col-id`s with the list, so the two cannot drift.
+
+After a type's own columns, `table_columns/0` lists its extras, built
+with `Search.ExtraColumns.column/4`: a label (whose slug is the key), the
+row field or a function of the row, a format and a width. Each type passes
+them to its table component as `extra_columns`, which renders them as
+`:col` slots after its own; the Monitor passes none. Their cells are on
+every row with the `hidden` class, so a layout shows one by forcing its
+display like any other column, again without touching the rows (a Search
+page holds 20). The built-in columns leave them out, and the dialog's
+Available list has them among the others. The fields they read are added to
+the type's selected fields; a test checks that each one is selected or
+loaded. Values masking could hide are not offered, and a URL is cut at its
+query string. An extra that reads a field (all but HTTP's Proxy User,
+which is computed from a relationship) is sortable: its field joins the
+type's `sort_fields/0` through `ExtraColumns.sort_fields/1`, so the query
+orders by the attribute and the scan's in-memory sort reads it off the
+row, under the same sort-threshold lock as the type's own columns.
+
+`Search.TableLayouts` holds the page's state: the type's layouts (the
+viewer's own and the shared ones, filtered explicitly because the
+super-admin bypass would read everyone's), the selected layout, the
+columns on screen (`table_columns`, nil for the built-in columns
+untouched) and `table_layout_modified`. Every edit changes only the
+columns on screen; the dialog's **Save to**, **Save as new** and **Discard
+changes** write or reset them. The selection is in the URL as
+`table_layout` (an id, `default`, or nothing for the viewer's default) and
+`sync_param/2` re-selects only when that value names a different layout,
+so the page's own patches keep unsaved edits. The key is type-scoped and
+dropped on a type switch, which reloads the list.
+
+The rows are a stream, and re-rendering them would mean running the
+search again, so a layout never changes the rows' markup. The table gets
+the columns on screen as one JSON attribute, `data-layout`, and the
+LayoutTable hook (`assets/js/hooks/layout_table.js`, which the table
+uses instead of ResizableTable when it has `data-widths-event`, so only
+on the Search page) turns it into CSS on the cells' `data-col-id`: an
+`order` per shown column (the expand chevron keeps order 0), `display:
+none` for the others, the registered `display` forced on the shown ones
+so they stay on screen at any width, and the widths. A layout change
+re-sends that attribute only. The header of every expandable table
+carries a spacer of the chevron's size (`.rp-head-chevron-spacer`), so
+header and row cells line up. The Pipelines cell hides with `max-xl:hidden` rather than `hidden
+xl:flex`, so a forced `display: flex` keeps its column direction.
+
+The built-in columns are not edited in place, and the browser keeps no
+widths for this table: the hook reads none from localStorage, and the
+root layout's pre-render width script leaves out `.rp-layout-table`
+tables (the Monitor's HTTP table has the same id and still keeps its
+widths there). The hook pushes `table_column_widths` with the stored
+widths (capped at 4000 pixels, the most a layout stores) after a drag,
+an auto-fit or a reset, and once on mount. On the built-in columns the
+push also names the columns showing, again whenever a resize changes
+them (the template hides some below a breakpoint), and widths for them
+turn the columns showing into an unsaved layout, so `data-layout` comes
+back and the hook works from it; an edit that brings them back as they
+were (a width reset) is the built-in columns again. Only a change of
+the selected layout patches the URL: the patch prunes the expanded rows
+to those loaded, and the hook's mount report arrives before a reload's
+search has loaded them. An unreadable `table_layout` in the URL is
+warned about once per page (`unreadable_table_layout`). The dialog's
+drag-to-reorder (the SortableColumns hook) puts the dragged row back
+before it pushes the new order, so the list stays LiveView's to patch;
+the same hook slides a shown row that changed place from where it was,
+and scrolls to and briefly highlights a column just added. The dialog lists the
+shown columns and the others (Available, sorted by label) side by side.
+Adding and removing are buttons, so what the dialog shows is always the
+server's state. Anything that differs from the selected layout shows the toolbar's
+Save (`save_table_layout_changes`): into the viewer's own layout at once,
+else the dialog with the Save as new form first. The dialog snapshots
+the selection on opening (`columns_modal_snapshot`); Use keeps what is on
+screen, Cancel (also the modal's close, Escape and a click outside)
+restores the snapshot, and a save or a delete in the dialog takes a new
+one.
+
+A layout also holds `fit` (`window` or `scroll`) and `fill_column`.
+`TableLayouts.fill_key/3` resolves the fill: none when `fill_column` is
+`none` (the user clicked the filling column's arrows), else the chosen
+column while it shows, else the type's default (the `table_columns/0`
+entry marked `fill: true`), else none. The hook measures the shown header
+cells with only the order and display rules applied, then writes the
+widths. Each column wants its stored width or its natural one (160 pixels
+for the fill column, which also gets `flex-grow` and so takes whatever is
+left). Under `window` every column shrinks by one factor; a column the
+factor would take below its floor (its header label plus padding, at
+least 48 and at most 72 pixels, 120 for the fill, never more than its own
+width) is held there and the factor is worked out again over the rest. A
+drag is capped at what the others leave at their floors, and its drop
+stores the widths on screen for every column, so the next render draws
+the same table and a narrower window scales it as one. Only when every
+column is at its floor does the table overflow, and a stored width is
+then kept (shrinking buys nothing, and a drag would otherwise fall back
+to the floor). Under `scroll` every column keeps its width and a drop
+stores only the dragged one's. When the widths do not fit, the inner box
+(`.rp-table-inner`) gets a `min-width`, so the header and rows extend and
+the wrapper scrolls, and the first column turns `position: sticky` over
+the backgrounds `.rp-layout-table` sets in `app.css`. A `ResizeObserver`
+re-renders when the table's width changes.
+
 === Timeline charts
 
 `Components.TimelineChart` renders ApexCharts through a hook for both the
