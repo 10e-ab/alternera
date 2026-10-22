@@ -795,23 +795,24 @@ defmodule LoadTest.Scenarios do
   # Passthrough scenarios test traffic that bypasses recording
   # These use the same scenarios as regular HTTP/HTTPS but traffic is not recorded
   #
-  # Overload is capped at 1200 rather than the old 2000: macOS clamps every
-  # listen backlog to kern.ipc.somaxconn (128 by default), so a simultaneous
-  # loopback connect burst much beyond ~300 overflows the proxy's accept queue
-  # no matter how fast the app accepts, and dropped SYNs retry on the kernel's
-  # 1s/2s/4s backoff. At 1500-2000 conc the deepest retry waves intermittently
-  # exceeded the client connect timeout, producing connect_failed :etimedout
-  # errors that measured the harness box, not the proxy (the listen backlog
-  # is clamped by the kernel's somaxconn). Peak 1000 carries a
-  # mild ~0.5-1s retry tail; Overload 1200 shows a deeper staircase while
-  # staying out of the error zone.
+  # Overload is 1000, not more: every load-test client connects from the one
+  # address that identifies the Load Test tenant, and the proxy refuses a
+  # source address's connection past `max_connections_per_ip` (1000 by
+  # default) with a 503 and a close. At 1200 the extra 200 clients scored as
+  # proxy errors (HTTP 503 and :closed) that measured the limit, not
+  # passthrough. That stayed hidden while macOS capped the listen queue at
+  # kern.ipc.somaxconn = 128 (scripts/setup_somaxconn.sh raises it): the
+  # queue overflow throttled the burst to ~200 connections at a time, below
+  # the limit. Overload now repeats Peak (1000 concurrent, 10,000 requests);
+  # it stays as the scenario the OL% column reads, the same top step the HTTP
+  # scenarios use.
   def for_protocol(:http_passthrough) do
     [
       {"Light load", 10, 100, 10},
       {"Medium load", 25, 500, 10},
       {"Heavy load", 100, 5000, 50},
       {"Peak load", 1000, 10_000, 100},
-      {"Overload", 1200, 10_000, 100}
+      {"Overload", 1000, 10_000, 100}
     ]
   end
 
@@ -821,7 +822,7 @@ defmodule LoadTest.Scenarios do
       {"Medium load", 25, 500, 25},
       {"Heavy load", 100, 5000, 50},
       {"Peak load", 1000, 10_000, 100},
-      {"Overload", 1200, 10_000, 100}
+      {"Overload", 1000, 10_000, 100}
     ]
   end
 
