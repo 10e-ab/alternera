@@ -781,14 +781,15 @@ error send the answer the client would get anyway, or a changed one,
 without building it again. This Respond sends it as it is:
 
 ```json
-{"plugin": "respond", "settings": {"status": "${error.answer.status}", "content_type": "application/json", "body": "${error.answer.body}"}}
+{"plugin": "respond", "settings": {"status": "${error.answer.status}", "content_type": "${error.answer.content_type}", "body": "${error.answer.body}"}}
 ```
 
 A Script can decode `err.answer.body`, add to it (a field of your own
 API) and answer with the result. The answer follows the tenant's
 [detail level](#the-error-answer), so the handler does not need to read
-the setting. A Respond's content type is a literal; write the one the
-answer has (`application/json`, or `application/xml` for an XML API).
+the setting, and the client's `Accept`, so its content type is
+`application/json` for one client and `application/xml` for another:
+take it from `${error.answer.content_type}` rather than writing one.
 The `answer` field is not on an upstream failure: the answer to that is
 the proxy's own.
 
@@ -2867,8 +2868,11 @@ Its section stops at it; in Before no inner pipeline runs. **Status**
 is a number of 100 to 599, 200 when left out, or a template that resolves to one (`${error.status}`); **Headers** are name
 and value pairs whose values are templates; **Body** is a template, or
 **Body from** reads a [location](#sources-targets-and-variables) instead
-(a value that is not text is sent as its JSON); **Content type** adds a
-`Content-Type` header when the headers have none, and starts, on a new
+(a value that is not text is sent as its JSON); **Content type** is a
+template too (`${error.answer.content_type}`) and adds a `Content-Type`
+header when the headers have none, or none when it resolves to empty; a
+value that is not one header value (over 256 bytes, a line break) fails
+the step with `invalid_result`. It starts, on a new
 step, as the response's content type on the exchange the
 [preview](#previewing-against-the-recorded-exchange) runs on, which the
 answer replaces; change or clear it. Templates resolve like

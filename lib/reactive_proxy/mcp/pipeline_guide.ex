@@ -187,7 +187,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     """,
     "respond" => """
     settings: {"status": 200 or "${error.status}", "headers": [{"name": ..., "value": ...}],
-               "body": "<template>" | "body_from": <location>, "content_type": "..."}
+               "body": "<template>" | "body_from": <location>,
+               "content_type": "application/json" or "${error.answer.content_type}"}
     In before the upstream is not contacted, this pipeline's after is
     skipped, and the after of the pipelines outside this one run on the
     answer; among implementation's own steps it is the response, and this
@@ -581,7 +582,9 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     resolve in templates; ${error.answer.status}, ${error.answer.content_type}
     and ${error.answer.body} are the answer the client would get if nothing
     answered (at the tenant's detail level; empty for an upstream failure),
-    so a Respond can send it as is or a Script can change it;
+    so a Respond can send it as is (content_type
+    ${error.answer.content_type}: JSON or XML by the client's Accept) or a
+    Script can change it;
     and so do the failed step and its call, each whole or at a dot path:
     ${error.step.<path>} (id, plugin, description, pipeline_id,
     pipeline_name), ${error.request.<path>} (a Request step's call: method,

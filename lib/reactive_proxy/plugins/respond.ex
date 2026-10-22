@@ -23,7 +23,10 @@ defmodule ReactiveProxy.Plugins.Respond do
   `${error.status}`) that must resolve to one; anything else fails the step
   with `invalid_result`. Header values and the body are templates resolved
   like a Rewrite value (`${var.<name>}`, `${error.<name>}`, `${method}`,
-  `${path}`, …). `body_from` reads a location instead
+  `${path}`, …), and so is `content_type`, which may resolve to empty for
+  none (`${error.answer.content_type}` for an upstream failure, which has
+  no answer) and otherwise must be a content type or the step fails with
+  `invalid_result`. `body_from` reads a location instead
   (`Plugins.Location`): a value that is not text is sent as its JSON; a
   missing one as an empty body. A step whose `body_from` is a body runs in
   the body phase, after the body has been read.
@@ -132,15 +135,24 @@ defmodule ReactiveProxy.Plugins.Respond do
   defp body(%{"body" => _other}), do: {:error, "the body must be text"}
   defp body(_settings), do: {:ok, {:text, ""}}
 
+  # Trimmed of spaces as a resolved template is (`resolve_content_type/2`),
+  # so a literal and a template that give the same text load alike.
   defp content_type(nil), do: {:ok, nil}
-  defp content_type(""), do: {:ok, nil}
 
-  defp content_type(value) do
-    case ReactiveProxy.Plugin.check_content_type(value) do
-      :ok -> {:ok, value}
-      {:error, reason} -> {:error, "content_type: #{reason}"}
+  defp content_type(value) when is_binary(value) do
+    case String.trim(value, " ") do
+      "" ->
+        {:ok, nil}
+
+      trimmed ->
+        case ReactiveProxy.Plugin.check_content_type(trimmed) do
+          :ok -> {:ok, trimmed}
+          {:error, reason} -> {:error, "content_type: #{reason}"}
+        end
     end
   end
+
+  defp content_type(_value), do: {:error, "content_type: the content type is not a string"}
 
   # A body read from a body location waits for the body phase.
   @impl true
@@ -179,12 +191,32 @@ defmodule ReactiveProxy.Plugins.Respond do
     view = Map.get(context, :view) || Location.empty_view()
 
     with {:ok, status} <- resolve_status(opts.status, view),
-         {:ok, body} <- resolve_body(opts.body, view) do
+         {:ok, body} <- resolve_body(opts.body, view),
+         {:ok, content_type} <- resolve_content_type(opts.content_type, view) do
       headers =
         Enum.map(opts.headers, fn {name, value} -> {name, resolve(value, view)} end)
 
-      {:respond, %{status: status, headers: headers, body: body, content_type: opts.content_type},
+      {:respond, %{status: status, headers: headers, body: body, content_type: content_type},
        %{summary: %{status: status}}}
+    end
+  end
+
+  defp resolve_content_type(nil, _view), do: {:ok, nil}
+
+  defp resolve_content_type(template, view) do
+    case template |> resolve(view) |> String.trim(" ") do
+      "" ->
+        {:ok, nil}
+
+      resolved ->
+        case ReactiveProxy.Plugin.check_content_type(resolved) do
+          :ok ->
+            {:ok, resolved}
+
+          {:error, reason} ->
+            {:error, :invalid_result,
+             "the content type #{inspect(template)} resolved to #{inspect(resolved)}: #{reason}"}
+        end
     end
   end
 
@@ -224,18 +256,20 @@ defmodule ReactiveProxy.Plugins.Respond do
   # The answer goes to the client: plain variables only, never a secret.
   defp resolve(template, view), do: Template.resolve(template, view, allow_secret?: false)
 
-  # The status, the header values and the body take plain tenant variables.
+  # The status, the header values, the body and the content type take plain
+  # tenant variables.
   @impl true
   def templates(settings) when is_map(settings) do
     status = Map.get(settings, "status")
     body = Map.get(settings, "body")
+    content_type = Map.get(settings, "content_type")
 
     headers =
       for %{"value" => value} <- List.wrap(Map.get(settings, "headers")),
           is_binary(value),
           do: value
 
-    ([status, body] ++ headers)
+    ([status, body, content_type] ++ headers)
     |> Enum.filter(&is_binary/1)
     |> Enum.map(&{&1, :plain})
   end
@@ -284,7 +318,8 @@ defmodule ReactiveProxy.Plugins.Respond do
         key: "content_type",
         type: :string,
         required: false,
-        description: "The answer's Content-Type."
+        description:
+          "The answer's Content-Type, added when the headers have none: a content type or a template that resolves to one, such as `${error.answer.content_type}` (never a secret). A template that resolves to empty adds none."
       }
     ]
   end

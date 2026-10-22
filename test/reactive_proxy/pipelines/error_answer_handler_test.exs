@@ -12,19 +12,20 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswerHandlerTest do
 
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.Runner.Error
+  alias ReactiveProxy.Plugins.Respond
 
   setup do
     tenant = create_tenant()
     {:ok, tenant: tenant}
   end
 
-  defp request(tenant),
+  defp request(tenant, headers \\ %{}),
     do: %{
       method: "GET",
       host: "h",
       url: "http://h/orders",
       path: "/orders",
-      headers: %{},
+      headers: headers,
       id: "exch-1",
       tenant_id: tenant.id
     }
@@ -40,8 +41,8 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswerHandlerTest do
     )
   end
 
-  defp cascade(tenant, pipeline) do
-    {request, one, _continue?} = Runner.cascade_step(pipeline, request(tenant))
+  defp cascade(tenant, pipeline, headers \\ %{}) do
+    {request, one, _continue?} = Runner.cascade_step(pipeline, request(tenant, headers))
     {request, _applied} = Runner.finish_cascade(request, [one])
     request.pipeline_result
   end
@@ -63,7 +64,7 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswerHandlerTest do
     do:
       respond(%{
         "status" => "${error.answer.status}",
-        "content_type" => "application/json",
+        "content_type" => "${error.answer.content_type}",
         "body" => "${error.answer.body}"
       })
 
@@ -81,7 +82,53 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswerHandlerTest do
       assert %{status: :respond, answer: answer} = with_handler
       assert answer.status == expected.status
       assert answer.body == expected.body
+      assert answer.content_type == "application/json"
       assert expected.status == 400
+    end
+
+    test "a templated content type labels an XML client's answer as XML", ctx do
+      xml = %{"accept" => "application/xml"}
+
+      without = cascade(ctx.tenant, pipeline(ctx.tenant, %{on_receive: [@fail]}), xml)
+
+      result =
+        cascade(
+          ctx.tenant,
+          pipeline(ctx.tenant, %{on_receive: [@fail], on_error: [send_default()]}),
+          xml
+        )
+
+      assert %{status: :respond, answer: answer} = result
+      assert answer.content_type == "application/xml"
+      assert answer.body == without.fail_closed_answer.body
+      assert answer.body =~ "<code>bad_request</code>"
+    end
+
+    test "a literal content type is trimmed of spaces as a resolved one is" do
+      assert {:ok, %{content_type: "application/json"}} =
+               Respond.init(%{"content_type" => " application/json "})
+
+      assert {:ok, %{content_type: nil}} =
+               Respond.init(%{"content_type" => "  "})
+    end
+
+    test "a content type that resolves to more than one header value fails the step", ctx do
+      long = %{
+        @fail
+        | "settings" => %{"type" => "bad_request", "message" => String.duplicate("x", 300)}
+      }
+
+      result =
+        cascade(
+          ctx.tenant,
+          pipeline(ctx.tenant, %{
+            on_receive: [long],
+            on_error: [respond(%{"status" => 200, "content_type" => "${error.message}"})]
+          })
+        )
+
+      assert %{status: :error, error: %Error{type: "invalid_result", message: message}} = result
+      assert message =~ "the content type"
     end
 
     test "status, content_type and body read at the tenant's level", ctx do
@@ -145,7 +192,13 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswerHandlerTest do
     test "an upstream failure has no answer", ctx do
       handler =
         pipeline(ctx.tenant, %{
-          on_error: [respond(%{"status" => 200, "body" => "[${error.answer.status}]"})]
+          on_error: [
+            respond(%{
+              "status" => 200,
+              "content_type" => "${error.answer.content_type}",
+              "body" => "[${error.answer.status}]"
+            })
+          ]
         })
 
       assert {:respond, answer, _handled} =
@@ -154,6 +207,8 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswerHandlerTest do
                })
 
       assert answer.body == "[]"
+      # Empty, so the answer carries no Content-Type rather than an empty one.
+      assert answer.content_type == nil
     end
 
     test "the answer is not recorded", ctx do
