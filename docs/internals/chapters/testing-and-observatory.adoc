@@ -344,11 +344,19 @@ compare page classifies every metric as lower-is-better,
 higher-is-better or context in `ObservatoryLive.MetricLabels`, which
 replaced a rule that read any increase outside latency and errors as an
 improvement, proxy overhead included. The trends tab draws CPU per
-request on an axis fitted to the data, because that figure is read for
-changes of a percent or two that an axis from zero flattens, and proxy
-memory on an axis that may go below zero, because a node can end a run
-smaller than it started. Microseconds are shown as microseconds
-throughout for the same reason.
+request and reductions per request on axes fitted to the data, because
+those figures are read for changes of a percent or two that an axis from
+zero flattens, and proxy memory on an axis that may go below zero,
+because a node can end a run smaller than it started. Microseconds are
+shown as microseconds throughout for the same reason. The load tab's run
+list has a Red/Req column: reductions per request at Heavy load
+(scenario 3), including the deferred work
+(`node_reductions_per_request_settled`), or
+`node_reductions_per_request` for a run that predates it. Light and
+Medium load overstate the figure, since the node's background work is
+spread over only 100 and 500 requests; Heavy, Peak and Overload agree
+within about 1%, and Heavy keeps a normal figure when a run breaks at
+Peak.
 
 ==== Pipeline profiles, doors and modes
 

@@ -1,9 +1,9 @@
 defmodule ReactiveProxyWeb.ObservatoryNodeMetricsTest do
   @moduledoc """
-  The proxy-node (`node_*`) load-test metrics on the three Observatory
+  The proxy-node (`node_*`) load-test metrics on the four Observatory
   surfaces that show them: the "Proxy node" block of the run detail page, the
-  direction colouring of the compare page, and the two trend charts on the
-  load tab.
+  direction colouring of the compare page, the trend charts on the load tab
+  and the run list's Red/Req column.
 
   The observatory feature flag is scoped to the test process (and the
   LiveView it spawns) via `Licensing.put_test_override/2`, so this stays
@@ -32,6 +32,7 @@ defmodule ReactiveProxyWeb.ObservatoryNodeMetricsTest do
     {"node_cpu_us_per_request", 1420.0, "us"},
     {"node_cpu_us_per_request_settled", 1610.0, "us"},
     {"node_reductions_per_request", 17_938.0, "reductions"},
+    {"node_reductions_per_request_settled", 18_412.0, "reductions"},
     {"node_cores_busy", 3.4, "cores"},
     {"node_memory_peak_growth", 64.25, "MB"},
     {"node_memory_settled_growth", -32.5, "MB"},
@@ -153,6 +154,46 @@ defmodule ReactiveProxyWeb.ObservatoryNodeMetricsTest do
     end
   end
 
+  describe "run list Red/Req column" do
+    # Heavy load (scenario 3), not Light: Light spreads the node's background
+    # work over 100 requests and overstates the figure.
+    test "shows reductions per request at Heavy load, including clean-up", %{conn: conn} do
+      run =
+        load_run([
+          {1, "node_reductions_per_request_settled", 35_000.0, "reductions"},
+          {3, "node_reductions_per_request_settled", 24_213.4, "reductions"},
+          {3, "node_reductions_per_request", 22_000.0, "reductions"}
+        ])
+
+      {:ok, view, _html} = live(conn, "/observatory?tab=load")
+
+      cell = "[data-row-id='#{run.id}'] span[title*='reductions per request']"
+      assert has_element?(view, "#{cell}[title*='24213 reductions']", "24.2")
+      assert has_element?(view, "#{cell}[title*='including clean-up work']")
+      refute has_element?(view, cell, "35.0")
+      refute has_element?(view, cell, "22.0")
+    end
+
+    test "falls back to the figure that stops at the last response", %{conn: conn} do
+      run = load_run([{3, "node_reductions_per_request", 22_480.0, "reductions"}])
+
+      {:ok, view, _html} = live(conn, "/observatory?tab=load")
+
+      cell = "[data-row-id='#{run.id}'] span[title*='reductions per request']"
+      assert has_element?(view, cell, "22.5")
+      assert has_element?(view, "#{cell}[title*='until the last response']")
+    end
+
+    test "a run without the metric shows no figure", %{conn: conn} do
+      run = load_run(@latency_metrics)
+
+      {:ok, view, _html} = live(conn, "/observatory?tab=load")
+
+      assert has_element?(view, "[data-row-id='#{run.id}']")
+      refute has_element?(view, "[data-row-id='#{run.id}'] span[title*='reductions per request']")
+    end
+  end
+
   describe "load trends" do
     test "renders the CPU and memory chart containers and feeds them", %{conn: conn} do
       load_run(@latency_metrics ++ @node_metrics)
@@ -175,6 +216,26 @@ defmodule ReactiveProxyWeb.ObservatoryNodeMetricsTest do
         y_fit_data: true
       })
 
+      assert has_element?(
+               view,
+               "#node-reductions-chart[phx-hook=ObservatoryChart][phx-update=ignore]"
+             )
+
+      assert_push_event(view, "observatory:init", %{
+        chart_id: "node-reductions-chart",
+        series_names: ["Including clean-up", "Until the last response"],
+        y_format: "count",
+        y_fit_data: true
+      })
+
+      assert_push_event(view, "observatory:data", %{
+        chart_id: "node-reductions-chart",
+        series: [
+          %{name: "Including clean-up", data: [%{y: 18_412.0}]},
+          %{name: "Until the last response", data: [%{y: 17_938.0}]}
+        ]
+      })
+
       assert_push_event(view, "observatory:init", %{
         chart_id: "node-memory-chart",
         series_names: [
@@ -194,6 +255,8 @@ defmodule ReactiveProxyWeb.ObservatoryNodeMetricsTest do
       assert has_element?(view, "#node-cpu-chart-help", "Until the last response")
       assert has_element?(view, "#node-cpu-chart-help", "Including clean-up")
       assert has_element?(view, "#node-memory-chart-help", "Left over after the run")
+      assert has_element?(view, "#node-reductions-chart-help", "Until the last response")
+      assert has_element?(view, "#node-reductions-chart-help", "TLS encryption")
     end
 
     # With several protocol/scenario combinations selected the chart draws ONE
@@ -222,6 +285,19 @@ defmodule ReactiveProxyWeb.ObservatoryNodeMetricsTest do
       assert has_element?(view, "#node-cpu-chart-help", "One line per protocol and scenario")
       refute has_element?(view, "#node-cpu-chart-help", "Until the last response")
       assert has_element?(view, "#node-memory-chart-help", "One line per protocol and scenario")
+
+      assert_push_event(view, "observatory:init", %{
+        chart_id: "node-reductions-chart",
+        series_names: ["http/Light"]
+      })
+
+      assert has_element?(
+               view,
+               "#node-reductions-chart-help",
+               "One line per protocol and scenario"
+             )
+
+      refute has_element?(view, "#node-reductions-chart-help", "Until the last response")
     end
 
     test "the Show Direct toggle does not change the node charts' series", %{conn: conn} do
@@ -244,9 +320,9 @@ defmodule ReactiveProxyWeb.ObservatoryNodeMetricsTest do
     end
   end
 
-  # A finished `http` load run carrying `metrics` (`{name, value, unit}`) for
+  # A finished `http` load run carrying `metrics`: `{name, value, unit}` for
   # scenario 1 — the protocol, scenario and payload the trends tab selects by
-  # default.
+  # default — or `{scenario_number, name, value, unit}` for another scenario.
   defp load_run(metrics) do
     run =
       TestRun.create!(
@@ -256,12 +332,18 @@ defmodule ReactiveProxyWeb.ObservatoryNodeMetricsTest do
 
     {:ok, run} = TestRun.start(run.id, actor: @actor)
 
-    for {name, value, unit} <- metrics do
+    for metric <- metrics do
+      {scenario, name, value, unit} =
+        case metric do
+          {name, value, unit} -> {1, name, value, unit}
+          {_scenario, _name, _value, _unit} = full -> full
+        end
+
       PerformanceMetric.create!(
         %{
           test_run_id: run.id,
-          scenario_number: 1,
-          scenario_name: "Light load",
+          scenario_number: scenario,
+          scenario_name: "Scenario #{scenario}",
           metric_name: name,
           value: value,
           unit: unit
