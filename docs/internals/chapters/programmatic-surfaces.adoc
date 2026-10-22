@@ -508,7 +508,15 @@ session must stick to one node.
   unchanged, `update_existing` diffs only the fields the file states, and
   `overwrite_all` diffs the unstated ones against the defaults it will
   write, bodies included. The import page recomputes the preview when
-  the selector changes, so what it shows is what Apply does.
+  the selector changes, so what it shows is what Apply does. For each
+  pipeline it would create or change, the preview builds the changeset
+  Apply would write (`pipeline_changeset/5`, under
+  `ValidateSections.import_context/0`) and reads its errors without
+  submitting it: the save checks are changes, so they run while the
+  changeset is built, and a pipeline they refuse is a preview error, not
+  a create or a change. Apply's results list each failed test and
+  pipeline as `"<name>: <reason>"` under the group's `errors`, as the
+  settings group already did.
 * `CertificateController` downloads the tenant CA, per-domain bundles and
   the public endpoint certificate. Every action but
   `download_endpoint_cert`, which is installation-wide, mounts the same

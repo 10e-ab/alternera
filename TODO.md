@@ -58,17 +58,6 @@ repositories"). Do them right after the visibility flip.
     `config_masked_key?/3` (the tenant's lists only). The patterns are
     substring matches ("auth" matches `X-Author`); do not reuse them for an
     authorization decision without tightening them first.
-- [ ] Show import errors on the Import page's Results step
-  - Results only counts them ("Pipelines … Failed: 1"); the reason, such as a
-    pipeline the save check refuses ("implementation step canonical: this
-    step runs on the head, but the choice it is in waits for the body…"),
-    reaches only `logs/error.log`. List each failed test or pipeline by name
-    with its error.
-  - The preview counts such a pipeline as **Changed** without running the
-    save check, so the refusal shows up only after Apply. Running the check
-    in the preview would catch it before anything is written.
-  - Remove the Results step's **Go to Tests** button: the import may hold
-    no tests at all (a pipelines-only import ends on it too).
 
 ### User Management & Admin
 - [ ] Manually test the invite flow end-to-end (add member, receive email, set password, login)

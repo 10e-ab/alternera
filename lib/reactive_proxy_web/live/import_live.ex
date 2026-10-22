@@ -498,12 +498,15 @@ defmodule ReactiveProxyWeb.ImportLive do
 
         <%!-- Step 3: Results --%>
         <%= if @step == :results && @results do %>
-          <div class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg p-6">
+          <div
+            id="import-results"
+            class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg p-6"
+          >
             <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
               Import Complete
             </h2>
 
-            <div class="grid grid-cols-2 gap-4 mb-6">
+            <div class="grid grid-cols-2 gap-4">
               <div class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-emerald-500 rounded-lg p-4">
                 <h3 class="text-sm font-semibold text-emerald-700 dark:text-emerald-400 mb-2">
                   Tests
@@ -514,6 +517,13 @@ defmodule ReactiveProxyWeb.ImportLive do
                   <p>Skipped: {Map.get(@results.tests, :skipped, 0)}</p>
                   <p>Failed: {Map.get(@results.tests, :failed, 0)}</p>
                 </div>
+                <ul
+                  :if={Map.get(@results.tests, :errors, []) != []}
+                  id="import-results-tests-errors"
+                  class="mt-2 list-disc pl-5 text-xs text-red-700 dark:text-red-300 space-y-1"
+                >
+                  <li :for={error <- Map.get(@results.tests, :errors, [])}>{error}</li>
+                </ul>
               </div>
               <div class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-emerald-500 rounded-lg p-4">
                 <h3 class="text-sm font-semibold text-emerald-700 dark:text-emerald-400 mb-2">
@@ -525,6 +535,13 @@ defmodule ReactiveProxyWeb.ImportLive do
                   <p>Skipped: {Map.get(@results.pipelines, :skipped, 0)}</p>
                   <p>Failed: {Map.get(@results.pipelines, :failed, 0)}</p>
                 </div>
+                <ul
+                  :if={Map.get(@results.pipelines, :errors, []) != []}
+                  id="import-results-pipelines-errors"
+                  class="mt-2 list-disc pl-5 text-xs text-red-700 dark:text-red-300 space-y-1"
+                >
+                  <li :for={error <- Map.get(@results.pipelines, :errors, [])}>{error}</li>
+                </ul>
               </div>
               <div class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-emerald-500 rounded-lg p-4">
                 <h3 class="text-sm font-semibold text-emerald-700 dark:text-emerald-400 mb-2">
@@ -544,15 +561,6 @@ defmodule ReactiveProxyWeb.ImportLive do
                   <li :for={error <- @results.settings.errors}>{error}</li>
                 </ul>
               </div>
-            </div>
-
-            <div class="flex justify-end">
-              <.link
-                navigate={~p"/tests"}
-                class="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-md"
-              >
-                Go to Tests
-              </.link>
             </div>
           </div>
         <% end %>

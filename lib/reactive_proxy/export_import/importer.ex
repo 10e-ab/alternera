@@ -85,7 +85,10 @@ defmodule ReactiveProxy.ExportImport.Importer do
   @doc """
   Applies an import with the specified mode.
 
-  Returns `{:ok, results}` or `{:error, reason}`.
+  Returns `{:ok, results}` or `{:error, reason}`. `results` counts what
+  happened per group (`:tests`, `:pipelines`, `:settings`), and each group's
+  `:errors` lists one `"<name>: <reason>"` line per failed entry, in the
+  order the file has them.
   """
   def apply_import(data, tenant_id, mode, opts \\ []) do
     actor = opts[:actor]
@@ -96,8 +99,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
          parsed = to_flow(parsed, tenant_id),
          :ok <- refuse_unrecognised(parsed) do
       results = %{
-        tests: %{created: 0, updated: 0, skipped: 0, failed: 0},
-        pipelines: %{created: 0, updated: 0, skipped: 0, failed: 0},
+        tests: %{created: 0, updated: 0, skipped: 0, failed: 0, errors: []},
+        pipelines: %{created: 0, updated: 0, skipped: 0, failed: 0, errors: []},
         settings: %{updated: 0, failed: 0, errors: []}
       }
 
@@ -470,8 +473,10 @@ defmodule ReactiveProxy.ExportImport.Importer do
     {test_summary, test_changes, test_errors} =
       preview_tests(parsed.tests, tenant_id, mode, scope)
 
+    refused = context_refusals(parsed.pipelines, tenant_id)
+
     {pipeline_summary, pipeline_changes, pipeline_errors} =
-      preview_pipelines(parsed.pipelines, tenant_id, mode)
+      preview_pipelines(parsed.pipelines, tenant_id, mode, opts[:actor], refused)
 
     settings_summary =
       if parsed.settings, do: %{update: 1}, else: %{update: 0}
@@ -479,7 +484,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
     errors =
       errors ++
         parsed.errors ++
-        test_errors ++ pipeline_errors ++ context_read_errors(parsed.pipelines, tenant_id)
+        test_errors ++ pipeline_errors ++ context_read_errors(refused)
 
     changes = test_changes ++ pipeline_changes
 
@@ -661,7 +666,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
   defp contains_mask_token?(list) when is_list(list), do: Enum.any?(list, &contains_mask_token?/1)
   defp contains_mask_token?(_other), do: false
 
-  defp preview_pipelines(pipelines, tenant_id, mode) do
+  defp preview_pipelines(pipelines, tenant_id, mode, actor, refused) do
     summary = %{create: 0, update: 0, skip: 0}
     changes = []
     errors = []
@@ -693,23 +698,61 @@ defmodule ReactiveProxy.ExportImport.Importer do
           existing != nil and mode == :create_only ->
             {%{sum | skip: sum.skip + 1}, ch, errs}
 
-          existing != nil ->
-            diff = compute_pipeline_diff(pipeline_data, existing, mode)
-
-            if map_size(diff) == 0 do
-              {%{sum | skip: sum.skip + 1}, ch, errs}
-            else
-              change = %{resource_type: "pipeline", name: name, action: :update, diff: diff}
-              {%{sum | update: sum.update + 1}, [change | ch], errs}
-            end
+          # Refused for its context reads: `context_read_errors/1` says why.
+          is_map_key(refused, name) ->
+            {sum, ch, errs}
 
           true ->
-            change = %{resource_type: "pipeline", name: name, action: :create, diff: %{}}
-            {%{sum | create: sum.create + 1}, [change | ch], errs}
+            case save_check_errors(existing, pipeline_data, tenant_id, mode, actor) do
+              [] -> preview_pipeline_change(existing, pipeline_data, mode, {sum, ch, errs})
+              messages -> {sum, ch, Enum.reverse(messages, errs)}
+            end
         end
       end)
 
     {summary, Enum.reverse(changes), Enum.reverse(errors)}
+  end
+
+  defp preview_pipeline_change(nil, pipeline_data, _mode, {sum, ch, errs}) do
+    change = %{resource_type: "pipeline", name: pipeline_data["name"], action: :create, diff: %{}}
+    {%{sum | create: sum.create + 1}, [change | ch], errs}
+  end
+
+  defp preview_pipeline_change(existing, pipeline_data, mode, {sum, ch, errs}) do
+    diff = compute_pipeline_diff(pipeline_data, existing, mode)
+
+    if map_size(diff) == 0 do
+      {%{sum | skip: sum.skip + 1}, ch, errs}
+    else
+      change = %{
+        resource_type: "pipeline",
+        name: pipeline_data["name"],
+        action: :update,
+        diff: diff
+      }
+
+      {%{sum | update: sum.update + 1}, [change | ch], errs}
+    end
+  end
+
+  # The save check runs while the changeset is built (`ValidateSections`
+  # and its siblings are changes, not hooks), so building the changeset
+  # Apply would write answers whether the write would be refused, and
+  # nothing is written. Calls are not remapped here: under the import
+  # context the save check does not read the callee (`pipeline_import_opts/1`).
+  defp save_check_errors(existing, pipeline_data, tenant_id, mode, actor) do
+    case pipeline_changeset(existing, pipeline_data, tenant_id, actor, mode) do
+      %Ash.Changeset{valid?: true} ->
+        []
+
+      changeset ->
+        Logger.warning(
+          "Import preview: pipeline #{inspect(pipeline_data["name"])} would be refused: " <>
+            inspect(changeset.errors)
+        )
+
+        ["Pipeline #{inspect(pipeline_data["name"])}: #{one_line(changeset)}"]
+    end
   end
 
   # `test_params/1` and `pipeline_params/1` read the document as stated: nil for
@@ -1048,7 +1091,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
           {:error, error} ->
             Logger.error("Failed to import test '#{name}': #{inspect(error)}")
-            update_in(acc, [:tests, :failed], &(&1 + 1))
+            count_failure(acc, :tests, name, one_line(error))
         end
 
       {_existing, :create_only} ->
@@ -1100,8 +1143,9 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
         case {existing, mode} do
           _refused when is_map_key(refused, name) ->
-            Logger.error("Failed to import pipeline '#{name}': #{Enum.join(refused[name], "; ")}")
-            {update_in(acc, [:pipelines, :failed], &(&1 + 1)), written, targets}
+            message = Enum.join(refused[name], "; ")
+            Logger.error("Failed to import pipeline '#{name}': #{message}")
+            {count_failure(acc, :pipelines, name, message), written, targets}
 
           {nil, _} ->
             case create_pipeline_from_import(data, tenant_id, actor) do
@@ -1111,20 +1155,14 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
               {:error, error} ->
                 Logger.error("Failed to import pipeline '#{name}': #{inspect(error)}")
-                {update_in(acc, [:pipelines, :failed], &(&1 + 1)), written, targets}
+                {count_failure(acc, :pipelines, name, one_line(error)), written, targets}
             end
 
           {_existing, :create_only} ->
             {update_in(acc, [:pipelines, :skipped], &(&1 + 1)), written, targets}
 
-          {existing, :update_existing} ->
-            result = update_pipeline_from_import(existing, data, tenant_id, actor)
-
-            {count_write(result, acc, :pipelines, name),
-             written_after(written, result, pipeline_data), targets}
-
-          {existing, :overwrite_all} ->
-            result = overwrite_pipeline_from_import(existing, data, tenant_id, actor)
+          {existing, mode} ->
+            result = import_pipeline(existing, data, tenant_id, actor, mode)
 
             {count_write(result, acc, :pipelines, name),
              written_after(written, result, pipeline_data), targets}
@@ -1269,7 +1307,15 @@ defmodule ReactiveProxy.ExportImport.Importer do
 
   defp count_write({:error, error}, acc, group, name) do
     Logger.error("Failed to update #{group} entry '#{name}': #{inspect(error)}")
-    update_in(acc, [group, :failed], &(&1 + 1))
+    count_failure(acc, group, name, one_line(error))
+  end
+
+  # Results lists each failed entry by name with its reason, as it lists a
+  # refused settings group.
+  defp count_failure(acc, group, name, message) do
+    acc
+    |> update_in([group, :failed], &(&1 + 1))
+    |> update_in([group, :errors], &(&1 ++ ["#{name || "(unnamed)"}: #{message}"]))
   end
 
   defp import_settings(%{settings: nil}, _tenant_id, _actor, results), do: results
@@ -1518,27 +1564,15 @@ defmodule ReactiveProxy.ExportImport.Importer do
   end
 
   defp create_pipeline_from_import(data, tenant_id, actor) do
-    params =
-      data
-      |> pipeline_params()
-      |> with_defaults(pipeline_defaults(data, tenant_id))
-      |> Map.put(:tenant_id, tenant_id)
-
-    opts = build_ash_opts(tenant_id, actor)
-
-    Pipeline
-    |> Ash.Changeset.for_create(:create, params, pipeline_import_opts(opts))
-    |> Ash.create(Keyword.take(opts, [:tenant]))
+    nil
+    |> pipeline_changeset(data, tenant_id, actor, :create_only)
+    |> Ash.create(tenant: tenant_id)
   end
 
-  defp update_pipeline_from_import(existing, data, tenant_id, actor) do
-    params = data |> pipeline_params() |> Map.reject(fn {_k, v} -> is_nil(v) end)
-    write_pipeline(existing, params, tenant_id, actor)
-  end
-
-  defp overwrite_pipeline_from_import(existing, data, tenant_id, actor) do
-    params = data |> pipeline_params() |> with_defaults(pipeline_defaults(data, tenant_id))
-    write_pipeline(existing, params, tenant_id, actor)
+  defp import_pipeline(existing, data, tenant_id, actor, mode) do
+    existing
+    |> pipeline_changeset(data, tenant_id, actor, mode)
+    |> Ash.update(tenant: tenant_id)
   end
 
   defp write_pipeline(existing, params, tenant_id, actor) do
@@ -1547,6 +1581,34 @@ defmodule ReactiveProxy.ExportImport.Importer do
     existing
     |> Ash.Changeset.for_update(:update, params, pipeline_import_opts(opts))
     |> Ash.update(Keyword.take(opts, [:tenant]))
+  end
+
+  # The one changeset Apply writes and the preview checks
+  # (`save_check_errors/5`): a create for a pipeline the tenant does not
+  # have, else a merge (`:update_existing`) or an overwrite.
+  defp pipeline_changeset(nil, data, tenant_id, actor, _mode) do
+    params =
+      data
+      |> pipeline_params()
+      |> with_defaults(pipeline_defaults(data, tenant_id))
+      |> Map.put(:tenant_id, tenant_id)
+
+    opts = build_ash_opts(tenant_id, actor)
+    Ash.Changeset.for_create(Pipeline, :create, params, pipeline_import_opts(opts))
+  end
+
+  defp pipeline_changeset(existing, data, tenant_id, actor, mode) do
+    params =
+      case mode do
+        :update_existing ->
+          data |> pipeline_params() |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
+        :overwrite_all ->
+          data |> pipeline_params() |> with_defaults(pipeline_defaults(data, tenant_id))
+      end
+
+    opts = build_ash_opts(tenant_id, actor)
+    Ash.Changeset.for_update(existing, :update, params, pipeline_import_opts(opts))
   end
 
   # An imported step naming a plugin this installation does not have is
@@ -1913,8 +1975,8 @@ defmodule ReactiveProxy.ExportImport.Importer do
   # tenant's (spec 063 C30): the save skips its checks against the tenant on
   # an import, the pipelines landing together, so the import checks them
   # all at once.
-  defp context_read_errors(pipelines, tenant_id) do
-    for {name, messages} <- context_refusals(pipelines, tenant_id),
+  defp context_read_errors(refused) do
+    for {name, messages} <- refused,
         message <- messages,
         do: "Pipeline #{inspect(name)}: #{message}"
   end
