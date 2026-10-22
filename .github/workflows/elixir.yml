@@ -30,11 +30,24 @@ permissions:
   packages: read
 
 jobs:
-  build:
-    name: Build and test
-    runs-on: self-hosted
-    # This job runs on a self-hosted runner, so it must never execute code
-    # from a pull request nobody here has looked at: a fork PR can change
+  # GitHub cannot pool a self-hosted runner with hosted ones: a job names one
+  # set of labels and waits for a runner that has them all. This job does the
+  # pooling by hand. It asks whether the self-hosted runner is online and
+  # idle; if so the build goes there, otherwise to a hosted ubuntu-latest
+  # runner instead of queueing behind the running build. Listing runners needs
+  # Administration: read, which GITHUB_TOKEN cannot have, so it reads a
+  # fine-grained token from RUNNER_STATUS_TOKEN. Without the token (unset, or
+  # a fork PR, which gets no secrets) or on any API error it picks
+  # self-hosted, the old behaviour. MAX_HOSTED_BUILDS caps the hosted builds
+  # of this workflow running at once (they cost Actions minutes); past it a
+  # build queues for self-hosted as before. Two builds starting at the same
+  # instant can both see the same counts, so the cap can be overshot by one
+  # and the idle runner can be picked twice; the loser of that race queues.
+  pick-runner:
+    name: Pick runner
+    runs-on: ubuntu-latest
+    # The build may run on the self-hosted runner, so it must never execute
+    # code from a pull request nobody here has looked at: a fork PR can change
     # mix.exs, the test helpers or any script the job runs. Pushes to main and
     # PRs from branches in this repository run as before. A PR from a fork
     # runs only at the moment a maintainer adds the `run-ci` label, and for
@@ -49,7 +62,59 @@ jobs:
       (github.event.pull_request.head.repo.full_name != github.repository &&
        github.event.action == 'labeled' &&
        github.event.label.name == 'run-ci')
+    permissions:
+      actions: read
+    outputs:
+      runner: ${{ steps.pick.outputs.runner }}
+    steps:
+    - id: pick
+      env:
+        GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
+        ACTIONS_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        MAX_HOSTED_BUILDS: 2
+      run: |
+        # Unfinished "Build and test" jobs on ubuntu-latest across the
+        # workflow's in-progress runs. This run's own build does not exist yet.
+        hosted_builds() {
+          local ids id n total=0
+          ids=$(GH_TOKEN=$ACTIONS_TOKEN gh api \
+            "repos/$REPO/actions/workflows/elixir.yml/runs?status=in_progress&per_page=100" \
+            --jq '.workflow_runs[].id') || return 1
+          for id in $ids; do
+            n=$(GH_TOKEN=$ACTIONS_TOKEN gh api "repos/$REPO/actions/runs/$id/jobs" \
+              --jq '[.jobs[] | select(.name == "Build and test" and .status != "completed"
+                     and (.labels | index("ubuntu-latest")))] | length') || return 1
+            total=$((total + n))
+          done
+          echo "$total"
+        }
 
+        runner=self-hosted
+        if [ -z "$GH_TOKEN" ]; then
+          echo "::warning::RUNNER_STATUS_TOKEN is not set; using the self-hosted runner"
+        elif ! idle=$(gh api "repos/$REPO/actions/runners" \
+            --jq '[.runners[] | select(.status == "online" and .busy == false)] | length' 2>&1); then
+          echo "::warning::Could not list runners, using the self-hosted runner: $idle"
+        elif [ "$idle" -gt 0 ]; then
+          echo "Idle self-hosted runners: $idle"
+        elif ! hosted=$(hosted_builds); then
+          echo "::warning::Could not count hosted builds, using the self-hosted runner"
+        elif [ "$hosted" -ge "$MAX_HOSTED_BUILDS" ]; then
+          echo "Self-hosted runner busy and $hosted/$MAX_HOSTED_BUILDS hosted builds running; queueing"
+        else
+          echo "Self-hosted runner busy, $hosted/$MAX_HOSTED_BUILDS hosted builds running"
+          runner=ubuntu-latest
+        fi
+        echo "Building on $runner"
+        echo "runner=$runner" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build and test
+    needs: pick-runner
+    runs-on: ${{ needs.pick-runner.outputs.runner }}
+    # The fork-PR guard sits on pick-runner; when it skips that job, this one
+    # is skipped with it.
     container:
       image: ghcr.io/${{ github.repository }}/ci:latest
       credentials:
