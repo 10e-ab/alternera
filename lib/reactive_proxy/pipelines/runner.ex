@@ -2982,7 +2982,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
       :error ->
         candidates = pipelines |> Enum.take(acc.failing + 1) |> Enum.reverse()
-        body_opts = Map.take(acc, [:unheld, :bodiless?, :refused, :cap])
+
+        body_opts =
+          acc
+          |> Map.take([:unheld, :bodiless?, :refused, :cap])
+          |> Map.put(:failing_type, acc.content_type)
+
         handled = handle_error(candidates, acc.value, phase, acc.body, acc.ex, body_opts)
         result = %{result | outcomes: add_handler_outcomes(acc.per, pipelines, handled)}
 
@@ -3265,7 +3270,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
     items = failed ++ rest
     candidates = Enum.map(items, &elem(&1, 0))
     current = if st.phase == :response, do: st.msg, else: st.body
-    handled = handle_error(candidates, error, st.phase, current, st.ex, st.opts)
+    body_opts = Map.put(st.opts, :failing_type, st.content_type)
+    handled = handle_error(candidates, error, st.phase, current, st.ex, body_opts)
 
     st =
       Enum.reduce(handled.outcomes_by_handler, st, fn {handler_id, outcomes}, acc ->
@@ -3788,13 +3794,17 @@ defmodule ReactiveProxy.Pipelines.Runner do
     exchange = normalize_exchange(exchange)
     budget_key = {pipeline_id(handler), :on_error}
 
+    # The answer is built from what the stop's would be: the request, the
+    # failing head and, in a body phase, the body's own content type
+    # (`:failing_type`, which is not a frame option).
     {request, failing} = handler_heads(phase, current, exchange)
+    {failing_type, body_opts} = Map.pop(body_opts, :failing_type)
 
     frame =
       handler
       |> new_frame(phase, :on_error, %{
         exchange
-        | error: with_answer(error, request, failing, nil)
+        | error: with_answer(error, request, failing, failing_type)
       })
       |> Map.merge(%{handler?: true, budget_key: budget_key})
       |> Map.merge(handler_body_opts(handler, body_opts))
