@@ -387,7 +387,7 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
 
       {head, body} = h1_fetch(ctx.tenant, ctx.authority)
       assert head =~ ~r/^HTTP\/1.1 502/
-      assert body == ~s({"error":"pipeline_failed"})
+      assert ~s({"error":{"code":") <> _ = body
     end
 
     test "body transformations off, with Bypass: the mock's body goes out as stored", ctx do
@@ -431,7 +431,7 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
       response_steps(ctx.tenant, [body_op("json_set", %{"field" => "b", "value" => "2"})])
       create_mock(ctx.tenant)
 
-      assert {"502", _headers, ~s({"error":"pipeline_failed"})} = h2_fetch(ctx)
+      assert {"502", _headers, ~s({"error":{"code":") <> _} = h2_fetch(ctx)
     end
 
     test "a Script's second value replaces the mock's content type", ctx do

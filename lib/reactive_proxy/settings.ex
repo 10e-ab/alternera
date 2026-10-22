@@ -316,6 +316,20 @@ defmodule ReactiveProxy.Settings do
   end
 
   @doc """
+  The `pipeline_error_detail` of a tenant: what the answer to a pipeline
+  failure no try and no On error answered tells the client
+  (`Pipelines.ErrorAnswer`). `:none` for a `nil` tenant, a cache miss or
+  a value it does not know.
+  """
+  @spec get_pipeline_error_detail(String.t() | nil) :: :none | :pipeline | :full
+  def get_pipeline_error_detail(tenant_id) do
+    case SettingsCache.get_setting(tenant_id, :pipeline_error_detail, :none) do
+      level when level in [:none, :pipeline, :full] -> level
+      _other -> :none
+    end
+  end
+
+  @doc """
   Whether `tenant_id` has explicitly enabled request-body matching.
 
   Operator setting (`body_matching_enabled`): when true, a test (mock or

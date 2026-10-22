@@ -179,17 +179,19 @@ defmodule ReactiveProxy.Pipelines.PreviewOnErrorTest do
 
     result = run(pipeline(%{on_receive: [@fail]}), outer: [disabled, upstream])
 
+    # The Fail step's status reaches the client (spec 065, D1).
     assert result.request_stop.status == :error
     assert result.outer_on_error == []
-    assert result.response.before.status == 502
+    assert result.response.before.status == 418
   end
 
   test "with no outer pipelines an error nothing answered still fails closed" do
     result = run(pipeline(%{on_receive: [@fail]}), [])
 
+    # The Fail step's status reaches the client (spec 065, D1).
     assert result.request_stop.status == :error
     assert result.outer_on_error == []
-    assert result.response.before.status == 502
+    assert result.response.before.status == 418
   end
 
   test "mask/2 keeps what the outer pipelines' On error did" do

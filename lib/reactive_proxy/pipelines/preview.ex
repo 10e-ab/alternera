@@ -725,7 +725,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
         {:unchanged, outcomes, new_shared} =
           BodyRewrite.refused(cascade, :response, hold, type, shared)
 
-        stop = new_shared |> Runner.stop() |> refused_stop()
+        stop = refused_stop(new_shared)
         {%{outcomes: outcomes, body: nil, stop: stop}, new_shared}
 
       # Over the tenant's cap: traffic does not hold it, so a refusing
@@ -744,7 +744,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
         without_body_way_out(cascade, type, shared, reason, unheld.kind == :absent)
 
       {:unchanged, outcomes, new_shared} ->
-        stop = new_shared |> Runner.stop() |> refused_stop()
+        stop = refused_stop(new_shared)
         # Not held, the body goes on as it came.
         {%{outcomes: outcomes, body: nil, stop: stop}, new_shared}
     end
@@ -1323,18 +1323,34 @@ defmodule ReactiveProxy.Pipelines.Preview do
   # A failure fails closed in the type the runner chose for it, as live
   # traffic does (`LocalAnswer.for_stop/1`): the one on the phase's stop,
   # or, for the request phase (`Runner.run_request/2` sets no stop; the
-  # cascade does), the one its request gives.
+  # cascade does), the one its request gives. The answer is the one live
+  # traffic gets at the tenant's level, naming the request `"preview"`: a
+  # preview has no exchange of its own, and the recorded one's id would
+  # name a different exchange.
   defp put_fail_closed_type(%{status: :error} = stop, result) do
-    type =
+    {type, request} =
       case Runner.stop(result.exchange) do
-        %{fail_closed_type: type} -> type
-        _request_phase -> Runner.fail_closed_type(result.message, result.message, nil)
+        %{fail_closed_type: type} ->
+          {type, Map.get(result.exchange, :request) || result.message}
+
+        _request_phase ->
+          {Runner.fail_closed_type(result.message, result.message, nil), result.message}
       end
 
-    Map.put(stop, :fail_closed_type, type)
+    with_preview_answer(stop, request, type)
   end
 
   defp put_fail_closed_type(stop, _result), do: stop
+
+  defp with_preview_answer(%{status: :error, error: error} = stop, request, type) do
+    request = Map.put(request || %{}, :id, "preview")
+
+    stop
+    |> Map.put(:fail_closed_type, type)
+    |> Map.put(:fail_closed_answer, Runner.fail_closed_answer(error, request, type))
+  end
+
+  defp with_preview_answer(stop, _request, _type), do: stop
 
   # -- the upstream call ------------------------------------------------------
 
@@ -2255,7 +2271,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
         {{:skipped, reason}, shared}
 
       {:unchanged, [outcomes], new_shared} ->
-        stop = new_shared |> Runner.stop() |> refused_stop()
+        stop = refused_stop(new_shared)
         {%{unheld: unheld.reason, outcomes: outcomes, stop: stop}, new_shared}
     end
   end
@@ -2289,7 +2305,7 @@ defmodule ReactiveProxy.Pipelines.Preview do
         {:unchanged, [outcomes], new_shared} =
           BodyRewrite.refused([prepared], side, hold, content_type, shared)
 
-        stop = new_shared |> Runner.stop() |> refused_stop()
+        stop = refused_stop(new_shared)
 
         {%{unheld: over_hold(hold, "recorded body is"), outcomes: outcomes, stop: stop},
          new_shared}
@@ -2367,9 +2383,22 @@ defmodule ReactiveProxy.Pipelines.Preview do
     do: "the #{what} over the pipeline's #{cap}-byte limit"
 
   # The refusal's stop as the exchange carries it (`Runner.stop/1`; a phase
-  # starts without one), in `stop_of/1`'s shape.
-  defp refused_stop(nil), do: nil
-  defp refused_stop(stop), do: Map.take(stop, [:status, :answer, :error])
+  # starts without one), in `stop_of/1`'s shape, with the answer live
+  # traffic sends (`with_preview_answer/3`).
+  defp refused_stop(exchange) do
+    case Runner.stop(exchange) do
+      nil ->
+        nil
+
+      stop ->
+        request = Map.get(exchange, :request)
+        type = Map.get(stop, :fail_closed_type) || Runner.fail_closed_type(request, request, nil)
+
+        stop
+        |> Map.take([:status, :answer, :error])
+        |> with_preview_answer(request, type)
+    end
+  end
 
   # No body to run the steps on (`reason`): the phase runs without one when a
   # step must (a Respond or Fail after a body step, a Validate), as the codecs

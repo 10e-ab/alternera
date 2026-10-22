@@ -220,6 +220,7 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     """,
     "fail" => """
     settings: {"type": "<slug>" (default failed), "message": "<template>", "status": 404}
+    Unanswered, the type, the message and the status reach the client.
     """,
     "call" => """
     settings: {"pipeline_id": "<id>",
@@ -560,10 +561,16 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     original as ${error.cause.type}; a failure in after or in an inner
     pipeline first surfaces at the outer pipeline's pivot, where a try
     around the continue step catches it; when none answers the client
-    gets 502
-    {"error": "pipeline_failed"}, or <error>pipeline_failed</error> as XML
+    gets an OData error: {"error": {"code": <type>, "message", "innererror":
+    {"request_id", ...}}} with Content-Language: en, or OData's XML <error>
     when the failing message is XML and the client's Accept takes it, or
-    the Accept asks for XML alone);
+    the Accept asks for XML alone. Its status is a Fail step's status (502 for 1xx, 204, 205, 304), an
+    http_status error's upstream 4xx, body_too_large's 413/502, else 502.
+    Its message is a Fail step's message (the client reads it, so never
+    put an internal reason there), else a fixed sentence; the innermost
+    level carries an upstream's own error code and status. The tenant's
+    pipeline_error_detail (none, pipeline, full) adds the pipeline and step,
+    then the call and the upstream's message; never the upstream's body);
     "continue" records the failure and goes
     on with the message as it was. The proxy's own error types:
     #{error_types()}.

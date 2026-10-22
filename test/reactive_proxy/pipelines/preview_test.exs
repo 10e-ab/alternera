@@ -347,16 +347,25 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
       assert %{status: :respond, answer: %{status: 504}} = stop
     end
 
-    test "a failure on the response nothing answered previews the fail-closed 502" do
+    test "a failure on the response nothing answered previews the fail-closed answer" do
       result = run(pipeline([], %{on_send: [@deny, @append]}), exchange())
 
+      # A Fail step's status and message are the client's (spec 065, D1);
+      # a preview names its request "preview".
       assert result.response.stop.status == :error
-      assert result.response.after.status == 502
+      assert result.response.after.status == 403
       assert %{answer?: true, after: body, outcomes: []} = result.bodies.response
-      assert body =~ "pipeline_failed"
+
+      assert %{
+               "error" => %{
+                 "code" => "denied",
+                 "message" => "no entry",
+                 "innererror" => %{"request_id" => "preview"}
+               }
+             } = Jason.decode!(body)
     end
 
-    test "the fail-closed 502 of an XML response is XML, as live traffic sends it" do
+    test "the fail-closed answer of an XML response is XML, as live traffic sends it" do
       xml = %{
         response_headers: %{"content-type" => "application/xml"},
         response_text_body: "<ok/>"
@@ -365,24 +374,24 @@ defmodule ReactiveProxy.Pipelines.PreviewTest do
       for steps <- [[@deny, @append], [@append, @deny]] do
         result = run(pipeline([], %{on_send: steps}), exchange(xml))
 
-        assert result.response.after.status == 502
+        assert result.response.after.status == 403
         assert result.response.after.headers["Content-Type"] == "application/xml"
 
         assert %{answer?: true, after: body} = result.bodies.response
-        assert body =~ "<error>pipeline_failed</error>"
+        assert body =~ "<code>denied</code><message>no entry</message>"
       end
     end
 
-    test "a failure in the response body phase nothing answered previews the 502 too" do
+    test "a failure in the response body phase nothing answered previews the answer too" do
       result = run(pipeline([], %{on_send: [@append, @deny]}), exchange())
 
       assert result.response.stop == nil
-      assert result.response.after.status == 502
+      assert result.response.after.status == 403
 
       assert %{answer?: true, after: body, outcomes: outcomes, stop: stop} =
                result.bodies.response
 
-      assert body =~ "pipeline_failed"
+      assert body =~ ~s({"error":{"code":")
       assert Enum.map(outcomes, & &1.outcome) == [:applied, :failed]
       assert stop.status == :error
     end

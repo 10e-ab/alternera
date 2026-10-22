@@ -34,57 +34,38 @@ defmodule ReactiveProxy.Proxy.Streaming.LocalAnswerTest do
       assert answer.body == ""
     end
 
-    test "an unanswered body_too_large fails closed with its own status" do
-      stop = %{status: :error, error: %{type: "body_too_large", status: 413}}
-      assert {:fail_closed, answer} = LocalAnswer.for_stop(stop)
-      assert answer.status == 413
-      assert answer.body == ~s({"error":"pipeline_failed"})
+    test "an unanswered failure sends the answer the stop carries" do
+      # Built where the stop was made (`Runner.fail_closed_answer/3`); the
+      # status and body rules are `Pipelines.ErrorAnswer`'s.
+      answer = %{
+        status: 404,
+        headers: [{"Content-Type", "application/json"}, {"Content-Language", "en"}],
+        body: ~s({"error":{"code":"http_status"}}),
+        content_type: "application/json"
+      }
 
-      stop = %{status: :error, error: %{type: "body_too_large", status: 502}}
-      assert {:fail_closed, %{status: 502}} = LocalAnswer.for_stop(stop)
+      stop = %{
+        status: :error,
+        error: %{type: "http_status", status: 404},
+        fail_closed_type: "application/json",
+        fail_closed_answer: answer
+      }
+
+      assert LocalAnswer.for_stop(stop) == {:fail_closed, answer}
     end
 
-    test "an unanswered body_unavailable fails closed 502 on either side" do
-      stop = %{status: :error, error: %{type: "body_unavailable", status: 502}}
-      assert {:fail_closed, %{status: 502}} = LocalAnswer.for_stop(stop)
-    end
+    test "an error stop without its answer is a missed place, not a silent default" do
+      stop = %{status: :error, error: %{type: "timeout"}, step_id: "script-1"}
 
-    test "another error's status does not reach the wire" do
-      stop = %{status: :error, error: %{type: "failed", status: 418}}
-      assert {:fail_closed, %{status: 502}} = LocalAnswer.for_stop(stop)
-    end
-
-    test "an unanswered failure fails closed with a body that names nothing internal" do
-      stop = %{status: :error, error: %{type: "timeout", step_id: "script-1"}}
-      assert {:fail_closed, answer} = LocalAnswer.for_stop(stop)
-      assert answer.status == 502
-      assert answer.body == ~s({"error":"pipeline_failed"})
-      assert answer.headers == [{"Content-Type", "application/json"}]
-      refute answer.body =~ "script-1"
-    end
-
-    test "a failure the client reads as XML fails closed in XML" do
-      for type <- ["application/xml", "text/xml"] do
-        stop = %{status: :error, error: %{type: "script_error"}, fail_closed_type: type}
-        assert {:fail_closed, answer} = LocalAnswer.for_stop(stop)
-        assert answer.status == 502
-
-        assert answer.body ==
-                 ~s(<?xml version="1.0" encoding="UTF-8"?><error>pipeline_failed</error>)
-
-        assert answer.headers == [{"Content-Type", type}]
-        assert answer.content_type == type
+      assert_raise ArgumentError, ~r/without its fail_closed_answer/, fn ->
+        LocalAnswer.for_stop(stop)
       end
     end
 
     test "a fail-closed answer is never labelled with a vendor type" do
-      assert %{content_type: "application/xml", body: "<?xml" <> _} =
-               LocalAnswer.fail_closed("application/soap+xml")
-
-      assert %{content_type: "application/json"} =
-               LocalAnswer.fail_closed("application/vnd.x+json")
-
-      assert %{content_type: "application/json"} = LocalAnswer.fail_closed(nil)
+      assert LocalAnswer.fail_closed_type(nil, "application/soap+xml") == "application/xml"
+      assert LocalAnswer.fail_closed_type(nil, "application/vnd.x+json") == "application/json"
+      assert LocalAnswer.fail_closed_type(nil, nil) == "application/json"
     end
 
     test "no stop, nothing to send" do

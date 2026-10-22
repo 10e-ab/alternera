@@ -11,7 +11,7 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsSurfacesTest do
   V-7, V-11, V-19, V-23), in every door × evaluation mode over HTTP/1.1:
 
     1. An undefined `{{secret.NAME}}` fails the step `unresolved_variable`
-       (502 `pipeline_failed`) and nothing reaches the upstream.
+       (502, code `unresolved_variable`) and nothing reaches the upstream.
     2. A secret whose stored ciphertext cannot be decrypted. Pins D-2: the
        step stamps the reference and the wire refuses it (502), instead of
        the step failing `unresolved_variable` as 046's spec said; nothing
@@ -77,7 +77,7 @@ defmodule ReactiveProxy.SystemTest.PipelineSecretsSurfacesTest do
     response = PipelineMatrix.send!(ctx, path: "/sf-undefined/echo")
 
     assert response.status == 502, "#{ctx.label}: #{response.status} #{response.body}"
-    assert response.body =~ "pipeline_failed"
+    assert response.body =~ ~s({"error":{"code":"unresolved_variable")
     assert PipelineUpstream.seen(ctx.upstreams, response.test_id) == []
 
     execution = H.execution!(ctx, response.test_id)

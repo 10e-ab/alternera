@@ -54,6 +54,7 @@ defmodule ReactiveProxy.ExportImport.SettingsRoundTripTest do
     body_match_max_bytes: 4096,
     spool_threshold_bytes: 131_072,
     script_cache_max_entries: 512,
+    pipeline_error_detail: :full,
     streaming_bridge_h2_to_h1: :force_on,
     streaming_bridge_h1_to_h2: :disabled,
     bridge_refusal_action: :retry_on_h1,

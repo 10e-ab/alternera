@@ -729,7 +729,10 @@ defmodule ReactiveProxy.SettingsCache do
       # T109: Bridge operator controls (FR-013). Nil from DB → :auto/:error default.
       streaming_bridge_h2_to_h1: tenant.streaming_bridge_h2_to_h1 || :auto,
       streaming_bridge_h1_to_h2: tenant.streaming_bridge_h1_to_h2 || :auto,
-      bridge_refusal_action: tenant.bridge_refusal_action || :error
+      bridge_refusal_action: tenant.bridge_refusal_action || :error,
+      # Spec 065: what the answer to an unanswered pipeline failure tells
+      # the client (`Pipelines.ErrorAnswer`).
+      pipeline_error_detail: tenant.pipeline_error_detail || :none
     }
     |> Map.merge(reverse_proxy_settings(tenant))
     |> Map.merge(body_settings(tenant))

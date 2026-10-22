@@ -402,7 +402,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
 
     {head, body} = exchange(tenant, upstream_response(~s({"a":1})))
     assert head =~ ~r/^HTTP\/1.1 502/
-    assert body == ~s({"error":"pipeline_failed"})
+    assert ~s({"error":{"code":") <> _ = body
 
     assert {%{"status" => "failed"}, summary, false} = await_body_outcome(tenant.id, :response)
 
@@ -483,7 +483,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
 
     {head, body} = exchange(tenant, upstream_response(String.duplicate("x", 64)))
     assert head =~ ~r/^HTTP\/1.1 502/
-    assert body == ~s({"error":"pipeline_failed"})
+    assert ~s({"error":{"code":") <> _ = body
 
     assert {%{"status" => "failed", "error" => message}, _summary, false} =
              await_body_outcome(tenant.id, :response)
@@ -546,7 +546,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
 
     {head, body} = exchange(tenant, upstream_response(String.duplicate("x", 64)))
     assert head =~ ~r/^HTTP\/1.1 502/
-    assert body == ~s({"error":"pipeline_failed"})
+    assert ~s({"error":{"code":") <> _ = body
 
     assert {%{"status" => "failed"}, summary, false} = await_body_outcome(tenant.id, :response)
 
@@ -581,7 +581,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
 
     {head, body} = exchange(tenant, chunked)
     assert head =~ ~r/^HTTP\/1.1 502/
-    assert body == ~s({"error":"pipeline_failed"})
+    assert ~s({"error":{"code":") <> _ = body
   end
 
   test "On error answers a refused response", %{tenant: tenant} do

@@ -563,7 +563,9 @@ defmodule ReactiveProxyWeb.SystemController do
       # operator_bridge_controls_test.exs initially failed 0/6.
       "streaming_bridge_h2_to_h1",
       "streaming_bridge_h1_to_h2",
-      "bridge_refusal_action"
+      "bridge_refusal_action",
+      # Spec 065: without it the parameter is silently dropped.
+      "pipeline_error_detail"
     ]
 
     # Array-of-atom fields: each element is converted from string to existing atom

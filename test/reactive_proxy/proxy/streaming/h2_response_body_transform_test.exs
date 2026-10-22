@@ -425,7 +425,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
       body_op("append", %{"value" => "!"})
     ])
 
-    assert {"502", _headers, ~s({"error":"pipeline_failed"})} = fetch(ctx, 200, [], "hello")
+    assert {"502", _headers, ~s({"error":{"code":") <> _} = fetch(ctx, 200, [], "hello")
   end
 
   test "a JSON transformation is sent with its new length", ctx do
@@ -478,7 +478,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
 
     allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
 
-    assert {"502", _headers, ~s({"error":"pipeline_failed"})} =
+    assert {"502", _headers, ~s({"error":{"code":") <> _} =
              fetch(ctx, 200, [], String.duplicate("x", 64))
   end
 
@@ -523,7 +523,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
 
     allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
 
-    assert {"502", _headers, ~s({"error":"pipeline_failed"})} =
+    assert {"502", _headers, ~s({"error":{"code":") <> _} =
              fetch(ctx, 200, [], String.duplicate("x", 64))
   end
 
@@ -537,7 +537,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
 
     allow_transformations(ctx.tenant, %{body_inspect_max_bytes: 8})
 
-    assert {"502", _headers, ~s({"error":"pipeline_failed"})} =
+    assert {"502", _headers, ~s({"error":{"code":") <> _} =
              fetch(ctx, 200, [{"x-stream-in-chunks", "16"}], String.duplicate("x", 64))
   end
 
@@ -604,7 +604,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2ResponseBodyTransformTest do
 
     allow_transformations(ctx.tenant)
 
-    assert {"502", _headers, ~s({"error":"pipeline_failed"})} =
+    assert {"502", _headers, ~s({"error":{"code":") <> _} =
              fetch(ctx, 206, [{"content-range", "bytes 0-3/10"}], "part")
   end
 

@@ -1072,6 +1072,39 @@
                   How many Script steps are kept compiled and ready to run; past it, the least recently used is dropped and compiled again on its next run. Raise it when this tenant runs more distinct scripts. At least 1, at most {Defaults.script_cache_max_entries_ceiling()}; an empty box writes the default ({Defaults.script_cache_max_entries()}) back.
                 </p>
               </div>
+
+              <div>
+                <label
+                  for="tenant-settings-pipeline-error-detail"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                >
+                  Pipeline error detail
+                </label>
+                <select
+                  id="tenant-settings-pipeline-error-detail"
+                  name="form[pipeline_error_detail]"
+                  class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
+                >
+                  <option value="none" selected={@form_data["pipeline_error_detail"] == "none"}>
+                    None - the error's code, a fixed message and the request id (default)
+                  </option>
+                  <option
+                    value="pipeline"
+                    selected={@form_data["pipeline_error_detail"] == "pipeline"}
+                  >
+                    Pipeline - also the pipeline, the step and the error's own message
+                  </option>
+                  <option value="full" selected={@form_data["pipeline_error_detail"] == "full"}>
+                    Full - also the call a Request step made and the upstream's own message
+                  </option>
+                </select>
+                <p
+                  id="tenant-settings-pipeline-error-detail-help"
+                  class="text-xs text-gray-500 dark:text-gray-300 mt-1"
+                >
+                  What the client is told when a pipeline fails and no try or On error answers. Every level gives an OData error with the request id and an upstream's own error code; the execution record always holds the whole error. A secret shows as its reference, never its value.
+                </p>
+              </div>
             </div>
 
             <div :if={ReactiveProxy.Licensing.feature_enabled?(:protocol_bridging)}>
@@ -1708,6 +1741,20 @@
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               Bodies read for assertions after a test has matched, and response bodies recorded on bridged exchanges. Not used for body conditions.
             </p>
+          </:item>
+          <:item label="Pipeline error detail">
+            <.reactive_badge
+              id="tenant-settings-pipeline-error-detail-value"
+              color={
+                if (@tenant.pipeline_error_detail || :none) == :none, do: "gray", else: "yellow"
+              }
+              variant="small"
+            >
+              {@tenant.pipeline_error_detail
+              |> Kernel.||(:none)
+              |> to_string()
+              |> String.capitalize()}
+            </.reactive_badge>
           </:item>
           <%!-- T112: Bridge operator controls (FR-013) --%>
           <:item label="H2 → H1 Streaming Bridge">

@@ -92,7 +92,7 @@ defmodule ReactiveProxy.SystemTest.PipelineValidateTest do
     assert closed.status == 502,
            "#{ctx.label}: #{closed.status} #{inspect(closed.error)} #{closed.body}"
 
-    assert closed.body =~ "pipeline_failed"
+    assert closed.body =~ ~s({"error":{"code":"validation")
 
     H.assert_outcome(phase_entry(ctx, closed, "validate-request"), "validate-request", "failed",
       error_type: "validation"

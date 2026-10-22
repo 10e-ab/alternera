@@ -225,6 +225,7 @@ defmodule ReactiveProxy.ExportImport.Exporter do
         "body_match_max_bytes" => tenant.body_match_max_bytes,
         "spool_threshold_bytes" => tenant.spool_threshold_bytes,
         "script_cache_max_entries" => tenant.script_cache_max_entries,
+        "pipeline_error_detail" => atom_to_string(tenant.pipeline_error_detail),
         "streaming_bridge_h2_to_h1" => atom_to_string(tenant.streaming_bridge_h2_to_h1),
         "streaming_bridge_h1_to_h2" => atom_to_string(tenant.streaming_bridge_h1_to_h2),
         "bridge_refusal_action" => atom_to_string(tenant.bridge_refusal_action)

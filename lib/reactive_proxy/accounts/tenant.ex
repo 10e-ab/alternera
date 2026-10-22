@@ -67,6 +67,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
     :body_match_max_bytes,
     :spool_threshold_bytes,
     :script_cache_max_entries,
+    :pipeline_error_detail,
     # T109: Bridge operator controls (FR-013). Tri-state semantics —
     # :auto preserves current auto-engage behaviour; :force_on pins
     # the bridge on; :disabled treats protocol mismatch as refusal.
@@ -975,6 +976,15 @@ defmodule ReactiveProxy.Accounts.Tenant do
       constraints min: 1, max: Defaults.script_cache_max_entries_ceiling()
 
       description "How many Script steps this tenant keeps ready to run. A Script step's source is compiled into a Lua state the first time it runs, and that state is kept so later runs skip the compile; this many are kept, the least recently used dropped first. Raise it when the tenant runs more distinct scripts than this, so they are not compiled again and again. Two tenants running the same source share one state. Default 256, at most 2048."
+    end
+
+    attribute :pipeline_error_detail, :atom do
+      allow_nil? false
+      default :none
+      public? true
+      constraints one_of: [:none, :pipeline, :full]
+
+      description "What the answer to a pipeline failure that no try and no On error answered tells the client. The answer is an OData error: the error's type as code, a message, the request id the monitor shows, and an upstream's own error code and status. none (the default) adds nothing more and gives a fixed sentence as the message, except a Fail step's own message. pipeline adds the pipeline and the step that failed, and the error's own message. full also adds the call a Request step made (method and URL, a secret as its reference) and the upstream's own message. The execution record holds the whole error at every level."
     end
 
     # T109: Bridge operator controls (FR-013).

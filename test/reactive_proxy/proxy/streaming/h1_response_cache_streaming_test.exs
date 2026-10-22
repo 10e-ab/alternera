@@ -16,6 +16,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseCacheStreamingTest do
 
   import ExUnit.CaptureLog
 
+  alias ReactiveProxy.Pipelines
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.Store
   alias ReactiveProxy.Pipelines.Store.Flight
@@ -431,6 +432,45 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseCacheStreamingTest do
     log = capture_log(fn -> assert exchange(t, up).body == expected end)
     refute log =~ "cannot be kept"
     assert calls(up) == 1
+  end
+
+  # A hit's streamed step that fails before anything went out: the client
+  # gets the pipeline error answer (spec 065), as for an upstream's body.
+  test "a large hit whose streamed step fails is answered with the error answer",
+       %{tenant: t} do
+    pipeline = pipeline!(t, %{}, @map_after)
+    upstream_body = "[" <> Enum.map_join(1..50_000, ",", &~s({"Id":#{&1},"pad":"#{@pad}"})) <> "]"
+    {first, rest} = String.split_at(upstream_body, 65_536)
+    up = upstream(first, rest, type: "application/json")
+
+    assert exchange(t, up).body =~ ~s([{"id":1},)
+    settle()
+    assert {:file, _path, _size} = stored_body(t)
+
+    fails = %{
+      "id" => "s",
+      "plugin" => "script",
+      "settings" => %{
+        "language" => "lua",
+        "source" => ~s|function each(r) if r.Id == 2 then error("record 2") end return r end|
+      }
+    }
+
+    pipeline
+    |> Ash.Changeset.for_update(:update, %{after: [fails]})
+    |> Ash.update!(authorize?: false, tenant: t.id)
+
+    Pipelines.Engine.clear_cache(t.id)
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(t.id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(t.id)
+
+    {client, task} = open(t, up)
+    response = drain(client)
+    Task.await(task, 10_000)
+
+    assert calls(up) == 1
+    assert response =~ ~r/^HTTP\/1.1 502/
+    assert response =~ ~s({"error":{"code":"script_error")
   end
 
   test "a streamed step that fails leaves nothing stored", %{tenant: t} do

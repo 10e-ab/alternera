@@ -107,6 +107,21 @@ defmodule ReactiveProxy.Mcp.SettingsToolsTest do
     end
   end
 
+  describe "update_tenant_protocol pipeline_error_detail" do
+    test "tenant_admin sets the pipeline error detail", %{tenant: tenant} do
+      assert reload(tenant).pipeline_error_detail == :none
+
+      assert {:ok, _} = run(:update_tenant_protocol, %{pipeline_error_detail: :pipeline}, tenant)
+
+      assert reload(tenant).pipeline_error_detail == :pipeline
+    end
+
+    test "a value it does not know is refused", %{tenant: tenant} do
+      assert {:error, _} = run(:update_tenant_protocol, %{pipeline_error_detail: :all}, tenant)
+      assert reload(tenant).pipeline_error_detail == :none
+    end
+  end
+
   describe "update_tenant_tree_views" do
     test "tenant_admin writes the pipeline and Search defaults", %{tenant: tenant} do
       assert {:ok, _} =

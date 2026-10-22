@@ -719,7 +719,9 @@ defmodule ReactiveProxy.Mcp do
       Includes SSL skip-list via ssl_skip_verification_hostnames.
       Fields: outbound/inbound_protocol_preference, websocket_enabled,
       allowed_inbound/outbound_protocols, protocol_bridging, retry_policy,
-      ssl_verification_mode, ssl_skip_verification_hostnames.
+      ssl_verification_mode, ssl_skip_verification_hostnames,
+      pipeline_error_detail (none, pipeline or full: what a pipeline
+      failure's error answer tells the client).
       protocol_bridging and allowed_protocol_bridges need the
       protocol_bridging licensed feature; without it a non-default value
       is dropped and the rest applies.

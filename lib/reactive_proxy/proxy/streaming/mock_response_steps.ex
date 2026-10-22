@@ -220,6 +220,7 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
 
         {:error, failure} ->
           {_outcomes, stop} = Runner.stream_failed(plan.outcomes, failure)
+          stop = with_fail_closed_answer(stop, exchange, plan.content_type || content_type)
           {meta, _termination} = BodyRewrite.record_stream_failure(meta, :response, plan, failure)
           {put_exchange(meta, Map.put(exchange_of(meta) || %{}, :stop, stop)), headers, body}
 
@@ -233,6 +234,18 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseSteps do
   end
 
   defp stream_file(_meta, _pipelines, _headers, _body, _opts), do: nil
+
+  # Nothing went out yet, so the codec answers the stop with the pipeline
+  # error answer (`LocalAnswer.for_stop/1`): stamped here as every error
+  # stop is (`Runner.fail_closed_answer/3`).
+  defp with_fail_closed_answer(%{error: error} = stop, exchange, content_type) do
+    request = Map.get(exchange || %{}, :request)
+    type = Runner.fail_closed_type(request, nil, content_type)
+
+    stop
+    |> Map.put(:fail_closed_type, type)
+    |> Map.put(:fail_closed_answer, Runner.fail_closed_answer(error, request, type))
+  end
 
   # The filters over the body, their output into `spool`. The runner's
   # own results are bare 2-tuples, which a `with` would confuse with
