@@ -3843,7 +3843,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   _ -> "Run"
                 end
               }
-              class="w-64"
+              class="w-96"
             >
               <div class="flex items-center gap-2" data-no-expand>
                 <input
