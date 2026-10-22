@@ -192,9 +192,47 @@ jobs:
       run: runuser -u ci -- mix test --warnings-as-errors
     - name: Run integration tests
       run: runuser -u ci -- mix test --only integration
+
+  # Credo and Sobelow read the source, not a database, and took ~3.5 minutes
+  # at the end of a hosted build. Here they run beside it. Always on a hosted
+  # runner: on self-hosted they would queue behind the build they shadow. The
+  # MAX_HOSTED_BUILDS cap counts builds only, not this job. needs: pick-runner
+  # carries its fork-PR guard over.
+  lint:
+    name: Credo and Sobelow
+    needs: pick-runner
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/${{ github.repository }}/ci:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    env:
+      MIX_ENV: test
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Fix workspace ownership
+      run: chown -R ci:ci "$GITHUB_WORKSPACE"
+    # Restore only: the build saves this commit's cache, and two jobs saving
+    # the same key race for it.
+    - name: Restore dependencies cache
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          deps
+          _build
+        key: mix-${{ hashFiles('**/mix.lock') }}-${{ github.sha }}
+        restore-keys: |
+          mix-${{ hashFiles('**/mix.lock') }}-
+          mix-
+    - name: Fix cache ownership
+      run: chown -R ci:ci deps _build 2>/dev/null || true
+    - name: Install dependencies
+      run: runuser -u ci -- mix deps.get
     - name: Credo
       id: credo
-      if: always() && !cancelled()
       run: |
         output=$(runuser -u ci -- mix credo --strict 2>&1) || exit_code=$?
         echo "$output"
