@@ -103,6 +103,37 @@ defmodule ReactiveProxy.Integration.ReverseProxyRecordingTest do
     end
   end
 
+  describe "a site upstream the SSRF guard refuses" do
+    # The H1 row's URL is the site's hostname, not the upstream: the
+    # monitor's note finds the host through `reverse_site_id`.
+    test "records a refused address against the site", ctx do
+      ReactiveProxy.SecureIngressTestHelpers.without_ssrf_allowlist(fn ->
+        response =
+          plain_request(
+            ctx.http_port,
+            "GET /rev-refused HTTP/1.1\r\nHost: #{ctx.host}\r\nConnection: close\r\n\r\n"
+          )
+
+        assert response =~ "HTTP/1.1 502"
+        assert response =~ "request blocked by SSRF protection"
+      end)
+
+      assert_eventually(
+        fn ->
+          assert [[502, "proxy_refused", "refused_address", "not_called", site_id]] =
+                   exchange_rows(
+                     ctx.tenant.id,
+                     "/rev-refused",
+                     "status_code, termination, termination_reason, upstream, reverse_site_id"
+                   )
+
+          assert Ecto.UUID.load!(site_id) == ctx.site.id
+        end,
+        timeout: 10_000
+      )
+    end
+  end
+
   describe "inbound connection recording (FR-026)" do
     test "TLS keep-alive: one inbound_connection with sni/local_port reused across two exchanges",
          ctx do

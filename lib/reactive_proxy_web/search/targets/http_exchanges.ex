@@ -19,6 +19,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   alias ReactiveProxy.ReverseProxy.SiteCache
   alias ReactiveProxy.Search.{Fields, MaskedSearch, QueryBuilder, Timeline}
   alias ReactiveProxy.Search.{TimelineBodySize, TimelineResponseTime, TimelineStatusCodes}
+  alias ReactiveProxyWeb.Components.BlockedAddressNote
   alias ReactiveProxyWeb.Live.Shared.ExchangePipelineChanges
   alias ReactiveProxyWeb.Live.Shared.MaskingReveal
   alias ReactiveProxyWeb.ProxyMonitor.FilterHelpers
@@ -300,7 +301,8 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
          loaded_exchange
          |> Map.put(:expanded, true)
          |> Map.put(:proxy_user_name, proxy_user_name(loaded_exchange))
-         |> ExchangePipelineChanges.put(actor, tenant_id)}
+         |> ExchangePipelineChanges.put(actor, tenant_id)
+         |> BlockedAddressNote.put_reverse_site_upstream(actor, tenant_id)}
 
       {:error, error} ->
         {:error, error}
@@ -642,6 +644,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   attr :probes_enabled, :boolean, required: true
   attr :can_create_test, :boolean, default: false
   attr :can_create_pipeline, :boolean, default: false
+  attr :operator, :boolean, default: false
   attr :sort_field, :atom, required: true
   attr :sort_direction, :atom, required: true
   attr :sort_restricted, :boolean, required: true
@@ -670,6 +673,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
       probes_enabled={@probes_enabled}
       can_create_test={@can_create_test}
       can_create_pipeline={@can_create_pipeline}
+      operator={@operator}
       sort_field={@sort_field}
       sort_direction={@sort_direction}
       sort_event="sort"
@@ -783,6 +787,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
   attr :probes_enabled, :boolean, required: true
   attr :can_create_test, :boolean, default: false
   attr :can_create_pipeline, :boolean, default: false
+  attr :operator, :boolean, default: false
   attr :return_to, :string, default: nil
 
   @impl true
@@ -801,6 +806,7 @@ defmodule ReactiveProxyWeb.Search.Targets.HttpExchanges do
       probes_enabled={@probes_enabled}
       can_create_test={@can_create_test}
       can_create_pipeline={@can_create_pipeline}
+      operator={@operator}
       show_ignore_buttons={@recording_mode == :record_all}
       show_file_storage_buttons={true}
       show_filter_buttons={@search_mode == "advanced"}

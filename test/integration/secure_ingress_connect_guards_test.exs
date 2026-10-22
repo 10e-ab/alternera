@@ -128,6 +128,49 @@ defmodule ReactiveProxy.Integration.SecureIngressConnectGuardsTest do
       assert close_reason == "ssrf_blocked",
              "the close must say WHY, matching the plain leg's :ssrf_blocked; got: " <>
                inspect(close_reason)
+
+      # The row is opened at handshake, before the CONNECT names its target;
+      # the close carries the target, which the monitor's note names.
+      assert [["169.254.169.254", 80]] = inbound_target(ctx.tenant.id)
+
+      # And the refusal is an exchange of its own, as on the plain leg: the
+      # body the client got, and the reason the monitor's note keys on.
+      assert_eventually(fn ->
+        assert [[403, "proxy_refused", "refused_address", "Access denied\n"]] =
+                 exchange_rows(
+                   ctx.tenant.id,
+                   "https://169.254.169.254:80",
+                   "status_code, termination, termination_reason, response_text_body"
+                 )
+      end)
+    end
+
+    test "a refused CONNECT on the plain leg records the same exchange", ctx do
+      auth = basic_auth_header(ctx.proxy_user.username, ctx.password)
+
+      without_ssrf_allowlist(fn ->
+        sock = tcp_connect!(ctx.port)
+
+        :ok =
+          :gen_tcp.send(
+            sock,
+            "CONNECT 169.254.169.254:80 HTTP/1.1\r\nHost: 169.254.169.254:80\r\n" <>
+              auth <> "\r\n\r\n"
+          )
+
+        assert {:ok, response} = :gen_tcp.recv(sock, 0, 5_000)
+        assert response =~ "HTTP/1.1 403"
+        :gen_tcp.close(sock)
+      end)
+
+      assert_eventually(fn ->
+        assert [[403, "proxy_refused", "refused_address", "Access denied\n"]] =
+                 exchange_rows(
+                   ctx.tenant.id,
+                   "https://169.254.169.254:80",
+                   "status_code, termination, termination_reason, response_text_body"
+                 )
+      end)
     end
   end
 
@@ -313,6 +356,30 @@ defmodule ReactiveProxy.Integration.SecureIngressConnectGuardsTest do
   # {disconnected_at, close_reason} — `{nil, nil}` if it never closed, which
   # is the failure this exists to catch, so the poll gives up rather than
   # blocking the whole timeout on it.
+  defp inbound_target(tenant_id) do
+    sql = """
+    SELECT target_host, target_port
+    FROM inbound_connections
+    WHERE tenant_id = $1 AND tls_to_proxy = true
+    ORDER BY connected_at DESC
+    LIMIT 1
+    """
+
+    {:ok, %{rows: rows}} = TrafficRepo.query(sql, [Ecto.UUID.dump!(tenant_id)])
+    rows
+  end
+
+  defp exchange_rows(tenant_id, url, cols) do
+    sql = "SELECT " <> cols <> " FROM http_exchanges WHERE tenant_id = $1 AND url = $2"
+
+    case TrafficRepo.query(sql, [Ecto.UUID.dump!(tenant_id), url]) do
+      {:ok, %{rows: rows}} -> rows
+      # A query error reads as "no rows yet", so assert_eventually reports
+      # a clean assertion failure.
+      {:error, _} -> []
+    end
+  end
+
   defp await_inbound_close(tenant_id, attempts \\ 50) do
     sql = """
     SELECT disconnected_at, close_reason

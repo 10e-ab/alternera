@@ -335,6 +335,28 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodecOnErrorTest do
     end
   end
 
+  describe "the SSRF guard refuses the address" do
+    # The same On error type the H1 forwarder gives this refusal, so a
+    # pipeline matches it the same way whichever codec dialed.
+    test "On error answers 502 blocked; the row says the address was refused" do
+      tenant = tenant()
+      on_error_pipeline!(tenant)
+
+      ReactiveProxy.SecureIngressTestHelpers.without_ssrf_allowlist(fn ->
+        conn = connect_recording(tenant)
+        _conn = send_request(conn, 1, get_headers("127.0.0.1:9", "/refused"))
+
+        assert {:answer, "502", "blocked"} = await_outcome(conn, 1)
+      end)
+
+      row = fetch_row(tenant.id)
+      assert row.termination == "proxy_refused"
+      assert row.reason == "refused_address"
+      assert row.upstream == "not_called"
+      assert row.on_error == "answered"
+    end
+  end
+
   describe "the upstream resets the stream before the head" do
     test "On error answers 502 connection; the row says the upstream reset it" do
       tenant = tenant()

@@ -8093,9 +8093,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  # The error type an upstream failure has in On error.
+  # The error type an upstream failure has in On error. The same mapping as
+  # `H1PoolForwarder`'s, so a pipeline's On error matches a refusal the same
+  # way whichever codec dialed: the SSRF guard's name that does not resolve
+  # is `connection`, an address it refused and a self-loop are `blocked`.
   defp failure_type({:tls_connect_failed, _}), do: "tls"
   defp failure_type({:tls_alert, _}), do: "tls"
+  defp failure_type({:ssrf_blocked, :dns_resolution_failed}), do: "connection"
+  defp failure_type({:ssrf_blocked, _}), do: "blocked"
+  defp failure_type({:self_loop, _host, _port}), do: "blocked"
   defp failure_type(:timeout), do: "timeout"
   defp failure_type({:timeout, _}), do: "timeout"
   defp failure_type(_reason), do: "connection"

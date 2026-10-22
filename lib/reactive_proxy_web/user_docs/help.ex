@@ -105,7 +105,10 @@ defmodule ReactiveProxyWeb.UserDocs.Help do
     settings_connection_quota: {"tenant-settings", "connection-quota"},
     settings_testing: {"tenant-settings", "testing"},
     settings_tree_views: {"tenant-settings", "tree-views"},
-    settings_reverse_proxy: {"tenant-settings", "reverse-proxy"}
+    settings_reverse_proxy: {"tenant-settings", "reverse-proxy"},
+    # monitor notes
+    blocked_upstream_addresses:
+      {"blocked-upstream-addresses", "why-the-proxy-refuses-these-addresses"}
   }
 
   for {topic, {slug, anchor}} <- @topics do

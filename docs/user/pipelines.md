@@ -797,10 +797,10 @@ An **upstream failure** reaches On error too: the upstream could not be
 reached, reset the request or closed its connection before answering
 (`connection`), its TLS handshake failed (`tls`), it gave no response
 head in time (`timeout`), the proxy had no connection to give the
-request (`unavailable`, the pool or the handshake limit was full) or,
-on HTTP/1.1, the proxy refused the address (`blocked`: a private,
-loopback, link-local or metadata address the SSRF guard does not
-allow). On error runs from the last matched pipeline, in the response phase, with
+request (`unavailable`, the pool or the handshake limit was full) or
+the proxy refused the address (`blocked`: a private, loopback,
+link-local or metadata address the SSRF guard does not allow; see
+[Blocked upstream addresses](blocked-upstream-addresses.md#which-addresses-are-refused)). On error runs from the last matched pipeline, in the response phase, with
 `${error.status}` the status the proxy would answer with (502, 503 or
 504). When it answers, the client gets its answer instead of the proxy's
 error, on HTTP/1.1 and on HTTP/2 alike; when it does not, the proxy

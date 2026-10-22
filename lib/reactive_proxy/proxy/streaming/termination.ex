@@ -67,13 +67,17 @@ defmodule ReactiveProxy.Proxy.Streaming.Termination do
   # The proxy said no, and said it properly: a complete 400/403/404/413/503
   # the client received in full, or a reset the protocol mandates.
   # `no_upstream` is the 404 of an answer-only reverse site (no upstream)
-  # for a request no pipeline answered. Correct
+  # for a request no pipeline answered. `refused_address` is the SSRF guard
+  # refusing the address a dial would reach (loopback, private, link-local,
+  # metadata, reserved); it is its own reason, not `refused_policy`, because
+  # the monitor tells the operator how to allow it. Correct
   # behaviour, deliberately NOT filed with the malfunctions below — a rate
   # limit doing its job must not read as a proxy bug in the monitor.
   @proxy_refused_reasons [
     :request_framing,
     :request_too_large,
     :refused_policy,
+    :refused_address,
     :refused_capacity,
     :protocol_error,
     :no_upstream
@@ -249,6 +253,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Termination do
 
   def classify({:connect_failed, inner}), do: unwrap_dial(inner)
   def classify({:pool_acquire, inner}), do: unwrap_dial(inner)
+  # The H1->H2 bridge's holder could not be opened; the inner term is the
+  # holder's own dial failure (an SSRF refusal, a TLS alert, a refused
+  # connection) and says everything.
+  def classify({:holder_acquire_failed, inner}), do: classify(inner)
 
   # ── proxy refused ──────────────────────────────────────────────────────
   def classify({:client_framing, _}), do: {:proxy_refused, :request_framing}
@@ -260,7 +268,14 @@ defmodule ReactiveProxy.Proxy.Streaming.Termination do
   def classify({:malformed_request, _}), do: {:proxy_refused, :request_framing}
   def classify({:content_length_overflow, _, _}), do: {:proxy_refused, :request_framing}
   def classify({:content_length_underflow, _, _}), do: {:proxy_refused, :request_framing}
-  def classify({:ssrf_blocked, _}), do: {:proxy_refused, :refused_policy}
+  # A port out of range is refused before the allowlist is consulted, so
+  # allowing the host would not help: a policy refusal, not an address one.
+  def classify({:ssrf_blocked, :invalid_port}), do: {:proxy_refused, :refused_policy}
+  def classify({:ssrf_blocked, _}), do: {:proxy_refused, :refused_address}
+  # The reverse door's self-loop guard (`Streaming.SelfLoopGuard`): an
+  # upstream that is this proxy's own listener. Not an address the
+  # allowlist can open, so not `refused_address`.
+  def classify({:self_loop, _host, _port}), do: {:proxy_refused, :refused_policy}
   def classify(:no_capacity), do: {:proxy_refused, :refused_capacity}
   def classify(:pool_full), do: {:proxy_refused, :refused_capacity}
   def classify(:body_too_large), do: {:proxy_refused, :request_too_large}

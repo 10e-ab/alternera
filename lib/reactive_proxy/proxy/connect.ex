@@ -425,8 +425,18 @@ defmodule ReactiveProxy.Proxy.Connect do
           auth_info
         )
 
-      {:error, {:ssrf_blocked, _reason}} ->
+      {:error, {:ssrf_blocked, _} = reason} ->
         ProxyHelpers.send_to_socket(socket, ssrf_refusal_response())
+
+        # Recorded after the answer, as the failed dial below is: a refused
+        # tunnel otherwise left no trace at all in the traffic log.
+        record_refused_connect_exchange(request_data, host, port, reason, %{
+          tenant_id: tenant_id,
+          user_id: user_id,
+          auth_info: auth_info,
+          connect_start: connect_start
+        })
+
         :gen_tcp.close(socket)
         :error
 
@@ -493,7 +503,7 @@ defmodule ReactiveProxy.Proxy.Connect do
           | {:error, {:ssrf_blocked, term()}}
           | {:error, {:connect_failed, term()}}
   def dial_passthrough(host, port, opts \\ []) do
-    allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+    allowlist = SsrfProtection.allowlist()
 
     case SsrfProtection.resolve_connection(host, port, allowlist: allowlist) do
       {:ok, targets} ->
@@ -1985,6 +1995,34 @@ defmodule ReactiveProxy.Proxy.Connect do
   @spec record_failed_connect_exchange(map(), String.t(), :inet.port_number(), term(), map()) ::
           :ok
   def record_failed_connect_exchange(request_data, host, port, reason, ctx) do
+    error_message = "Failed to connect to upstream #{host}:#{port}: #{inspect(reason)}"
+
+    # Record the same detail the client received on the wire (the
+    # caller's error response formats `reason` into the body) — a bare
+    # "Connection failed" row hid the concrete dial failure.
+    record_connect_exchange(request_data, host, port, reason, ctx, 502, error_message)
+  end
+
+  @doc """
+  Record the 403 row a CONNECT target the SSRF guard refused produces, with
+  the `ssrf_refusal_response/0` body the client received. Both legs call it,
+  for the reason `record_failed_connect_exchange/5` gives. The row's
+  termination is `{:proxy_refused, :refused_address}`, which is what the
+  monitor's note on a blocked address keys on; the target is the row's URL.
+  Takes the same `ctx`.
+  """
+  @spec record_refused_connect_exchange(
+          map(),
+          String.t(),
+          :inet.port_number(),
+          {:ssrf_blocked, term()},
+          map()
+        ) :: :ok
+  def record_refused_connect_exchange(request_data, host, port, {:ssrf_blocked, _} = reason, ctx) do
+    record_connect_exchange(request_data, host, port, reason, ctx, 403, "Access denied\n")
+  end
+
+  defp record_connect_exchange(request_data, host, port, reason, ctx, status, body) do
     tenant_id = Map.get(ctx, :tenant_id)
 
     if tenant_id && should_record_exchange(request_data, tenant_id) &&
@@ -2012,17 +2050,12 @@ defmodule ReactiveProxy.Proxy.Connect do
           nil
         )
 
-      error_message = "Failed to connect to upstream #{host}:#{port}: #{inspect(reason)}"
-
-      # Record the same detail the client received on the wire (the
-      # caller's error response formats `reason` into the body) — a bare
-      # "Connection failed" row hid the concrete dial failure.
       HttpExchangeRecorder.record_failed_exchange_async(
         prepared_request,
-        error_message,
+        body,
         connect_duration,
-        502,
-        error_message,
+        status,
+        body,
         "text/plain",
         # Feature 038: the upstream never answered the dial.
         termination: reason,

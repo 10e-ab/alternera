@@ -224,6 +224,29 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2BridgeTerminationTest do
     assert row.termination_phase == nil
   end
 
+  # H2-only outbound leaves no H1 pool to fall back to, so the bridge's own
+  # 502 answers. Its holder wraps the dial failure, which the row and the
+  # body used to lose (`unclassified`, "upstream unreachable").
+  test "an address the SSRF guard refuses ⇒ 502, proxy_refused, refused_address", %{
+    tenant: tenant
+  } do
+    {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
+
+    ReactiveProxy.SecureIngressTestHelpers.without_ssrf_allowlist(fn ->
+      :ok = :gen_tcp.send(client, get_request(9, "/refused"))
+      response = drain(client)
+      assert response =~ "HTTP/1.1 502"
+      assert response =~ "request blocked by SSRF protection"
+    end)
+
+    Task.shutdown(task, :brutal_kill)
+
+    row = fetch_row(tenant.id)
+    assert row.status_code == 502
+    assert row.termination == "proxy_refused"
+    assert row.termination_reason == "refused_address"
+  end
+
   test "client gone mid-body ⇒ real status, client_aborted, response_body", %{tenant: tenant} do
     {_sup, port} = start_bandit(StreamingPlug)
     {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)

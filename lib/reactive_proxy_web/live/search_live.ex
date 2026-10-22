@@ -28,6 +28,7 @@ defmodule ReactiveProxyWeb.SearchLive do
 
   alias ReactiveProxy.SearchRepo
   alias ReactiveProxy.Settings
+  alias ReactiveProxyWeb.Components.BlockedAddressNote
   alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.Components.MaskedValue
   alias ReactiveProxyWeb.HtmlFormatter
@@ -320,6 +321,8 @@ defmodule ReactiveProxyWeb.SearchLive do
       |> assign(:recording_mode, recording_mode)
       |> assign(:probes_enabled, ReactiveProxy.Features.probes_enabled?())
       |> assign_write_access(current_user, tenant_id)
+      # A refused address's note shows the allowlist to the operator only.
+      |> assign(:operator, BlockedAddressNote.operator?(current_user))
       |> assign(:query_structure, query_structure)
       |> assign(:saved_searches, saved_searches)
       |> assign(:current_saved_search, nil)
@@ -6941,6 +6944,7 @@ defmodule ReactiveProxyWeb.SearchLive do
   attr :probes_enabled, :boolean, default: false
   attr :can_create_test, :boolean, default: false
   attr :can_create_pipeline, :boolean, default: false
+  attr :operator, :boolean, default: false
   attr :search_mode, :string, default: "simple"
 
   def search_tree_nodes(assigns) do
@@ -7012,6 +7016,7 @@ defmodule ReactiveProxyWeb.SearchLive do
               probes_enabled={@probes_enabled}
               can_create_test={@can_create_test}
               can_create_pipeline={@can_create_pipeline}
+              operator={@operator}
               search_mode={@search_mode}
             />
           </div>
@@ -7064,6 +7069,7 @@ defmodule ReactiveProxyWeb.SearchLive do
                 probes_enabled={@probes_enabled}
                 can_create_test={@can_create_test}
                 can_create_pipeline={@can_create_pipeline}
+                operator={@operator}
                 return_to={return_to}
               />
             </div>

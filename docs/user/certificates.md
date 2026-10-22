@@ -169,7 +169,9 @@ from the subject and the description "Extracted from host:port";
 own host, so it is held to the rule for upstream connections: a host
 that resolves to a loopback, private or link-local address is answered
 "Destination not permitted" unless whoever runs the installation has
-allow-listed it (`SSRF_CONNECT_ALLOWLIST`), and so is the proxy's own
+allow-listed it (see
+[Blocked upstream addresses](blocked-upstream-addresses.md#allowing-a-host)),
+and so is the proxy's own
 port. For the same reason it needs the `tenant_admin` role, the one
 that saves the certificate: without it the panel is not offered, and
 the monitor answers "You don't have permission to extract a certificate

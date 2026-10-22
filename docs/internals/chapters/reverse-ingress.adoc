@@ -625,7 +625,7 @@ dial goes to the addresses that were looked up. A host that is not
 allowlisted gets the whole of the forward check. A refusal is
 `{:ssrf_blocked, reason}`, answered as a 502, or as `RST_STREAM` where
 an HTTP/2 stream is bridged to an HTTP/1.1 upstream, and classified as a
-`:refused_policy` termination. The validation leaves a stored upstream
+`:refused_address` termination. The validation leaves a stored upstream
 alone until `upstream_host` is edited, so a site saved before the check
 existed keeps serving 502 until its host is allowlisted.
 

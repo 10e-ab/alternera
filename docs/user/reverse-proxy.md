@@ -118,7 +118,10 @@ installation has to allow it (SSRF_CONNECT_ALLOWLIST)", or "is a
 link-local or metadata address; a site cannot front it". A name is
 checked each time the proxy connects to it, against the addresses it
 resolves to at that moment, and a refused connection answers `502` with
-"request blocked by SSRF protection".
+"request blocked by SSRF protection". The monitor records it with the
+reason **refused address** and names the host to allow;
+[Blocked upstream addresses](blocked-upstream-addresses.md#why-the-proxy-refuses-these-addresses)
+explains why these addresses are refused.
 
 A site saved before this check existed keeps its upstream and can still
 be edited, enabled and disabled, but its requests get that `502` until

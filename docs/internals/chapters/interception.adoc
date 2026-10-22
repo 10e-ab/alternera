@@ -1897,8 +1897,9 @@ secrets, report: {pid, ref}}`, nil on every client connection:
   call, and the forward side does not retry it again.
 
 `failure_type/1` reads an SSRF refusal (`{:ssrf_blocked, _}` other than
-`:dns_resolution_failed`) and a self-loop refusal as `blocked`, so On
-error at the forward door sees that type too.
+`:dns_resolution_failed`) and a self-loop refusal as `blocked`, as
+`H1PoolForwarder` and `H2HolderCodec` do, so On error at the forward door
+sees that type too.
 
 The request body goes after the head: a binary in one write, a
 `Pipelines.Body` handle a chunk at a time (`send_parts/3`). A handle

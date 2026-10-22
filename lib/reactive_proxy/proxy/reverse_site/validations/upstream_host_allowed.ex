@@ -28,7 +28,7 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Validations.UpstreamHostAllowed do
     host = Ash.Changeset.get_attribute(changeset, :upstream_host)
 
     if is_binary(host) and checked?(changeset) do
-      allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+      allowlist = SsrfProtection.allowlist()
 
       case SsrfProtection.check_reverse_upstream_literal(host, allowlist: allowlist) do
         :ok ->

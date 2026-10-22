@@ -385,6 +385,7 @@ defmodule ReactiveProxyWeb.Search.Targets.InboundConnections do
   attr :expanded_rows, :any, required: true
   attr :table_layout, :string, default: nil
   attr :column_widths_event, :string, default: nil
+  attr :operator, :boolean, default: false
   attr :rest, :global, include: ~w()
 
   @impl true
@@ -405,6 +406,7 @@ defmodule ReactiveProxyWeb.Search.Targets.InboundConnections do
       unrestricted_sort_fields={unrestricted_sort_fields()}
       expanded_rows={@expanded_rows}
       actions={false}
+      operator={@operator}
     />
     """
   end
@@ -474,12 +476,18 @@ defmodule ReactiveProxyWeb.Search.Targets.InboundConnections do
 
   attr :row, :map, required: true
   attr :timezone, :string, required: true
+  attr :operator, :boolean, default: false
   attr :rest, :global, include: ~w()
 
   @impl true
   def row_details(assigns) do
     ~H"""
-    <.inbound_connection_details conn={@row} timezone={@timezone} actions={false} />
+    <.inbound_connection_details
+      conn={@row}
+      timezone={@timezone}
+      actions={false}
+      operator={@operator}
+    />
     """
   end
 end

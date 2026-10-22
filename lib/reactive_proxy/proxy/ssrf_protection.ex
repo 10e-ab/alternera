@@ -37,6 +37,16 @@ defmodule ReactiveProxy.Proxy.SsrfProtection do
 
   require Logger
 
+  @doc """
+  The hosts exempt from the address check: `config :reactive_proxy,
+  :ssrf_connect_allowlist`, which `SSRF_CONNECT_ALLOWLIST` replaces at boot
+  (`config/runtime.exs`). Read on every call, so a test's `put_env` takes
+  effect at once. Every caller that dials or checks a target passes this as
+  `:allowlist`; the monitor's note on a refused address quotes it.
+  """
+  @spec allowlist() :: [String.t()]
+  def allowlist, do: Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+
   @typedoc """
   What a caller hands to `:gen_tcp.connect/4` as the address: an address
   that passed the check, or the hostname itself for a dial the check does

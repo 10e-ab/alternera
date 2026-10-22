@@ -766,7 +766,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1Connection do
       # The dial goes to the addresses the guard checked (`targets`), never
       # to a second lookup of the name; `host` stays the name for SNI,
       # certificate verification and logging.
-      ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+      ssrf_allowlist = SsrfProtection.allowlist()
 
       checked =
         if Keyword.get(opts, :reverse_trusted?, false),

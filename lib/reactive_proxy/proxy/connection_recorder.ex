@@ -193,6 +193,11 @@ defmodule ReactiveProxy.Proxy.ConnectionRecorder do
         |> maybe_add_field(:client_initial_window_size, stats[:client_initial_window_size])
         |> maybe_add_field(:close_initiator, stats[:close_initiator])
         |> maybe_add_field(:goaway_error_code, stats[:goaway_error_code])
+        # A TLS-leg row is opened at handshake, before the CONNECT names a
+        # target; a tunnel that is refused or fails to dial closes it with
+        # the target it asked for.
+        |> maybe_add_field(:target_host, stats[:target_host])
+        |> maybe_add_field(:target_port, stats[:target_port])
 
       {updated, _} =
         from(c in "inbound_connections", where: c.id == ^dumped_id)

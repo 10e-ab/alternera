@@ -1196,8 +1196,8 @@ it served the exchange without dialling (`upstream_called: false` in the
 ctx: the H1 forwarder's `emit_mock_recording/3`, and
 `emit_answer_recording/5` with no connection and no termination; the
 holder codec for a `mock_served?` stream, which a pipeline's answer on
-the request is too) or for a `refused_capacity`, `refused_policy` or
-`no_upstream` refusal, decided before the dial; `replaced` for a completed exchange a
+the request is too) or for a `refused_capacity`, `refused_policy`,
+`refused_address` or `no_upstream` refusal, decided before the dial; `replaced` for a completed exchange a
 pipeline answered (`answered_by`); `called` for any other completed one;
 and NULL for a client abort, a proxy error or another refusal, where the
 termination already says it. A dial that failed before an HTTP/2 stream
@@ -1309,7 +1309,17 @@ that module first, never at an emit site:
 
 | `refused_policy`
 | `proxy_refused`
-| A policy refusal, such as a blocked dial target.
+| A policy refusal: a protocol the tenant does not allow, a `403` the
+  proxy answered, a reverse site whose upstream is the proxy's own
+  listener (`{:self_loop, host, port}`), a port out of range.
+
+| `refused_address`
+| `proxy_refused`
+| The SSRF guard refused the address the dial would reach
+  (`{:ssrf_blocked, reason}` for any reason but `:dns_resolution_failed`,
+  which is `upstream_unreachable`, and `:invalid_port`). Kept apart from
+  `refused_policy` because the exchange detail answers it with a note
+  naming the host to allowlist (`BlockedAddressNote`).
 
 | `refused_capacity`
 | `proxy_refused`

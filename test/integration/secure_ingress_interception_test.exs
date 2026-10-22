@@ -313,6 +313,17 @@ defmodule ReactiveProxy.Integration.SecureIngressInterceptionTest do
                "the refusal must be the SSRF guard's, got: #{inspect(response)}"
 
         close_inner(sock, inner)
+
+        # Recorded as a refused address, decided before any dial: what the
+        # monitor's note on a blocked address keys on.
+        assert_eventually(fn ->
+          assert [[502, "proxy_refused", "refused_address", "not_called"]] =
+                   exchange_rows(
+                     ctx.tenant.id,
+                     path,
+                     "status_code, termination, termination_reason, upstream"
+                   )
+        end)
       end)
     end
 
