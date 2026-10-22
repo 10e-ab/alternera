@@ -2457,7 +2457,9 @@ step, never the body. A script that returns nothing is skipped
 (`no_result`). When it ran, the step records its run time (`time_us`),
 the script's run with the pipelines it called. The step's own time in
 the [execution](#step-outcomes) leaves those pipelines out and covers
-preparing the script's input and taking its result.
+preparing the script's input and taking its result. Its reductions
+include the work of the process the script runs in, and leave out the
+pipelines it called too.
 
 ### The error a script handles
 
@@ -4107,8 +4109,8 @@ copies the headers after the steps, as shown.
   with a coloured edge, its value before struck through. The steps run even when
   the pipeline does not match, so their effect shows while you write it.
 - **Directives**: what Configuration steps would set, such as a timeout.
-- **Request steps**: each step's outcome, as on an
-  [execution](#step-outcomes).
+- **Request steps**: each step's outcome, its time and its reductions, as
+  on an [execution](#step-outcomes).
 - **Response**: the recorded status and headers before and after the
   response steps, or that the exchange has no response. When a step
   answered the request (a Respond, an Implementation of own steps, or On error),
@@ -4679,6 +4681,7 @@ executions**.
 | Status      | **Success**, or **Failed** with the error in the tooltip     |
 | Mode        | Interpreted, or compiled with the version number             |
 | Engine time | The whole evaluation's time, repeated on every row of a cascade |
+| Reductions  | The work this pipeline's own steps did, every phase's ([step outcomes](#step-outcomes)) |
 
 Filters: **Pipeline Name** (a substring of the pipeline's current name),
 **Host** and **Path** (both a substring of the full original URL),
@@ -4699,7 +4702,8 @@ An expanded row shows one pipeline's execution. On the left are the pipeline's *
 outcome, then the match **Status** (**Conditions Matched** or **No
 Match**), **Result**, when it ran, the method, the **Evaluation Mode**
 badge, **Total Pipeline Engine Time** against **Pipeline Evaluation
-Time**, the execution, exchange and request IDs with copy buttons, the
+Time**, **Step Reductions** (the reductions of the pipeline's steps, every
+phase's), the execution, exchange and request IDs with copy buttons, the
 pipeline's priority, name and description, and any **Execution Error**.
 On the right, **Changes on this exchange** shows the request and the
 response before and after the pipelines, as recorded and masked, for
@@ -4741,6 +4745,15 @@ Each step that ran shows the time it took in each phase it ran in. The
 pipelines a step called are not in its time: a Call step shows none,
 and the steps it called show theirs. A streamed step's time is what it
 spent on the body as it passed, not the time the body took to arrive.
+
+Beside its time each step shows its **reductions** (`12.3k red`; the
+tooltip has the exact count): how much work the proxy did for it, as the
+Erlang VM counts it. Unlike a time, the count does not grow when the
+machine is busy with other work, so it is the figure to compare when
+you change a step or the proxy. It is counted the way the time is: a
+Call step shows none, a streamed step counts its work on the whole body,
+and a Script step includes the separate process its script runs in.
+Executions recorded before the count existed show none.
 
 A step that also changed the response head shows that outcome on a
 **Response** line beneath it; a failed response step marks the execution

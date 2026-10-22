@@ -117,6 +117,35 @@ defmodule ReactiveProxy.Telemetry.PipelineMetricsTest do
       assert %{matched: 1, failed: 1, executions_written: 1, request_avg: 20.0} = rows[ctx.b]
     end
 
+    # The steps' work count beside their times: per tenant from the event's
+    # measurement, per pipeline from its cost.
+    test "keeps the steps' reductions per exchange, per tenant and per pipeline", ctx do
+      for {total, a} <- [{1_000, 600}, {3_000, 3_000}] do
+        :telemetry.execute(
+          @exchange,
+          %{match_us: 1, request_us: 2, response_us: 3, outbound_us: 0, reductions: total},
+          %{
+            tenant_id: ctx.tenant.id,
+            pipelines: [Map.put(cost(ctx.a, 2, 3), :reductions, a)]
+          }
+        )
+      end
+
+      flush!()
+
+      row = tenant_row(ctx.tenant.id)
+      assert_in_delta row.pipeline_reductions_avg, 2_000.0, 1.0
+      assert row.pipeline_reductions_p95 > 0
+
+      assert_in_delta pipeline_rows(ctx.tenant.id)[ctx.a].reductions_avg, 1_800.0, 1.0
+
+      assert [%{reductions_avg: avg, reductions_p95: p95}] =
+               PerformanceMetrics.get_pipeline_metrics(ctx.tenant.id, range())
+
+      assert_in_delta avg, 1_800.0, 1.0
+      assert p95 > 0
+    end
+
     test "records each pipeline's name as it is, nil for one already gone", ctx do
       pipeline = insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Checkout rewrite"})
 

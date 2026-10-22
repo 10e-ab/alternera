@@ -303,5 +303,6 @@ defmodule ReactiveProxy.Pipelines.LenientStepLoadingTest do
     end
   end
 
-  defp untimed(outcomes), do: Enum.map(outcomes, &Map.delete(&1, :time_us))
+  # Time and reductions are measured, so they differ between two runs.
+  defp untimed(outcomes), do: Enum.map(outcomes, &Map.drop(&1, [:time_us, :reductions]))
 end

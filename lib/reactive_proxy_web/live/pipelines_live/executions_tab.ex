@@ -1071,6 +1071,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.ExecutionsTab do
       :conditions_matched,
       :summary,
       :execution_time_us,
+      :reductions,
       :success,
       :error_message,
       :inserted_at

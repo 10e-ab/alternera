@@ -1458,6 +1458,7 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       conditions_matched: execution.conditions_matched,
       summary: execution.summary,
       execution_time_us: execution.execution_time_us,
+      reductions: execution.reductions,
       success: execution.success,
       error_message: execution.error_message,
       inserted_at: execution.inserted_at

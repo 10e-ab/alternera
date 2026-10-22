@@ -43,6 +43,7 @@ defmodule ReactiveProxy.Pipelines.RunnerPlanBodyTest do
 
     def stream_chunk(chunk, opts) do
       if ms = Map.get(opts, :chunk_ms), do: Process.sleep(ms)
+      _sum = Enum.reduce(1..Map.get(opts, :chunk_spin, 0)//1, 0, &+/2)
       {:ok, change(chunk, opts), opts}
     end
 
@@ -422,6 +423,27 @@ defmodule ReactiveProxy.Pipelines.RunnerPlanBodyTest do
       assert time_us < 100_000
       # The step's own time is its filter's, not the time it took to plan.
       assert outcome.time_us == time_us
+    end
+
+    # Its reductions alike, summed over the pieces, on the outcome rather
+    # than in the plugin's summary.
+    test "finish reports the reductions the step spent on the body" do
+      pipelines = [pipeline(1, %{on_receive: [step(Filter, "f", %{chunk_spin: 20_000})]})]
+
+      {:stream, %{filters: filters, outcomes: outcomes}} =
+        Runner.plan_body(pipelines, :request_body, Runner.exchange(nil))
+
+      {_first, filters} = Runner.stream_start(filters)
+      {_out, filters} = Runner.stream_chunk(filters, "ab")
+      {_out, filters} = Runner.stream_chunk(filters, "cd")
+      {_last, summaries} = Runner.stream_finish(filters)
+
+      assert [%{summary: summary} = outcome] =
+               outcomes |> Runner.stream_outcomes(summaries) |> flat()
+
+      # Two chunks of 20,000 additions over a range: some 10,000 reductions each.
+      assert outcome.reductions >= 10_000
+      refute Map.has_key?(summary, :reductions)
     end
   end
 end

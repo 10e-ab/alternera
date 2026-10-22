@@ -387,8 +387,11 @@ spins until the response arrives.
   and response spent waiting on a Request step's calls (every attempt
   and redirect, failed calls too), the called services' time rather
   than the proxy's. A Call step to another pipeline is not outbound in
-  itself; the Request steps of the pipeline it calls are. Each step also records its
-  own time in the execution. Exchanges recorded before the split show
+  itself; the Request steps of the pipeline it calls are. Last comes the
+  steps' **reductions**, the work every pipeline's steps did as the
+  Erlang VM counts it, which does not change with the machine's load
+  (matching is not in it). Each step also records its
+  own time and reductions in the execution. Exchanges recorded before the split show
   the request-head time alone: matching and the request-head steps.
   **Show** beside the time opens every
   pipeline execution for the exchange. Each pipeline is listed by name,
@@ -466,12 +469,13 @@ offered to an Administrator only.
 The **Pipelines** badge opens **Pipeline Executions**: every pipeline
 that ran on the exchange, drawn the way they ran. What they share is said
 once at the top: the method, when it ran, the engine time against the
-evaluation time, the **Evaluation Mode** badge, the exchange and request
+evaluation time, the **Reductions** of every pipeline's steps together,
+the **Evaluation Mode** badge, the exchange and request
 IDs with copy buttons, and how the steps ended (the step and pipeline
 that answered, an error, the On error that handled it).
 
-Below, each pipeline is a card with its name, priority, step count and an
-**Edit** link to the editor. A pipeline that a Continue passed on to sits
+Below, each pipeline is a card with its name, priority, step count, its
+own steps' reductions and an **Edit** link to the editor. A pipeline that a Continue passed on to sits
 inside the card of the one before it, between that pipeline's **Before**
 and **Implementation** steps and its **After** steps, since the After
 steps ran on the response on its way back out. Each section is folded

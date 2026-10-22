@@ -570,7 +570,7 @@
           </div>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4">
           <.overhead_card
             data-pipelines-tile="match"
             title="Match"
@@ -602,6 +602,15 @@
             avg={Map.get(@perf_metrics, :pipeline_outbound_avg)}
             p95={Map.get(@perf_metrics, :pipeline_outbound_p95)}
             p95_worst={Map.get(@perf_metrics, :pipeline_outbound_p95_worst)}
+          />
+          <.overhead_card
+            data-pipelines-tile="reductions"
+            title="Reductions"
+            tooltip="The work every pipeline's steps did per exchange, every phase's: the BEAM's reduction count (a Script's sandbox included). Not a time, so it does not move with the machine's load; the figure to compare builds on."
+            unit={:reductions}
+            avg={Map.get(@perf_metrics, :pipeline_reductions_avg)}
+            p95={Map.get(@perf_metrics, :pipeline_reductions_p95)}
+            p95_worst={Map.get(@perf_metrics, :pipeline_reductions_p95_worst)}
           />
         </div>
 
@@ -734,6 +743,34 @@
                   title="The worst minute's p95 in the range: a percentile cannot be rebuilt across minutes"
                 >
                   {__MODULE__.format_microseconds(row.response_p95)}
+                </span>
+              </:col>
+              <:col
+                :let={row}
+                label="Reductions avg"
+                field={:reductions_avg}
+                sortable={true}
+                class="w-36 flex justify-end"
+              >
+                <span
+                  class="tabular-nums"
+                  title="The pipeline's steps' reductions per exchange, every phase's (the BEAM's work counter)"
+                >
+                  {__MODULE__.format_reductions(row.reductions_avg)}
+                </span>
+              </:col>
+              <:col
+                :let={row}
+                label="Reductions p95"
+                field={:reductions_p95}
+                sortable={true}
+                class="w-36 flex justify-end"
+              >
+                <span
+                  class="tabular-nums"
+                  title="The worst minute's p95 in the range: a percentile cannot be rebuilt across minutes"
+                >
+                  {__MODULE__.format_reductions(row.reductions_p95)}
                 </span>
               </:col>
               <:col

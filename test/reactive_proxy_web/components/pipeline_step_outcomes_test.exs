@@ -293,6 +293,57 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
     end
   end
 
+  describe "each step's reductions" do
+    test "a head-phase entry and its later phases show theirs, live or from JSONB" do
+      doc =
+        render_steps([
+          %{plugin: "rewrite", phase: :request, outcome: :applied, summary: %{}, reductions: 842},
+          %{
+            "plugin" => "script",
+            "phase" => "request",
+            "outcome" => "applied",
+            "summary" => %{},
+            "reductions" => 12_345,
+            "response" => %{"outcome" => "applied", "reductions" => 1_240_000},
+            "response_body" => %{"outcome" => "applied", "summary" => %{}, "reductions" => 77}
+          }
+        ])
+
+      assert String.trim(text(doc, "#steps-1-reductions")) == "842 red"
+      assert String.trim(text(doc, "#steps-2-reductions")) == "12.3k red"
+
+      assert [title] = doc |> LazyHTML.query("#steps-2-reductions") |> LazyHTML.attribute("title")
+      assert title =~ "on the request head: 12,345"
+
+      assert String.trim(text(doc, "#steps-2-response [data-step-reductions]")) == "1.24M red"
+
+      assert String.trim(text(doc, "#steps-2-response-body [data-step-reductions]")) ==
+               "77 red"
+    end
+
+    test "an entry recorded before steps counted them shows none" do
+      doc = render_steps([%{plugin: "rewrite", outcome: :applied, summary: %{}, time_us: 3}])
+      assert doc |> LazyHTML.query("[data-step-reductions]") |> Enum.count() == 0
+    end
+
+    test "a Call step's 0 is not shown; its callees show theirs" do
+      doc =
+        render_steps([
+          %{
+            plugin: "call",
+            phase: :request,
+            outcome: :called,
+            summary: %{},
+            reductions: 0,
+            calls: [%{plugin: "rewrite", phase: :request, outcome: :applied, reductions: 400}]
+          }
+        ])
+
+      assert doc |> LazyHTML.query("#steps-1-reductions") |> Enum.count() == 0
+      assert String.trim(text(doc, "#steps-1-calls-list-1-reductions")) == "400 red"
+    end
+  end
+
   describe "the tree" do
     test "containers show what they did; nodes are indented by depth; On error is marked" do
       doc =

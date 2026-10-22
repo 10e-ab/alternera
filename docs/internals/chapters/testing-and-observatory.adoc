@@ -373,7 +373,10 @@ profile's pipelines that an earlier run left, by name, to the definition
 and enables them again, creating only a name not seen before. A pipeline
 therefore keeps one id across runs, and the executions and the Metrics
 tab's per-pipeline figures of every run of a profile add up under it
-instead of under a new id per run. The tenant holds at most one pipeline
+instead of under a new id per run. Those figures include each pipeline's
+steps' reductions per exchange, and every execution row carries each
+step's (<<recording>>), so the per-request figure a profile adds over
+`none` can be split down to the step that spent it. The tenant holds at most one pipeline
 per profile, part and route, plus the shared neighbours. The
 profiles are `none` (no pipelines, the baseline), `headers`, four body
 profiles in pairs that write the same body, one streamed and one held:

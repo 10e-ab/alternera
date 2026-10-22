@@ -241,6 +241,55 @@ defmodule ReactiveProxy.Pipelines.StepOutcomesTest do
     end
   end
 
+  describe "costs/1" do
+    # One walk gives every figure: time by phase, the outbound part of it and
+    # the reductions, the later phases' entries and nested calls included.
+    test "sums time, outbound time and reductions over the same entries" do
+      steps = [
+        %{
+          path: "on_receive/0",
+          phase: :request,
+          time_us: 30,
+          reductions: 1_000,
+          summary: %{outbound_us: 20},
+          response_body: %{
+            phase: :response_body,
+            time_us: 70,
+            reductions: 400,
+            calls: [%{phase: :response_body, time_us: 5, reductions: 50}]
+          }
+        },
+        %{
+          path: "on_receive/1",
+          phase: :request,
+          time_us: 0,
+          reductions: 0,
+          calls: [
+            %{phase: :request, time_us: 9, reductions: 300, summary: %{outbound_us: 6}}
+          ]
+        },
+        # Recorded before steps counted reductions.
+        %{path: "on_send/0", phase: :response, time_us: 4}
+      ]
+
+      assert StepOutcomes.costs([pipeline("p", steps), %{id: "no data"}]) == %{
+               time: %{request: 39, request_body: 0, response: 4, response_body: 75},
+               outbound: 26,
+               reductions: 1_750
+             }
+
+      assert StepOutcomes.total_reductions([pipeline("p", steps)]) == 1_750
+    end
+
+    test "no pipelines, nothing spent" do
+      assert StepOutcomes.costs([]) == %{
+               time: %{request: 0, request_body: 0, response: 0, response_body: 0},
+               outbound: 0,
+               reductions: 0
+             }
+    end
+  end
+
   test "summary/1 keeps the step's time" do
     outcome = %{
       path: "on_receive/0",

@@ -3322,7 +3322,9 @@ visited, in execution order (`StepOutcomes.summary/1`): its `id` (when
 the prepared step has one), `path`, `section`, `plugin` (or `type` for a
 container), `outcome`, `time_us` (the step's own time, as it was
 charged to the budget: a Call step's is 0 and its callees carry theirs, a
-streamed step's is its filter's over the whole body), the plugin's own
+streamed step's is its filter's over the whole body), `reductions` (its
+work count alike, a Script's sandbox process included,
+`Pipelines.Reductions`), the plugin's own
 `summary`, `error` and
 `error_type` for a failure, a choice's `branch`, a try's `caught`, a
 call's nested `calls`; next to them `answered_by`, `error` and
@@ -3332,7 +3334,10 @@ compiled evaluation fill it the same way, since the compiler embeds the
 sections as `Runner.prepare/2` returns them, ids included. A failed step,
 or a failure that ended the cascade, makes the row `success: false` and
 puts it in `error_message`. The later phases' outcomes are folded in by
-`StepOutcomes.record/3`, matched to the request phase's entries by path. Everything but the pipeline's own fields is the same
+`StepOutcomes.record/3`, matched to the request phase's entries by path.
+When the record is built, its `reductions` column takes the steps'
+reductions in all, every phase's (`StepOutcomes.total_reductions/1`), nil
+for a row without steps. Everything but the pipeline's own fields is the same
 for every row of a request, both URLs included, so it is built once per
 request, and not at all when no pipeline fired. The recorder hands on
 only each applied pipeline's `id` and `execution_data`

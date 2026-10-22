@@ -31,6 +31,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias ReactiveProxyWeb.Components.PipelineExecutionComponents
   alias ReactiveProxyWeb.Components.TestExecutionComponents
   alias ReactiveProxyWeb.Live.Shared.TestDisplayMasking
+  alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias ReactiveProxyWeb.Tests.AssertionHelpers
   import ReactiveProxyWeb.Components.Icon, only: [icon: 1]
   import ReactiveProxyWeb.Components.Badge, only: [badge: 1]
@@ -69,7 +70,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                                "executions. Waiting for a held body is in none of them. " <>
                                "Outbound: the part of request and response the steps " <>
                                "spent waiting on calls outside the proxy (Request " <>
-                               "steps), the called services' time."
+                               "steps), the called services' time. Reductions: the " <>
+                               "work every pipeline's steps did (the BEAM's work " <>
+                               "counter, a Script's sandbox included), which does not " <>
+                               "move with the machine's load; each step's own count is " <>
+                               "in the pipeline executions."
 
   # A member opened in the trace modal shows its Request Summary only; the
   # operator opens the rest group by group.
@@ -2337,14 +2342,22 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
 
   # `matching 5μs<sep>request 3μs<sep>response 2.89ms`, then
   # `<sep>of which outbound 2.5ms` when the steps waited on calls outside the
-  # proxy: a part of request and response, not a fourth piece.
+  # proxy: a part of request and response, not a fourth piece. Then
+  # `<sep>12.3k reductions`, the steps' work count, when the row has it.
   defp pipeline_time_pieces_text(pieces, separator) do
     Enum.map_join(
       [matching: pieces.match, request: pieces.request, response: pieces.response],
       separator,
       fn {label, us} -> "#{label} #{format_evaluation_time(us)}" end
-    ) <> outbound_text(Map.get(pieces, :outbound), separator)
+    ) <>
+      outbound_text(Map.get(pieces, :outbound), separator) <>
+      reductions_text(Map.get(pieces, :reductions), separator)
   end
+
+  defp reductions_text(n, separator) when is_integer(n) and n > 0,
+    do: "#{separator}#{FormatHelpers.format_reductions(n)} reductions"
+
+  defp reductions_text(_n, _separator), do: ""
 
   defp outbound_text(us, separator) when is_integer(us) and us > 0,
     do: "#{separator}of which outbound #{format_evaluation_time(us)}"

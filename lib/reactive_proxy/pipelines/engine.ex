@@ -1113,12 +1113,20 @@ defmodule ReactiveProxy.Pipelines.Engine do
           conditions_matched: execution_data[:conditions_matched],
           summary: summary,
           execution_time_us: execution_data[:execution_time_us],
+          reductions: execution_reductions(execution_data),
           success: execution_data[:success],
           error_message: execution_data[:error_message],
           inserted_at: now
         }
     end
   end
+
+  # The steps' reductions, every phase's; nil for execution data without
+  # steps (nothing ran that counted them).
+  defp execution_reductions(%{summary: %{steps: [_ | _]}} = execution_data),
+    do: StepOutcomes.total_reductions([%{execution_data: execution_data}])
+
+  defp execution_reductions(_execution_data), do: nil
 
   defp dump_uuid(nil), do: nil
   defp dump_uuid(uuid) when is_binary(uuid), do: Ecto.UUID.dump!(uuid)

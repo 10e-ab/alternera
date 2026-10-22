@@ -530,6 +530,27 @@ budget, so a Call step records 0 and the steps it called record theirs,
 and a streamed step records its filter's time over the whole body), and
 `StepOutcomes.summary/1` keeps it in the execution summary.
 
+Beside its time each outcome carries `reductions`, the BEAM's work count
+for the step (`Pipelines.Reductions`), counted the same way: the runner
+reads `Reductions.now/0` before and after the step in the process that
+runs it, a Call step records 0, a script's `pipeline.call` is taken off
+the calling step as its time is, and a streamed step records its
+filter's (`stream_init/2`, every chunk, `stream_finish/1`). A Script
+step runs its Lua in a sandbox process of its own
+(`Plugins.Script.Sandbox`), which sends its own count with its result
+(a record worker, with every batch the count since its last answer); the
+process that waited adds it to a running sum in its process dictionary
+(`Reductions.add_elsewhere/1`), which `now/0` reads with the process's own
+count, so the step's difference holds both without a plugin result
+carrying it. A sandbox process that is killed (its deadline, its memory
+limit) or crashes sends no count, so that failed step records only the
+waiting process's part. Unlike time, the count does not move with the machine's
+load, which makes it the figure to compare builds on
+(<<testing-and-observatory>>). The two `:erlang.process_info/2` reads
+and the two map writes come to about 6 reductions per step, against some
+580 for a one-header Rewrite step's request phase and about 23,000 for a
+whole exchange under the `headers` profile.
+
 A step's own time leaves out what its phase costs the door around it,
 and on a held body that is most of it: decoding the body, building the
 exchange and each step's context, re-encoding and re-framing the result.
@@ -551,17 +572,28 @@ the `metadata` column once every phase has run
 `request`, the request-head steps plus the request body phase;
 `response`, the response head phase plus the response body phase. A
 phase with a span counts its span; one without (a streamed body, an On
-error run after the upstream failed) counts its steps' own time, through
-`StepOutcomes.step_time/1`. `outbound` is the part of `request` and
+error run after the upstream failed) counts its steps' own time.
+`StepOutcomes.costs/1` reads the steps' time, outbound time and
+reductions from the execution data in one walk over every entry, the
+later phases' and the called pipelines' included. It runs several times
+per exchange (twice through `put_pipeline_time/1`, once per applied
+pipeline for the metrics, once for each execution record), so it is one
+pass with a tuple for the sums. A walk per figure, with a closure over
+the phases per entry, was most of the roughly 900 reductions per exchange
+that a first version of the counting added under the `headers` profile.
+`outbound` is the part of `request` and
 `response` the steps spent waiting on calls outside the proxy: each
-entry's `summary.outbound_us` over the entries `step_time/1` walks, a
-called pipeline's included (`StepOutcomes.outbound_time/1`). A Request
+entry's `summary.outbound_us`, a
+called pipeline's included. A Request
 step sets it, the sum of its calls' `time_us`, every attempt and redirect,
 on a failed outcome too (`Runner.Error.outbound_us`, kept off the error
 the pipeline reads). A Call step to another pipeline is no outbound call;
 the Request steps of the pipeline it called are. The upstream behind
 Continue is outside pipeline time already. A row recorded before
-`outbound` existed reads it as nil. The wait for a held body is in none of them,
+`outbound` existed reads it as nil. `reductions` is no time: every
+applied pipeline's steps' reductions, every phase's, called pipelines'
+included; the match window is not
+counted. A row recorded before it reads it as nil. The wait for a held body is in none of them,
 and neither is the execution's record, which is built and written off the
 request path. A request phase that `Pipelines.BodyMatch` ran
 provisionally and then ran again on the body counts once, the second

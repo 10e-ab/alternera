@@ -495,6 +495,18 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           </span>
           <span :if={!execution.execution_time_us} class="text-gray-400">-</span>
         </:col>
+        <%!-- This pipeline's own steps, unlike the engine time: the work
+             counter (`Pipelines.Reductions`) builds are compared on. --%>
+        <:col :let={execution} label="Reductions" class="hidden lg:block w-28">
+          <span
+            :if={execution_reductions(execution)}
+            class="font-mono"
+            title={"#{FormatHelpers.format_reductions_exact(execution_reductions(execution))} reductions in this pipeline's steps"}
+          >
+            {FormatHelpers.format_reductions(execution_reductions(execution))}
+          </span>
+          <span :if={!execution_reductions(execution)} class="text-gray-400">-</span>
+        </:col>
         <:expanded :let={execution}>
           <.pipeline_execution_row_details
             execution={execution}
@@ -710,6 +722,14 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             :if={execution_evaluation_time_us(@execution)}
             label="Pipeline Evaluation Time"
             value={FormatHelpers.format_duration_us(execution_evaluation_time_us(@execution))}
+          />
+
+          <%!-- This pipeline's steps, every phase: the BEAM's work counter,
+                which does not move with the machine's load. --%>
+          <.details_field
+            :if={execution_reductions(@execution)}
+            label="Step Reductions"
+            value={FormatHelpers.format_reductions_exact(execution_reductions(@execution))}
           />
 
           <.details_field
@@ -1058,13 +1078,19 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       |> assign(:first, first)
       |> assign(:names, cascade_names(assigns.executions))
       |> assign(:answered_id, first && answering_pipeline_id(first))
+      |> assign(:reductions, cascade_reductions(assigns.executions))
 
     ~H"""
     <p :if={@executions == []} class="text-sm text-gray-500 dark:text-gray-300">
       No pipeline executions found for this exchange.
     </p>
     <div :if={@executions != []} id="pipeline-executions-modal-content" class="space-y-4">
-      <.cascade_header execution={@first} names={@names} timezone={@timezone} />
+      <.cascade_header
+        execution={@first}
+        names={@names}
+        timezone={@timezone}
+        reductions={@reductions}
+      />
       <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
         <div id="pipeline-executions-cascade" class="min-w-0">
           <.cascade_card
@@ -1097,6 +1123,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   attr :names, :map, required: true
   attr :timezone, :string, required: true
 
+  attr :reductions, :integer,
+    default: nil,
+    doc: "every execution's steps' reductions (`cascade_reductions/1`)"
+
   defp cascade_header(assigns) do
     ~H"""
     <div
@@ -1122,6 +1152,14 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           >
             (evaluation {FormatHelpers.format_duration_us(execution_evaluation_time_us(@execution))})
           </span>
+        </span>
+        <span
+          :if={@reductions}
+          id="pipeline-executions-header-reductions"
+          title="The reductions every pipeline's steps spent on this exchange, every phase's (the BEAM's work counter)"
+        >
+          <span class="text-gray-500 dark:text-gray-400">Reductions</span>
+          <span class="font-mono">{FormatHelpers.format_reductions_exact(@reductions)}</span>
         </span>
         <.execution_mode_badge
           :if={execution_evaluation_mode(@execution)}
@@ -1249,6 +1287,15 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         </span>
         <span class="text-xs text-gray-500 dark:text-gray-400">
           {@step_count} {if @step_count == 1, do: "step", else: "steps"}
+        </span>
+        <span
+          :if={execution_reductions(@execution)}
+          id={"#{@dom}-reductions"}
+          data-execution-reductions
+          title={"#{FormatHelpers.format_reductions_exact(execution_reductions(@execution))} reductions in this pipeline's own steps, every phase's"}
+          class="text-xs font-mono text-gray-500 dark:text-gray-400"
+        >
+          {FormatHelpers.format_reductions(execution_reductions(@execution))} red
         </span>
         <.link
           :if={loaded?(@execution.pipeline)}
@@ -1882,6 +1929,15 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             {row.time}
           </span>
           <span
+            :if={row.reductions}
+            id={"#{@id}-#{row.position}-reductions"}
+            data-step-reductions
+            title={step_reductions_title(row.phase, row.reductions)}
+            class="font-mono text-xs text-gray-500 dark:text-gray-300"
+          >
+            {FormatHelpers.format_reductions(row.reductions)} red
+          </span>
+          <span
             :if={row.note}
             id={"#{@id}-#{row.position}-note"}
             class="text-xs text-gray-600 dark:text-gray-300"
@@ -2087,6 +2143,14 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           >
             {row.response.time}
           </span>
+          <span
+            :if={row.response.reductions}
+            data-step-reductions
+            title={step_reductions_title("response", row.response.reductions)}
+            class="ml-1 font-mono text-gray-500 dark:text-gray-300"
+          >
+            {FormatHelpers.format_reductions(row.response.reductions)} red
+          </span>
           <p :if={row.response.error} class="mt-1 text-red-700 dark:text-red-400 break-all">
             {row.response.error}
           </p>
@@ -2108,6 +2172,14 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             class="ml-1 font-mono text-gray-500 dark:text-gray-300"
           >
             {body.time}
+          </span>
+          <span
+            :if={body.reductions}
+            data-step-reductions
+            title={step_reductions_title("#{body.side}_body", body.reductions)}
+            class="ml-1 font-mono text-gray-500 dark:text-gray-300"
+          >
+            {FormatHelpers.format_reductions(body.reductions)} red
           </span>
           <span :if={body.reason} class="ml-1 text-gray-500 dark:text-gray-300">
             ({body.reason})
@@ -2175,6 +2247,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       error_type: detail(step, :error_type),
       calls: calls,
       time: step_row_time(time_us, calls),
+      reductions: step_row_reductions(step_reductions(step), calls),
       phase: detail(step, :phase),
       step_id: step_id(detail(step, :id)),
       description: step_description(assigns.descriptions, detail(step, :id)),
@@ -2201,8 +2274,15 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
   defp step_response_outcome(step) do
     case phase_outcome(detail(step, :response)) do
-      nil -> nil
-      outcome -> Map.put(outcome, :time, phase_time(detail(step, :response)))
+      nil ->
+        nil
+
+      outcome ->
+        response = detail(step, :response)
+
+        outcome
+        |> Map.put(:time, phase_time(response))
+        |> Map.put(:reductions, step_reductions(response))
     end
   end
 
@@ -2226,6 +2306,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   defp step_row_time(nil, _calls), do: nil
   defp step_row_time(0, [_ | _]), do: nil
   defp step_row_time(time_us, _calls), do: format_time_us(time_us)
+
+  # Its reductions alike: a Call step records 0, its callees their own.
+  defp step_row_reductions(0, [_ | _]), do: nil
+  defp step_row_reductions(reductions, _calls), do: reductions
 
   defp stated?(row, controls_for),
     do: row.outside? and row.step_id != nil and controls_for?(controls_for, row.step_id)
@@ -2647,7 +2731,12 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
 
     reason = detail(recorded, :reason) || detail(summary, :reason)
 
-    %{reason: reason && to_string(reason), entries: entries, time: phase_time(recorded)}
+    %{
+      reason: reason && to_string(reason),
+      entries: entries,
+      time: phase_time(recorded),
+      reductions: step_reductions(recorded)
+    }
   end
 
   # A step entry's own time (`time_us`, `Pipelines.StepOutcomes`), or nil
@@ -2660,6 +2749,17 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   end
 
   defp step_time_us(_entry), do: nil
+
+  # A step entry's reductions (`Pipelines.Reductions`), or nil for an entry
+  # recorded before steps counted them (or a container).
+  defp step_reductions(%{} = entry) do
+    case detail(entry, :reductions) do
+      n when is_integer(n) -> n
+      _ -> nil
+    end
+  end
+
+  defp step_reductions(_entry), do: nil
 
   defp phase_time(entry) do
     case step_time_us(entry) do
@@ -2685,6 +2785,20 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
       "response_body" -> "This step's own time on the response body"
       _ -> "This step's own time"
     end
+  end
+
+  defp step_reductions_title(phase, reductions) do
+    where =
+      case to_string(phase || "") do
+        "request" -> " on the request head"
+        "request_body" -> " on the request body"
+        "response" -> " on the response head"
+        "response_body" -> " on the response body"
+        _ -> ""
+      end
+
+    "This step's reductions#{where}: #{FormatHelpers.format_reductions_exact(reductions)} " <>
+      "(the BEAM's work counter; a Script's sandbox process included)"
   end
 
   defp body_summary_value("time_us", us) when is_integer(us) and us >= 1000,
@@ -3031,6 +3145,24 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   defp execution_evaluation_time_us(execution) do
     case execution_context(execution, :evaluation_time_us) do
       value when is_integer(value) -> value
+      _ -> nil
+    end
+  end
+
+  # The cascade's reductions: every execution's that has them, nil when
+  # none does.
+  defp cascade_reductions(executions) do
+    case executions |> Enum.map(&execution_reductions/1) |> Enum.reject(&is_nil/1) do
+      [] -> nil
+      counts -> Enum.sum(counts)
+    end
+  end
+
+  # The steps' reductions (`PipelineExecution.reductions`); nil on a row
+  # written before steps counted them.
+  defp execution_reductions(execution) do
+    case Map.get(execution, :reductions) do
+      n when is_integer(n) -> n
       _ -> nil
     end
   end

@@ -2758,6 +2758,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
           pipeline_response_p95: 3_000_000.0,
           pipeline_outbound_avg: 2_200_000.0,
           pipeline_outbound_p95: 2_800_000.0,
+          pipeline_reductions_avg: 12_345.0,
+          pipeline_reductions_p95: 1_240_000.0,
           pipeline_executions_written: 7
         },
         overrides
@@ -2831,6 +2833,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert tile(view, "response") =~ "3.0s"
       assert tile(view, "outbound") =~ "2.2s"
       assert tile(view, "outbound") =~ "2.8s"
+      # A count, not a time.
+      assert tile(view, "reductions") =~ "12.3k"
+      assert tile(view, "reductions") =~ "1.24M"
 
       assert tile(view, "executions") =~ "Executions written"
       assert tile(view, "executions") =~ ">7<"
@@ -2857,7 +2862,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
         request_avg: 1_500.0,
         request_p95: 2_000.0,
         response_avg: 800.0,
-        response_p95: 950.0
+        response_p95: 950.0,
+        reductions_avg: 9_400.0,
+        reductions_p95: 21_000.0
       })
 
       seed_pipeline_snapshot(tenant.id, gone_id, %{matched: 5})
@@ -2881,7 +2888,9 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
             {"request-avg", "1.5ms"},
             {"request-p95", "2.0ms"},
             {"response-avg", "800μs"},
-            {"response-p95", "950μs"}
+            {"response-p95", "950μs"},
+            {"reductions-avg", "9.4k"},
+            {"reductions-p95", "21.0k"}
           ] do
         assert view
                |> element(

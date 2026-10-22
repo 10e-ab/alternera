@@ -7,6 +7,7 @@ defmodule ReactiveProxy.Plugins.Script.SandboxRecordsTest do
   """
   use ExUnit.Case, async: true
 
+  alias ReactiveProxy.Pipelines.Reductions
   alias ReactiveProxy.Plugins.Script.Sandbox
   alias ReactiveProxy.Plugins.Script.Settings
 
@@ -43,6 +44,29 @@ defmodule ReactiveProxy.Plugins.Script.SandboxRecordsTest do
 
     assert {:ok, [third]} = Sandbox.records(worker, [%{"id" => 3}])
     assert Jason.decode!(third)["calls"] == 3
+
+    assert :ok = Sandbox.stop_records(worker)
+  end
+
+  # Each answer carries the worker's reductions since its last one, counted
+  # toward the process that asked (`Pipelines.Reductions.now/0`).
+  test "each batch's work counts toward the process that asked" do
+    source = """
+    function each(record)
+      local n = 0
+      for i = 1, 10000 do n = n + i end
+      return obj("id", record.id, "n", n)
+    end
+    """
+
+    {:ok, worker} = start(source)
+    own = Reductions.own()
+    counted = Reductions.now()
+
+    assert {:ok, [_one, _two]} = Sandbox.records(worker, [%{"id" => 1}, %{"id" => 2}])
+
+    elsewhere = Reductions.now() - counted - (Reductions.own() - own)
+    assert elsewhere >= 20_000
 
     assert :ok = Sandbox.stop_records(worker)
   end

@@ -155,11 +155,15 @@ defmodule ReactiveProxy.Proxy.Streaming.PipelinePhaseTimeTest do
              match_us: time["match"],
              request_us: time["request"],
              response_us: time["response"],
-             outbound_us: time["outbound"]
+             outbound_us: time["outbound"],
+             reductions: time["reductions"]
            }
 
     assert cost.request_us > 0 and cost.response_us > 0
     assert cost.response_us < time["response"]
+    # One pipeline applied: its steps' reductions are the exchange's.
+    assert time["reductions"] > 0
+    assert cost.reductions == time["reductions"]
 
     assert_receive {[:reactive_proxy, :pipelines, :execution, :written], %{count: 1},
                     %{pipeline_id: ^pipeline_id}},

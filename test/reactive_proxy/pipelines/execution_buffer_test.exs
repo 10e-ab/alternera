@@ -204,6 +204,42 @@ defmodule ReactiveProxy.Pipelines.ExecutionBufferTest do
     assert redacted == ReactiveProxy.DataRedactor.redacted_value()
   end
 
+  # The row carries its steps' reductions in all, every phase's and the
+  # pipelines a step called; a row whose steps counted none carries nil.
+  test "a record carries its steps' reductions", ctx do
+    exchange_id = insert_exchange!(ctx.tenant.id)
+
+    counted =
+      matching_pipeline(ctx.pipeline, %{
+        summary: %{
+          steps: [
+            %{phase: :request, reductions: 1_000, response: %{phase: :response, reductions: 20}},
+            %{phase: :request, reductions: 0, calls: [%{phase: :request, reductions: 300}]}
+          ]
+        }
+      })
+
+    [record, empty] =
+      Engine.build_execution_records(
+        [counted, matching_pipeline(ctx.pipeline)],
+        exchange_id,
+        ctx.tenant.id
+      )
+
+    assert record.reductions == 1_320
+    assert empty.reductions == nil
+
+    assert {:ok, :buffered} = Engine.save_execution_records([record], exchange_id)
+    assert {:ok, _flushed} = ExecutionBuffer.flush()
+
+    assert Engine.traffic_repo().one(
+             from(r in "pipeline_executions",
+               where: r.exchange_id == type(^exchange_id, :binary_id),
+               select: r.reductions
+             )
+           ) == 1_320
+  end
+
   # A Configuration step's redaction lists reach the execution records
   # through the exchange's scope, with the tenant's redaction off.
   test "records are redacted with the exchange's scope", ctx do

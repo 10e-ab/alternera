@@ -373,7 +373,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   range recorded, nil when none did), `matched`, `failed`,
   `executions_written`, and
   `request_avg`/`request_p95`/`response_avg`/`response_p95`, its steps'
-  own time per side in µs. Averages are weighted by `matched`; each p95 is
+  own time per side in µs, and `reductions_avg`/`reductions_p95`, its
+  steps' reductions per exchange (a row written before them reads 0). Averages are weighted by `matched`; each p95 is
   the worst minute's, since a percentile of the merged population cannot be
   rebuilt from per-minute ones.
 
@@ -422,7 +423,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       request_avg: weighted_avg(rows, :request_avg, :matched),
       request_p95: max_field(rows, :request_p95),
       response_avg: weighted_avg(rows, :response_avg, :matched),
-      response_p95: max_field(rows, :response_p95)
+      response_p95: max_field(rows, :response_p95),
+      reductions_avg: weighted_avg(rows, :reductions_avg, :matched),
+      reductions_p95: max_field(rows, :reductions_p95)
     }
   end
 
@@ -1335,9 +1338,16 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
   # One pipeline's minute (`PipelineMetricSnapshot`): exchanges it applied
   # to and how many of its executions failed and were written, with its
-  # steps' own time per side.
+  # steps' own time per side and their reductions.
   defp new_pipeline_window do
-    %{matched: 0, failed: 0, executions_written: 0, request: %{}, response: %{}}
+    %{
+      matched: 0,
+      failed: 0,
+      executions_written: 0,
+      request: %{},
+      response: %{},
+      reductions: %{}
+    }
   end
 
   defp new_tenant_window do
@@ -1399,6 +1409,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       pipeline_request: %{},
       pipeline_response: %{},
       pipeline_outbound: %{},
+      # The reductions the steps spent per exchange (not a time).
+      pipeline_reductions: %{},
       pipeline_executions_written: 0,
       # Pool occupancy and stream-budget usage, sampled on the 5s pool tick.
       # Registered outlives live until the idle timeout, so the pair together
@@ -1796,7 +1808,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     :pipeline_match,
     :pipeline_request,
     :pipeline_response,
-    :pipeline_outbound
+    :pipeline_outbound,
+    :pipeline_reductions
   ]
 
   # Installation-wide view of every tenant window: used by the global
@@ -1997,6 +2010,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
   defp pipeline_snapshot_attrs(window) do
     request = MetricsAccumulator.histogram_stats(window.request)
     response = MetricsAccumulator.histogram_stats(window.response)
+    reductions = MetricsAccumulator.histogram_stats(window.reductions)
 
     %{
       matched: window.matched,
@@ -2005,7 +2019,9 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       request_avg: request.avg,
       request_p95: request.p95,
       response_avg: response.avg,
-      response_p95: response.p95
+      response_p95: response.p95,
+      reductions_avg: reductions.avg,
+      reductions_p95: reductions.p95
     }
   end
 
@@ -2024,6 +2040,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     pipeline_request = MetricsAccumulator.histogram_stats(window.pipeline_request)
     pipeline_response = MetricsAccumulator.histogram_stats(window.pipeline_response)
     pipeline_outbound = MetricsAccumulator.histogram_stats(window.pipeline_outbound)
+    pipeline_reductions = MetricsAccumulator.histogram_stats(window.pipeline_reductions)
     pool_hosts = fold_gauge(window.pool_hosts)
     http1_live = fold_gauge(window.pool_http1_live)
     http1_registered = fold_gauge(window.pool_http1_registered)
@@ -2108,6 +2125,8 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
       pipeline_response_p95: pipeline_response.p95,
       pipeline_outbound_avg: pipeline_outbound.avg,
       pipeline_outbound_p95: pipeline_outbound.p95,
+      pipeline_reductions_avg: pipeline_reductions.avg,
+      pipeline_reductions_p95: pipeline_reductions.p95,
       pipeline_executions_written: window.pipeline_executions_written,
       pool_hosts_max: pool_hosts.max,
       pool_http1_live_avg: http1_live.avg,
@@ -2343,7 +2362,11 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
     {:pipeline_response, :pipeline_response_avg, :pipeline_exchanges, [:pipeline_response_p95],
      nil},
     {:pipeline_outbound, :pipeline_outbound_avg, :pipeline_exchanges, [:pipeline_outbound_p95],
-     nil}
+     nil},
+    # The steps' reductions per exchange, on the same weight: a count of
+    # work, not a time.
+    {:pipeline_reductions, :pipeline_reductions_avg, :pipeline_exchanges,
+     [:pipeline_reductions_p95], nil}
   ]
 
   @counter_fields [
@@ -3350,6 +3373,13 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
         shard
       )
 
+      MetricsAccumulator.histogram(
+        tenant_id,
+        :pipeline_reductions,
+        Map.get(m, :reductions, 0),
+        shard
+      )
+
       for %{id: pipeline_id, request_us: request_us, response_us: response_us} = cost <-
             Map.get(meta, :pipelines, []),
           is_binary(pipeline_id) do
@@ -3361,6 +3391,7 @@ defmodule ReactiveProxy.Telemetry.PerformanceMetrics do
 
         MetricsAccumulator.histogram(scope, :request, request_us, shard)
         MetricsAccumulator.histogram(scope, :response, response_us, shard)
+        MetricsAccumulator.histogram(scope, :reductions, Map.get(cost, :reductions, 0), shard)
       end
     end)
   end

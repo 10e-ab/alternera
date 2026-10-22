@@ -129,6 +129,32 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeMetadataDisplayTest do
              ]
     end
 
+    test "names the steps' reductions last when the row has them" do
+      exchange =
+        exchange(%{
+          metadata: %{
+            "pipeline_time" => %{
+              "match" => 5,
+              "request" => 3,
+              "response" => 2_889,
+              "outbound" => 0,
+              "reductions" => 12_345
+            }
+          }
+        })
+
+      lines =
+        exchange
+        |> details()
+        |> metadata_field(exchange.id)
+        |> LazyHTML.query("p")
+        |> Enum.map(&LazyHTML.text/1)
+
+      assert lines == [
+               "Pipeline time: matching 5μs, request 3μs, response 2.89ms, 12.3k reductions"
+             ]
+    end
+
     test "names the request headers and the spool" do
       exchange = exchange(%{metadata: %{"secrets" => ["request_headers"], "body" => ["spooled"]}})
       field = exchange |> details() |> metadata_field(exchange.id)
