@@ -104,7 +104,9 @@ What an entry allows depends on which way the traffic flows:
 
 - A forward-proxy target, a tunnel, replay and certificate extraction
   connect to an allowed host by name without checking its addresses at
-  all. Allow only hosts whose addresses you control.
+  all, so a name that resolves to a link-local or metadata address is
+  connected to there: refusing those addresses as entries does not cover
+  a name. Allow only names whose DNS you control.
 - A reverse site's upstream is still looked up and checked. An allowed
   host may resolve to a loopback, private or reserved address, but a
   link-local or metadata address is refused whether the host is allowed
