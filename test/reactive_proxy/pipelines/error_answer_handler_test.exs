@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswerHandlerTest do
 
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.Runner.Error
+  alias ReactiveProxy.Plugins.Respond
 
   setup do
     tenant = create_tenant()
@@ -101,6 +102,14 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswerHandlerTest do
       assert answer.content_type == "application/xml"
       assert answer.body == without.fail_closed_answer.body
       assert answer.body =~ "<code>bad_request</code>"
+    end
+
+    test "a literal content type is trimmed of spaces as a resolved one is" do
+      assert {:ok, %{content_type: "application/json"}} =
+               Respond.init(%{"content_type" => " application/json "})
+
+      assert {:ok, %{content_type: nil}} =
+               Respond.init(%{"content_type" => "  "})
     end
 
     test "a content type that resolves to more than one header value fails the step", ctx do

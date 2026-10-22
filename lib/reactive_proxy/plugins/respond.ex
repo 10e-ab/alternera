@@ -135,15 +135,24 @@ defmodule ReactiveProxy.Plugins.Respond do
   defp body(%{"body" => _other}), do: {:error, "the body must be text"}
   defp body(_settings), do: {:ok, {:text, ""}}
 
+  # Trimmed of spaces as a resolved template is (`resolve_content_type/2`),
+  # so a literal and a template that give the same text load alike.
   defp content_type(nil), do: {:ok, nil}
-  defp content_type(""), do: {:ok, nil}
 
-  defp content_type(value) do
-    case ReactiveProxy.Plugin.check_content_type(value) do
-      :ok -> {:ok, value}
-      {:error, reason} -> {:error, "content_type: #{reason}"}
+  defp content_type(value) when is_binary(value) do
+    case String.trim(value, " ") do
+      "" ->
+        {:ok, nil}
+
+      trimmed ->
+        case ReactiveProxy.Plugin.check_content_type(trimmed) do
+          :ok -> {:ok, trimmed}
+          {:error, reason} -> {:error, "content_type: #{reason}"}
+        end
     end
   end
+
+  defp content_type(_value), do: {:error, "content_type: the content type is not a string"}
 
   # A body read from a body location waits for the body phase.
   @impl true
