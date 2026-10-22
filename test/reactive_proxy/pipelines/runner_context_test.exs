@@ -27,7 +27,12 @@ defmodule ReactiveProxy.Pipelines.RunnerContextTest do
   end
 
   defp after_read(id),
-    do: [script(~s|return context.request_id or "none"|, %{"in" => "vars", "name" => id})]
+    do: [
+      script(~s|return context.request_id or "none"|, %{
+        "in" => "response_headers",
+        "name" => "x-" <> id
+      })
+    ]
 
   # The owner: writes request_id from the x-id header.
   defp owner(steps \\ []) do
@@ -43,7 +48,10 @@ defmodule ReactiveProxy.Pipelines.RunnerContextTest do
   defp reader(id),
     do:
       pipeline(id, [
-        script(~s|return context.request_id or "none"|, %{"in" => "vars", "name" => id})
+        script(~s|return context.request_id or "none"|, %{
+          "in" => "request_headers",
+          "name" => "x-" <> id
+        })
       ])
 
   defp cascade(pipelines) do
@@ -56,8 +64,8 @@ defmodule ReactiveProxy.Pipelines.RunnerContextTest do
   test "the pipelines entered after the owner read its value, at every level (C15, C17)" do
     message = cascade([owner(), reader("inner"), reader("innermost")])
 
-    assert message.pipeline_vars["inner"] == "r1"
-    assert message.pipeline_vars["innermost"] == "r1"
+    assert message.headers["x-inner"] == "r1"
+    assert message.headers["x-innermost"] == "r1"
   end
 
   test "the owner's own later steps read it (C16)" do
@@ -71,7 +79,7 @@ defmodule ReactiveProxy.Pipelines.RunnerContextTest do
 
   test "a pipeline entered before the owner does not read it (C19)" do
     message = cascade([reader("outer"), owner()])
-    assert message.pipeline_vars["outer"] == "none"
+    assert message.headers["x-outer"] == "none"
   end
 
   test "context is carried on the request's state, not as a variable (C23)" do
@@ -102,17 +110,17 @@ defmodule ReactiveProxy.Pipelines.RunnerContextTest do
 
   describe "the response phase" do
     test "the owner's After and an inner pipeline's After read it; an outer one's does not" do
-      outer = pipeline("outer", [], [], after_read("outer_after"))
+      outer = pipeline("outer", [], [], after_read("outer-after"))
 
       owner =
         pipeline(
           "owner",
           [script(~s|return req.headers["x-id"]|, %{"in" => "context", "name" => "request_id"})],
           [%{"name" => "request_id", "type" => "text"}],
-          after_read("owner_after")
+          after_read("owner-after")
         )
 
-      inner = pipeline("inner", [], [], after_read("inner_after"))
+      inner = pipeline("inner", [], [], after_read("inner-after"))
 
       message = cascade([outer, owner, inner])
 
@@ -123,9 +131,9 @@ defmodule ReactiveProxy.Pipelines.RunnerContextTest do
           Runner.exchange(message)
         )
 
-      assert result.exchange.vars["owner_after"] == "r1"
-      assert result.exchange.vars["inner_after"] == "r1"
-      assert result.exchange.vars["outer_after"] == "none"
+      assert result.message.headers["x-owner-after"] == "r1"
+      assert result.message.headers["x-inner-after"] == "r1"
+      assert result.message.headers["x-outer-after"] == "none"
     end
   end
 
@@ -222,7 +230,11 @@ defmodule ReactiveProxy.Pipelines.RunnerContextTest do
     end
 
     defp read_into(name),
-      do: script(~s|return context.request_id or "none"|, %{"in" => "vars", "name" => name})
+      do:
+        script(~s|return context.request_id or "none"|, %{
+          "in" => "request_headers",
+          "name" => "x-" <> name
+        })
 
     test "a pipeline the owner calls reads its context", %{tenant: t} do
       :ets.insert(
@@ -231,7 +243,7 @@ defmodule ReactiveProxy.Pipelines.RunnerContextTest do
       )
 
       message = cascade([%{owner([call("callee")]) | tenant_id: t}])
-      assert message.pipeline_vars["called"] == "r1"
+      assert message.headers["x-called"] == "r1"
     end
 
     test "a pipeline called by a callee reads the callee's own context", %{tenant: t} do
@@ -252,7 +264,7 @@ defmodule ReactiveProxy.Pipelines.RunnerContextTest do
       )
 
       message = cascade([%{pipeline("caller", [call("writer")]) | tenant_id: t}])
-      assert message.pipeline_vars["nested"] == "w1"
+      assert message.headers["x-nested"] == "w1"
     end
   end
 

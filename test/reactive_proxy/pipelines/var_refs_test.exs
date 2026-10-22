@@ -68,6 +68,52 @@ defmodule ReactiveProxy.Pipelines.VarRefsTest do
     assert VarRefs.writes(nil) == []
   end
 
+  describe "reads/1, spec 063 S3" do
+    test "a vars location a step reads and a var condition are reads; a write is not" do
+      sections = %{
+        "before" => [
+          %{
+            "id" => "t",
+            "plugin" => "transform",
+            "settings" => %{
+              "source" => %{"in" => "vars", "name" => "from_var"},
+              "target" => %{"in" => "vars", "name" => "written"}
+            }
+          },
+          %{
+            "id" => "pick",
+            "type" => "choice",
+            "branches" => [
+              %{
+                "when" => [%{"type" => "var", "name" => "cond_var", "operator" => "exists"}],
+                "steps" => []
+              }
+            ]
+          }
+        ]
+      }
+
+      assert VarRefs.reads(sections) == ["cond_var", "from_var"]
+      assert VarRefs.writes(sections) == ["written"]
+    end
+
+    test "a Lua comment names no read; a string holding -- is no comment" do
+      source = ~S"""
+      -- vars.commented is never read
+      --[[ vars.block too ]]
+      --[==[ vars.levelled ]] still a comment ]==]
+      local quoted = "say \"--\" " .. vars.after_escape
+      local s = "a -- b" .. vars.real
+      local long = [[ -- not a comment ]] .. vars.after_long
+      local level = [==[ ]] -- ]==] .. vars.after_level
+      return s .. vars["indexed"]
+      """
+
+      assert VarRefs.reads(%{"before" => [script("s", source)]}) ==
+               ["after_escape", "after_level", "after_long", "indexed", "real"]
+    end
+  end
+
   describe "step_reads/1" do
     test "locations, templates, step conditions and a script's steps table" do
       sections = %{

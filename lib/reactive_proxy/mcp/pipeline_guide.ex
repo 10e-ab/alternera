@@ -659,7 +659,7 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     "request_headers" / "response_headers" (a header, by name, any case;
     without a name all of them, likewise), "request_body" / "response_body"
     (the whole body, or with "path" the JSON value at a dot path like
-    "user.id"), "vars" (a variable of the exchange, by name: letters,
+    "user.id"), "vars" (a variable of this pipeline, by name: letters,
     digits and _, at most 64; also with "path", a dot path inside it:
     read with text read as JSON first, written into the variable, an
     unset one created as an object; a headers row writes a whole
@@ -680,9 +680,12 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     entered after it and the pipelines they call, as ${context.<name>} in
     a template, a context condition and Lua's context table (a copy);
     missing in a pipeline entered before it; not a variable; a step's
-    outcome lists what it wrote under "context"). A variable lives for one
-    exchange: set on the request, it is read on the response; at most
-    #{Location.max_vars()} per exchange, each as large as the tenant's
+    outcome lists what it wrote under "context"). A variable belongs to one
+    pipeline on one exchange: set on the request, its own steps read it on
+    the response; another pipeline, or a pipeline it calls, has its own and
+    never sees it (share a value with context or a parameter, and a save
+    refuses a read of a variable no step of the pipeline writes); at most
+    #{Location.max_vars()} per pipeline, each as large as the tenant's
     body_inspect_max_bytes as JSON (at least #{Location.max_var_bytes()} bytes), so a variable
     can hold a body; an execution records at most
     #{StepVars.recorded_bytes()} bytes of each value. A

@@ -222,7 +222,7 @@ defmodule ReactiveProxy.Plugins.Location do
   @spec kinds() :: [String.t()]
   def kinds, do: @kind_names
 
-  @doc "The most variables an exchange holds."
+  @doc "The most variables a pipeline holds on one exchange (each pipeline has its own)."
   @spec max_vars() :: pos_integer()
   def max_vars, do: @max_vars
 
@@ -1129,7 +1129,7 @@ defmodule ReactiveProxy.Plugins.Location do
         {:error, "variable #{name} would hold #{byte_size(encoded)} bytes, over #{max_bytes}"}
 
       not Map.has_key?(vars, name) and map_size(vars) >= @max_vars ->
-        {:error, "an exchange holds at most #{@max_vars} variables"}
+        {:error, "a pipeline holds at most #{@max_vars} variables"}
 
       true ->
         :ok

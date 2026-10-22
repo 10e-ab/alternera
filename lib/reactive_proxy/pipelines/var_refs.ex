@@ -6,9 +6,11 @@ defmodule ReactiveProxy.Pipelines.VarRefs do
   name nothing sets.
 
     * Reads: `vars.<name>` and `vars["<name>"]` in a script's `source`
-      (Lua), and `${var.<name>}` (with or without a path after it) in any
-      setting that takes a template (`Proxy.HttpUtils`). A name built at
-      run time (`vars[k]`) is not found.
+      (Lua, outside its comments), `${var.<name>}` (with or without a path
+      after it) in any setting that takes a template (`Proxy.HttpUtils`),
+      a `{"in": "vars"}` location a step reads (any but a To row's `to` or
+      a step's `target`) and a `var` condition. A name built at run time
+      (`vars[k]`) is not found.
     * Writes: every location a step writes to that is a variable: a
       `target` or a To row's `to` of `%{"in" => "vars", "name" => name}`.
 
@@ -24,9 +26,6 @@ defmodule ReactiveProxy.Pipelines.VarRefs do
   (`Script.Reads`, `StepOutputs.script_refs/1`).
   """
 
-  require Logger
-
-  alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.Pipelines.StepOutputs
   alias ReactiveProxy.Plugins.Location
   alias ReactiveProxy.Plugins.Script.Reads
@@ -37,8 +36,12 @@ defmodule ReactiveProxy.Pipelines.VarRefs do
 
   @doc "The variable names `sections` (stored form, any nesting) read."
   @spec reads(term()) :: [String.t()]
-  def reads(sections),
-    do: sections |> collect(&read_names/2, MapSet.new()) |> without_reserved() |> sorted()
+  def reads(sections) do
+    sections
+    |> collect(&read_names/2, MapSet.new(location_reads(sections)))
+    |> without_reserved()
+    |> sorted()
+  end
 
   @doc "The variable names `sections` (stored form, any nesting) write."
   @spec writes(term()) :: [String.t()]
@@ -87,36 +90,6 @@ defmodule ReactiveProxy.Pipelines.VarRefs do
 
   defp step_read_pairs(_text, acc), do: acc
 
-  @doc """
-  The names the tenant's other pipelines write, read as `actor`: the ones
-  a pipeline may count on being set. `except` is the pipeline being
-  edited, whose own writes the editor reads from what it holds. An empty
-  set when the pipelines cannot be read (logged).
-  """
-  @spec tenant_writes(String.t(), term(), String.t() | nil) :: MapSet.t(String.t())
-  def tenant_writes(tenant_id, actor, except) do
-    query =
-      Pipeline
-      |> Ash.Query.select([:id, :before, :implementation, :after, :on_error])
-
-    case Ash.read(query, actor: actor, tenant: tenant_id) do
-      {:ok, pipelines} ->
-        pipelines
-        |> Enum.reject(&(to_string(&1.id) == to_string(except)))
-        |> Enum.flat_map(fn pipeline ->
-          writes([pipeline.before, pipeline.implementation, pipeline.after, pipeline.on_error])
-        end)
-        |> MapSet.new()
-
-      {:error, error} ->
-        Logger.error(
-          "VarRefs: could not read the pipelines of tenant #{tenant_id}: #{inspect(error)}"
-        )
-
-        MapSet.new()
-    end
-  end
-
   # -- the walk -------------------------------------------------------------------
 
   defp collect(%_{} = _struct, _fun, acc), do: acc
@@ -143,7 +116,102 @@ defmodule ReactiveProxy.Pipelines.VarRefs do
   defp read_names(text, acc) when is_binary(text),
     do: add(acc, scan(@template, text, 0))
 
-  defp lua_reads(source), do: scan(@lua_dot, source, 0) ++ scan(@lua_index, source, 1)
+  defp lua_reads(source) do
+    code = without_comments(source)
+    scan(@lua_dot, code, 0) ++ scan(@lua_index, code, 1)
+  end
+
+  # A Lua source without its comments (`-- …` to the end of the line, and
+  # `--[[ … ]]` with any number of `=`), so a variable a comment names is
+  # no read. Strings, quoted and long (`[[ … ]]`), are kept whole: a `--`
+  # inside one is no comment.
+  defp without_comments(source), do: strip(source, []) |> IO.iodata_to_binary()
+
+  defp strip(<<>>, acc), do: Enum.reverse(acc)
+
+  defp strip(<<"--", rest::binary>>, acc) do
+    case Regex.run(~r/\A\[(=*)\[/, rest) do
+      [open, level] ->
+        close = "]" <> level <> "]"
+
+        case :binary.split(
+               binary_part(rest, byte_size(open), byte_size(rest) - byte_size(open)),
+               close
+             ) do
+          [_comment, after_comment] -> strip(after_comment, [" " | acc])
+          [_unclosed] -> Enum.reverse(acc)
+        end
+
+      nil ->
+        case :binary.split(rest, "\n") do
+          [_comment, after_comment] -> strip(after_comment, ["\n" | acc])
+          [_last] -> Enum.reverse(acc)
+        end
+    end
+  end
+
+  # A long string (`[[ … ]]`, `[=[ … ]=]`) is kept whole too: a `--` inside
+  # one is no comment.
+  defp strip(<<"[", rest::binary>> = text, acc) do
+    case Regex.run(~r/\A(=*)\[/, rest) do
+      [open, level] ->
+        body = binary_part(rest, byte_size(open), byte_size(rest) - byte_size(open))
+
+        case :binary.split(body, "]" <> level <> "]") do
+          [string, after_string] ->
+            strip(after_string, ["]#{level}]", string, "[#{open}" | acc])
+
+          [_unclosed] ->
+            Enum.reverse([text | acc])
+        end
+
+      nil ->
+        strip(rest, ["[" | acc])
+    end
+  end
+
+  defp strip(<<quote, rest::binary>>, acc) when quote in [?", ?'] do
+    {string, rest} = take_string(rest, quote, [<<quote>>])
+    strip(rest, [string | acc])
+  end
+
+  defp strip(<<char::utf8, rest::binary>>, acc), do: strip(rest, [<<char::utf8>> | acc])
+  defp strip(<<byte, rest::binary>>, acc), do: strip(rest, [<<byte>> | acc])
+
+  defp take_string(<<>>, _quote, acc), do: {acc |> Enum.reverse() |> IO.iodata_to_binary(), <<>>}
+
+  defp take_string(<<?\\, char, rest::binary>>, quote, acc),
+    do: take_string(rest, quote, [<<?\\, char>> | acc])
+
+  defp take_string(<<quote, rest::binary>>, quote, acc),
+    do: {[<<quote>> | acc] |> Enum.reverse() |> IO.iodata_to_binary(), rest}
+
+  defp take_string(<<byte, rest::binary>>, quote, acc),
+    do: take_string(rest, quote, [<<byte>> | acc])
+
+  # The `{"in": "vars"}` locations steps read (not a To row's `to` or a
+  # step's `target`, which write) and the `var` conditions. `to` and
+  # `target` are the only keys a stored step writes a location under
+  # (`Pipelines.Targets`, and `written_names/2` here): a plugin that adds
+  # another must be added to both, or its writes count as reads and the
+  # save refuses them.
+  defp location_reads(%{"in" => "vars", "name" => name} = location) when is_binary(name),
+    do: [String.trim(name) | location_reads(Map.drop(location, ["in", "name"]))]
+
+  defp location_reads(%{"type" => "var", "name" => name} = condition) when is_binary(name),
+    do: [String.trim(name) | location_reads(Map.drop(condition, ["type", "name"]))]
+
+  defp location_reads(%_{} = _struct), do: []
+
+  defp location_reads(%{} = map) do
+    Enum.flat_map(map, fn
+      {key, %{"in" => "vars"}} when key in ["to", "target", :to, :target] -> []
+      {_key, value} -> location_reads(value)
+    end)
+  end
+
+  defp location_reads(list) when is_list(list), do: Enum.flat_map(list, &location_reads/1)
+  defp location_reads(_other), do: []
 
   defp scan(regex, text, index) do
     regex

@@ -1104,6 +1104,78 @@ defmodule ReactiveProxy.Pipelines.FlowCheck do
     end
   end
 
+  @doc """
+  The nodes of `lists` (sections and On error, string or atom keys) that
+  read a variable no step of the pipeline writes (spec 063 S3, V2): a
+  pipeline's variables are its own, so such a read reads nothing. The
+  writes count over all of `lists`, so a variable written in After and
+  read in Before saves. One `{list, message}` per node and name; a
+  container's own conditions count, not what it holds.
+  """
+  @spec var_ref_errors(map()) :: errors()
+  def var_ref_errors(lists) do
+    written = lists |> Map.values() |> VarRefs.writes()
+
+    for {list, nodes} <- lists,
+        is_list(nodes),
+        {id, read} <- Node.walk(nodes, list, &node_var_reads/2),
+        name <- read,
+        name not in written do
+      section = list |> to_string() |> String.to_existing_atom()
+
+      {section,
+       "#{section_label(section)} step #{id}: reads variable #{name}, which no step of this " <>
+         "pipeline writes: use context or a parameter to share a value between pipelines"}
+    end
+  end
+
+  # A node and what it reads itself. An element that is not a node (a
+  # section the shape checks have not yet refused) reads nothing.
+  defp node_var_reads(node, path) when is_map(node),
+    do: {Node.id(node) || path, own_var_reads(node)}
+
+  defp node_var_reads(_other, path), do: {path, []}
+
+  # The variables a node reads itself: a step whole, a container's own
+  # conditions and settings without the nodes it holds.
+  defp own_var_reads(node) when is_map(node) do
+    own =
+      case Node.type(node) do
+        :step ->
+          node
+
+        :choice ->
+          node |> without_nodes_at(["branches", :branches]) |> Map.drop(["otherwise", :otherwise])
+
+        :try ->
+          node |> without_nodes_at(["catches", :catches]) |> Map.drop(["steps", :steps])
+
+        :cache ->
+          Map.take(node, [
+            "key",
+            "skip_lookup_when",
+            "store_when",
+            :key,
+            :skip_lookup_when,
+            :store_when
+          ])
+      end
+
+    VarRefs.reads(own)
+  end
+
+  # A stored node has string keys, one built in code atom keys: both.
+  defp without_nodes_at(node, keys) do
+    Enum.reduce(keys, node, fn key, node ->
+      if Map.has_key?(node, key), do: Map.update!(node, key, &without_nodes/1), else: node
+    end)
+  end
+
+  defp without_nodes(list) when is_list(list),
+    do: Enum.map(list, &if(is_map(&1), do: Map.drop(&1, ["steps", :steps]), else: &1))
+
+  defp without_nodes(other), do: other
+
   defp section_label(:on_error), do: "on error"
   defp section_label(section), do: to_string(section)
 

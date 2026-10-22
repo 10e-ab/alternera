@@ -1882,7 +1882,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
       steps: %{},
       path_params: %{},
       context: %{},
-      cascade: []
+      cascade: [],
+      var_scopes: %{},
+      var_owner: nil
     }
   end
 
@@ -1918,7 +1920,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
       steps: Map.get(state, :steps, %{}),
       path_params: Map.get(state, :path_params, %{}),
       context: Map.get(state, :context, %{}),
-      cascade: Map.get(state, :cascade, [])
+      cascade: Map.get(state, :cascade, []),
+      # Each pipeline's own variables (spec 063 S3): `vars` holds the
+      # pipeline whose steps run (`var_owner`), `var_scopes` the others'
+      # (`enter_vars/1`).
+      var_scopes: Map.get(state, :var_scopes, %{}),
+      var_owner: Map.get(state, :var_owner)
     }
   end
 
@@ -2047,6 +2054,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
     frame =
       new_frame(pipeline, :request, :flow, exchange)
       |> Map.put(:msg, request)
+      |> enter_vars()
       |> put_building(pipeline)
 
     {status, value, frame} = walk_request(pipeline, frame)
@@ -2124,35 +2132,33 @@ defmodule ReactiveProxy.Pipelines.Runner do
       building: Map.get(frame.ex, :building)
     }
 
-    # Absent while no step kept an output, as the request carried it before.
+    # Each only once it holds something, as the request carried them
+    # before: the step outputs a step kept, the path values the pipelines
+    # matched, context and the order the matched pipelines were entered in
+    # (spec 063), and the other pipelines' variables (S3).
     state =
-      case Map.get(frame.ex, :steps) do
-        steps when steps in [nil, %{}] -> state
-        steps -> Map.put(state, :steps, steps)
-      end
-
-    # Only an exchange whose pipelines matched path values carries them.
-    state =
-      case Map.get(frame.ex, :path_params) do
-        params when params in [nil, %{}] -> state
-        params -> Map.put(state, :path_params, params)
-      end
-
-    # Context, and the order the matched pipelines were entered in, once
-    # there is any (spec 063).
-    state =
-      case Map.get(frame.ex, :context) do
-        context when context in [nil, %{}] -> state
-        context -> Map.put(state, :context, context)
-      end
+      Enum.reduce([:steps, :path_params, :context, :cascade, :var_scopes], state, fn key, acc ->
+        put_nonempty(acc, key, Map.get(frame.ex, key))
+      end)
 
     state =
-      case Map.get(frame.ex, :cascade) do
-        cascade when cascade in [nil, []] -> state
-        cascade -> Map.put(state, :cascade, cascade)
-      end
+      if keep_var_owner?(frame.ex, request, state),
+        do: Map.put(state, :var_owner, frame.ex.var_owner),
+        else: state
 
     Map.put(request, :pipeline_state, state)
+  end
+
+  defp put_nonempty(state, _key, value) when value in [nil, [], %{}], do: state
+  defp put_nonempty(state, key, value), do: Map.put(state, key, value)
+
+  # Whose variables the request carries matters only while there are
+  # some to put away, on the request or in the other pipelines' scopes:
+  # with none the next pipeline starts empty anyway.
+  defp keep_var_owner?(ex, request, state) do
+    owned? = Map.get(ex, :var_owner) != nil
+    vars? = Map.get(request, :pipeline_vars) not in [nil, %{}]
+    owned? and (vars? or Map.has_key?(state, :var_scopes))
   end
 
   @doc """
@@ -2922,6 +2928,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
             |> new_frame(phase, :flow, acc.ex)
             |> Map.merge(%{msg: acc.msg, body: acc.body, content_type: acc.content_type})
             |> Map.merge(Map.take(acc, [:unheld, :bodiless?, :refused, :cap]))
+            |> enter_vars()
 
           {status, value, frame} = walk(section_nodes(pipeline, phase), frame)
 
@@ -3400,6 +3407,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
     |> new_frame(st.phase, :flow, st.ex)
     |> Map.merge(%{msg: st.msg, body: st.body, content_type: st.content_type})
     |> Map.merge(st.opts)
+    |> enter_vars()
     |> then(&walk(section_nodes(pipeline, st.phase), &1))
   end
 
@@ -3413,6 +3421,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       |> new_frame(st.phase, :flow, %{st.ex | error: error})
       |> Map.merge(%{msg: st.msg, body: st.body, content_type: st.content_type, handler?: true})
       |> Map.merge(st.opts)
+      |> enter_vars()
       |> record(%{
         id: pivot.try_id,
         path: Map.get(pivot, :try_path),
@@ -3613,10 +3622,11 @@ defmodule ReactiveProxy.Pipelines.Runner do
     * one that fails passes its own error on, with the error it was
       handling as `cause`.
 
-  Either way the next handler sees the variables the last one wrote (on
-  `current` in the request head phase, in `exchange` after it), so an
-  inner pipeline's On error can hand an outer one what it worked out (an
-  API's own status and codes for a shared error answer).
+  Each handler reads its own pipeline's variables (spec 063 S3): the last
+  handler's are put away, not handed on. An inner pipeline's On error
+  hands an outer one what it worked out (an API's own status and codes
+  for a shared error answer) through an inner parameter of the outer one
+  (`{"in": "outer"}`), which travels with the variables.
 
   In a body phase run for a body not held, `body_opts` are the phase's
   (`run_body/6`'s `unheld:`, `bodiless:`, `refused:` and `cap:`, as
@@ -3679,11 +3689,20 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # The variables a handler that did not answer ended with, where the next
   # handler's frame reads them: on the request in the request head phase,
   # in the exchange after it (`frame_vars/1`).
-  defp carry_vars(:request, %{} = request, exchange, vars),
-    do: {put_vars(request, vars), exchange}
+  # Whose they are goes with them (spec 063 S3): the next handler puts
+  # them away as the last one's and takes out its own (`enter_vars/1`).
+  defp carry_vars(:request, %{} = request, exchange, {vars, owner, scopes}),
+    do: {put_vars(request, vars), with_var_owner(normalize_exchange(exchange), owner, scopes)}
 
-  defp carry_vars(_phase, current, exchange, vars),
-    do: {current, %{normalize_exchange(exchange) | vars: vars}}
+  defp carry_vars(_phase, current, exchange, {vars, owner, scopes}),
+    do: {current, with_var_owner(%{normalize_exchange(exchange) | vars: vars}, owner, scopes)}
+
+  defp with_var_owner(exchange, owner, scopes),
+    do: exchange |> Map.put(:var_owner, owner) |> Map.put(:var_scopes, scopes)
+
+  # The variables a handler left, with whose they are and the others'.
+  defp left_vars(frame),
+    do: {frame_vars(frame), Map.get(frame.ex, :var_owner), Map.get(frame.ex, :var_scopes) || %{}}
 
   defp handled(acc) do
     handlers = Enum.reverse(acc.handlers)
@@ -3724,6 +3743,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       |> Map.merge(%{handler?: true, budget_key: budget_key})
       |> Map.merge(handler_body_opts(handler, body_opts))
       |> put_current(phase, current)
+      |> enter_vars()
 
     {status, value, frame} = walk(on_error_nodes(handler, direction), frame)
     outcomes = Enum.reverse(frame.outcomes)
@@ -3750,7 +3770,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
             "#{value.type}: #{value.message}; the error goes on outward"
         )
 
-        {:error, with_cause(value, error), outcomes, frame_vars(frame)}
+        {:error, with_cause(value, error), outcomes, left_vars(frame)}
 
       :cont ->
         Logger.warning(
@@ -3759,7 +3779,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
             "#{inspect(error.step_id)}; the error goes on outward"
         )
 
-        {:error, error, outcomes, frame_vars(frame)}
+        {:error, error, outcomes, left_vars(frame)}
     end
   end
 
@@ -5676,6 +5696,52 @@ defmodule ReactiveProxy.Pipelines.Runner do
 
   defp put_frame_vars(exchange, _frame), do: exchange
 
+  # The variables of the frame's own pipeline (spec 063 S3): each pipeline
+  # has its own, so a pipeline reads only what its own steps wrote. The
+  # live map (`frame_vars/1`) belongs to `ex.var_owner`; entering another
+  # pipeline puts it away in `ex.var_scopes` and takes that pipeline's
+  # out. The values written to the wrappers' inner parameters
+  # (`Location.outer_key/0`) are not a pipeline's own: they stay on the
+  # live map, so the wrappers read them. A map no pipeline owns yet (one a
+  # caller of the runner put on the request) becomes the first one's,
+  # over what its scope already holds (the runner never stores one without
+  # an owner, but a scope given without one is kept, not dropped).
+  defp enter_vars(frame) do
+    to = pipeline_id(frame.pipeline)
+    from = Map.get(frame.ex, :var_owner)
+
+    if from == to do
+      frame
+    else
+      {outer, own} = frame |> frame_vars() |> Map.pop(Location.outer_key())
+      scopes = Map.get(frame.ex, :var_scopes) || %{}
+
+      {mine, scopes} =
+        if is_nil(from) do
+          {kept, scopes} = Map.pop(scopes, to, %{})
+          {Map.merge(kept, own), scopes}
+        else
+          scopes |> put_var_scope(from, own) |> Map.pop(to, %{})
+        end
+
+      frame
+      |> set_frame_vars(with_outer(mine, outer))
+      |> Map.update!(:ex, &(&1 |> Map.put(:var_scopes, scopes) |> Map.put(:var_owner, to)))
+    end
+  end
+
+  defp put_var_scope(scopes, _key, vars) when map_size(vars) == 0, do: scopes
+  defp put_var_scope(scopes, key, vars), do: Map.put(scopes, key, vars)
+
+  defp with_outer(vars, nil), do: vars
+  defp with_outer(vars, outer), do: Map.put(vars, Location.outer_key(), outer)
+
+  # The live variables, where `frame_vars/1` reads them.
+  defp set_frame_vars(%{phase: :request, msg: %{} = request} = frame, vars),
+    do: %{frame | msg: put_vars(request, vars)}
+
+  defp set_frame_vars(frame, vars), do: %{frame | ex: %{frame.ex | vars: vars}}
+
   # Only a step that says it uses the exchange (`exchange?/1`) gets the
   # view, so no other step pays for building it.
   defp with_view(context, %{exchange?: true}, view_fun),
@@ -6489,7 +6555,26 @@ defmodule ReactiveProxy.Pipelines.Runner do
       |> put_frame_path_params(%{})
       |> fresh_scope(entry?)
 
+    # The callee's variables are its own (spec 063 S3, V4, V5): a call
+    # starts with none, a later phase of the same call with what its
+    # earlier one left (kept under the call's scope), and the caller gets
+    # its own back after it.
+    {caller_outer, caller_vars} = frame |> frame_vars() |> Map.pop(Location.outer_key())
+    scopes = Map.get(sub.ex, :var_scopes) || %{}
+    callee_vars = if entry?, do: %{}, else: Map.get(scopes, sub.scope, %{})
+    sub = set_frame_vars(sub, with_outer(callee_vars, caller_outer))
+
     {status, value, sub} = walk_nodes(callee_nodes(callee, side), sub)
+
+    {callee_outer, callee_vars} = sub |> frame_vars() |> Map.pop(Location.outer_key())
+
+    sub =
+      sub
+      |> Map.update!(:ex, fn ex ->
+        scopes = Map.delete(Map.get(ex, :var_scopes) || %{}, sub.scope)
+        Map.put(ex, :var_scopes, put_var_scope(scopes, sub.scope, callee_vars))
+      end)
+      |> set_frame_vars(with_outer(caller_vars, callee_outer))
 
     calls = Enum.reverse(sub.outcomes)
 

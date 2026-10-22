@@ -298,16 +298,29 @@ defmodule ReactiveProxy.Pipelines.SharedErrorHandlingTest do
     defp call_shared,
       do: %{"plugin" => "call", "id" => "call-shared", "settings" => %{"pipeline_id" => "shared"}}
 
+    # The called pipeline's variables are its own (spec 063 S3): what it
+    # worked out comes back as its result, into the caller's `var`.
+    defp call_shared_into(var),
+      do:
+        put_in(call_shared(), ["settings", "targets"], [
+          %{"output" => "body", "to" => %{"in" => "vars", "name" => var}}
+        ])
+
+    defp return_var(var),
+      do: %{"plugin" => "return", "settings" => %{"value" => "${var.#{var}}"}}
+
     test "run in the body phase when the Call is first reached there", %{tenant: t} do
       cache(t, [
-        stored(t, "shared", %{implementation: [mark("from_shared", ~s("ran"))]})
+        stored(t, "shared", %{
+          implementation: [mark("from_shared", ~s("ran")), return_var("from_shared")]
+        })
       ])
 
       p =
         caller(t, %{
           on_receive: [
             body_step("size"),
-            choice([{[], [call_shared(), respond_from("from_shared")]}])
+            choice([{[], [call_shared_into("from_shared"), respond_from("from_shared")]}])
           ]
         })
 
@@ -326,13 +339,13 @@ defmodule ReactiveProxy.Pipelines.SharedErrorHandlingTest do
         }
       }
 
-      cache(t, [stored(t, "shared", %{implementation: [counting]})])
+      cache(t, [stored(t, "shared", %{implementation: [counting, return_var("count")]})])
 
-      p = caller(t, %{on_receive: [call_shared(), body_step("size")]})
+      p = caller(t, %{on_receive: [call_shared_into("count"), body_step("size")]})
       {head, body} = head_then_body(p, "{}")
 
-      assert head.exchange.vars["count"] == 1
-      assert body.exchange.vars["count"] == 1
+      assert head.exchange.vars["count"] in [1, "1"]
+      assert body.exchange.vars["count"] in [1, "1"]
     end
   end
 end

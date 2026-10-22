@@ -3,8 +3,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewOutputsMaskingTest do
   A variable a recorded step wrote from a masked response header (its
   summary's `header_vars`, `PreviewInputs`' `marks`) is masked as that
   header wherever the editor's preview shows it to a viewer who may not
-  see unmasked values: the Inputs block, the Outputs block's preview
-  column and its Recorded column.
+  see unmasked values: the Outputs block's Recorded column. The variable
+  is the pipeline's own (spec 063 S3): another pipeline's never shows.
   """
 
   # async: false — the LiveView process reads the application-wide settings
@@ -55,11 +55,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewOutputsMaskingTest do
 
     endpoint = create(tenant, 100, %{})
 
-    execution(tenant, exchange, wrapper, 0, [])
-
-    # The inner pipeline's Request step wrote the upstream's Authorization
+    # The pipeline's own Request step wrote the upstream's Authorization
     # header into `token`.
-    execution(tenant, exchange, endpoint, 1, [
+    execution(tenant, exchange, wrapper, 0, [
       %{
         "path" => "before/0",
         "outcome" => "applied",
@@ -67,6 +65,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewOutputsMaskingTest do
         "summary" => %{"header_vars" => %{"token" => "authorization"}}
       }
     ])
+
+    execution(tenant, exchange, endpoint, 1, [])
 
     update_tenant_and_sync(tenant, %{body_transformations_enabled: true})
 
@@ -107,12 +107,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewOutputsMaskingTest do
     })
   end
 
-  test "the header-derived variable is masked in Inputs and both Outputs columns", ctx do
+  test "the header-derived variable is masked in the Recorded column", ctx do
     user = MaskingFixtures.member(ctx.tenant, "log_viewer")
     {:ok, view, _html} = live(log_in_user(ctx.conn, user), "/pipelines/#{ctx.wrapper.id}/edit")
 
-    assert has_element?(view, "#pipeline-preview-input-inner-token")
-    assert has_element?(view, "#pipeline-preview-output-var-token [data-column='preview']", @mask)
+    refute has_element?(view, "#pipeline-preview-input-inner-token")
 
     assert has_element?(
              view,

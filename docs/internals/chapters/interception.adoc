@@ -1377,14 +1377,15 @@ to On error, from the failing pipeline outward; an upstream failure
 error's direction, in order, until one answers: a `:respond` ends it; a
 walk that ends `:cont` passes the same error on and is logged at warning
 ("On error of … did not answer"); one that fails passes its own error on
-with `cause` set, logged at error. Either way the next handler starts
-from the variables the last one ended with (`frame_vars/1`, carried by
-`carry_vars/4`): on the request in the request head phase, in the
-exchange after it. That is how an inner pipeline's On error hands an
-outer one what it worked out, as a variable or as an inner parameter,
-which lives among the variables under `@outer`; the frame's other
-state (the message it may have rewritten, its step outputs) is not
-carried. When none answers the last error fails
+with `cause` set, logged at error. Either way `carry_vars/4` hands the
+next handler the variables the last one ended with, with whose they are
+(`left_vars/1`): on the request in the request head phase, in the
+exchange after it. The next handler's frame puts them away and takes out
+its own pipeline's (`enter_vars/1`), so each handler reads its own
+pipeline's variables (spec 063 S3); what stays on the live map is the
+inner parameter values under `@outer`, which is how an inner pipeline's
+On error hands an outer one what it worked out. The frame's other state
+(the message it may have rewritten, its step outputs) is not carried. When none answers the last error fails
 the exchange closed. It returns `%{summary, outcomes_by_handler: [{pipeline_id,
 outcomes}], handlers: [pipeline_id], handled_by}`: `handlers` every
 pipeline whose On error ran, in order, `handled_by` the one that
@@ -2270,12 +2271,26 @@ target checks the location it names.
 
 The exchange is carried as follows:
 
-* In the request phase the variables ride on the request as
-  `:pipeline_vars` (absent while there are none), so `run_request/2`,
-  `Pipelines.Evaluator` and the compiled cascade pass them from step to
-  step and pipeline to pipeline unchanged. `Pipelines.Engine` counts the
-  key among its bookkeeping fields, so a request whose only change is a
-  variable is `:unchanged`.
+* Each pipeline has its own variables (spec 063 S3). In the request
+  phase the variables of the pipeline whose steps run ride on the
+  request as `:pipeline_vars` (absent while there are none), so
+  `run_request/2`, `Pipelines.Evaluator` and the compiled cascade pass
+  them from step to step; the request's `pipeline_state` holds whose they
+  are (`var_owner`) and the other pipelines' (`var_scopes`, by pipeline
+  id). Every frame enters its pipeline's scope (`enter_vars/1`, after
+  `new_frame/4` and the message): the live map goes away under its owner
+  and the frame's own comes out, in all four phases and in a catch or On
+  error, so a pipeline reads only what its own steps wrote. A map no
+  pipeline owns yet becomes the first one's. The values written to inner
+  parameters (`"@outer"`) are no pipeline's: they stay on the live map. A
+  call (`run_callee_flow/5`, and so Lua's `pipeline.call`) starts with
+  none, keeps its own under the call's scope for a later phase of the same
+  call, and gives the caller its own back; a handler that does not answer
+  hands the next one its owner with its variables (`carry_vars/4`), so
+  the next one takes out its own. The cap (`Location.max_vars/0`) counts
+  the live map, a pipeline's own. `Pipelines.Engine` counts the key among
+  its bookkeeping fields, so a request whose only change is a variable is
+  `:unchanged`.
 * `Runner.exchange/1` turns the request after the request phase into
   `%{vars, request, request_body: nil, response: nil, decisions, budgets,
   call_depth, error: nil, stop: nil, steps}`, the decisions, budgets and
@@ -5186,7 +5201,12 @@ latest snapshot before it, ordered by phase, then by `pipeline_order`
 `start` is the latest request-side snapshot of the pipelines before this
 one; `inner` is what the latest snapshot of the pipelines after it holds
 that differs from the latest request-side snapshot up to and including
-this one's own, so an edit to its own Before steps still shows. A
+this one's own, so an edit to its own Before steps still shows. Since a
+pipeline's variables are its own (spec 063 S3), no other pipeline's
+reach it: `PreviewInputs.load/5` leaves `start` empty and keeps in
+`inner` only the values written to the pipeline's inner parameters
+(below); what the pipelines around it give it comes as context instead
+(`:inputs`' `context`). A
 pipeline that did not run on the exchange is placed by its priority. A
 value the record redacted (`DataRedactor`) or cut (`StepVars.cut/1`) is
 listed and never put in. The editor reads them once with the exchange,

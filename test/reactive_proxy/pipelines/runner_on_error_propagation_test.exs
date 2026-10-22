@@ -157,7 +157,7 @@ defmodule ReactiveProxy.Pipelines.RunnerOnErrorPropagationTest do
              } = request.pipeline_result
     end
 
-    test "the outer On error reads the variables an inner one wrote without answering" do
+    test "the outer On error reads its own variables, not those an inner one wrote (spec 063 V6)" do
       a =
         pipeline("A", 10, %{
           flow: [continue()],
@@ -174,7 +174,7 @@ defmodule ReactiveProxy.Pipelines.RunnerOnErrorPropagationTest do
 
       {request, _applied} = quiet(fn -> cascade([a, b, c]) end)
 
-      assert %{answer: %{status: 404, body: "A own"}, handlers: ["B", "A"]} =
+      assert %{answer: %{status: 404, body: "A "}, handlers: ["B", "A"]} =
                request.pipeline_result
     end
 
@@ -253,7 +253,7 @@ defmodule ReactiveProxy.Pipelines.RunnerOnErrorPropagationTest do
       assert %{status: :error, handlers: ["A"], handled_by: nil} = Runner.stop(result.exchange)
     end
 
-    test "the outer On error reads the variables an inner one wrote without answering" do
+    test "the outer On error reads its own variables, not those an inner one wrote (spec 063 V6)" do
       a =
         pipeline("A", 10, %{
           flow: [continue()],
@@ -271,7 +271,7 @@ defmodule ReactiveProxy.Pipelines.RunnerOnErrorPropagationTest do
       result =
         quiet(fn -> Runner.run_response(applied, @response, Runner.exchange(request)) end)
 
-      assert %{status: 404, body: "A own"} = result.answer
+      assert %{status: 404, body: "A "} = result.answer
     end
 
     test "case 7: cause in the response phase" do

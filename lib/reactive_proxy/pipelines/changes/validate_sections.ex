@@ -38,8 +38,10 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
 
   A step reading a path parameter (`${path.<name>}`, the location
   `{"in": "path"}`) must name one the pipeline's template declares
-  (`FlowCheck.path_param_errors/2`); that is checked on a write that
-  changes the sections or the conditions.
+  (`FlowCheck.path_param_errors/2`), and a step reading a variable must
+  read one a step of the same pipeline writes (`FlowCheck.var_ref_errors/1`,
+  spec 063 S3: a pipeline's variables are its own); both are checked on a
+  write that changes the sections or the conditions.
 
   Only a write that changes a section or On error is checked, so a pipeline holding a
   step its plugin no longer accepts stays editable and can be disabled.
@@ -112,7 +114,9 @@ defmodule ReactiveProxy.Pipelines.Changes.ValidateSections do
 
     conditions = Ash.Changeset.get_attribute(changeset, :conditions)
 
-    case FlowCheck.path_param_errors(lists, conditions) do
+    # And a read of a variable no step of the pipeline writes (spec 063
+    # S3): a pipeline's variables are its own.
+    case FlowCheck.path_param_errors(lists, conditions) ++ FlowCheck.var_ref_errors(lists) do
       [] ->
         changeset
 

@@ -410,7 +410,7 @@ defmodule ReactiveProxy.Plugins.LocationTest do
 
       full = Map.new(1..Location.max_vars(), &{"v#{&1}", &1})
 
-      assert {:error, "an exchange holds at most 64 variables"} =
+      assert {:error, "a pipeline holds at most 64 variables"} =
                Location.write(var, 1, view(%{vars: full}))
 
       assert {:ok, _} =

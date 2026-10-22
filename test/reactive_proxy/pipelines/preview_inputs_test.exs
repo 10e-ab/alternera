@@ -1,9 +1,9 @@
 defmodule ReactiveProxy.Pipelines.PreviewInputsTest do
   @moduledoc """
-  `PreviewInputs`: the variables the other pipelines of a cascade gave one
-  pipeline, from the executions' recorded `vars`: what the outer ones'
-  request side set before it began, and what the inner ones added or
-  changed by the time the response came back through its Continue.
+  `PreviewInputs` on a cascade's recorded executions. A pipeline's
+  variables are its own (spec 063 S3, E9): no other pipeline's are
+  inputs. The values the pipelines inside a wrapper write to its inner
+  parameters are (`PreviewInputsWrapperParametersTest`).
   """
   use ExUnit.Case, async: true
 
@@ -19,8 +19,6 @@ defmodule ReactiveProxy.Pipelines.PreviewInputsTest do
 
   defp step(path, vars, extra \\ %{}),
     do: Map.merge(%{"path" => path, "outcome" => "applied", "vars" => vars}, extra)
-
-  defp names(list), do: Map.new(list, &{&1.name, &1.value})
 
   # request context (outer) → health (the one previewed) → GET /health (inner)
   defp cascade do
@@ -60,59 +58,22 @@ defmodule ReactiveProxy.Pipelines.PreviewInputsTest do
     ]
   end
 
-  test "start holds what the outer request side set; After steps of outer pipelines do not count" do
+  test "no other pipeline's variables are inputs, outer or inner (E9)" do
     inputs = PreviewInputs.of_executions(cascade(), "own", 50)
 
     assert inputs.ran?
-    assert names(inputs.start) == %{"request_id" => "r-1", "timestamp" => "t"}
+    assert inputs.start == []
+    assert inputs.inner == []
   end
 
-  test "inner holds only what the inner pipelines added or changed, not the pipeline's own writes" do
-    inputs = PreviewInputs.of_executions(cascade(), "own", 50)
-
-    assert names(inputs.inner) == %{"health" => [%{"name" => "Google API"}]}
-  end
-
-  test "an inner After step's later record counts, the outermost After does not" do
-    [outer, own, inner] = cascade()
-
-    late = step("after/0", %{"request_id" => "r-1", "health" => "late"}, %{"side" => "response"})
-    inner = update_in(inner, [:summary, "steps"], &(&1 ++ [late]))
-
-    inputs = PreviewInputs.of_executions([outer, own, inner], "own", 50)
-    assert names(inputs.inner) == %{"health" => "late"}
-  end
-
-  test "a pipeline that did not run on the exchange is placed by its priority" do
+  test "a pipeline that did not run on the exchange gets none either" do
     [outer, _own, inner] = cascade()
-    outer = %{outer | pipeline: %{priority: 10}}
-    inner = %{inner | pipeline: %{priority: 100}}
 
     inputs = PreviewInputs.of_executions([inner, outer], "absent", 50)
 
     refute inputs.ran?
-    assert names(inputs.start) == %{"request_id" => "r-1", "timestamp" => "t"}
-    assert Map.has_key?(names(inputs.inner), "health")
-  end
-
-  test "a pipeline whose priority changed since is placed as it would run today" do
-    # Recorded with the previewed pipeline innermost (it ran last); today
-    # its priority puts it between the two.
-    executions = [
-      execution("outer", 0, [step("before/0", %{"request_id" => "r-1"})], 10),
-      execution("inner", 1, [step("before/0", %{"request_id" => "r-1", "health" => "up"})], 100),
-      execution(
-        "own",
-        2,
-        [step("before/0", %{"request_id" => "r-1", "health" => "up", "path" => "/h"})],
-        400
-      )
-    ]
-
-    inputs = PreviewInputs.of_executions(executions, "own", 50)
-
-    assert names(inputs.start) == %{"request_id" => "r-1"}
-    assert names(inputs.inner) == %{"health" => "up"}
+    assert inputs.start == []
+    assert inputs.inner == []
   end
 
   test "no executions, no inputs" do

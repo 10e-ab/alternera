@@ -61,7 +61,7 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
      "The response body."},
     {"vars", %{in: :vars, name: "v"},
      %{"name" => "the variable: letters, digits and _, at most 64, not starting with a digit"},
-     "A variable of the exchange: set in one phase, read in a later one."},
+     "A variable of the pipeline: set in one phase, read in a later one by the steps of the same pipeline; each pipeline, and each call, has its own."},
     {"response_status", %{in: :response_status}, %{}, "The response status code."},
     {"error", %{in: :error, name: "type"},
      %{
@@ -75,7 +75,7 @@ defmodule ReactiveProxy.Pipelines.Catalogue do
        "key" => "optional: a header (any case) or a named output",
        "path" => "optional: a JSON dot path inside the output (`value.0.No`)"
      },
-     "What an earlier step of the same pipeline left (read only); a step that did not run reads as missing. Variables share a value between pipelines."},
+     "What an earlier step of the same pipeline left (read only); a step that did not run reads as missing. Context or a parameter shares a value between pipelines."},
     {"path", %{in: :path, name: "id"},
      %{"name" => "a parameter the pipeline's path template names: {id} in /orders/{id}"},
      "A parameter of the pipeline's path template, percent-decoded (read only)."},
