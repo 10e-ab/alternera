@@ -185,5 +185,12 @@ own fuzzer container, because its report is only written after the LAST case —
 blip mid-run would otherwise discard everything. A failed slice is named in the log
 and can be re-run alone with `--cases`.
 
+**macOS with Colima** runs every suite but `http-garden-forward` unchanged:
+`colima start` (after `colima stop` the CLI falls back to the `default`
+context and the doctor reports the daemon unreachable), and
+`host.docker.internal` resolves to Lima's `192.168.5.2`. The forward garden
+needs the proxy to dial a docker bridge address, which macOS cannot route
+to: run it on Linux. See "On macOS with Colima" in `docs/CONFORMANCE_TESTING.md`.
+
 Reports: `conformance/reports/conformance_<suite>_<ts>.*`. From the UI:
 Observatory → Conformance tab. Full runbook: `docs/CONFORMANCE_TESTING.md`.
