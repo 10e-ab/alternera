@@ -95,6 +95,7 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
   alias ReactiveProxy.Conformance.HttpGardenReport
   alias ReactiveProxy.Conformance.LoopbackRelay
   alias ReactiveProxy.Conformance.Waivers
+  alias ReactiveProxy.Proxy.SsrfAllowlist
 
   require Logger
 
@@ -1017,7 +1018,8 @@ defmodule ReactiveProxy.Conformance.HttpGardenRunner do
            "(a containerised proxy copies the host's file at creation — recreate it after " <>
            "an edit) and " <>
            "`#{HttpGardenCorpus.host()}` in the SSRF allowlist " <>
-           "(config ssrf_connect_allowlist / SSRF_CONNECT_ALLOWLIST, then restart the proxy)"}
+           "(config ssrf_connect_allowlist / SSRF_CONNECT_ALLOWLIST, then restart the proxy)." <>
+           SsrfAllowlist.admin_hint(HttpGardenCorpus.host())}
 
       true ->
         {:error, "unexpected answer to the canary: #{inspect(String.slice(response, 0, 120))}"}

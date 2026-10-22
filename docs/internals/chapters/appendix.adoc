@@ -114,6 +114,11 @@ install with no saved row has email disabled, and the feature sits behind the
 `:multi_user` licensing gate. `ReactiveProxy.Email` is the only place outbound
 mail is actually sent from.
 
+`SSRF_CONNECT_ALLOWLIST` is the one source of the SSRF allowlist that every
+edition reads. With the `:multi_user` gate, Admin → System adds hosts to it
+(the same row's `ssrf_allowlist`, applied without a restart); it cannot
+remove one.
+
 === Module map
 
 Where to look under `lib/reactive_proxy/`, by chapter.

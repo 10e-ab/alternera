@@ -3,9 +3,13 @@ defmodule ReactiveProxyWeb.Components.BlockedAddressNoteTest do
   The fix-it note under an exchange or an inbound connection the SSRF guard
   refused: shown for `:refused_address` and `"ssrf_blocked"` only, naming
   the host to allow, with the allowlist and the `SSRF_CONNECT_ALLOWLIST`
-  line for the operator and neither for anyone else.
+  line for the operator and neither for anyone else. With the `:multi_user`
+  gate on, the operator's first fix is the Admin → System card and the line
+  (built from the configured list alone) is the alternative.
 
-  `async: false`: the tests set the `:ssrf_connect_allowlist` app env.
+  `async: false`: the tests set the `:ssrf_connect_allowlist` app env and
+  the VM-global saved-allowlist snapshot. The gate is off unless a test
+  turns it on (`put_test_override/2`, scoped to the test process).
   """
   use ReactiveProxy.DataCase, async: false
 
@@ -13,8 +17,10 @@ defmodule ReactiveProxyWeb.Components.BlockedAddressNoteTest do
   import ReactiveProxy.TestHelpers
   import ReactiveProxy.ReverseProxyTestHelpers, only: [create_reverse_site!: 2]
 
+  alias ReactiveProxy.Licensing
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.InboundConnection
+  alias ReactiveProxy.Proxy.SsrfAllowlist
   alias ReactiveProxyWeb.Components.BlockedAddressNote
   alias ReactiveProxyWeb.Components.ConnectionComponents
   alias ReactiveProxyWeb.Components.HttpExchangeComponents
@@ -22,8 +28,11 @@ defmodule ReactiveProxyWeb.Components.BlockedAddressNoteTest do
   setup do
     previous = Application.fetch_env(:reactive_proxy, :ssrf_connect_allowlist)
     Application.put_env(:reactive_proxy, :ssrf_connect_allowlist, ["localhost", "127.0.0.1"])
+    Licensing.put_test_override(:features, %{multi_user: false})
 
     on_exit(fn ->
+      SsrfAllowlist.clear_saved()
+
       case previous do
         {:ok, value} -> Application.put_env(:reactive_proxy, :ssrf_connect_allowlist, value)
         :error -> Application.delete_env(:reactive_proxy, :ssrf_connect_allowlist)
@@ -128,6 +137,65 @@ defmodule ReactiveProxyWeb.Components.BlockedAddressNoteTest do
       doc = note(refused(%{url: "http://localhost:4000/"}), true)
 
       assert text(doc, "#note-allowed") =~ "before it was added"
+      refute has?(doc, "#note-env")
+    end
+  end
+
+  describe "the operator, without the multi_user gate" do
+    test "gets no card link, and a saved list neither counts nor reaches the line" do
+      SsrfAllowlist.put_saved(["saved.lan"])
+      doc = note(refused(), true)
+
+      refute has?(doc, "#note-card")
+      refute text(doc, "#note-allowlist") =~ "saved.lan"
+
+      assert String.trim(text(doc, "#note-env")) ==
+               "SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,internal.example"
+    end
+  end
+
+  describe "the operator, with the multi_user gate" do
+    setup do
+      Licensing.put_test_override(:features, %{multi_user: true})
+      SsrfAllowlist.put_saved(["saved.lan"])
+      :ok
+    end
+
+    test "is pointed at the System card first, with the line as the alternative" do
+      doc = note(refused(), true)
+
+      assert text(doc, "#note-card") =~ "internal.example"
+      assert text(doc, "#note-card") =~ "applies at once"
+
+      assert doc |> LazyHTML.query("#note-card-link") |> LazyHTML.attribute("href") ==
+               ["/admin?admin_tab=system#system-ssrf-allowlist-card"]
+
+      assert text(doc, "#note") =~ "restart"
+      assert has?(doc, "#note-env")
+    end
+
+    test "the allowlist shown is the effective one, the line the configured one" do
+      doc = note(refused(), true)
+
+      assert text(doc, "#note-allowlist") =~ "localhost,127.0.0.1,saved.lan"
+
+      assert String.trim(text(doc, "#note-env")) ==
+               "SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,internal.example"
+    end
+
+    test "a host on the saved list counts as already allowed" do
+      doc = note(refused(%{url: "http://saved.lan/x"}), true)
+
+      assert text(doc, "#note-allowed") =~ "before it was added"
+      refute has?(doc, "#note-card")
+      refute has?(doc, "#note-env")
+    end
+
+    test "everyone else still gets neither the card nor the line" do
+      doc = note(refused(), false)
+
+      assert has?(doc, "#note-ask")
+      refute has?(doc, "#note-card")
       refute has?(doc, "#note-env")
     end
   end

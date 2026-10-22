@@ -7,9 +7,24 @@ defmodule ReactiveProxyWeb.Components.BlockedAddressNote do
   to agree with `docs/user/blocked-upstream-addresses.md`.
 
   It names the host that would need allowing and speaks to two readers. The
-  installation's operator (`operator?/1`) sees the current allowlist and the
-  `SSRF_CONNECT_ALLOWLIST` line that adds the host; everyone else is told
-  that whoever runs the installation has to allow it, and sees neither.
+  installation's operator (`operator?/1`) sees the current allowlist and how
+  to add the host; everyone else is told that whoever runs the installation
+  has to allow it, and sees neither.
+
+  Whether the host is already allowed is read from the effective list
+  (`SsrfProtection.allowlist/0`: the configured hosts plus, while the
+  `:multi_user` gate counts it, the list saved on Admin → System). How to
+  add it depends on that gate (`SsrfAllowlist.saved_counts?/0`):
+
+    * counted: the first fix is the **Allowed upstream addresses** card on
+      Admin → System, linked, which applies at once; the
+      `SSRF_CONNECT_ALLOWLIST` line follows as the alternative that needs
+      a restart;
+    * not counted: the `SSRF_CONNECT_ALLOWLIST` line and a restart only.
+
+  The line is built from the configured list (`SsrfAllowlist.configured/0`),
+  never the effective one: it replaces the variable, and putting the saved
+  hosts into it would copy them into the environment.
 
   The note renders inside LiveView stream rows (the monitor's and Search's
   expanded rows), so its icon is a literal span rather than `<.icon>`
@@ -22,6 +37,7 @@ defmodule ReactiveProxyWeb.Components.BlockedAddressNote do
   require Logger
 
   alias ReactiveProxy.Proxy.ReverseSite
+  alias ReactiveProxy.Proxy.SsrfAllowlist
   alias ReactiveProxy.Proxy.SsrfProtection
   alias ReactiveProxyWeb.UserDocs.Help
 
@@ -52,7 +68,8 @@ defmodule ReactiveProxyWeb.Components.BlockedAddressNote do
   Whether the viewer runs the installation: the `is_super_admin` flag
   alone, without a licensing check, as `ReactiveProxyWeb.Plugs.RequireOperator`
   reads it. Allowing a host means editing the proxy's environment and
-  restarting it, which is the operator's job on every tier.
+  restarting it, or, while the `:multi_user` gate is on, the card on
+  Admin → System; either is the operator's job on every tier.
   """
   @spec operator?(map() | nil) :: boolean()
   def operator?(%{is_super_admin: true}), do: true
@@ -197,7 +214,8 @@ defmodule ReactiveProxyWeb.Components.BlockedAddressNote do
       assigns
       |> assign(:allowlist, allowlist)
       |> assign(:allowed, assigns.host != nil and assigns.host in allowlist)
-      |> assign(:env_line, env_line(allowlist, assigns.host))
+      |> assign(:card, SsrfAllowlist.saved_counts?())
+      |> assign(:env_line, env_line(SsrfAllowlist.configured(), assigns.host))
       |> assign(:docs_path, Help.path(:blocked_upstream_addresses))
 
     ~H"""
@@ -246,8 +264,27 @@ defmodule ReactiveProxyWeb.Components.BlockedAddressNote do
                 <code class="font-mono break-all">{Enum.join(@allowlist, ",")}</code>
               <% end %>
             </p>
+            <p :if={@card} id={"#{@id}-card"}>
+              <%= if @host do %>
+                Add <code class="font-mono">{@host}</code> under
+              <% else %>
+                Add the host it was going to under
+              <% end %>
+              <.link
+                navigate="/admin?admin_tab=system#system-ssrf-allowlist-card"
+                id={"#{@id}-card-link"}
+                class="font-medium text-blue-600 dark:text-blue-400 hover:underline"
+              >
+                Allowed upstream addresses
+              </.link>
+              on Admin → System; it applies at once.
+            </p>
             <%= if @env_line do %>
-              <p>Set this in the proxy's environment and restart the proxy:</p>
+              <p>
+                {if @card,
+                  do: "Or set this in the proxy's environment and restart the proxy:",
+                  else: "Set this in the proxy's environment and restart the proxy:"}
+              </p>
               <code
                 id={"#{@id}-env"}
                 class="block font-mono break-all select-all rounded bg-gray-100 dark:bg-gray-800 px-2 py-1 text-gray-900 dark:text-gray-100"
@@ -256,7 +293,7 @@ defmodule ReactiveProxyWeb.Components.BlockedAddressNote do
               </code>
             <% else %>
               <p>
-                Add the host it was going to, separated by a comma, to the
+                {if @card, do: "Or add", else: "Add"} the host it was going to, separated by a comma, to the
                 <code class="font-mono">{env_var()}</code>
                 environment variable and restart the proxy.
               </p>
@@ -280,8 +317,8 @@ defmodule ReactiveProxyWeb.Components.BlockedAddressNote do
   end
 
   @doc """
-  The `SSRF_CONNECT_ALLOWLIST=…` line that adds `host` to `allowlist`;
-  nil without a host.
+  The `SSRF_CONNECT_ALLOWLIST=…` line that adds `host` to `allowlist`, the
+  configured list (`SsrfAllowlist.configured/0`); nil without a host.
   """
   @spec env_line([String.t()], String.t() | nil) :: String.t() | nil
   def env_line(_allowlist, nil), do: nil

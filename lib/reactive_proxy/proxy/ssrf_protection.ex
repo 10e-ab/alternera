@@ -37,15 +37,18 @@ defmodule ReactiveProxy.Proxy.SsrfProtection do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.SsrfAllowlist
+
   @doc """
-  The hosts exempt from the address check: `config :reactive_proxy,
-  :ssrf_connect_allowlist`, which `SSRF_CONNECT_ALLOWLIST` replaces at boot
-  (`config/runtime.exs`). Read on every call, so a test's `put_env` takes
-  effect at once. Every caller that dials or checks a target passes this as
-  `:allowlist`; the monitor's note on a refused address quotes it.
+  The hosts exempt from the address check: the configured list
+  (`:ssrf_connect_allowlist`, `SSRF_CONNECT_ALLOWLIST`) and, while the
+  `:multi_user` licensing gate is on, the list saved on Admin → System
+  (`ReactiveProxy.Proxy.SsrfAllowlist.effective/0`). No database read: the
+  saved list is a `:persistent_term` snapshot. Every caller that dials or
+  checks a target passes this as `:allowlist`.
   """
   @spec allowlist() :: [String.t()]
-  def allowlist, do: Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+  def allowlist, do: SsrfAllowlist.effective()
 
   @typedoc """
   What a caller hands to `:gen_tcp.connect/4` as the address: an address

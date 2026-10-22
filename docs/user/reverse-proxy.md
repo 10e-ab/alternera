@@ -108,13 +108,18 @@ The **Upstream Host** is checked like a forward-proxy target. A name or
 address in public address space needs nothing. A loopback, private or
 otherwise reserved address is refused unless whoever runs the
 installation has allow-listed that host (`SSRF_CONNECT_ALLOWLIST`, a
-comma-separated list of the exact host strings, read at boot). A
+comma-separated list of the exact host strings, read at boot, or, with
+`multi_user`, the
+[**Allowed upstream addresses**](admin-users-and-tenants.md#allowed-upstream-addresses)
+card on Admin → System, which applies at once). A
 link-local address, the cloud metadata address `169.254.169.254`
 included, is always refused, allow-listed or not.
 
 An upstream written as an address is checked when the site is saved:
 "is a loopback, private or reserved address; the operator of this
-installation has to allow it (SSRF_CONNECT_ALLOWLIST)", or "is a
+installation has to allow it (SSRF_CONNECT_ALLOWLIST)" (with "Admin →
+System, or" before the variable when the installation has `multi_user`),
+or "is a
 link-local or metadata address; a site cannot front it". A name is
 checked each time the proxy connects to it, against the addresses it
 resolves to at that moment, and a refused connection answers `502` with
@@ -128,7 +133,7 @@ be edited, enabled and disabled, but its requests get that `502` until
 the host is allow-listed. An installation that fronts a service on the
 proxy's own host or on a private network therefore sets
 `SSRF_CONNECT_ALLOWLIST` to those upstream hosts, written exactly as the
-sites have them, and restarts.
+sites have them, and restarts, or adds them on Admin → System.
 
 #### A site with no upstream
 

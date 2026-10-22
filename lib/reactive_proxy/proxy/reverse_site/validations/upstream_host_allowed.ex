@@ -2,7 +2,8 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Validations.UpstreamHostAllowed do
   @moduledoc """
   Refuses a site whose `upstream_host` is an address the reverse door would
   refuse to dial: loopback, private or reserved space unless the operator
-  allowlisted it (`SSRF_CONNECT_ALLOWLIST`), and link-local or the metadata
+  allowlisted it (`SSRF_CONNECT_ALLOWLIST`, or Admin → System while the
+  `:multi_user` gate is on), and link-local or the metadata
   address always. The dial enforces the same rule on every request; checking
   it here is so the admin learns it when saving, not from a failed request.
 
@@ -18,10 +19,10 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Validations.UpstreamHostAllowed do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.SsrfAllowlist
   alias ReactiveProxy.Proxy.SsrfProtection
 
   @link_local "is a link-local or metadata address; a site cannot front it"
-  @refused "is a loopback, private or reserved address; the operator of this installation has to allow it (SSRF_CONNECT_ALLOWLIST)"
 
   @impl true
   def validate(changeset, _opts, _context) do
@@ -53,5 +54,9 @@ defmodule ReactiveProxy.Proxy.ReverseSite.Validations.UpstreamHostAllowed do
   defp checked?(changeset), do: Ash.Changeset.changing_attribute?(changeset, :upstream_host)
 
   defp message(reason) when reason in [:metadata_service, :link_local], do: @link_local
-  defp message(_reason), do: @refused
+
+  defp message(_reason) do
+    "is a loopback, private or reserved address; the operator of this installation has " <>
+      "to allow it (#{SsrfAllowlist.where_to_allow()})"
+  end
 end

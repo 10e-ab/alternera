@@ -67,7 +67,10 @@ exchange with the outcome **proxy refused** and the reason **refused
 address** (see [the HTTP tab](recording.md#the-http-tab)), and the
 exchange's details carry a note naming the host that would need
 allowing. A super admin's note also shows the installation's current
-allowlist and the line that adds the host to it; everyone else's says to
+allowlist and how to add the host to it: on an installation licensed for
+`multi_user`, the **Allowed upstream addresses** card on Admin → System
+first, which applies at once, and otherwise the
+`SSRF_CONNECT_ALLOWLIST` line and a restart. Everyone else's note says to
 ask whoever runs the installation. A tunnel refused on the TLS front door
 also closes its connection on the
 [**Connections**](app:/monitor?monitor_tab=connections) tab with the
@@ -84,10 +87,18 @@ and restarts the proxy:
 SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,app.internal.example.com
 ```
 
+On an installation licensed for `multi_user`, a super admin can also add
+hosts on the [**System**](app:/admin?admin_tab=system) tab of the Admin
+Panel, under the **Allowed upstream addresses** card, without a restart:
+the card applies them at once on every instance and lists the
+environment's hosts beside them, as described under
+[allowed upstream addresses](admin-users-and-tenants.md#allowed-upstream-addresses).
+
 An entry is compared with the host exactly as the request or the site
 writes it, before any lookup: `app.internal.example.com` does not allow
 `10.0.0.7`, even when the name resolves there, and the comparison is
-case-sensitive. Development and test builds start with
+case-sensitive. The card on Admin → System saves hosts in lowercase, the
+way clients write them. Development and test builds start with
 `localhost,127.0.0.1`; a release starts with an empty list.
 
 What an entry allows depends on which way the traffic flows:

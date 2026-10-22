@@ -177,6 +177,10 @@ defmodule ReactiveProxy.Application do
       # since a job left available across a restart would otherwise run
       # its licence checks against an empty term.
       ReactiveProxy.Licensing.Loader,
+      # The SSRF allowlist saved on Admin → System, snapshotted for the dial
+      # path. After the licence loader, which has waited for the database,
+      # and ahead of the proxy listeners, so the first dial sees it.
+      ReactiveProxy.Proxy.SsrfAllowlist.Loader,
       {Oban, Application.fetch_env!(:reactive_proxy, Oban)},
       {DNSCluster, query: Application.get_env(:reactive_proxy, :dns_cluster_query) || :ignore},
       # Registry to track LiveView pause states

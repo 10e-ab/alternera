@@ -353,6 +353,141 @@
   </div>
 
   <div
+    :if={@multi_user?}
+    id="system-ssrf-allowlist-card"
+    data-palette-section="Allowed upstream addresses"
+    class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg overflow-hidden"
+  >
+    <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+      <h2 class="text-lg font-semibold text-gray-900 dark:text-white flex items-center gap-2">
+        Allowed upstream addresses <.help_link topic={:admin_system_ssrf_allowlist} />
+      </h2>
+    </div>
+
+    <div class="px-6 py-4 text-sm text-gray-700 dark:text-gray-300 space-y-4">
+      <p id="system-ssrf-allowlist-intro" class="max-w-2xl">
+        The proxy refuses to connect to an address on its own host, on a private network or at a
+        cloud metadata service unless the host is allowed here.
+        <.link
+          navigate={Help.path(:blocked_upstream_addresses)}
+          id="system-ssrf-allowlist-docs"
+          class="font-medium text-blue-600 dark:text-blue-400 hover:underline"
+        >
+          Why the proxy refuses these addresses
+        </.link>
+      </p>
+
+      <div id="system-ssrf-allowlist-configured" class="max-w-2xl space-y-1">
+        <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
+          From the environment
+        </h3>
+        <p id="system-ssrf-allowlist-source" class="text-xs text-gray-500 dark:text-gray-300">
+          <%= if @ssrf_source == :env do %>
+            From <code class="font-mono">SSRF_CONNECT_ALLOWLIST</code>.
+          <% else %>
+            From the proxy's configuration (<code class="font-mono">SSRF_CONNECT_ALLOWLIST</code>
+            is not set).
+          <% end %>
+          These change only by editing that and restarting the proxy.
+        </p>
+        <%= if @ssrf_configured == [] do %>
+          <p id="system-ssrf-allowlist-configured-empty" class="text-gray-500 dark:text-gray-400">
+            None.
+          </p>
+        <% else %>
+          <ul id="system-ssrf-allowlist-configured-hosts" class="flex flex-wrap gap-1.5">
+            <li :for={host <- @ssrf_configured}>
+              <code class="font-mono text-xs rounded bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 text-gray-900 dark:text-gray-100">
+                {host}
+              </code>
+            </li>
+          </ul>
+        <% end %>
+      </div>
+
+      <.form
+        for={@ssrf_form}
+        id="ssrf-allowlist-form"
+        phx-change="validate_ssrf_allowlist"
+        phx-submit="save_ssrf_allowlist"
+        phx-target={@myself}
+        class="space-y-3 max-w-2xl"
+      >
+        <h3 class="text-sm font-semibold text-gray-900 dark:text-white">Added here</h3>
+
+        <.callout
+          :if={@ssrf_read_error?}
+          id="system-ssrf-allowlist-read-error"
+          kind={:error}
+          size={:sm}
+        >
+          The saved list could not be read. The field shows the list this instance last loaded;
+          saving replaces the stored one.
+        </.callout>
+
+        <%!-- The project's own input, as the Email card's fields are. --%>
+        <.reactive_input
+          id="system-ssrf-allowlist-hosts"
+          name={@ssrf_form[:hosts].name}
+          label="Hosts"
+          type="textarea"
+          rows={5}
+          value={@ssrf_form[:hosts].value}
+          placeholder="mule.local\n10.0.0.7"
+          help="One host name or IP address per line, or separated by commas, without a scheme, port or path."
+          class="font-mono"
+          autocomplete="off"
+        />
+
+        <ul
+          :if={@ssrf_errors != []}
+          id="ssrf-allowlist-errors"
+          class="text-sm text-red-600 dark:text-red-400 space-y-0.5"
+        >
+          <li :for={{entry, message} <- @ssrf_errors}>
+            <code :if={entry != ""} class="font-mono">{entry}</code> {message}
+          </li>
+        </ul>
+
+        <p
+          :if={@ssrf_in_env != []}
+          id="ssrf-allowlist-in-env"
+          class="text-xs text-gray-500 dark:text-gray-300"
+        >
+          Already allowed by the environment:
+          <%= for host <- @ssrf_in_env do %>
+            <code class="font-mono">{host}</code>
+          <% end %>
+        </p>
+
+        <p
+          id="system-ssrf-allowlist-metadata-note"
+          class="text-xs text-gray-500 dark:text-gray-300"
+        >
+          A link-local or cloud metadata address, such as <code class="font-mono">169.254.169.254</code>, is never allowed.
+        </p>
+
+        <div
+          data-palette-section="Actions"
+          class="flex flex-wrap items-center gap-2 border-t border-gray-200 dark:border-gray-700 pt-4"
+        >
+          <.reactive_button
+            id="system-ssrf-allowlist-save"
+            type="submit"
+            variant="primary"
+            size="sm"
+          >
+            Save
+          </.reactive_button>
+          <span class="text-xs text-gray-500 dark:text-gray-400">
+            Applies at once on every instance, without a restart.
+          </span>
+        </div>
+      </.form>
+    </div>
+  </div>
+
+  <div
     id="system-assistant-card"
     data-palette-section="Assistant"
     class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 shadow-sm rounded-lg overflow-hidden"
