@@ -30,8 +30,13 @@ defmodule ReactiveProxy.Search.Fields.OutboundConnection do
     "alpn_protocol" => :alpn_protocol,
     "close_reason" => :close_reason,
     "goaway_error_code" => :goaway_error_code,
-    "server_cert_subject" => :server_cert_subject
+    "server_cert_subject" => :server_cert_subject,
+    "server_cert_issuer" => :server_cert_issuer,
+    "cipher_suite" => :cipher_suite,
+    "instance_id" => :instance_id
   }
+
+  @count_fields ~w(connection_reuse_count tcp_connect_duration_us max_concurrent_streams)
 
   @supported_fields %{
                       "id" => %{
@@ -97,6 +102,31 @@ defmodule ReactiveProxy.Search.Fields.OutboundConnection do
                         operators: [:eq],
                         values: ["true", "false"],
                         label: "TLS Session Resumed"
+                      },
+                      "server_cert_issuer" => %{
+                        type: :string,
+                        operators: [:contains, :not_contains, :eq, :not_eq],
+                        label: "Server Cert Issuer"
+                      },
+                      "cipher_suite" => %{
+                        type: :string,
+                        operators: [:eq, :not_eq, :contains, :not_contains],
+                        label: "Cipher Suite"
+                      },
+                      "tcp_connect_duration_us" => %{
+                        type: :integer,
+                        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+                        label: "TCP Connect Time (µs)"
+                      },
+                      "max_concurrent_streams" => %{
+                        type: :integer,
+                        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+                        label: "Max Streams"
+                      },
+                      "instance_id" => %{
+                        type: :string,
+                        operators: [:eq, :not_eq, :contains, :not_contains],
+                        label: "Instance"
                       }
                     }
                     |> Map.merge(ConnectionOps.counter_fields())
@@ -144,8 +174,8 @@ defmodule ReactiveProxy.Search.Fields.OutboundConnection do
   def apply_condition(query, "tls_session_resumed", operator, value, negate),
     do: FieldOps.apply_boolean_field(query, :tls_session_resumed, operator, value, negate)
 
-  def apply_condition(query, "connection_reuse_count", operator, value, _negate),
-    do: FieldOps.apply_numeric_comparison(query, :connection_reuse_count, operator, value)
+  def apply_condition(query, field, operator, value, _negate) when field in @count_fields,
+    do: FieldOps.apply_numeric_comparison(query, String.to_existing_atom(field), operator, value)
 
   def apply_condition(query, field, operator, value, _negate) do
     if ConnectionOps.counter_field?(field) do

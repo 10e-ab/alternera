@@ -70,6 +70,11 @@ defmodule ReactiveProxy.Search.Fields.CertificateError do
       type: :string,
       operators: [:eq, :not_eq, :contains, :not_contains],
       label: "HTTP Exchange ID"
+    },
+    "instance_id" => %{
+      type: :string,
+      operators: [:eq, :not_eq, :contains, :not_contains],
+      label: "Instance"
     }
   }
 
@@ -92,8 +97,16 @@ defmodule ReactiveProxy.Search.Fields.CertificateError do
       do:
         FieldOps.apply_uuid_field(query, String.to_existing_atom(field), operator, value, negate)
 
-  def apply_condition(query, "host", operator, value, negate),
-    do: FieldOps.apply_string_field(query, :host, operator, value, negate)
+  def apply_condition(query, field, operator, value, negate)
+      when field in ["host", "instance_id"],
+      do:
+        FieldOps.apply_string_field(
+          query,
+          String.to_existing_atom(field),
+          operator,
+          value,
+          negate
+        )
 
   def apply_condition(query, "error_message", operator, value, negate),
     do: FieldOps.apply_string_field(query, :error_message, operator, value, negate)

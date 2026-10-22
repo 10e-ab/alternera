@@ -115,9 +115,12 @@ contain on the path; equals and not equals on the whole stored URL),
 not equals), **Upstream Port** and **Close Code** (equals, not equals,
 in, not in, greater/less than or equal), **Protocol** (`ws` or `wss`),
 **Status** (`connecting`, `connected` or `closed`; equals, not equals,
-in, not in), **Close Reason** (contains, does not contain) and
-**Messages Sent**, **Messages Received**, **Bytes Sent** and **Bytes
-Received** (equals, not equals, greater/less than or equal). A negated
+in, not in), **Close Reason** (contains, does not contain),
+**Recording Stopped Reason** and **Instance** (contains, does not
+contain, equals, not equals), **Client Port** (equals, not equals, in,
+not in, greater/less than or equal) and **Messages Sent**, **Messages
+Received**, **Bytes Sent**, **Bytes Received** and **Recording Skipped**
+(equals, not equals, greater/less than or equal). A negated
 condition on the close code or the close reason keeps the sessions that
 have none, which are the ones still open.
 
@@ -159,8 +162,11 @@ Advanced search offers **Message ID** and **Session ID** (contains, does
 not contain, equals, not equals), **URL** (contains and does not contain
 on the path; equals and not equals on the whole stored URL), **Payload**
 (contains, does not contain), **Direction** and **Type** (equals, not
-equals, in, not in) and **Payload Size** (equals, not equals,
-greater/less than or equal, in whole bytes). Saved searches of this type
+equals, in, not in), **Payload Size** (equals, not equals,
+greater/less than or equal, in whole bytes), **Opcode** (equals, not
+equals, in, not in: `1` text, `2` binary, `8` close, `9` ping, `10`
+pong) and **Truncated**, **Masked**, **Compressed** and **Fragmented**
+(true or false). Saved searches of this type
 are listed only while this type is selected, and a saved search of the
 other type cannot be loaded here.
 
@@ -203,16 +209,19 @@ carry) and **Time Range**. The proxy user is an advanced condition
 here, not a select.
 
 Advanced search offers **Target Host**, **Client IP**, **SNI Hostname**,
-**TLS Version**, **ALPN Protocol**, **Close Initiator** and **Auth
-Method** (contains, does not contain, equals, not equals), **Close
-Reason** (the same four on the raw reason), **Connection UUID** and
-**Proxy User ID** (the same four), **Connection ID** (equals, not
-equals), **Target Port** (equals, not equals, in, not in, greater/less
-than or equal), **Type** (the stored names `http`, `https`, `http2`,
+**TLS Version**, **ALPN Protocol**, **Cipher Suite**, **Client Cert
+Fingerprint**, **GOAWAY Error**, **Close Initiator**, **Auth Method**
+and **Instance** (contains, does not contain, equals, not equals),
+**Close Reason** (the same four on the raw reason), **Connection UUID**
+and **Proxy User ID** (the same four), **Connection ID** (equals, not
+equals), **Target Port**, **Client Port** and **Local Port** (equals,
+not equals, in, not in, greater/less than or equal), **Type** (the stored names `http`, `https`, `http2`,
 `websocket` and `passthrough`; equals, not equals, in, not in),
-**Status** (`open` or `closed`), **TLS To Proxy** (true or false) and
-**Requests**, **Bytes Sent** and **Bytes Received** (equals, not equals,
-greater/less than or equal). A negated condition keeps the rows the
+**Status** (`open` or `closed`), **TLS To Proxy** and **TLS Session
+Resumed** (true or false) and **Requests**, **Bytes Sent**, **Bytes
+Received**, **First Request After (ms)**, **Idle At Close (ms)** and
+**Streams Refused** (equals, not equals, greater/less than or equal; an
+empty value matches none of them). A negated condition keeps the rows the
 field is empty on: "close reason does not contain idle" lists the
 connections still open.
 
@@ -239,13 +248,17 @@ The simple form has **Host** and **Close Reason** (text, `|` for
 alternatives), **Pool** (**HTTP/1**, **HTTP/2**, **Streaming H1** or
 **Streaming H2**), **Status**, **Connection ID** (a full UUID; outbound
 rows have no numeric id) and **Time Range**. Advanced search offers
-**Host**, **TLS Version**, **ALPN Protocol**, **Server Cert Subject**,
-**GOAWAY Error**, **Close Reason** and **Connection ID** (contains, does
-not contain, equals, not equals), **Port** (equals, not equals, in, not
+**Host**, **TLS Version**, **ALPN Protocol**, **Cipher Suite**,
+**Server Cert Subject**, **Server Cert Issuer**, **GOAWAY Error**,
+**Close Reason**, **Connection ID** and **Instance** (contains, does not
+contain, equals, not equals), **Port** (equals, not equals, in, not
 in, greater/less than or equal), **Pool** (`http1`, `http2`,
 `streaming_h1_pool`, `streaming_h2_holder`; equals, not equals, in, not
 in), **Type** (`http` or `https`), **Status**, **TLS Session Resumed**
-and **Reuse Count**, **Requests**, **Bytes Sent** and **Bytes Received**.
+and **Reuse Count**, **TCP Connect Time (µs)**, **Max Streams**,
+**Requests**, **Bytes Sent** and **Bytes Received** (equals, not equals,
+greater/less than or equal; the connect time in whole microseconds, as
+stored).
 The graphs are the inbound ones; the tree's levels are **host** and
 **pool** (the default), **status** and **close reason**, and its rows
 sort by **Time**, **Host**, **Pool**, **Status** or **Bytes**.
@@ -274,8 +287,9 @@ equals), **Error Message** (contains, does not contain), **Port**
 (equals, not equals, in, not in, greater/less than or equal), **Direction**
 and **Error Type** (equals, not equals, in, not in; the values are the
 stored names, such as `upstream`, `client_handshake`, `unknown_ca` or
-`alert_bad_certificate`) and **Error ID**, **Inbound Conn ID** and
-**HTTP Exchange ID** (equals, not equals, contains, does not contain). A
+`alert_bad_certificate`) and **Error ID**, **Inbound Conn ID**,
+**HTTP Exchange ID** and **Instance** (equals, not equals, contains,
+does not contain). A
 new condition starts on **Host**, since the type has no URL.
 
 The timeline plots **Errors** (a count per bucket) or **By Direction**
@@ -507,6 +521,12 @@ is ignored.
 | **Request Body**, **Response Body**     | contains, does not contain, over bodies stored inline |
 | **Response Time (ms)**, **Request Body Size**, **Response Body Size** | equals, not equals, greater/less than (or equal). Response time is in milliseconds, whole or fractional (1.5 is 1500 microseconds), and is compared against the stored microsecond value; sizes are whole bytes |
 | **Pipeline Time (ms)**, **Pipeline Match Time (ms)**, **Pipeline Execution Time (ms)** | equals, not equals, greater/less than (or equal), in milliseconds like **Response Time**; most values are under a millisecond, so a fraction (0.5) is the usual threshold. Pipeline time is the whole, the number the **Pipelines** badge shows, and 0 when no pipeline applied. Match is host check, lookup and matching, and covers an exchange no pipeline applied to as well; execution is the request and response phases of the applied pipelines, held bodies included, and is 0 when none applied. An exchange recorded with pipelines before the proxy recorded where their time went has the engine's whole request-head time as its match and no execution time, so no execution condition matches it |
+| **Pipeline Request Time (ms)**, **Pipeline Response Time (ms)**, **Pipeline Outbound Time (ms)** | equals, not equals, greater/less than (or equal), in milliseconds like **Pipeline Time**. Request and response are the two halves of the execution time, each with its held body; outbound is the part of them the steps spent waiting on calls outside the proxy (Request steps). Each is 0 when no pipeline applied. An exchange recorded with pipelines before the proxy recorded that part has none, so no condition on it matches |
+| **Pipeline Engine Time (ms)**, **Test Matching Time (ms)** | equals, not equals, greater/less than (or equal), in milliseconds. Engine time is the pipeline engine's whole evaluation of the request head; test matching time is the test decision window, and an exchange whose request never reached test matching has none |
+| **Pipeline Evaluation Mode**, **Test Matching Mode** | equals, not equals, in, not in — how pipelines were evaluated (`compiled`, `interpreted`, `interpreted_cached`, `no_host_pipelines`, or `no_host_rules` on older rows) and how the test decision was answered (`compiled`, `interpreted`, `no_host_tests`, `skipped`). Not equals and not in keep the exchanges that have no mode |
+| **Answered By**, **Upstream**, **On Error**, **Test Kind** | equals, not equals — who answered instead of the upstream (Pipeline, Cache), what happened to the upstream (Called, Not called, Failed, Replaced), whether a pipeline's On error ran (Answered, Ran) and which test ran (`mock`, `spy`). An exchange with no value has none of the words, so not equals keeps it |
+| **HTTP/2 Stream ID**                    | equals, not equals, greater/less than (or equal)     |
+| **Test ID**, **Test Execution ID**, **Inbound Connection ID**, **Outbound Connection ID** | contains, does not contain, equals, not equals — the mock or spy that ran, its execution record, and the connection on each side. The negative operators keep the exchanges that have no id |
 | **Client Protocol**, **Upstream Protocol** | equals, not equals, in, not in                    |
 | **Test Result**                         | equals, not equals, in, not in — success, failure or error of any execution recorded for the exchange, spy or mock |
 | **Test Executed**, **Pipelines Applied**    | equals true or false — derived from the exchange's test and applied pipelines, not stored separately: **Test Executed** is true when a mock or spy ran for it, **Pipelines Applied** when at least one pipeline did |

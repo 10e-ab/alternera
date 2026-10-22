@@ -597,18 +597,21 @@ counted. A row recorded before it reads it as nil. The wait for a held body is i
 and neither is the execution's record, which is built and written off the
 request path. A request phase that `Pipelines.BodyMatch` ran
 provisionally and then ran again on the body counts once, the second
-run's. `Proxy.HttpExchange` reads the fact back as five calculations in
+run's. `Proxy.HttpExchange` reads the fact back as six calculations in
 SQL: `pipeline_time_us`, the whole (the table badge's number, or
 `pipeline_evaluation_time_us` on a row with pipelines recorded before the
 fact), `pipeline_match_us` (`match`, or `pipeline_evaluation_time_us` on a
 row without the fact), `pipeline_execution_us` (`request` plus
 `response`, 0 when no pipeline applied, nil on a row with pipelines
-recorded before the fact) and its two phases on their own,
+recorded before the fact), its two phases on their own,
 `pipeline_request_us` and `pipeline_response_us` (the same 0 and nil),
-so the search sorts on them as on a column: the target lists them in its
+and `pipeline_outbound_us` (`outbound`, 0 when no pipeline applied, nil
+on a row with pipelines recorded before `outbound` existed). The search
+sorts on the first five as on a column: the target lists them in its
 sort fields and loads them on every row for its in-memory sort of a
-scan. A sixth, `test_kind`, reads the `test_kind` fact (`mock` or `spy`)
-for the Search table's Test Kind column.
+scan. A seventh, `test_kind`, reads the `test_kind` fact (`mock` or
+`spy`) for the Search table's Test Kind column. The advanced search
+filters on all seven.
 `test_matching_time_us` is the test decision window: the sum of every
 `TestMatcher` lookup the codec made for the request, from the head match
 (both passes of `Testing.BodyMatch.decide/3` when the body may decide) to
