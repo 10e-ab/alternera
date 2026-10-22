@@ -628,7 +628,8 @@ format, with `Content-Language: en`:
   one (`type`, else `title`); otherwise it is the status in words,
   `NOT_FOUND` or `SERVICE_UNAVAILABLE`.
 
-The status is a Fail step's `status` when it sets one; for `http_status`,
+The status is a Fail step's `status` when it sets one (a 1xx, 204, 205
+or 304, which cannot carry the answer, gives 502); for `http_status`,
 the upstream's status when it is a 4xx (404 stays 404, the client's
 problem) and 502 for anything else; 413 for a request body over a
 [body limit](#body-size) and 502 for a response body over one; 502 for

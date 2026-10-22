@@ -3467,7 +3467,8 @@ is not text is written with `inspect/1`, and the XML form drops the
 control characters XML 1.0 does not allow. No other byte of the
 upstream's body, and no header, reaches the answer.
 
-`ErrorAnswer.status/1` is a Fail step's `status`, an `http_status`
+`ErrorAnswer.status/1` is a Fail step's `status` (unless it is 1xx, 204,
+205 or 304, which cannot carry the answer's body), an `http_status`
 error's when it is 400..499, a `body_too_large` error's 413 or 502, and
 502 otherwise; another step's status (a Validate's 400, a Request step's
 504 on its own timeout) stays in the execution record.

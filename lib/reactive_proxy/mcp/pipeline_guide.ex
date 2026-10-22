@@ -564,7 +564,7 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     gets an OData error: {"error": {"code": <type>, "message", "innererror":
     {"request_id", ...}}} with Content-Language: en, or OData's XML <error>
     when the failing message is XML and the client's Accept takes it, or
-    the Accept asks for XML alone. Its status is a Fail step's status, an
+    the Accept asks for XML alone. Its status is a Fail step's status (502 for 1xx, 204, 205, 304), an
     http_status error's upstream 4xx, body_too_large's 413/502, else 502.
     Its message is a Fail step's message (the client reads it, so never
     put an internal reason there), else a fixed sentence; the innermost

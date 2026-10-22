@@ -161,6 +161,16 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswerTest do
       assert ErrorAnswer.status(error) == 400
     end
 
+    test "a Fail step's status that cannot carry a body is 502" do
+      for status <- [100, 101, 199, 204, 205, 304] do
+        error = Error.new("x", "m", status: status, step: %{"plugin" => "fail"})
+        assert ErrorAnswer.status(error) == 502
+      end
+
+      assert ErrorAnswer.status(Error.new("x", "m", status: 200, step: %{"plugin" => "fail"})) ==
+               200
+    end
+
     test "a status another step sets stays in the record" do
       assert ErrorAnswer.status(
                Error.new("validation", "x", status: 400, step: %{"plugin" => "validate"})

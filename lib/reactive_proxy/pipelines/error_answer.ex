@@ -83,7 +83,8 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
   end
 
   @doc """
-  The answer's status: a Fail step's `status` when it sets one; for
+  The answer's status: a Fail step's `status` when it sets one that can
+  carry the answer's body (not 1xx, 204, 205 or 304); for
   `http_status`, an upstream 4xx as it is and anything else 502; for
   `body_too_large`, 413 for a request body and 502 for a response body;
   502 otherwise.
@@ -91,7 +92,7 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
   @spec status(Error.t()) :: 100..599
   def status(%Error{status: status} = error) when is_integer(status) do
     cond do
-      fail_step?(error) -> status
+      fail_step?(error) and status in 200..599 and status not in [204, 205, 304] -> status
       error.type == "http_status" and status in 400..499 -> status
       error.type == "body_too_large" and status in [413, 502] -> status
       true -> 502
@@ -330,6 +331,7 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
 
   # At most `max` bytes of valid text, cut on a character boundary, ending
   # in `…` when cut.
+  defp cut(nil, _max), do: ""
   defp cut(text, max), do: text |> text() |> cut_valid(max)
 
   defp cut_valid(text, max) when byte_size(text) <= max, do: text
