@@ -1,9 +1,9 @@
 defmodule ReactiveProxy.Pipelines.MatchTestAllowedMethodsTest do
   @moduledoc """
   The 405 recipe end to end: endpoint pipelines that match a path and a
-  method, and one last-resort pipeline with no per-API data that answers
-  `405` with `Allow` when `req.allowed_methods` is not empty and `404`
-  otherwise. The match tester reports `allowed_methods`; the same pipelines
+  method, a method-limited wrapper that lists nothing, and one
+  last-resort pipeline with no per-API data that answers `405` with
+  `Allow` when `req.allowed_methods` is not empty and `404` otherwise. The match tester reports `allowed_methods`; the same pipelines
   compiled answer the same.
   """
   use ReactiveProxy.DataCase, async: true
@@ -57,6 +57,15 @@ defmodule ReactiveProxy.Pipelines.MatchTestAllowedMethodsTest do
 
   defp definitions do
     [
+      %{
+        name: "reactive-api · health",
+        priority: 50,
+        conditions: [
+          %{"type" => "path", "operator" => "regex", "pattern" => "/health$"},
+          %{"type" => "method", "value" => "GET"}
+        ],
+        implementation: [%{"id" => "continue", "plugin" => "continue", "settings" => %{}}]
+      },
       %{
         name: "translate-sapi · GET /ping",
         priority: 100,
@@ -115,6 +124,12 @@ defmodule ReactiveProxy.Pipelines.MatchTestAllowedMethodsTest do
              MatchTest.run(tenant.id, %{
                method: "GET",
                url: "https://#{@host}/translate-sapi/v1/nope"
+             })
+
+    assert {:ok, %{allowed_methods: []}} =
+             MatchTest.run(tenant.id, %{
+               method: "DELETE",
+               url: "https://#{@host}/other-api/v1/health"
              })
   end
 
@@ -175,6 +190,14 @@ defmodule ReactiveProxy.Pipelines.MatchTestAllowedMethodsTest do
         )
 
       assert %{status: 200} = answer(found)
+
+      # The GET-only health wrapper continues, it answers no path: no 405.
+      {:ok, wrapped, _} =
+        Evaluator.evaluate(request.("DELETE", "/other-api/v1/health"), tenant.id, nil,
+          evaluation_mode: mode
+        )
+
+      assert %{status: 404} = answer(wrapped), "#{inspect(mode)}"
     end
   end
 

@@ -60,10 +60,12 @@ defmodule ReactiveProxy.Matching do
   `inner_parameters` and `outer_fills` (spec 063: kind `wrapper` became
   `inner`, the location `wrapper` became `outer`); 10, a module embeds each
   pipeline's `context` declarations (spec 063 FR-020), without which a
-  context write is refused as undeclared.
+  context write is refused as undeclared; 11, `match_definitions/0`
+  marks each pipeline's `continue?`, without which
+  `Pipelines.AllowedMethods` counts a Continue pipeline's methods.
   """
   @spec semantics_version() :: pos_integer()
-  def semantics_version, do: 10
+  def semantics_version, do: 11
 
   @doc """
   The facts a compiled clause head may prove for `conditions` and a

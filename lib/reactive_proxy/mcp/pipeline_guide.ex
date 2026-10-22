@@ -194,10 +194,12 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     pipeline's after runs on it too; in after it replaces the response that
     came back; in a catch or On error it answers the error.
     ${allowed_methods} (and a script's req.allowed_methods, a list) gives
-    the methods of the enabled pipelines whose host pattern and conditions
-    hold for the request except their method condition ("GET, POST", empty
-    when none; a pipeline without a method condition, with a negated one or
-    with a body condition never counts). A last-resort pipeline with no
+    the methods of the enabled pipelines that end the matched set (an
+    implementation of upstream or of own steps) and whose host pattern and
+    conditions hold for the request except their method condition ("GET,
+    POST", empty when none; a pipeline whose implementation is continue, a
+    wrapper, never counts, nor one without a method condition, with a
+    negated one or with a body condition). A last-resort pipeline with no
     conditions answers 405 with Allow: ${allowed_methods} when it is not
     empty, else 404: a script step keeps the list in a variable only when
     it is not empty (if #req.allowed_methods > 0 then return

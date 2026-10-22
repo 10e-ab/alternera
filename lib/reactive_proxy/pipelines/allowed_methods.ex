@@ -1,31 +1,47 @@
 defmodule ReactiveProxy.Pipelines.AllowedMethods do
   @moduledoc """
   The methods a request's path would be answered with: the methods of the
-  pipelines whose conditions all hold for the request except their method
-  condition. A step reads them as `${allowed_methods}` (`"GET, POST"`) or
-  a script as `req.allowed_methods`, so one last-resort pipeline with no
-  per-API data can answer `405 Method Not Allowed` with an `Allow` header
-  where the path exists under another method, and `404` where it does not.
+  pipelines that end the matched set and whose conditions all hold for
+  the request except their method condition. A step reads them as
+  `${allowed_methods}` (`"GET, POST"`) or a script as
+  `req.allowed_methods`, so one last-resort pipeline with no per-API data
+  can answer `405 Method Not Allowed` with an `Allow` header where the
+  path exists under another method, and `404` where it does not.
 
-  A pipeline counts when it has at least one enabled `method` condition
-  that is not negated, has no condition on the request body (the body is
-  not known when a head-time step reads the list), and matches the request
-  once its method conditions are taken away (`Matcher.matches?/2`: the
-  host pattern with its port, and every other condition). Its methods are
-  its method conditions' values, `{{NAME}}` resolved as the matcher
-  resolves it, upcased: a list value is any of its methods, and two method
-  conditions allow only the methods both name. A pipeline without a
-  method condition matches every method and never contributes; a negated
-  method condition ("anything but DELETE") is no list an `Allow` header
-  can carry, so its pipeline does not contribute either. The result is
-  de-duplicated, in pipeline priority order, and implies no `HEAD`.
+  A pipeline counts when it ends the matched set (its Implementation is an
+  Upstream or its own steps, `Pipelines.Flow`; an empty one is own steps
+  that make no response, and counts too), has at least one enabled
+  `method` condition that is not negated, has no condition on the request
+  body (the body is not known when a head-time step reads the list), and
+  matches the request once its method conditions are taken away
+  (`Matcher.matches?/2`: the host pattern with its port, and every other
+  condition). Its methods are its method conditions' values, `{{NAME}}`
+  resolved as the matcher resolves it, upcased: a list value is any of
+  its methods, and two method conditions allow only the methods both
+  name. A pipeline without a method condition matches every method and
+  never contributes; a negated method condition ("anything but DELETE")
+  is no list an `Allow` header can carry, so its pipeline does not
+  contribute either. The result is de-duplicated, in pipeline priority
+  order, and implies no `HEAD`.
+
+  A pipeline whose Implementation is a Continue never contributes: its
+  match says the request goes on, not that anything answers the path. A
+  wrapper limited to `GET` on `/health$` would otherwise list `GET` for
+  `/any-api/health`, which no endpoint serves and which a `GET` then
+  reaches the last-resort pipeline with as well. Behind a last-resort
+  pipeline with no conditions no Continue reaches the upstream, so the
+  rule loses a method only where the reading pipeline has a method
+  condition of its own that the Continue's method fails (a "not GET"
+  pipeline behind a `GET` Continue that goes on to the upstream); such a
+  pipeline writes its `Allow` out.
 
   The pipelines are the set the request was evaluated against, named by
   the request's `:pipeline_set` (`Pipelines.Evaluator`: the compiled
-  module, or `:interpreted`): a compiled module's own (`match_definitions/0`, what it was compiled from) or the
-  tenant's enabled pipelines from the interpreted cache
-  (`Engine.tenant_pipelines/1`), which is also what a request without the
-  key reads (the preview, a step run on its own). Both go through
+  module, or `:interpreted`): a compiled module's own
+  (`match_definitions/0`, what it was compiled from) or the tenant's
+  enabled pipelines from the interpreted cache
+  (`Engine.tenant_pipelines/1`), which is also what a request without
+  the key reads (the preview, a step run on its own). Both go through
   `candidates/2`, so compiled and interpreted evaluation agree by
   construction.
 
@@ -38,6 +54,7 @@ defmodule ReactiveProxy.Pipelines.AllowedMethods do
 
   alias ReactiveProxy.Matching
   alias ReactiveProxy.Pipelines.Engine
+  alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.Matcher
 
   @doc """
@@ -63,16 +80,29 @@ defmodule ReactiveProxy.Pipelines.AllowedMethods do
 
   @doc """
   The allowed methods among `pipelines` (maps with `:host_pattern`,
-  `:conditions` and `:priority`, the interpreted cache's entries or a
-  compiled module's `match_definitions/0`) for `request`.
+  `:conditions` and `:priority`, and the Implementation or `continue?`:
+  the interpreted cache's entries or a compiled module's
+  `match_definitions/0`) for `request`.
   """
   @spec candidates([map()], map()) :: [String.t()]
   def candidates(pipelines, request) when is_list(pipelines) and is_map(request) do
     pipelines
     |> Enum.sort_by(&(Map.get(&1, :priority) || 100))
+    |> Enum.reject(&continue?/1)
     |> Enum.flat_map(&pipeline_methods(&1, request))
     |> Enum.uniq()
   end
+
+  @doc """
+  Whether a pipeline's Implementation is a Continue, so it does not end
+  the matched set: a compiled module's `match_definitions/0` entry says
+  so in `continue?`, a pipeline with its sections from its Implementation
+  (`Flow.pivot_kind/1`), with atom or string keys. The compiler fills
+  `continue?` with this function, so the two agree.
+  """
+  @spec continue?(map()) :: boolean()
+  def continue?(%{continue?: continue?}) when is_boolean(continue?), do: continue?
+  def continue?(pipeline) when is_map(pipeline), do: Flow.pivot_kind(pipeline) == :continue
 
   defp definitions(%{pipeline_set: module} = request)
        when is_atom(module) and module not in [nil, :interpreted] do

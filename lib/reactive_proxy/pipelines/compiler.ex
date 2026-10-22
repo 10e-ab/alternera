@@ -366,14 +366,16 @@ defmodule ReactiveProxy.Pipelines.Compiler do
 
   # What `Pipelines.AllowedMethods` reads of each compiled pipeline: the
   # fields the interpreted cache's entries carry under the same keys, so
-  # one function reads both.
+  # one function reads both, and `continue?` in place of the
+  # Implementation those entries carry (`AllowedMethods.continue?/1`).
   defp extract_match_definitions(sorted_pipelines) do
     Enum.map(sorted_pipelines, fn pipeline ->
       %{
         id: pipeline["id"],
         priority: pipeline["priority"] || 100,
         host_pattern: pipeline["host_pattern"],
-        conditions: pipeline["conditions"] || []
+        conditions: pipeline["conditions"] || [],
+        continue?: Pipelines.AllowedMethods.continue?(pipeline)
       }
     end)
   end

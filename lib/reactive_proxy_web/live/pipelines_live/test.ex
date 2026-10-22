@@ -392,7 +392,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Test do
                 {Enum.join(@test_result.allowed_methods, ", ")}
               </span>
               <span :if={@test_result.allowed_methods == []}>
-                None: no pipeline matches this request with another method.
+                None: no answering pipeline matches with another method.
               </span>
               <span class="text-xs text-gray-500 dark:text-gray-400">
                 (<code>{"${allowed_methods}"}</code>, <code>req.allowed_methods</code>)
