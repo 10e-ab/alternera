@@ -20,7 +20,10 @@ tenant's defaults (see [Store and cache](tenant-settings.md#store-and-cache)).
 To give a store its own settings before anything writes to it, create it
 with **New store** on the [Stores tab](#the-stores-tab).
 Keys are text; a key over 1024 bytes is stored under its SHA-256, so
-keys built from long URLs never fail. Values are plain data: text,
+keys built from long URLs never fail. Keys that start with `$cache/`
+hold [cache containers'](#cache-containers) entries: a Store step or a
+script can read, list and delete them, and a put or an update of one
+fails with `store_invalid_value`. Values are plain data: text,
 numbers, true and false, null, lists and objects.
 
 Every entry has a lifetime. Without one it gets the store's default
@@ -52,9 +55,10 @@ of the exchange holds, a variable or a step's output, keeping its shape.
 The outputs go where the step's To list says; `value` is the default
 output, so a single target row writes it. Any step can fail with
 `store_value_too_large` (over the store's limits) or
-`store_invalid_value` (a bad name or key, or a value that is not plain
-data). Every one of these error types can be caught by name in a
-**try**, for example to fall back when a cached token is missing.
+`store_invalid_value` (a bad name or key, a put or update of a key that
+starts with `$cache/`, or a value that is not plain data). Every one of
+these error types can be caught by name in a **try**, for example to
+fall back when a cached token is missing.
 
 "Atomically" means that ten requests incrementing the same counter at
 the same moment leave it ten higher, and that of many puts with **Only
@@ -103,7 +107,7 @@ request runs the steps again.
 |---|---|
 | Key | A template naming what makes two requests the same. Default `${method} ${path}?${query}`. |
 | TTL | How long an entry is kept, in seconds; 0 keeps it until it is evicted. Default: the store's lifetime. |
-| Store | Empty: the entries are the container's own. A store name: they live in that tenant-wide store, where its limits apply and other pipelines can share them. |
+| Store | Empty: the entries are the container's own. A store name: they live in that tenant-wide store, where its limits apply, under `$cache/<container id>/<key>`. A container with the same id in another pipeline shares them; a container with another id, a Store step and a script never read or overwrite them. |
 | Skip lookup when | Conditions. When they hold, the steps run as on a miss and the entry is written again: a way to refresh it, for example on `Cache-Control: no-cache`. |
 | Store when | Conditions checked after the steps. When they do not hold, nothing is kept. |
 | Wait | How long a request that misses waits for another request already filling the same entry, in milliseconds (0 to 60000; default from the tenant settings, 5000). |
@@ -126,7 +130,8 @@ the key's own text holds, and `%`, is written as `%XX`: with the key
 while `x` and `y:z` make `x:y%3Az`. The parts of a key need text between
 them, so `${header.a}${header.b}` is refused on save. A key whose values
 hold none of those characters, like the default's `GET /rates?`, reads
-as it is in the Stores tab and the record.
+as it is in the record, and in the Stores tab after
+`$cache/<container id>/` when the container uses a named store.
 
 Leave out of the key nothing that changes the answer. A cache whose key
 is only `${path}` around a Request step that sends the caller's token
@@ -154,7 +159,9 @@ nothing.
 Without a **Store** the container's entries belong to the pipeline's
 steps as they are: a save that changes the pipeline's steps starts the
 container empty, and the old entries are removed shortly after. Entries
-in a named store stay when the pipeline is saved.
+in a named store stay when the pipeline is saved. They are found by the
+container's id: two pipelines that share a cache give its container the
+same id and the same **Store**, and renaming the id starts it empty.
 
 A preview, a dry run and the match tester look entries up but never
 write one; the container's record says the write was skipped.

@@ -385,6 +385,7 @@ defmodule ReactiveProxy.Plugins.Store do
 
     with {:ok, tenant} <- tenant(context),
          {:ok, key} <- resolve_key(opts.key, view),
+         :ok <- writable(opts.operation, key, opts),
          {:ok, values, summary} <- operate(opts.operation, tenant, key, opts, view, context) do
       summary = Map.merge(%{operation: opts.operation, store: opts.store}, summary)
 
@@ -408,6 +409,20 @@ defmodule ReactiveProxy.Plugins.Store do
   # A store outlives the exchange, so a secret reference (a stamp tied to
   # this exchange's token) is refused in its key and values.
   defp resolve(template, view), do: {:ok, Template.resolve(template, view, allow_secret?: false)}
+
+  # A cache container keeps its entries in a named store under `$cache/`
+  # (`CacheKey.entry_key/3`): a Store step reads or deletes them, never
+  # writes one.
+  defp writable(operation, key, opts) when operation in [:put, :update] do
+    if CacheKey.reserved?(key),
+      do:
+        {:error, "store_invalid_value",
+         "the key #{inspect(key)} is in the space cache containers keep their entries in " <>
+           "store #{opts.store}: keys that start with $cache/ are not written by a Store step"},
+      else: :ok
+  end
+
+  defp writable(_operation, _key, _opts), do: :ok
 
   # A list takes no key.
   defp resolve_key(nil, _view), do: {:ok, nil}
@@ -537,14 +552,15 @@ defmodule ReactiveProxy.Plugins.Store do
 
   defp invalidate(tenant, ref, key, opts, context) do
     shown = if match?({:named, _}, ref) and Limits.secret?(tenant, ref), do: "[secret]", else: key
+    entry_key = CacheKey.entry_key(ref, opts.cache, key)
 
     if dry_run?(context) do
-      deleted = match?({:ok, _entry}, Store.lookup(tenant, ref, key))
+      deleted = match?({:ok, _entry}, Store.lookup(tenant, ref, entry_key))
 
       {:ok, %{"deleted" => deleted, "key" => shown},
        skipped(%{deleted: deleted, key: shown}, context)}
     else
-      case Store.delete(tenant, ref, key) do
+      case Store.delete(tenant, ref, entry_key) do
         {:ok, deleted} ->
           {:ok, %{"deleted" => deleted, "key" => shown}, %{deleted: deleted, key: shown}}
 
@@ -559,6 +575,7 @@ defmodule ReactiveProxy.Plugins.Store do
   defp invalidate_variants(tenant, ref, prefix, opts, context) do
     key = String.trim_trailing(prefix, "\n")
     shown = if match?({:named, _}, ref) and Limits.secret?(tenant, ref), do: "[secret]", else: key
+    prefix = CacheKey.entry_key(ref, opts.cache, prefix)
 
     result =
       if dry_run?(context) do

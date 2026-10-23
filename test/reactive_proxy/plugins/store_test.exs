@@ -344,6 +344,41 @@ defmodule ReactiveProxy.Plugins.StoreTest do
       assert result.error.type == "store_type_mismatch"
     end
 
+    test "a put or an update of a key under $cache/ is refused; a get and a delete are not",
+         %{tenant: t} do
+      key = "$cache/rates/GET /orders"
+      :ok = Store.put(t, {:named, "c"}, key, 1, limits: Store.Limits.new(%{}))
+
+      put =
+        run(t, [step("p", %{"operation" => "put", "store" => "c", "key" => key, "value" => "2"})])
+
+      assert put.error.type == "store_invalid_value"
+      assert put.error.message =~ "$cache/"
+
+      update =
+        run(t, [
+          step("u", %{
+            "operation" => "update",
+            "store" => "c",
+            "key" => key,
+            "mode" => "increment",
+            "by" => 1
+          })
+        ])
+
+      assert update.error.type == "store_invalid_value"
+      assert {:ok, 1, _meta} = Store.get(t, {:named, "c"}, key)
+
+      get =
+        run(t, [step("g", to_var(%{"operation" => "get", "store" => "c", "key" => key}, "v"))])
+
+      assert vars(get)["v"] == 1
+
+      delete = run(t, [step("d", %{"operation" => "delete", "store" => "c", "key" => key})])
+      assert delete.status == :cont
+      assert :miss = Store.get(t, {:named, "c"}, key)
+    end
+
     test "delete of a missing key succeeds with deleted false", %{tenant: t} do
       result =
         run(t, [
@@ -540,11 +575,12 @@ defmodule ReactiveProxy.Plugins.StoreTest do
       assert runs(t) == 1
     end
 
-    test "works on a named store too", %{tenant: t} do
+    test "works on a named store too, where the entry is under the container's id",
+         %{tenant: t} do
       p = invalidating(t, %{}, cached(%{"store" => "rates"}))
       go(p)
-      assert %{keys: [_]} = Store.list_keys(t, {:named, "rates"})
-      go(p, dropping())
+      assert %{keys: [%{key: "$cache/rates/GET /orders"}]} = Store.list_keys(t, {:named, "rates"})
+      assert %{"gone" => true, "key" => "GET /orders"} = vars(go(p, dropping()))
       assert runs(t) == 2
     end
 

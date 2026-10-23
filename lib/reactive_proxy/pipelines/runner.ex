@@ -4234,7 +4234,8 @@ defmodule ReactiveProxy.Pipelines.Runner do
           cache_decided(node, frame, {:bypass, "key_unresolved"}, %{key: nil})
 
         {:ok, key} ->
-          look_up(node, frame, %{tenant: tenant, ref: ref, key: key})
+          entry_key = CacheKey.entry_key(ref, node.id || node.path, key)
+          look_up(node, frame, %{tenant: tenant, ref: ref, key: key, entry_key: entry_key})
       end
     end
   end
@@ -4251,7 +4252,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
         do: dry_bypass(node, frame, target),
         else: cache_decided(node, frame, {:fill, fill}, target)
     else
-      case Store.lookup(target.tenant, target.ref, target.key) do
+      case Store.lookup(target.tenant, target.ref, target.entry_key) do
         {:ok, %{kind: :cache} = entry} ->
           cache_decided(node, frame, {:hit, entry}, target)
 
@@ -4271,7 +4272,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       cache_decided(node, frame, {:bypass, "dry_run"}, Map.put(target, :skipped_write, "dry_run"))
 
   defp join_flight(node, frame, target) do
-    flight_key = {target.tenant, target.ref, target.key}
+    flight_key = {target.tenant, target.ref, target.entry_key}
     leader = {self(), exchange_id(frame) || make_ref()}
     wait_ms = node.wait_ms || Settings.store_settings(target.tenant).cache_wait_ms
     wait_ms = Flight.wait_ms(wait_ms, div(max(budget_left(frame), 0), 1000))
@@ -4299,6 +4300,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       tenant: target.tenant,
       ref: target.ref,
       key: target.key,
+      entry_key: target.entry_key,
       flight: flight,
       status: status,
       reason: reason,
@@ -4480,7 +4482,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
     value = %{phases: fill.phases, result: readable_result(result), result_phase: frame.phase}
     opts = [kind: :cache, overrides: node.limits] ++ if(node.ttl, do: [ttl: node.ttl], else: [])
 
-    case Store.put(fill.tenant, fill.ref, fill.key, value, opts) do
+    case Store.put(fill.tenant, fill.ref, fill.entry_key, value, opts) do
       :ok ->
         with {flight_key, leader} <- fill.flight,
              do: Flight.complete(flight_key, leader, %{value: value, kind: :cache, age_s: 0})
@@ -4603,7 +4605,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
             {{:bypass, "key_unresolved"}, %{}}
 
           {:ok, key} ->
-            look_up_response_key(cache, request, ex, %{tenant: tenant, ref: ref, key: key})
+            look_up_response_key(cache, request, ex, %{
+              tenant: tenant,
+              ref: ref,
+              key: key,
+              entry_key: CacheKey.entry_key(ref, cache.id, key)
+            })
         end
     end
   end
@@ -4667,7 +4674,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       no_lookup(limit, cache, target)
     else
       with {:ok, %{kind: :response} = entry} <-
-             Store.lookup(target.tenant, target.ref, target.key),
+             Store.lookup(target.tenant, target.ref, target.entry_key),
            {:ok, entry} <- ResponseFill.pin(entry, target.tenant) do
         {{:hit, entry}, target}
       else
@@ -4712,7 +4719,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
     do: join_response_flight(cache, request, target)
 
   defp join_response_flight(cache, request, target) do
-    flight_key = {target.tenant, target.ref, target.key}
+    flight_key = {target.tenant, target.ref, target.entry_key}
     leader = {self(), Map.get(request, :id) || make_ref()}
     wait_ms = cache.wait_ms || Settings.store_settings(target.tenant).cache_wait_ms
     wait_ms = Flight.wait_ms(wait_ms, nil)
@@ -4746,6 +4753,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
       tenant: target.tenant,
       ref: target.ref,
       key: target.key,
+      entry_key: target.entry_key,
       flight: flight,
       reason: reason,
       ttl: cache.ttl,

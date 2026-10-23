@@ -430,11 +430,42 @@ defmodule ReactiveProxy.Pipelines.CacheContainerTest do
     assert is_binary(version)
   end
 
-  test "a named store keeps the entries in it", %{tenant: tenant} do
+  test "a named store keeps the entries in it, under the container's id", %{tenant: tenant} do
     p = pipeline(tenant, [cache([counter()], %{"store" => "rates"})])
     run(p)
 
-    assert %{keys: [%{key: "GET /rates?", kind: :cache}]} =
+    assert %{keys: [%{key: "$cache/c1/GET /rates?", kind: :cache}]} =
              Store.list_keys(tenant, {:named, "rates"})
+  end
+
+  # ── who shares an entry in a named store ───────────────────────────────
+
+  test "in a named store the same container id in two pipelines shares the entry",
+       %{tenant: tenant} do
+    run(pipeline(tenant, [cache([counter()], %{"store" => "rates"})], id: "p1"))
+    second = run(pipeline(tenant, [cache([counter()], %{"store" => "rates"})], id: "p2"))
+
+    assert cache_outcome(second).outcome == :hit
+    assert runs(tenant) == 1
+  end
+
+  test "in a named store another container with the same key keeps an entry of its own",
+       %{tenant: tenant} do
+    run(pipeline(tenant, [cache([counter()], %{"store" => "rates"})]))
+    other = run(pipeline(tenant, [cache([counter()], %{"id" => "c2", "store" => "rates"})]))
+
+    assert cache_outcome(other, "c2").outcome == :miss
+    assert runs(tenant) == 2
+  end
+
+  test "a value written under the key's own text is neither read nor overwritten",
+       %{tenant: tenant} do
+    :ok = Store.put(tenant, {:named, "rates"}, "GET /rates?", 41)
+
+    run(pipeline(tenant, [cache([counter()], %{"store" => "rates"})]))
+    again = run(pipeline(tenant, [cache([counter()], %{"store" => "rates"})]))
+
+    assert cache_outcome(again).outcome == :hit
+    assert {:ok, 41, _meta} = Store.get(tenant, {:named, "rates"}, "GET /rates?")
   end
 end
