@@ -114,6 +114,7 @@ defmodule ReactiveProxy.LicensingTest do
 
         # test_staleness is free: enabled even without PRO and without an override.
         assert Licensing.feature_enabled?(:test_staleness)
+        assert Licensing.feature_enabled?(:assistant)
 
         # A still-gated feature stays off, confirming the free default doesn't leak.
         refute Licensing.feature_enabled?(:compiled_pipelines)

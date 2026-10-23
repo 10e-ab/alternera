@@ -491,17 +491,16 @@ error from 7), **License expired** through the grace period and after
 it, **License key rejected** for a stored key that fails; see
 [system notifications](system-notifications.md).
 
-## System [pro]
+## System
 
 The [**System**](app:/admin?admin_tab=system) tab holds settings that
-belong to the installation rather than to a tenant. It is offered with
-the `multi_user` feature, and also when the installation is licensed for
-the [assistant](assistant.md); without either the tab is absent and `?admin_tab=system` opens
-the **Users** tab. It has three cards: **Email** and **Allowed upstream
-addresses** (with `multi_user` only), and **Assistant** (with the
-assistant's licensing only).
+belong to the installation rather than to a tenant. It has up to three
+cards: **Email** and **Allowed upstream addresses**, which need the
+`multi_user` feature, and **Assistant**, for the
+[assistant](assistant.md), which every installation has. A super admin
+without `multi_user` sees the tab with the **Assistant** card alone.
 
-### Email
+### Email [pro]
 
 Outbound email — address confirmations, password resets, invitations and
 email-change confirmations — is off until it is configured here. The
@@ -538,7 +537,7 @@ saving keeps the relay settings for later — including both stored
 secrets, even if a **Remove stored …** box was ticked before unticking
 it: pausing mail never deletes a secret, and the box unticks itself.
 
-### Authentication methods
+### Authentication methods [pro]
 
 **Username and password** is plain SMTP AUTH, for a relay that still
 takes it. An empty **Username** means the relay takes mail without
@@ -630,7 +629,7 @@ card has unsaved changes — save first. The send runs in the background;
 the button reads **Sending…** until the relay has answered or timed
 out.
 
-### What turning email off changes
+### What turning email off changes [pro]
 
 With email off the application stops promising mail it cannot send:
 
@@ -659,7 +658,7 @@ With email off the application stops promising mail it cannot send:
   password is accepted, with no confirmation link
   ([changing your email](your-account.md#changing-your-email)).
 
-### Allowed upstream addresses
+### Allowed upstream addresses [pro]
 
 The proxy refuses to connect to an address on its own host or on a
 private network unless the host is allowed; see

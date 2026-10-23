@@ -14,7 +14,8 @@ are the same.
 
 Everything sits behind the `:assistant` licensing gate and two more
 conditions, combined in `Assistant.Availability.enabled?/0`: the gate
-(read live, so a lapsed licence refuses the next turn), the installation
+(read live; it is in `Licensing`'s free features, so it is on without a
+licence unless the configuration turns it off), the installation
 switch (`SystemSettings.assistant_enabled?/0`), and at least one usable
 backend (`Assistant.Backends.usable/0`). Only super admins see the
 sidebar.
