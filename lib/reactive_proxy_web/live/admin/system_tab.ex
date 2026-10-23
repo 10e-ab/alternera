@@ -26,7 +26,7 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
       call, which gets the whole `backends` map (each backend's stored
       config with the form's fields put over it, so a key the form does not
       show survives). Rendered whenever this tab is (`AdminLive` offers the
-      tab for it alone when the `:assistant` gate is licensed, C6). The
+      tab for it alone while the `:assistant` gate is on, C6). The
       switch is always editable: with no backend ready the assistant stays
       off however it is set, and the card says so.
 

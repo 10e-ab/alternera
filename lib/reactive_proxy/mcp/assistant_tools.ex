@@ -7,7 +7,7 @@ defmodule ReactiveProxy.Mcp.AssistantTools do
   the card times out (`ReactiveProxy.Assistant.Permissions`, 600 s).
 
   Only a conversation key may call it; `ReactiveProxyWeb.Plugs.McpNormalizeInput`
-  hides it from every other key, gates it on the `:assistant` licence and
+  hides it from every other key, gates it on the `:assistant` feature and
   reshapes the agent's call (`{tool_name, input, tool_use_id}` at the top
   level, where AshAi expects `input` to hold the action's arguments: the
   agent's own `input` arrives here as `tool_input`).

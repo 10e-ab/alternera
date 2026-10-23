@@ -190,7 +190,7 @@ defmodule ReactiveProxy.Licensing do
     collaborative_editing:
       "Several users and agents editing one pipeline at the same time; without it, one editor and any number of watchers.",
     assistant:
-      "The assistant sidebar: a super admin chats with the coding agent installed on the proxy's machine, which works through the proxy's own tools."
+      "The assistant sidebar: a super admin chats with an AI agent, on the coding agent installed on the proxy's machine or on a model API, which works through the proxy's own tools."
   }
 
   @doc "Every licensable feature, in declaration order."

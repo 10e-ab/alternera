@@ -17,7 +17,9 @@ defmodule ReactiveProxy.Assistant.Availability do
       It counts as found only when it is an executable file that prints a
       version for `--version` within a few seconds.
     * `licensed?/0` — the `:assistant` licensing gate, read live on every
-      call so a lapsed licence hides the sidebar on the next render and
+      call. It is one of `ReactiveProxy.Licensing`'s free features, so it is
+      on without a licence; only a `config :reactive_proxy, :features`
+      override turns it off, which hides the sidebar on the next render and
       refuses the next turn.
     * `enabled?/0` — all of: licensed, the installation switch on
       (`ReactiveProxy.SystemSettings.assistant_enabled?/0`), and at least one

@@ -708,6 +708,34 @@ more than its one administrator.
   administrator, who searches stored values in any case, and its API keys
   below that role read masked but search unrestricted.
 
+### `assistant` — Free (flag retained)
+
+**Free by default** — `assistant` is listed in `@free_features`, so
+`feature_enabled?(:assistant)` returns `true` without a licence. The gate is
+kept so the feature can be re-gated by removing it from that list; a
+`%{assistant: false}` features override turns it off.
+
+**Free tier:** the whole assistant. The installation switch
+(`SystemSettings.assistant_enabled?/0`) defaults to on and the coding agent
+backend is on unless switched off, so an install whose machine has `claude`
+on the `PATH` offers the sidebar to its super admins as soon as it starts,
+an upgraded install included. The sidebar is super-admin only and checks the
+`is_super_admin` flag, not the licensed `super_admin_bypass`.
+
+**Enforcement (retained but currently open):** every check goes through
+`Assistant.Availability.licensed?/0`.
+- `lib/reactive_proxy/assistant/availability.ex` — `enabled?/0` (sidebar,
+  `Assistant.Conversation` start)
+- `lib/reactive_proxy_web/live/hooks/assistant_hook.ex` — `offered?/1`
+- `lib/reactive_proxy/assistant/conversation_key.ex` — `mint/2` refuses with
+  `:not_licensed`
+- `lib/reactive_proxy_web/plugs/mcp_normalize_input.ex` — `gates/0` hides
+  `assistant_permission` and `propose_form_values`
+- `lib/reactive_proxy_web/live/admin_live.ex` — `assistant_tab?/0` (the
+  System tab for a super admin without `multi_user`)
+- Regression tests: `test/reactive_proxy/assistant/availability_test.exs`,
+  `test/reactive_proxy/licensing_test.exs`
+
 ## Enforcement audit — is each feature actually blocked?
 
 A gate is only real if it blocks the functionality at the action/data layer.

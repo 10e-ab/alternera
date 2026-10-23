@@ -68,6 +68,13 @@ and what it lacks. A newly installed coding agent is found with **Detect
 again** there, or at the next start of the proxy. Other users of a team installation do not see the
 sidebar.
 
+The switch is on by default and the coding agent backend is on unless
+switched off, so an installation whose machine has the coding agent
+installed offers the sidebar to its super admins as soon as the proxy
+starts, including after an upgrade from a version that did not. Turn the
+switch off on the System tab to keep the assistant away; the agent runs
+on the proxy's machine, as the operating-system user the proxy runs as.
+
 ## A conversation
 
 Open the sidebar with the **Assistant** button in the navigation bar, or

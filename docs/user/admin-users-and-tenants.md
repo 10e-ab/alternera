@@ -494,15 +494,12 @@ it, **License key rejected** for a stored key that fails; see
 ## System
 
 The [**System**](app:/admin?admin_tab=system) tab holds settings that
-belong to the installation rather than to a tenant. It has up to three
-cards: **Email** and **Allowed upstream addresses**, which need the
-`multi_user` feature, and **Assistant**, for the
-[assistant](assistant.md), which every installation has. A super admin
-without `multi_user` sees the tab with the **Assistant** card alone.
+belong to the installation rather than to a tenant. Every installation
+has its **Assistant** card, for the [assistant](assistant.md).
 
 ### Email [pro]
 
-Outbound email — address confirmations, password resets, invitations and
+The **Email** card is shown with the `multi_user` feature. Outbound email — address confirmations, password resets, invitations and
 email-change confirmations — is off until it is configured here. The
 settings live in the database: a save applies at once, on every instance
 sharing that database, with no restart. There are no environment
@@ -660,7 +657,8 @@ With email off the application stops promising mail it cannot send:
 
 ### Allowed upstream addresses [pro]
 
-The proxy refuses to connect to an address on its own host or on a
+The **Allowed upstream addresses** card is shown with the `multi_user`
+feature. The proxy refuses to connect to an address on its own host or on a
 private network unless the host is allowed; see
 [blocked upstream addresses](blocked-upstream-addresses.md) for why and
 for which addresses. The **Allowed upstream addresses** card lists the
