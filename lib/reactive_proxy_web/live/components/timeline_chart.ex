@@ -689,6 +689,22 @@ defmodule ReactiveProxyWeb.Components.TimelineChart do
                   label="Load / core"
                   chart_id={@id}
                 />
+              <% "reductions" -> %>
+                <.legend_button
+                  series="0"
+                  color="border-[#0072B2]"
+                  dash="border-solid"
+                  label="Reductions / sec"
+                  chart_id={@id}
+                />
+                <%!-- Right-hand axis: a cost per request, not a rate. --%>
+                <.legend_button
+                  series="1"
+                  color="border-[#D55E00]"
+                  dash="border-solid"
+                  label="Per request"
+                  chart_id={@id}
+                />
               <% "beam_memory" -> %>
                 <.legend_button
                   series="0"

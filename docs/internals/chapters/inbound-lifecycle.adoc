@@ -57,7 +57,14 @@ off for 100 ms instead of accepting, and emits a throttle telemetry event.
 `:emfile` from the kernel backs off for a full second, any other accept
 error for 100 ms. `:econnaborted`, a client that reset its connection
 before it was accepted, says nothing about the listener and is retried at
-once; with the 100 ms pause a burst of resets parked every worker.
+once; with the 100 ms pause a burst of resets parked every worker. On macOS
+the same reset arrives as `:einval`: `gen_tcp.accept` copies the listen
+socket's options onto the accepted socket, and setsockopt on a socket the
+peer has reset fails with `EINVAL`. It is retried at once as well. Under a
+load test that overflows the listen queue (macOS caps it at
+`kern.ipc.somaxconn`, 128 by default, whatever `backlog` asks for), the
+pause stopped every worker at once and turned the overflow into a cascade
+of resets.
 
 An accepted socket then goes through the first admission gate.
 `ConnectionAdmission.request_admission/2`, given the client address and the

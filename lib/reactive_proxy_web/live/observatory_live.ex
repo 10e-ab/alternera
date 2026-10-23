@@ -64,6 +64,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     {"node_cpu_us_per_request_settled", "Including clean-up"},
     {"node_cpu_us_per_request", "Until the last response"}
   ]
+  @node_reductions_chart_metrics [
+    {"node_reductions_per_request_settled", "Including clean-up"},
+    {"node_reductions_per_request", "Until the last response"}
+  ]
   @node_memory_chart_metrics [
     {"node_memory_peak_growth", "Highest during the run"},
     {"node_memory_settled_growth", "Left over after the run"},
@@ -74,6 +78,11 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
   # Scenarios below this number are nominal load; at or above is overload.
   # Update if load_test/load_test.exs scenario ordering changes.
   @overload_scenario_threshold 5
+  # The run list's Red/Req column reads reductions per request at Heavy load.
+  # Light and Medium overstate it (the node's background work is spread over
+  # only 100 and 500 requests), Heavy to Overload agree within about 1%, and
+  # Heavy is still a normal figure when a run breaks at Peak.
+  @run_list_reductions_scenario 3
 
   @valid_payloads ReactiveProxy.Observatory.payload_sizes()
   @valid_methods ReactiveProxy.Observatory.http_methods()
@@ -2908,6 +2917,43 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                     </div>
                   </div>
 
+                  <%!-- Reductions per Request Chart --%>
+                  <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+                    <h2 class="text-lg font-medium mb-1">Reductions per Request</h2>
+                    <p
+                      :if={@load_trend_multi?}
+                      id="node-reductions-chart-help"
+                      class="text-sm text-gray-500 dark:text-gray-300 mb-4"
+                    >
+                      One line per protocol and scenario: the reductions the proxy spent on each request,
+                      including the work it finishes after the last response has gone out. A reduction is
+                      the Erlang VM's own count of work done. It has no clock in it, so a busy machine does
+                      not move it, which makes it the steadiest figure for comparing two builds. Lower is
+                      better. It undercounts work done in native code, such as TLS encryption. Select a
+                      single protocol, scenario and payload to see it with and without that clean-up work.
+                    </p>
+                    <p
+                      :if={not @load_trend_multi?}
+                      id="node-reductions-chart-help"
+                      class="text-sm text-gray-500 dark:text-gray-300 mb-4"
+                    >
+                      Reductions the proxy spent on each request. A reduction is the Erlang VM's own count
+                      of work done. It has no clock in it, so a busy machine does not move it, which makes
+                      it the steadiest figure for comparing two builds. Lower is better. It undercounts
+                      work done in native code, such as TLS encryption. "Until the last response" stops
+                      counting when the last response has gone out. "Including clean-up" also counts what
+                      the proxy finishes after that (writing recordings to the database, closing
+                      connections).
+                    </p>
+                    <div
+                      id="node-reductions-chart"
+                      phx-hook="ObservatoryChart"
+                      phx-update="ignore"
+                      style="min-height: 250px;"
+                    >
+                    </div>
+                  </div>
+
                   <%!-- Proxy Memory Chart --%>
                   <div class="bg-white dark:bg-gray-800 rounded-lg shadow-sm border border-gray-200 dark:border-gray-700 p-6">
                     <h2 class="text-lg font-medium mb-1">Proxy Memory</h2>
@@ -3843,7 +3889,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                   _ -> "Run"
                 end
               }
-              class="w-64"
+              class="w-96"
             >
               <div class="flex items-center gap-2" data-no-expand>
                 <input
@@ -3942,6 +3988,25 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
               <%= if tp = Map.get(run, :max_throughput) do %>
                 <span class="font-mono">{format_metric_value(tp, "req/s")}</span>
                 <span class="text-xs text-gray-500 dark:text-gray-300">req/s</span>
+              <% else %>
+                —
+              <% end %>
+            </:col>
+            <:col :let={run} :if={@active_tab == "load"} label="Red/Req" class="w-24">
+              <%= if reds = Map.get(run, :reductions_per_request) do %>
+                <span
+                  class="font-mono"
+                  title={
+                    "#{reds} reductions per request at Heavy load, " <>
+                      if(run.reductions_settled?,
+                        do: "including clean-up work",
+                        else: "until the last response"
+                      ) <> ". Lower is better."
+                  }
+                >
+                  {format_reductions(reds)}
+                </span>
+                <span :if={reds >= 1000} class="text-xs text-gray-500 dark:text-gray-300">k</span>
               <% else %>
                 —
               <% end %>
@@ -6759,7 +6824,10 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     # Batch fetch all needed metrics in a single query
     metric_names =
       ~w(p50_response_time p95_response_time avg_response_time throughput direct_throughput direct_avg_response_time error_rate direct_error_rate proxy_overhead_pct data_throughput_mbps direct_data_throughput_mbps) ++
-        Enum.map(@node_cpu_chart_metrics ++ @node_memory_chart_metrics, &elem(&1, 0))
+        Enum.map(
+          @node_cpu_chart_metrics ++ @node_reductions_chart_metrics ++ @node_memory_chart_metrics,
+          &elem(&1, 0)
+        )
 
     all_data =
       load_all_metric_trends(
@@ -6823,6 +6891,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
     {node_cpu_series, node_cpu_colors} =
       build_node_chart_data(combos, multi?, all_data, @node_cpu_chart_metrics)
 
+    {node_reductions_series, node_reductions_colors} =
+      build_node_chart_data(combos, multi?, all_data, @node_reductions_chart_metrics)
+
     {node_memory_series, node_memory_colors} =
       build_node_chart_data(combos, multi?, all_data, @node_memory_chart_metrics)
 
@@ -6842,6 +6913,7 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
           overhead_series ++
           server_oh_series ++
           node_cpu_series ++
+          node_reductions_series ++
           node_memory_series,
         fn s -> s.data != [] end
       )
@@ -6928,6 +7000,22 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
       height: chart_height
     })
     |> push_event("observatory:data", %{chart_id: "node-cpu-chart", series: node_cpu_series})
+    |> push_event("observatory:init", %{
+      chart_id: "node-reductions-chart",
+      series_names: Enum.map(node_reductions_series, & &1.name),
+      y_label: "Reductions per Request",
+      # Whole numbers with a thousands separator: the default tooltip format
+      # adds two decimals to a count.
+      y_format: "count",
+      # Same reason as CPU per request: read for changes of a percent or two.
+      y_fit_data: true,
+      colors: node_reductions_colors,
+      height: chart_height
+    })
+    |> push_event("observatory:data", %{
+      chart_id: "node-reductions-chart",
+      series: node_reductions_series
+    })
     |> push_event("observatory:init", %{
       chart_id: "node-memory-chart",
       series_names: Enum.map(node_memory_series, & &1.name),
@@ -7509,9 +7597,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
            MAX(CASE WHEN metric_name = 'throughput' THEN value END) as max_throughput,
            AVG(CASE WHEN metric_name = 'avg_response_time' THEN value END) as avg_response_ms,
            MIN(CASE WHEN metric_name = 'min_response_time' THEN value END) as min_response_ms,
-           MAX(CASE WHEN metric_name = 'max_response_time' THEN value END) as max_response_ms
+           MAX(CASE WHEN metric_name = 'max_response_time' THEN value END) as max_response_ms,
+           AVG(CASE WHEN metric_name = 'node_reductions_per_request_settled' AND scenario_number = #{@run_list_reductions_scenario} THEN value END) as reductions_settled,
+           AVG(CASE WHEN metric_name = 'node_reductions_per_request' AND scenario_number = #{@run_list_reductions_scenario} THEN value END) as reductions
     FROM observatory_performance_metrics
-    WHERE metric_name IN ('success_rate', 'throughput', 'avg_response_time', 'min_response_time', 'max_response_time')
+    WHERE metric_name IN ('success_rate', 'throughput', 'avg_response_time', 'min_response_time', 'max_response_time',
+                          'node_reductions_per_request_settled', 'node_reductions_per_request')
       AND test_run_id IN (#{id_placeholders})
     GROUP BY test_run_id
     """
@@ -7526,7 +7617,9 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
                            max_tp,
                            avg_resp,
                            min_resp,
-                           max_resp
+                           max_resp,
+                           reductions_settled,
+                           reductions
                          ] ->
           stats =
             %{}
@@ -7537,6 +7630,12 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
             |> maybe_put(:avg_response_ms, avg_resp, &round/1)
             |> maybe_put(:min_response_ms, min_resp, &round/1)
             |> maybe_put(:max_response_ms, max_resp, &round/1)
+            # Including clean-up when the run has it; runs before the settled
+            # figure existed only have the one that stops at the last response
+            |> maybe_put(:reductions_per_request, reductions_settled || reductions, &round/1)
+            |> maybe_put(:reductions_settled?, reductions_settled || reductions, fn _ ->
+              reductions_settled != nil
+            end)
 
           {Ecto.UUID.load!(id), stats}
         end)
@@ -7546,6 +7645,14 @@ defmodule ReactiveProxyWeb.ObservatoryLive do
         %{}
     end
   end
+
+  # Reductions per request for the run list in thousands ("24.2", the
+  # template adds the "k") so the column stays narrow; the exact figure is in
+  # the cell's title.
+  defp format_reductions(reds) when reds >= 1000,
+    do: :erlang.float_to_binary(reds / 1000, decimals: 1)
+
+  defp format_reductions(reds), do: Integer.to_string(reds)
 
   defp maybe_put(map, _key, nil, _formatter), do: map
   defp maybe_put(map, key, value, formatter), do: Map.put(map, key, formatter.(value))

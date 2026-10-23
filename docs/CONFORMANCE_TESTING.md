@@ -620,6 +620,48 @@ The docker prerequisites are also checked as a fast gate before any
 docker-only suite, so a misconfiguration fails in seconds with the real
 cause instead of minutes in.
 
+### On macOS with Colima
+
+Colima works in place of Docker Desktop for every suite but
+`http-garden-forward`, with no change to the runners. Measured
+2026-10-22 on Colima 0.10.3 (`vz` VM, Docker Engine 29.5.2):
+
+| Suite | Result |
+|---|---|
+| `http11probe-reverse` | 159 passed, 0 failed, 54 skipped |
+| `http11probe-forward` | 158 passed, 0 failed, 55 skipped |
+| `http-garden-reverse` | 51 passed, 0 failed, 2 skipped |
+| `http-garden-forward` | does not run on macOS (below) |
+
+**The daemon.** `colima start` makes `colima` the current docker
+context. After `colima stop` the CLI falls back to the `default` context,
+whose `/var/run/docker.sock` does not exist on a Colima-only Mac, and the
+doctor reports "docker CLI present but the daemon is not reachable".
+Start Colima again rather than creating the socket by hand.
+
+**`host.docker.internal`.** Colima resolves it in every container to
+`192.168.5.2`, Lima's address for the host, as Docker Desktop resolves it
+to its own gateway. The runners pass `--add-host` only on Linux, so on
+macOS they rely on this, and it holds: a container reaches the proxy's
+`8888`, `8080`, `8443` and the dashboard's `4000` through that name.
+
+**The prepare steps** run unchanged and build into the VM's disk: about
+330 MB for http11probe and about 9 GB for the garden (`http-garden-soil`
+1.9 GB, `http-garden-haproxy` 2.7 GB, `http-garden-nginx_proxy` 2.3 GB,
+`http-garden-pound` 2.0 GB). Give the VM disk room for them.
+
+**`http-garden-forward` does not run on macOS**, under Colima or Docker
+Desktop. Its echo sits on a bridge network of its own at `172.31.244.10`
+(F30) and the proxy, a host process, has to dial it there; macOS has no
+route into the VM's bridge networks, so the dial times out. Before
+`3c6bd6280` (2026-08-29) the echo published the host's port 80 and `a`
+pointed at `127.0.0.1`, which is why an older Mac setup carries
+`127.0.0.1 a` in `/etc/hosts`: that line no longer matches what the
+runner does. Going back to it on a Mac needs root for port 80, since
+macOS refuses an unprivileged bind to `127.0.0.1:80`; Docker Desktop's
+privileged helper made that bind, Colima forwards ports as the user and
+cannot. Run the forward garden on a Linux host.
+
 ### From the dev container (Docker-outside-of-Docker)
 
 When the app itself runs in `reactive_proxy_app` (`docker-compose.yml`,

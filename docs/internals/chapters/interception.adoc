@@ -687,8 +687,13 @@ Implementation to `on_receive`, After to `on_send`.
 
 What a pipeline step writes ends up in the head of a request on a pooled
 upstream connection, so three things are held to the grammar of that head.
-On HTTP/1.1 `H1PoolForwarder.pipeline_request_to_h1_parsed/2` rebuilds the
-head and applies them. Framing is not a step's to change:
+On HTTP/1.1 `H1PoolForwarder.pipeline_request_to_h1_parsed/3` rebuilds the
+head and applies them. Every rebuild of the request head goes through
+`put_request_head/3`: the decoded header list stays in lower case, as
+`Http1Head.parse_headers/1` made it, so the readers after it match a name
+without folding it, and the head sent upstream names a header the client
+sent as the client wrote it and one a step added as the step wrote it.
+Framing is not a step's to change:
 `content-length` and `transfer-encoding` are pinned to what the client
 sent, because the body pump streams by the original parse. The pipeline
 engine keys the client's headers in lower case while a transformation
@@ -2353,8 +2358,9 @@ The exchange is carried as follows:
   its repeats go, a new one is appended under the step's spelling, in
   lower case on HTTP/2 (`lowercase_names: true`). The request side
   rebuilds the held head (`H1PoolForwarder.put_request_head_changes/2`,
-  the H2 request headers before the stream opens) and keeps the original
-  request; the response side changes the head it sends and the recorded
+  whose head names a header the client sent as the client wrote it,
+  `put_request_head/3`; the H2 request headers before the stream opens)
+  and keeps the original request; the response side changes the head it sends and the recorded
   headers (`Recording.put_response_header_changes/2`) and keeps the
   original response.
 

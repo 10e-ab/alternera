@@ -1315,6 +1315,37 @@
               per core across {Map.get(@instance_health.cpu, :cpu_count)} cores
             </p>
           </div>
+          <%!--
+            Reductions are the runtime's own count of work, with no clock in
+            them, so they read even while the scheduler percentages cannot.
+            nil means collection is off and there is no window to count in.
+            Per request waits for enough requests: background work over a
+            handful of them reads as a cost the requests never had.
+          --%>
+          <p
+            :if={@instance_health && Map.get(@instance_health, :reductions)}
+            id="instance-health-reductions"
+            class="mt-1 text-xs text-sky-700 dark:text-sky-300"
+          >
+            Reductions
+            <span class="font-mono font-semibold">
+              {__MODULE__.format_reductions(@instance_health.reductions.per_second)}/s
+            </span>
+            <span :if={@instance_health.reductions.per_request}>
+              ·
+              <span class="font-mono font-semibold">
+                {__MODULE__.format_reductions(@instance_health.reductions.per_request)}
+              </span>
+              per request
+            </span>
+            <span
+              :if={@instance_health.reductions.per_request == nil}
+              id="instance-health-reductions-pending"
+              class="text-sky-500 dark:text-sky-500"
+            >
+              · per request needs {PerformanceMetrics.reductions_min_requests()} requests this minute
+            </span>
+          </p>
         </div>
 
         <%!-- Runtime memory --%>

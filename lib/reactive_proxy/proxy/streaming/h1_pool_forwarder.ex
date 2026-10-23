@@ -1546,8 +1546,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         BodyRewrite.stream_or_hold(
           pipelines,
           :request,
-          header_value(parsed.headers, "content-encoding"),
-          header_value(parsed.headers, "content-type"),
+          request_header(parsed, "content-encoding"),
+          request_header(parsed, "content-type"),
           exchange_of(parsed),
           hold: BodyRewrite.hold_cap(pipelines, :request, inspection_buf_cap(state))
         )
@@ -1563,10 +1563,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     kept =
       parsed.headers
-      |> Enum.reject(fn {k, _v} ->
-        String.downcase(k) in ["transfer-encoding", "content-length"]
-      end)
-      |> Enum.map(fn {k, v} -> {Map.get(case_map, String.downcase(k), k), v} end)
+      |> Enum.reject(fn {k, _v} -> k in ["transfer-encoding", "content-length"] end)
+      |> Enum.map(fn {k, v} -> {Map.get(case_map, k, k), v} end)
 
     headers =
       BodyRewrite.put_content_type(
@@ -1576,11 +1574,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     parsed
     |> keep_original_request(state, plan.content_type)
-    |> Map.merge(%{
-      headers: headers,
-      headers_block: rebuild_headers_block(headers),
-      streamed_request: plan
-    })
+    |> put_request_head(headers, case_map)
+    |> Map.put(:streamed_request, plan)
   end
 
   defp rewrite_request_body(state, parsed, pipelines) do
@@ -1643,8 +1638,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp apply_request_rewrite(state, parsed, entity, pipelines, hold) do
-    encoding = header_value(parsed.headers, "content-encoding")
-    content_type = header_value(parsed.headers, "content-type")
+    encoding = request_header(parsed, "content-encoding")
+    content_type = request_header(parsed, "content-type")
     exchange = exchange_of(parsed)
 
     case BodyRewrite.rewrite(entity, encoding, hold, pipelines, :request, content_type, exchange) do
@@ -1675,7 +1670,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp refused_request_body(parsed, pipelines, hold) do
-    content_type = header_value(parsed.headers, "content-type")
+    content_type = request_header(parsed, "content-type")
 
     {:unchanged, outcomes, exchange} =
       BodyRewrite.refused(pipelines, :request, hold, content_type, exchange_of(parsed))
@@ -1713,7 +1708,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     case read_call_body(state, parsed, hold) do
       {:ok, state, parsed, entity} ->
-        encoding = header_value(parsed.headers, "content-encoding")
+        encoding = request_header(parsed, "content-encoding")
 
         case BodyRewrite.resolve_secrets(
                entity,
@@ -1799,7 +1794,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # stop. The connection closes after the answer, since the body may still
   # be on the socket, unread, unless the request has none.
   defp unheld_request_body(parsed, pipelines, %Unheld{} = unheld) do
-    content_type = header_value(parsed.headers, "content-type")
+    content_type = request_header(parsed, "content-type")
 
     case BodyRewrite.unheld(pipelines, :request, unheld, content_type, exchange_of(parsed)) do
       {:skip, reason} ->
@@ -1837,10 +1832,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp put_request_head_changes(parsed, []), do: parsed
 
-  defp put_request_head_changes(parsed, changes) do
-    headers = ExchangeHeads.apply(parsed.headers, changes)
-    %{parsed | headers: headers, headers_block: rebuild_headers_block(headers)}
-  end
+  defp put_request_head_changes(parsed, changes),
+    do: put_request_head(parsed, ExchangeHeads.apply(parsed.headers, changes))
 
   # A body step that set the content type changed the head: the head as
   # the client sent it goes to the recording (`Proxy.OriginalRequest`)
@@ -1874,10 +1867,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
 
     kept =
       parsed.headers
-      |> Enum.reject(fn {k, _v} ->
-        String.downcase(k) in ["transfer-encoding", "content-length"]
-      end)
-      |> Enum.map(fn {k, v} -> {Map.get(case_map, String.downcase(k), k), v} end)
+      |> Enum.reject(fn {k, _v} -> k in ["transfer-encoding", "content-length"] end)
+      |> Enum.map(fn {k, v} -> {Map.get(case_map, k, k), v} end)
 
     headers =
       BodyRewrite.put_content_type(
@@ -1885,9 +1876,9 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
         new_type
       )
 
-    Map.merge(parsed, %{
-      headers: headers,
-      headers_block: rebuild_headers_block(headers),
+    parsed
+    |> put_request_head(headers, case_map)
+    |> Map.merge(%{
       body_mode: :content_length,
       content_length: size,
       prebuffered_body: new_entity,
@@ -2683,10 +2674,10 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp full_path_for_url(_raw, clean_path, ""), do: clean_path
   defp full_path_for_url(_raw, clean_path, q), do: clean_path <> "?" <> q
 
+  # `headers` is `parsed.headers`, or the recorded view of it: names in
+  # lower case (`put_request_head/3`).
   defp headers_list_to_map(headers) do
-    Enum.reduce(headers, %{}, fn {k, v}, acc ->
-      key = String.downcase(k)
-
+    Enum.reduce(headers, %{}, fn {key, v}, acc ->
       case Map.get(acc, key) do
         nil -> Map.put(acc, key, v)
         existing -> Map.put(acc, key, existing <> ", " <> v)
@@ -2869,22 +2860,21 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # the recording should reflect the original request. No-op (value-wise) when
   # nothing was stashed or the request had no Host header.
   #
-  # Header NAMES are normalized to lowercase here so the recording is identical
-  # regardless of whether a pipeline fired. On the non-mutated path
-  # `parsed.headers` is already lowercased by `parse_headers/1`, but the
-  # rule-mutation rebuild (`pipeline_request_to_h1_parsed/3`) restores the original
-  # wire case for the bytes sent UPSTREAM. Without this normalization the same
-  # client request would be recorded with different header-key casing depending
-  # on whether a rule matched, breaking case-sensitive JSONB lookups against the
-  # stored `request_headers`. Upstream byte-faithfulness is unaffected — that
-  # uses the separately rebuilt `headers_block`.
+  # Header NAMES are lower case whether or not a pipeline fired, as the
+  # case-sensitive JSONB lookups against the stored `request_headers` need:
+  # `parsed.headers` keeps them so through every rebuild (`put_request_head/3`),
+  # while the wire case for the bytes sent UPSTREAM lives in `headers_block`.
   defp recorded_request_headers(parsed) do
-    original_host = Map.get(parsed, :original_host_header)
+    case Map.get(parsed, :original_host_header) do
+      nil ->
+        parsed.headers
 
-    Enum.map(parsed.headers, fn {k, v} ->
-      lower = String.downcase(k)
-      if original_host && lower == "host", do: {lower, original_host}, else: {lower, v}
-    end)
+      original_host ->
+        Enum.map(parsed.headers, fn
+          {"host", _v} -> {"host", original_host}
+          header -> header
+        end)
+    end
   end
 
   # Path-and-query for the recorded/matched identity, taken from the ORIGINAL
@@ -2921,7 +2911,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     ]
 
     url = "#{rec_scheme}://#{rec_authority}#{path}"
-    request_content_type = header_value(parsed.headers, "content-type")
+    request_content_type = request_header(parsed, "content-type")
 
     Recording.start_stream(
       request_headers: pseudo ++ recorded_request_headers(parsed),
@@ -3123,19 +3113,17 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     case_map = original_header_case_map(parsed.headers_block)
 
     # Walk original headers in wire order; keep surviving headers (with their
-    # original-case name), pick up mutated values by lowercased key, skip
-    # removed.
+    # original-case name), pick up mutated values by key, skip removed.
+    # `parsed.headers` names are lower case (`put_request_head/3`).
     {ordered_known, seen} =
-      Enum.reduce(parsed.headers, {[], MapSet.new()}, fn {orig_name, _orig_val}, {acc, seen} ->
-        key = String.downcase(orig_name)
-
+      Enum.reduce(parsed.headers, {[], MapSet.new()}, fn {key, _orig_val}, {acc, seen} ->
         if MapSet.member?(seen, key) do
           # Duplicate key in original list: already emitted; skip.
           {acc, seen}
         else
           case Map.fetch(mutated_headers_map, key) do
             {:ok, v} ->
-              name = Map.get(case_map, key, orig_name)
+              name = Map.get(case_map, key, key)
               {[{name, to_string(v)} | acc], MapSet.put(seen, key)}
 
             :error ->
@@ -3155,9 +3143,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     appended = Enum.map(new_keys, fn k -> {k, to_string(Map.fetch!(mutated_headers_map, k))} end)
 
     new_headers = Enum.reverse(ordered_known) ++ appended
-    new_headers_block = rebuild_headers_block(new_headers)
 
-    base = %{parsed | headers: new_headers, headers_block: new_headers_block}
+    base = put_request_head(parsed, new_headers, case_map)
 
     # A `rewrite_host` / `rewrite_url` rule transformation changes the upstream
     # CONNECTION target (host + port + scheme), not just the `Host` header. The
@@ -3273,10 +3260,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     mutated_headers_map = drop_recased_framing_headers(mutated_headers_map)
 
     Enum.reduce(@framing_headers, mutated_headers_map, fn key, acc ->
-      original =
-        Enum.find_value(parsed.headers, fn {k, v} ->
-          if String.downcase(k) == key, do: v
-        end)
+      original = request_header(parsed, key)
 
       cond do
         is_nil(original) and Map.has_key?(acc, key) ->
@@ -3450,6 +3434,38 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp rebuild_headers_block(headers) do
     Enum.map_join(reject_forbidden_octets(headers), "", fn {k, v} -> "#{k}: #{v}\r\n" end) <>
       "\r\n"
+  end
+
+  # Puts a new request head on `parsed`. `parsed.headers` keeps every name in
+  # lower case, as `Http1Head.parse_headers/1` made them, so the readers
+  # downstream match a name without folding it (`request_header/2`).
+  # `headers_block`, the head the upstream gets, names a header the client
+  # sent as the client wrote it, taken from the current block (never
+  # manipulate header case), and one a step added as the step wrote it.
+  # `headers` may name a header in either case. `case_map` is the current
+  # block's (`original_header_case_map/1`), when the caller has it.
+  defp put_request_head(parsed, headers, case_map \\ nil) do
+    case_map = case_map || original_header_case_map(parsed.headers_block)
+
+    {lower, wire} =
+      headers
+      |> Enum.map(fn {name, value} ->
+        name = to_string(name)
+        key = String.downcase(name, :ascii)
+        {{key, value}, {Map.get(case_map, key, name), value}}
+      end)
+      |> Enum.unzip()
+
+    %{parsed | headers: lower, headers_block: rebuild_headers_block(wire)}
+  end
+
+  # A request header's value by its lower-case name; `parsed.headers` names
+  # are lower case (`put_request_head/3`).
+  defp request_header(%{headers: headers}, name) do
+    case List.keyfind(headers, name, 0) do
+      {_name, value} -> value
+      nil -> nil
+    end
   end
 
   defp reject_forbidden_octets(headers) do
@@ -3706,10 +3722,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # Extract the request's Content-Encoding for the InspectionBuffer
   # decompressor. Mirrors `H2HolderCodec.defer_phase_b/3` which reads
   # the H2 `content-encoding` pseudo-header value.
-  defp inspection_content_encoding(%{headers: headers}) do
-    case Enum.find_value(headers, fn {k, v} ->
-           if String.downcase(k) == "content-encoding", do: v
-         end) do
+  defp inspection_content_encoding(%{headers: _} = parsed) do
+    case request_header(parsed, "content-encoding") do
       nil -> :identity
       v -> encoding_atom(v)
     end
@@ -3791,7 +3805,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   # The request's REACTIVE-PROXY-TEST-SEQ value, if present (case-insensitive).
-  defp request_test_seq(parsed), do: header_value(parsed.headers, "reactive-proxy-test-seq")
+  defp request_test_seq(parsed), do: request_header(parsed, "reactive-proxy-test-seq")
 
   # Overflow telemetry. Uses `parsed.target` as the stream identifier (H1
   # has no numeric stream id; target/path gives the same diagnostic context).
@@ -8059,7 +8073,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
          {:ok, last, summaries} <- streamed_finish(filters) |> with_spool(conn, out),
          {:ok, conn, out} <- send_streamed_upstream(state, conn, out, last),
          {:ok, conn} <- send_streamed_eof(conn, trailers, out) do
-      type = plan.content_type || header_value(parsed.headers, "content-type")
+      type = plan.content_type || request_header(parsed, "content-type")
       {parsed, rewritten} = record_streamed(parsed, {plan, summaries, out}, :request, type)
       {:ok, state, conn, hold_body(parsed, rewritten), acc}
     else
@@ -8439,14 +8453,14 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   defp with_renewed_token(parsed, headers, directive) do
     value = AuthRenewal.authorization(headers)
 
-    block =
+    parsed =
       case AuthRenewal.replace_in_block(parsed.headers_block, value) do
-        {:ok, block} -> block
-        :not_found -> rebuild_headers_block(headers)
+        {:ok, block} -> %{parsed | headers: headers, headers_block: block}
+        :not_found -> put_request_head(parsed, headers)
       end
 
     parsed
-    |> Map.merge(%{headers: headers, headers_block: block, auth_renewal: :renewed})
+    |> Map.put(:auth_renewal, :renewed)
     |> update_meta(fn meta ->
       %{meta | directives: Map.merge(meta.directives, directive)}
       |> ExchangeMetadata.put(:auth_renewal, :renewed)
@@ -10123,7 +10137,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
     ]
 
     url = "#{rec_scheme}://#{rec_authority}#{path}"
-    request_content_type = header_value(parsed.headers, "content-type")
+    request_content_type = request_header(parsed, "content-type")
 
     Recording.start_stream(
       request_headers: pseudo ++ recorded_request_headers(parsed),
@@ -10177,7 +10191,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
        ),
        do: reverse_host_value(fixed)
 
-  defp forwarded_host_header(_state, parsed, _leg), do: header_value(parsed.headers, "host")
+  defp forwarded_host_header(_state, parsed, _leg), do: request_header(parsed, "host")
 
   # The exchange id `read_request_head/1` minted for this request. Falls back
   # to a fresh id for the handful of callers that synthesize a `parsed` map
@@ -10234,7 +10248,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
   # header is stripped either way: the upstream must not be asked to answer an
   # expectation we already declined to negotiate.
   defp maybe_handle_100_continue(state, parsed) do
-    case header_value(parsed.headers, "expect") do
+    case request_header(parsed, "expect") do
       value when is_binary(value) ->
         if String.downcase(String.trim(value)) == "100-continue" do
           if parsed.version == "HTTP/1.0" do
@@ -10246,7 +10260,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1PoolForwarder do
             _ = send_inbound(state, "HTTP/1.1 100 Continue\r\n\r\n")
           end
 
-          headers = Enum.reject(parsed.headers, fn {k, _} -> String.downcase(k) == "expect" end)
+          headers = Enum.reject(parsed.headers, &match?({"expect", _}, &1))
           headers_block = strip_header_line(parsed.headers_block, "expect")
 
           %{parsed | headers: headers, headers_block: headers_block}

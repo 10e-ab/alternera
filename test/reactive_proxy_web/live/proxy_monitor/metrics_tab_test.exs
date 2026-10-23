@@ -577,7 +577,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
             ceiling_source: :container
           },
           ports: %{count: 40, limit: 1_048_576, sockets: 24, connections: 15, ratio: 1.6},
-          processes: %{count: 597, limit: 1_048_576}
+          processes: %{count: 597, limit: 1_048_576},
+          reductions: %{per_second: 1_234_567, per_request: 24_321, requests: 2_000}
         },
         overrides
       )
@@ -1870,6 +1871,62 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert is_nil(none.load_per_core)
     end
 
+    test "reductions buckets add the nodes' rates and divide the sums per request" do
+      # 60M over 60s and 30M over 30s: 1M/s each, so the cluster runs 2M/s.
+      a =
+        system_node_row("node-a@127.0.0.1", %{
+          reductions: 60_000_000,
+          requests: 2_900,
+          interval_seconds: 60
+        })
+
+      b =
+        system_node_row("node-b@127.0.0.1", %{
+          reductions: 30_000_000,
+          requests: 100,
+          interval_seconds: 30
+        })
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("reductions", [a, b])
+      assert bucket.per_second == 2_000_000
+      # The sums divided — 90M over 3,000 — not the mean of the nodes' ratios,
+      # which the quiet node's 300k would drag to 160k.
+      assert bucket.per_request == 30_000
+      assert bucket.t == DateTime.to_iso8601(~U[2026-08-30 12:34:00.000000Z])
+      assert Enum.sort(Map.keys(bucket)) == [:per_request, :per_second, :t]
+    end
+
+    test "reductions per request is nil below the request floor" do
+      floor = PerformanceMetrics.reductions_min_requests()
+
+      quiet =
+        system_node_row("node-a@127.0.0.1", %{
+          reductions: 6_000_000,
+          requests: floor - 1,
+          interval_seconds: 60
+        })
+
+      # The rate is still a reading; only the per-request division is not.
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("reductions", [quiet])
+      assert bucket.per_second == 100_000
+      assert is_nil(bucket.per_request)
+
+      at_floor = %{quiet | requests: floor}
+      assert [counted] = MetricsTab.format_snapshots_as_buckets("reductions", [at_floor])
+      assert counted.per_request == round(6_000_000 / floor)
+    end
+
+    test "reductions from rows that predate the columns are a gap, not an idle cluster" do
+      # The columns default to 0, so a row written before them reads 0
+      # reductions — and a running node never does no work at all.
+      old_a = system_node_row("node-a@127.0.0.1", %{reductions: 0, requests: 0})
+      old_b = system_node_row("node-b@127.0.0.1", %{reductions: 0, requests: 0})
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("reductions", [old_a, old_b])
+      assert is_nil(bucket.per_second)
+      assert is_nil(bucket.per_request)
+    end
+
     test "beam_memory buckets sum across nodes and omit the ceiling" do
       a =
         system_node_row("node-a@127.0.0.1", %{
@@ -2217,7 +2274,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
                "expected the timeline selector to offer #{key}"
       end
 
-      assert length(MetricsTab.timeline_graphs()) == 15
+      assert length(MetricsTab.timeline_graphs()) == 16
     end
 
     test "every series names its lines in the legend", %{conn: conn} do
@@ -2290,20 +2347,22 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert MetricsTab.timeline_scope("stream_budget") == :tenant
     end
 
-    test "the picker offers the three instance-health graphs" do
+    test "the picker offers the instance-health graphs" do
       graphs = MetricsTab.timeline_graphs()
 
       # Appended after the 035 series, in this order — the picker reads as a
-      # progression from traffic to the machine underneath it.
+      # progression from traffic to the machine underneath it. Reductions sit
+      # beside CPU: both say how hard the node worked.
       assert [
                {"cpu", "CPU", _},
+               {"reductions", "Reductions", _},
                {"beam_memory", "Runtime Memory", _},
                {"ports_processes", "Ports / Processes", _}
-             ] = Enum.take(graphs, -3)
+             ] = Enum.take(graphs, -4)
 
-      # All three read per-node columns from the system table: they describe
+      # All of them read per-node columns from the system table: they describe
       # the installation, never the selected tenant.
-      for key <- ~w(cpu beam_memory ports_processes) do
+      for key <- ~w(cpu reductions beam_memory ports_processes) do
         assert MetricsTab.timeline_scope(key) == :installation,
                "#{key} must be installation-scoped"
 
@@ -2443,6 +2502,47 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert String.replace(html, ~r/\s+/, " ") =~ "more than one port"
     end
 
+    test "the card reports the reduction rate and the cost per request", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      # Read from the render health_html/4 vetted, not a fresh one: a real
+      # tick landing in between would put this machine's figures on screen.
+      card = view |> health_html(tenant, %{}, "24.3k") |> LazyHTML.from_fragment()
+
+      line = card |> LazyHTML.query("#instance-health-reductions") |> LazyHTML.text()
+      assert line =~ "1.2M/s"
+      assert line =~ "24.3k"
+      assert Enum.empty?(LazyHTML.query(card, "#instance-health-reductions-pending"))
+    end
+
+    test "below the request floor the card shows the rate and says why per request is missing",
+         %{conn: conn, tenant: tenant} do
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      overrides = %{reductions: %{per_second: 3_456_789, per_request: nil, requests: 12}}
+      card = view |> health_html(tenant, overrides, "3.5M") |> LazyHTML.from_fragment()
+
+      assert card |> LazyHTML.query("#instance-health-reductions") |> LazyHTML.text() =~ "3.5M/s"
+
+      assert card |> LazyHTML.query("#instance-health-reductions-pending") |> LazyHTML.text() =~
+               "#{PerformanceMetrics.reductions_min_requests()} requests"
+    end
+
+    test "with collection off the card shows no reductions line", %{conn: conn, tenant: tenant} do
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      # The CPU figure is the marker that the fixture, not a real tick, is on
+      # screen.
+      card = view |> health_html(tenant, %{reductions: nil}, "12.4") |> LazyHTML.from_fragment()
+      assert Enum.empty?(LazyHTML.query(card, "#instance-health-reductions"))
+    end
+
     test "a host ceiling is labelled as the host's, not a container's", %{
       conn: conn,
       tenant: tenant
@@ -2498,6 +2598,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
 
       for {graph, key, expected} <- [
             {"cpu", :normal, 12.4},
+            {"reductions", :per_request, 24_321},
             {"beam_memory", :binary, 19_255_824},
             {"ports_processes", :sockets, 24}
           ] do
@@ -2835,7 +2936,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.MetricsTabTest do
       assert tile(view, "outbound") =~ "2.8s"
       # A count, not a time.
       assert tile(view, "reductions") =~ "12.3k"
-      assert tile(view, "reductions") =~ "1.24M"
+      assert tile(view, "reductions") =~ "1.2M"
 
       assert tile(view, "executions") =~ "Executions written"
       assert tile(view, "executions") =~ ">7<"

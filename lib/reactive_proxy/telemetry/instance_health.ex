@@ -1,13 +1,13 @@
 defmodule ReactiveProxy.Telemetry.InstanceHealth do
   @moduledoc """
-  Point-in-time reads of the runtime's own load: scheduler utilisation, host
-  load average, BEAM memory by class, and port/process counts against their
-  limits.
+  Point-in-time reads of the runtime's own load: scheduler utilisation,
+  reductions, host load average, BEAM memory by class, and port/process
+  counts against their limits.
 
   Every function here is a plain read with no state of its own — the caller
   (`ReactiveProxy.Telemetry.PerformanceMetrics`) folds the results into the
-  minute window and keeps the one piece of state a delta needs, the previous
-  scheduler reading.
+  minute window and keeps the state a delta needs, the previous scheduler
+  and reductions readings.
 
   Three rules run through the whole module:
 
@@ -70,6 +70,26 @@ defmodule ReactiveProxy.Telemetry.InstanceHealth do
       nil -> {nil, nil}
       current when is_nil(prev) -> {nil, current}
       current -> {utilisation(prev, current), current}
+    end
+  end
+
+  @doc """
+  Reductions the node ran since `prev`, the previous cumulative reading, as
+  `{delta, current}` for the caller to keep. A reduction is the VM's own unit
+  of work; the count has no clock in it, so a busy host does not move it.
+
+  Only the cumulative total of `:erlang.statistics(:reductions)` is read: its
+  second element counts since the last call by ANY process, a reset-on-read
+  counter. With no `prev` (the first tick after a start or a reset) the delta
+  is `0` and the reading only lays down the baseline.
+  """
+  @spec sample_reductions(non_neg_integer() | nil) :: {non_neg_integer(), non_neg_integer()}
+  def sample_reductions(prev) do
+    {current, _since_last_call} = :erlang.statistics(:reductions)
+
+    case prev do
+      nil -> {0, current}
+      prev -> {max(current - prev, 0), current}
     end
   end
 

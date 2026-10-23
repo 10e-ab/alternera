@@ -2725,6 +2725,14 @@ after the edit — a host-side edit alone changes nothing), and setting
 docker from copying to generating, which drops the machine's own hostname
 and the `http11probe` origin with it.
 
+**What the bridge costs: macOS.** A Mac's docker runs in a VM and macOS
+has no route into its bridge networks, so the proxy cannot dial
+`172.31.244.10` there, under Colima or Docker Desktop (measured
+2026-10-22). The forward garden runs on a Linux host only; the loopback
+placement it replaced ran on a Mac with Docker Desktop, whose privileged
+helper could bind `127.0.0.1:80`. See "On macOS with Colima" in
+`docs/CONFORMANCE_TESTING.md`.
+
 ---
 
 ## F31 — `testssl-reverse`'s site fixture ignores the scanned hostname — FIXED {#f31}

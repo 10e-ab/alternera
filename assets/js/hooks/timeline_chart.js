@@ -85,6 +85,8 @@ const TimelineChart = {
     // Scheduler classes, then host load on its own axis. Dirty CPU is warm
     // because it is the class that saturates first under TLS and crypto.
     cpu: ["#0072B2", "#D55E00", "#E69F00", "#9CA3AF"],
+    // The rate, then the cost per request on its own axis.
+    reductions: ["#0072B2", "#D55E00"],
     // Total, then the three classes that make it up.
     beam_memory: ["#0072B2", "#56B4E9", "#D55E00", "#009E73"],
     // Cool = the port family (sockets are a subset of ports), warm = processes
@@ -392,6 +394,7 @@ const TimelineChart = {
       case "stream_budget":
       case "memory_window":
       case "cpu":
+      case "reductions":
       case "beam_memory":
       case "ports_processes":
         return "line";
@@ -428,6 +431,7 @@ const TimelineChart = {
       // 0 says nothing may be opened at all — none of which may be invented
       // for a minute that was never sampled.
       case "cpu":
+      case "reductions":
       case "beam_memory":
       case "ports_processes":
         return null;
@@ -548,6 +552,11 @@ const TimelineChart = {
           { name: "Dirty CPU", data: [] },
           { name: "Dirty IO", data: [] },
           { name: "Load / core", data: [] }
+        ];
+      case "reductions":
+        return [
+          { name: "Reductions / sec", data: [] },
+          { name: "Per request", data: [] }
         ];
       case "beam_memory":
         return [
@@ -671,6 +680,15 @@ const TimelineChart = {
           const labels = ["normal", "dirty CPU", "dirty IO"];
           return `${val} % ${labels[seriesIndex]} schedulers`;
         };
+      case "reductions":
+        return (val, { seriesIndex }) => {
+          // Per request is nil below the request floor while the rate is
+          // still measured, so "not sampled" would misstate it.
+          if (val == null) return seriesIndex === 1 ? "too few requests" : "not sampled";
+          return seriesIndex === 0
+            ? `${this.formatCount(val)} reductions/sec`
+            : `${this.formatCount(val)} reductions per request`;
+        };
       case "beam_memory":
         return (val, { seriesIndex }) => {
           if (val == null) return "not sampled";
@@ -709,6 +727,19 @@ const TimelineChart = {
     const i = Number.isFinite(exp) ? Math.min(sizes.length - 1, Math.max(0, exp)) : 0;
 
     return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+  },
+
+  // A large count in compact form: 1.2M, 24.3k. Reduction rates run from
+  // millions to billions a second and their cost per request in the tens of
+  // thousands, where every digit past the first three is noise. Decimal
+  // steps, not 1024: these are counts, not bytes.
+  formatCount(n) {
+    if (n == null || isNaN(n)) return '—';
+    const abs = Math.abs(n);
+    if (abs >= 1e9) return parseFloat((n / 1e9).toFixed(1)) + 'G';
+    if (abs >= 1e6) return parseFloat((n / 1e6).toFixed(1)) + 'M';
+    if (abs >= 1e3) return parseFloat((n / 1e3).toFixed(1)) + 'k';
+    return String(Math.round(n));
   },
 
   formatMicroseconds(us) {
@@ -873,6 +904,18 @@ const TimelineChart = {
           opposite: true,
           seriesName: "Processes"
         })
+      ];
+    }
+
+    // A node's rate runs in millions a second and its cost per request in
+    // tens of thousands, two orders of magnitude apart: on one axis the cost
+    // is a flat line at the floor.
+    if (graphType === "reductions") {
+      const counts = (val) => this.formatCount(val);
+
+      return [
+        this.dualAxis("Reductions / sec", "#0072B2", counts),
+        this.dualAxis("Per request", "#D55E00", counts, { opposite: true })
       ];
     }
 
@@ -1506,6 +1549,14 @@ const TimelineChart = {
           mode,
           ["normal", "dirty_cpu", "dirty_io", "load_per_core"],
           ["Normal", "Dirty CPU", "Dirty IO", "Load / core"],
+          graphType
+        );
+      case "reductions":
+        return this.transformSeriesData(
+          buckets,
+          mode,
+          ["per_second", "per_request"],
+          ["Reductions / sec", "Per request"],
           graphType
         );
       case "beam_memory":

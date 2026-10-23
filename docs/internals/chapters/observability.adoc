@@ -23,8 +23,8 @@ session. This chapter is about how the pieces are wired.
 | The two snapshot tables: per tenant, and per node.
 
 | `Telemetry.InstanceHealth`
-| Point-in-time reads of the runtime itself: scheduler utilisation, load
-  average, BEAM memory, ports and processes.
+| Point-in-time reads of the runtime itself: scheduler utilisation,
+  reductions, load average, BEAM memory, ports and processes.
 
 | `Monitoring.HealthCheck`, `Workers.HealthCheckWorker`
 | The deep dependency check and the worker that runs it unprompted.
@@ -180,7 +180,20 @@ samples repeat one reading. CPU
 utilisation is the difference of scheduler wall time between ticks, so the
 first tick after a start or reset only lays a baseline, and the CPU
 timeline plots the per-minute *average*, since a maximum would show
-whichever half-second sample caught a burst.
+whichever half-second sample caught a burst. Reductions follow the same
+baseline rule: each tick adds the growth of the cumulative total of
+`:erlang.statistics(:reductions)` since the previous tick
+(`InstanceHealth.sample_reductions/1`; its second element counts since
+the last call by any process, a reset-on-read counter, and is not read)
+to a count in the minute's system window. The flush writes that count as
+`reductions` on the node's `SystemMetricSnapshot` row, with `requests`,
+the requests every tenant's window counted on that node, as counts
+rather than a rate or a ratio so the timeline can divide sums across
+nodes. The live tile reads the current window so far: its rate, and
+reductions per request once the window holds
+`PerformanceMetrics.reductions_min_requests/0` (100) requests, below
+which the node's background work, divided by a handful of requests,
+would read as a cost the requests never had.
 
 The Metrics tab reads history from the snapshot tables and merges the
 current minute live. Under a multi-node installation every node writes its
@@ -188,7 +201,12 @@ own row per minute, stamped with its own interval start, so the timeline
 groups rows by the minute that stamp falls in rather than by equal stamps.
 The node-scoped series sum counts and queues, take the minimum of free
 memory and stream budget (a total is true of no node), and the maximum of
-percentages. The tenant series fold a minute's rows with
+percentages. Reductions sum: the rate is each row's `reductions` over its
+own interval, summed, and reductions per request is the minute's summed
+`reductions` over its summed `requests`, never an average of per-node
+ratios, shown only from 100 requests; a minute whose rows hold no
+reductions (written before the columns existed) is unmeasured, not idle.
+The tenant series fold a minute's rows with
 `PerformanceMetrics.merge_node_rows/1`, the range aggregate applied to one
 minute: counts are summed, averages weighted by their sample counts (stage
 overheads by `total_requests`), and each percentile and maximum is the

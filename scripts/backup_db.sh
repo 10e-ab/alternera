@@ -42,10 +42,22 @@ mkdir -p "$OUTPUT_DIR"
 
 echo "Backing up ${DB_NAME}@${DB_HOST}:${DB_PORT}"
 
-# Use pg_dump from the Docker container to match server version
+# pg_dump refuses a server newer than itself, so prefer a local one (PATH,
+# then Homebrew's keg-only postgresql@18) and fall back to the one in the
+# Postgres container when no local client is installed.
+LOCAL_PG_DUMP=$(command -v pg_dump || true)
+if [ -z "$LOCAL_PG_DUMP" ] && [ -x /opt/homebrew/opt/postgresql@18/bin/pg_dump ]; then
+  LOCAL_PG_DUMP=/opt/homebrew/opt/postgresql@18/bin/pg_dump
+fi
+
 pg_dump_cmd() {
-  docker exec -e PGPASSWORD="$DB_PASSWORD" "$CONTAINER" \
-    pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" "$@"
+  if [ -n "$LOCAL_PG_DUMP" ]; then
+    PGPASSWORD="$DB_PASSWORD" "$LOCAL_PG_DUMP" \
+      -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" "$@"
+  else
+    docker exec -e PGPASSWORD="$DB_PASSWORD" "$CONTAINER" \
+      pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" "$@"
+  fi
 }
 
 # 1. Full schema dump (includes partition definitions)
