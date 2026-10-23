@@ -14,7 +14,9 @@ defmodule ReactiveProxy.Assistant.Conversation do
 
   `model` is the model the conversation's agent uses (nil: the backend's
   default); `:set_model` changes it between turns and does not validate the
-  value, the caller checks it against the backend's allowed list.
+  value, the caller checks it against the backend's allowed list. `effort`
+  is its reasoning level the same way (nil: the installation's default;
+  `:set_effort`, checked against `Assistant.Backends.efforts/1`).
 
   `last_used_at` is the retention key: `read :stale` lists conversations
   untouched for longer than the installation's retention.
@@ -47,6 +49,7 @@ defmodule ReactiveProxy.Assistant.Conversation do
     define :set_title
     define :set_agent_session
     define :set_model
+    define :set_effort
     define :switch_tenant
     define :count_turn
     define :mine
@@ -89,6 +92,12 @@ defmodule ReactiveProxy.Assistant.Conversation do
       description "Choose the model the conversation's agent uses from the next turn; nil means the backend's default."
       require_atomic? false
       accept [:model]
+    end
+
+    update :set_effort do
+      description "Choose the reasoning level the conversation's API backend uses from the next turn; nil means the installation's default."
+      require_atomic? false
+      accept [:effort]
     end
 
     update :switch_tenant do
@@ -158,6 +167,13 @@ defmodule ReactiveProxy.Assistant.Conversation do
       public? true
 
       description "The model this conversation's agent uses, chosen in the sidebar; nil means the backend's default. It may change between turns."
+    end
+
+    attribute :effort, :string do
+      allow_nil? true
+      public? true
+
+      description "The reasoning level this conversation's API backend uses, chosen in the sidebar; nil means the installation's default. It may change between turns."
     end
 
     attribute :agent_session_id, :string do

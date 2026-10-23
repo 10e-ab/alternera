@@ -1,9 +1,10 @@
 defmodule ReactiveProxy.Mcp.PipelineGuide do
   @moduledoc """
-  The pipeline format as the MCP `create_pipeline` and `update_pipeline`
-  tools describe it to a client: the text a model reads before it writes a
-  pipeline. It is built at compile time, and every fact a save enforces
-  comes from the code that enforces it (FR-084): the error types
+  The pipeline format that the MCP `create_pipeline` and `update_pipeline`
+  tools take, as `get_pipeline_guide` returns it to a client: the text a
+  model reads before it writes a pipeline. It is built at compile time,
+  and every fact a save enforces comes from the code that enforces it
+  (FR-084): the error types
   (`Runner.Error.types/0`), the limits (`Runner`, `Step`,
   `Plugins.Location`), the condition operators (`Pipelines.Matcher`,
   `Pipelines.FlowCheck`), and the plugin list with where each plugin's
@@ -448,7 +449,7 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     """
   end
 
-  @doc "The text `create_pipeline` describes the pipeline format with."
+  @doc "The pipeline format, as the MCP tool `get_pipeline_guide` returns it."
   @spec format() :: String.t()
   def format do
     """

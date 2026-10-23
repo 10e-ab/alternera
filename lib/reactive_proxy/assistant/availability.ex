@@ -16,6 +16,12 @@ defmodule ReactiveProxy.Assistant.Availability do
       database is up by `apply_stored_path/0`), else `claude` on the `PATH`.
       It counts as found only when it is an executable file that prints a
       version for `--version` within a few seconds.
+    * `in_container?/0` — does the proxy run in a container (Docker, or
+      Podman)? Detected beside the agent, from the marker file the runtime
+      leaves at the root (`/.dockerenv`, `/run/.containerenv`). The coding
+      agent then runs inside the container, not on the computer that hosts
+      it, so `Assistant.Backends` keeps that backend off by default there
+      and the System tab says why.
     * `licensed?/0` — the `:assistant` licensing gate, read live on every
       call. It is one of `ReactiveProxy.Licensing`'s free features, so it is
       on without a licence; only a `config :reactive_proxy, :features`
@@ -49,6 +55,8 @@ defmodule ReactiveProxy.Assistant.Availability do
   @key {__MODULE__, :detection}
   @executable_name "claude"
   @version_timeout_ms 5_000
+  # Left at the filesystem root by Docker and by Podman respectively.
+  @container_markers ["/.dockerenv", "/run/.containerenv"]
   @test_overrides Application.compile_env(:reactive_proxy, :licensing_test_overrides, false)
 
   @type reason :: :not_on_path | :not_executable | :version_failed
@@ -57,6 +65,7 @@ defmodule ReactiveProxy.Assistant.Availability do
           executable: Path.t() | nil,
           version: String.t() | nil,
           reason: reason() | nil,
+          container?: boolean(),
           checked_at: DateTime.t()
         }
 
@@ -119,10 +128,13 @@ defmodule ReactiveProxy.Assistant.Availability do
       `config :reactive_proxy, :assistant_executable` (`nil` means "search
       the `PATH`")
     * `:path` — the `PATH` string to search, instead of the process's
+    * `:container_markers` — the files whose presence means the proxy runs
+      in a container, instead of `/.dockerenv` and `/run/.containerenv`
   """
   @spec detect(keyword()) :: detection()
   def detect(opts \\ []) do
     configured = Keyword.get_lazy(opts, :executable, &configured_executable/0)
+    container? = container_marker?(Keyword.get(opts, :container_markers, @container_markers))
     now = DateTime.utc_now()
 
     result =
@@ -136,14 +148,29 @@ defmodule ReactiveProxy.Assistant.Availability do
       {:ok, executable, version} ->
         Logger.info("[Assistant] coding agent found: #{executable} (#{version})")
 
-        %{found?: true, executable: executable, version: version, reason: nil, checked_at: now}
+        %{
+          found?: true,
+          executable: executable,
+          version: version,
+          reason: nil,
+          container?: container?,
+          checked_at: now
+        }
 
       {:error, reason} ->
         Logger.warning(
-          "[Assistant] no usable coding agent (#{reason}); configured: #{inspect(configured)}"
+          "[Assistant] no usable coding agent (#{reason}); configured: #{inspect(configured)}" <>
+            if(container?, do: "; the proxy runs in a container", else: "")
         )
 
-        %{found?: false, executable: nil, version: nil, reason: reason, checked_at: now}
+        %{
+          found?: false,
+          executable: nil,
+          version: nil,
+          reason: reason,
+          container?: container?,
+          checked_at: now
+        }
     end
   end
 
@@ -162,6 +189,17 @@ defmodule ReactiveProxy.Assistant.Availability do
   @doc "Why no agent was found: `:not_on_path`, `:not_executable` or `:version_failed`; nil when found."
   @spec reason() :: reason() | nil
   def reason, do: detection().reason
+
+  @doc """
+  Whether the proxy runs in a container, so a coding agent it starts runs
+  there rather than on the host.
+  """
+  @spec in_container?() :: boolean()
+  def in_container?, do: Map.get_lazy(detection(), :container?, &container_marker?/0) == true
+
+  # A detection cached by code older than the `container?` field (a hot
+  # reload) has no answer; the markers give it.
+  defp container_marker?(markers \\ @container_markers), do: Enum.any?(markers, &File.exists?/1)
 
   @doc """
   Whether the installation is licensed for the assistant (the `:assistant`
@@ -266,8 +304,9 @@ defmodule ReactiveProxy.Assistant.Availability do
     @doc """
     Test-only. Replaces what `found?/0`, `executable/0`, `version/0` and
     `reason/0` report, for the calling process and every process that lists
-    it in `$callers`. `detection` is merged over a "not found" detection, so
-    `%{found?: true, executable: "/x"}` is enough for a found agent.
+    it in `$callers`. `detection` is merged over a "not found" detection
+    outside a container, so `%{found?: true, executable: "/x"}` is enough
+    for a found agent and `%{container?: true}` for a container.
     """
     @spec put_test_override(:detection, map()) :: :ok
     def put_test_override(:detection, detection) when is_map(detection) do
@@ -295,6 +334,7 @@ defmodule ReactiveProxy.Assistant.Availability do
         executable: nil,
         version: nil,
         reason: :not_on_path,
+        container?: false,
         checked_at: DateTime.utc_now()
       }
     end

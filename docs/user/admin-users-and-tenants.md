@@ -497,6 +497,11 @@ The [**System**](app:/admin?admin_tab=system) tab holds settings that
 belong to the installation rather than to a tenant. Every installation
 has its **Assistant** card, for the [assistant](assistant.md).
 
+Without the licensing that lets a super admin act in every tenant, the
+top bar's **Admin** opens the current tenant's page instead of the Admin
+Panel. Its **System settings** button, shown to super admins, opens the
+System tab, which is then the only tab of the Admin Panel they see.
+
 ### Email [pro]
 
 The **Email** card is shown with the `multi_user` feature. Outbound email — address confirmations, password resets, invitations and
@@ -692,7 +697,8 @@ super admin.
 
 ### Assistant
 
-The **Assistant** card's switch, **Offer the assistant to super admins**,
+The **Assistant** card's switch, **Offer the assistant to super admins**
+(**Turn on the assistant** on an installation with a single user),
 turns the [assistant](assistant.md) sidebar off for the whole
 installation; it is on by default, and the sidebar shows only while at
 least one backend is ready. **Keep conversations for** sets how many days
@@ -705,7 +711,11 @@ whether it is ready or what it lacks:
 
 - **Coding agent (local CLI)** says whether the program was found on the
   proxy's machine, with its path and version, or why not. It is on unless
-  switched off. **Program path** names the program when it is not the one
+  switched off, except when the proxy runs in a container (Docker or
+  Podman) that has no coding agent: the program would start inside the
+  container, not on the computer that hosts it, so it could reach neither
+  the agent installed there nor its login and files. There it is off by
+  default and the card says so. **Program path** names the program when it is not the one
   on the proxy's `PATH`: an absolute path, which is run with `--version`
   before it is saved and refused when that fails, since the proxy runs
   that program for every message. Empty searches the `PATH`. **Detect
@@ -714,11 +724,18 @@ whether it is ready or what it lacks:
   path (`assistant_executable`), the field shows that path and cannot be
   changed here.
 - **Anthropic API** takes a model (`claude-opus-5-5` when blank), an
-  effort (blank leaves the model's default) and an API key.
+  default **Effort** (blank leaves the model's default) and an API key.
 - **OpenAI-compatible API** takes a base URL (`https://api.openai.com/v1`
-  when blank; `http://127.0.0.1:11434/v1` for a local Ollama), a model,
-  which it needs, and an API key, which a server on the proxy's own
-  machine does not need. The proxy calls the base URL from its own
+  when blank; `http://127.0.0.1:11434/v1` for a local Ollama, or
+  `http://host.docker.internal:11434/v1` for an Ollama on the host when
+  the proxy runs in a container), a model,
+  which it needs, a default **Reasoning** level and an API key, which a
+  server on the proxy's own machine does not need. **Reasoning** is sent as
+  `reasoning_effort` only when set: **Off** (`none`) turns a thinking
+  model's thinking off, which makes a local model answer far sooner
+  (Ollama takes it; its own `think` option does not reach it through this
+  API), and **The model's default** sends nothing, for a service that
+  does not take the field. The proxy calls the base URL from its own
   machine and sends it the conversation, so it reaches whatever that
   machine reaches, internal hosts included; an address on the proxy's own
   machine also gets no key. Point it only at a model service you trust.
@@ -737,3 +754,5 @@ settings (the coding agent takes the Anthropic API's list when an
 Anthropic key is set, and otherwise its short names and the current model
 ids the proxy knows); remove the ones not to offer, then **Save**. A model
 removed from the list falls back to the default on the next message.
+**Effort** and **Reasoning** are defaults too: each conversation can pick
+its own level in the sidebar.

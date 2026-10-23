@@ -20,6 +20,8 @@ defmodule ReactiveProxy.Assistant.ConversationServerTest do
   alias ReactiveProxy.Assistant.Message
   alias ReactiveProxy.Assistant.PageContext
   alias ReactiveProxy.Assistant.Permissions
+  alias ReactiveProxy.Editing.Session
+  alias ReactiveProxy.Editing.Sessions
   alias ReactiveProxy.FakeAgent
   alias ReactiveProxy.Licensing
 
@@ -354,6 +356,46 @@ defmodule ReactiveProxy.Assistant.ConversationServerTest do
   # Scenario 4 end to end: the fake agent joins the pipeline's shared draft,
   # applies an operation and saves, each call made for real against the
   # endpoint; only the save asks for a card.
+  test "a coding agent's joined draft is left when the context is cleared", ctx do
+    pipeline =
+      ReactiveProxy.Pipelines.Pipeline
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: ctx.tenant.id,
+        name: "Orders",
+        host_pattern: "api.example.com"
+      })
+      |> Ash.create!(actor: ctx.admin)
+
+    server = open(ctx, "edit_pipeline", document_id: pipeline.id)
+    :ok = ConversationServer.send_message(server, "change the orders pipeline", ctx.admin)
+
+    # Denying the save keeps the agent in the draft after its turn: its
+    # commit (which would close it) never runs.
+    assert_receive {:assistant, _, {:permission_requested, card}}, 10_000
+    :ok = Permissions.answer(ctx.conversation.id, card.req_id, :deny, ctx.admin)
+    assert %{kind: :result} = await_turn()
+
+    key = Sessions.key(ctx.tenant.id, :pipeline, pipeline.id)
+    assert [_agent] = agent_clients(key)
+
+    assert :ok = ConversationServer.clear_context(server, ctx.admin)
+    assert agent_clients(key) == []
+  end
+
+  # The session's lease clients: an agent's joins, never a person's editor.
+  defp agent_clients(key) do
+    case Sessions.lookup(key) do
+      nil ->
+        []
+
+      pid ->
+        pid
+        |> Session.snapshot()
+        |> Map.fetch!(:clients)
+        |> Enum.filter(&String.starts_with?(&1.id, "mcp:"))
+    end
+  end
+
   test "the agent edits a pipeline through its draft and saves it after a card", ctx do
     pipeline =
       ReactiveProxy.Pipelines.Pipeline

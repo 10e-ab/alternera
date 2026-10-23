@@ -221,16 +221,20 @@ defmodule ReactiveProxy.Mcp.UserGuideToolsTest do
       end
     end
 
-    test "a section too long on its own is read in pieces by offset", ctx do
-      args = %{slug: "reference-mcp-tools", section: "create_pipeline"}
-      assert {:ok, first} = run(:get_user_doc, args, ctx)
-      assert %{anchor: "create_pipeline", offset: 0, next_offset: next} = first.clipped
-      assert first.truncated
-      assert String.length(first.markdown) == 40_000
+    # No section of the guide is longer than the cap since the pipeline
+    # format left create_pipeline's description (get_pipeline_guide returns
+    # it), so the clipping itself is fit/3's test below; this one checks
+    # that the tool hands a section and an offset through to it.
+    test "a section is read from an offset", ctx do
+      args = %{slug: "pipelines", section: "previewing-against-the-recorded-exchange"}
+      assert {:ok, whole} = run(:get_user_doc, args, ctx)
+      assert whole.clipped == nil
 
-      assert {:ok, rest} = run(:get_user_doc, Map.put(args, :offset, next), ctx)
+      assert {:ok, rest} = run(:get_user_doc, Map.put(args, :offset, 20_000), ctx)
       assert rest.clipped == nil
       assert rest.markdown != ""
+      assert String.ends_with?(whole.markdown, rest.markdown)
+      assert String.length(rest.markdown) < String.length(whole.markdown)
     end
 
     test "an empty introduction adds no blank lines", ctx do

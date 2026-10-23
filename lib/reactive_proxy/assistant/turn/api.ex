@@ -20,7 +20,14 @@ defmodule ReactiveProxy.Assistant.Turn.Api do
      conversation key (`Assistant.McpClient`) and lists the tools the key
      may use: the same `Assistant.ToolScope` narrowing, policies and
      masking a CLI agent gets. `assistant_permission` is not offered; the
-     turn asks for cards itself.
+     turn asks for cards itself. A tool whose arguments all sit in one
+     `input` object (how AshAi shapes every action tool) is offered with
+     that object's schema as its own (`flatten_tools/1`), and a call's
+     arguments are put back under `input` before anything else reads them
+     (`wrap_input/2`), so cards, the sidebar and the MCP call see the
+     shape they always do. A model then reads one level less, and a
+     server that writes nested schema keys in no fixed order (Ollama)
+     gets the same prompt prefix at every step and can reuse its cache.
   2. It loads the conversation's history for this agent session
      (`Paths.history_path/2`), appends the user's message and asks the
      model (`Agent.Api.answer/3`).
@@ -206,7 +213,10 @@ defmodule ReactiveProxy.Assistant.Turn.Api do
            {:ok, history} <- load(spec),
            messages = history ++ [spec.adapter.user_message(spec.message)],
            :ok <- save(spec, messages, []) do
-        tools = Enum.reject(tools, &(&1.name == "assistant_permission"))
+        {tools, wrapped} =
+          tools |> Enum.reject(&(&1.name == "assistant_permission")) |> flatten_tools()
+
+        spec = Map.put(spec, :wrapped_tools, wrapped)
         send(turn, {:worker, {:init, %{session_id: spec.session_id, model: spec.config[:model]}}})
         loop(turn, spec, client, tools, messages, 1)
       end
@@ -230,7 +240,10 @@ defmodule ReactiveProxy.Assistant.Turn.Api do
 
     case spec.adapter.answer(spec.config, request, on_text) do
       {:ok, answer} ->
+        # The history keeps the call as the model made it; everything past
+        # this point gets the tool's own `input` shape back.
         messages = messages ++ answer.messages
+        answer = %{answer | tool_uses: Enum.map(answer.tool_uses, &wrap_input(&1, spec))}
 
         with :ok <- save(spec, messages, Enum.map(answer.tool_uses, & &1.id)) do
           uses =
@@ -367,6 +380,45 @@ defmodule ReactiveProxy.Assistant.Turn.Api do
         "such as a narrower search or one body at a time.]"
     end
   end
+
+  @doc false
+  # `{tools, wrapped}`: each tool whose schema has exactly one property,
+  # an object named `input` (required or not), gets that object's schema
+  # as its own. `wrapped` maps its name to `:own_input` when that object
+  # itself has an `input` property, else to `:plain`. Other tools are
+  # offered as listed.
+  @spec flatten_tools([map()]) :: {[map()], %{String.t() => :plain | :own_input}}
+  def flatten_tools(tools) do
+    Enum.map_reduce(tools, %{}, fn tool, wrapped ->
+      case tool.input_schema do
+        %{"type" => "object", "properties" => %{"input" => %{"type" => "object"} = inner} = props}
+        when map_size(props) == 1 ->
+          kind =
+            if Map.has_key?(inner["properties"] || %{}, "input"), do: :own_input, else: :plain
+
+          {%{tool | input_schema: inner}, Map.put(wrapped, tool.name, kind)}
+
+        _ ->
+          {tool, wrapped}
+      end
+    end)
+  end
+
+  # A call to a flattened tool, its arguments back under `input`. An input
+  # that did not parse (nil) stays nil, so it is answered as one. A call
+  # that arrives already wrapped is left alone (a history from before the
+  # flattening shows the model calls in that shape), unless the tool takes
+  # an argument named `input` of its own: then that is its argument, and
+  # the call is wrapped like any other.
+  defp wrap_input(%{input: input} = use, spec) when is_map(input) do
+    case {Map.get(spec.wrapped_tools, use.name), input} do
+      {nil, _input} -> use
+      {:plain, %{"input" => inner}} when is_map(inner) and map_size(input) == 1 -> use
+      {_kind, _input} -> %{use | input: %{"input" => input}}
+    end
+  end
+
+  defp wrap_input(use, _spec), do: use
 
   defp tool_result(use, content, error?),
     do: %{tool_use_id: use.id, content: content, is_error: error?}

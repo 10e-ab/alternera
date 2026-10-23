@@ -34,6 +34,8 @@ defmodule ReactiveProxy.Mcp.EditingTools do
 
   use Ash.Resource, domain: ReactiveProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
+  require Logger
+
   alias ReactiveProxy.Editing.Document
   alias ReactiveProxy.Editing.Kind
   alias ReactiveProxy.Editing.Session
@@ -411,6 +413,31 @@ defmodule ReactiveProxy.Mcp.EditingTools do
   end
 
   def token_document(_token), do: :error
+
+  @doc """
+  Leaves the session client a `join_editing_session` token names, without
+  the agent: the assistant's conversation server releases the drafts its
+  agent joined when the conversation's context is cleared, a new one is
+  started or the tenant switched, so the editor does not keep showing an
+  agent that will never call again (until its lease runs out). A session
+  that no longer runs, or a client already gone, is nothing to leave.
+  """
+  @spec release_token(String.t()) :: :ok
+  def release_token(token) do
+    with {:ok, key, client_id} <- decode_token(token),
+         pid when is_pid(pid) <- Sessions.lookup(key) do
+      Session.leave(pid, client_id)
+    else
+      :error -> Logger.warning("[Editing] release of an unreadable token refused")
+      nil -> :ok
+    end
+
+    :ok
+  catch
+    :exit, reason ->
+      Logger.warning("[Editing] release of an agent's draft client failed: #{inspect(reason)}")
+      :ok
+  end
 
   defp decode_token(token) do
     with {:ok, raw} <- Base.url_decode64(token, padding: false),

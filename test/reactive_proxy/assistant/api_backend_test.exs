@@ -22,6 +22,9 @@ defmodule ReactiveProxy.Assistant.ApiBackendTest do
   alias ReactiveProxy.Assistant.Message
   alias ReactiveProxy.Assistant.Paths
   alias ReactiveProxy.Assistant.Permissions
+  alias ReactiveProxy.Assistant.Turn.Api
+  alias ReactiveProxy.Editing.Session
+  alias ReactiveProxy.Editing.Sessions
   alias ReactiveProxy.FakeModelApi
   alias ReactiveProxy.SystemSettings
 
@@ -192,6 +195,160 @@ defmodule ReactiveProxy.Assistant.ApiBackendTest do
     assert [tool] = Enum.filter(rows(conversation), &(&1.kind == :tool_call))
     assert tool.is_error
     assert tool.result_preview =~ "Denied"
+  end
+
+  test "a tool is offered without its input wrapper, and a flat call runs as before", ctx do
+    {conversation, server, fake} =
+      open(ctx, "openai_api", [
+        {:tool, "list_pipelines", %{"limit" => 1}},
+        {:text, "None yet."}
+      ])
+
+    :ok = ConversationServer.send_message(server, "list one pipeline", ctx.admin)
+    assert %{outcome: :success} = await_turn()
+
+    [first, second] = FakeModelApi.requests(fake)
+
+    params =
+      Enum.find_value(first["tools"], fn tool ->
+        tool["function"]["name"] == "list_pipelines" && tool["function"]["parameters"]
+      end)
+
+    assert %{"type" => "object", "properties" => %{"limit" => _}} = params
+    refute Map.has_key?(params["properties"], "input")
+
+    # The history keeps the call as the model made it.
+    assert [_system, _user, %{"tool_calls" => [call]}, _result] = second["messages"]
+    assert Jason.decode!(call["function"]["arguments"]) == %{"limit" => 1}
+
+    assert [tool] = Enum.filter(rows(conversation), &(&1.kind == :tool_call))
+    refute tool.is_error
+    assert tool.result_preview =~ "pipelines"
+  end
+
+  test "OpenAI-compatible: reasoning_effort only when the backend sets it", ctx do
+    {_conversation, server, fake} = open(ctx, "openai_api", [{:text, "Hi."}])
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+    await_turn()
+    assert [first] = FakeModelApi.requests(fake)
+    refute Map.has_key?(first, "reasoning_effort")
+
+    SystemSettings.put_test_override(:assistant, %{
+      backends: %{
+        "openai_api" => %{"enabled" => true, "model" => "test-model", "effort" => "none"}
+      },
+      openai_api_key_set?: true
+    })
+
+    {_conversation, server, fake} = open(ctx, "openai_api", [{:text, "Hi."}])
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+    await_turn()
+    assert [%{"reasoning_effort" => "none"}] = FakeModelApi.requests(fake)
+  end
+
+  test "a conversation's reasoning level overrides the installation's default", ctx do
+    SystemSettings.put_test_override(:assistant, %{
+      backends: %{
+        "openai_api" => %{"enabled" => true, "model" => "test-model", "effort" => "none"}
+      },
+      openai_api_key_set?: true
+    })
+
+    {_conversation, server, fake} = open(ctx, "openai_api", [{:text, "Hi."}])
+
+    assert {:error, :effort_not_offered} = ConversationServer.set_effort(server, ctx.admin, "max")
+    assert :ok = ConversationServer.set_effort(server, ctx.admin, "high")
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+    await_turn()
+    assert [%{"reasoning_effort" => "high"}] = FakeModelApi.requests(fake)
+  end
+
+  describe "drafts the agent joined" do
+    setup ctx do
+      pipeline =
+        ReactiveProxy.Pipelines.Pipeline
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: ctx.tenant.id,
+          name: "Forecast",
+          host_pattern: "api.example.com"
+        })
+        |> Ash.create!(actor: ctx.admin)
+
+      {_conversation, server, _fake} =
+        open(ctx, "openai_api", [
+          {:tool, "join_editing_session", %{"document_id" => pipeline.id}},
+          {:text, "Joined."}
+        ])
+
+      :ok = ConversationServer.send_message(server, "join it", ctx.admin)
+      assert %{outcome: :success} = await_turn()
+
+      key = Sessions.key(ctx.tenant.id, :pipeline, pipeline.id)
+      assert [_agent] = agent_clients(key)
+      %{server: server, key: key}
+    end
+
+    test "are left when the context is cleared", ctx do
+      assert :ok = ConversationServer.clear_context(ctx.server, ctx.admin)
+      assert agent_clients(ctx.key) == []
+    end
+
+    test "are left on New conversation", ctx do
+      :ok = ConversationServer.leave_drafts(ctx.server)
+      # The cast is handled before this call returns.
+      _ = :sys.get_state(ctx.server)
+      assert agent_clients(ctx.key) == []
+    end
+  end
+
+  # The session's lease clients: an agent's joins, never a person's editor.
+  defp agent_clients(key) do
+    case Sessions.lookup(key) do
+      nil ->
+        []
+
+      pid ->
+        pid
+        |> Session.snapshot()
+        |> Map.fetch!(:clients)
+        |> Enum.filter(&String.starts_with?(&1.id, "mcp:"))
+    end
+  end
+
+  test "flatten_tools/1: the input wrapper, a tool with its own input argument, and no wrapper" do
+    obj = fn props -> %{"type" => "object", "properties" => props} end
+    tool = fn name, schema -> %{name: name, description: "", input_schema: schema} end
+
+    tools = [
+      tool.("plain", obj.(%{"input" => obj.(%{"id" => %{"type" => "string"}})})),
+      tool.("own", obj.(%{"input" => obj.(%{"input" => %{"type" => "string"}})})),
+      tool.("bare", obj.(%{"limit" => %{"type" => "integer"}}))
+    ]
+
+    {flat, wrapped} = Api.flatten_tools(tools)
+
+    assert wrapped == %{"plain" => :plain, "own" => :own_input}
+    assert [plain, own, bare] = flat
+    assert plain.input_schema == obj.(%{"id" => %{"type" => "string"}})
+    assert own.input_schema == obj.(%{"input" => %{"type" => "string"}})
+    assert bare.input_schema == obj.(%{"limit" => %{"type" => "integer"}})
+  end
+
+  test "a flat call that needs a card shows its arguments on the card", ctx do
+    id = Ecto.UUID.generate()
+
+    {conversation, server, _fake} =
+      open(ctx, "openai_api", [
+        {:tool, "delete_pipeline", %{"id" => id}},
+        {:text, "Not deleted."}
+      ])
+
+    :ok = ConversationServer.send_message(server, "delete it", ctx.admin)
+
+    assert_receive {:assistant, _, {:permission_requested, card}}, 10_000
+    assert card.target =~ id
+    :ok = Permissions.answer(conversation.id, card.req_id, :deny, ctx.admin)
+    await_turn()
   end
 
   test "OpenAI-compatible: the same loop, with its own message format", ctx do

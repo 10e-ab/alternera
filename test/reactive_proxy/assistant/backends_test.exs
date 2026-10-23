@@ -34,12 +34,13 @@ defmodule ReactiveProxy.Assistant.BackendsTest do
     :ok
   end
 
-  defp detection(found?) do
+  defp detection(found?, container? \\ false) do
     Availability.put_test_override(:detection, %{
       found?: found?,
       executable: if(found?, do: "/usr/bin/claude"),
       version: if(found?, do: "1.0"),
       reason: if(found?, do: nil, else: :not_on_path),
+      container?: container?,
       checked_at: DateTime.utc_now()
     })
   end
@@ -99,6 +100,42 @@ defmodule ReactiveProxy.Assistant.BackendsTest do
       })
 
       assert Backends.usable() == ["openai_api"]
+    end
+
+    test "in a container without an agent, Claude Code is off until switched on" do
+      detection(false, true)
+      SystemSettings.put_test_override(:assistant, %{})
+      assert Backends.problem("claude_code") == :disabled
+
+      SystemSettings.put_test_override(:assistant, %{
+        backends: %{"claude_code" => %{"enabled" => true}}
+      })
+
+      assert Backends.problem("claude_code") == :not_found
+    end
+
+    test "in a container that ships the agent, Claude Code is on" do
+      detection(true, true)
+      SystemSettings.put_test_override(:assistant, %{})
+      assert Backends.usable() == ["claude_code"]
+    end
+
+    test "host.docker.internal needs no key in a container, and one elsewhere" do
+      SystemSettings.put_test_override(:assistant, %{
+        backends: %{
+          "openai_api" => %{
+            "enabled" => true,
+            "model" => "qwen3-coder:30b",
+            "base_url" => "http://host.docker.internal:11434/v1"
+          }
+        }
+      })
+
+      detection(false, true)
+      assert Backends.problem("openai_api") == nil
+
+      detection(false, false)
+      assert Backends.problem("openai_api") == :no_key
     end
   end
 

@@ -195,10 +195,26 @@ defmodule ReactiveProxy.Mcp do
       """
     end
 
-    # The client sees this text, not the action's: the whole format, built
-    # from the code that enforces it (`Mcp.PipelineGuide`).
+    # The format itself (`Mcp.PipelineGuide`, about 13,000 tokens) is
+    # get_pipeline_guide's result, not part of this description: a client
+    # sends every tool's description with every model request.
     tool :create_pipeline, ReactiveProxy.Mcp.PipelinesTools, :create_pipeline do
-      description "Create a new pipeline.\n\n" <> PipelineGuide.format()
+      description """
+      Create a new pipeline. Read the format with get_pipeline_guide first
+      (once per conversation): the sections, steps, conditions, locations,
+      errors and limits a save enforces. describe_pipelines lists the plugins
+      and the vocabulary as data, and validate_pipeline checks a pipeline
+      before saving it.
+      """
+    end
+
+    tool :get_pipeline_guide, ReactiveProxy.Mcp.PipelinesTools, :get_pipeline_guide do
+      description """
+      The pipeline format: how create_pipeline and update_pipeline take a
+      pipeline (sections, steps, try and choice nodes, conditions,
+      locations, parameters, context, errors and limits), as a save
+      enforces it. Read it before writing or changing a pipeline.
+      """
     end
 
     tool :create_pipeline_from_exchange,
@@ -215,7 +231,7 @@ defmodule ReactiveProxy.Mcp do
       description """
       Update an existing pipeline.
 
-      Only provided fields will be updated, in the format create_pipeline
+      Only provided fields will be updated, in the format get_pipeline_guide
       describes; a section given replaces that section. Steps keep their
       step ids when sent back with them. A step's "enabled": false disables
       it (kept, not run); true or no key enables it. validate_pipeline with

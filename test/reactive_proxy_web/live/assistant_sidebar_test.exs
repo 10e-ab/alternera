@@ -85,6 +85,26 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
     {conversation, server}
   end
 
+  # The OpenAI API backend as the only usable one, its default level "none"
+  # (Off). The address goes nowhere: a turn fails rather than reach the
+  # real API.
+  defp put_openai_backend do
+    SystemSettings.put_test_override(:assistant, %{
+      backends: %{
+        "openai_api" => %{
+          "enabled" => true,
+          "model" => "test-model",
+          "effort" => "none",
+          "base_url" => "http://127.0.0.1:1"
+        }
+      },
+      default_backend: "openai_api",
+      openai_api_key_set?: true
+    })
+
+    on_exit(fn -> SystemSettings.delete_test_override(:assistant) end)
+  end
+
   # The servers and their turns, which they do not stop for us.
   defp stop_servers, do: FakeAgent.stop_conversations()
 
@@ -185,6 +205,13 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
       assert %{kind: :result} = await_turn()
 
       eventually(view, "#assistant-transcript [data-kind='user']", "hello")
+
+      # The bubble is pre-wrap: nothing but the message between its tags,
+      # or the template's indentation shows as a gap before the first word.
+      assert view
+             |> element("#assistant-transcript [data-kind='user'] > div")
+             |> render() =~ ~r{>hello</div>$}
+
       eventually(view, "#assistant-transcript [data-kind='assistant']", "Hello")
       eventually(view, "#assistant-transcript [data-kind='result'][data-outcome='success']")
       eventually(view, "#assistant-context", "Context")
@@ -301,6 +328,52 @@ defmodule ReactiveProxyWeb.AssistantSidebarTest do
 
       assert_receive {:assistant, _, {:conversation_changed, %{model: "sonnet"}}}, 5_000
       assert Ash.get!(Conversation, conversation.id, authorize?: false).model == "sonnet"
+    end
+
+    test "the reasoning picker lists the backend's levels and saves the pick on the conversation",
+         ctx do
+      put_openai_backend()
+
+      {:ok, conversation} =
+        Conversation.start(%{tenant_id: ctx.tenant.id, backend: "openai_api"}, actor: ctx.admin)
+
+      {:ok, _server} = Conversations.open(conversation.id, turn_opts: [batch_ms: 20])
+      on_exit(fn -> stop_servers() end)
+      Phoenix.PubSub.subscribe(ReactiveProxy.PubSub, ConversationServer.topic(conversation.id))
+
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      eventually(view, "#assistant-effort option[value='high']")
+
+      for {value, label} <- [{"", "Default (Off)"}, {"none", "Off"}, {"low", "Low"}] do
+        assert has_element?(view, "#assistant-effort option[value='#{value}']", label)
+      end
+
+      view |> form("#assistant-effort-form", %{"effort" => "high"}) |> render_change()
+
+      assert_receive {:assistant, _, {:conversation_changed, %{effort: "high"}}}, 5_000
+      assert Ash.get!(Conversation, conversation.id, authorize?: false).effort == "high"
+    end
+
+    test "a claude_code conversation has no reasoning picker", ctx do
+      conversation_with_server(ctx, "simple_text")
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+
+      eventually(view, "#assistant-conversation-heading")
+      refute has_element?(view, "#assistant-effort")
+    end
+
+    test "a reasoning level picked before the first message is the new conversation's", ctx do
+      put_openai_backend()
+
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      assert has_element?(view, "#assistant-new-heading #assistant-effort option[value='low']")
+
+      view |> form("#assistant-effort-form", %{"effort" => "low"}) |> render_change()
+      send_message(view, "hi")
+
+      on_exit(fn -> stop_servers() end)
+      eventually(view, "#assistant-conversation-heading", "hi")
+      assert [%{backend: "openai_api", effort: "low"}] = Conversations.list_mine(ctx.admin)
     end
 
     test "Clear context draws the separator and resets the context share", ctx do

@@ -261,6 +261,12 @@ defmodule ReactiveProxyWeb.TenantShowLive do
     # The licence is installation state, not tenant state: a tenant-admin
     # membership must not be able to switch every other tenant to Free mode.
     |> assign(:can_manage_license, ReactiveProxy.Licensing.manageable_by?(current_user))
+    # Without the bypass the top bar's Admin link leads here, not to /admin,
+    # so this page links to the one Admin tab such a super admin may open (C6).
+    |> assign(
+      :system_settings_link?,
+      ReactiveProxyWeb.AdminLive.system_only_offered?(current_user)
+    )
     |> assign(:active_tab, active_tab)
     # Placeholder: handle_params/3 always runs before the first render and
     # computes the real modes.

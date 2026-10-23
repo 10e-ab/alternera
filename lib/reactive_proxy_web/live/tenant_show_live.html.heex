@@ -56,6 +56,16 @@
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2 sm:gap-3" data-palette-section="Actions">
+        <.link
+          :if={@system_settings_link?}
+          id="tenant-system-settings-link"
+          navigate={~p"/admin?admin_tab=system"}
+          title="Installation-wide settings, including the assistant's backends"
+          class="px-3 sm:px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-600 dark:hover:bg-gray-700 rounded-md flex items-center gap-2 whitespace-nowrap"
+        >
+          <.icon name="hero-cog-8-tooth" class="w-4 h-4" />
+          <span>System settings</span>
+        </.link>
         <%= if @is_super_admin do %>
           <button
             phx-click="toggle_tenant_disabled"

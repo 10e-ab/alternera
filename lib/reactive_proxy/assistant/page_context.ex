@@ -226,12 +226,14 @@ defmodule ReactiveProxy.Assistant.PageContext do
         "from it rather than from memory, and link the section you used.",
       "To change a pipeline, join its draft with join_editing_session (document_id = the pipeline id; " <>
         "an id that starts with new: is a pipeline the user is creating and has not saved yet, " <>
-        "join it with that id), apply operations with apply_editing_ops, and check what the draft does " <>
-        "with preview_editing_draft (or preview_editing_draft_outcomes when you may not read traffic). " <>
-        "People may be in the same draft. Do not save on your own: when the change is ready, tell the " <>
-        "user what you changed, that the draft waits for review in the editor, and ask whether to save " <>
-        "it. Call commit_editing_session only after the user says to save in a message; the sidebar " <>
-        "then asks them to confirm once more.",
+        "join it with that id) and apply operations with apply_editing_ops. Then check that it works: " <>
+        "preview the draft once with preview_editing_draft (or preview_editing_draft_outcomes when you " <>
+        "may not read traffic) and read each step's outcome. If a step you changed did not apply or " <>
+        "failed, fix it and preview again; when it works, stop previewing. " <>
+        "People may be in the same draft. Do not save on your own: show the user what you changed " <>
+        "(the changed step, a script in full), say what the preview showed and that the draft waits " <>
+        "for review in the editor, and ask whether to save it. Call commit_editing_session only after " <>
+        "the user says to save in a message; the sidebar then asks them to confirm once more.",
       data_access,
       links(opts[:data_access]),
       "To change one of the tenant's settings so the user sees it in the settings form, call " <>

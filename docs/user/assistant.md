@@ -22,11 +22,14 @@ The agent runs on one of three backends:
 |---|---|---|
 | **Coding agent (local CLI)** | the coding agent program installed on the proxy's machine, started for each message; it can also read and change files in a working folder you set | none: it signs in with its own login on the machine |
 | **Anthropic API** | the proxy calls the Anthropic API itself; `claude-opus-5-5` unless another model is set | an Anthropic API key |
-| **OpenAI-compatible API** | the proxy calls a Chat Completions API: OpenAI, Azure OpenAI, a company gateway, or a local server such as Ollama (`http://127.0.0.1:11434/v1`) | the service's key; a server on the proxy's own machine needs none |
+| **OpenAI-compatible API** | the proxy calls a Chat Completions API: OpenAI, Azure OpenAI, a company gateway, or a local server such as Ollama (`http://127.0.0.1:11434/v1`) | the service's key; a server on the proxy's own machine needs none, nor does one on the host of a proxy in a container (`http://host.docker.internal:11434/v1`) |
 
 A super admin switches backends on and configures them in the
-**Assistant** card of the [**System**](app:/admin?admin_tab=system) tab:
-the model, the effort (Anthropic) or the address (OpenAI-compatible), the
+**Assistant** card of the [**System**](app:/admin?admin_tab=system) tab
+(on an installation where the top bar's **Admin** opens the tenant's
+page, its **System settings** button leads there):
+the model, the default reasoning level (**Effort** for Anthropic,
+**Reasoning** for OpenAI-compatible), the address (OpenAI-compatible), the
 API key, and which backend is the default. A key is stored encrypted and
 never shown again; the card only says that one is stored. To keep keys
 out of the database, set `ASSISTANT_ANTHROPIC_API_KEY` or
@@ -44,11 +47,18 @@ limit is known (the Anthropic models), otherwise the number of tokens. A
 conversation near its limit answers worse. When the installation lists
 models for the backend, **Model** in the same place picks the one the
 conversation uses, already before your first message; a change applies
-from your next message, and the agent keeps the conversation so far. **Clear context** makes the agent
+from your next message, and the agent keeps the conversation so far. On
+an API backend, **Reasoning** beside it picks how much the model thinks
+before it answers, for this conversation: **Default** follows the System
+tab, **Off** (OpenAI-compatible) makes a thinking model answer at once,
+and higher levels think longer and answer slower. It also applies from
+your next message; the coding agent has no such setting. **Clear context** makes the agent
 forget the conversation so far and start afresh, while you keep the
 messages: they stay above a "Context cleared" line, and what is below it
 is all the agent knows. **New conversation** starts over in a new one
-instead.
+instead. Both make the agent leave the pipeline and test drafts it had
+joined, so the editor stops listing it there and the next conversation
+joins afresh rather than beside a leftover copy of itself.
 
 ## Who sees it
 
@@ -74,6 +84,15 @@ installed offers the sidebar to its super admins as soon as the proxy
 starts, including after an upgrade from a version that did not. Turn the
 switch off on the System tab to keep the assistant away; the agent runs
 on the proxy's machine, as the operating-system user the proxy runs as.
+
+When the proxy runs in a container (Docker or Podman), the coding agent
+backend would start the program inside the container, not on the
+computer that hosts it, so the program, login and files on that computer
+are out of its reach. The backend is then off by default, unless the
+container image ships the coding agent, and the System tab says why. Use
+an API backend instead: an Ollama on the host is at
+`http://host.docker.internal:11434/v1`. To use the coding agent, install
+it in the image and give it a login through the container's environment.
 
 ## A conversation
 
@@ -230,9 +249,12 @@ in the conversation is the record that the agent prepared it.
 
 The agent changes a pipeline the way a second editor does: it joins the
 pipeline's shared draft and makes its changes there, at your role. It
-does not save on its own: when the change is ready it tells you what it
-changed and asks whether to save, and saves only once you say so (the
-sidebar then asks you to allow the save as well). You can also save the
+then checks the change with one preview of the draft, and fixes and
+previews again only when a step it changed did not apply or failed. It
+does not save on its own: when the change works it shows you the changed
+step (a script in full), says what the preview showed and asks whether
+to save, and saves only once you say so (the sidebar then asks you to
+allow the save as well). You can also save the
 draft yourself in the editor. A new pipeline you have open in the editor
 works the same way before it is first saved: the agent joins its draft,
 and when the draft is saved the editor moves on to the stored pipeline. People who have the pipeline open in the editor see

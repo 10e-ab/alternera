@@ -21,7 +21,7 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
       (`ReactiveProxy.Assistant.Backends`): per backend a switch and its
       status (`Backends.problem/1`; for the coding agent what detection found,
       `ReactiveProxy.Assistant.Availability`), the Anthropic model, effort
-      and key, the OpenAI-compatible base URL, model and key, and the
+      and key, the OpenAI-compatible base URL, model, reasoning and key, and the
       default backend. All saved with one `SystemSettings.put_assistant/1`
       call, which gets the whole `backends` map (each backend's stored
       config with the form's fields put over it, so a key the form does not
@@ -125,14 +125,14 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
     {"oauth2_client_credentials", "OAuth2 (client credentials)"}
   ]
 
-  @effort_options [
-    {"", "The model's default"},
-    {"low", "Low"},
-    {"medium", "Medium"},
-    {"high", "High"},
-    {"xhigh", "Extra high"},
-    {"max", "Max"}
-  ]
+  # The installation's default reasoning level per API backend: the levels
+  # the sidebar offers per conversation (`Backends.efforts/1`), after "the
+  # model's default", which sends nothing. The OpenAI-compatible one goes
+  # as `reasoning_effort` only when set, since some services refuse the
+  # field; its "none" turns a thinking model's thinking off (Ollama honours
+  # it, and ignores a `think` field there).
+  @effort_options [{"", "The model's default"} | Backends.efforts("anthropic_api")]
+  @reasoning_options [{"", "The model's default"} | Backends.efforts("openai_api")]
 
   # Backend id => {key form field, clear form field, its environment variable}
   @api_key_fields %{
@@ -180,6 +180,7 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
      |> assign(:form_version, 0)
      |> assign(:assistant_form_version, 0)
      |> assign(:effort_options, @effort_options)
+     |> assign(:reasoning_options, @reasoning_options)
      |> assign(:secret_typed?, false)
      |> assign(:preset_error, nil)
      |> assign(:tls_options, @tls_options)
@@ -582,6 +583,7 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
     |> assign(:agent_executable, Availability.executable())
     |> assign(:agent_version, leading_version(Availability.version()))
     |> assign(:agent_reason, Availability.reason())
+    |> assign(:in_container?, Availability.in_container?())
     |> assign(:backend_ids, Backends.ids())
     |> assign(:backend_options, Enum.map(Backends.ids(), &{&1, Backends.label(&1)}))
     |> assign(:backend_problems, Map.new(Backends.ids(), &{&1, Backends.problem(&1)}))
@@ -607,6 +609,7 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
         "openai_api_enabled" => to_string(Backends.enabled?("openai_api")),
         "openai_api_base_url" => string_value(openai["base_url"]),
         "openai_api_model" => string_value(openai["model"]),
+        "openai_api_effort" => string_value(openai["effort"]),
         "clear_anthropic_api_key" => "false",
         "clear_openai_api_key" => "false"
       },
@@ -651,6 +654,12 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
         params["anthropic_api_effort"] not in Enum.map(@effort_options, &elem(&1, 0)),
       :anthropic_api_effort,
       "is not a known effort"
+    )
+    |> put_error_if(
+      Map.has_key?(params, "openai_api_effort") and
+        params["openai_api_effort"] not in Enum.map(@reasoning_options, &elem(&1, 0)),
+      :openai_api_effort,
+      "is not a known reasoning setting"
     )
   end
 
@@ -731,6 +740,7 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
         "enabled" => params["openai_api_enabled"] == "true",
         "base_url" => trimmed(params["openai_api_base_url"]),
         "model" => trimmed(params["openai_api_model"]),
+        "effort" => trimmed(params["openai_api_effort"]),
         "models" => model_list(params["openai_api_models"])
       })
 
@@ -847,6 +857,7 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
   attr :label, :string, required: true
   attr :options, :list, required: true
   attr :error, :string, default: nil
+  attr :help, :string, default: nil
 
   defp assistant_select_field(assigns) do
     ~H"""
@@ -858,6 +869,7 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
         value={@field.value}
         options={@options}
         error={@error}
+        help={@help}
       />
     </div>
     """

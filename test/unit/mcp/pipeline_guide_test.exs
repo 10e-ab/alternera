@@ -20,14 +20,19 @@ defmodule ReactiveProxy.Mcp.PipelineGuideTest do
     AshAi.Tools.description(tool)
   end
 
-  test "create_pipeline sends the whole format" do
-    expected = String.trim("Create a new pipeline.\n\n" <> PipelineGuide.format())
-    actual = String.trim(sent(:create_pipeline))
+  test "get_pipeline_guide returns the whole format; create_pipeline points to it" do
+    assert {:ok, guide} =
+             ReactiveProxy.Mcp.PipelinesTools
+             |> Ash.ActionInput.for_action(:get_pipeline_guide, %{})
+             |> Ash.run_action(authorize?: false)
 
-    unless actual == expected do
-      diff = String.myers_difference(actual, expected) |> Enum.reject(&(elem(&1, 0) == :eq))
-      flunk("sent description differs: #{inspect(diff)}")
-    end
+    assert guide == PipelineGuide.format()
+
+    description = sent(:create_pipeline)
+    assert description =~ "get_pipeline_guide"
+    # The format is not carried in every request a client sends.
+    assert byte_size(description) < 1_000
+    assert sent(:get_pipeline_guide) =~ "pipeline format"
   end
 
   test "names every shipped plugin, with its sections" do

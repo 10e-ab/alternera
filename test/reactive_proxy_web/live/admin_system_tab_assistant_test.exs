@@ -90,6 +90,31 @@ defmodule ReactiveProxyWeb.AdminSystemTabAssistantTest do
              )
 
       assert has_element?(view, "#system-assistant-enabled-note")
+      refute has_element?(view, "#system-assistant-container-note")
+    end
+
+    test "in a container without an agent, the CLI backend is off and the card says why",
+         %{conn: conn} do
+      Availability.put_test_override(:detection, %{
+        found?: false,
+        reason: :not_on_path,
+        container?: true
+      })
+
+      {:ok, view, _html} = live(conn, @path)
+
+      assert has_element?(view, "#system-assistant-container-note", "host.docker.internal")
+
+      assert has_element?(
+               view,
+               "#system-assistant-backend-claude_code-status[data-problem='disabled']"
+             )
+    end
+
+    test "the switch names super admins where there can be several", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @path)
+
+      assert has_element?(view, "#system-assistant-form", "super admins")
     end
   end
 
@@ -127,6 +152,15 @@ defmodule ReactiveProxyWeb.AdminSystemTabAssistantTest do
 
       assert has_element?(view, @card)
       assert has_element?(view, "#system-assistant-backend-anthropic_api")
+    end
+
+    test "the switch does not mention super admins on a single-user install", %{conn: conn} do
+      features(%{super_admin_bypass: false, multi_user: false, assistant: true})
+
+      {:ok, view, _html} = live(conn, @path)
+
+      assert has_element?(view, "#system-assistant-form", "Turn on the assistant")
+      refute has_element?(view, "#system-assistant-form", "super admins")
     end
 
     test "a member is still redirected", %{conn: conn} do
@@ -185,6 +219,7 @@ defmodule ReactiveProxyWeb.AdminSystemTabAssistantTest do
       assert has_element?(view, "#system-assistant-anthropic-key[type='password'][value='']")
       assert has_element?(view, "#system-assistant-openai-base-url")
       assert has_element?(view, "#system-assistant-openai-model")
+      assert has_element?(view, "#system-assistant-openai-effort option[value='none']")
       assert has_element?(view, "#system-assistant-openai-key[type='password'][value='']")
 
       # Off and keyless until configured.
@@ -208,6 +243,7 @@ defmodule ReactiveProxyWeb.AdminSystemTabAssistantTest do
         "openai_api_enabled" => "true",
         "openai_api_base_url" => "http://127.0.0.1:11434/v1",
         "openai_api_model" => "llama3",
+        "openai_api_effort" => "none",
         "default_backend" => "anthropic_api"
       })
 
@@ -219,8 +255,12 @@ defmodule ReactiveProxyWeb.AdminSystemTabAssistantTest do
       assert %{"enabled" => true, "model" => "claude-sonnet-5-5", "effort" => "high"} =
                saved.backends["anthropic_api"]
 
-      assert %{"enabled" => true, "base_url" => "http://127.0.0.1:11434/v1", "model" => "llama3"} =
-               saved.backends["openai_api"]
+      assert %{
+               "enabled" => true,
+               "base_url" => "http://127.0.0.1:11434/v1",
+               "model" => "llama3",
+               "effort" => "none"
+             } = saved.backends["openai_api"]
 
       assert SystemSettings.assistant_api_key("anthropic_api") == "sk-ant-test"
 
