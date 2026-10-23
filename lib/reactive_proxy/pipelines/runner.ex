@@ -4233,6 +4233,9 @@ defmodule ReactiveProxy.Pipelines.Runner do
           cache_decided(node, frame, {:bypass, "key_unresolved"}, %{key: nil})
 
         {:ok, key} ->
+          # A saved container always has an id (`Step.assign_ids/2`), the one
+          # an invalidate names; the path stands in only for one prepared
+          # unsaved, which no invalidate can name.
           entry_key = CacheKey.entry_key(ref, node.id || node.path, key)
           look_up(node, frame, %{tenant: tenant, ref: ref, key: key, entry_key: entry_key})
       end
