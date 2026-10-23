@@ -24,7 +24,8 @@ defmodule ReactiveProxy.Testing.TestMasking do
       `response_header`, `request_query`), the text a body entry compares
       against (`request_body` / `response_body` values, the `expected_value`
       of `request_body_json` / `request_body_xml`), and the query string of
-      a `url` condition's pattern;
+      a `url` or `path` condition's pattern (a test built from an exchange
+      stores the path with its query);
     * `source_exchange_snapshot`, the copy of the exchange a test was built
       from: its headers, query params, bodies and the query string of its
       URL.
@@ -74,7 +75,8 @@ defmodule ReactiveProxy.Testing.TestMasking do
     "response_body" => [{"value", :body}],
     "request_body_json" => [{"expected_value", :body}],
     "request_body_xml" => [{"expected_value", :body}],
-    "url" => [{"pattern", :url}, {"value", :url}]
+    "url" => [{"pattern", :url}, {"value", :url}],
+    "path" => [{"pattern", :url}, {"value", :url}]
   }
 
   @typedoc "The reason tag (`vars[:masked_write]`) of an error `restore/4` adds."
@@ -266,7 +268,7 @@ defmodule ReactiveProxy.Testing.TestMasking do
     no stored value for that key (including on create, where nothing is
     stored yet), the changeset fails naming the field.
   * `response_text_body`, `request_text_body`, `target_url`, and the body
-    text or URL pattern of a condition or assertion: kept as stored when the
+    text or URL or path pattern of a condition or assertion: kept as stored when the
     incoming text equals the masked form of the stored text; refused when it
     contains the mask token but is not exactly that masked form, since such
     an edit cannot be proven not to overwrite hidden content.

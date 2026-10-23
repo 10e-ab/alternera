@@ -1220,7 +1220,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorCollabTest do
       {:ok, id, _snap} = Session.join(session, agent, lease: true)
       settle(ctx)
 
-      assert has_element?(a, "#editing-presence [data-editing-client]", "dev-agent")
+      # The session has handled the join, but the presence reaches the view
+      # by a message of its own, which a loaded CI runner can deliver later.
+      assert eventually(fn ->
+               has_element?(a, "#editing-presence [data-editing-client]", "dev-agent")
+             end)
+
       assert has_element?(a, "#editing-presence .hero-cpu-chip")
 
       {:ok, _rev} =

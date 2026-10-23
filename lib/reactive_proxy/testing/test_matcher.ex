@@ -980,7 +980,13 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   end
 
   defp dispatch_extract_details("path", condition, request) do
-    %{type: "path", expected: Map.get(condition, "pattern"), actual: request.path}
+    actual =
+      case {Map.get(condition, "operator"), detail_query_string(request)} do
+        {"equals_with_query", query} when query != "" -> request.path <> "?" <> query
+        _ -> request.path
+      end
+
+    %{type: "path", expected: Map.get(condition, "pattern"), actual: actual}
   end
 
   defp dispatch_extract_details("header", condition, request) do
@@ -1047,6 +1053,16 @@ defmodule ReactiveProxy.Testing.TestMatcher do
 
   defp dispatch_extract_details(_, _condition, _request) do
     %{type: "unknown", expected: nil, actual: nil}
+  end
+
+  # The query string as the request sent it, which `equals_with_query`
+  # compares; rebuilt from the parsed params only for a request without one.
+  defp detail_query_string(request) do
+    case {Map.get(request, :query_string), Map.get(request, :query_params)} do
+      {query, _params} when is_binary(query) and query != "" -> query
+      {_query, params} when is_map(params) -> URI.encode_query(params)
+      _ -> ""
+    end
   end
 
   defp extract_url_details(condition, request) do

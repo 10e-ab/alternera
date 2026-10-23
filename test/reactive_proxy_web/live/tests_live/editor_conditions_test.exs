@@ -141,6 +141,45 @@ defmodule ReactiveProxyWeb.TestsLive.EditorConditionsTest do
       assert has_element?(view, "#condition-#{key}-pattern[value^='https://api.example.com']")
     end
 
+    test "a path condition offers both equals and reads the recorded query order", ctx do
+      # The params map sorts as b, page; the request sent page, b.
+      exchange =
+        create_exchange(ctx.tenant, %{
+          url: "https://api.example.com/api/test?page=1&b=2",
+          query_params: %{"page" => "1", "b" => "2"}
+        })
+
+      mock =
+        create_test(ctx.tenant, %{
+          created_from_request_id: exchange.id,
+          conditions: %{
+            "0" => %{
+              "type" => "path",
+              "operator" => "equals_with_query",
+              "pattern" => "/api/test?page=1&b=2"
+            },
+            "1" => %{
+              "type" => "path",
+              "operator" => "equals_with_query",
+              "pattern" => "/api/test?page=2&b=2"
+            }
+          }
+        })
+
+      {:ok, view, _html} = live(ctx.conn, "/tests/#{mock.id}/edit")
+
+      refute has_element?(view, "#condition-0-operator option[value='equals'][selected]")
+      assert has_element?(view, "#condition-0-operator option[value='equals']")
+
+      assert has_element?(
+               view,
+               "#condition-0-operator option[value='equals_with_query'][selected]"
+             )
+
+      assert has_element?(view, "#condition-0 [title='Condition matches source request']")
+      assert has_element?(view, "#condition-1", "Mismatch")
+    end
+
     test "carry the enabled toggle and the linked exchange's match badge", ctx do
       exchange = create_exchange(ctx.tenant)
 

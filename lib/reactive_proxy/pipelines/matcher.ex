@@ -199,10 +199,12 @@ defmodule ReactiveProxy.Pipelines.Matcher do
   # change to this table (`Pipelines.Catalogue` reports it to the APIs).
   @match_vocabulary %{
     "path" => %{
-      operators: ~w(equals starts_with contains regex matches template),
+      operators: ~w(equals equals_with_query starts_with contains regex matches template),
       keys: %{
         "pattern" =>
-          "the request path; `matches` takes a glob or a regex starting with ^; " <>
+          "the request path; `equals` ignores a ?query on it, `equals_with_query` " <>
+            "also compares it with the request's query string; " <>
+            "`matches` takes a glob or a regex starting with ^; " <>
             "`template` takes literal segments and {name} parameters, /orders/{id}"
       }
     },

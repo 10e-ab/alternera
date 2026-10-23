@@ -5708,7 +5708,12 @@ What a test clause head proves, and so removes from the body:
 
 | `path` `equals` or `starts_with`
 | The path literal, or a binary prefix, with the leading `/` trimmed on
-  both sides.
+  both sides; an `equals` pattern's `?query` is dropped, as the
+  evaluator ignores it.
+
+| `path` `equals_with_query`
+| The pattern's path before the `?` as a literal, necessary only: the
+  condition stays in the body, which compares the query string.
 
 | `header` or `query` `equals` with a non-empty value
 | A map pattern, the header name downcased. When one field is named by

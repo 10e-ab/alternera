@@ -31,6 +31,10 @@ defmodule ReactiveProxy.Matching.Heads do
     * `url` — the normalised request URL (`Matching.URL`), with or without
       its query.
 
+  A path `equals` bakes the pattern's path without its `?query`. A path
+  `equals_with_query` bakes the same `{:equals, path}` and is never
+  covered: the query string is compared in the clause body.
+
   A path `template` bakes `{:starts_with, prefix}`, the literal segments
   before its first parameter (`Matching.PathTemplate.literal_prefix/1`),
   and is never covered: the prefix is necessary, the template stays in the
@@ -261,7 +265,12 @@ defmodule ReactiveProxy.Matching.Heads do
 
       case operator(condition) do
         "equals" when is_binary(pattern) ->
-          {{:equals, String.trim_leading(pattern, "/")}, [index]}
+          {{:equals, pattern |> URL.strip_query_params() |> String.trim_leading("/")}, [index]}
+
+        # The path before the `?` is necessary; the query string stays in
+        # the clause body, so its index is not covered.
+        "equals_with_query" when is_binary(pattern) ->
+          {{:equals, pattern |> URL.strip_query_params() |> String.trim_leading("/")}, []}
 
         "starts_with" when is_binary(pattern) ->
           {{:starts_with, String.trim_leading(pattern, "/")}, [index]}

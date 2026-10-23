@@ -186,8 +186,11 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
   @doc """
   The labels a test built from `exchange` carries.
 
-  The four `AutoMockCreator` attaches in auto mode — the host, the method, the
-  test id and the call's `REACTIVE-PROXY-TEST-SEQ` — so a mock created by hand
+  The five `AutoMockCreator` attaches in auto mode — the host, the path
+  (without its query, which would make a label per call and could carry a
+  value the tenant masks; `/` for a URL without one, as the path condition
+  reads it), the method, the test id and the call's
+  `REACTIVE-PROXY-TEST-SEQ` — so a mock created by hand
   from the monitor lands in the same labels tree and answers the same label
   filters as one the proxy created from a control header. Shared with that
   module so the two cannot drift apart again.
@@ -201,8 +204,11 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
   """
   @spec default_labels(struct() | map(), String.t() | nil) :: map()
   def default_labels(exchange, test_id) do
+    uri = URI.parse(exchange.url || "/")
+
     %{
-      "host" => URI.parse(exchange.url || "/").host,
+      "host" => uri.host,
+      "path" => if(uri.path in [nil, ""], do: "/", else: uri.path),
       "method" => exchange.method,
       "test-id" => test_id,
       "test-seq" => HeaderUtils.get_header_case_insensitive(exchange.request_headers, @seq_header)
@@ -311,11 +317,7 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
   defp conditions(exchange, _type, test_id) do
     base = [
       %{"type" => "method", "operator" => "equals", "value" => exchange.method || "GET"},
-      %{
-        "type" => "url",
-        "operator" => "equals_without_query",
-        "pattern" => exchange.url || "/"
-      }
+      path_condition(exchange.url)
     ]
 
     test_id_conditions = if test_id, do: [TestIdHeader.condition(test_id)], else: []
@@ -324,6 +326,28 @@ defmodule ReactiveProxy.Testing.TestFromExchange do
     |> Enum.with_index()
     |> Map.new(fn {condition, index} -> {Integer.to_string(index), condition} end)
   end
+
+  @doc """
+  The path condition a test built from an exchange matches on: the path of
+  `url` with its query string, under `equals`, which ignores the query
+  (switching the operator to `equals_with_query` compares it too). The host
+  and port are the test's Host field and Port condition, so the path is
+  all a url condition added on top of them.
+  """
+  @spec path_condition(String.t() | nil) :: map()
+  def path_condition(url) do
+    %{"type" => "path", "operator" => "equals", "pattern" => path_with_query(url)}
+  end
+
+  defp path_with_query(url) when is_binary(url) do
+    case URI.parse(url) do
+      %URI{path: path, query: query} ->
+        path = if path in [nil, ""], do: "/", else: path
+        if query in [nil, ""], do: path, else: path <> "?" <> query
+    end
+  end
+
+  defp path_with_query(_url), do: "/"
 
   # A probe asserts the status code it recorded, so it is runnable the moment it
   # is created; mocks and spies start empty.

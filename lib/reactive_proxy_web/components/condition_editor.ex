@@ -147,7 +147,8 @@ defmodule ReactiveProxyWeb.Components.ConditionEditor do
       {"Regex", "regex"}
     ],
     "path" => [
-      {"Equals", "equals"},
+      {"Equals without query params", "equals"},
+      {"Equals with query params", "equals_with_query"},
       {"Starts with", "starts_with"},
       {"Contains", "contains"},
       {"Wildcard (use *)", "wildcard"},

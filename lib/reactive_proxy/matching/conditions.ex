@@ -40,7 +40,8 @@ defmodule ReactiveProxy.Matching.Conditions do
   | type | keys | operators (absent ⇒ default first) | meaning |
   |---|---|---|---|
   | `method` | `value`: name or list | operator ignored | upcased request method is one of the upcased values |
-  | `path` | `pattern` ‖ `value` | `equals` | raw equal, or equal with leading `/` trimmed (decided row) |
+  | `path` | `pattern` ‖ `value` | `equals` | raw equal, or equal with leading `/` trimmed (decided row); a `?query` on the pattern is ignored |
+  | | | `equals_with_query` | the pattern's path as `equals`, and its query string (after `?`, none ⇒ `""`) equal to the request's `:query_string` as sent |
   | | | `starts_with` | raw prefix, or prefix with leading `/` trimmed (decided row) |
   | | | `contains` | substring |
   | | | `regex` | unanchored regex |
@@ -106,7 +107,7 @@ defmodule ReactiveProxy.Matching.Conditions do
   # the operator; only `equals` says what they do. A type not listed here
   # (the JSON and XML body types, the legacy aliases) is not checked.
   @operators %{
-    "path" => ~w(equals starts_with contains regex matches wildcard template),
+    "path" => ~w(equals equals_with_query starts_with contains regex matches wildcard template),
     "url" => ~w(equals equals_without_query starts_with contains regex matches wildcard),
     "host" => ~w(equals wildcard matches starts_with contains regex),
     "header" => ~w(equals exists contains_key starts_with contains regex matches wildcard),
@@ -243,12 +244,12 @@ defmodule ReactiveProxy.Matching.Conditions do
     # tests true, pipelines false (they compared "/"). Tests' reading kept.
     request_path = URL.extract_path_from_request(request)
 
-    if path_matches?(raw_operator, request_path, pattern) do
+    if path_matches?(raw_operator, request_path, pattern, request) do
       {:match,
        %{
          path: %{
            pattern: pattern,
-           actual: request_path,
+           actual: path_actual(raw_operator, request_path, request),
            operator: canonical_operator("path", raw_operator)
          }
        }}
@@ -549,7 +550,24 @@ defmodule ReactiveProxy.Matching.Conditions do
     Map.get(condition, "operator") || Map.get(condition, "comparison") || "equals"
   end
 
-  defp path_matches?("equals", path, pattern), do: Operators.paths_equal?(path, pattern)
+  # `equals` and `equals_with_query` read a pattern spelled with its query,
+  # as a test built from an exchange stores it: `equals` drops the query,
+  # `equals_with_query` also compares it with the request's query string,
+  # byte for byte (the order of its parameters counts, as for a url
+  # `equals`).
+  defp path_matches?("equals", path, pattern, _request),
+    do: Operators.paths_equal?(path, URL.strip_query_params(pattern))
+
+  defp path_matches?("equals_with_query", path, pattern, request) when is_binary(pattern) do
+    {pattern_path, pattern_query} = split_query(pattern)
+
+    Operators.paths_equal?(path, pattern_path) and
+      pattern_query == query_string(request)
+  end
+
+  defp path_matches?(operator, path, pattern, _request),
+    do: path_matches?(operator, path, pattern)
+
   defp path_matches?("starts_with", path, pattern), do: Operators.path_starts_with?(path, pattern)
 
   defp path_matches?("contains", path, pattern),
@@ -576,6 +594,31 @@ defmodule ReactiveProxy.Matching.Conditions do
   # exact equality; pipelines: slash-tolerant equality. Pattern "api/x"
   # against /api/x: tests false, pipelines true. The tolerant one.
   defp path_matches?(_other, path, pattern), do: Operators.paths_equal?(path, pattern)
+
+  defp split_query(pattern) do
+    case String.split(pattern, "?", parts: 2) do
+      [path, query] -> {path, query}
+      [path] -> {path, ""}
+    end
+  end
+
+  defp query_string(request) do
+    case request[:query_string] do
+      query when is_binary(query) -> query
+      _ -> ""
+    end
+  end
+
+  # The request path a match reports; with its query for the operator that
+  # compared it.
+  defp path_actual("equals_with_query", path, request) do
+    case query_string(request) do
+      "" -> path
+      query -> path <> "?" <> query
+    end
+  end
+
+  defp path_actual(_operator, path, _request), do: path
 
   # DIVERGENCE: both sides are `HostPattern.normalize/1`d, so a trailing
   # dot on either side no longer stops a match (`api.example.com.` equals

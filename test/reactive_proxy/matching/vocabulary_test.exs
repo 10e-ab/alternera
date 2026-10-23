@@ -425,6 +425,47 @@ defmodule ReactiveProxy.Matching.VocabularyTest do
     end
   end
 
+  describe "path query string" do
+    test "equals ignores a query written on the pattern" do
+      c = %{"type" => "path", "operator" => "equals", "pattern" => "/api/users?a=9"}
+      assert_both(c, base_request(), true)
+      assert_both(c, base_request(%{query_string: nil}), true)
+      assert_both(c, base_request(%{path: "/api/other"}), false)
+    end
+
+    test "equals_with_query compares the query string as sent" do
+      c = %{
+        "type" => "path",
+        "operator" => "equals_with_query",
+        "pattern" => "/api/users?a=1&b=2"
+      }
+
+      assert_both(c, base_request(), true)
+      assert_both(c, base_request(%{query_string: "b=2&a=1"}), false)
+      assert_both(c, base_request(%{query_string: "a=1"}), false)
+      assert_both(c, base_request(%{query_string: nil}), false)
+      assert_both(c, base_request(%{path: "/api/other"}), false)
+    end
+
+    test "equals_with_query without a ? asks for no query string" do
+      c = %{"type" => "path", "operator" => "equals_with_query", "pattern" => "api/users"}
+      assert_both(c, base_request(%{query_string: nil}), true)
+      assert_both(c, base_request(%{query_string: ""}), true)
+      assert_both(c, base_request(), false)
+    end
+
+    test "equals_with_query reports the path with its query" do
+      c = %{
+        "type" => "path",
+        "operator" => "equals_with_query",
+        "pattern" => "/api/users?a=1&b=2"
+      }
+
+      assert {:match, %{path: %{actual: "/api/users?a=1&b=2", operator: "equals_with_query"}}} =
+               Matching.Conditions.evaluate(c, base_request())
+    end
+  end
+
   describe "header and headers" do
     # §2 "header / headers": both read.
     test "both type spellings evaluate the same" do

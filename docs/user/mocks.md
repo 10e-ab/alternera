@@ -100,7 +100,7 @@ to that response. The session's frames are recorded as for any WebSocket.
 
 A mock with no conditions at all never matches, but one whose
 conditions are all unticked matches every request, so always leave at
-least a **Method** and a **URL Pattern** enabled. A mock created
+least a **Method** and a **Path Pattern** enabled. A mock created
 [from an exchange](tests.md#making-the-mock-answer-ordinary-traffic) or
 with **New Mock** starts with a `REACTIVE-PROXY-TEST-ID` header
 condition that ordinary traffic does not satisfy.

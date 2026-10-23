@@ -262,7 +262,7 @@ defmodule ReactiveProxy.Accounts.Tenant do
     # default on its own and would silently drop the column default to NULL.
     migration_defaults allowed_inbound_protocols: "nil",
                        allowed_outbound_protocols: "nil",
-                       default_test_organize_by: ~s(["host", "method"]),
+                       default_test_organize_by: ~s(["host", "path", "method"]),
                        default_pipeline_organize_by: ~s([]),
                        default_search_organize_by: ~s([]),
                        strip_mock_response_headers: ~s(["set-cookie"])
@@ -1521,10 +1521,10 @@ defmodule ReactiveProxy.Accounts.Tenant do
 
     attribute :default_test_organize_by, {:array, :string} do
       description "Default label keys for organizing the test list tree view"
-      # Every test built from an exchange carries host and method labels
+      # Every test built from an exchange carries host, path and method labels
       # (`Testing.TestFromExchange.default_labels/2`), so a new tenant's test
       # list groups by them out of the box rather than opening as one flat list.
-      default ["host", "method"]
+      default ["host", "path", "method"]
       public? true
     end
 

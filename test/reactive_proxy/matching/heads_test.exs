@@ -184,6 +184,20 @@ defmodule ReactiveProxy.Matching.HeadsTest do
       end
     end
 
+    test "equals drops the pattern's query; equals_with_query bakes the path only" do
+      equals = [%{"type" => "path", "operator" => "equals", "pattern" => "/a/b?x=1"}]
+      assert tests_head(equals).path == {:equals, "a/b"}
+      assert tests_head(equals).covered == MapSet.new([0])
+
+      with_query = [
+        %{"type" => "path", "operator" => "equals_with_query", "pattern" => "/a/b?x=1"}
+      ]
+
+      assert tests_head(with_query).path == {:equals, "a/b"}
+      assert pipeline_head(with_query, "example.com").path == {:equals, "a/b"}
+      assert tests_head(with_query).covered == MapSet.new()
+    end
+
     # §3 "path": other operators stay residual.
     test "contains, regex and matches are residual" do
       for operator <- ["contains", "regex", "matches"] do

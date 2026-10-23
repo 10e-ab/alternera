@@ -461,12 +461,19 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
   end
 
   describe "default_labels/2" do
-    test "labels the host, method and test id" do
+    test "labels the host, path, method and test id" do
       assert TestFromExchange.default_labels(exchange(), "cart-42") == %{
                "host" => "api.example.com",
+               "path" => "/users/123",
                "method" => "GET",
                "test-id" => "cart-42"
              }
+    end
+
+    test "labels a URL without a path as /" do
+      assert TestFromExchange.default_labels(exchange(%{url: "https://api.example.com"}), nil)[
+               "path"
+             ] == "/"
     end
 
     test "labels the sequence position, whatever the header's casing" do
@@ -493,7 +500,7 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
         })
         |> TestFromExchange.default_labels("cart-42")
 
-      assert labels == %{"test-id" => "cart-42"}
+      assert labels == %{"path" => "/relative/path", "test-id" => "cart-42"}
     end
   end
 
@@ -515,10 +522,35 @@ defmodule ReactiveProxy.Testing.TestFromExchangeTest do
       # condition and the stored request — but as a label it would be unique to
       # this one test, making the `test-id` grouping a node per test.
       refute Map.has_key?(params.labels, "test-id")
-      assert params.labels == %{"host" => "api.example.com", "method" => "GET"}
+
+      assert params.labels == %{
+               "host" => "api.example.com",
+               "path" => "/users/123",
+               "method" => "GET"
+             }
 
       assert %{"2" => %{"type" => "header", "value" => minted}} = params.conditions
       assert is_binary(minted)
+    end
+  end
+
+  describe "params/4 path condition" do
+    test "matches on the path with its query; the host is the Host field" do
+      params = TestFromExchange.params(full_exchange(), :mock, "tenant-1")
+
+      assert params.conditions["1"] == %{
+               "type" => "path",
+               "operator" => "equals",
+               "pattern" => "/users/123?page=2"
+             }
+
+      assert params.host_pattern == "api.example.com"
+      refute Enum.any?(Map.values(params.conditions), &(&1["type"] == "url"))
+    end
+
+    test "path_condition/1 reads a bare host as /" do
+      assert TestFromExchange.path_condition("https://api.example.com")["pattern"] == "/"
+      assert TestFromExchange.path_condition(nil)["pattern"] == "/"
     end
   end
 
