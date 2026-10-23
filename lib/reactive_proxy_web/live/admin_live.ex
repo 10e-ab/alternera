@@ -17,7 +17,7 @@ defmodule ReactiveProxyWeb.AdminLive do
   - SystemTab: installation-wide settings over `ReactiveProxy.SystemSettings`:
     the outbound email (SMTP) card, gated on `:multi_user` (which is also what
     the settings facade checks), and the assistant's card (spec 057). The tab
-    is offered with `:multi_user`, or with the `:assistant` gate licensed (C6;
+    is offered with `:multi_user`, or while the `:assistant` gate is on (C6;
     spec 059 dropped D5's "and a coding agent was found", since an
     installation without the CLI can still run the assistant on an API
     backend); `?admin_tab=system` without either falls back to the default tab

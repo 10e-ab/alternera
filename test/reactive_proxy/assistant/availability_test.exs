@@ -131,12 +131,12 @@ defmodule ReactiveProxy.Assistant.AvailabilityTest do
       assert Availability.enabled?()
     end
 
-    test "the free edition has no assistant" do
+    test "the free tier has the assistant" do
       Licensing.put_test_override(:pro, false)
       Licensing.put_test_override(:features, %{})
 
-      refute Availability.licensed?()
-      refute Availability.enabled?()
+      assert Availability.licensed?()
+      assert Availability.enabled?()
     end
   end
 end

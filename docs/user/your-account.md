@@ -49,8 +49,8 @@ change it.
 
 ### Assistant
 
-A super admin of an installation licensed for the
-[assistant](assistant.md) also sees an **Assistant** card on the
+A super admin also sees an **Assistant** card, for the
+[assistant](assistant.md), on the
 [**User**](app:/settings?settings_tab=user) tab. **Backend** is the
 [backend](assistant.md#backends) your new conversations run on, among
 those the installation has ready; **Installation default** follows the

@@ -58,7 +58,7 @@ key functionality" in the sense of that clause, from `pro:` in `config.exs` and
   the free tier every feature returns `false` unless individually overridden —
   **except** `@free_features`, which fall back to `true` (enabled on free).
 - **Free-by-default features:** `@free_features` in `lib/reactive_proxy/licensing.ex`
-  (currently `test_staleness` and `secure_ingress`). These keep their flag — the atom, every
+  (currently `test_staleness`, `secure_ingress` and `assistant`). These keep their flag — the atom, every
   `feature_enabled?/1` call site, and the config override — so they can be re-gated
   later by removing them from that list; a `%{feature => false}` override still
   forces them off.
@@ -116,6 +116,7 @@ Every feature falls into one of three categories:
 | `advanced_retention` | Config surface | Per-table retention, non-week partition intervals, cleanup-cadence tuning | Free: one weekly retention value (0–12, 0 = keep forever) for **all** tables + fixed 1h cleanup; the worker drives every table from it |
 | `configuration_plugin` | Config surface + runtime | The Configuration plugin: a pipeline step that sets `retry_policy`, `timeout_ms` or `protocol_preference` for the requests the pipeline matches; adding or changing such a step, and running it | Pipelines match and run their Rewrite and Transform steps as before; the Add step picker omits Configuration; stored Configuration steps (from a licensed period or the API) are kept, shown read-only, and skipped as `:unlicensed`; import drops them with a warning |
 | `masking_access` | Config surface + read path | The `view_unmasked` flag on a membership and on an API key, and the tenant setting `allow_filter_on_masked_data` | Masking works as before and administrators see recorded values; stored flags are kept but ignored; the search setting is ignored and every search matches stored values |
+| `assistant` | Free (in `@free_features`) | The assistant sidebar, its System card, the conversation key and the assistant MCP tools (`Assistant.Availability.licensed?/0`) | Free: a super admin chats with the assistant once a backend is set up on the System tab |
 
 ## Per-feature detail
 
@@ -706,6 +707,34 @@ more than its one administrator.
   searches stored values whatever it has stored; its one user is an
   administrator, who searches stored values in any case, and its API keys
   below that role read masked but search unrestricted.
+
+### `assistant` — Free (flag retained)
+
+**Free by default** — `assistant` is listed in `@free_features`, so
+`feature_enabled?(:assistant)` returns `true` without a licence. The gate is
+kept so the feature can be re-gated by removing it from that list; a
+`%{assistant: false}` features override turns it off.
+
+**Free tier:** the whole assistant. The installation switch
+(`SystemSettings.assistant_enabled?/0`) defaults to on and the coding agent
+backend is on unless switched off, so an install whose machine has `claude`
+on the `PATH` offers the sidebar to its super admins as soon as it starts,
+an upgraded install included. The sidebar is super-admin only and checks the
+`is_super_admin` flag, not the licensed `super_admin_bypass`.
+
+**Enforcement (retained but currently open):** every check goes through
+`Assistant.Availability.licensed?/0`.
+- `lib/reactive_proxy/assistant/availability.ex` — `enabled?/0` (sidebar,
+  `Assistant.Conversation` start)
+- `lib/reactive_proxy_web/live/hooks/assistant_hook.ex` — `offered?/1`
+- `lib/reactive_proxy/assistant/conversation_key.ex` — `mint/2` refuses with
+  `:not_licensed`
+- `lib/reactive_proxy_web/plugs/mcp_normalize_input.ex` — `gates/0` hides
+  `assistant_permission` and `propose_form_values`
+- `lib/reactive_proxy_web/live/admin_live.ex` — `assistant_tab?/0` (the
+  System tab for a super admin without `multi_user`)
+- Regression tests: `test/reactive_proxy/assistant/availability_test.exs`,
+  `test/reactive_proxy/licensing_test.exs`
 
 ## Enforcement audit — is each feature actually blocked?
 

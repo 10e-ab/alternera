@@ -255,7 +255,7 @@ callable; the flags are read on every request. After the flags,
 the assistant's conversation key loses the secret-returning tools and, at
 its tenant's `assistant_data_access` level `:config_only`, every traffic
 tool; every other key loses `assistant_permission`, which is also gated on
-the `:assistant` licence (<<assistant>>). `list_tests` leaves probes out of its
+the `:assistant` gate (<<assistant>>). `list_tests` leaves probes out of its
 result while `Features.probes_enabled?/0` is false, whatever `type` it is
 asked for.
 

@@ -61,9 +61,10 @@ defmodule ReactiveProxy.Assistant.ConversationTest do
       tenant: tenant
     } do
       # The Free edition's single user is the super admin; the policy checks
-      # the flag, not the licensed `SuperAdminCheck`.
+      # the flag, not the licensed `SuperAdminCheck`. The assistant is a free
+      # feature, so no override turns it on.
       Licensing.put_test_override(:pro, false)
-      Licensing.put_test_override(:features, %{assistant: true, multi_user: false})
+      Licensing.put_test_override(:features, %{multi_user: false})
 
       assert {:ok, _} = start(admin, tenant)
     end

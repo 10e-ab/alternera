@@ -4,7 +4,6 @@ section: Installation administration
 order: 42
 summary: Chat with an AI agent that works through the proxy's tools, from a sidebar on every page; which backends it runs on, and what it may read and change.
 verified: "0.1.0"
-licensed: assistant
 ---
 
 The assistant is a sidebar on every page where a super admin chats with
@@ -53,10 +52,9 @@ instead.
 
 ## Who sees it
 
-The sidebar is shown to super admins only, and only when all of these
+The sidebar is shown to super admins only, and only when both of these
 hold:
 
-- the installation is licensed for the assistant;
 - the switch on the [**System**](app:/admin?admin_tab=system) tab of the
   Admin Panel is on;
 - at least one backend is switched on and ready: for the coding agent, the
@@ -69,6 +67,13 @@ The System tab's **Assistant** card says, per backend, whether it is ready
 and what it lacks. A newly installed coding agent is found with **Detect
 again** there, or at the next start of the proxy. Other users of a team installation do not see the
 sidebar.
+
+The switch is on by default and the coding agent backend is on unless
+switched off, so an installation whose machine has the coding agent
+installed offers the sidebar to its super admins as soon as the proxy
+starts, including after an upgrade from a version that did not. Turn the
+switch off on the System tab to keep the assistant away; the agent runs
+on the proxy's machine, as the operating-system user the proxy runs as.
 
 ## A conversation
 

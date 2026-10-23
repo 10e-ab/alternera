@@ -98,9 +98,13 @@ defmodule ReactiveProxy.Licensing do
   # rides the same TLS leg is licensed separately as `secure_relay` — that is
   # the fleet-scale capability, and it is gated where the relay is named (the
   # `rpsr/1` ALPN token, `Proxy.SecureIngress`), not on the transport.
+  #
+  # `assistant` is free so every installation can try the sidebar; it is still
+  # super-admin only and needs a backend the operator sets up.
   @free_features ~w(
     test_staleness
     secure_ingress
+    assistant
   )a
 
   # The 10:e AB licence signing key's public half, raw Ed25519 bytes. The
@@ -186,7 +190,7 @@ defmodule ReactiveProxy.Licensing do
     collaborative_editing:
       "Several users and agents editing one pipeline at the same time; without it, one editor and any number of watchers.",
     assistant:
-      "The assistant sidebar: a super admin chats with the coding agent installed on the proxy's machine, which works through the proxy's own tools."
+      "The assistant sidebar: a super admin chats with an AI agent, on the coding agent installed on the proxy's machine or on a model API, which works through the proxy's own tools."
   }
 
   @doc "Every licensable feature, in declaration order."
