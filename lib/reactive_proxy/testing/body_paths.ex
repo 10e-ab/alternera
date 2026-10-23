@@ -303,6 +303,15 @@ defmodule ReactiveProxy.Testing.BodyPaths do
 
   # -- Volatility ---------------------------------------------------------------
 
+  @doc """
+  Every scalar in a decoded JSON term by key-path, as `%{path => [value]}` in
+  document order. Array indexes are collapsed to `[]`, so a path under an
+  array maps to all of its elements' values — the same view
+  `volatile_paths/1` compares.
+  """
+  @spec leaf_values(term()) :: %{String.t() => [term()]}
+  def leaf_values(json), do: leaf_values(json, "$", %{})
+
   defp leaf_values(map, path, acc) when is_map(map) do
     Enum.reduce(map, acc, fn {key, value}, acc ->
       leaf_values(value, path <> "." <> to_string(key), acc)

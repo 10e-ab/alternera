@@ -145,7 +145,8 @@ with `scripts/assistant_spike.sh`:
   without a card, so they would otherwise reach internal hosts from the
   proxy's position), all of which recorded traffic the agent reads could
   otherwise talk it into, and the test and variable writes
-  (`create_test`, `update_test`, `apply_review_verdict`, `create_variable`,
+  (`create_test`, `update_test`, `apply_review_verdict`,
+  `restore_dismissed_change`, `create_variable`,
   `update_variable`, and
   `create_test_from_exchange`/`create_pipeline_from_exchange`, which create
   enabled records too: an

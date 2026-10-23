@@ -2477,10 +2477,13 @@ defmodule ReactiveProxyWeb.TestsLive do
           notify_error(socket, "An error occurred while checking for updates")
 
         Map.get(result, :candidates_created, 0) > 0 ->
-          notify_success(socket, "Found #{result.candidates_created} update(s) for this test")
+          notify_success(
+            socket,
+            "Found #{result.candidates_created} update(s) for this test" <> hidden_note(result)
+          )
 
         true ->
-          notify_info(socket, "No updates found")
+          notify_info(socket, "No updates found" <> hidden_note(result))
       end
 
     {:noreply, socket}
@@ -3979,4 +3982,11 @@ defmodule ReactiveProxyWeb.TestsLive do
   defp format_memory(bytes) when bytes < 1024, do: "#{bytes} B"
   defp format_memory(bytes) when bytes < 1_048_576, do: "#{Float.round(bytes / 1024, 1)} KB"
   defp format_memory(bytes), do: "#{Float.round(bytes / 1_048_576, 2)} MB"
+
+  # Changes the check found but did not offer, because they were dismissed
+  # before. Said out loud so a quiet check is not mistaken for a clean one.
+  defp hidden_note(%{hidden_by_dismissal: n}) when n > 0,
+    do: " (#{n} already dismissed, not shown again)"
+
+  defp hidden_note(_result), do: ""
 end

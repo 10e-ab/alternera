@@ -17,6 +17,7 @@ defmodule ReactiveProxy.Mcp.ReviewToolsTest do
   alias ReactiveProxy.Mcp.ReviewTools
   alias ReactiveProxy.Review.Session
   alias ReactiveProxy.Review.Sessions
+  alias ReactiveProxy.Testing.DismissedChanges
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
   alias ReactiveProxy.Testing.TestUpdateCandidate
@@ -576,6 +577,95 @@ defmodule ReactiveProxy.Mcp.ReviewToolsTest do
                )
 
       assert message =~ "not_found"
+    end
+  end
+
+  describe "dismissed changes" do
+    # A dismissal that hides a change: its fingerprint names the mock as it is.
+    defp dismissed_candidate(tenant) do
+      mock = create_mock(tenant)
+
+      fingerprint = %{
+        "kind" => "exchange",
+        "mock" => DismissedChanges.mock_digest(mock),
+        "paths" => [],
+        "values" => %{"$.name" => 1},
+        "shape" => nil,
+        "headers" => %{},
+        "status" => nil
+      }
+
+      tenant
+      |> create_candidate(mock, %{
+        diff_summary: %{"content_type" => "json", "fingerprint" => fingerprint}
+      })
+      |> TestUpdateCandidate.dismiss_update!(%{dismissed_reason: "volatile"},
+        tenant: tenant.id,
+        authorize?: false
+      )
+    end
+
+    test "lists them without a session, and restoring makes the candidate pending", ctx do
+      %{tenant: tenant, admin: admin} = ctx
+      candidate = dismissed_candidate(tenant)
+      item = "candidate:#{candidate.id}"
+
+      assert {:ok, %{"count" => 1, "dismissed" => [listed]}} =
+               call(:list_dismissed_changes, %{test_id: candidate.test_id}, admin, tenant)
+
+      assert listed["item"] == item
+      assert listed["dismissed_reason"] == "volatile"
+      assert listed["comparison"] == "update"
+
+      assert {:ok, %{"state" => "pending", "item" => ^item}} =
+               call(:restore_dismissed_change, %{item: item}, admin, tenant)
+
+      assert is_nil(reload(TestUpdateCandidate, candidate, tenant).dismissed_at)
+      assert reload(Test, %{id: candidate.test_id}, tenant).update_available
+
+      assert {:ok, %{"count" => 0}} =
+               call(:list_dismissed_changes, %{test_id: candidate.test_id}, admin, tenant)
+
+      warnings(fn ->
+        assert {:error, message} = call(:restore_dismissed_change, %{item: item}, admin, tenant)
+        assert message =~ "not_dismissed"
+      end)
+    end
+
+    test "a log viewer may list but not restore", %{tenant: tenant} do
+      candidate = dismissed_candidate(tenant)
+      viewer_user = create_user(%{name: "Vic"})
+      create_membership(viewer_user, tenant, "log_viewer")
+      viewer = agent(viewer_user, "viewer-agent", :log_viewer)
+
+      assert {:ok, %{"count" => 1}} =
+               call(:list_dismissed_changes, %{test_id: candidate.test_id}, viewer, tenant)
+
+      warnings(fn ->
+        assert {:error, _} =
+                 call(
+                   :restore_dismissed_change,
+                   %{item: "candidate:#{candidate.id}"},
+                   viewer,
+                   tenant
+                 )
+      end)
+
+      refute is_nil(reload(TestUpdateCandidate, candidate, tenant).dismissed_at)
+    end
+
+    test "a failure item is not a dismissed change", ctx do
+      %{tenant: tenant, admin: admin} = ctx
+
+      assert {:error, message} =
+               call(
+                 :restore_dismissed_change,
+                 %{item: "failure:#{Ecto.UUID.generate()}"},
+                 admin,
+                 tenant
+               )
+
+      assert message =~ "invalid"
     end
   end
 

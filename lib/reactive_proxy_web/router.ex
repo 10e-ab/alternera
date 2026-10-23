@@ -304,6 +304,8 @@ defmodule ReactiveProxyWeb.Router do
         :propose_review_verdict,
         :apply_review_verdict,
         :leave_review_session,
+        :list_dismissed_changes,
+        :restore_dismissed_change,
         # Pipeline compilation tools
         :compile_pipelines,
         :get_pipelines_compilation_status,

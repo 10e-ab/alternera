@@ -97,6 +97,41 @@ paths as **likely volatile** in the review. It takes at least two live
 responses to the same request to call a field volatile; with one, nothing
 is flagged.
 
+A dismissal also covers later exchanges, for as long as the mock's
+response stays as it was. A change is not offered again when every field
+and header it touches was part of a change you dismissed and arrives at
+the same value; a volatile field only has to match by name. So a
+dismissed `version: 2` stays dismissed, `version: 3` comes back, and a
+timestamp that differs every time does not. A status or drift finding
+stays dismissed until a new status or path shows up, or until its share
+of the traffic grows by 25 percentage points or becomes the majority:
+"201 seen 1 of 60" and "201 seen 55 of 60" are different questions.
+Editing the mock's status, headers or body ends every dismissal. A check
+that hid something says so: **No updates found (2 already dismissed, not
+shown again)**. Candidates the sweeper dismissed because ignore rules
+cover them do not count; remove the rule and the change comes back.
+
+To see what a mock's dismissals are hiding, expand its row on the
+[tests list](tests.md#the-tests-list) and open **Dismissed changes**. It
+lists every dismissal that still hides a change, newest first, with when
+and why it was dismissed. **Restore** takes one back: the candidate is
+pending again, the mock shows **Updates Available**, and later checks
+offer that change again.
+
+An agent does the same with the [MCP tools](mcp.md)
+`list_dismissed_changes` and `restore_dismissed_change`, and a script with
+the JSON:API:
+
+- `GET /api/tenants/:tenant_id/test-update-candidates/dismissed/:test_id`
+  lists the dismissals that hide a change.
+- `POST /api/tenants/:tenant_id/test-update-candidates/:id/restore` takes
+  one back. It needs `test_admin` or `tenant_admin`, and answers 409
+  `not_dismissed` for a candidate that is not dismissed.
+
+Both answer with the kind of change, the parts it touches (`body`,
+`headers`, `status`) and when and why it was dismissed, never the
+recorded values.
+
 The status finding's "14 of 60" counts every similar exchange in the
 window, whichever status class it carried; only the ones in the mock's
 own class can ever become sources. Until the finding is answered, traffic
@@ -260,8 +295,9 @@ The footer holds the two candidate-wide actions:
   differ or the content-type family changed — and for drift findings, so
   it can never write back a body the modal refused to look at.
 - **Dismiss** — settles the candidate with the reason "User dismissed".
-  The same exchange is never offered again; a later exchange with the
-  same diff can be.
+  Neither the same exchange nor a later one carrying the same change is
+  offered again (see above for what counts as the same change, and for
+  **Restore**).
 
 The section buttons never close the modal or settle the candidate by
 themselves. Once every section is accepted or covered the candidate

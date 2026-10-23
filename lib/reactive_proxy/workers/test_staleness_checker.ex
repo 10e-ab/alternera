@@ -87,6 +87,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   alias ReactiveProxy.Testing.{
     BodyPaths,
     CandidateSweeper,
+    DismissedChanges,
     IgnoreRuleMatcher,
     ResponseDiffer,
     SimilarityMatcher,
@@ -164,7 +165,8 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
     Logger.info(
       "Completed mock staleness check for test #{test_id} in #{duration_ms}ms: " <>
-        "#{result.candidates_created} update candidates created"
+        "#{result.candidates_created} update candidates created, " <>
+        "#{Map.get(result, :hidden_by_dismissal, 0)} hidden by earlier dismissals"
     )
 
     {:ok, result}
@@ -206,7 +208,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     Logger.info(
       "Completed mock staleness check for tenant #{tenant_id} in #{duration_ms}ms: " <>
         "#{result.tests_checked} tests checked, #{result.candidates_created} update candidates created, " <>
-        "#{result.errors} not checked"
+        "#{result.hidden_by_dismissal} hidden by earlier dismissals, #{result.errors} not checked"
     )
 
     {:ok, result}
@@ -306,8 +308,10 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
           result = check_test_for_staleness(test, tenant_id, tenant)
 
           case result do
-            {:ok, count} ->
-              %{candidates_created: count, test_found: true}
+            {:ok, %{created: created, hidden: hidden}} ->
+              # `hidden_by_dismissal`: changes found but not offered, because
+              # the operator already dismissed them (`DismissedChanges`).
+              %{candidates_created: created, hidden_by_dismissal: hidden, test_found: true}
 
             {:error, _} ->
               %{candidates_created: 0, test_found: true, error: true}
@@ -364,11 +368,13 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     # cross-references. Both figures are reported, and both are logged.
     tests_checked = Enum.count(results, &match?({:ok, _}, &1))
     errors = Enum.count(results, &match?({:error, _}, &1))
-    candidates_created = Enum.sum(for {:ok, count} <- results, do: count)
+    candidates_created = Enum.sum(for {:ok, %{created: count}} <- results, do: count)
+    hidden_by_dismissal = Enum.sum(for {:ok, %{hidden: count}} <- results, do: count)
 
     %{
       tests_checked: tests_checked,
       candidates_created: candidates_created,
+      hidden_by_dismissal: hidden_by_dismissal,
       errors: errors
     }
   end
@@ -492,7 +498,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
       update_check_timestamp(test)
       CandidateSweeper.refresh_update_available(test, tenant_id)
-      {:ok, 0}
+      {:ok, %{created: 0, hidden: 0}}
     else
       do_process_test(test, tenant_id, tenant, pending_count, settings)
     end
@@ -502,9 +508,10 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     # Look for exchanges within the tenant's staleness window
     newer_than = DateTime.utc_now() |> DateTime.add(-settings.window_hours, :hour)
 
-    # Only fetch as many as we can still create
+    # At most this many candidates may be created: the sample size, and never
+    # past the pending cap.
     remaining_slots = settings.max_pending - pending_count
-    fetch_limit = min(settings.sample_size, remaining_slots)
+    create_limit = min(settings.sample_size, remaining_slots)
 
     rules = IgnoreRuleMatcher.merge_ignore_rules(test, tenant)
 
@@ -513,11 +520,17 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     # status class are already gone: a 500 answering a request this mock
     # records as a 200 is an incident or a mismatched request, never a newer
     # version of the response.
+    #
+    # The sample is always the full `sample_size`, however few candidates may
+    # still be created: it is also the live-vs-live volatility baseline, and a
+    # mock near its pending cap would otherwise be judged on one or two
+    # exchanges - too few to call a timestamp volatile, so every dismissed
+    # change carrying one would come straight back.
     analysis =
       SimilarityMatcher.analyze(test,
         tenant_id: tenant_id,
         threshold: settings.threshold,
-        limit: fetch_limit,
+        limit: settings.sample_size,
         newer_than: newer_than
       )
 
@@ -529,22 +542,33 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     # everything that needs it.
     mock_body = mock_response_json(test)
 
+    # What the operator already said no to, against this exact mock. A change
+    # it covers is not offered again from the next exchange that carries it.
+    memory = %{
+      digest: DismissedChanges.mock_digest(test),
+      dismissed: DismissedChanges.load(test.id, tenant_id)
+    }
+
     # The status question comes first and stands on its own. Until it is
     # answered, the exchanges carrying the other status contribute no body or
     # header candidates - see `ResponseComparability`.
-    status_findings = record_status_finding(test, tenant_id, rules, analysis, settings)
+    status_findings = record_status_finding(test, tenant_id, rules, analysis, settings, memory)
 
     # Endpoint drift is the second standing question: what does same-endpoint
     # traffic that is NOT this mock's request say about the response shape?
     drift_findings =
-      record_body_drift_finding(test, tenant_id, rules, analysis, settings, mock_body)
+      record_body_drift_finding(test, tenant_id, rules, analysis, settings, mock_body, memory)
 
     similar_exchanges =
       Enum.filter(analysis.matches, fn %{exchange: exchange} ->
         Comparability.statuses_comparable?(test.status_code, exchange.status_code, rules)
       end)
 
-    findings = status_findings + drift_findings
+    {findings, hidden_findings} =
+      Enum.reduce([status_findings, drift_findings], {0, 0}, fn
+        :hidden, {created, hidden} -> {created, hidden + 1}
+        count, {created, hidden} -> {created + count, hidden}
+      end)
 
     if similar_exchanges != [] do
       Logger.debug("Found #{length(similar_exchanges)} similar exchanges for test #{test.id}")
@@ -554,31 +578,44 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
       # among the samples themselves are noise, not staleness (contract §4).
       body = build_body_context(mock_body, similar_exchanges)
 
-      # Create update candidates for all matches (the matcher samples down to
-      # fetch_limit, so this can never exceed the pending-candidate cap)
+      # Candidates in sample order (newest first, then random), stopping once
+      # `create_limit` have been created so the pending cap always holds.
       results =
-        Enum.map(similar_exchanges, fn %{exchange: exchange, score: score} = match ->
-          create_update_candidate(
-            test,
-            exchange,
-            score,
-            Map.get(match, :explanation),
-            body,
-            tenant_id,
-            tenant,
-            rules
-          )
+        similar_exchanges
+        |> Enum.reduce_while({0, []}, fn %{exchange: exchange, score: score} = match,
+                                         {created, acc} ->
+          if created >= create_limit do
+            {:halt, {created, acc}}
+          else
+            result =
+              create_update_candidate(
+                test,
+                exchange,
+                score,
+                Map.get(match, :explanation),
+                body,
+                memory,
+                tenant_id,
+                tenant,
+                rules
+              )
+
+            created = if match?({:ok, _}, result), do: created + 1, else: created
+            {:cont, {created, [result | acc]}}
+          end
         end)
+        |> elem(1)
 
       candidates_created = Enum.count(results, &match?({:ok, _}, &1)) + findings
+      hidden = Enum.count(results, &match?({:skipped, :dismissed_before}, &1)) + hidden_findings
 
       CandidateSweeper.refresh_update_available(test, tenant_id)
 
-      {:ok, candidates_created}
+      {:ok, %{created: candidates_created, hidden: hidden}}
     else
       CandidateSweeper.refresh_update_available(test, tenant_id)
 
-      {:ok, findings}
+      {:ok, %{created: findings, hidden: hidden_findings}}
     end
   end
 
@@ -591,14 +628,15 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   # comparison for those exchanges.
   #
   # Returns the number of NEW findings (0 or 1) so a refresh of an existing
-  # one does not inflate the run's "candidates created".
-  defp record_status_finding(test, tenant_id, rules, analysis, settings) do
+  # one does not inflate the run's "candidates created", or `:hidden` when an
+  # earlier dismissal covers it.
+  defp record_status_finding(test, tenant_id, rules, analysis, settings, memory) do
     case drifted_statuses(test, rules, analysis) do
       [] ->
         0
 
       drifted ->
-        store_status_finding(test, tenant_id, drifted, analysis, settings)
+        store_status_finding(test, tenant_id, drifted, analysis, settings, memory)
     end
   end
 
@@ -615,13 +653,34 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     |> Enum.sort_by(fn {_status, count} -> count end, :desc)
   end
 
-  defp store_status_finding(test, tenant_id, drifted, analysis, settings) do
+  defp store_status_finding(test, tenant_id, drifted, analysis, settings, memory) do
     {dominant, _count} = hd(drifted)
-    summary = status_finding_summary(test, analysis, settings)
+
+    fingerprint =
+      DismissedChanges.status_fingerprint(
+        memory.digest,
+        drifted,
+        analysis.status_counts |> Map.values() |> Enum.sum()
+      )
+
+    summary =
+      test
+      |> status_finding_summary(analysis, settings)
+      |> Map.put("fingerprint", fingerprint)
 
     case pending_finding(test.id, tenant_id, "status_only") do
       nil ->
-        create_status_finding(test, tenant_id, dominant, analysis, summary)
+        if DismissedChanges.covered?(fingerprint, memory.dismissed) do
+          Logger.debug(
+            "Skipping status finding for test #{test.id} - statuses " <>
+              "#{inspect(fingerprint["statuses"])} at share #{fingerprint["share"]} " <>
+              "were already dismissed"
+          )
+
+          :hidden
+        else
+          create_status_finding(test, tenant_id, dominant, analysis, summary)
+        end
 
       existing ->
         refresh_finding(existing, tenant_id, summary)
@@ -725,8 +784,8 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
   # recorded response? Values are never compared, only path presence.
   #
   # Returns the number of NEW findings (0 or 1); refreshing the pending one
-  # does not count as created.
-  defp record_body_drift_finding(test, tenant_id, rules, analysis, settings, mock_body) do
+  # does not count as created. `:hidden` when an earlier dismissal covers it.
+  defp record_body_drift_finding(test, tenant_id, rules, analysis, settings, mock_body, memory) do
     drift_pool = drift_evidence(test, rules, Map.get(analysis, :drift_pool, []))
 
     cond do
@@ -742,7 +801,15 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
         0
 
       true ->
-        compute_and_store_drift_finding(test, tenant_id, rules, drift_pool, settings, mock_body)
+        compute_and_store_drift_finding(
+          test,
+          tenant_id,
+          rules,
+          drift_pool,
+          settings,
+          mock_body,
+          memory
+        )
     end
   end
 
@@ -765,7 +832,15 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     end)
   end
 
-  defp compute_and_store_drift_finding(test, tenant_id, rules, drift_pool, settings, mock_body) do
+  defp compute_and_store_drift_finding(
+         test,
+         tenant_id,
+         rules,
+         drift_pool,
+         settings,
+         mock_body,
+         memory
+       ) do
     case mock_body do
       {:ok, mock_json} ->
         samples =
@@ -778,7 +853,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
             end
           end)
 
-        store_drift_finding(test, tenant_id, rules, mock_json, samples, settings)
+        store_drift_finding(test, tenant_id, rules, mock_json, samples, settings, memory)
 
       {:error, reason} ->
         Logger.warning(
@@ -790,9 +865,9 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
     end
   end
 
-  defp store_drift_finding(_test, _tenant_id, _rules, _mock_json, [], _settings), do: 0
+  defp store_drift_finding(_test, _tenant_id, _rules, _mock_json, [], _settings, _memory), do: 0
 
-  defp store_drift_finding(test, tenant_id, rules, mock_json, samples, settings) do
+  defp store_drift_finding(test, tenant_id, rules, mock_json, samples, settings, memory) do
     drifted = BodyPaths.drifted_paths(mock_json, sample_jsons(samples))
 
     added = reject_ignored_paths(drifted.added, rules)
@@ -806,6 +881,9 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
       0
     else
+      fingerprint =
+        DismissedChanges.drift_fingerprint(memory.digest, added, removed, drifted.observed)
+
       summary = %{
         "comparison" => "body_drift",
         "recorded_paths" => drifted.recorded_paths,
@@ -814,12 +892,22 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
         "paths_added" => added,
         "paths_removed" => removed,
         "paths_observed" => Map.take(drifted.observed, Map.keys(added) ++ Map.keys(removed)),
-        "map_guarded" => drifted.map_guarded
+        "map_guarded" => drifted.map_guarded,
+        "fingerprint" => fingerprint
       }
 
       case pending_finding(test.id, tenant_id, "body_drift") do
         nil ->
-          create_drift_finding(test, tenant_id, samples, added, summary)
+          if DismissedChanges.covered?(fingerprint, memory.dismissed) do
+            Logger.debug(
+              "Skipping body drift finding for test #{test.id} - every drifted path " <>
+                "was part of a dismissed finding"
+            )
+
+            :hidden
+          else
+            create_drift_finding(test, tenant_id, samples, added, summary)
+          end
 
         existing ->
           # The pending finding keeps its own `exchange_id`, so its recorded
@@ -963,6 +1051,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
          similarity_score,
          explanation,
          body,
+         memory,
          tenant_id,
          tenant,
          rules
@@ -983,6 +1072,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
         similarity_score,
         explanation,
         body,
+        memory,
         tenant_id,
         tenant
       )
@@ -1003,6 +1093,7 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
          similarity_score,
          explanation,
          body,
+         memory,
          tenant_id,
          tenant
        ) do
@@ -1017,6 +1108,17 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
         :diff_summary,
         enrich_summary(diff_result.diff_summary, explanation, differing, body.volatile)
       )
+
+    fingerprint =
+      DismissedChanges.exchange_fingerprint(
+        memory.digest,
+        differing,
+        Map.get(body.samples, exchange.id),
+        body.volatile,
+        diff_result
+      )
+
+    diff_result = put_in(diff_result.diff_summary["fingerprint"], fingerprint)
 
     cond do
       not ResponseDiffer.has_changes?(diff_result) ->
@@ -1047,6 +1149,14 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
         )
 
         {:skipped, :duplicate_diff}
+
+      DismissedChanges.covered?(fingerprint, memory.dismissed) ->
+        Logger.debug(
+          "Skipping update candidate for test #{test.id}, exchange #{exchange.id} - " <>
+            "every change was part of a dismissed candidate, with the same values"
+        )
+
+        {:skipped, :dismissed_before}
 
       true ->
         TestUpdateCandidate.create(
@@ -1223,7 +1333,9 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
       # the deliberately CONSTANT `body_not_compared` summary (see
       # `ResponseDiffer.generate_diff/3`) stops collapsing at all. Strip
       # `match` from both sides; the stored row keeps it for the review modal.
-      comparable = Map.delete(diff_summary, "match")
+      # The dismissal `fingerprint` goes too: it is bookkeeping, and keeping it
+      # would change what counts as a duplicate here.
+      comparable = Map.drop(diff_summary, ["match", "fingerprint"])
 
       # Use JSONB comparison in Postgres for exact match on diff_summary
       ReactiveProxy.Repo.exists?(
@@ -1234,7 +1346,11 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
               is_nil(c.applied_at) and
               is_nil(c.dismissed_at) and
               c.status_code_changed == ^status_changed and
-              fragment("(?::jsonb - 'match') = ?::jsonb", c.diff_summary, ^comparable)
+              fragment(
+                "(?::jsonb - 'match' - 'fingerprint') = ?::jsonb",
+                c.diff_summary,
+                ^comparable
+              )
         )
       )
     end

@@ -286,9 +286,15 @@ key:
 5. `get_review_changes` returns what happened since a `seq`;
    `leave_review_session` leaves.
 
-Applying a dismissal is final: that exchange is not offered again. Without
-the licence for collaborative editing one person is in the shared review
-and anyone else reviews on their own, unseen; an assistant always joins.
+A dismissal hides the change, not only that exchange: a later exchange
+carrying the same change is not offered again (see
+[Test staleness](staleness.md)). `list_dismissed_changes` lists what a
+mock's dismissals hide, with no recorded values, and
+`restore_dismissed_change` takes one back so the candidate is pending
+again; it needs `test_admin` or `tenant_admin`. Neither needs a session.
+Without the licence for collaborative editing one person is in the shared
+review and anyone else reviews on their own, unseen; an assistant always
+joins.
 
 A tool that belongs to a gated feature is refused without it, whatever
 the role: `compile_pipelines` and `activate_compiled_pipelines` with a

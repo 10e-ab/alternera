@@ -363,6 +363,7 @@
           node_bulk_running={@node_bulk_running}
           expanded_sections={@expanded_sections}
           test_executions={@test_executions}
+          dismissed_changes={@dismissed_changes}
           timezone={@timezone}
           masking_scope={@masking_scope}
           test_drafts={@test_drafts}
@@ -780,14 +781,7 @@
                           </span>
                         <% else %>
                           <span class="text-gray-600 dark:text-gray-300">
-                            <% changes =
-                              [
-                                if(has_diff_changes?(candidate.response_diff), do: "Body"),
-                                if(candidate.headers_diff != %{}, do: "Headers"),
-                                if(candidate.status_code_changed, do: "Status")
-                              ]
-                              |> Enum.reject(&is_nil/1)
-                              |> Enum.join(", ") %> Changes: {changes}
+                            {candidate_change_label(candidate)}
                           </span>
                         <% end %>
                         <button
@@ -807,6 +801,13 @@
                 </div>
               <% end %>
             <% end %>
+
+            <.dismissed_changes_section
+              test={test}
+              myself={@myself}
+              dismissed={Map.get(@dismissed_changes, to_string(test.id))}
+              timezone={@timezone}
+            />
 
             <%!-- Recent Executions Section --%>
             <div>

@@ -33,6 +33,8 @@ defmodule ReactiveProxy.Testing.Review do
   alias ReactiveProxy.Licensing
   alias ReactiveProxy.Proxy.HttpExchange
   alias ReactiveProxy.Proxy.TrafficQuery
+  alias ReactiveProxy.Testing.CandidateSweeper
+  alias ReactiveProxy.Testing.DismissedChanges
   alias ReactiveProxy.Testing.Errors.StaleTest
   alias ReactiveProxy.Testing.IgnoreRuleMatcher
   alias ReactiveProxy.Testing.Review.Assertions
@@ -41,6 +43,9 @@ defmodule ReactiveProxy.Testing.Review do
   alias ReactiveProxy.Testing.TestUpdateCandidate
 
   @max_attempts 3
+  # Matches `DismissedChanges`' own load limit: no more than this many
+  # dismissals are ever consulted, so no more are worth listing.
+  @dismissed_limit 200
   @drift_comparisons ["body_drift", "status_only"]
 
   @type opts :: keyword()
@@ -594,6 +599,127 @@ defmodule ReactiveProxy.Testing.Review do
     with :ok <- licensed(opts, "dismiss_candidate #{candidate_id}"),
          {:ok, candidate} <- pending_candidate(candidate_id, opts) do
       settle_candidate(candidate, {:dismissed, reason}, opts)
+    end
+  end
+
+  @doc """
+  The test's dismissals that still hide changes from the staleness check:
+  dismissed by a person (not by the ignore-rule sweeper) against the mock as
+  it is now — a dismissal made before the mock was edited hides nothing.
+  Newest first.
+  """
+  @spec dismissed_candidates(String.t(), opts()) :: {:ok, [struct()]} | {:error, term()}
+  def dismissed_candidates(test_id, opts) do
+    swept = CandidateSweeper.dismissed_reason()
+
+    query =
+      TestUpdateCandidate
+      |> Ash.Query.filter(test_id == ^test_id and not is_nil(dismissed_at) and is_nil(applied_at))
+      |> Ash.Query.sort(dismissed_at: :desc)
+      |> Ash.Query.limit(@dismissed_limit)
+
+    with {:ok, test} <- Ash.get(Test, test_id, ash_opts(opts)),
+         {:ok, candidates} <- Ash.read(query, ash_opts(opts)) do
+      digest = DismissedChanges.mock_digest(test)
+
+      {:ok,
+       Enum.filter(candidates, fn candidate ->
+         candidate.dismissed_reason != swept and
+           get_in(candidate.diff_summary || %{}, ["fingerprint", "mock"]) == digest
+       end)}
+    else
+      {:error, error} ->
+        Logger.error(
+          "[Testing.Review] Failed to list dismissed candidates of test #{test_id}: " <>
+            inspect(error)
+        )
+
+        {:error, error}
+    end
+  end
+
+  @doc """
+  What an API caller is told about a dismissed candidate: what kind of change
+  it is and which parts of the response it touches, when and why it was
+  dismissed. No recorded value, so it needs no masking (the MCP tools and the
+  JSON:API share it).
+  """
+  @spec dismissed_view(struct()) :: map()
+  def dismissed_view(candidate) do
+    summary = candidate.diff_summary || %{}
+
+    %{
+      id: candidate.id,
+      test_id: candidate.test_id,
+      comparison:
+        case summary["comparison"] do
+          comparison when comparison in @drift_comparisons -> comparison
+          _ -> "update"
+        end,
+      changes:
+        [
+          if(present?(candidate.response_diff), do: "body"),
+          if(candidate.headers_diff not in [nil, %{}], do: "headers"),
+          if(candidate.status_code_changed, do: "status")
+        ]
+        |> Enum.reject(&is_nil/1),
+      detected_at: candidate.detected_at,
+      dismissed_at: candidate.dismissed_at,
+      dismissed_reason: candidate.dismissed_reason
+    }
+  end
+
+  defp present?(text), do: is_binary(text) and String.trim(text) != ""
+
+  @doc """
+  Takes a dismissal back: the candidate is pending again and the change it
+  shows is offered by later checks. A candidate that is not dismissed (never
+  was, or somebody restored it first) answers `{:error, :not_dismissed}`.
+  """
+  @spec restore_candidate(String.t(), opts()) :: {:ok, struct()} | {:error, term()}
+  def restore_candidate(candidate_id, opts) do
+    with :ok <- licensed(opts, "restore_candidate #{candidate_id}"),
+         {:ok, candidate} <- fetch_candidate(candidate_id, opts),
+         {:ok, restored} <- restore_dismissed(candidate, opts) do
+      refresh_update_available(restored.test_id, opts)
+      decided(restored.test_id, "candidate:#{restored.id}", :restored, opts)
+      {:ok, restored}
+    end
+  end
+
+  defp fetch_candidate(candidate_id, opts) do
+    case Ash.get(TestUpdateCandidate, candidate_id, ash_opts(opts)) do
+      {:ok, %{} = candidate} ->
+        {:ok, candidate}
+
+      {:error, error} ->
+        Logger.error(
+          "[Testing.Review] Failed to load candidate #{candidate_id}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  defp restore_dismissed(candidate, opts) do
+    case TestUpdateCandidate.restore_dismissed(candidate, ash_opts(opts)) do
+      {:ok, restored} ->
+        {:ok, restored}
+
+      {:error, error} ->
+        if stale_record?(error) do
+          Logger.warning(
+            "[Testing.Review] Candidate #{candidate.id} is not dismissed; nothing to restore"
+          )
+
+          {:error, :not_dismissed}
+        else
+          Logger.error(
+            "[Testing.Review] Failed to restore candidate #{candidate.id}: #{inspect(error)}"
+          )
+
+          {:error, error}
+        end
     end
   end
 
