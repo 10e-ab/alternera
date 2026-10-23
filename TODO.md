@@ -21,7 +21,6 @@ repositories"). Do them right after the visibility flip.
 
 ## Web UI
 - [ ] The host pattern for pipelines is in a different place than the rest of the conditions. Can we unify and use the same matching we have for Tests?
-- [ ] Ignore host/domain and "Stop Ignore host/domain" is not very user friendly. Maybe: Add host/domain to passthrough
 - [ ] In Live - If we reach the cap to X (1000000) rows we should indicate this to the user, even when there is no filter. Because if effects the Stats Card
 - [ ] Should we reduce the scan default limit in Live to 100 000?
 - [ ] Should i split Connections in Live to Inbound Connection and Outbound connections. Its like this in Search
@@ -59,17 +58,6 @@ repositories"). Do them right after the visibility flip.
     `config_masked_key?/3` (the tenant's lists only). The patterns are
     substring matches ("auth" matches `X-Author`); do not reuse them for an
     authorization decision without tightening them first.
-- [ ] Show import errors on the Import page's Results step
-  - Results only counts them ("Pipelines … Failed: 1"); the reason, such as a
-    pipeline the save check refuses ("implementation step canonical: this
-    step runs on the head, but the choice it is in waits for the body…"),
-    reaches only `logs/error.log`. List each failed test or pipeline by name
-    with its error.
-  - The preview counts such a pipeline as **Changed** without running the
-    save check, so the refusal shows up only after Apply. Running the check
-    in the preview would catch it before anything is written.
-  - Remove the Results step's **Go to Tests** button: the import may hold
-    no tests at all (a pipelines-only import ends on it too).
 
 ### User Management & Admin
 - [ ] Manually test the invite flow end-to-end (add member, receive email, set password, login)
@@ -78,15 +66,6 @@ repositories"). Do them right after the visibility flip.
 ### Features
 - [ ] Time matching even for exchanges that do not match anything
 - [ ] External notification delivery (email/webhook/Slack alerts on cert expiry, rate-limit trips, cleanup failures) + user-configurable notification preferences/thresholds. Gate via Licensing (new licensed feature flag).
-- [ ] Traceability between the requests one pipeline run makes: a correlation id on every exchange the run caused, so the monitor can show them all together.
-  - Today: a Request step's call records `parent_exchange_id` (one hop; `Proxy.ForwardCall`), the monitor filters on it and the exchange detail shows the parent and a call count. Missing: no id shared by a whole chain (a call whose own pipeline makes another call is only linked to its immediate parent), no link at all from an auth-profile token fetch (`InternalHttpClient`), and nothing a system behind the proxy can correlate with.
-  - Standard to use: W3C Trace Context (`traceparent` / `tracestate`), a W3C Recommendation since Nov 2021 and the default propagator in OpenTelemetry. `traceparent` is `00-<trace-id 32 hex>-<parent-id 16 hex>-<flags>`. Level 2 (still a Candidate Recommendation Draft) adds the `random` flag (0x02): the right-most 7 bytes of the trace-id are random. Alternatives considered: B3 (Zipkin, legacy, kept for compatibility only), W3C Baggage (a First Public Working Draft, for key-value context, not identity), `X-Request-ID` / `X-Correlation-ID` (a convention with no spec or format; worth reading for display, not as the id).
-  - Proposal, in order:
-    1. A `trace_id` column on `http_exchanges` in the W3C trace-id format (16 bytes), set on the client's exchange and copied to every exchange its pipelines cause (Request step calls at any depth, auth-profile token fetches). Keep `parent_exchange_id` for the tree. Index `(tenant_id, trace_id)`. Migration via `mix ash.codegen`.
-    2. If the client's request carries a valid `traceparent`, adopt its trace-id instead of minting one, so the proxy's recordings line up with the client's own traces. Requests a client sends separately but under one trace then group too.
-    3. Monitor and Search: a **Trace** filter / "show related" on the exchange detail listing every exchange of the trace as a tree (parent → calls), with timings; an MCP and API field.
-    4. Opt-in only, and per Request step or tenant setting: send a `traceparent` (same trace-id, a new parent-id per call) on the calls a pipeline makes. Never add or change it on the client's forwarded request by default: the proxy forwards what the client sent.
-  - Open questions: what goes in the column for an exchange no pipeline touched (mint always, or only when a pipeline ran / a `traceparent` came in); whether a WebSocket session carries one; retention when the client's exchange and its calls land in different partitions.
 
 ## Live shared editing (spec 055, phase 5 not started)
 - [ ] Phase 5 (optional): broadcast draft changes on `"editing:changes"`
@@ -97,23 +76,6 @@ repositories"). Do them right after the visibility flip.
     presence says "on another instance", a save shows Saved on the other.
   - Plan + handover: `specs/055-live-shared-editing/` (git-ignored, this
     machine only).
-
-## Assistant sidebar (spec 057)
-- The sidebar is built and merged (licensing gate `:assistant`, super admins
-  only): the coding agent or an API backend per conversation, MCP tools
-  through a per-conversation key, permission cards, drafts to review,
-  form proposals and links (spec 058), a model picker, Clear context and the
-  context share. Design: `specs/057-assistant-sidebar/` (git-ignored, this
-  machine only; DECISIONS D1–D7) and `docs/internals/chapters/assistant.adoc`.
-  Every task is done except T044 (the live system test against the real
-  agent), dropped by Johan on 2026-10-18.
-- Tried in the browser on 2026-10-20: **Deny** on a permission card (the call
-  is refused and nothing is saved), and a tenant at "Traffic, masked" (masked
-  header and query values reach the agent as the mask) and "Traffic,
-  unmasked" (they reach it in plain text).
-- Fixed on 2026-10-20: at "Traffic, unmasked" the prompt now says masked
-  values reach the agent in plain text on purpose, and a table written
-  straight under a line of text renders as a table.
 
 ## Code Quality & Refactoring
 - [ ] Upstream the `test_server` dispatch-timeout patch and drop the fork.
@@ -159,16 +121,6 @@ Ideas and features that might be worth exploring but aren't committed yet:
 - [ ] Investigate: RFC 8441 "Bootstrapping WebSockets with HTTP/2"
 - [ ] Should we support http/2 for our outbound connections in Probes and Tests?
 - [ ] Add support to render a diagram of a pipeline
-- [x] Investigate making a pipeline's parameters explicit. Done by spec
-  059: a called pipeline declares its parameters (`parameters`), and a
-  wrapper declares the values it expects from the pipelines inside it
-  (`expects`), which they provide with a To row to `provided`; both are
-  checked at save and at run time.
-- [ ] All pipelines of an exchange share one variable namespace, so one
-  pipeline can overwrite another's variable without meaning to. Not known
-  to be a real problem yet, but worth making explicit: scoping, a warning
-  when two pipelines write the same name, or a declared owner per
-  variable.
 
 ## Recording & Storage
 

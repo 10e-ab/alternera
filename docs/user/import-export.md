@@ -66,9 +66,8 @@ profiles, no proxy users or members, and no recorded traffic.
    a first copy, **Update existing** to refresh a copy made earlier.
    Ids survive the trip, so a later import updates the same tests
    instead of creating twins.
-5. **Apply Import** and read **Results**: a failed settings group names
-   its reason there, a failed test or pipeline is only counted and its
-   reason is in the server log.
+5. **Apply Import** and read **Results**: each failed test, pipeline or
+   settings group is listed there by name with its reason.
 6. Recreate what does not travel: variables, auth profiles,
    certificates, proxy users and members. On a target that uses
    compiled matching, compile and activate a new version, since an
@@ -214,9 +213,11 @@ file leaves unstated show as changes to their default or to empty.
 Settings are never diffed:
 a settings block is applied whole. When nothing would change the
 preview says "Everything is up to date. No changes needed." A file that
-cannot be imported — a test or pipeline without a `name`, a single-file
-export whose `resource_type` is not `test`, `pipeline` or
-`tenant_settings`, or a document that is not a mapping at all — lists
+cannot be imported — a test or pipeline without a `name`, a pipeline
+whose save would be refused (a step that reads a variable no step of
+that pipeline writes, say), a single-file export whose `resource_type`
+is not `test`, `pipeline` or `tenant_settings`, or a document that is
+not a mapping at all — lists
 its errors under "This file cannot be imported" and keeps **Apply
 Import** disabled. **Include:** checkboxes for **Tests**, **Pipelines** and
 **Settings** let you leave a group out. Nothing is written until you
@@ -267,10 +268,13 @@ lands; the drop is noted only in the server log, not under **Results**.
 
 **Results** shows **Created**, **Updated**, **Skipped** and **Failed** for
 tests and for pipelines, and for settings **Updated** and **Failed** counted
-in groups (recording, protocol, rate limits and so on), with each refused
-group's reason listed underneath, such as "connection quota: … must be
-greater than or equal to 1". A resource that fails validation is counted
-and logged without stopping the rest. Imported
+in groups (recording, protocol, rate limits and so on). Under each card
+every failure is listed by name with its reason: a test or pipeline as
+`<name>: <reason>`, a refused settings group as, say, "connection quota:
+… must be greater than or equal to 1". A resource that fails validation
+is listed without stopping the rest. Below the cards, **Go to Tests** and
+**Go to Pipelines** appear for whichever kind the import created or
+updated. Imported
 tests and pipelines are ordinary tests and pipelines afterwards — a
 pipeline still has to be compiled where compiled matching is in use, and
 a mock whose body arrived as a reference is stored like any other body.
@@ -301,8 +305,8 @@ with status 200
 when the file is valid and 422, preview included, when it is not; an
 unparseable file or an unsupported version answers 422 with `errors`
 alone, and so does apply for a file the preview would refuse. Apply
-returns the same counts as Results, settings included with its `errors`
-list. The Include checkboxes are the `include_tests`, `include_pipelines` and
+returns the same counts as Results, each of `tests`, `pipelines` and
+`settings` with its `errors` list. The Include checkboxes are the `include_tests`, `include_pipelines` and
 `include_settings` fields, `true` or `false`, each `true` when omitted so
 the default applies everything in the file; any other value answers
 `400`.

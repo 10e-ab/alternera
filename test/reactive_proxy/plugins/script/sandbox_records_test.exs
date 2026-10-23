@@ -95,8 +95,11 @@ defmodule ReactiveProxy.Plugins.Script.SandboxRecordsTest do
     assert message =~ "line 2"
   end
 
+  # The one limit covers the setup too, and 100 ms was not always enough
+  # for the setup on a loaded CI runner; the batch never ends, so any limit
+  # proves the stop.
   test "a batch past its time is stopped" do
-    {:ok, worker} = start("function each(r) while true do end end", timeout_ms: 100)
+    {:ok, worker} = start("function each(r) while true do end end", timeout_ms: 1_000)
     assert :timeout = Sandbox.records(worker, [%{}])
     refute Process.alive?(worker.worker)
   end

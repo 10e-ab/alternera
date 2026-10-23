@@ -8,6 +8,8 @@ defmodule ReactiveProxyWeb.ImportLiveTest do
   import ReactiveProxy.TestHelpers
 
   alias ReactiveProxy.ExportImport.Exporter
+  alias ReactiveProxy.MaskingFixtures
+  alias ReactiveProxy.Pipelines.Pipeline
 
   setup do
     tenant = create_tenant()
@@ -137,5 +139,120 @@ defmodule ReactiveProxyWeb.ImportLiveTest do
       assert html =~ "Import Complete"
       assert html =~ "Created: 1"
     end
+  end
+
+  describe "results" do
+    test "lists a pipeline that failed at apply, and offers no Go to Tests link", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      # The tenant's own pipeline declares the context the file's pipeline
+      # reads, so the preview is valid. It is gone by Apply, so Apply refuses
+      # the reader: the page's route to a pipeline that fails at apply.
+      owner =
+        Pipeline
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          name: "context owner",
+          host_pattern: "owner.example.com",
+          context: [%{"name" => "request_id", "type" => "text"}],
+          implementation: [%{"id" => "next", "plugin" => "continue"}]
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      yaml =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "pipeline",
+          "name" => "Context Reader",
+          "host_pattern" => "reader.example.com",
+          "priority" => 100,
+          "enabled" => true,
+          "implementation" => [
+            %{
+              "id" => "answer",
+              "plugin" => "respond",
+              "settings" => %{"status" => 200, "body" => "${context.request_id}"}
+            }
+          ]
+        })
+
+      conn = log_in_user(conn, MaskingFixtures.member(tenant, "tenant_admin"))
+      {:ok, view, _html} = live(conn, "/import")
+
+      view
+      |> file_input("#import-upload-form", :import_file, [
+        %{name: "pipeline.yaml", content: yaml, type: "application/x-yaml"}
+      ])
+      |> render_upload("pipeline.yaml")
+
+      view |> element("#import-upload-form") |> render_submit()
+      refute has_element?(view, "button[phx-click='apply_import'][disabled]")
+
+      Ash.destroy!(owner, authorize?: false, tenant: tenant.id)
+
+      view |> element("button[phx-click='apply_import']") |> render_click()
+
+      assert has_element?(view, "#import-results-pipelines-errors", "Context Reader")
+      assert has_element?(view, "#import-results-pipelines-errors", "reads context request_id")
+      refute has_element?(view, "#import-results-tests-errors")
+      refute has_element?(view, "#import-results-go-to-tests")
+      refute has_element?(view, "#import-results-go-to-pipelines")
+    end
+
+    test "a pipelines-only import links to Pipelines, not Tests", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      yaml =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "pipeline",
+          "name" => "Plain Pipeline",
+          "host_pattern" => "plain.example.com",
+          "priority" => 100,
+          "enabled" => true,
+          "implementation" => [%{"id" => "next", "plugin" => "continue"}]
+        })
+
+      conn = log_in_user(conn, MaskingFixtures.member(tenant, "tenant_admin"))
+      view = apply_upload(conn, "pipeline.yaml", yaml)
+
+      refute has_element?(view, "#import-results-pipelines-errors")
+      assert has_element?(view, "#import-results-go-to-pipelines[href='/pipelines']")
+      refute has_element?(view, "#import-results-go-to-tests")
+    end
+
+    test "a tests-only import links to Tests, not Pipelines", %{conn: conn, user: user} do
+      yaml =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "test",
+          "name" => "Link Target Test",
+          "type" => "mock",
+          "response" => %{"status_code" => 200}
+        })
+
+      view = apply_upload(log_in_user(conn, user), "test.yaml", yaml)
+
+      refute has_element?(view, "#import-results-tests-errors")
+      assert has_element?(view, "#import-results-go-to-tests[href='/tests']")
+      refute has_element?(view, "#import-results-go-to-pipelines")
+    end
+  end
+
+  defp apply_upload(conn, name, yaml) do
+    {:ok, view, _html} = live(conn, "/import")
+
+    view
+    |> file_input("#import-upload-form", :import_file, [
+      %{name: name, content: yaml, type: "application/x-yaml"}
+    ])
+    |> render_upload(name)
+
+    view |> element("#import-upload-form") |> render_submit()
+    view |> element("button[phx-click='apply_import']") |> render_click()
+    assert has_element?(view, "#import-results")
+    view
   end
 end
