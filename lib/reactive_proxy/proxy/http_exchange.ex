@@ -1409,6 +1409,24 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
                     "and a held response body included; 0 when no pipeline applied."
     end
 
+    # The `reductions` piece of `pipeline_time`, for the Search table's
+    # column: 0 when no pipeline applied, nil for a row with pipelines
+    # recorded before the piece existed.
+    calculate :pipeline_reductions,
+              :integer,
+              expr(
+                fragment(
+                  "CASE WHEN cardinality(?) > 0 THEN (?->'pipeline_time'->>'reductions')::bigint ELSE 0 END",
+                  applied_pipeline_ids,
+                  metadata
+                )
+              ) do
+      public? true
+
+      description "Reductions the applied pipelines' steps spent on the exchange, every " <>
+                    "phase's and called pipelines' included; 0 when no pipeline applied."
+    end
+
     # The `test_kind` fact of `metadata` (`ExchangeMetadata`), so the
     # Search table can show and sort it as a column.
     calculate :test_kind,
