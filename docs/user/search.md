@@ -448,7 +448,9 @@ end of the header row clears every width you set. One column, marked
 with the arrows in the dialog, fills the width the others leave (URL on
 HTTP, Payload Preview on WebSocket messages, the host or the message on
 the other types): its width is its minimum, and it grows into whatever
-room is left. Click the arrows on another column to make it the one, or
+room is left. Dragging its edge narrower than that room gives the room
+to the other columns, in proportion, so it keeps the width you dragged
+it to. Click the arrows on another column to make it the one, or
 on the filling column again to have none fill, in which case the rows
 may end short of the window.
 
