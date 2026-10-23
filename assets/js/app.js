@@ -45,6 +45,7 @@ import ListChangeMarks from "./hooks/list_change_marks";
 import DocsHash from "./hooks/docs_hash";
 import AssistantTranscript from "./hooks/assistant_transcript";
 import AssistantInput from "./hooks/assistant_input";
+import StepsScrollAnchor from "./hooks/steps_scroll_anchor";
 import { initKeyboardShortcuts, addTabShortcutHints } from "./hooks/keyboard_shortcuts";
 import { initLiveLinkUrls } from "./hooks/live_link_urls";
 import { reindentJson } from "./json_reindent";
@@ -2464,6 +2465,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     DocsHash: DocsHash,
     AssistantTranscript: AssistantTranscript,
     AssistantInput: AssistantInput,
+    StepsScrollAnchor: StepsScrollAnchor,
     OverflowTabs: OverflowTabs,
     VariableInput: VariableInput,
     SuggestInput: SuggestInput,

@@ -10093,6 +10093,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       phx-hook="EditorColumns"
     >
       <.editor_columns_style />
+      <%!-- Keeps the step cards in view still when another member of the
+           draft (the assistant, a colleague) changes something above them:
+           assets/js/hooks/steps_scroll_anchor.js. --%>
+      <div id="pipeline-editor-scroll-anchor" phx-hook="StepsScrollAnchor" hidden></div>
       <div id="pipeline-editor-heading" class={heading_row_class()}>
         <h3 class="text-lg font-bold text-gray-900 dark:text-white">
           {cond do

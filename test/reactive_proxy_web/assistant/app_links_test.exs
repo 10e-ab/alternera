@@ -6,6 +6,7 @@ defmodule ReactiveProxyWeb.Assistant.AppLinksTest do
 
   use ExUnit.Case, async: true
 
+  alias ReactiveProxy.Search.QueryEncoder
   alias ReactiveProxyWeb.Assistant.AppLinks
 
   @tenant Ecto.UUID.generate()
@@ -223,7 +224,7 @@ defmodule ReactiveProxyWeb.Assistant.AppLinksTest do
         "conditions" => [%{"field" => "url", "operator" => "contains", "value" => "dog"}]
       }
 
-      encoded = ReactiveProxy.Search.QueryEncoder.encode(query)
+      encoded = QueryEncoder.encode(query)
 
       assert {:ok, path} = link("app:/search?search_tab=advanced&advanced_query=#{encoded}")
       assert URI.decode_query(URI.parse(path).query)["advanced_query"] == encoded
