@@ -162,9 +162,15 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
       </button>
 
       <%!-- Persistent chevron+label button. Single element across both states
-           so the chevron rotates smoothly via CSS instead of icon-swapping. --%>
+           so the chevron rotates smoothly via CSS instead of icon-swapping.
+
+           Collapsed, the bar wraps instead of squeezing: below `sm` the
+           toggle and the actions share the first line and the extra controls
+           and the count take a line of their own; from `sm` up it is one line
+           in source order, wrapping only when it has to. --%>
       <div class={[
         "flex items-center gap-2",
+        @collapsed && "flex-wrap gap-y-2",
         !@collapsed && "mb-4"
       ]}>
         <button
@@ -175,7 +181,10 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
           data-palette-exclude
           aria-expanded={to_string(!@collapsed)}
           data-palette-section="Actions"
-          class="flex flex-1 items-center gap-1.5 min-w-0 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1"
+          class={[
+            "flex flex-1 items-center gap-1.5 text-left cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700 rounded transition-colors p-1 -m-1",
+            if(@collapsed, do: "shrink-0", else: "min-w-0")
+          ]}
           aria-label={if @collapsed, do: "Expand Filters", else: "Collapse Filters"}
         >
           <div class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">
@@ -187,7 +196,10 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
               }
             />
           </div>
-          <h3 :if={@collapsed} class="text-sm font-semibold text-gray-900 dark:text-white">
+          <h3
+            :if={@collapsed}
+            class="text-sm font-semibold text-gray-900 dark:text-white whitespace-nowrap"
+          >
             Filters
           </h3>
           <span
@@ -200,24 +212,30 @@ defmodule ReactiveProxyWeb.Filters.ReactiveFilterPanel do
             {@filter_description || "Filter #{@item_type}"}
           </p>
         </button>
-        <%!-- Optional collapsed controls (e.g. time range select) --%>
-        <%= if @collapsed do %>
-          {render_slot(@collapsed_extra)}
-        <% end %>
-        <%!-- Item count (right side) --%>
-        <span
+        <div
           :if={@collapsed}
-          class="text-sm text-gray-500 dark:text-gray-300 whitespace-nowrap"
+          class="max-sm:order-last basis-full sm:basis-auto flex flex-wrap items-center gap-2 min-w-0"
         >
-          <%!-- Keep the count text in place during reloads so the row doesn't shift. --%>
-          <%= if @loading && (@displayed_count || 0) == 0 do %>
-            Loading...
-          <% else %>
-            Showing {@displayed_count}<span :if={is_integer(@total_count) and @total_count > 0}> of {@total_count}</span> {@item_type}
-          <% end %>
-        </span>
-        <%!-- Collapsed action buttons --%>
-        <div :if={@collapsed} data-palette-section="Actions" class="flex items-center gap-2">
+          <%!-- Optional collapsed controls (e.g. time range select) --%>
+          {render_slot(@collapsed_extra)}
+          <%!-- Item count --%>
+          <span class="text-sm text-gray-500 dark:text-gray-300 whitespace-nowrap">
+            <%!-- Keep the count text in place during reloads so the row doesn't shift. --%>
+            <%= if @loading && (@displayed_count || 0) == 0 do %>
+              Loading...
+            <% else %>
+              Showing {@displayed_count}<span :if={is_integer(@total_count) and @total_count > 0}> of {@total_count}</span> {@item_type}
+            <% end %>
+          </span>
+        </div>
+        <%!-- Collapsed action buttons. Pages pass their full-size action
+             buttons (min-w-[90px], text hidden below `sm`); on a phone the
+             icon-only buttons drop that minimum so they fit beside the toggle. --%>
+        <div
+          :if={@collapsed}
+          data-palette-section="Actions"
+          class="flex items-center gap-2 max-sm:[&_button]:min-w-0"
+        >
           <%!-- Clear button --%>
           <button
             type="button"
