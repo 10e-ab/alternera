@@ -5476,14 +5476,34 @@ other clients see nothing. A value no node has, or one that is not
 id-shaped, is logged as a warning and changes nothing.
 
 The editor (`PipelinesLive.Editor`, `PipelinesLive.PreviewPanel`) runs
-the preview against the linked exchange or the last match, whichever the
-selector names (the `preview=source|last` URL parameter, which
-`PipelinesLive.Index` hands the editor as `preview_choice`), defaulting to
-the linked exchange. The last match is `PipelinesLive.LastMatch.fetch/3`:
-the newest `pipeline_executions` row of the pipeline whose UUIDv7 `id` is
-at most an hour old, read as the viewer in the tenant. The editor reads it
-once, when it connects, and keeps it until Refresh with the last match
-selected, so the preview does not move during an edit. Starting from
+the preview against the exchange it was opened from, the linked exchange
+or the last match, whichever the selector names (the
+`preview=opened|source|last` URL parameter, which `PipelinesLive.Index`
+hands the editor as `preview_choice`), defaulting to the opened exchange,
+else the linked exchange. The opened exchange is the `exchange=<id>`
+parameter every Edit Pipeline link on an execution or an exchange carries
+(`PipelineExecutionComponents.pipeline_edit_path/4`); `Index` passes a
+value that casts as a UUID as `opened_from_exchange_id`, keeps it in the
+address when the selector patches `preview=`, and drops it from the
+list's URL with `preview` and `step`. The editor checks it once it
+connects, as Update checks a pasted id (`Ash.get/3` of the
+`HttpExchange` as the viewer in the tenant); one that fails is not
+offered and the Preview column says so. It is preview-only and never
+offered twice: when it is the linked exchange the linked option stands
+for it. "Link it" under the Linked Exchange box (`link_opened_exchange`)
+links it through the same path as Update, an ordinary draft change. A
+saved pipeline with no link still lists the linked option, disabled
+("Linked exchange · none"), and `chosen_option/2` never picks it. The
+last match is `PipelinesLive.LastMatch.fetch/3`: the newest
+`pipeline_executions` row of the pipeline whose UUIDv7 `id` is at most an
+hour old, read as the viewer in the tenant. The editor reads it once,
+when it connects, and keeps it until Refresh with the last match selected
+or the header's refresh button (`refresh_last_match`, which re-runs the
+preview only when it is on the last match), so the preview does not move
+during an edit. The header's `ActivityLinks` is handed that same match
+(`editor_last_match`) rather than reading its own, so header, selector
+and Link to last match agree; on the list's expanded row it still reads
+its own. Starting from
 `original_request` matters most there: the pipeline being edited already
 changed that exchange. The editor reads the chosen exchange once and
 re-runs the preview on open, after every condition and step change, and

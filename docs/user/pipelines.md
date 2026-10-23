@@ -3940,6 +3940,11 @@ or **No exchange linked**. It works as the box in the
   hour** as its tooltip, when there is none, and a new pipeline does not
   have it.
 - **Clear** removes the link, after a confirmation.
+- **Opened from exchange `<id>` · Link it**, under the box, when you
+  opened the editor through **Edit Pipeline** on an execution or an
+  exchange and that exchange is not the linked one: **Link it** links it,
+  as **Update** does with its id. The line goes once it is the linked
+  exchange.
 
 Each takes effect in the editor at once (the
 [preview](#previewing-against-the-recorded-exchange) and the step
@@ -3985,7 +3990,14 @@ heading, show two lines linking it to recorded traffic:
   tenant does not record is not counted.
 
 Both are read when the row is expanded or the editor opens, not for
-every row of the list.
+every row of the list. In the editor, **Last matched** is the same match
+the preview's **Last match** and **Link to last match** use, kept while
+you edit. The refresh button after the line (also there when it reads
+**No match in the last hour**) looks it up again: the line, **Last
+match** in **Preview against:** and **Link to last match** move to the
+newer match, and a preview on **Last match** runs again against it; a
+preview on another exchange stays where it is. A new pipeline has no
+such button.
 
 ### Previewing against the recorded exchange
 
@@ -4010,24 +4022,43 @@ replaces the recorded one of the same name.
 Above it, **Preview against:** names the exchange it runs on and offers
 the ones there are:
 
+- **This exchange · <time>**: the exchange you opened the editor from
+  through **Edit Pipeline** on an execution or an exchange, with the time
+  it was recorded in your timezone. It is for the preview only: choosing
+  it never changes the link (**Link it** in the
+  [Linked Exchange box](#linking-an-exchange) does). It is not offered
+  when it is the linked exchange, which is then already there. When it is
+  not recorded in this tenant or you cannot read it, it is not offered
+  and the **Preview** column says, in a line, that the exchange you
+  opened the editor from is not available.
 - **Linked exchange · <time>**: the [linked
   exchange](#linking-an-exchange), with the time it was recorded in your
   timezone. Once the exchange is no longer stored the preview runs
   against the pipeline's [copy of it](#the-copy-of-the-linked-exchange)
   and this reads **Linked exchange · copy from <time>**, the time the copy
-  was taken; the panel says so in place of **View Exchange**.
+  was taken; the panel says so in place of **View Exchange**. It is
+  listed for a saved pipeline with no linked exchange too, greyed out and
+  not clickable, as **Linked exchange · none**; its tooltip says to link
+  one in the [Linked Exchange box](#linking-an-exchange). A
+  `preview=source` in the address then starts where it would without a
+  choice.
 - **Last match · 12 min ago**: the exchange of the pipeline's newest
   recorded execution in the last hour; hovering shows the time in full.
 
-It starts on the linked exchange when there is one, else on the last
-match. With neither, the **Preview** column says so: link an exchange in
+It starts on the exchange you opened the editor from when there is
+one, else on the linked exchange, else on the last match. With none of
+them, the **Preview** column says so: link an exchange in
 **Details**, or send a request the pipeline matches, and a match from
 the last hour is used automatically (a new pipeline asks you to link an
 exchange). Your choice is kept in
-the page address (`preview=source` or `preview=last`), so a reload keeps
-it. The last match is looked up once, when the editor opens, and kept
-while you edit, so the preview does not move to a newer match under you;
-**Refresh** with **Last match** selected looks it up again. A new pipeline
+the page address (`preview=opened`, `preview=source` or `preview=last`),
+with the exchange you opened the editor from as `exchange=<id>`, so a
+reload keeps both; closing the editor drops them. The last match is
+looked up once, when the editor opens, and kept while you edit, so the
+preview does not move to a newer match under you; **Refresh** with
+**Last match** selected looks it up again, and so does the refresh button
+in the editor's header ([Linked exchange and last
+match](#linked-exchange-and-last-match)). A new pipeline
 previews against the exchange it was made from, if any.
 
 The preview runs when the editor opens and again after every change to
@@ -4719,7 +4750,8 @@ on narrower screens it sits below. It is read when the row opens; an
 exchange that retention has removed says so, and an execution recorded
 without an exchange shows no changes. **View Exchange** opens the
 exchange in [search](search.md#simple-search) and **Edit Pipeline** opens
-the editor.
+the editor on that exchange ([**This exchange**](#previewing-against-the-recorded-exchange)
+in the preview).
 A pipeline that has since been deleted shows as `Pipeline 1234abcd...`.
 The same details open from the monitor's
 [HTTP](app:/monitor?monitor_tab=http) tab and from Search.

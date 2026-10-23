@@ -396,7 +396,8 @@ spins until the response arrives.
   **Show** beside the time opens every
   pipeline execution for the exchange. Each pipeline is listed by name,
   in the order it ran, with its id, **Show** (the pipelines list
-  filtered to it, its row open) and **Edit** (the pipeline editor). A
+  filtered to it, its row open) and **Edit** (the pipeline editor, which
+previews against this exchange: [**This exchange**](pipelines.md#previewing-against-the-recorded-exchange)). A
   pipeline deleted since keeps the name it last had, marked **deleted**,
   with no links. See [executions](pipelines.md#executions). **Outcome** says what a pipeline
   did to the upstream and whether its On error ran, naming the pipeline
@@ -487,7 +488,8 @@ outer pipelines can be folded away around the one you are reading.
 The answering card is marked **answered**, and **Details** on a card
 holds the pipeline's description, the execution ID and the pipeline ID.
 **Edit Pipeline** at the bottom of the window opens the innermost
-pipeline, the one that most often made the response. Beside the cards,
+pipeline, the one that most often made the response, previewing against
+this exchange; the cards' **Edit** links do the same. Beside the cards,
 below them on narrower screens, is
 [what the pipelines changed](#what-the-pipelines-changed).
 

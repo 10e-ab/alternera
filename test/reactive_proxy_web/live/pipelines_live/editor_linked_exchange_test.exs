@@ -217,7 +217,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorLinkedExchangeTest do
     execution(tenant, pipeline, matched, 60)
 
     view = edit(conn, pipeline)
-    refute has_element?(view, "#pipeline-preview-option-source")
+    assert has_element?(view, "#pipeline-preview-option-source[disabled]")
 
     view |> element("#pipeline-linked-exchange-last-match") |> render_click()
 
