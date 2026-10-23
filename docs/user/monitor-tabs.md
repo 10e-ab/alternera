@@ -274,8 +274,14 @@ Each row's **Actions** menu starts recording the host again. In
 which add the exact host or its registrable domain to the recorded list.
 In **Record All** mode it offers **Record Host** alone, which removes
 from the passthrough hosts every entry the host falls under: the exact
-host and a `*.domain` entry above it. Other hosts under that domain stay
-passed through.
+host and a `*.domain` entry above it. Removing only the exact host
+records that host and nothing else. A `*.domain` entry also covers the
+domain's other hosts, so when one is among them **Record Host** first
+asks, naming the entries it will remove and saying that the other hosts
+under that entry will be recorded too; cancel leaves the list as it is.
+To keep the rest of the domain passed through, list those hosts in
+[**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings) before
+removing the `*.domain` entry.
 Either way it changes the tenant's settings and so needs the tenant
 admin role.
 

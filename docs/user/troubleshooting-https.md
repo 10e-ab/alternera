@@ -21,7 +21,7 @@ filter and the **HTTPS Fallback** card above the list say why:
 
 | What the tab shows | Cause | Fix |
 |--------------------|-------|-----|
-| Type **HTTPS**, listed with the Reason filter on **Normal**, tenant in **Record All** mode | The host or its domain is in the passthrough hosts | **Record Host** in the row's **Actions** menu ([recording a passthrough host again](monitor-tabs.md#recording-a-passthrough-host-again)) |
+| Type **HTTPS**, listed with the Reason filter on **Normal**, tenant in **Record All** mode | The host or its domain is in the passthrough hosts | **Record Host** in the row's **Actions** menu; when the host is passed through by a `*.domain` entry it asks first, since removing that entry records the domain's other hosts too ([recording a passthrough host again](monitor-tabs.md#recording-a-passthrough-host-again)) |
 | Type **HTTPS**, Reason filter **Normal**, tenant in **Record Selected** mode | The host is not on the recorded list | **Record Host** / **Record Domain** in the same menu |
 | Type **Fallback**; the HTTPS Fallback card's **Failure Reasons** lists **No active ca** | The tenant has no active CA, so nothing can be intercepted; the tenant page shows "No active CA — HTTPS is 100% passthrough" | Activate a CA on the tenant's [**Certificates**](app:/tenants/{tenant}?tenants_tab=certificates) tab ([tenant CA](certificates.md#tenant-ca)) |
 | Type **Fallback**; **Failure Reasons** lists **Certificate generation failed** | The proxy could not mint a leaf certificate for the host | Look in the server log for the host; pre-generate it under [domain certificates](certificates.md#pre-generating-domain-certificates) to see the error |

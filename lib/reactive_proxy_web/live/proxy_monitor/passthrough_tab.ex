@@ -73,6 +73,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
      |> assign(:paused_at, nil)
      |> assign(:pending_updates, 0)
      |> assign(:filter_errors, %{})
+     |> assign(:record_host_confirm, nil)
      |> stream(:passthrough_hosts, [])}
   end
 
@@ -426,25 +427,61 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     end
   end
 
+  # An exact entry goes at once. A `*.` entry covering the host also covers
+  # every other host below it, which removing it starts recording too, so
+  # that waits for the confirmation modal.
   def handle_event("stop_ignoring_host", %{"host" => host}, socket) do
     current_user = socket.assigns[:current_user]
 
     with {:ok, host} <- validate_host(host),
          {:ok, tenant_id} <- get_current_tenant_id(current_user),
          {:ok, tenant} <- Tenant.get_by_id(%{id: tenant_id}, actor: current_user),
-         {:ok, matching} <- find_matching_ignored_entries(host, tenant),
-         {:ok, updated_tenant} <- remove_from_ignored_hosts(tenant, matching, current_user) do
-      Settings.update_tenant_settings(tenant.id, updated_tenant)
-      {:noreply, notify_stopped_ignoring(socket, matching)}
+         {:ok, matching} <- find_matching_ignored_entries(host, tenant) do
+      case Enum.filter(matching, &wildcard_entry?/1) do
+        [] ->
+          {:noreply, stop_ignoring(socket, tenant, matching, current_user, host)}
+
+        wildcards ->
+          {:noreply,
+           assign(socket, :record_host_confirm, %{
+             host: host,
+             entries: matching,
+             wildcards: wildcards
+           })}
+      end
     else
       {:error, reason} ->
-        {:noreply,
-         notify_passthrough_error(socket, reason, %{
-           entity: "Host",
-           scope: :ignored,
-           subject: host
-         })}
+        {:noreply, notify_stop_ignoring_error(socket, reason, host)}
     end
+  end
+
+  # The host is the one held in assigns, not one the client sends back, and
+  # the entries are matched again: the list may have changed while the
+  # modal was open.
+  def handle_event("confirm_stop_ignoring_host", _params, socket) do
+    current_user = socket.assigns[:current_user]
+
+    case socket.assigns.record_host_confirm do
+      nil ->
+        {:noreply, socket}
+
+      %{host: host} ->
+        socket = assign(socket, :record_host_confirm, nil)
+
+        with {:ok, host} <- validate_host(host),
+             {:ok, tenant_id} <- get_current_tenant_id(current_user),
+             {:ok, tenant} <- Tenant.get_by_id(%{id: tenant_id}, actor: current_user),
+             {:ok, matching} <- find_matching_ignored_entries(host, tenant) do
+          {:noreply, stop_ignoring(socket, tenant, matching, current_user, host)}
+        else
+          {:error, reason} ->
+            {:noreply, notify_stop_ignoring_error(socket, reason, host)}
+        end
+    end
+  end
+
+  def handle_event("cancel_stop_ignoring_host", _params, socket) do
+    {:noreply, assign(socket, :record_host_confirm, nil)}
   end
 
   # Private functions
@@ -866,6 +903,27 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     updated_hosts = Enum.reject(current_hosts, &(&1 in entries))
     Tenant.update(tenant, %{ignored_hosts: updated_hosts}, actor: current_user)
   end
+
+  defp wildcard_entry?(entry), do: String.starts_with?(entry, "*.")
+
+  defp stop_ignoring(socket, tenant, matching, current_user, host) do
+    case remove_from_ignored_hosts(tenant, matching, current_user) do
+      {:ok, updated_tenant} ->
+        Settings.update_tenant_settings(tenant.id, updated_tenant)
+        notify_stopped_ignoring(socket, matching)
+
+      {:error, reason} ->
+        notify_stop_ignoring_error(socket, reason, host)
+    end
+  end
+
+  defp notify_stop_ignoring_error(socket, reason, host),
+    do:
+      notify_passthrough_error(socket, reason, %{
+        entity: "Host",
+        scope: :ignored,
+        subject: host
+      })
 
   defp notify_stopped_ignoring(socket, entries),
     do:
