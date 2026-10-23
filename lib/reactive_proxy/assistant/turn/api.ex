@@ -382,16 +382,21 @@ defmodule ReactiveProxy.Assistant.Turn.Api do
   end
 
   @doc false
-  # `{tools, wrapped}`: each tool whose schema is exactly one required
-  # object property `input` gets that object's schema as its own, and its
-  # name goes into `wrapped`. Other tools are offered as listed.
-  @spec flatten_tools([map()]) :: {[map()], MapSet.t(String.t())}
+  # `{tools, wrapped}`: each tool whose schema has exactly one property,
+  # an object named `input` (required or not), gets that object's schema
+  # as its own. `wrapped` maps its name to `:own_input` when that object
+  # itself has an `input` property, else to `:plain`. Other tools are
+  # offered as listed.
+  @spec flatten_tools([map()]) :: {[map()], %{String.t() => :plain | :own_input}}
   def flatten_tools(tools) do
-    Enum.map_reduce(tools, MapSet.new(), fn tool, wrapped ->
+    Enum.map_reduce(tools, %{}, fn tool, wrapped ->
       case tool.input_schema do
         %{"type" => "object", "properties" => %{"input" => %{"type" => "object"} = inner} = props}
         when map_size(props) == 1 ->
-          {%{tool | input_schema: inner}, MapSet.put(wrapped, tool.name)}
+          kind =
+            if Map.has_key?(inner["properties"] || %{}, "input"), do: :own_input, else: :plain
+
+          {%{tool | input_schema: inner}, Map.put(wrapped, tool.name, kind)}
 
         _ ->
           {tool, wrapped}
@@ -401,17 +406,16 @@ defmodule ReactiveProxy.Assistant.Turn.Api do
 
   # A call to a flattened tool, its arguments back under `input`. An input
   # that did not parse (nil) stays nil, so it is answered as one. A call
-  # already wrapped is left alone: a history from before the flattening
-  # shows the model calls in that shape, and no tool takes an argument
-  # named `input` of its own.
-  defp wrap_input(%{input: %{"input" => inner} = input} = use, _spec)
-       when is_map(inner) and map_size(input) == 1,
-       do: use
-
+  # that arrives already wrapped is left alone (a history from before the
+  # flattening shows the model calls in that shape), unless the tool takes
+  # an argument named `input` of its own: then that is its argument, and
+  # the call is wrapped like any other.
   defp wrap_input(%{input: input} = use, spec) when is_map(input) do
-    if MapSet.member?(spec.wrapped_tools, use.name),
-      do: %{use | input: %{"input" => input}},
-      else: use
+    case {Map.get(spec.wrapped_tools, use.name), input} do
+      {nil, _input} -> use
+      {:plain, %{"input" => inner}} when is_map(inner) and map_size(input) == 1 -> use
+      {_kind, _input} -> %{use | input: %{"input" => input}}
+    end
   end
 
   defp wrap_input(use, _spec), do: use

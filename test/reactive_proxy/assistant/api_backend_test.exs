@@ -22,6 +22,7 @@ defmodule ReactiveProxy.Assistant.ApiBackendTest do
   alias ReactiveProxy.Assistant.Message
   alias ReactiveProxy.Assistant.Paths
   alias ReactiveProxy.Assistant.Permissions
+  alias ReactiveProxy.Assistant.Turn.Api
   alias ReactiveProxy.FakeModelApi
   alias ReactiveProxy.SystemSettings
 
@@ -241,6 +242,25 @@ defmodule ReactiveProxy.Assistant.ApiBackendTest do
     :ok = ConversationServer.send_message(server, "hi", ctx.admin)
     await_turn()
     assert [%{"reasoning_effort" => "none"}] = FakeModelApi.requests(fake)
+  end
+
+  test "flatten_tools/1: the input wrapper, a tool with its own input argument, and no wrapper" do
+    obj = fn props -> %{"type" => "object", "properties" => props} end
+    tool = fn name, schema -> %{name: name, description: "", input_schema: schema} end
+
+    tools = [
+      tool.("plain", obj.(%{"input" => obj.(%{"id" => %{"type" => "string"}})})),
+      tool.("own", obj.(%{"input" => obj.(%{"input" => %{"type" => "string"}})})),
+      tool.("bare", obj.(%{"limit" => %{"type" => "integer"}}))
+    ]
+
+    {flat, wrapped} = Api.flatten_tools(tools)
+
+    assert wrapped == %{"plain" => :plain, "own" => :own_input}
+    assert [plain, own, bare] = flat
+    assert plain.input_schema == obj.(%{"id" => %{"type" => "string"}})
+    assert own.input_schema == obj.(%{"input" => %{"type" => "string"}})
+    assert bare.input_schema == obj.(%{"limit" => %{"type" => "integer"}})
   end
 
   test "a flat call that needs a card shows its arguments on the card", ctx do
