@@ -447,22 +447,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     end
   end
 
-  def handle_event("stop_ignoring_domain", %{"host" => host}, socket) do
-    current_user = socket.assigns[:current_user]
-
-    with {:ok, domain} <- extract_domain_from_host(host),
-         {:ok, tenant_id} <- get_current_tenant_id(current_user),
-         {:ok, tenant} <- Tenant.get_by_id(%{id: tenant_id}, actor: current_user),
-         {:ok, matching} <- find_ignored_domain_entries(domain, tenant),
-         {:ok, updated_tenant} <- remove_from_ignored_hosts(tenant, matching, current_user) do
-      Settings.update_tenant_settings(tenant.id, updated_tenant)
-      {:noreply, notify_stopped_ignoring(socket, matching)}
-    else
-      {:error, reason} ->
-        {:noreply, notify_passthrough_error(socket, reason, %{entity: "Domain", scope: :ignored})}
-    end
-  end
-
   # Private functions
 
   defp do_clear_passthrough_filters(socket) do
@@ -872,14 +856,6 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
   # it), so the host is really recorded afterwards.
   defp find_matching_ignored_entries(host, tenant) do
     case Settings.entries_matching_host(tenant.ignored_hosts || [], host) do
-      [] -> {:error, :not_in_list}
-      matching -> {:ok, matching}
-    end
-  end
-
-  # Both twins of the domain (`x`, `*.x`) and every entry below it.
-  defp find_ignored_domain_entries(domain, tenant) do
-    case Settings.entries_for_domain(tenant.ignored_hosts || [], domain) do
       [] -> {:error, :not_in_list}
       matching -> {:ok, matching}
     end

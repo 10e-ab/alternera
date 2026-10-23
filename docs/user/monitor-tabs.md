@@ -269,12 +269,15 @@ Limited**, **Normal**); **Clear** is enabled by any of them.
 
 ### Recording a passthrough host again
 
-Each row's **Actions** menu starts recording the host again with
-**Record Host** and **Record Domain**. In **Record Selected** mode they
-add the exact host or its registrable domain to the recorded list; in
-**Record All** mode they remove from the passthrough hosts every entry
-the host or domain falls under.
-Both change the tenant's settings and so need the tenant admin role.
+Each row's **Actions** menu starts recording the host again. In
+**Record Selected** mode it offers **Record Host** and **Record Domain**,
+which add the exact host or its registrable domain to the recorded list.
+In **Record All** mode it offers **Record Host** alone, which removes
+from the passthrough hosts every entry the host falls under: the exact
+host and a `*.domain` entry above it. Other hosts under that domain stay
+passed through.
+Either way it changes the tenant's settings and so needs the tenant
+admin role.
 
 ## SSL errors
 

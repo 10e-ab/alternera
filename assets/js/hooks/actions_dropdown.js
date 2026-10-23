@@ -42,6 +42,13 @@ export default {
     this.trigger = this.el.querySelector("[data-actions-trigger]");
     this.fixed = this.el.hasAttribute("data-actions-fixed");
 
+    // The menu's class (open or `hidden`) and, with data-actions-fixed, its
+    // top/left belong to this hook once mounted. Without this, any patch of
+    // the row — a stream re-render when its counters change — puts back the
+    // server's `hidden` and drops the position, closing the menu under the
+    // pointer. No template renders either attribute dynamically.
+    if (this.menu) this.js().ignoreAttributes(this.menu, ["class", "style"]);
+
     this.onClick = (event) => {
       if (!this.menu) return;
 

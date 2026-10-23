@@ -1132,10 +1132,12 @@ same rule to an older document's `recording` section
 in `config/config.exs` carry their twins. The "domain" buttons in the
 monitor (`Settings.add_domain_to_ignore_list/3`,
 `add_domain_to_file_storage_domains/3`, the Passthrough tab's record
-action) write both entries through `Settings.domain_entries/1`; the
-removal actions pick entries with `HostPattern` (`Settings.entries_matching_host/2`,
-`Settings.entries_for_domain/2`), so stopping a domain removes both
-twins. On the `CONNECT` path the verdict decides tunnel
+action) write both entries through `Settings.domain_entries/1`. The
+removal actions pick entries with `HostPattern`: the Passthrough tab's
+record action in record-all mode removes every passthrough entry the
+host falls under (`Settings.entries_matching_host/2`), and the HTTP
+tab's stop-recording-domain action removes the domain, its twin and the
+hosts below it (`Settings.entries_for_domain/2`). On the `CONNECT` path the verdict decides tunnel
 versus intercept; on plain HTTP/1.1 the request is proxied normally either
 way and a passthrough host simply writes aggregate `passthrough_stats`
 instead of an exchange row. A separate flag, `record_exchange` in the
