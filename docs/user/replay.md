@@ -39,7 +39,9 @@ direct to the upstream sends every reference as text.
   as a new exchange.
 - Query parameters, headers and the body, on three tabs. Each parameter
   and header row can be disabled or removed, and **Add query param** and
-  **Add header** append a new row.
+  **Add header** append a new row. A header's name field suggests common
+  request headers and the proxy's own `reactive-proxy-test-*` headers, such
+  as `reactive-proxy-test-id` to address a mock or spy.
 - When an [auth profile](variables-and-auth-profiles.md#auth-profiles)
   matches the host (gated by `auth_profiles`), the modal names it and offers **Re-authorize before
   sending (replaces recorded Authorization header)**, on by default; it

@@ -181,6 +181,19 @@ defmodule ReactiveProxyWeb.Components.ReplayModalAccessTest do
   end
 
   describe "a test admin" do
+    test "gets header-name suggestions, the test-id header among them", ctx do
+      {test_admin, _membership} = member(ctx.tenant, "test_admin")
+      view = open_modal(ctx, test_admin)
+
+      assert has_element?(
+               view,
+               "#replay-modal-header-names option[value='reactive-proxy-test-id']"
+             )
+
+      assert has_element?(view, "input[name^='headers['][list='replay-modal-header-names']")
+      refute has_element?(view, "input[name^='params['][list]")
+    end
+
     test "gets the form and the re-authorize control, on by default", ctx do
       {test_admin, _membership} = member(ctx.tenant, "test_admin")
       view = open_modal(ctx, test_admin)
