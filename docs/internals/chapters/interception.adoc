@@ -578,7 +578,12 @@ editor starts a new pipeline with `Flow.default_sections/1` and
 re-derives its Implementation from each host pattern typed while the
 sections are still a default left as it was (`Flow.default?/1`: Before,
 After and On error empty, the Implementation empty or one pivot with
-its default id). `Flow.split/1` gives the runner's view, `%{request:,
+its default id) and are the default of the host typed before
+(`PipelinesLive.Editor.follow_host_default/3`). A pivot the user put in
+by hand is another host's default but not that one, so a Continue
+chosen in place of the forward proxy's Upstream stays when a host is
+typed after it. A seeded pipeline whose direction gave it another
+default than its host would keeps its sections the same way. `Flow.split/1` gives the runner's view, `%{request:,
 pivot: %{kind:, id:, in_try:}, own:, response:}`: Before, the pivot (or
 nil), the Implementation's own steps when it holds no pivot, and After.
 The sections and On error are trees of nodes
@@ -831,7 +836,11 @@ the licence feature that gates the plugin, or `nil`, and defines
   offers a plugin only where it
   may stand (`Plugins.allowed_in?/2`; the pivots only in an empty
   Implementation, or in the empty steps of a Try that is its only
-  node).
+  node). No picker adds a container next to the pivot; the Upstream
+  card's "Cache its response" wraps the pivot Upstream in a new cache
+  in place (`EditorTree.cache_pivot_upstream/1`), and the response
+  cache's "Remove the cache" takes it out again
+  (`EditorTree.uncache_pivot_upstream/2`).
 
 `Pipelines.Catalogue` reads these callbacks, with `Location.allowed/3`,
 the `FlowCheck` condition lists, `Matcher.match_vocabulary/0`,
@@ -3034,7 +3043,7 @@ sorted), applies `skip_lookup_when` and looks the key up:
 
 * a hit, or a flight's entry, becomes the request's `pipeline_result`:
   `status: :respond`, `own: true`, `answered_by: "cache"`, the stored
-  status, headers and body with `Age` (and `X-Cache-Status: hit` when
+  status, headers and body with `Age` (and `x-cache-status: hit` when
   asked). The door serves it as any own answer (`LocalAnswer`,
   `MockResponseSteps`), so the pipeline's After and the outer response
   sides run on it (A1), and the row records `answered_by: "cache"` and
@@ -3052,8 +3061,14 @@ for a pipeline with a response cache. `record_pivot/3` calls
 `check_response_fill/3`: a 206, a status outside `statuses`, an event
 stream, a `Set-Cookie` the container does not allow, or a `store_when`
 that does not hold give the fill up (`bypass` with the reason) and the
-response goes on as it came; otherwise the fill is marked active and,
-with `status_header`, `X-Cache-Status: miss` is added.
+response goes on as it came; otherwise the fill is marked active. With
+`status_header`, `x-cache-status` says `miss` for an active fill and
+`bypass` for a refused one, a fill after `skip_lookup` and a request the
+lookup bypassed (`{:bypass, reason}` in the decisions), except `method`
+and `unavailable`, where the cache does not apply. Every spelling is
+lower case: a header a pipeline adds to the upstream's head goes out
+under its lower-case name (`Streaming.ResponsePipelineTransforms`), so
+the hit's is too.
 
 *The door: the copy.* A fill never makes the door hold the body. At the
 response head the door opens a `Store.ResponseFill` for the active fills

@@ -190,6 +190,15 @@ A cache whose only step is **Upstream**, standing alone in
 Implementation (or alone in a try there), caches the upstream's
 response. Continue cannot be cached.
 
+In the pipeline editor, make one from the **Upstream** card: **Cache its
+response** puts a new cache container around the Upstream step where it
+stands (inside the try, when it is alone in one), with every setting at
+its default, and the cache's card then shows its **Response rules**.
+**Remove the cache** on that card takes the cache away and leaves the
+Upstream step as it was. Both are changes to the draft like any other:
+they show under **Changes in this draft**, and **Discard draft** undoes
+them.
+
 * A **GET** or **HEAD** whose key holds a stored response is answered
   from it: the status, the headers and the body the upstream sent, with
   an `Age` header saying how old it is. The upstream is not called, and
@@ -217,8 +226,14 @@ response. Continue cannot be cached.
   holds the method, so a HEAD is never answered from a GET's entry. A
   HEAD never stores an entry (its response has no body); under a key
   without the method it is answered from the GET's.
-* **Add X-Cache-Status** adds `X-Cache-Status: hit` or `miss` to the
-  response.
+* **Add X-Cache-Status** says on the response what the cache did:
+  `x-cache-status: hit` (answered from an entry), `miss` (looked up, not
+  found, and kept), or `bypass` (the upstream was called but nothing was
+  looked up or kept: a request with `Authorization`, a key that does not
+  resolve, a refresh by **Skip lookup when**, or a response the rules
+  above refuse, such as a 500 or one with `Set-Cookie`). A method the
+  cache never keeps, such as a POST, gets no header. The name is written
+  in lower case, as every header a pipeline adds is.
 * The cache keeps entries for its own lifetime and never serves an
   expired entry.
 
@@ -351,8 +366,11 @@ The [**Stores**](app:/pipelines?pipelines_tab=stores) tab of the
 Pipelines page lists the tenant's stores on the instance that serves the
 page: entries, memory, evictions, hits and misses per store, and the
 tenant's totals. Cache containers with entries of their own are listed
-apart, by the pipeline's id and version and the container's id, with
-their bypasses and the bytes their bodies take on disk; they are shown,
+apart, by the pipeline's name (a link to its editor; the full id shows
+when you hover it), the pipeline's version and the container's id, with
+their bypasses and the bytes their bodies take on disk. A pipeline
+deleted since shows the name it last had with "(deleted)", and one whose
+name is not known shows its id. These containers are shown,
 not opened or cleared (a save that changes the pipeline's steps empties
 them). For a named store an admin can look
 up a key, delete one, clear the store, and set its lifetime, limits,
@@ -505,6 +523,6 @@ removed from the body.
 
 The stored copy is the upstream's response as it came, `Server` header
 and `internal` field included; After removes them again on every hit.
-The first response carries `X-Cache-Status: miss`, the next ones `hit`
+The first response carries `x-cache-status: miss`, the next ones `hit`
 and an `Age`, and their recorded exchanges say the upstream was not
 called.

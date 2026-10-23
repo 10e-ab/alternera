@@ -620,8 +620,32 @@
             </tr>
           </thead>
           <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
-            <tr :for={store <- @private_stores} class="text-gray-900 dark:text-gray-100">
-              <td class="px-4 py-2 font-mono">{store.pipeline_id} ({store.version})</td>
+            <tr
+              :for={store <- @private_stores}
+              id={"pipelines-stores-private-row-#{store.pipeline_id}-#{store.container_id}"}
+              class="text-gray-900 dark:text-gray-100"
+            >
+              <td data-col="pipeline" class="px-4 py-2" title={store.pipeline_id}>
+                <%= case store.pipeline_name do %>
+                  <% {:live, name} -> %>
+                    <.link
+                      navigate={
+                        ReactiveProxyWeb.Components.PipelineExecutionComponents.pipeline_edit_path(
+                          store.pipeline_id,
+                          @tenant_id,
+                          @return_to
+                        )
+                      }
+                      class="text-indigo-600 dark:text-indigo-400 hover:underline"
+                    >{name}</.link>
+                  <% {:deleted, name} -> %>
+                    <span>{name}</span>
+                    <span class="text-gray-500 dark:text-gray-400">(deleted)</span>
+                  <% nil -> %>
+                    <span class="font-mono">{store.pipeline_id}</span>
+                <% end %>
+                <span class="font-mono text-gray-500 dark:text-gray-400">{store.version}</span>
+              </td>
               <td class="px-4 py-2 font-mono">{store.container_id}</td>
               <td class="px-4 py-2 text-right">{format_integer(store.stats.entries)}</td>
               <td class="px-4 py-2 text-right">{bytes(store.stats.bytes)}</td>

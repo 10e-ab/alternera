@@ -12,6 +12,7 @@ defmodule ReactiveProxy.Pipelines.ResponseCacheTest do
 
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Pipelines.Store.ResponseFill
+  alias ReactiveProxy.Proxy.HeaderUtils
 
   @request %{
     id: "r1",
@@ -298,14 +299,42 @@ defmodule ReactiveProxy.Pipelines.ResponseCacheTest do
     end
   end
 
-  test "status_header adds X-Cache-Status on a miss and a hit", %{tenant: t} do
+  test "status_header adds X-Cache-Status on a miss and a hit, spelt alike", %{tenant: t} do
     p = pipeline(t, %{"response" => %{"status_header" => true}})
     {request, _} = request_side(p)
     result = fill(p, request, response(), "ok")
     assert result.message.headers["x-cache-status"] == "miss"
 
     {hit, _} = request_side(p)
-    assert {"X-Cache-Status", "hit"} in hit.pipeline_result.answer.headers
+    assert {"x-cache-status", "hit"} in hit.pipeline_result.answer.headers
+  end
+
+  describe "status_header on a response the cache did not keep" do
+    defp cache_status(p, request, response) do
+      {request, _} = request_side(p, request)
+      result = fill(p, request, response, "x")
+      Runner.abandon_response_fills(result.exchange)
+      HeaderUtils.get_header_case_insensitive(result.message.headers, "x-cache-status")
+    end
+
+    setup %{tenant: t} do
+      %{p: pipeline(t, %{"response" => %{"status_header" => true}})}
+    end
+
+    test "a refused response says bypass", %{p: p} do
+      own = %{@request | path: "/refused", url: "http://h/refused"}
+      assert cache_status(p, own, response(500)) == "bypass"
+      assert cache_status(p, own, response(200, %{"set-cookie" => "s=1"})) == "bypass"
+    end
+
+    test "a request it does not look up says bypass", %{p: p} do
+      own = %{@request | headers: Map.put(@request.headers, "authorization", "Bearer x")}
+      assert cache_status(p, own, response()) == "bypass"
+    end
+
+    test "a method it never keeps gets none", %{p: p} do
+      assert cache_status(p, %{@request | method: "POST"}, response()) == nil
+    end
   end
 
   test "a body over the limit is not kept", %{tenant: t} do

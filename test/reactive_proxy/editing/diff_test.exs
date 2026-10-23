@@ -190,6 +190,29 @@ defmodule ReactiveProxy.Editing.DiffTest do
     assert list == "pick/branches/#{b1}"
   end
 
+  test "a step wrapped in a new container: the container goes in empty, the step moves in" do
+    current = doc()
+    [tag, pick] = current["before"]
+    cache = %{"id" => "cache-1", "type" => "cache", "steps" => [tag]}
+    wanted = Map.put(current, "before", [cache, pick])
+
+    assert [
+             %{"type" => "insert_node", "node" => %{"id" => "cache-1", "steps" => []}},
+             %{"type" => "move_node", "id" => "tag"}
+           ] = assert_reaches(current, wanted)
+  end
+
+  test "a container dropped around a step it held: the step moves out, then it goes" do
+    current = doc()
+    [%{"steps" => [inner]}] = current["after"]
+    wanted = Map.put(current, "after", [inner])
+
+    assert [
+             %{"type" => "move_node", "id" => "inner", "list" => "after"},
+             %{"type" => "remove_node", "id" => "guard"}
+           ] = assert_reaches(current, wanted)
+  end
+
   test "step fields and settings" do
     current = doc()
 

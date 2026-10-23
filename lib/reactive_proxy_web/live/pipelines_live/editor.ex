@@ -79,9 +79,22 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   make the response (`answer` direction: response targets offered), and
   the picker then offers the other plugins only. A pivot (a Continue or
   Upstream step, or a Try whose only step is one) stands alone: the
-  section has no picker then. Inside a Try that is Implementation's only
-  node, the Try's picker offers Continue and Upstream while its steps are
-  empty. Switching kind is delete and add. `#pipeline-section-implementation`
+  section has no picker then (`add_container/3` refuses a container
+  there too). Inside a Try that is Implementation's only node, the Try's
+  picker offers Continue and Upstream while its steps are empty.
+
+  The response cache (a cache whose only step is the Upstream, alone in
+  Implementation or in its Try) is made from the Upstream card: its
+  "Cache its response" (`#pipeline-upstream-add-cache`, event
+  `cache_upstream`, shown on the pivot Upstream when no cache is around
+  it and the editor is writable) wraps the Upstream as it is (key, id,
+  settings, enabled state) in a new cache with every default
+  (`EditorTree.cache_pivot_upstream/1`), where it stands. The cache card
+  then shows the response rules and "Remove the cache"
+  (`#pipeline-cache-unwrap-<path>`, event `uncache_upstream`), which puts
+  the bare Upstream back (`EditorTree.uncache_pivot_upstream/2`). Both
+  are ordinary draft changes. Continue is never cached, so its card has
+  no such button. Switching kind is delete and add. `#pipeline-section-implementation`
   carries `data-state`: the pivot's kind, else `none` when an own step can
   make the response (`Pipelines.Runner.produces_response?/1`), else
   `empty`, with a warning (`#pipeline-implementation-empty`): nothing
@@ -2426,23 +2439,28 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   # A new pipeline's sections follow its host pattern while they are still
-  # a default left as it was (`Flow.default?/1`): `[Upstream]` on the
-  # forward proxy, `[Continue]` on a reverse site with an upstream, an
-  # empty Implementation on an answer-only one (`SiteUpstream.site/3`,
-  # `Flow.default_sections/1`). Sections the user edited, or a saved
-  # pipeline's, stay as they are. The site is kept either way, for the
-  # mode control's Upstream.
+  # the default for the host before (`Flow.default_sections/1`):
+  # `[Upstream]` on the forward proxy, `[Continue]` on a reverse site with
+  # an upstream, an empty Implementation on an answer-only one
+  # (`SiteUpstream.site/3`). Sections the user edited, or a saved
+  # pipeline's, stay as they are. A pivot the user chose counts as edited
+  # even though it is another host's default: a Continue put in place of the
+  # forward proxy's Upstream is kept when the host is typed after it, not
+  # swapped back. The site is kept either way, for the mode control's
+  # Upstream.
   defp follow_host_default(socket, previous, changeset) do
     host = Ecto.Changeset.get_field(changeset, :host_pattern)
 
     if host == Ecto.Changeset.get_field(previous, :host_pattern) do
       socket
     else
+      previous_site = socket.assigns.site
       site = SiteUpstream.site(socket.assigns.tenant_id, host)
       socket = assign(socket, :site, site)
       stored = stored_sections(socket.assigns.sections)
 
-      if is_nil(socket.assigns.pipeline.id) and Flow.default?(stored) do
+      if is_nil(socket.assigns.pipeline.id) and Flow.default?(stored) and
+           stored == Flow.default_sections(previous_site) do
         defaults = Flow.default_sections(site)
 
         if defaults == stored,
@@ -3269,6 +3287,48 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
       :error ->
         Logger.warning("PipelinesLive.Editor ignored remove_node #{inspect(key)}")
+        {:noreply, socket}
+    end
+  end
+
+  # The Upstream card's "Cache its response": the pivot Upstream wrapped
+  # in a new cache, the response cache, where it stands (Implementation or
+  # the Try around it). The generic picker still refuses a container next
+  # to the pivot (`add_container/3`).
+  defp editor_event("cache_upstream", _params, socket) do
+    case EditorTree.cache_pivot_upstream(socket.assigns.sections) do
+      {:ok, sections, cache} ->
+        {:noreply,
+         socket
+         |> put_sections(sections)
+         |> unfold_section("implementation")
+         |> scroll_to_node(cache)
+         |> refresh_preview()}
+
+      :error ->
+        Logger.warning(
+          "PipelinesLive.Editor ignored cache_upstream: the pivot is not a bare Upstream step"
+        )
+
+        {:noreply, socket}
+    end
+  end
+
+  # The response cache's "Remove the cache": the bare Upstream again.
+  defp editor_event("uncache_upstream", %{"key" => key}, socket) do
+    case EditorTree.uncache_pivot_upstream(socket.assigns.sections, key) do
+      {:ok, sections, upstream} ->
+        {:noreply,
+         socket
+         |> put_sections(sections)
+         |> scroll_to_node(upstream)
+         |> refresh_preview()}
+
+      :error ->
+        Logger.warning(
+          "PipelinesLive.Editor ignored uncache_upstream #{inspect(key)}: not the response cache"
+        )
+
         {:noreply, socket}
     end
   end
@@ -8131,6 +8191,27 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           title={if @node.plugin == "upstream", do: nil, else: "Inner pipelines, then the upstream"}
           kind={if @node.plugin == "upstream", do: :upstream, else: :continue}
         />
+        <%!-- The bare pivot Upstream (in Implementation or its Try) can
+             take a response cache around it in one click; Continue
+             cannot be cached. --%>
+        <div
+          :if={
+            @node.key == @ctx.pivot_key and @node.plugin == "upstream" and
+              is_nil(@ctx.pivot_cache) and not @ctx.read_only
+          }
+          class="mt-2 flex items-center gap-2"
+        >
+          <button
+            type="button"
+            id="pipeline-upstream-add-cache"
+            phx-click="cache_upstream"
+            phx-target={@ctx.myself}
+            title="Wrap this Upstream in a cache container: a response cache, which replays the upstream's response on a hit"
+            class="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-indigo-700 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-700 rounded hover:bg-indigo-50 dark:hover:bg-gray-700"
+          >
+            <.icon name="hero-circle-stack" class="w-3.5 h-3.5" /> Cache its response
+          </button>
+        </div>
       <% {:ok, plugin} -> %>
         <%!-- A step's settings are one field (they travel as one
              `set_settings`): the fieldset marks the plugin's whole editor
@@ -8687,7 +8768,14 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
         label="Keep only when"
         note="After a miss, what the steps did is kept only when these all hold; none, it is always kept."
       />
-      <.cache_response_rules :if={EditorTree.pivot_cache?(@node)} node={@node} dom={@dom} ctx={@ctx} />
+      <.cache_response_rules
+        :if={EditorTree.pivot_cache?(@node)}
+        node={@node}
+        dom={@dom}
+        path={@path}
+        unwrap?={match?(%{key: key} when key == @node.key, @ctx.pivot_cache)}
+        ctx={@ctx}
+      />
       <div
         id={"#{@dom}-cache"}
         class="pl-3 border-l-2 border-indigo-300 dark:border-indigo-700 space-y-2"
@@ -8707,9 +8795,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
   # A response cache's rules (`"response"`): the statuses it keeps, as
   # text (`set_cache_field`), and its three yes/no rules
-  # (`set_cache_rule`). Shown only on a cache around the Upstream step.
+  # (`set_cache_rule`). Shown only on a cache around the Upstream step;
+  # on the one around the pivot (`unwrap?`), with "Remove the cache".
   attr :node, :map, required: true
   attr :dom, :string, required: true
+  attr :path, :string, required: true
+  attr :unwrap?, :boolean, default: false
   attr :ctx, :map, required: true
 
   defp cache_response_rules(assigns) do
@@ -8722,7 +8813,23 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
 
     ~H"""
     <div id={"#{@dom}-cache-response"} class="space-y-2">
-      <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">Response rules</span>
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">Response rules</span>
+        <%!-- Undoes the Upstream card's "Cache its response": the cache
+             goes, its Upstream stays where it stood. --%>
+        <button
+          :if={@unwrap? and not @ctx.read_only}
+          type="button"
+          id={"pipeline-cache-unwrap-#{EditorTree.dom(@path)}"}
+          phx-click="uncache_upstream"
+          phx-value-key={@node.key}
+          phx-target={@ctx.myself}
+          title="Remove this cache and keep its Upstream step, uncached"
+          class="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-gray-700 dark:text-gray-300 border border-gray-300 dark:border-gray-600 rounded hover:bg-gray-50 dark:hover:bg-gray-700"
+        >
+          <.icon name="hero-x-mark" class="w-3.5 h-3.5" /> Remove the cache
+        </button>
+      </div>
       <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
         <.cache_field
           node={@node}
@@ -10697,6 +10804,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
                         recorded: %{
                           status: recorded_status(@preview),
                           at: recorded_at(@preview_exchange),
+                          by: PreviewPanel.recorded_by(@preview_exchange),
                           cut: recorded_cut(@preview, @preview_exchange),
                           exchange_id: if(is_nil(@preview_copy_at), do: @preview_exchange_id)
                         },
@@ -10776,6 +10884,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
               proxy_user_names={Map.new(@granted_proxy_users, &{&1.id, &1.display_name})}
               target={@myself}
               recorded_at={recorded_at(@preview_exchange)}
+              recorded_by={PreviewPanel.recorded_by(@preview_exchange)}
               updating={@preview_running}
               failed={@preview_failed}
               sampling={if @preview_large, do: @preview_sampling}

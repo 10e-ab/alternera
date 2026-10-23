@@ -17,6 +17,11 @@ defmodule ReactiveProxy.Editing.Diff do
   `doc` is the working copy: what the session holds once it has applied
   `ops`.
 
+  A new container that holds nodes the document already has (a node
+  wrapped in a container) is inserted without them and they are moved in;
+  a container removed around nodes the wanted document keeps has them
+  moved out first, to where it stood. Neither is inserted twice nor lost.
+
   The editor sends one user action at a time, so a diff is usually one
   operation; nothing here depends on that.
   """
@@ -151,8 +156,39 @@ defmodule ReactiveProxy.Editing.Diff do
         MapSet.member?(keep, id) -> acc
         # Inside a node removed before it.
         Document.find(acc.doc, id) == nil -> acc
-        true -> step(acc, %{"type" => "remove_node", "id" => id})
+        true -> acc |> lift_kept(id, keep) |> step(%{"type" => "remove_node", "id" => id})
       end
+    end)
+  end
+
+  # A container going away may hold nodes the wanted document keeps (the
+  # editor took a node out of its container and dropped the container, as
+  # "Remove the cache" does): those move out first, to where the container
+  # stands, so the removal does not take them with it; `lists/2` then puts
+  # them where they belong.
+  defp lift_kept(acc, id, keep) do
+    case {Document.find(acc.doc, id), position(acc.doc, id)} do
+      {%{} = node, {path, index}} ->
+        node
+        |> kept_inside(keep)
+        |> Enum.with_index(index)
+        |> Enum.reduce(acc, fn {kept_id, at}, acc ->
+          step(acc, %{"type" => "move_node", "id" => kept_id, "list" => path, "index" => at})
+        end)
+
+      _gone ->
+        acc
+    end
+  end
+
+  # The outermost nodes inside `node` that `keep` names, in walk order.
+  defp kept_inside(node, keep) do
+    Enum.flat_map(Node.children(node), fn {_segment, nodes} ->
+      Enum.flat_map(nodes, fn child ->
+        if MapSet.member?(keep, Node.id(child)),
+          do: [Node.id(child)],
+          else: kept_inside(child, keep)
+      end)
     end)
   end
 
@@ -240,7 +276,7 @@ defmodule ReactiveProxy.Editing.Diff do
           "type" => "insert_node",
           "list" => path,
           "index" => target(list, ids, index),
-          "node" => clean(node)
+          "node" => node |> without_known(acc.doc) |> clean()
         })
 
       Enum.at(belonging, index) == id and Enum.any?(list, &(Node.id(&1) == id)) ->
@@ -446,6 +482,44 @@ defmodule ReactiveProxy.Editing.Diff do
   defp all_ids(doc), do: doc |> all_nodes() |> Enum.map(&Node.id/1) |> Enum.reject(&is_nil/1)
 
   defp containers(doc), do: Enum.filter(all_nodes(doc), &Node.container?/1)
+
+  # A new container may hold nodes the document already has (the editor
+  # wrapped a node in a new container, as "Cache its response" does): it is
+  # inserted without them, and each is moved into it when its list comes
+  # in `lists/2`, which walks a container's lists after the list holding
+  # it. Inserting them again would refuse their ids as taken.
+  defp without_known(node, doc) do
+    known = MapSet.new(all_ids(doc))
+    [node] = Node.map_tree([node], "", fn node, _path -> drop_known(node, known) end)
+    node
+  end
+
+  defp drop_known(node, known) do
+    if Node.container?(node) do
+      unknown = fn
+        list when is_list(list) -> Enum.reject(list, &MapSet.member?(known, Node.id(&1)))
+        other -> other
+      end
+
+      in_parts = fn
+        parts when is_list(parts) -> Enum.map(parts, &update_key(&1, "steps", unknown))
+        other -> other
+      end
+
+      node
+      |> update_key("steps", unknown)
+      |> update_key("otherwise", unknown)
+      |> update_key("branches", in_parts)
+      |> update_key("catches", in_parts)
+    else
+      node
+    end
+  end
+
+  defp update_key(map, key, fun) when is_map(map) and is_map_key(map, key),
+    do: Map.update!(map, key, fun)
+
+  defp update_key(other, _key, _fun), do: other
 
   # A node as inserted: no rename markers, at any depth. A new node's id is
   # already the one the client chose for it.

@@ -293,7 +293,12 @@ editor never waits for the session to name what it added.
 turns the difference into operations, applying each to a working copy so
 positions are right, and reports the ones the reducer refuses (a
 malformed or taken step id) instead of sending them; such a change stays
-on the page with its error and blocks Update. The editor joins on its
+on the page with its error and blocks Update. A node wrapped in a new
+container (the Upstream card's "Cache its response") is not inserted
+twice: the container goes in without the nodes the document already has,
+and each is then moved into it. A container removed around a node the
+editor keeps ("Remove the cache") has that node moved out to where the
+container stood before the container is removed. The editor joins on its
 connected render, from the session's snapshot, so a draft reopens as it
 was left; the session's messages reach the page's process and
 `PipelinesLive.Index` forwards them to the component with `send_update`.

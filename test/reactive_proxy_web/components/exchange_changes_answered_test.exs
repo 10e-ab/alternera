@@ -126,6 +126,32 @@ defmodule ReactiveProxyWeb.Components.ExchangeChangesAnsweredTest do
              "Answered by step respond-1 of 062 test · store, without calling the upstream."
   end
 
+  test "the framing headers the proxy writes are not listed as a pipeline's" do
+    exchange =
+      exchange(%{
+        status_code: 200,
+        answered_by: "pipeline",
+        original_response: %{"headers" => %{"content-type" => "text/plain"}},
+        response_headers: %{
+          "content-type" => "text/plain",
+          "Connection" => "keep-alive",
+          "Content-Length" => "26",
+          "x-ctx" => "ui-check"
+        }
+      })
+
+    executions = [
+      execution(%{"answered_by" => %{"pipeline_id" => "p1", "step_id" => "respond-1"}})
+    ]
+
+    rows = response(exchange, executions).header_rows
+    names = Enum.map(rows, & &1.name)
+
+    assert %{name: "x-ctx", status: :added} = Enum.find(rows, &(&1.name == "x-ctx"))
+    refute "Connection" in names
+    refute "Content-Length" in names
+  end
+
   test "a pipeline deleted since is named by the name it last had" do
     exchange = exchange(%{status_code: 200, answered_by: "pipeline"})
 

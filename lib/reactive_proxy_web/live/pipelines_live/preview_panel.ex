@@ -262,6 +262,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
     default: nil,
     doc: "when the previewed exchange was recorded, for the upstream node's recorded response"
 
+  attr :recorded_by, :atom,
+    default: nil,
+    doc:
+      "who made the previewed exchange's recorded response when it is not the upstream's (`recorded_by/1`), for the upstream node's line"
+
   attr :updating, :boolean,
     default: false,
     doc: "a preview runs in the background: the indicator shows and the last result dims"
@@ -292,6 +297,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         # none when the preview runs on the copy of a deleted exchange.
         exchange_id: if(is_nil(assigns.copy_at), do: assigns.exchange_id),
         recorded_at: assigns.recorded_at,
+        # Who made the recorded response (`recorded_by/1`), for the upstream
+        # node's line.
+        recorded_by: assigns.recorded_by,
         # The editor that renders the panel: the sampled body's "Run on
         # the full body" goes to it.
         target: assigns.target,
@@ -1033,6 +1041,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           %{
             status: @result.response && @result.response.before.status,
             at: @viewer.recorded_at,
+            by: @viewer.recorded_by,
             exchange_id: @viewer.exchange_id
           }
         }
@@ -2198,7 +2207,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   receive's colour (the same in every state), a title row (Upstream, the
   forwarded call, `actions` on the right: the editor's buttons), and the
   state as one sentence with a muted second line: the recorded response in
-  use ("<status> from the upstream on <time>", View exchange unless
+  use ("<status> from the upstream on <time>", or who made it when the
+  upstream did not: `recorded.by`, `recorded_by/1`; View exchange unless
   `recorded` has no `exchange_id`), the response of a call ("<status>
   when you called the upstream at <time>"), either one stale (a warning callout: what differs, the
   calls now and then when the method or URL changed, and `stale_tail`), or
@@ -2470,14 +2480,61 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         _unknown -> ""
       end
 
-    source = if kind == :continue, do: "came back", else: "from the upstream"
+    case {kind, recorded[:by]} do
+      {:continue, _by} ->
+        if status, do: "#{status} came back#{time}", else: "Came back#{time}"
 
-    cond do
-      status -> "#{status} #{source}#{time}"
-      kind == :continue -> "Came back#{time}"
-      true -> "From the upstream#{time}"
+      {_kind, nil} ->
+        if status, do: "#{status} from the upstream#{time}", else: "From the upstream#{time}"
+
+      {_kind, by} ->
+        not_upstream_line(status, by, time)
     end
   end
+
+  # "<status> <who> on <time>: <what of the upstream>", for a recorded
+  # response the upstream did not send as it is.
+  defp not_upstream_line(status, by, time) do
+    {who, upstream} = not_upstream(by)
+    line = "#{who}#{time}#{upstream}"
+    if status, do: "#{status} #{line}", else: String.capitalize(line)
+  end
+
+  defp not_upstream(:cache), do: {"from the response cache", ": the upstream was not called"}
+  defp not_upstream(:pipeline), do: {"answered by a pipeline", ": the upstream was not called"}
+
+  defp not_upstream(:replaced),
+    do: {"answered by a pipeline", ", in place of the upstream's response"}
+
+  defp not_upstream(:proxy), do: {"answered by the proxy", ": the upstream was not called"}
+  defp not_upstream(:failed), do: {"answered by the proxy", ": the upstream failed"}
+
+  @doc """
+  Who made the recorded response of `exchange` (`{:ok, exchange}` or the
+  exchange) when it is not the upstream's as it came back, from what the
+  exchange records (`answered_by`, `upstream`): `:cache` (a response
+  cache's hit), `:pipeline` (a pipeline's answer, the upstream not called),
+  `:replaced` (a pipeline's answer in place of the upstream's), `:proxy`
+  (the upstream not called and no pipeline answered: the pipeline error
+  answer to a failure, a mock, a refusal), `:failed` (the upstream failed
+  and the proxy answered), else nil: the upstream's, or not recorded (an
+  exchange from before those columns, the copy of a deleted one).
+  """
+  @spec recorded_by(term()) :: :cache | :pipeline | :replaced | :proxy | :failed | nil
+  def recorded_by({:ok, exchange}), do: recorded_by(exchange)
+
+  def recorded_by(%{} = exchange) do
+    case {Map.get(exchange, :answered_by), Map.get(exchange, :upstream)} do
+      {"cache", _upstream} -> :cache
+      {"pipeline", "replaced"} -> :replaced
+      {"pipeline", _upstream} -> :pipeline
+      {_none, "not_called"} -> :proxy
+      {_none, "failed"} -> :failed
+      _other -> nil
+    end
+  end
+
+  def recorded_by(_exchange), do: nil
 
   # Which list shows a step's Run controls: the first that lists the step
   # (request steps, response steps, request body steps, response body

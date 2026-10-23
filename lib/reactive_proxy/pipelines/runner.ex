@@ -4804,7 +4804,10 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp hit_answer(%{value: value} = entry, cache) do
     headers = Enum.map(Map.get(value, "headers", []), fn [name, header] -> {name, header} end)
     age = [{"Age", Integer.to_string(Map.get(entry, :age_s, 0))}]
-    status_header = if cache.response.status_header, do: [{"X-Cache-Status", "hit"}], else: []
+    # Lower case, as the miss and bypass go out: a header a pipeline adds
+    # to the upstream's head goes out under its lower-case name
+    # (`Streaming.ResponsePipelineTransforms`).
+    status_header = if cache.response.status_header, do: [{"x-cache-status", "hit"}], else: []
 
     %{
       status: Map.fetch!(value, "status"),
@@ -4823,40 +4826,65 @@ defmodule ReactiveProxy.Pipelines.Runner do
   # the response rules (FR-030, A3) and `store_when`. A response they
   # refuse is sent as it is and not kept; one they keep is marked for the
   # door (`response_fill/1`), which stores it when its body has ended.
+  #
+  # With `status_header`, every response that went to the upstream says
+  # what the cache did: `miss` (kept), or `bypass` (not looked up, as for
+  # an `Authorization` request or a key that does not resolve, or refused,
+  # as a 500 or a `Set-Cookie` is). A request the cache never applies to (a
+  # method it does not keep, no store to use) gets none.
   defp check_response_fill(st, pipeline, index) do
-    with %{cache: %{} = cache} <- pivot(pipeline),
-         key = {pipeline_id(pipeline) || "", {:cache, cache.id}},
-         {:response_fill, fill} <- Map.get(st.ex.decisions, key) do
-      response = st.msg || %{}
+    case pivot(pipeline) do
+      %{cache: %{} = cache} ->
+        key = {pipeline_id(pipeline) || "", {:cache, cache.id}}
 
-      case response_refusal(cache, response, st) do
-        nil ->
-          st = put_st_decision(st, key, {:response_fill, %{fill | active?: true}})
-          if cache.response.status_header, do: put_status_header(st, "miss"), else: st
+        case Map.get(st.ex.decisions, key) do
+          {:response_fill, fill} ->
+            check_response_fill(st, cache, key, fill, index)
 
-        reason ->
-          with {flight_key, leader} <- fill.flight, do: Flight.abandon(flight_key, leader)
-          Store.count_bypass(fill.tenant, fill.ref)
-          st = put_st_decision(st, key, {:done, "bypass"})
+          {:bypass, reason} when reason not in ["method", "unavailable"] ->
+            put_cache_status(st, cache, "bypass")
 
-          add_outcomes(st, index, [
-            %{
-              id: cache.id,
-              path: cache.path,
-              section: :flow,
-              side: :response,
-              phase: :response,
-              plugin: nil,
-              type: :cache,
-              outcome: :bypass,
-              summary: %{},
-              error: nil,
-              cache: %{status: "bypass", reason: reason}
-            }
-          ])
-      end
-    else
-      _none -> st
+          _none ->
+            st
+        end
+
+      _none ->
+        st
+    end
+  end
+
+  defp check_response_fill(st, cache, key, fill, index) do
+    response = st.msg || %{}
+
+    case response_refusal(cache, response, st) do
+      nil ->
+        st = put_st_decision(st, key, {:response_fill, %{fill | active?: true}})
+        # A refill after `skip_lookup_when` was not looked up: a bypass,
+        # as its outcome says, though it is kept.
+        put_cache_status(st, cache, if(fill.reason, do: "bypass", else: "miss"))
+
+      reason ->
+        with {flight_key, leader} <- fill.flight, do: Flight.abandon(flight_key, leader)
+        Store.count_bypass(fill.tenant, fill.ref)
+
+        st
+        |> put_st_decision(key, {:done, "bypass"})
+        |> put_cache_status(cache, "bypass")
+        |> add_outcomes(index, [
+          %{
+            id: cache.id,
+            path: cache.path,
+            section: :flow,
+            side: :response,
+            phase: :response,
+            plugin: nil,
+            type: :cache,
+            outcome: :bypass,
+            summary: %{},
+            error: nil,
+            cache: %{status: "bypass", reason: reason}
+          }
+        ])
     end
   end
 
@@ -4907,6 +4935,12 @@ defmodule ReactiveProxy.Pipelines.Runner do
   defp put_st_decision(st, key, decision),
     do: %{st | ex: %{st.ex | decisions: Map.put(st.ex.decisions, key, decision)}}
 
+  defp put_cache_status(st, %{response: %{status_header: true}}, status),
+    do: put_status_header(st, status)
+
+  defp put_cache_status(st, _cache, _status), do: st
+
+  # Named as a hit's (`hit_answer/2`): one spelling whatever the status.
   defp put_status_header(st, status) do
     response = st.msg || %{}
 

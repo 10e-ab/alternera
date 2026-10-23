@@ -4335,6 +4335,10 @@ of the preview runs on:
 
 - **The response side runs on the recorded response**: the response the exchange
   got, with its status, when it was recorded and **View exchange**. When
+  the upstream did not send it, the line says who did instead of "from
+  the upstream": the proxy (the pipeline error answer to a failure, a
+  mock, a refusal), a pipeline's answer, a pipeline's answer in place of
+  the upstream's, or the response cache. When
   the recording kept only the first part of its body, an amber box under
   it says how much of how much, and that the preview runs no body step
   on it. The box has its own **Call upstream now** button, which gets

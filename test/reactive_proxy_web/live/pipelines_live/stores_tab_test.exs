@@ -14,6 +14,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.StoresTabTest do
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
+  import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
 
   alias ReactiveProxy.InstanceIdentity
   alias ReactiveProxy.MaskingFixtures
@@ -61,6 +62,52 @@ defmodule ReactiveProxyWeb.PipelinesLive.StoresTabTest do
     assert has_element?(view, "#pipelines-stores-private-empty")
     # The pipelines list is not drawn on this tab.
     refute has_element?(view, "#pipelines-filter-form")
+  end
+
+  describe "cache containers" do
+    defp put_private!(tenant, pipeline_id, container_id) do
+      ref = {:private, pipeline_id, "V1", container_id}
+      assert :ok = Store.put(tenant.id, ref, "k", "v")
+    end
+
+    defp private_row(pipeline_id, container_id),
+      do: "#pipelines-stores-private-row-#{pipeline_id}-#{container_id}"
+
+    test "name the pipeline, link it to its editor and keep the id as the tooltip", ctx do
+      pipeline = insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Catalog cache"})
+
+      gone = insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Old cache"})
+      Ash.destroy!(gone, authorize?: false, tenant: ctx.tenant.id)
+
+      unknown = Ecto.UUID.generate()
+
+      put_private!(ctx.tenant, pipeline.id, "cache-1")
+      put_private!(ctx.tenant, gone.id, "cache-1")
+      put_private!(ctx.tenant, unknown, "cache-2")
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      cell = "#{private_row(pipeline.id, "cache-1")} td[data-col=pipeline]"
+      assert has_element?(view, "#{cell}[title='#{pipeline.id}']")
+
+      assert has_element?(
+               view,
+               "#{cell} a[href^='/pipelines/#{pipeline.id}/edit']",
+               "Catalog cache"
+             )
+
+      assert has_element?(view, "#{cell} a[href*='tenant_id=#{ctx.tenant.id}']")
+      assert has_element?(view, cell, "V1")
+
+      gone_cell = "#{private_row(gone.id, "cache-1")} td[data-col=pipeline]"
+      assert has_element?(view, gone_cell, "Old cache")
+      assert has_element?(view, gone_cell, "(deleted)")
+      refute has_element?(view, "#{gone_cell} a")
+
+      unknown_cell = "#{private_row(unknown, "cache-2")} td[data-col=pipeline]"
+      assert has_element?(view, unknown_cell, unknown)
+      refute has_element?(view, "#{unknown_cell} a")
+    end
   end
 
   test "Refresh shows entries written since the tab opened", ctx do

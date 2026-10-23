@@ -174,6 +174,26 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSectionsLayoutTest do
     assert mode_state(type_host(view, "layered.example.test")) == "upstream"
   end
 
+  test "a Continue chosen on a new pipeline is kept when the host is typed after it", %{
+    conn: conn
+  } do
+    {:ok, view, _html} = live(conn, "/pipelines/new")
+
+    # The forward proxy's [Upstream] swapped for a Continue by hand: a
+    # default elsewhere, but not this host's, so a choice.
+    view |> element("#pipeline-step-implementation-0-remove") |> render_click()
+
+    view
+    |> element("#pipeline-add-step-implementation")
+    |> render_change(%{
+      "_target" => ["add_step", "implementation"],
+      "add_step" => %{"implementation" => "continue"}
+    })
+
+    assert mode_state(type_host(view, "api.example.com")) == "continue"
+    assert has_element?(view, "#pipeline-step-implementation-0[data-plugin='continue']")
+  end
+
   test "switching Continue to Upstream keeps Before and After", %{conn: conn, tenant: tenant} do
     pipeline =
       create_pipeline(tenant, %{
