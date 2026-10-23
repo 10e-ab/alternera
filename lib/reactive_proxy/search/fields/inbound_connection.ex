@@ -30,8 +30,19 @@ defmodule ReactiveProxy.Search.Fields.InboundConnection do
     "close_reason" => :close_reason,
     "close_initiator" => :close_initiator,
     "auth_method" => :auth_method,
-    "connection_number" => :connection_id
+    "connection_number" => :connection_id,
+    "cipher_suite" => :cipher_suite,
+    "client_cert_fingerprint" => :client_cert_fingerprint,
+    "goaway_error_code" => :goaway_error_code,
+    "instance_id" => :instance_id
   }
+
+  @port_fields ~w(target_port client_port local_port)
+
+  # Whole numbers with no NULL worth keeping on a negation: a connection
+  # that never served a request has no time to it, and matches no
+  # comparison.
+  @count_fields ~w(time_to_first_request_ms idle_ms_at_close streams_refused_count)
 
   @supported_fields %{
                       "id" => %{
@@ -106,6 +117,57 @@ defmodule ReactiveProxy.Search.Fields.InboundConnection do
                         operators: [:eq],
                         values: ["true", "false"],
                         label: "TLS To Proxy"
+                      },
+                      "client_port" => %{
+                        type: :integer,
+                        operators: [:eq, :not_eq, :in, :not_in, :gt, :gte, :lt, :lte],
+                        label: "Client Port"
+                      },
+                      "local_port" => %{
+                        type: :integer,
+                        operators: [:eq, :not_eq, :in, :not_in, :gt, :gte, :lt, :lte],
+                        label: "Local Port"
+                      },
+                      "cipher_suite" => %{
+                        type: :string,
+                        operators: [:eq, :not_eq, :contains, :not_contains],
+                        label: "Cipher Suite"
+                      },
+                      "tls_session_resumed" => %{
+                        type: :enum,
+                        operators: [:eq],
+                        values: ["true", "false"],
+                        label: "TLS Session Resumed"
+                      },
+                      "client_cert_fingerprint" => %{
+                        type: :string,
+                        operators: [:eq, :not_eq, :contains, :not_contains],
+                        label: "Client Cert Fingerprint"
+                      },
+                      "time_to_first_request_ms" => %{
+                        type: :integer,
+                        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+                        label: "First Request After (ms)"
+                      },
+                      "idle_ms_at_close" => %{
+                        type: :integer,
+                        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+                        label: "Idle At Close (ms)"
+                      },
+                      "goaway_error_code" => %{
+                        type: :string,
+                        operators: [:eq, :not_eq, :contains, :not_contains],
+                        label: "GOAWAY Error"
+                      },
+                      "streams_refused_count" => %{
+                        type: :integer,
+                        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+                        label: "Streams Refused"
+                      },
+                      "instance_id" => %{
+                        type: :string,
+                        operators: [:eq, :not_eq, :contains, :not_contains],
+                        label: "Instance"
                       }
                     }
                     |> Map.merge(ConnectionOps.counter_fields())
@@ -140,8 +202,15 @@ defmodule ReactiveProxy.Search.Fields.InboundConnection do
           negate
         )
 
-  def apply_condition(query, "target_port", operator, value, negate),
-    do: FieldOps.apply_numeric_field(query, :target_port, operator, value, negate)
+  def apply_condition(query, field, operator, value, negate) when field in @port_fields,
+    do:
+      FieldOps.apply_numeric_field(query, String.to_existing_atom(field), operator, value, negate)
+
+  def apply_condition(query, field, operator, value, _negate) when field in @count_fields,
+    do: FieldOps.apply_numeric_comparison(query, String.to_existing_atom(field), operator, value)
+
+  def apply_condition(query, "tls_session_resumed", operator, value, negate),
+    do: FieldOps.apply_boolean_field(query, :tls_session_resumed, operator, value, negate)
 
   def apply_condition(query, "type", operator, value, negate),
     do: FieldOps.apply_atom_field(query, :connection_type, @types, operator, value, negate)

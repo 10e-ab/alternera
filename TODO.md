@@ -70,15 +70,6 @@ repositories"). Do them right after the visibility flip.
     in the preview would catch it before anything is written.
   - Remove the Results step's **Go to Tests** button: the import may hold
     no tests at all (a pipelines-only import ends on it too).
-- [ ] Search (and maybe sort) on a pipeline's outbound time (PR #336). The
-  `pipeline_time` fact carries `outbound`, the part of request and response
-  the steps spent waiting on Request calls, but only the monitor and the
-  Metrics tab show it. Add a `pipeline_outbound_us` calculation to
-  `Proxy.HttpExchange` beside `pipeline_match_us` and
-  `pipeline_execution_us`, a **Pipeline Outbound Time (ms)** field in
-  `Search.Fields.HttpExchange`, and maybe a sort key in
-  `Search.Targets.HttpExchanges`. A row recorded before `outbound` existed
-  has none (nil, not 0).
 
 ### User Management & Admin
 - [ ] Manually test the invite flow end-to-end (add member, receive email, set password, login)

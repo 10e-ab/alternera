@@ -57,8 +57,39 @@ defmodule ReactiveProxy.Search.Fields.WebSocketMessage do
       type: :integer,
       operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
       label: "Payload Size"
+    },
+    "opcode" => %{
+      type: :integer,
+      operators: [:eq, :not_eq, :in, :not_in],
+      label: "Opcode"
+    },
+    "is_truncated" => %{
+      type: :enum,
+      operators: [:eq],
+      values: ["true", "false"],
+      label: "Truncated"
+    },
+    "is_masked" => %{
+      type: :enum,
+      operators: [:eq],
+      values: ["true", "false"],
+      label: "Masked"
+    },
+    "is_compressed" => %{
+      type: :enum,
+      operators: [:eq],
+      values: ["true", "false"],
+      label: "Compressed"
+    },
+    "is_fragmented" => %{
+      type: :enum,
+      operators: [:eq],
+      values: ["true", "false"],
+      label: "Fragmented"
     }
   }
+
+  @flag_fields ~w(is_truncated is_masked is_compressed is_fragmented)
 
   @impl true
   def default_field, do: "url"
@@ -123,6 +154,13 @@ defmodule ReactiveProxy.Search.Fields.WebSocketMessage do
 
   def apply_condition(query, "payload_size", operator, value, negate),
     do: FieldOps.apply_numeric_field(query, :payload_size, operator, value, negate)
+
+  def apply_condition(query, "opcode", operator, value, negate),
+    do: FieldOps.apply_numeric_field(query, :opcode, operator, value, negate)
+
+  def apply_condition(query, field, operator, value, negate) when field in @flag_fields,
+    do:
+      FieldOps.apply_boolean_field(query, String.to_existing_atom(field), operator, value, negate)
 
   def apply_condition(query, field, operator, _value, _negate) do
     require Logger

@@ -29,6 +29,43 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
   alias ReactiveProxy.Search.MaskedSearch
   alias ReactiveProxy.Search.QueryBuilder
 
+  # Durations stored in microseconds and labelled in milliseconds, like the
+  # response time. The pipelines' time, whole and in parts, is a set of
+  # calculations over `metadata` on `Proxy.HttpExchange`.
+  @millisecond_fields ~w(pipeline_time_us pipeline_match_us pipeline_execution_us
+                         pipeline_request_us pipeline_response_us pipeline_outbound_us
+                         pipeline_evaluation_time_us test_matching_time_us)
+
+  # Uuid columns that name another record.
+  @uuid_fields %{
+    "proxy_user_id" => :proxy_user_id,
+    "reverse_site_id" => :reverse_site_id,
+    "executed_test_id" => :executed_test_id,
+    "test_execution_id" => :test_execution_id,
+    "inbound_connection_id" => :inbound_connection_id,
+    "outbound_connection_id" => :outbound_connection_id
+  }
+
+  # String columns with a fixed vocabulary, offered as a dropdown. A NULL
+  # (nothing answered, no On error ran, no test) has no word of its own: a
+  # negated match keeps it (`FieldOps.apply_string_field/5`).
+  @word_fields %{
+    "answered_by" => ~w(pipeline cache),
+    "upstream" => ~w(called not_called failed replaced),
+    "on_error" => ~w(answered ran),
+    "test_kind" => ~w(mock spy)
+  }
+
+  @pipeline_evaluation_modes ReactiveProxy.Proxy.HttpExchange
+                             |> Ash.Resource.Info.attribute(:pipeline_evaluation_mode)
+                             |> Map.fetch!(:constraints)
+                             |> Keyword.fetch!(:one_of)
+
+  @test_matching_modes ReactiveProxy.Proxy.HttpExchange
+                       |> Ash.Resource.Info.attribute(:test_matching_mode)
+                       |> Map.fetch!(:constraints)
+                       |> Keyword.fetch!(:one_of)
+
   # The two jsonb columns a header-shaped field scans: the main header maps
   # for `headers`, the trailer maps for `trailers`. Trailers are stored apart
   # from the headers they follow (RFC 9110 §6.5), so a `headers` condition
@@ -89,8 +126,21 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
   def apply_condition(query, "exchange_id", operator, value, negate),
     do: FieldOps.apply_uuid_field(query, :id, operator, value, negate)
 
-  def apply_condition(query, "proxy_user_id", operator, value, negate),
-    do: FieldOps.apply_uuid_field(query, :proxy_user_id, operator, value, negate)
+  def apply_condition(query, field, operator, value, negate)
+      when is_map_key(@uuid_fields, field),
+      do:
+        FieldOps.apply_uuid_field(query, Map.fetch!(@uuid_fields, field), operator, value, negate)
+
+  def apply_condition(query, field, operator, value, negate)
+      when is_map_key(@word_fields, field),
+      do:
+        FieldOps.apply_string_field(
+          query,
+          String.to_existing_atom(field),
+          operator,
+          value,
+          negate
+        )
 
   def apply_condition(query, "connection_id", operator, value, negate),
     do: apply_connection_id_field(query, operator, value, negate)
@@ -222,12 +272,11 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
         milliseconds_to_us(value)
       )
 
-  # The pipelines' time, whole and in two halves (calculations over `metadata` on
-  # `Proxy.HttpExchange`), labelled in milliseconds and stored in
-  # microseconds like the response time; most of it is under a millisecond,
-  # so a fraction (0.5) is the usual value.
+  # Most of a pipeline's time is under a millisecond, so a fraction (0.5)
+  # is the usual value. A row whose part is unknown (nil, recorded before
+  # it existed) matches no comparison.
   def apply_condition(query, field, operator, value, _negate)
-      when field in ["pipeline_time_us", "pipeline_match_us", "pipeline_execution_us"],
+      when field in @millisecond_fields,
       do:
         FieldOps.apply_numeric_comparison(
           query,
@@ -283,8 +332,30 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
   def apply_condition(query, "http2_multiplexed", operator, value, negate),
     do: FieldOps.apply_boolean_field(query, :http2_multiplexed, operator, value, negate)
 
-  def apply_condition(query, "reverse_site_id", operator, value, negate),
-    do: FieldOps.apply_uuid_field(query, :reverse_site_id, operator, value, negate)
+  def apply_condition(query, "http2_stream_id", operator, value, _negate),
+    do: FieldOps.apply_numeric_comparison(query, :http2_stream_id, operator, value)
+
+  def apply_condition(query, "pipeline_evaluation_mode", operator, value, negate),
+    do:
+      FieldOps.apply_atom_field(
+        query,
+        :pipeline_evaluation_mode,
+        @pipeline_evaluation_modes,
+        operator,
+        value,
+        negate
+      )
+
+  def apply_condition(query, "test_matching_mode", operator, value, negate),
+    do:
+      FieldOps.apply_atom_field(
+        query,
+        :test_matching_mode,
+        @test_matching_modes,
+        operator,
+        value,
+        negate
+      )
 
   def apply_condition(query, "alpn_protocol", operator, value, negate),
     do: FieldOps.apply_string_field(query, :alpn_protocol, operator, value, negate)
@@ -1103,8 +1174,12 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
       "reverse_site_id",
       "alpn_protocol",
       "auth_method",
-      "auth_ip"
-    ] or is_map_key(@load_test_tag_headers, field)
+      "auth_ip",
+      "http2_stream_id",
+      "pipeline_evaluation_mode",
+      "test_matching_mode"
+    ] or field in @millisecond_fields or is_map_key(@uuid_fields, field) or
+      is_map_key(@word_fields, field) or is_map_key(@load_test_tag_headers, field)
   end
 
   @secret_part_names Enum.map(ExchangeMetadata.secret_parts(), &Atom.to_string/1)
@@ -1343,6 +1418,100 @@ defmodule ReactiveProxy.Search.Fields.HttpExchange do
         operators: [:eq],
         values: ["true", "false"],
         label: "HTTP/2 Multiplexed"
+      },
+      "pipeline_request_us" => %{
+        type: :integer,
+        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+        label: "Pipeline Request Time (ms)"
+      },
+      "pipeline_response_us" => %{
+        type: :integer,
+        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+        label: "Pipeline Response Time (ms)"
+      },
+      "pipeline_outbound_us" => %{
+        type: :integer,
+        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+        label: "Pipeline Outbound Time (ms)"
+      },
+      "pipeline_evaluation_time_us" => %{
+        type: :integer,
+        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+        label: "Pipeline Engine Time (ms)"
+      },
+      "pipeline_evaluation_mode" => %{
+        type: :enum,
+        operators: [:eq, :not_eq, :in, :not_in],
+        values: Enum.map(@pipeline_evaluation_modes, &Atom.to_string/1),
+        label: "Pipeline Evaluation Mode"
+      },
+      "test_matching_time_us" => %{
+        type: :integer,
+        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+        label: "Test Matching Time (ms)"
+      },
+      "test_matching_mode" => %{
+        type: :enum,
+        operators: [:eq, :not_eq, :in, :not_in],
+        values: Enum.map(@test_matching_modes, &Atom.to_string/1),
+        label: "Test Matching Mode"
+      },
+      "test_kind" => %{
+        type: :enum,
+        operators: [:eq, :not_eq],
+        values: @word_fields["test_kind"],
+        label: "Test Kind"
+      },
+      "executed_test_id" => %{
+        type: :string,
+        operators: [:eq, :not_eq, :contains, :not_contains],
+        label: "Test ID"
+      },
+      "test_execution_id" => %{
+        type: :string,
+        operators: [:eq, :not_eq, :contains, :not_contains],
+        label: "Test Execution ID"
+      },
+      "inbound_connection_id" => %{
+        type: :string,
+        operators: [:eq, :not_eq, :contains, :not_contains],
+        label: "Inbound Connection ID"
+      },
+      "outbound_connection_id" => %{
+        type: :string,
+        operators: [:eq, :not_eq, :contains, :not_contains],
+        label: "Outbound Connection ID"
+      },
+      "http2_stream_id" => %{
+        type: :integer,
+        operators: [:eq, :not_eq, :gt, :gte, :lt, :lte],
+        label: "HTTP/2 Stream ID"
+      },
+      "answered_by" => %{
+        type: :enum,
+        operators: [:eq, :not_eq],
+        values: @word_fields["answered_by"],
+        value_labels: %{"pipeline" => "Pipeline", "cache" => "Cache"},
+        label: "Answered By"
+      },
+      "upstream" => %{
+        type: :enum,
+        operators: [:eq, :not_eq],
+        values: @word_fields["upstream"],
+        value_labels: %{
+          "called" => "Called",
+          "not_called" => "Not called",
+          "failed" => "Failed",
+          "replaced" => "Replaced"
+        },
+        label: "Upstream"
+      },
+      "on_error" => %{
+        type: :enum,
+        operators: [:eq, :not_eq],
+        values: @word_fields["on_error"],
+        value_labels: %{"answered" => "Answered", "ran" => "Ran"},
+        label: "On Error"
       },
       "reverse_site_id" => %{
         type: :string,

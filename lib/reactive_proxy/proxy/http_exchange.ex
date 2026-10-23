@@ -1419,6 +1419,25 @@ defmodule ReactiveProxy.Proxy.HttpExchange do
       description ~s{"mock" when a mock answered the exchange, "spy" when a spy watched it; } <>
                     "nil when no test ran."
     end
+
+    # The part of the request and response phases the steps spent waiting
+    # on calls outside the proxy (the `pipeline_time` fact's
+    # `outbound`). 0 when no pipeline applied; nil for a row with pipelines
+    # recorded before `outbound` existed.
+    calculate :pipeline_outbound_us,
+              :integer,
+              expr(
+                fragment(
+                  "CASE WHEN cardinality(?) > 0 THEN (?->'pipeline_time'->>'outbound')::bigint ELSE 0 END",
+                  applied_pipeline_ids,
+                  metadata
+                )
+              ) do
+      public? true
+
+      description "Microseconds the applied pipelines' steps spent waiting on calls outside " <>
+                    "the proxy (Request steps); 0 when no pipeline applied."
+    end
   end
 
   @doc """

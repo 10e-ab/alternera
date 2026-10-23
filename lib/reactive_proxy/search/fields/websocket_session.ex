@@ -81,10 +81,31 @@ defmodule ReactiveProxy.Search.Fields.WebSocketSession do
       label: "Messages Received"
     },
     "bytes_sent" => %{type: :integer, operators: @count_operators, label: "Bytes Sent"},
-    "bytes_received" => %{type: :integer, operators: @count_operators, label: "Bytes Received"}
+    "bytes_received" => %{type: :integer, operators: @count_operators, label: "Bytes Received"},
+    "messages_recording_skipped" => %{
+      type: :integer,
+      operators: @count_operators,
+      label: "Recording Skipped"
+    },
+    "client_port" => %{
+      type: :integer,
+      operators: [:eq, :not_eq, :in, :not_in, :gt, :gte, :lt, :lte],
+      label: "Client Port"
+    },
+    "recording_stopped_reason" => %{
+      type: :string,
+      operators: [:contains, :not_contains, :eq, :not_eq],
+      label: "Recording Stopped Reason"
+    },
+    "instance_id" => %{
+      type: :string,
+      operators: [:eq, :not_eq, :contains, :not_contains],
+      label: "Instance"
+    }
   }
 
-  @count_fields ~w(messages_sent messages_received bytes_sent bytes_received)
+  @count_fields ~w(messages_sent messages_received bytes_sent bytes_received
+                   messages_recording_skipped)
 
   @impl true
   def default_field, do: "url"
@@ -126,7 +147,7 @@ defmodule ReactiveProxy.Search.Fields.WebSocketSession do
     do: FieldOps.apply_string_field(query, :upstream_url, operator, value, negate)
 
   def apply_condition(query, field, operator, value, negate)
-      when field in ["upstream_host", "client_ip"],
+      when field in ["upstream_host", "client_ip", "recording_stopped_reason", "instance_id"],
       do:
         FieldOps.apply_string_field(
           query,
@@ -151,8 +172,16 @@ defmodule ReactiveProxy.Search.Fields.WebSocketSession do
   def apply_condition(query, "close_code", operator, value, negate),
     do: apply_nullable_integer(query, :close_code, operator, value, negate)
 
-  def apply_condition(query, "upstream_port", operator, value, negate),
-    do: FieldOps.apply_numeric_field(query, :upstream_port, operator, value, negate)
+  def apply_condition(query, field, operator, value, negate)
+      when field in ["upstream_port", "client_port"],
+      do:
+        FieldOps.apply_numeric_field(
+          query,
+          String.to_existing_atom(field),
+          operator,
+          value,
+          negate
+        )
 
   def apply_condition(query, field, operator, value, _negate) when field in @count_fields,
     do: FieldOps.apply_numeric_comparison(query, String.to_existing_atom(field), operator, value)
