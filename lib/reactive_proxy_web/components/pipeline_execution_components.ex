@@ -3056,6 +3056,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     """
   end
 
+  # A Transform step's skipped body actions, as its body phase words them.
+  defp render_step_summary("skipped", skipped) when is_list(skipped),
+    do: render_step_summary("skipped", body_summary_value("skipped", skipped))
+
   defp render_step_summary(key, value) do
     assigns = %{key: key, value: if(is_binary(value), do: value, else: inspect(value))}
 
