@@ -13,6 +13,8 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
   """
 
   use ReactiveProxyWeb.ConnCase, async: false
+  require Ash.Query
+
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
   import ReactiveProxy.PipelineFactory
@@ -444,8 +446,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
       {:ok, view, _html} = live(conn, "/pipelines/#{ctx.enabled_pipeline.id}/edit")
       view |> element("button[phx-click='toggle_history']") |> render_click()
 
+      # This pipeline's versions only: the tenant has two pipelines, and a
+      # version of the other one is not in this page's history.
       [version | _] =
-        Ash.read!(Pipeline.Version, tenant: tenant.id, authorize?: false)
+        Pipeline.Version
+        |> Ash.Query.filter(version_source_id == ^ctx.enabled_pipeline.id)
+        |> Ash.read!(tenant: tenant.id, authorize?: false)
 
       view
       |> element("[phx-click='toggle_expand'][phx-value-version-id='#{version.id}']")
