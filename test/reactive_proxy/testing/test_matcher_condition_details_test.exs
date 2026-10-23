@@ -557,6 +557,27 @@ defmodule ReactiveProxy.Testing.TestMatcherConditionDetailsTest do
       assert details[:expected] == "/api/v1"
       assert details[:actual] == "/api/v2/users"
     end
+
+    test "equals_with_query shows the query string as the request sent it" do
+      condition = %{
+        "type" => "path",
+        "operator" => "equals_with_query",
+        "pattern" => "/api/users?page=2"
+      }
+
+      # The params map sorts as b, page; the request sent page, b.
+      request = %{
+        method: "GET",
+        path: "/api/users",
+        query_string: "page=1&b=x%20y",
+        query_params: %{"page" => "1", "b" => "x y"}
+      }
+
+      assert {:no_match, details} =
+               TestMatcher.evaluate_condition_with_details(condition, request)
+
+      assert details[:actual] == "/api/users?page=1&b=x%20y"
+    end
   end
 
   describe "evaluate_condition_with_details/2 - Request body text conditions" do
