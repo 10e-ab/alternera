@@ -149,6 +149,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       |> assign(:current_uri, current_uri)
       |> assign(:selected_pipeline, nil)
       |> assign(:show_editor, false)
+      |> assign(:editor_new_draft, nil)
       |> assign(:editor_dirty, false)
       |> assign(:editor_close_warning, false)
       |> assign(:editor_watching, false)
@@ -1713,6 +1714,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
       socket
       |> notify_success(message)
       |> assign(:show_editor, false)
+      |> assign(:editor_new_draft, nil)
       |> assign(:editor_dirty, false)
       |> assign(:editor_close_warning, false)
       |> assign(:selected_pipeline, nil)
@@ -1731,6 +1733,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
      socket
      |> notify_success(message)
      |> assign(:show_editor, false)
+     |> assign(:editor_new_draft, nil)
      |> assign(:editor_dirty, false)
      |> assign(:editor_close_warning, false)
      |> assign(:selected_pipeline, nil)
@@ -3979,6 +3982,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   defp close_editor(socket) do
     socket
     |> assign(:show_editor, false)
+    |> assign(:editor_new_draft, nil)
     |> assign(:editor_dirty, false)
     |> assign(:editor_close_warning, false)
     |> assign(:selected_pipeline, nil)
