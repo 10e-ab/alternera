@@ -207,6 +207,8 @@ defmodule ReactiveProxy.Observatory.TestRun do
       accept [:raw_output]
       require_atomic? false
 
+      change {ReactiveProxy.Observatory.Changes.RepairText, fields: [:raw_output]}
+
       change set_attribute(:status, :failed)
       change set_attribute(:finished_at, &DateTime.utc_now/0)
 
@@ -233,6 +235,9 @@ defmodule ReactiveProxy.Observatory.TestRun do
             # interruption is the accurate story
             String.contains?(raw_output, "server restart") ->
               "Interrupted by server restart"
+
+            String.contains?(raw_output, "after its parent run") ->
+              "Orphaned: still running after its parent run finished"
 
             String.contains?(raw_output, "stuck in running") ->
               "Timed out (stuck in running)"
@@ -301,6 +306,11 @@ defmodule ReactiveProxy.Observatory.TestRun do
         # completion (see moduledoc); callers MUST pass the full map.
         :config
       ]
+
+      # Runner output is arbitrary bytes; a byte Postgres refuses must not
+      # fail the write and strand the run at :running.
+      change {ReactiveProxy.Observatory.Changes.RepairText,
+              fields: [:raw_output, :failure_summary]}
 
       # A cancelled run STAYS cancelled. The worker that was executing it may
       # still complete normally — it unwinds, reads whatever the runner left

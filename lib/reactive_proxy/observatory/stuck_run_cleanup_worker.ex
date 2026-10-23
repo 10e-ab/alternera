@@ -5,6 +5,11 @@ defmodule ReactiveProxy.Observatory.StuckRunCleanupWorker do
   Runs every 5 minutes via cron. Marks as failed:
   - Runs in :pending for more than 5 minutes, unless they are QUEUED
   - Runs in :running for more than 130 minutes
+  - Sub-runs of a load batch still :running more than 5 minutes after their
+    parent finished. The batch completes its parent only after every sub-run
+    has returned, so such a row is one whose completion was lost; left alone
+    it holds `TestRun.has_active_run?/2`, and with it every later run, until
+    the 130-minute timeout.
 
   ⚠️ The queued exemption is load-bearing. Only one Observatory run executes at
   a time, so a run triggered behind a long one legitimately sits `:pending` for
@@ -35,6 +40,10 @@ defmodule ReactiveProxy.Observatory.StuckRunCleanupWorker do
   # that is still going at 130 is stuck, and TestWorker's 120-minute port
   # timeout has already killed its process by then.
   @running_timeout_minutes 130
+  # Grace after a parent finishes before its still-running sub-run counts as
+  # orphaned: an abort cancels the parent first and kills the sub-run's
+  # process a moment later.
+  @orphan_grace_minutes 5
 
   @impl Oban.Worker
   def perform(%Oban.Job{}) do
@@ -56,42 +65,11 @@ defmodule ReactiveProxy.Observatory.StuckRunCleanupWorker do
              (status == :running and started_at < ^running_cutoff)
          )
          |> Ash.read(actor: actor) do
-      {:ok, []} ->
-        :ok
-
-      {:ok, candidates} ->
-        waiting_for_a_slot? = run_executing?(actor)
-        stuck_runs = Enum.reject(candidates, &queued?(&1, waiting_for_a_slot?))
-
-        Logger.warning(
-          "Observatory StuckRunCleanupWorker: found #{length(stuck_runs)} stuck run(s)" <>
-            queued_note(length(candidates) - length(stuck_runs))
-        )
-
-        Enum.each(stuck_runs, fn run ->
-          reason =
-            "Marked as failed by periodic cleanup (stuck in #{run.status} for too long)"
-
-          # Only clean up live output for runs that were actually streaming
-          if run.status == :running, do: LiveOutput.finish_run(run.id)
-
-          case TestRun.fail_stuck(run.id, %{raw_output: reason}, actor: actor) do
-            {:ok, _} ->
-              Logger.info(
-                "Observatory StuckRunCleanupWorker: marked run #{run.id} (#{run.type}/#{run.status}) as failed"
-              )
-
-              cancel_pending_jobs_for_run(run.id)
-              TestRun.broadcast_run_completed(run.id)
-
-            {:error, error} ->
-              Logger.error(
-                "Observatory StuckRunCleanupWorker: failed to mark run #{run.id} as failed: #{inspect(error)}"
-              )
-          end
-        end)
-
-        :ok
+      {:ok, timed_out} ->
+        orphans = orphaned_sub_runs(actor, now)
+        candidates = Enum.uniq_by(timed_out ++ Map.keys(orphans), & &1.id)
+        orphan_parents = Map.new(orphans, fn {run, parent_id} -> {run.id, parent_id} end)
+        fail_runs(candidates, orphan_parents, actor)
 
       {:error, error} ->
         Logger.error(
@@ -101,6 +79,96 @@ defmodule ReactiveProxy.Observatory.StuckRunCleanupWorker do
         {:error, error}
     end
   end
+
+  defp fail_runs([], _orphan_parents, _actor), do: :ok
+
+  defp fail_runs(candidates, orphan_parents, actor) do
+    waiting_for_a_slot? = run_executing?(actor)
+    stuck_runs = Enum.reject(candidates, &queued?(&1, waiting_for_a_slot?))
+
+    Logger.warning(
+      "Observatory StuckRunCleanupWorker: found #{length(stuck_runs)} stuck run(s)" <>
+        queued_note(length(candidates) - length(stuck_runs))
+    )
+
+    Enum.each(stuck_runs, fn run ->
+      reason = failure_reason(run, Map.get(orphan_parents, run.id))
+
+      # Only clean up live output for runs that were actually streaming
+      if run.status == :running, do: LiveOutput.finish_run(run.id)
+
+      case TestRun.fail_stuck(run.id, %{raw_output: reason}, actor: actor) do
+        {:ok, _} ->
+          Logger.info(
+            "Observatory StuckRunCleanupWorker: marked run #{run.id} (#{run.type}/#{run.status}) as failed"
+          )
+
+          cancel_pending_jobs_for_run(run.id)
+          TestRun.broadcast_run_completed(run.id)
+
+        {:error, error} ->
+          Logger.error(
+            "Observatory StuckRunCleanupWorker: failed to mark run #{run.id} as failed: #{inspect(error)}"
+          )
+      end
+    end)
+
+    :ok
+  end
+
+  # `TestRun.fail_stuck` derives the failure summary from these phrases
+  # ("stuck in …", "after its parent run"); keep the two in step.
+  defp failure_reason(run, nil),
+    do: "Marked as failed by periodic cleanup (stuck in #{run.status} for too long)"
+
+  defp failure_reason(_run, parent_id),
+    do:
+      "Marked as failed by periodic cleanup (still running after its parent run " <>
+        "#{parent_id} finished)"
+
+  # Running sub-runs whose parent (`config["parent_run_id"]`) finished more
+  # than @orphan_grace_minutes ago, as %{run => parent_id}.
+  defp orphaned_sub_runs(actor, now) do
+    cutoff = DateTime.add(now, -@orphan_grace_minutes, :minute)
+
+    # Only the columns the sweep and fail_runs/3 use: a running row's
+    # raw_output can be large, and this runs every five minutes.
+    with {:ok, running} <-
+           TestRun
+           |> Ash.Query.filter(status == :running)
+           |> Ash.Query.select([:id, :status, :type, :config])
+           |> Ash.read(actor: actor),
+         sub_runs = Enum.filter(running, &parent_id/1),
+         parent_ids = sub_runs |> Enum.map(&parent_id/1) |> Enum.uniq(),
+         {:ok, finished_parents} <- finished_parents(parent_ids, cutoff, actor) do
+      finished = MapSet.new(finished_parents, & &1.id)
+
+      for run <- sub_runs, MapSet.member?(finished, parent_id(run)), into: %{} do
+        {run, parent_id(run)}
+      end
+    else
+      {:error, error} ->
+        Logger.error(
+          "Observatory StuckRunCleanupWorker: failed to query orphaned sub-runs: " <>
+            inspect(error)
+        )
+
+        %{}
+    end
+  end
+
+  defp finished_parents([], _cutoff, _actor), do: {:ok, []}
+
+  defp finished_parents(parent_ids, cutoff, actor) do
+    TestRun
+    |> Ash.Query.filter(
+      id in ^parent_ids and status not in [:pending, :running] and finished_at < ^cutoff
+    )
+    |> Ash.read(actor: actor)
+  end
+
+  defp parent_id(%TestRun{config: %{"parent_run_id" => id}}) when is_binary(id), do: id
+  defp parent_id(%TestRun{}), do: nil
 
   # Cancels the not-yet-executing jobs belonging to a run we just failed.
   #

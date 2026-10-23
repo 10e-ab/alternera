@@ -79,7 +79,7 @@ defmodule ReactiveProxy.Observatory.PullWorker do
         {:error, {:unknown_test_type, test_type}}
 
       TestRun.has_active_run?(type_atom) ->
-        Logger.info("Observatory PullWorker: skipping #{test_type} - already has an active run")
+        log_skip(trigger, test_type)
         :ok
 
       true ->
@@ -100,6 +100,37 @@ defmodule ReactiveProxy.Observatory.PullWorker do
             Logger.error("Observatory PullWorker: cannot resolve target: #{inspect(reason)}")
             {:error, reason}
         end
+    end
+  end
+
+  # A scheduled tick that finds a run active is routine. A MANUAL trigger
+  # dropped here is not: no row is created, so to the operator the click did
+  # nothing. Say so loudly, and name the run holding the slot — a row left
+  # :running by a lost completion once blocked every trigger this way for
+  # two hours.
+  defp log_skip(:scheduled, test_type) do
+    Logger.info("Observatory PullWorker: skipping #{test_type} - already has an active run")
+  end
+
+  defp log_skip(:manual, test_type) do
+    Logger.warning(
+      "Observatory PullWorker: dropped a manual #{test_type} trigger - an active " <>
+        "#{test_type} run holds the slot: #{active_run_ids(test_type)}"
+    )
+  end
+
+  defp active_run_ids(test_type) do
+    type_atom = parse_test_type(test_type)
+
+    case TestRun
+         |> Ash.Query.filter(type == ^type_atom and status in [:pending, :running])
+         |> Ash.read(actor: ReactiveProxy.SystemActor.new()) do
+      {:ok, runs} ->
+        Enum.map_join(runs, ", ", &"#{&1.id} (#{&1.status}, started #{&1.started_at})")
+
+      {:error, error} ->
+        Logger.error("Observatory PullWorker: failed to list active runs: #{inspect(error)}")
+        "unknown"
     end
   end
 
