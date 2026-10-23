@@ -175,5 +175,67 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorEtsTest do
       assert live.intentional.connections > 0
       assert frozen.intentional.connections == 0
     end
+
+    # Bytes used to be kept per type only, then split across the minute's
+    # hosts by connection count: a host with one small tunnel was given half
+    # of a neighbour's large transfer.
+    test "get_all_hosts/2 gives each host its own bytes" do
+      tenant_id = Ecto.UUID.generate()
+
+      record_tunnel(tenant_id, "big.example.test", 9000, 90_000)
+      record_tunnel(tenant_id, "small.example.test", 100, 1000)
+
+      hosts = hosts_by_name(tenant_id)
+
+      assert {hosts["big.example.test"].bytes_sent, hosts["big.example.test"].bytes_received} ==
+               {9000, 90_000}
+
+      assert {hosts["small.example.test"].bytes_sent, hosts["small.example.test"].bytes_received} ==
+               {100, 1000}
+    end
+
+    # An entry written before bytes were counted per host survives a code
+    # reload in ETS; it keeps the share it would have been stored with.
+    test "a count-only host entry gets the type's bytes split by count" do
+      tenant_id = Ecto.UUID.generate()
+
+      # One record, so one minute's entry, rewritten in the old shape.
+      record_tunnel(tenant_id, "a.example.test", 0, 0)
+
+      [{key, stats}] =
+        :ets.tab2list(:passthrough_stats)
+        |> Enum.filter(fn {{tid, _period}, _stats} -> tid == tenant_id end)
+
+      legacy = %{
+        connections: 2,
+        bytes_sent: 400,
+        bytes_received: 4000,
+        hosts: %{"a.example.test" => 1, "b.example.test" => %{count: 1, reasons: %{}}}
+      }
+
+      :ets.insert(:passthrough_stats, {key, %{stats | intentional: legacy}})
+
+      hosts = hosts_by_name(tenant_id)
+
+      assert hosts["a.example.test"].bytes_sent == 200
+      assert hosts["b.example.test"].bytes_received == 2000
+    end
+  end
+
+  defp record_tunnel(tenant_id, host, bytes_sent, bytes_received) do
+    PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+      type: :https_passthrough,
+      host: host,
+      bytes_sent: bytes_sent,
+      bytes_received: bytes_received
+    })
+
+    # A call after the cast: the record is in before the read.
+    PassthroughStatsCollector.get_current_stats(tenant_id)
+  end
+
+  defp hosts_by_name(tenant_id) do
+    PassthroughStatsCollector.get_all_hosts(tenant_id, time_range: 60).hosts
+    |> Map.new(&{&1.host, &1})
   end
 end

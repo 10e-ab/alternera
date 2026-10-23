@@ -256,10 +256,13 @@ The table below lists hosts with **Last Accessed**, **Host** (with a
 badge per type seen: **HTTPS** green, **HTTP** blue, **Fallback**
 yellow), **Type**, **Connections**, **Requests**, **Traffic** and, on a
 wide window, **Fallbacks** (the host's fallback share, yellow, amber
-from 5 % and red from 10 %). **Last Accessed**, **Host** and
-**Connections** sort the table, most connections first by default, and
-it pages 20 hosts at a time with numbered pages and "Showing X to Y of Z
-hosts". The sort is kept in the URL with the filters and the page.
+from 5 % and red from 10 %). **Traffic** is the host's bytes over the
+selected time range, ↑ from the client towards the host and ↓ back from
+it; a tunnel is not decrypted, so these are raw TLS bytes, handshake
+included, and a tunnel's bytes count once it closes. **Last Accessed**,
+**Host** and **Connections** sort the table, most connections first by
+default, and it pages 20 hosts at a time with numbered pages and
+"Showing X to Y of Z hosts". The sort is kept in the URL with the filters and the page.
 Filters: **Host**, **Type** (**HTTPS**, **HTTP**, **Fallback**; a host
 seen with several types matches any of them) and **Reason** (**Rate
 Limited**, **Normal**); **Clear** is enabled by any of them.
