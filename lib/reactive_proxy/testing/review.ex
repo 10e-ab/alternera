@@ -612,21 +612,21 @@ defmodule ReactiveProxy.Testing.Review do
   def dismissed_candidates(test_id, opts) do
     swept = CandidateSweeper.dismissed_reason()
 
-    query =
-      TestUpdateCandidate
-      |> Ash.Query.filter(test_id == ^test_id and not is_nil(dismissed_at) and is_nil(applied_at))
-      |> Ash.Query.sort(dismissed_at: :desc)
-      |> Ash.Query.limit(@dismissed_limit)
-
+    # Everything is filtered in the query, before the limit, so dismissals
+    # against earlier versions of the mock cannot push a current one out.
     with {:ok, test} <- Ash.get(Test, test_id, ash_opts(opts)),
-         {:ok, candidates} <- Ash.read(query, ash_opts(opts)) do
-      digest = DismissedChanges.mock_digest(test)
-
-      {:ok,
-       Enum.filter(candidates, fn candidate ->
-         candidate.dismissed_reason != swept and
-           get_in(candidate.diff_summary || %{}, ["fingerprint", "mock"]) == digest
-       end)}
+         digest = DismissedChanges.mock_digest(test),
+         {:ok, candidates} <-
+           TestUpdateCandidate
+           |> Ash.Query.filter(
+             test_id == ^test_id and not is_nil(dismissed_at) and is_nil(applied_at) and
+               (is_nil(dismissed_reason) or dismissed_reason != ^swept) and
+               fragment("(? -> 'fingerprint' ->> 'mock') = ?", diff_summary, ^digest)
+           )
+           |> Ash.Query.sort(dismissed_at: :desc)
+           |> Ash.Query.limit(@dismissed_limit)
+           |> Ash.read(ash_opts(opts)) do
+      {:ok, candidates}
     else
       {:error, error} ->
         Logger.error(

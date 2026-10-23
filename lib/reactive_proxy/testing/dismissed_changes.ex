@@ -51,8 +51,7 @@ defmodule ReactiveProxy.Testing.DismissedChanges do
   alias ReactiveProxy.Repo
   alias ReactiveProxy.Testing.{BodyPaths, CandidateSweeper, TestUpdateCandidate}
 
-  # Newest dismissals only; an older one is almost always against a mock that
-  # has changed since, so it could not cover anything anyway.
+  # Newest dismissals against the current mock only.
   @load_limit 200
 
   # How far a finding's share may grow before a dismissal stops covering it.
@@ -68,17 +67,17 @@ defmodule ReactiveProxy.Testing.DismissedChanges do
   of a mock body goes to a freshly named file, so the
   path changes exactly when the bytes do (see `Test`'s body-file storage).
   """
-  @spec mock_digest(map()) :: non_neg_integer()
+  @spec mock_digest(map()) :: String.t()
   def mock_digest(test) do
     body =
       cond do
-        is_binary(test.response_text_body) -> test.response_text_body
-        is_binary(test.response_binary_body) -> test.response_binary_body
-        is_binary(test.response_body_file_path) -> {:file, test.response_body_file_path}
+        is_binary(test.response_text_body) -> ["bytes", sha256(test.response_text_body)]
+        is_binary(test.response_binary_body) -> ["bytes", sha256(test.response_binary_body)]
+        is_binary(test.response_body_file_path) -> ["file", test.response_body_file_path]
         true -> nil
       end
 
-    :erlang.phash2({test.status_code, body, test.response_headers}, 4_294_967_296)
+    hash([test.status_code, body, test.response_headers])
   end
 
   @doc """
@@ -88,7 +87,7 @@ defmodule ReactiveProxy.Testing.DismissedChanges do
   `nil` when the bodies were not comparable as JSON; `exchange_json` is the
   decoded exchange body and `volatile` the run's live-vs-live volatile paths.
   """
-  @spec exchange_fingerprint(non_neg_integer(), map() | nil, term(), [String.t()], map()) ::
+  @spec exchange_fingerprint(String.t(), map() | nil, term(), [String.t()], map()) ::
           map()
   def exchange_fingerprint(digest, differing, exchange_json, volatile, diff_result) do
     body =
@@ -121,7 +120,7 @@ defmodule ReactiveProxy.Testing.DismissedChanges do
   Fingerprint of a status finding. `drifted` is `[{status, count}]`, `total`
   the matching traffic it was counted against.
   """
-  @spec status_fingerprint(non_neg_integer(), [{integer(), pos_integer()}], non_neg_integer()) ::
+  @spec status_fingerprint(String.t(), [{integer(), pos_integer()}], non_neg_integer()) ::
           map()
   def status_fingerprint(digest, drifted, total) do
     drifted_count = drifted |> Enum.map(&elem(&1, 1)) |> Enum.sum()
@@ -138,7 +137,7 @@ defmodule ReactiveProxy.Testing.DismissedChanges do
   Fingerprint of a body-drift finding: `added` and `removed` as returned by
   `BodyPaths.drifted_paths/2`, `observed` its per-path denominators.
   """
-  @spec drift_fingerprint(non_neg_integer(), map(), map(), map()) :: map()
+  @spec drift_fingerprint(String.t(), map(), map(), map()) :: map()
   def drift_fingerprint(digest, added, removed, observed) do
     %{
       "kind" => "body_drift",
@@ -150,12 +149,15 @@ defmodule ReactiveProxy.Testing.DismissedChanges do
   end
 
   @doc """
-  The fingerprints of the test's operator-dismissed candidates, newest first.
-  A failing query is logged and read as "nothing dismissed": the cost is one
-  repeated suggestion, not a lost one.
+  The fingerprints of the test's operator-dismissed candidates against the
+  mock with `digest`, newest first. The digest is matched in the query, before
+  the limit: dismissals against earlier versions of the mock cover nothing and
+  must not crowd the ones that do out of the window. A failing query is logged
+  and read as "nothing dismissed": the cost is one repeated suggestion, not a
+  lost one.
   """
-  @spec load(Ecto.UUID.t(), Ecto.UUID.t()) :: [map()]
-  def load(test_id, tenant_id) do
+  @spec load(Ecto.UUID.t(), Ecto.UUID.t(), String.t()) :: [map()]
+  def load(test_id, tenant_id, digest) do
     swept = CandidateSweeper.dismissed_reason()
 
     Repo.all(
@@ -164,7 +166,7 @@ defmodule ReactiveProxy.Testing.DismissedChanges do
           c.test_id == ^test_id and c.tenant_id == ^tenant_id and
             not is_nil(c.dismissed_at) and
             (is_nil(c.dismissed_reason) or c.dismissed_reason != ^swept) and
-            fragment("? \\? 'fingerprint'", c.diff_summary),
+            fragment("(? -> 'fingerprint' ->> 'mock') = ?", c.diff_summary, ^digest),
         order_by: [desc: c.dismissed_at],
         limit: @load_limit,
         select: fragment("? -> 'fingerprint'", c.diff_summary)
@@ -265,12 +267,30 @@ defmodule ReactiveProxy.Testing.DismissedChanges do
   defp header_values(_), do: %{}
 
   # `ResponseDiffer.diff_headers/2` entries; atom keys fresh from the differ.
-  defp new_header_value(%{change: "removed"}), do: :removed
+  defp new_header_value(%{change: "removed"}), do: %{"removed" => true}
   defp new_header_value(%{change: "added", value: value}), do: value
   defp new_header_value(%{new: value}), do: value
   defp new_header_value(other), do: other
 
-  defp hash(value), do: :erlang.phash2(value, 4_294_967_296)
+  # 128 bits of SHA-256 over a canonical JSON form. A collision here is
+  # silent - a new value would read as one already dismissed - so this is no
+  # 32-bit `phash2`; and it is JSON rather than `term_to_binary/2`, whose
+  # encoding OTP only keeps stable within a release, so stored fingerprints
+  # survive an upgrade.
+  defp hash(term), do: term |> canonical() |> Jason.encode!() |> sha256()
+
+  defp sha256(bytes),
+    do: :sha256 |> :crypto.hash(bytes) |> binary_part(0, 16) |> Base.encode16(case: :lower)
+
+  # Map keys sorted, so equal maps encode equally; wrapped so a map never
+  # encodes like the list of its pairs.
+  defp canonical(map) when is_map(map) do
+    pairs = map |> Enum.map(fn {k, v} -> [to_string(k), canonical(v)] end) |> Enum.sort()
+    %{"{}" => pairs}
+  end
+
+  defp canonical(list) when is_list(list), do: Enum.map(list, &canonical/1)
+  defp canonical(other), do: other
 
   # String keys: the fingerprint is compared against copies read back from
   # JSONB, where `ResponseDiffer`'s atom keys have become strings.

@@ -1393,6 +1393,47 @@ defmodule ReactiveProxy.Workers.TestStalenessCheckerTest do
       assert {:ok, %{candidates_created: 0}} = check(tenant, mock)
     end
 
+    test "dismissals against an earlier mock never crowd a current one out", %{
+      tenant: tenant,
+      opts: opts
+    } do
+      {mock, candidate, changed} = dismissed_change(tenant, opts)
+
+      # More newer dismissals against an older version of the mock than either
+      # reader's limit (200) takes.
+      stale = %{"kind" => "exchange", "mock" => "an-earlier-mock", "paths" => []}
+
+      Ash.bulk_create!(
+        for _ <- 1..201 do
+          %{
+            tenant_id: tenant.id,
+            test_id: mock.id,
+            exchange_id: Uniq.UUID.uuid7(),
+            similarity_score: 0.9,
+            diff_summary: %{"fingerprint" => stale},
+            detected_at: DateTime.utc_now()
+          }
+        end,
+        TestUpdateCandidate,
+        :create,
+        tenant: tenant.id,
+        authorize?: false,
+        return_records?: true
+      ).records
+      |> Enum.each(
+        &TestUpdateCandidate.dismiss_update!(&1, %{dismissed_reason: "User dismissed"},
+          tenant: tenant.id,
+          authorize?: false
+        )
+      )
+
+      assert {:ok, [listed]} = Review.dismissed_candidates(mock.id, opts)
+      assert listed.id == candidate.id
+
+      create_exchange(tenant, %{response_text_body: changed, requested_at: DateTime.utc_now()})
+      assert {:ok, %{candidates_created: 0, hidden_by_dismissal: 1}} = check(tenant, mock)
+    end
+
     test "a candidate that is not dismissed cannot be restored", %{tenant: tenant, opts: opts} do
       {_mock, candidate, _changed} = dismissed_change(tenant, opts)
 

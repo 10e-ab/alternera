@@ -544,10 +544,8 @@ defmodule ReactiveProxy.Workers.TestStalenessChecker do
 
     # What the operator already said no to, against this exact mock. A change
     # it covers is not offered again from the next exchange that carries it.
-    memory = %{
-      digest: DismissedChanges.mock_digest(test),
-      dismissed: DismissedChanges.load(test.id, tenant_id)
-    }
+    digest = DismissedChanges.mock_digest(test)
+    memory = %{digest: digest, dismissed: DismissedChanges.load(test.id, tenant_id, digest)}
 
     # The status question comes first and stands on its own. Until it is
     # answered, the exchanges carrying the other status contribute no body or

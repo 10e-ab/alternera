@@ -88,6 +88,14 @@ defmodule ReactiveProxy.Testing.DismissedChangesTest do
       refute DismissedChanges.covered?(exchange_fp(%{}, [], [], changed.("3")), dismissed)
     end
 
+    test "a removed header is not the same as a header whose value is \"removed\"" do
+      removed = %{"X-Mode" => %{change: "removed", value: "on"}}
+      literal = %{"X-Mode" => %{change: "changed", old: "on", new: "removed"}}
+      dismissed = [stored(exchange_fp(%{}, [], [], removed))]
+
+      refute DismissedChanges.covered?(exchange_fp(%{}, [], [], literal), dismissed)
+    end
+
     test "a dismissal against another mock covers nothing" do
       dismissed = [stored(exchange_fp(%{"v" => 2}, ["$.v"], [], %{}, 1))]
       refute DismissedChanges.covered?(exchange_fp(%{"v" => 2}, ["$.v"], [], %{}, 2), dismissed)
