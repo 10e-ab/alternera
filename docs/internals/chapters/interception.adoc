@@ -2748,8 +2748,9 @@ tables outlive the processes that write them:
 * `:pipeline_store_by_store` and `:pipeline_store_by_tenant` (ordered
   sets) index the rows by `{tenant_id, store_ref, seq}` and
   `{tenant_id, seq}`, oldest first.
-* `:pipeline_store_stats` (set) counts entries, bytes, disk bytes,
-  evictions, hits, misses and bypasses per store and per tenant.
+* `:pipeline_store_stats` (set) counts entries, bytes, disk bytes and
+  evictions per store and per tenant (the Stores tab's totals), and hits,
+  misses and bypasses per store.
 
 *Reads* run in the caller's process: one ETS lookup, with the expiry
 checked inline, so an entry is absent from the moment it expires. A read
@@ -3454,7 +3455,7 @@ first, or, for an XML `fail_closed_type`, OData Atom 4.0's `<error>` in
 the namespace `http://docs.oasis-open.org/odata/ns/metadata`, built by
 hand with `ProxyHelpers.escape_xml/1`; the headers are `Content-Type` and
 `Content-Language: en`. `code` is the error's type. `message` is the
-error's own when a Fail step raised it (`error.step["plugin"] == "fail"`)
+error's own when it was raised on purpose (`error.on_purpose`, see below)
 or the level is `:pipeline` or `:full`, else `sentence/2`'s fixed sentence
 for the type (a guard test fails when a type in `Runner.Error.types/0`
 has none; any other slug gets "The pipeline failed."). `target` is the
@@ -3476,11 +3477,20 @@ is not text is written with `inspect/1`, and the XML form drops the
 control characters XML 1.0 does not allow. No other byte of the
 upstream's body, and no header, reaches the answer.
 
-`ErrorAnswer.status/1` is a Fail step's `status` (unless it is 1xx, 204,
-205 or 304, which cannot carry the answer's body), an `http_status`
-error's when it is 400..499, a `body_too_large` error's 413 or 502, and
-502 otherwise; another step's status (a Validate's 400, a Request step's
-504 on its own timeout) stays in the execution record.
+`ErrorAnswer.status/1` is the `status` of an error raised on purpose
+(unless it is 1xx, 204, 205 or 304, which cannot carry the answer's
+body), an `http_status` error's when it is 400..499, a `body_too_large`
+error's 413 or 502, and 502 otherwise; another step's status (a
+Validate's 400, a Request step's 504 on its own timeout) stays in the
+execution record.
+
+An error is raised on purpose when the pipeline's author raised it: a
+Fail step returns its error with `on_purpose: true` in the extras map,
+and `Plugins.Script` returns a script's `fail(...)` (`{:script_fail, …}`)
+the same way; `Runner.plugin_error/5` sets `Runner.Error`'s `on_purpose`
+from it. Lua's own `error(...)` and every other script fault stay
+`script_error` without it, so their text never reaches the client at
+`:none`. The flag is not recorded: the step's plugin and type say it.
 
 `LocalAnswer.fail_closed_type/2` chooses the content type, and `Runner`
 puts it on every error stop as `fail_closed_type`: the failing message's

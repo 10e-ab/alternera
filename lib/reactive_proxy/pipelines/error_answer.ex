@@ -11,8 +11,10 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
                                 "innererror": {"code": "ODP_RESOURCE_NOTFOUND",
                                                "status": 404}}}}
 
-  * `code` is the error's type. `message` is a Fail step's own message at
-    every level; for any other error it is a fixed sentence per type at
+  * `code` is the error's type. `message` is the own message of an error
+    raised on purpose (a Fail step, a script's `fail(...)`:
+    `Runner.Error`'s `on_purpose`) at every level; for any other error it
+    is a fixed sentence per type at
     `:none` (`sentence/2`) and the error's own message at `:pipeline` and
     `:full`. `target` is the Fail step's `error_target`, when it resolved
     to text, and never names a pipeline, a step or a URL.
@@ -88,8 +90,8 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
   end
 
   @doc """
-  The answer's status: a Fail step's `status` when it sets one that can
-  carry the answer's body (not 1xx, 204, 205 or 304); for
+  The answer's status: the `status` a Fail step or a script's `fail(...)`
+  sets, when it can carry the answer's body (not 1xx, 204, 205 or 304); for
   `http_status`, an upstream 4xx as it is and anything else 502; for
   `body_too_large`, 413 for a request body and 502 for a response body;
   502 otherwise.
@@ -97,7 +99,7 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
   @spec status(Error.t()) :: 100..599
   def status(%Error{status: status} = error) when is_integer(status) do
     cond do
-      fail_step?(error) and status in 200..599 and status not in [204, 205, 304] -> status
+      on_purpose?(error) and status in 200..599 and status not in [204, 205, 304] -> status
       error.type == "http_status" and status in 400..499 -> status
       error.type == "body_too_large" and status in [413, 502] -> status
       true -> 502
@@ -231,7 +233,7 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
   defp message(%Error{} = error, level) do
     text =
       cond do
-        fail_step?(error) -> error.message
+        on_purpose?(error) -> error.message
         level != :none -> error.message
         true -> sentence(error.type, error.status) || "The pipeline failed."
       end
@@ -239,8 +241,10 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswer do
     cut(text, @max_message_bytes)
   end
 
-  defp fail_step?(%Error{step: %{"plugin" => "fail"}}), do: true
-  defp fail_step?(_error), do: false
+  # Raised by the pipeline's author (a Fail step, a script's `fail(...)`):
+  # its message and status are the client's.
+  defp on_purpose?(%Error{on_purpose: true}), do: true
+  defp on_purpose?(_error), do: false
 
   # ── the upstream's level ──────────────────────────────────────────────
 

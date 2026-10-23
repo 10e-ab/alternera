@@ -157,17 +157,25 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswerTest do
 
   describe "status/1" do
     test "a Fail step's status" do
-      error = Error.new("bad_request", "q is required", status: 400, step: %{"plugin" => "fail"})
+      error =
+        Error.new("bad_request", "q is required",
+          status: 400,
+          on_purpose: true,
+          step: %{"plugin" => "fail"}
+        )
+
       assert ErrorAnswer.status(error) == 400
     end
 
     test "a Fail step's status that cannot carry a body is 502" do
       for status <- [100, 101, 199, 204, 205, 304] do
-        error = Error.new("x", "m", status: status, step: %{"plugin" => "fail"})
+        error = Error.new("x", "m", status: status, on_purpose: true, step: %{"plugin" => "fail"})
         assert ErrorAnswer.status(error) == 502
       end
 
-      assert ErrorAnswer.status(Error.new("x", "m", status: 200, step: %{"plugin" => "fail"})) ==
+      assert ErrorAnswer.status(
+               Error.new("x", "m", status: 200, on_purpose: true, step: %{"plugin" => "fail"})
+             ) ==
                200
     end
 
@@ -277,6 +285,7 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswerTest do
       error =
         Error.new("bad_request", "q is required",
           status: 400,
+          on_purpose: true,
           step: %{"id" => "f", "plugin" => "fail", "pipeline_name" => "p"}
         )
 
@@ -341,7 +350,9 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswerTest do
 
     test "text that is not valid UTF-8 is repaired, not a crash" do
       bad = "bad " <> <<0xFF, 0xFE>> <> " bytes"
-      error = Error.new("broken", bad, step: %{"plugin" => "fail", "id" => <<0xC3>>})
+
+      error =
+        Error.new("broken", bad, on_purpose: true, step: %{"plugin" => "fail", "id" => <<0xC3>>})
 
       for level <- ErrorAnswer.levels(), type <- ["application/json", "application/xml"] do
         body = ErrorAnswer.build(error, level, @id, type).body
@@ -381,7 +392,9 @@ defmodule ReactiveProxy.Pipelines.ErrorAnswerTest do
     end
 
     test "the XML form drops control characters XML does not allow" do
-      error = Error.new("broken", "a\u0001b\u001Fc\td", step: %{"plugin" => "fail"})
+      error =
+        Error.new("broken", "a\u0001b\u001Fc\td", on_purpose: true, step: %{"plugin" => "fail"})
+
       xml = body(error, :none, "application/xml")
 
       assert xml =~ "<message>abc\td</message>"

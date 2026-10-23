@@ -14,6 +14,11 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
     * `status` — the status the error asks the answer to have (set by a
       Fail step, or the status the proxy itself would have answered an
       upstream failure with), or nil.
+    * `on_purpose` — true when the pipeline's author raised the error: a
+      Fail step, or a script's `fail(type, message, status)`. Its message
+      was written for the client and its status asked for, so the error
+      answer passes both on (`Pipelines.ErrorAnswer`); nil otherwise. Not
+      recorded: the step's plugin and type already say it.
     * `target` — what in the request the error is about, as a Fail step's
       `error_target` resolved (`q`, a field's name), or nil; the OData
       `target` of the error answer (`Pipelines.ErrorAnswer`).
@@ -59,6 +64,7 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
             pipeline_id: nil,
             attempt: 1,
             status: nil,
+            on_purpose: nil,
             target: nil,
             outputs: nil,
             header_vars: nil,
@@ -76,6 +82,7 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
           pipeline_id: String.t() | nil,
           attempt: pos_integer(),
           status: 100..599 | nil,
+          on_purpose: true | nil,
           target: String.t() | nil,
           outputs: map() | nil,
           header_vars: map() | nil,
@@ -278,6 +285,7 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
       pipeline_id: Keyword.get(opts, :pipeline_id),
       attempt: Keyword.get(opts, :attempt, 1),
       status: Keyword.get(opts, :status),
+      on_purpose: if(Keyword.get(opts, :on_purpose) == true, do: true),
       target: Keyword.get(opts, :target),
       outputs: Keyword.get(opts, :outputs),
       header_vars: Keyword.get(opts, :header_vars),
@@ -352,11 +360,12 @@ defmodule ReactiveProxy.Pipelines.Runner.Error do
   end
 
   # `outbound_us` goes on the failed step's own summary (`Pipelines.Runner`),
-  # not on its error. `answer` follows from the rest and is not recorded.
+  # not on its error. `answer` and `on_purpose` follow from the rest and are
+  # not recorded.
   defp flat_summary(error) do
     error
     |> Map.from_struct()
-    |> Map.drop([:outbound_us, :answer])
+    |> Map.drop([:outbound_us, :answer, :on_purpose])
     |> Enum.reject(fn {_key, value} -> is_nil(value) end)
     |> Map.new()
   end

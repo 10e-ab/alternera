@@ -60,6 +60,14 @@ data). Every one of these error types can be caught by name in a
 the same moment leave it ten higher, and that of many puts with **Only
 if absent** exactly one succeeds: a simple lock.
 
+A lock entry is an entry like any other: when the store or the tenant is
+full, [eviction](#limits-and-eviction) can remove it before its lifetime
+ends, and the next put with **Only if absent** then succeeds while the
+first holder still believes it has the lock. Keep locks in a store of
+their own whose limits leave room for every lock you take, and give each
+lock a lifetime, so a holder that never deletes it does not keep it
+forever.
+
 In a preview, a dry run or a match test, put, update and delete do not
 write. They return what the write would have returned, and the step's
 record says `skipped: dry_run`. A get reads the store for real.
