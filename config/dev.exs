@@ -135,7 +135,11 @@ config :reactive_proxy, ReactiveProxyWeb.Endpoint,
     thousand_island_options: [shutdown_timeout: 5_000]
   ],
   check_origin: false,
-  code_reloader: true,
+  # CODE_RELOADER=false turns off code reloading, the live-reload socket and
+  # the other dev-only plugs in ReactiveProxyWeb.Endpoint. The demo
+  # environment (reactive-proxy-launch/demo-env) sets it: it mounts this
+  # checkout, and a recompile under the running demo shuts the app down.
+  code_reloader: System.get_env("CODE_RELOADER") != "false",
   debug_errors: true,
   # secret_key_base is set in config/runtime.exs: SECRET_KEY_BASE if set,
   # otherwise generated per checkout into .dev_secrets/. A literal here
