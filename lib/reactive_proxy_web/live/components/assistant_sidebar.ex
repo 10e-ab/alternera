@@ -746,7 +746,13 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
 
           <.form for={@form} id="assistant-form" phx-submit="assistant_send" class="space-y-2">
             <%!-- A plain textarea rather than <.input>: the input component's
-                 textarea has no padding and takes no class of its own. --%>
+                 textarea has no padding and takes no class of its own.
+                 phx-update="ignore": the form has no phx-change, so the server
+                 never holds what is typed, and a patch would put the empty
+                 value back whenever the box is not focused (a click on a
+                 permission card's button, a streamed answer). The
+                 AssistantInput hook owns the value: it keeps the draft across
+                 pages and clears it once a message is sent. --%>
             <textarea
               id="assistant-input"
               name={@form[:text].name}
@@ -755,6 +761,7 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
               autocomplete="off"
               aria-label="Message to the assistant"
               phx-hook="AssistantInput"
+              phx-update="ignore"
               class="block w-full min-h-[5rem] resize-y rounded-lg border border-zinc-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 text-sm leading-6 text-zinc-900 dark:text-zinc-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
             >{Phoenix.HTML.Form.normalize_value("textarea", @form[:text].value)}</textarea>
             <div class="flex items-center justify-end gap-2">
@@ -1124,10 +1131,26 @@ defmodule ReactiveProxyWeb.Components.AssistantSidebar do
       data-req={@card.req_id}
       class="rounded-md bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-amber-500 px-3 py-2 space-y-2"
     >
-      <div class="flex items-center gap-1.5 text-sm font-medium text-gray-900 dark:text-gray-100">
-        <.icon name="hero-hand-raised" class="w-4 h-4 text-amber-600 dark:text-amber-400" />
-        The assistant asks to use
-        <span id="assistant-permission-tool" class="font-mono">{@card.tool}</span>
+      <div class="flex items-start gap-2">
+        <.icon
+          name="hero-hand-raised"
+          class="w-4 h-4 mt-0.5 shrink-0 text-amber-600 dark:text-amber-400"
+        />
+        <div class="min-w-0">
+          <p class="text-xs text-gray-500 dark:text-gray-400">Allow the assistant to</p>
+          <p
+            id="assistant-permission-title"
+            class="text-sm font-medium text-gray-900 dark:text-gray-100 break-words"
+          >
+            {@card[:title] || tool_label(@card.tool)}
+          </p>
+          <p
+            id="assistant-permission-tool"
+            class="font-mono text-[11px] text-gray-400 dark:text-gray-500 break-all"
+          >
+            {tool_label(@card.tool)}
+          </p>
+        </div>
       </div>
       <div
         :if={@card.target}

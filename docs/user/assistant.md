@@ -81,7 +81,9 @@ Open the sidebar with the **Assistant** button in the navigation bar, or
 the one beside the close button of any dialog, such as the pipeline
 editor; it stays open across pages until you close it. On a wide screen
 an open dialog makes room for the sidebar beside it. Type a message and press
-Enter, or **Send**; Shift+Enter starts a new line. The answer streams in; each proxy tool the agent calls appears as
+Enter, or **Send**; Shift+Enter starts a new line. What you type stays
+in the box while you answer a card or move to another page in the same
+browser tab, until it is sent. The answer streams in; each proxy tool the agent calls appears as
 a card with the tool's name, a short summary of its input, and what it
 returned, or the error it got.
 
@@ -151,8 +153,8 @@ files, such as its agent instructions, apply as when you run the agent
 there yourself.
 
 With a folder set, the agent reads inside it without asking, and every write or
-command waits for you: a card shows the tool, the file or the command,
-and, for an edit, the change. **Allow** lets that one action run; **Deny**
+command waits for you: a card says what the agent wants to do, with the
+tool's name, the file or the command, and, for an edit, the change. **Allow** lets that one action run; **Deny**
 refuses it and the agent continues without it. A card that is not answered
 within ten minutes is denied, and says so.
 
@@ -226,8 +228,13 @@ in the conversation is the record that the agent prepared it.
 ## Changing pipelines
 
 The agent changes a pipeline the way a second editor does: it joins the
-pipeline's shared draft, makes its changes there, and saves when it is
-done, at your role. People who have the pipeline open in the editor see
+pipeline's shared draft and makes its changes there, at your role. It
+does not save on its own: when the change is ready it tells you what it
+changed and asks whether to save, and saves only once you say so (the
+sidebar then asks you to allow the save as well). You can also save the
+draft yourself in the editor. A new pipeline you have open in the editor
+works the same way before it is first saved: the agent joins its draft,
+and when the draft is saved the editor moves on to the stored pipeline. People who have the pipeline open in the editor see
 its changes arrive, under the name "Assistant for" followed by yours.
 Nothing it changes in a draft reaches traffic until the draft is saved.
 Before it saves, the agent can run the draft against a recorded exchange

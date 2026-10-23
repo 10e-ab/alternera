@@ -960,6 +960,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
       |> put_read_only()
       |> assign_snapshot_state(snapshot)
       |> show_document(snapshot.document)
+      |> tell_new_draft(key)
     else
       error ->
         Logger.error(
@@ -1012,6 +1013,15 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
     |> assign(:read_only, socket.assigns.read_only_access or watching?)
     |> assign(:editing_watching_told, watching?)
   end
+
+  # A new pipeline has no id until it is saved; its draft's "new:<uuid>" is
+  # what the page tells the assistant, so the agent can join the same draft.
+  defp tell_new_draft(socket, {_tenant_id, :pipeline, "new:" <> _ = document_id}) do
+    send(self(), {:pipeline_editor_new_draft, document_id})
+    socket
+  end
+
+  defp tell_new_draft(socket, _key), do: socket
 
   # Whether the draft has unsaved changes. The page, whose Close sits
   # outside the component and asks first while it has, hears when it
@@ -1482,6 +1492,21 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   defp on_session_message(socket, {:changes, items}), do: assign_changes(socket, items)
 
   defp on_session_message(socket, {:errors, errors}), do: assign_session_errors(socket, errors)
+
+  # A new pipeline saved by another member of its draft (the assistant, a
+  # colleague): the session ended with the create, so the editor follows
+  # it to the stored pipeline as after its own Save. Its own save has
+  # already let go of `editing` by the time this arrives.
+  defp on_session_message(
+         %{assigns: %{editing: %{key: {_tenant_id, :pipeline, "new:" <> _}}}} = socket,
+         {:committed, %{created: true, pipeline_id: id}}
+       ) do
+    created(socket, id, false)
+
+    socket
+    |> put_dirty(false)
+    |> assign(:editing, nil)
+  end
 
   defp on_session_message(socket, {:committed, _info}) do
     socket

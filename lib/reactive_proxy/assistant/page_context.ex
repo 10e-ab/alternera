@@ -224,11 +224,14 @@ defmodule ReactiveProxy.Assistant.PageContext do
       "When the user asks how the proxy or one of its screens works, or how to do something in it, " <>
         "read the user guide first (search_user_docs, then get_user_doc for the section), answer " <>
         "from it rather than from memory, and link the section you used.",
-      "To change a pipeline, join its draft with join_editing_session (document_id = the pipeline id), " <>
-        "apply operations with apply_editing_ops, check what the draft does with preview_editing_draft " <>
-        "(or preview_editing_draft_outcomes when you may not read traffic), and save with " <>
-        "commit_editing_session when the change is complete. People may be in the same draft; tell the " <>
-        "user what you changed and what you saved.",
+      "To change a pipeline, join its draft with join_editing_session (document_id = the pipeline id; " <>
+        "an id that starts with new: is a pipeline the user is creating and has not saved yet, " <>
+        "join it with that id), apply operations with apply_editing_ops, and check what the draft does " <>
+        "with preview_editing_draft (or preview_editing_draft_outcomes when you may not read traffic). " <>
+        "People may be in the same draft. Do not save on your own: when the change is ready, tell the " <>
+        "user what you changed, that the draft waits for review in the editor, and ask whether to save " <>
+        "it. Call commit_editing_session only after the user says to save in a message; the sidebar " <>
+        "then asks them to confirm once more.",
       data_access,
       links(opts[:data_access]),
       "To change one of the tenant's settings so the user sees it in the settings form, call " <>

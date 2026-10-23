@@ -156,7 +156,11 @@ with `scripts/assistant_spike.sh`:
   session's join, focus, leave and `propose_review_verdict` (a person takes
   a proposal in their own review, <<web-application>>); each shows
   as a card after it ran. The permission tool must not itself need permission.
-  Built-in tools and the user's other MCP servers still ask.
+  Built-in tools and the user's other MCP servers still ask. The system
+  prompt (`PageContext`) also tells the agent not to save a draft on its
+  own: it asks in the conversation, and calls `commit_editing_session`
+  only after the user says to save, so the card confirms a save the user
+  asked for. The card stays the guard; the prompt is only manners.
 * `--mcp-config <file>`: the turn writes it beside the prompt file
   (`<turn>.mcp.json`) in a folder it makes 0700, sets the file to 0600
   before the key is written, and removes it when the turn ends (a failed
@@ -390,8 +394,12 @@ AshAi expects a generic action's arguments under `input`, so
 `McpNormalizeInput` rewraps that one call, the agent's `input` becoming the
 action's `tool_input`. The action calls `Permissions.ask/2`, which makes a
 `GenServer.call` to the conversation's server and waits. The server writes a
-`:permission` row (`outcome: :pending`), broadcasts the card (tool, target —
-the file, command or URL — and, for an edit, the old and new text) and
+`:permission` row (`outcome: :pending`), broadcasts the card (tool, a
+title saying what it would do — "Delete pipeline" from a proxy tool's
+name, "Run a command" for `Bash`, "Save the draft of pipeline <name>" for
+`commit_editing_session`, whose token is decoded rather than shown —,
+target — the file, command, URL or the proxy tool's arguments without a
+draft token — and, for an edit, the old and new text) and
 replies when the user answers (`Permissions.answer/4`, the conversation's
 user only) or after 600 s
 (`config :reactive_proxy, :assistant_permission_timeout_ms`). The answer is
@@ -529,7 +537,16 @@ LiveView does both:
   hook builds the page context at send time (`AssistantHook.page_context/1`:
   the default, the tab's current tenant, the open viewer modal, and what
   the LiveView's own `assistant_page_context/1` callback says is selected,
-  where it defines one) and hands it to the component. When the page's tenant is not the
+  where it defines one) and hands it to the component. The pipelines page
+  names a new pipeline open in the editor by its draft's `"new:<uuid>"`,
+  which the editor sends up once it has joined, so the agent joins the
+  same draft; when a member other than the editor saves that draft, the
+  editor follows the created pipeline as after its own save.
+* The message box is `phx-update="ignore"`: the form has no
+  `phx-change`, so a patch would otherwise put the empty server value
+  back whenever the box is not focused. The `AssistantInput` hook owns the
+  value, keeps it in `sessionStorage` so the next page's box starts with
+  it, and clears both on `"assistant:sent"`. When the page's tenant is not the
   conversation's, the sidebar switches the conversation before sending.
   The toggle event persists `assistant_sidebar_open` and replaces
   `@current_user`, so the layout re-renders open or closed.
