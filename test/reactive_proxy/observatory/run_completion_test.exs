@@ -44,19 +44,23 @@ defmodule ReactiveProxy.Observatory.RunCompletionTest do
 
   describe "runner output encoding" do
     @tag :tmp_dir
-    test "a runner BEAM spawned with the port env writes ± and µ as UTF-8", %{tmp_dir: dir} do
+    # The test name and the script stay ASCII: with no locale, Linux decodes
+    # file names as latin1 too, and tmp_dir is named after the test.
+    test "a runner BEAM spawned with the port env writes plus-minus and micro as UTF-8",
+         %{tmp_dir: dir} do
       script = Path.join(dir, "spread.exs")
-      File.write!(script, ~s|IO.write("51783.0 ± 397.8 µs")|)
+      File.write!(script, ~S|IO.write("51783.0 ± 397.8 µs")|)
 
       # No locale at all — what a port under a service manager sees, and what
       # made the BEAM pick latin1.
       no_locale = for var <- ~w(LANG LC_ALL LC_CTYPE), do: {String.to_charlist(var), false}
 
+      # stdout only: on Linux Elixir also warns on stderr about the latin1
+      # native name encoding, which is not what this test is about.
       port =
         Port.open({:spawn_executable, System.find_executable("elixir")}, [
           :binary,
           :exit_status,
-          :stderr_to_stdout,
           args: [script],
           env: no_locale ++ TestWorker.sanitized_port_env([])
         ])
