@@ -6,7 +6,7 @@ defmodule ReactiveProxyWeb.TenantSystemSettingsLinkTest do
   rule `AdminLive.system_only_offered?/1` admits by.
   """
 
-  use ReactiveProxyWeb.ConnCase, async: false
+  use ReactiveProxyWeb.ConnCase, async: true
 
   import Phoenix.LiveViewTest
   import ReactiveProxy.TestHelpers
