@@ -199,7 +199,8 @@ it links to it, and the link opens that screen. It can also link to a list
 of exchanges on [**Search**](app:/search?search_type=http) or the
 [**HTTP**](app:/monitor?monitor_tab=http) monitor filtered by URL, status,
 method and time range, for example the failed calls to `/orders` in the
-last week; other filters you set yourself. It builds such a link from what
+last week; other filters you set yourself. A saved search it creates
+or reads comes with a link that opens it on **Search**. It builds such a link from what
 you ask for, so it offers one even where it may not read traffic itself:
 the list opens with your own access. When you ask how something works, it
 looks the answer up in this guide and links the section it used, which

@@ -215,6 +215,24 @@ defmodule ReactiveProxyWeb.Assistant.AppLinksTest do
       assert :error == link("app:/monitor?methods[]=GET&methods[]=GET")
     end
 
+    test "Search takes the advanced query a saved search's search_url carries" do
+      query = %{
+        "combinator" => "and",
+        "not" => false,
+        "groups" => [],
+        "conditions" => [%{"field" => "url", "operator" => "contains", "value" => "dog"}]
+      }
+
+      encoded = ReactiveProxy.Search.QueryEncoder.encode(query)
+
+      assert {:ok, path} = link("app:/search?search_tab=advanced&advanced_query=#{encoded}")
+      assert URI.decode_query(URI.parse(path).query)["advanced_query"] == encoded
+
+      assert :error == link("app:/search?advanced_query=not-base64!")
+      assert :error == link("app:/search?advanced_query=#{Base.url_encode64("[1]")}")
+      assert :error == link("app:/monitor?advanced_query=#{encoded}")
+    end
+
     test "only the monitor and Search take them" do
       assert :error == link("app:/pipelines?url=orders")
       assert :error == link("app:/tests?status=500")

@@ -446,7 +446,15 @@ joined by `|` as `QueryBuilder.apply_status_filter/2` reads them;
 that form, and Search drops a comma-separated string); and `time_range`, a
 value of `FilterHelpers.time_range_options/0` but `custom`, which needs
 dates. Header, body and query-parameter filters stay out: their values
-are patterns over recorded content. A user-guide link,
+are patterns over recorded content. Search also takes `advanced_query`,
+the encoded tree `create_saved_search` and `get_saved_search` return in
+their `search_url`: it must be at most 2000 characters and decode
+(`QueryEncoder.decode/1`) to a tree with a `combinator`. Its conditions
+may be on any field, headers and bodies included; that adds nothing the
+agent cannot already do, since it saves the same tree as a saved search
+without a card, and Search validates the tree against the search type's
+catalogue and runs it at the user's own access. Links may be up to 2400
+characters for it. A user-guide link,
 `app:/docs/<slug>`, is the one that may carry a fragment, the id of one of
 the page's headings: `AppLinks.guide_fragment/2` accepts it only when
 `UserDocs.fetch/1` finds the page and `Page.visible?/2` and `Page.toc/2`

@@ -266,7 +266,9 @@ defmodule ReactiveProxy.Assistant.PageContext do
         "[text](app:/search?search_type=http&url=/orders&status=5xx&time_range=10080&methods[]=POST): " <>
         "url is text the URL contains, status codes or classes joined by | (500, 4xx|5xx), " <>
         "methods[] repeated per method, time_range in minutes (60, 1440, 10080, 43200) " <>
-        "or today, week, month"
+        "or today, week, month",
+      "a saved search on Search [text](app:<its search_url>), with the search_url " <>
+        "create_saved_search or get_saved_search returned, written in full"
     ]
 
     forms =
