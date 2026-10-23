@@ -135,6 +135,7 @@ defmodule ReactiveProxy.Assistant.ToolScope do
     :delete_pipeline,
     :validate_pipeline,
     :describe_pipelines,
+    :get_pipeline_guide,
     :match_test_pipelines,
     :forget_pipeline_step_output,
     :compile_pipelines,

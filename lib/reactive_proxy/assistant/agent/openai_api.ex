@@ -11,7 +11,9 @@ defmodule ReactiveProxy.Assistant.Agent.OpenaiApi do
   arguments stream as pieces of a JSON string; they are parsed here, and a
   call whose arguments do not parse is answered with an error and never
   run. Tool results go back as one `tool` message per call, an error
-  prefixed `Error:` (the API has no error flag).
+  prefixed `Error:` (the API has no error flag). A reasoning setting
+  (`config.effort`) goes as `reasoning_effort` only when set, since some
+  services refuse the field; "none" turns a thinking model's thinking off.
   """
 
   @behaviour ReactiveProxy.Assistant.Agent.Api
@@ -59,6 +61,12 @@ defmodule ReactiveProxy.Assistant.Agent.OpenaiApi do
       "messages" => [%{"role" => "system", "content" => request.system} | request.messages],
       "tools" => Enum.map(request.tools, &tool/1)
     }
+
+    # Only when set: a service that does not take the field may refuse it.
+    body =
+      if present(config[:effort]),
+        do: Map.put(body, "reasoning_effort", config.effort),
+        else: body
 
     headers =
       if present(config[:api_key]),

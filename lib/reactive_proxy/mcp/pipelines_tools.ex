@@ -143,7 +143,13 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
     end
 
     action :create_pipeline, :map do
-      description "Create a new pipeline.\n\n" <> PipelineGuide.format()
+      description """
+      Create a new pipeline. Read the format with get_pipeline_guide first
+      (once per conversation): the sections, steps, conditions, locations,
+      errors and limits a save enforces. describe_pipelines lists the plugins
+      and the vocabulary as data, and validate_pipeline checks a pipeline
+      before saving it.
+      """
 
       argument :name, :string do
         description "Name for the pipeline (required)"
@@ -814,6 +820,17 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
       end
     end
 
+    action :get_pipeline_guide, :string do
+      description """
+      The pipeline format as text, built from the code that enforces it
+      (`Mcp.PipelineGuide.format/0`): what create_pipeline and
+      update_pipeline take. Kept out of create_pipeline's description so a
+      client does not carry it in every request.
+      """
+
+      run fn _input, _context -> {:ok, PipelineGuide.format()} end
+    end
+
     action :describe_pipelines, :map do
       description """
       What you need to build a pipeline, read from the code that enforces it:
@@ -1174,7 +1191,8 @@ defmodule ReactiveProxy.Mcp.PipelinesTools do
              :validate_pipeline,
              :preview_pipeline,
              :match_test_pipelines,
-             :describe_pipelines
+             :describe_pipelines,
+             :get_pipeline_guide
            ]) do
       authorize_if {ReactiveProxy.Checks.ApiKeyRole,
                     roles: [:tenant_admin, :test_admin, :log_viewer]}

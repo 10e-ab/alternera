@@ -286,6 +286,7 @@ defmodule ReactiveProxyWeb.Router do
         :use_recorded_pipeline_call,
         :match_test_pipelines,
         :describe_pipelines,
+        :get_pipeline_guide,
         :list_editing_sessions,
         :join_editing_session,
         :get_editing_changes,

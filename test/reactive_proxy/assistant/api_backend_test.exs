@@ -194,6 +194,72 @@ defmodule ReactiveProxy.Assistant.ApiBackendTest do
     assert tool.result_preview =~ "Denied"
   end
 
+  test "a tool is offered without its input wrapper, and a flat call runs as before", ctx do
+    {conversation, server, fake} =
+      open(ctx, "openai_api", [
+        {:tool, "list_pipelines", %{"limit" => 1}},
+        {:text, "None yet."}
+      ])
+
+    :ok = ConversationServer.send_message(server, "list one pipeline", ctx.admin)
+    assert %{outcome: :success} = await_turn()
+
+    [first, second] = FakeModelApi.requests(fake)
+
+    params =
+      Enum.find_value(first["tools"], fn tool ->
+        tool["function"]["name"] == "list_pipelines" && tool["function"]["parameters"]
+      end)
+
+    assert %{"type" => "object", "properties" => %{"limit" => _}} = params
+    refute Map.has_key?(params["properties"], "input")
+
+    # The history keeps the call as the model made it.
+    assert [_system, _user, %{"tool_calls" => [call]}, _result] = second["messages"]
+    assert Jason.decode!(call["function"]["arguments"]) == %{"limit" => 1}
+
+    assert [tool] = Enum.filter(rows(conversation), &(&1.kind == :tool_call))
+    refute tool.is_error
+    assert tool.result_preview =~ "pipelines"
+  end
+
+  test "OpenAI-compatible: reasoning_effort only when the backend sets it", ctx do
+    {_conversation, server, fake} = open(ctx, "openai_api", [{:text, "Hi."}])
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+    await_turn()
+    assert [first] = FakeModelApi.requests(fake)
+    refute Map.has_key?(first, "reasoning_effort")
+
+    SystemSettings.put_test_override(:assistant, %{
+      backends: %{
+        "openai_api" => %{"enabled" => true, "model" => "test-model", "effort" => "none"}
+      },
+      openai_api_key_set?: true
+    })
+
+    {_conversation, server, fake} = open(ctx, "openai_api", [{:text, "Hi."}])
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+    await_turn()
+    assert [%{"reasoning_effort" => "none"}] = FakeModelApi.requests(fake)
+  end
+
+  test "a flat call that needs a card shows its arguments on the card", ctx do
+    id = Ecto.UUID.generate()
+
+    {conversation, server, _fake} =
+      open(ctx, "openai_api", [
+        {:tool, "delete_pipeline", %{"id" => id}},
+        {:text, "Not deleted."}
+      ])
+
+    :ok = ConversationServer.send_message(server, "delete it", ctx.admin)
+
+    assert_receive {:assistant, _, {:permission_requested, card}}, 10_000
+    assert card.target =~ id
+    :ok = Permissions.answer(conversation.id, card.req_id, :deny, ctx.admin)
+    await_turn()
+  end
+
   test "OpenAI-compatible: the same loop, with its own message format", ctx do
     {conversation, server, fake} =
       open(ctx, "openai_api", [

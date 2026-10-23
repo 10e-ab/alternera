@@ -531,7 +531,11 @@
           <.reactive_checkbox
             id="system-assistant-enabled"
             name={@assistant_form[:enabled].name}
-            label="Offer the assistant to super admins"
+            label={
+              if @multi_user?,
+                do: "Offer the assistant to super admins",
+                else: "Turn on the assistant"
+            }
             checked={@assistant_form[:enabled].value == "true"}
           />
           <p
@@ -539,8 +543,8 @@
             id="system-assistant-enabled-note"
             class="text-xs text-gray-500 dark:text-gray-300 mt-1"
           >
-            No backend is ready, so the assistant stays off. Switch on a backend below and give
-            it what it needs.
+            The assistant has nothing to run on yet, so it stays hidden. Under Backends, switch
+            one on and fill in what it asks for: an API key, or the address of a model server.
           </p>
         </div>
 
@@ -600,6 +604,19 @@
                     /> No coding agent found on this machine: {agent_reason_text(@agent_reason)}.
                     Install it and sign in, then detect it again, or give its path below.
                   <% end %>
+                </p>
+                <p
+                  :if={@in_container? and not @agent_found?}
+                  id="system-assistant-container-note"
+                  class="text-sm text-gray-600 dark:text-gray-300"
+                >
+                  The proxy runs in a container, so this backend would start the coding agent
+                  inside the container, not on the computer that hosts it: the agent installed
+                  there, its login and its files are out of reach. It is off by default here.
+                  Use an API backend instead; a model server on the host, such as Ollama, is
+                  reached at <code class="font-mono">http://host.docker.internal:11434/v1</code>.
+                  To use the coding agent, install it in the container image and give it a login
+                  through the container's environment.
                 </p>
                 <div class="flex items-end gap-3">
                   <div class="flex-1">
@@ -667,6 +684,14 @@
                   field={@assistant_form[:openai_api_model]}
                   label="Model"
                   help="Required: the model name the API expects."
+                />
+                <.assistant_select_field
+                  id="system-assistant-openai-effort"
+                  field={@assistant_form[:openai_api_effort]}
+                  label="Reasoning"
+                  options={@reasoning_options}
+                  error={@assistant_errors[:openai_api_effort]}
+                  help="Sent as reasoning_effort when set. Off turns a thinking model's thinking off; leave it at the default for a service that does not take the field."
                 />
                 <.assistant_key_field
                   backend="openai_api"

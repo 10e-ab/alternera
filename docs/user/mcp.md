@@ -120,7 +120,7 @@ The full list, with every argument, is generated from the code on
 | Proxy traffic             | `search_http_proxy_logs`, `get_http_traffic_timeline`, `get_http_exchange_body`  | Any tenant role                              |
 | Saved searches            | `describe_search_fields`, `list_saved_searches`, `create_saved_search`, `run_saved_search` | Any tenant role; changes only your own searches |
 | Tests                     | `list_tests`, `create_test`, `create_test_from_exchange`                         | Writes need `test_admin` or above            |
-| Pipelines                 | `list_pipelines`, `describe_pipelines`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `compile_pipelines` | Reads any role; writes `tenant_admin`   |
+| Pipelines                 | `list_pipelines`, `get_pipeline_guide`, `describe_pipelines`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `compile_pipelines` | Reads any role; writes `tenant_admin`   |
 | Tenant settings           | `get_tenant_settings`, one `update_tenant_<group>` tool per settings group       | Reads any role; writes `tenant_admin`        |
 | Certificates              | `list_tenant_certificates`, `create_upstream_client_cert`, `generate_proxy_client_cert` | Reads any role; writes `tenant_admin`   |
 | Members, proxy users, auth profiles | `add_tenant_member`, `create_proxy_user`, `create_auth_profile`                   | Reads any role; writes `tenant_admin`        |
@@ -189,10 +189,14 @@ The tools give an assistant what the [pipeline editor](pipelines.md)
 gives a person, from the same code, so a pipeline that passes them
 passes a save:
 
-1. `describe_pipelines` returns the plugins (their settings, the
-   sections each may sit in, whether a timeout stops it) and the
-   vocabulary (the places a step may read and write in each section, the
-   condition types and operators, the error types, the limits) as data.
+1. `get_pipeline_guide` returns the pipeline format as text: the
+   sections, the steps, try and choice nodes, conditions, the places a
+   step reads and writes, parameters, context, errors and limits, built
+   from the code a save runs. `describe_pipelines` returns the plugins
+   (their settings, the sections each may sit in, whether a timeout stops
+   it) and the vocabulary (the places a step may read and write in each
+   section, the condition types and operators, the error types, the
+   limits) as data.
 2. `validate_pipeline` checks a pipeline as `create_pipeline` would save
    it, or with `pipeline_id` as `update_pipeline` would change that one,
    and saves nothing. Each error names its field, its section
@@ -252,8 +256,10 @@ instead, or pass `force: true` to write over it (the people in the editor
 are told the pipeline was saved elsewhere).
 
 `get_pipeline` also lists the pipeline's callers: the pipelines that call
-it, which keep it from being deleted. The `create_pipeline` description
-is the whole pipeline format, built from the same code.
+it, which keep it from being deleted. The whole pipeline format is
+`get_pipeline_guide`'s result rather than part of the `create_pipeline`
+description, because a client sends every tool's description with every
+request to its model: about 13,000 tokens that most requests never need.
 
 ### Working through the test review with the people in it
 

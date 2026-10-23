@@ -7,6 +7,7 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
   """
   use ReactiveProxy.DataCase, async: true
 
+  alias ReactiveProxy.Mcp.PipelineGuide
   alias ReactiveProxy.Mcp.PipelinesTools
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.TestHelpers
@@ -48,12 +49,12 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
     assert Enum.filter(@old, &(&1 in names)) == []
   end
 
-  test "the create description names every shipped plugin" do
-    description = Ash.Resource.Info.action(PipelinesTools, :create_pipeline).description
+  test "the pipeline guide names every shipped plugin" do
+    guide = PipelineGuide.format()
 
     for plugin <- ReactiveProxy.Plugins.shipped() do
       id = plugin.__plugin__().id
-      assert description =~ "- #{id}:", "create_pipeline does not describe the #{id} plugin"
+      assert guide =~ "- #{id}:", "get_pipeline_guide does not describe the #{id} plugin"
     end
   end
 
@@ -202,8 +203,7 @@ defmodule ReactiveProxy.Mcp.PipelinesToolsTest do
   test "a step's enabled is stored, documented and marked in the list; a non-boolean is the tool's error" do
     tenant = TestHelpers.create_tenant()
 
-    description = Ash.Resource.Info.action(PipelinesTools, :create_pipeline).description
-    assert description =~ ~s("enabled": false)
+    assert PipelineGuide.format() =~ ~s("enabled": false)
 
     assert {:ok, %{id: id}} =
              run(

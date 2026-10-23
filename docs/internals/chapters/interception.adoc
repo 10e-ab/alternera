@@ -847,7 +847,8 @@ the `FlowCheck` condition lists, `Matcher.match_vocabulary/0`,
 `Runner.Error.types/0` and the limits, into one JSON-ready description of
 the plugins and the vocabulary: what the `describe` action and the MCP
 `describe_pipelines` tool return, what the generated plugin reference
-and the MCP pipeline format (`Mcp.PipelineGuide`) are built from. A
+and the MCP pipeline format (`Mcp.PipelineGuide`, which the
+`get_pipeline_guide` tool returns) are built from. A
 location's `read` and `write` lists are the sides on which a save
 accepts the access (`request`, `answer`, `response`, `on_error`), so On
 error is listed as a request step, as `FlowCheck` checks it.

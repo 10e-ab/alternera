@@ -28,7 +28,9 @@ defmodule ReactiveProxyWeb.AdminLive do
   `?admin_tab=system` alone while the assistant's System tab is offered
   (`assistant_tab?/0`). That page is `@system_only?`: no other tab is shown,
   every navigation lands on System, and the licence-card and palette events
-  are refused.
+  are refused. The top bar's Admin link does not lead there (it goes to the
+  tenant page without the bypass), so the tenant page's "System settings"
+  button is the way in, shown by `system_only_offered?/1`.
   """
 
   use ReactiveProxyWeb, :live_view
@@ -50,13 +52,25 @@ defmodule ReactiveProxyWeb.AdminLive do
 
   @default_tab "tenants"
 
+  @doc """
+  Whether `user` is admitted to `?admin_tab=system` alone (C6): a super admin
+  on an installation without `:super_admin_bypass`, while the assistant's
+  System tab is offered. The tenant page shows its "System settings" link on
+  the same rule.
+  """
+  @spec system_only_offered?(map()) :: boolean()
+  def system_only_offered?(user) do
+    user.is_super_admin == true and
+      not ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass) and
+      assistant_tab?()
+  end
+
   @impl true
   def mount(params, _session, socket) do
     current_user = socket.assigns.current_user
     bypass? = ReactiveProxy.Licensing.feature_enabled?(:super_admin_bypass)
 
-    system_only? =
-      not bypass? and params["admin_tab"] == "system" and assistant_tab?()
+    system_only? = params["admin_tab"] == "system" and system_only_offered?(current_user)
 
     if current_user.is_super_admin and (bypass? or system_only?) do
       # Attach visibility hook for hibernation support

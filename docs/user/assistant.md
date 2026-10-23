@@ -22,10 +22,12 @@ The agent runs on one of three backends:
 |---|---|---|
 | **Coding agent (local CLI)** | the coding agent program installed on the proxy's machine, started for each message; it can also read and change files in a working folder you set | none: it signs in with its own login on the machine |
 | **Anthropic API** | the proxy calls the Anthropic API itself; `claude-opus-5-5` unless another model is set | an Anthropic API key |
-| **OpenAI-compatible API** | the proxy calls a Chat Completions API: OpenAI, Azure OpenAI, a company gateway, or a local server such as Ollama (`http://127.0.0.1:11434/v1`) | the service's key; a server on the proxy's own machine needs none |
+| **OpenAI-compatible API** | the proxy calls a Chat Completions API: OpenAI, Azure OpenAI, a company gateway, or a local server such as Ollama (`http://127.0.0.1:11434/v1`) | the service's key; a server on the proxy's own machine needs none, nor does one on the host of a proxy in a container (`http://host.docker.internal:11434/v1`) |
 
 A super admin switches backends on and configures them in the
-**Assistant** card of the [**System**](app:/admin?admin_tab=system) tab:
+**Assistant** card of the [**System**](app:/admin?admin_tab=system) tab
+(on an installation where the top bar's **Admin** opens the tenant's
+page, its **System settings** button leads there):
 the model, the effort (Anthropic) or the address (OpenAI-compatible), the
 API key, and which backend is the default. A key is stored encrypted and
 never shown again; the card only says that one is stored. To keep keys
@@ -74,6 +76,15 @@ installed offers the sidebar to its super admins as soon as the proxy
 starts, including after an upgrade from a version that did not. Turn the
 switch off on the System tab to keep the assistant away; the agent runs
 on the proxy's machine, as the operating-system user the proxy runs as.
+
+When the proxy runs in a container (Docker or Podman), the coding agent
+backend would start the program inside the container, not on the
+computer that hosts it, so the program, login and files on that computer
+are out of its reach. The backend is then off by default, unless the
+container image ships the coding agent, and the System tab says why. Use
+an API backend instead: an Ollama on the host is at
+`http://host.docker.internal:11434/v1`. To use the coding agent, install
+it in the image and give it a login through the container's environment.
 
 ## A conversation
 

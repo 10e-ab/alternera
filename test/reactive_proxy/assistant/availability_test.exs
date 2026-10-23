@@ -71,6 +71,14 @@ defmodule ReactiveProxy.Assistant.AvailabilityTest do
       refute detection.found?
       assert detection.reason == :version_failed
     end
+
+    test "a container is recognised by its runtime's marker file", %{tmp_dir: dir} do
+      marker = Path.join(dir, ".dockerenv")
+      File.write!(marker, "")
+
+      assert Availability.detect(container_markers: [Path.join(dir, "absent"), marker]).container?
+      refute Availability.detect(container_markers: [Path.join(dir, "absent")]).container?
+    end
   end
 
   describe "found?/0 and friends" do
@@ -79,6 +87,14 @@ defmodule ReactiveProxy.Assistant.AvailabilityTest do
       assert Availability.executable() == @fake
       assert Availability.version() == "fake-agent 0.0.1"
       assert Availability.reason() == nil
+    end
+
+    test "in_container?/0 follows the detection" do
+      Availability.put_test_override(:detection, %{container?: true})
+      assert Availability.in_container?()
+
+      Availability.put_test_override(:detection, %{})
+      refute Availability.in_container?()
     end
 
     test "a detection override replaces them for this process" do
