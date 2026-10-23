@@ -38,6 +38,7 @@ defmodule ReactiveProxy.Pipelines.Store.ResponseFillTest do
       tenant: tenant,
       ref: ref,
       key: key,
+      entry_key: key,
       flight: flight,
       ttl: nil,
       limits: limits,

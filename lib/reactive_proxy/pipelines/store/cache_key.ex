@@ -47,7 +47,8 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKey do
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.Proxy.HttpUtils
 
-  @default "${method} ${path}?${query}"
+  @default "${method} ${scheme} ${host} ${port} ${path}?${query}"
+  @entry_prefix "$cache/"
   @placeholder ~r/\$\{([^}]*)\}/
   @name "[A-Za-z_][A-Za-z0-9_-]*"
   @simple ~w(method path query host port scheme client_ip body)
@@ -55,20 +56,42 @@ defmodule ReactiveProxy.Pipelines.Store.CacheKey do
   @named ~r/\A#{@name}/
   @step_named ~r/\A#{@name}\.#{@name}/
 
-  @doc "The key a container uses when it sets none."
+  @doc """
+  The key a container uses when it sets none: the request with its origin
+  (scheme, host and port), since one pipeline may match many origins (the
+  forward proxy, a wildcard host or site) and what its steps did for one
+  is not what they would do for another: `localhost:9999` and
+  `localhost:10007`, or `http` and `https` of one host, are different
+  servers. `GET https example.com 443 /rates?`.
+  """
   @spec default() :: String.t()
   def default, do: @default
 
   @doc """
-  The key a response cache (a cache around Upstream) uses when it sets
-  none: the default with the origin (scheme, host and port), since one
-  pipeline may match many origins (the forward proxy, a wildcard site)
-  and each one's response is its own: `localhost:9999` and
-  `localhost:10007`, or `http` and `https` of one host, are different
-  servers. `GET https example.com 443 /rates?`.
+  The key a container's entry is stored under. A container's own entries
+  (`{:private, …}`) are its alone, and the key is used as it is. In a
+  named store the key follows `$cache/<container id>/`: containers with
+  the same id share the entries, as copies of one cache in two pipelines
+  do, while another container, or a Store step or a script writing the
+  same text, never reads or overwrites them (`reserved?/1` keeps those
+  writers out of the prefix). A container id holds no `/`, so no two ids
+  make the same prefix.
   """
-  @spec response_default() :: String.t()
-  def response_default, do: "${method} ${scheme} ${host} ${port} ${path}?${query}"
+  @spec entry_key(ReactiveProxy.Pipelines.Store.store_ref(), term(), String.t()) ::
+          String.t()
+  def entry_key({:named, _name}, container_id, key),
+    do: @entry_prefix <> to_string(container_id) <> "/" <> key
+
+  def entry_key(_own, _container_id, key), do: key
+
+  @doc """
+  Whether `key` is in the space cache entries take in a named store
+  (`entry_key/3`): a Store step or a script may read or delete such a
+  key, never write it.
+  """
+  @spec reserved?(term()) :: boolean()
+  def reserved?(key) when is_binary(key), do: String.starts_with?(key, @entry_prefix)
+  def reserved?(_key), do: false
 
   @doc """
   Why `template` is not a key, or nil: not text, empty, a placeholder

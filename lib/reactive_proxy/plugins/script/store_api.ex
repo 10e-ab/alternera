@@ -31,6 +31,7 @@ defmodule ReactiveProxy.Plugins.Script.StoreApi do
   """
 
   alias ReactiveProxy.Pipelines.Store
+  alias ReactiveProxy.Pipelines.Store.CacheKey
   alias ReactiveProxy.Plugins.Script.Limits
   alias ReactiveProxy.Plugins.Script.Lua
 
@@ -97,7 +98,7 @@ defmodule ReactiveProxy.Plugins.Script.StoreApi do
   def lua_put([store, key, value | rest], st) do
     access = access!(st, "put")
     ref = ref!(store, st)
-    key = key!(key, st)
+    key = key |> key!(st) |> writable_key!("store.put", st)
     opts = opts!(List.first(rest), st)
     value = from_lua(value, st)
     if_absent = Map.get(opts, "if_absent") == true
@@ -124,7 +125,7 @@ defmodule ReactiveProxy.Plugins.Script.StoreApi do
   def lua_update([store, key, opts | _rest], st) do
     access = access!(st, "update")
     ref = ref!(store, st)
-    key = key!(key, st)
+    key = key |> key!(st) |> writable_key!("store.update", st)
     opts = opts!(opts, st)
     mode = mode!(opts, st)
 
@@ -243,6 +244,20 @@ defmodule ReactiveProxy.Plugins.Script.StoreApi do
 
   defp key!(_key, st),
     do: raise_error(:store_invalid_value, "a store key must be non-empty text", st)
+
+  # Keys under `$cache/` hold cache containers' entries
+  # (`CacheKey.entry_key/3`): a script reads or deletes them, never writes
+  # one.
+  defp writable_key!(key, call, st) do
+    if CacheKey.reserved?(key),
+      do:
+        raise_error(
+          :store_invalid_value,
+          "#{call}: keys that start with $cache/ hold cache entries and are not written by a script",
+          st
+        ),
+      else: key
+  end
 
   defp opts!(nil, _st), do: %{}
 

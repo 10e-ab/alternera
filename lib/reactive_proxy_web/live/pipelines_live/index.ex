@@ -4664,17 +4664,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
     end
   end
 
-  # A response cache (around Upstream) keys on the origin too by default.
-  defp default_cache_key(node) do
-    if Flow.pivot_cache?(node),
-      do: CacheKey.response_default(),
-      else: CacheKey.default()
-  end
-
   # A cache's settings, each at its default when not set.
   defp cache_lines(node) do
     [
-      {"Key", Map.get(node, "key") || "#{default_cache_key(node)} (default)"},
+      {"Key", Map.get(node, "key") || "#{CacheKey.default()} (default)"},
       {"TTL", cache_ttl(Map.get(node, "ttl"))},
       {"Store", Map.get(node, "store") || "its own entries"}
     ]

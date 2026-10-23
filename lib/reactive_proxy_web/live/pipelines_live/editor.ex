@@ -8684,11 +8684,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
           field="key"
           label="Key"
           value={@node.cache_key}
-          placeholder={
-            if EditorTree.pivot_cache?(@node),
-              do: CacheKey.response_default(),
-              else: CacheKey.default()
-          }
+          placeholder={CacheKey.default()}
           wide
           mono
           ctx={@ctx}

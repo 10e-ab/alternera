@@ -349,7 +349,7 @@ defmodule ReactiveProxy.Pipelines.Store.ResponseFill do
       [kind: :response, overrides: target.limits] ++
         if(target.ttl, do: [ttl: target.ttl], else: [])
 
-    case Store.put(target.tenant, target.ref, target.key, value, opts) do
+    case Store.put(target.tenant, target.ref, target.entry_key, value, opts) do
       :ok ->
         {:ok, value}
 

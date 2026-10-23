@@ -2833,7 +2833,11 @@ is not a `side_effect?` plugin, because a played saved output would
 replace a get's real read. Its errors are the store's types
 (`store_key_not_found`, `store_key_exists`, `store_value_too_large`,
 `store_invalid_value`, `store_type_mismatch`, `store_unavailable`, in
-`Runner.Error.types/0`), so a try catches them by name. Lua's functions run in
+`Runner.Error.types/0`), so a try catches them by name. A put or an update of
+a key that starts with `$cache/` fails with `store_invalid_value`, in the
+step and in Lua alike (`CacheKey.reserved?/1`): those keys hold cache
+containers' entries in a named store. A get, a delete and a list see
+them. Lua's functions run in
 the script's sandbox process, so the reads are ETS reads and the writes
 writer calls within the script's time limit. A miss is `nil` and a
 failed condition is `false, err`. A real failure raises
@@ -2869,13 +2873,25 @@ without `store` keeps its entries under
 the steps makes them unreachable on every node at once, and the same
 steps give the same version wherever they are prepared (the engine, the
 compiler, a call). A container with `store` uses `{:named, store}` and
-outlives saves. `prepare_cache/4` also records `body_phase`, the body
+outlives saves. There the entry is stored under `CacheKey.entry_key/3`,
+the key after `$cache/<container id>/`: copies of one container in two
+pipelines share their entries, while another container with the same key
+text, a Store step or a script never reads or overwrites them. A
+container id holds no `/`, so no two ids make the same prefix. In its own
+store the key is used as it is. The container's `key` output and its
+record show the key without the prefix. `prepare_cache/4` also records
+`body_phase`, the body
 phase of its side when a step in it runs there, and `waits?`, set when
 the key reads `${body}`: such a container is decided in the body phase,
 as a choice after a body step is, and its head-only steps are
 `stranded`.
 
-*The key.* `Store.CacheKey` resolves the key with a grammar of its own
+*The key.* A container that sets none uses `CacheKey.default/0`,
+`${method} ${scheme} ${host} ${port} ${path}?${query}`: one pipeline may
+match many origins (the forward proxy, a wildcard host or site), and
+`localhost:9999` and `localhost:10007`, or `http` and `https` of one
+host, are different servers. `${port}` is the scheme's default when the
+request names none. `Store.CacheKey` resolves the key with a grammar of its own
 (`${query}`, `${host}`, `${port}`, `${scheme}`, `${header.<name>}`
 beside the request facts, variables,
 step outputs, inputs, path values and the body). Unlike a template, a
@@ -2940,7 +2956,9 @@ be held turns the fill into `body_unheld`, and its steps run as for any
 unheld body.
 
 *Single flight.* A miss joins `Store.Flight`, a `PartitionSupervisor` of
-servers keyed by the entry's full key. The first caller leads (`:lead`):
+servers keyed by tenant, store ref and the key the entry is stored
+under (`entry_key`), so two containers that share a store but not an id
+never wait on each other. The first caller leads (`:lead`):
 the fill runs in its own process, in the exchange's frame, so it is not
 a task. Later callers park in a `GenServer.call` for at most
 `Flight.wait_ms/2`, the container's `wait_ms` (else the tenant's
@@ -2964,10 +2982,10 @@ flight to its lead time, or to the monitor when the connection closes.
 container of its pipeline. `prepare/2` gives it the container's key
 template and store ref (`cache_target` in its options); the step
 resolves the key on its own exchange with its `inputs` in place of the
-placeholders they name (`CacheKey.resolve/3`) and deletes the entry. In
+placeholders they name (`CacheKey.resolve/3`) and deletes the entry,
+under `CacheKey.entry_key/3` with the container's id. In
 a dry run it only looks. A response cache (`Flow.pivot_cache?/1`) is
-marked `response?` there and keyed by `CacheKey.response_default/0`
-when it sets no key, as the lookup keys it: the step resolves the key
+marked `response?` there, and the step resolves the key
 with the line break the lookup puts before the `Accept-Encoding`, and
 `Store.delete_prefix/3` removes every entry that starts with it, one
 per encoding a client asked with. The writer selects the candidates
@@ -3034,10 +3052,7 @@ endif::[]
 upstream would be called (`finish_unanswered/3`), `look_up_response/3`
 applies the request rules (GET or HEAD; no `Authorization` unless
 `cache_authorized`), resolves the key (without one of its own,
-`CacheKey.response_default/0`,
-`${method} ${scheme} ${host} ${port} ${path}?${query}`: a pipeline may
-match many origins, and `localhost:9999` and `localhost:10007` are two
-servers; `${port}` is the scheme's default when the request names none) with the request's normalised
+`CacheKey.default/0`, as for every container) with the request's normalised
 `Accept-Encoding` after a line break (A4: lower case, spaces dropped,
 sorted), applies `skip_lookup_when` and looks the key up:
 

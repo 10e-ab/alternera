@@ -507,7 +507,9 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
     characters and % are written as %XX, and two parts need text between
     them, so two different requests never share a key. Without "store" the entries are
     the container's own, dropped when the pipeline's steps change; with
-    one they live in that tenant-wide store. skip_lookup_when runs the
+    one they live in that tenant-wide store under "$cache/<cache id>/<key>",
+    shared by a cache with the same id in another pipeline and by no other
+    cache, Store step or script (those cannot write "$cache/" keys). skip_lookup_when runs the
     steps and refreshes the entry; store_when (checked after the steps)
     false stores nothing; a failure is never stored and goes on as it
     would. Misses of the same key at once wait up to wait_ms for the first

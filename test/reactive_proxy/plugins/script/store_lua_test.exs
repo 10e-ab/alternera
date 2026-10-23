@@ -133,6 +133,20 @@ defmodule ReactiveProxy.Plugins.Script.StoreLuaTest do
     assert result.error.type == "store_type_mismatch"
   end
 
+  test "a put or an update of a key under $cache/ is refused", %{tenant: t} do
+    for call <- [
+          ~s|store.put("c", "$cache/rates/k", 1)|,
+          ~s|store.update("c", "$cache/rates/k", {mode = "increment", by = 1, create_if_missing = true})|
+        ] do
+      result = run(t, [script(call <> "\nreturn \"unreached\"")])
+
+      assert result.status == :error
+      assert result.error.type == "store_invalid_value"
+    end
+
+    assert :miss = Store.get(t, {:named, "c"}, "$cache/rates/k")
+  end
+
   test "a raised store error is caught by a try by name", %{tenant: t} do
     node = %{
       "id" => "try-1",
