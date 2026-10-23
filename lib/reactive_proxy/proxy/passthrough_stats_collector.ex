@@ -239,15 +239,19 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     }
   end
 
+  # A tunnel is counted when it opens (`Connect.handle_passthrough_connect/6`'s
+  # connection event) and its bytes when it closes (`Connect.tunnel_data/5`,
+  # `connection_count: 0`); a record that names no count is one connection.
   defp update_stats(stats, %{type: :https_passthrough} = metrics) do
     intentional = stats.intentional
     reason = Map.get(metrics, :reason)
+    connections = Map.get(metrics, :connection_count, 1)
 
     updated_intentional = %{
-      connections: intentional.connections + Map.get(metrics, :connection_count, 1),
+      connections: intentional.connections + connections,
       bytes_sent: intentional.bytes_sent + Map.get(metrics, :bytes_sent, 0),
       bytes_received: intentional.bytes_received + Map.get(metrics, :bytes_received, 0),
-      hosts: update_host_count(intentional, Map.get(metrics, :host), reason, metrics)
+      hosts: update_host_count(intentional, Map.get(metrics, :host), reason, metrics, connections)
     }
 
     %{stats | intentional: updated_intentional, last_updated: DateTime.utc_now()}
@@ -260,7 +264,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     updated_fallback = %{
       count: fallback.count + 1,
       reasons: Map.update(fallback.reasons, reason, 1, &(&1 + 1)),
-      hosts: update_host_count(fallback, Map.get(metrics, :host), reason, %{})
+      hosts: update_host_count(fallback, Map.get(metrics, :host), reason, %{}, 1)
     }
 
     %{stats | fallback: updated_fallback, last_updated: DateTime.utc_now()}
@@ -272,15 +276,17 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
     status_code = Map.get(metrics, :status_code, 0)
     reason = Map.get(metrics, :reason)
 
+    requests = Map.get(metrics, :request_count, 1)
+
     updated_http = %{
-      requests: http.requests + Map.get(metrics, :request_count, 1),
+      requests: http.requests + requests,
       bytes_sent: http.bytes_sent + Map.get(metrics, :bytes_sent, 0),
       bytes_received: http.bytes_received + Map.get(metrics, :bytes_received, 0),
       total_response_time: http.total_response_time + response_time,
       min_response_time: min_value(http.min_response_time, response_time),
       max_response_time: max_value(http.max_response_time, response_time),
       status_codes: Map.update(http.status_codes, status_code, 1, &(&1 + 1)),
-      hosts: update_host_count(http, Map.get(metrics, :host), reason, metrics),
+      hosts: update_host_count(http, Map.get(metrics, :host), reason, metrics, requests),
       # Keep global reasons for stats box aggregation
       reasons:
         if(reason,
@@ -301,11 +307,13 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
   # host's own traffic, and a split of the type's total by connection count
   # gives a host the bytes of every other host that shared the minute.
   # A fallback passes no metrics — its rows carry no bytes.
-  defp update_host_count(type_stats, host_or_nil, reason, metrics)
+  # `count` is what the record adds to the host's connections or requests,
+  # the same as it adds to the type's.
+  defp update_host_count(type_stats, host_or_nil, reason, metrics, count)
 
-  defp update_host_count(type_stats, nil, _reason, _metrics), do: type_stats.hosts
+  defp update_host_count(type_stats, nil, _reason, _metrics, _count), do: type_stats.hosts
 
-  defp update_host_count(type_stats, host, reason, metrics) do
+  defp update_host_count(type_stats, host, reason, metrics, count) do
     bytes_sent = Map.get(metrics, :bytes_sent, 0)
     bytes_received = Map.get(metrics, :bytes_received, 0)
 
@@ -313,7 +321,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
       type_stats.hosts,
       host,
       %{
-        count: 1,
+        count: count,
         reasons: if(reason, do: %{reason => 1}, else: %{}),
         bytes_sent: bytes_sent,
         bytes_received: bytes_received
@@ -333,7 +341,7 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollector do
         {current_sent, current_received} = host_bytes(existing, type_stats, current_count)
 
         %{
-          count: current_count + 1,
+          count: current_count + count,
           reasons: new_reasons,
           bytes_sent: current_sent + bytes_sent,
           bytes_received: current_received + bytes_received

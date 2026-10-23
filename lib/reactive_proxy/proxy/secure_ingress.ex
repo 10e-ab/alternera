@@ -1777,12 +1777,13 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
 
   # Blind relay. The SSRF allowlist is enforced inside the dial — the plain
   # leg's `handle_passthrough_connect/6` goes through the same function, so
-  # the two legs refuse the same targets with the same 403. Note the TLS
-  # leg's passthrough is still thinner than the plain leg's: no
-  # `[:reactive_proxy, :passthrough, :connection]` telemetry and no
-  # ClientHello/ServerHello capture, so relayed passthrough tunnels do not
-  # appear in PassthroughStatsCollector's counts.
+  # the two legs refuse the same targets with the same 403. Both count the
+  # tunnel once (`Connect.count_passthrough_connection/4`) and its bytes
+  # when it closes (`Connect.tunnel_data/5`). The TLS leg's passthrough is
+  # still thinner than the plain leg's: no ClientHello/ServerHello capture.
   defp passthrough_relay(ssl_socket, host, port, leftover, ctx) do
+    Connect.count_passthrough_connection(ctx.tenant_id, host, port, ctx.client_ip)
+
     case Connect.dial_passthrough(host, port,
            label: "[SecureIngress]",
            client_ip: ctx.client_ip,

@@ -1540,7 +1540,13 @@ leg separately.
   the batch is poison.
 * `PassthroughStatsCollector` aggregates tunnel statistics in ETS and
   flushes periodically; hourly and daily rollups run in an Oban worker so
-  they happen once per cluster rather than once per node.
+  they happen once per cluster rather than once per node. A tunnel is
+  recorded twice: once when it opens, as one connection
+  (`Connect.count_passthrough_connection/4`, through the
+  `[:reactive_proxy, :passthrough, :connection]` event), and once when it
+  closes, with its bytes and `connection_count: 0` (`Connect.tunnel_data/5`).
+  A host's connections and requests grow by the record's count, as the
+  type's do.
 
 === Storage and retention
 
