@@ -68,8 +68,9 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           </button>
         </div>
         <%!-- Actions for record_all mode: remove from ignored_hosts (the
-              Passthrough Hosts setting). Same labels as record_selected:
-              either way the click starts recording the host. --%>
+              Passthrough Hosts setting). One item: it removes every entry
+              the host falls under (the exact host, a *.domain above it),
+              which is all it takes to record this row's host. --%>
         <div :if={@recording_mode == :record_all} class="py-1">
           <button
             type="button"
@@ -81,18 +82,6 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
           >
             <.icon name="hero-eye" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
             <span>Record Host</span>
-          </button>
-
-          <button
-            type="button"
-            phx-click="stop_ignoring_domain"
-            phx-value-host={@host}
-            phx-target={@target}
-            class="rp-menu-item"
-            title="Remove the domain, *.domain and the hosts below it from Passthrough Hosts"
-          >
-            <.icon name="hero-globe-alt" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
-            <span>Record Domain</span>
           </button>
         </div>
       </div>
@@ -472,7 +461,7 @@ defmodule ReactiveProxyWeb.Components.PassthroughHostsTable do
         <:col :let={host} label="Requests" class="hidden md:block w-28">
           {format_count(Map.get(host, :request_count, 0))}
         </:col>
-        <:col :let={host} label="Traffic" class="hidden lg:block w-44">
+        <:col :let={host} label="Traffic" class="hidden lg:block w-60 whitespace-nowrap">
           ↑ {format_bytes(host.bytes_sent)} ↓ {format_bytes(host.bytes_received)}
         </:col>
         <:col :let={host} label="Fallbacks" class="hidden lg:block w-28">
