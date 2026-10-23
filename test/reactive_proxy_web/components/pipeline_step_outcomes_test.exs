@@ -152,6 +152,26 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
     assert doc |> LazyHTML.query("#steps-3-skipped") |> Enum.count() == 0
   end
 
+  test "a Transform step's skipped body actions read as action and reason" do
+    doc =
+      render_steps([
+        %{
+          plugin: "transform",
+          outcome: :applied,
+          summary: %{skipped: [%{action: "json_rename", reason: "field a not found"}]}
+        },
+        %{
+          "plugin" => "transform",
+          "outcome" => "applied",
+          "summary" => %{"skipped" => [%{"action" => "append", "reason" => "not JSON"}]}
+        }
+      ])
+
+    assert text(doc, "#steps-1") =~ "skipped: json_rename (field a not found)"
+    assert text(doc, "#steps-2") =~ "skipped: append (not JSON)"
+    refute text(doc, "#steps") =~ "%{"
+  end
+
   test "a record read back from JSONB renders the same" do
     doc =
       render_steps([
