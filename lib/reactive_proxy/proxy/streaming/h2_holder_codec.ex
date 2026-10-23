@@ -1970,7 +1970,8 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
   # A request body not held for the steps: skipped as before, unless a
   # step requires it (Validate, `BodyRewrite.unheld/5`), which fails; the
   # stream then gets the pipeline's answer (On error's, or the fail-closed
-  # 502) and the upstream is never contacted.
+  # 502) and the upstream is never contacted. With no stop (every failing
+  # step under `continue`) the stream opens and the body goes as it comes.
   defp unheld_or_open(state, sid, decoded, end_stream?, pipelines, reason) do
     content_type = h2_header_value(decoded, "content-type")
 
@@ -1987,10 +1988,15 @@ defmodule ReactiveProxy.Proxy.Streaming.H2HolderCodec do
         |> open_upstream_stream(sid, decoded, end_stream?)
 
       {:unchanged, outcomes, exchange} ->
-        state
-        |> record_request_body_outcome(sid, {:unchanged, outcomes})
-        |> put_pending_exchange(sid, exchange)
-        |> serve_pipeline_answer(sid, decoded, end_stream?, Runner.stop(exchange))
+        state =
+          state
+          |> record_request_body_outcome(sid, {:unchanged, outcomes})
+          |> put_pending_exchange(sid, exchange)
+
+        case Runner.stop(exchange) do
+          nil -> open_upstream_stream(state, sid, decoded, end_stream?)
+          stop -> serve_pipeline_answer(state, sid, decoded, end_stream?, stop)
+        end
     end
   end
 

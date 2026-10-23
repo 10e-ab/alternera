@@ -289,6 +289,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
     refute_receive {:upstream_hit, _}, 100
   end
 
+  # The step fails (`body_unavailable`) but under `continue` sets no stop:
+  # the stream opens and the body goes as it came, as over HTTP/1.1.
+  test "body transformations off, with Refuse under continue: the body goes through untouched",
+       ctx do
+    create_pipeline(ctx.tenant, [path_condition("/orders")], [], %{
+      before: [
+        %{
+          "plugin" => "transform",
+          "on_error" => "continue",
+          "settings" => %{"actions" => [%{"action" => "append", "value" => "!"}]}
+        }
+      ]
+    })
+
+    assert {"200", "upstream"} = post(ctx.tenant, ctx.authority, "/orders", "hello")
+    assert upstream_hit().body == "hello"
+  end
+
   test "a text transformation reaches the upstream with its new length", ctx do
     create_pipeline(ctx.tenant, [path_condition("/orders")], [
       body_op("append", %{"value" => " world"}),
