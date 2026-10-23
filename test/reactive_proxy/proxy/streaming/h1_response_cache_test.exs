@@ -289,7 +289,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseCacheTest do
   test "status_header adds X-Cache-Status", %{tenant: t} do
     pipeline!(t, %{"response" => %{"status_header" => true}})
     up = upstream(@ok_head, "x")
-    assert exchange(t, up) =~ ~r/x-cache-status: miss/i
-    assert exchange(t, up) =~ "X-Cache-Status: hit"
+    assert exchange(t, up) =~ "x-cache-status: miss"
+    assert exchange(t, up) =~ "x-cache-status: hit"
   end
 end

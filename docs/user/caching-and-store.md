@@ -217,8 +217,14 @@ response. Continue cannot be cached.
   holds the method, so a HEAD is never answered from a GET's entry. A
   HEAD never stores an entry (its response has no body); under a key
   without the method it is answered from the GET's.
-* **Add X-Cache-Status** adds `X-Cache-Status: hit` or `miss` to the
-  response.
+* **Add X-Cache-Status** says on the response what the cache did:
+  `x-cache-status: hit` (answered from an entry), `miss` (looked up, not
+  found, and kept), or `bypass` (the upstream was called but nothing was
+  looked up or kept: a request with `Authorization`, a key that does not
+  resolve, a refresh by **Skip lookup when**, or a response the rules
+  above refuse, such as a 500 or one with `Set-Cookie`). A method the
+  cache never keeps, such as a POST, gets no header. The name is written
+  in lower case, as every header a pipeline adds is.
 * The cache keeps entries for its own lifetime and never serves an
   expired entry.
 
@@ -505,6 +511,6 @@ removed from the body.
 
 The stored copy is the upstream's response as it came, `Server` header
 and `internal` field included; After removes them again on every hit.
-The first response carries `X-Cache-Status: miss`, the next ones `hit`
+The first response carries `x-cache-status: miss`, the next ones `hit`
 and an `Age`, and their recorded exchanges say the upstream was not
 called.
