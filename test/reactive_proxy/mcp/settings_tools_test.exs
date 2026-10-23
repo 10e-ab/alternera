@@ -66,6 +66,7 @@ defmodule ReactiveProxy.Mcp.SettingsToolsTest do
 
   describe "update_tenant_protocol body_transformations_enabled" do
     test "tenant_admin turns body transformations on", %{tenant: tenant} do
+      tenant = TestHelpers.update_tenant_and_sync(tenant, %{body_transformations_enabled: false})
       refute reload(tenant).body_transformations_enabled
 
       assert {:ok, _} =

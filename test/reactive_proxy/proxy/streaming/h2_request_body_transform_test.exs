@@ -15,7 +15,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
 
   import ReactiveProxy.H2TestClient
   import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import ReactiveProxy.TestHelpers, only: [create_tenant: 0]
+  import ReactiveProxy.TestHelpers, only: [create_tenant: 1]
 
   alias ReactiveProxy.Pipelines
 
@@ -42,7 +42,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
   @skipped_event [:reactive_proxy, :streaming, :body_inspection, :skipped]
 
   setup do
-    tenant = create_tenant()
+    tenant = create_tenant(%{body_transformations_enabled: false})
     test_pid = self()
     tenant_id = tenant.id
     handler_id = {:h2_request_body_transform, System.unique_integer()}
@@ -287,6 +287,24 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
              post(ctx.tenant, ctx.authority, "/orders", "hello")
 
     refute_receive {:upstream_hit, _}, 100
+  end
+
+  # The step fails (`body_unavailable`) but under `continue` sets no stop:
+  # the stream opens and the body goes as it came, as over HTTP/1.1.
+  test "body transformations off, with Refuse under continue: the body goes through untouched",
+       ctx do
+    create_pipeline(ctx.tenant, [path_condition("/orders")], [], %{
+      before: [
+        %{
+          "plugin" => "transform",
+          "on_error" => "continue",
+          "settings" => %{"actions" => [%{"action" => "append", "value" => "!"}]}
+        }
+      ]
+    })
+
+    assert {"200", "upstream"} = post(ctx.tenant, ctx.authority, "/orders", "hello")
+    assert upstream_hit().body == "hello"
   end
 
   test "a text transformation reaches the upstream with its new length", ctx do

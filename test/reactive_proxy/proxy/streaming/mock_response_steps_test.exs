@@ -31,7 +31,8 @@ defmodule ReactiveProxy.Proxy.Streaming.MockResponseStepsTest do
     {:ok, port} = :inet.port(l)
     :ok = :gen_tcp.close(l)
 
-    {:ok, tenant: create_tenant(), authority: "127.0.0.1:#{port}"}
+    tenant = create_tenant(%{body_transformations_enabled: false})
+    {:ok, tenant: tenant, authority: "127.0.0.1:#{port}"}
   end
 
   defp update_settings(tenant, attrs) do

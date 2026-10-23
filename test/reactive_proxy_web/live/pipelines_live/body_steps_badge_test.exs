@@ -26,7 +26,12 @@ defmodule ReactiveProxyWeb.PipelinesLive.BodyStepsBadgeTest do
   }
 
   setup %{conn: conn} do
-    tenant = create_tenant(%{name: "Body Steps Badge #{System.unique_integer([:positive])}"})
+    tenant =
+      create_tenant(%{
+        name: "Body Steps Badge #{System.unique_integer([:positive])}",
+        body_transformations_enabled: false
+      })
+
     user = create_user(%{name: "Ada", current_tenant_id: tenant.id})
 
     {:ok, conn: log_in_user(conn, user), user: user, tenant: tenant}

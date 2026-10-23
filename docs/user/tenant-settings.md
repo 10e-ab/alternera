@@ -352,7 +352,8 @@ matches the other conditions of a pipeline or test with a body condition, so
 give such a pipeline or test a method, host and path that are as narrow as
 possible.
 
-**Allow body transformations** is off by default, and it is the more
+**Allow body transformations** is on by default for a new tenant (a
+tenant created before that keeps the value it had), and it is the more
 expensive of the two. While it is off, no pipeline body step runs: a
 pipeline whose [Over the limit](pipelines.md#body-size) is Refuse (the
 default) fails its first body step with `body_unavailable`, so its On

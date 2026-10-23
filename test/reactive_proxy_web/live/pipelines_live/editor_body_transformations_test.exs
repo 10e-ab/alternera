@@ -25,7 +25,10 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
 
   setup %{conn: conn} do
     tenant =
-      create_tenant(%{name: "Pipeline Body Tx Tenant #{System.unique_integer([:positive])}"})
+      create_tenant(%{
+        name: "Pipeline Body Tx Tenant #{System.unique_integer([:positive])}",
+        body_transformations_enabled: false
+      })
 
     user =
       create_user(%{

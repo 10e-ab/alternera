@@ -43,7 +43,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
     )
 
     on_exit(fn -> :telemetry.detach(handler_id) end)
-    {:ok, tenant: create_tenant()}
+    {:ok, tenant: create_tenant(%{body_transformations_enabled: false})}
   end
 
   # A step that changes nothing and cannot stream (`Runner.plan_body/4`):
@@ -288,7 +288,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1RequestBodyTransformTest do
     end
   end
 
-  describe "body transformations off (the default)" do
+  describe "body transformations off" do
     test "with Bypass the body goes through untouched; the pipeline's other transformations apply",
          %{tenant: tenant} do
       create_pipeline(

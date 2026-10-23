@@ -1,7 +1,7 @@
 defmodule ReactiveProxy.Proxy.Streaming.ValidateUnheldBodyTest do
   @moduledoc """
   A Validate step requires its body (D3): when the proxy does not hold it
-  (here, body transformations are off for the tenant, the default) the
+  (here, body transformations are off for the tenant) the
   step fails with `validation` instead of being skipped. Uncaught, it fails
   closed (502) as any failed step does; On error can answer with the
   error's status (400 for a request body, 502 for a response body). On
@@ -172,7 +172,7 @@ defmodule ReactiveProxy.Proxy.Streaming.ValidateUnheldBodyTest do
 
   describe "HTTP/1.1" do
     test "a request Validate step fails closed (502), the upstream is never contacted" do
-      tenant = ReactiveProxy.TestHelpers.create_tenant()
+      tenant = ReactiveProxy.TestHelpers.create_tenant(%{body_transformations_enabled: false})
       pipeline!(tenant, :on_receive)
       port = start_upstream()
       {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
@@ -188,7 +188,7 @@ defmodule ReactiveProxy.Proxy.Streaming.ValidateUnheldBodyTest do
     end
 
     test "On error answers with the error's status: 400 and the reason" do
-      tenant = ReactiveProxy.TestHelpers.create_tenant()
+      tenant = ReactiveProxy.TestHelpers.create_tenant(%{body_transformations_enabled: false})
       pipeline = pipeline!(tenant, :on_receive)
 
       pipeline
@@ -215,7 +215,7 @@ defmodule ReactiveProxy.Proxy.Streaming.ValidateUnheldBodyTest do
     end
 
     test "with Refuse, the Validate step fails body_unavailable, which On error reads" do
-      tenant = ReactiveProxy.TestHelpers.create_tenant()
+      tenant = ReactiveProxy.TestHelpers.create_tenant(%{body_transformations_enabled: false})
       pipeline = pipeline!(tenant, :on_receive, "refuse")
 
       pipeline
@@ -242,7 +242,7 @@ defmodule ReactiveProxy.Proxy.Streaming.ValidateUnheldBodyTest do
     end
 
     test "a response Validate step: 502 in place of the upstream's response" do
-      tenant = ReactiveProxy.TestHelpers.create_tenant()
+      tenant = ReactiveProxy.TestHelpers.create_tenant(%{body_transformations_enabled: false})
       pipeline!(tenant, :on_send)
       port = start_upstream()
       {client, task} = start_forwarder(tenant_id: tenant.id, upstream_scheme: :http)
@@ -264,7 +264,7 @@ defmodule ReactiveProxy.Proxy.Streaming.ValidateUnheldBodyTest do
 
   describe "HTTP/2" do
     test "a request Validate step fails closed (502), the upstream is never contacted" do
-      tenant = ReactiveProxy.TestHelpers.create_tenant()
+      tenant = ReactiveProxy.TestHelpers.create_tenant(%{body_transformations_enabled: false})
       pipeline!(tenant, :on_receive)
       port = start_upstream()
       conn = connect(tenant.id, auth_info: %{})

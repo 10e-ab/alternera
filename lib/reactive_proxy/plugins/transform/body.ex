@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
       %{"action" => "regex_replace", "pattern" => "a+", "replacement" => "b"}
       %{"action" => "json_set", "field" => "user.name", "value" => ~s("Ada")}
       %{"action" => "json_remove", "field" => "user.password"}
+      %{"action" => "json_rename", "field" => "user.name", "to" => "user.full_name"}
       %{"action" => "json_merge", "value" => ~s({"debug": true})}
 
   The functions here are pure: they take the DECODED body (the codec has
@@ -37,8 +38,16 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
   becomes `é`). A key that appears twice in one object is kept twice;
   `json_set` changes its first occurrence and `json_remove` removes both.
 
+  `json_rename` moves the value at `field` to the path `to`. Within one
+  object (`user.name` to `user.full_name`) the key is renamed where it
+  stands, so the object keeps its key order, and a key already named `to`
+  there is replaced. To any other path the value is removed and then set
+  as `json_set` sets it, creating missing objects along the way. A `field`
+  that does not exist skips the action.
+
   A JSON transformation of a body that is not a JSON object, a `json_set`
-  through an array index that does not exist, a `regex_replace` whose
+  through an array index that does not exist, a `json_rename` of a field
+  that does not exist, a `regex_replace` whose
   pattern does not compile, or one that exceeds `RegexCache`'s backtracking
   limit is skipped, and reported (`apply/2`).
   """
@@ -47,7 +56,7 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
   alias ReactiveProxy.Plugins.JsonPath
   alias ReactiveProxy.RegexCache
 
-  @actions ~w(replace append prepend regex_replace json_set json_remove json_merge)
+  @actions ~w(replace append prepend regex_replace json_set json_remove json_rename json_merge)
 
   @type skip :: %{action: String.t(), reason: String.t()}
 
@@ -141,6 +150,14 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
       else: :ok
   end
 
+  defp validate_action("json_rename", t) do
+    cond do
+      JsonPath.segments(Map.get(t, "field")) == [] -> {:error, "json_rename needs a field"}
+      JsonPath.segments(Map.get(t, "to")) == [] -> {:error, "json_rename needs a to"}
+      true -> :ok
+    end
+  end
+
   defp validate_action("json_merge", t) do
     case decode_ordered(to_string(Map.get(t, "value") || "")) do
       {:ok, %OrderedObject{}} -> :ok
@@ -199,6 +216,19 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
     end)
   end
 
+  defp apply_one("json_rename", body, t) do
+    from = JsonPath.segments(Map.get(t, "field"))
+    to = JsonPath.segments(Map.get(t, "to"))
+
+    with_json_object(body, fn json ->
+      case JsonPath.fetch(json, from) do
+        {:ok, _value} when from == to -> {:ok, json}
+        {:ok, value} -> rename(json, from, to, value)
+        :error -> {:skip, "field #{Enum.join(from, ".")} not found"}
+      end
+    end)
+  end
+
   defp apply_one("json_merge", body, t) do
     case decode_ordered(to_string(Map.get(t, "value") || "")) do
       {:ok, %OrderedObject{} = patch} -> with_json_object(body, &{:ok, deep_merge(&1, patch)})
@@ -252,6 +282,46 @@ defmodule ReactiveProxy.Plugins.Transform.Body do
   end
 
   defp remove_path(other, _path), do: other
+
+  # Within one object the key is renamed where it stands; anywhere else
+  # the value is removed and set at its new path.
+  defp rename(json, from, to, value) do
+    {parent, [old]} = Enum.split(from, -1)
+
+    case {Enum.split(to, -1), JsonPath.fetch(json, parent)} do
+      {{^parent, [new]}, {:ok, %OrderedObject{}}} ->
+        {:ok, rename_key(json, parent, old, new)}
+
+      _other ->
+        case JsonPath.put(remove_path(json, from), to, value) do
+          {:ok, json} -> {:ok, json}
+          {:error, reason} -> {:skip, reason}
+        end
+    end
+  end
+
+  # The path to the object exists (the caller fetched through it), and so
+  # does `old` in it.
+  defp rename_key(%OrderedObject{values: values} = object, [], old, new) do
+    {:ok, value} = get_key(object, old)
+
+    values =
+      values
+      |> Enum.reject(fn {k, _v} -> k == new end)
+      |> List.keyreplace(old, 0, {new, value})
+
+    %{object | values: values}
+  end
+
+  defp rename_key(%OrderedObject{} = object, [key | rest], old, new) do
+    {:ok, child} = get_key(object, key)
+    put_key(object, key, rename_key(child, rest, old, new))
+  end
+
+  defp rename_key(list, [segment | rest], old, new) when is_list(list) do
+    {:ok, i} = JsonPath.index(segment, list)
+    List.update_at(list, i, &rename_key(&1, rest, old, new))
+  end
 
   defp deep_merge(%OrderedObject{} = left, %OrderedObject{values: patch}) do
     Enum.reduce(patch, left, fn {key, value}, acc ->

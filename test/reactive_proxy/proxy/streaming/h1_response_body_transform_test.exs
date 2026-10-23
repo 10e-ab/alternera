@@ -43,7 +43,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
     )
 
     on_exit(fn -> :telemetry.detach(handler_id) end)
-    {:ok, tenant: create_tenant()}
+    {:ok, tenant: create_tenant(%{body_transformations_enabled: false})}
   end
 
   # A step that changes nothing and cannot stream (`Runner.plan_body/4`):

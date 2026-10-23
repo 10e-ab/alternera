@@ -49,6 +49,40 @@ defmodule ReactiveProxyWeb.Components.PipelineStepOutcomesTest do
     assert text(doc, "#steps-5") =~ "boom"
   end
 
+  test "a step that failed with body transformations off links to the tenant's settings" do
+    steps = [
+      %{
+        "plugin" => "script",
+        "outcome" => "failed",
+        "error_type" => "body_unavailable",
+        "error" => "body transformations are off for this tenant"
+      },
+      %{
+        plugin: "transform",
+        outcome: :failed,
+        error_type: :body_unavailable,
+        error: "the body is not available"
+      }
+    ]
+
+    doc =
+      render_component(&PipelineExecutionComponents.step_outcomes/1,
+        id: "steps",
+        steps: steps,
+        settings_tenant_id: "t-1"
+      )
+      |> LazyHTML.from_fragment()
+
+    assert [href] =
+             doc
+             |> LazyHTML.query("a[id$=body-transformations-settings]")
+             |> LazyHTML.attribute("href")
+
+    assert href == "/tenants/t-1?tenants_tab=settings"
+
+    assert steps |> render_steps() |> LazyHTML.query("a") |> Enum.empty?()
+  end
+
   test "a disabled step has a grey disabled badge and a muted row, live or from JSONB" do
     doc =
       render_steps([

@@ -78,6 +78,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
     {"regex_replace", "Regex replace", ["pattern", "replacement"]},
     {"json_set", "JSON set", ["field", "value"]},
     {"json_remove", "JSON remove", ["field"]},
+    {"json_rename", "JSON rename", ["field", "to"]},
     {"json_merge", "JSON merge", ["value"]}
   ]
 
@@ -90,6 +91,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
     "field" => "field",
     "pattern" => "pattern",
     "replacement" => "replacement",
+    "to" => "to",
     "value" => "value"
   }
 
@@ -1048,6 +1050,17 @@ defmodule ReactiveProxyWeb.PipelinesLive.Plugins.TransformEditor do
         >
         </div>
       </div>
+      <.text_field
+        :if={"to" in @fields}
+        id_prefix={@id_prefix}
+        suffix="to"
+        value={Map.get(@transformation, "to", "")}
+        target={@target}
+        class={[@input_class, "font-mono"]}
+        autocomplete="off"
+        aria-label="New JSON field"
+        placeholder="New field (e.g., $.user.full_name)"
+      />
       <.text_field
         :if={"pattern" in @fields}
         id_prefix={@id_prefix}

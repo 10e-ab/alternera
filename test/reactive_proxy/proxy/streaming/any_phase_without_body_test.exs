@@ -96,14 +96,7 @@ defmodule ReactiveProxy.Proxy.Streaming.AnyPhaseWithoutBodyTest do
   end
 
   defp tenant!(transformations?) do
-    tenant = ReactiveProxy.TestHelpers.create_tenant()
-
-    if transformations?,
-      do:
-        ReactiveProxy.TestHelpers.update_tenant_and_sync(tenant, %{
-          body_transformations_enabled: true
-        }),
-      else: tenant
+    ReactiveProxy.TestHelpers.create_tenant(%{body_transformations_enabled: transformations?})
   end
 
   defp pipeline!(tenant, name, sections) do

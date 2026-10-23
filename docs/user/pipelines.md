@@ -1592,6 +1592,7 @@ kind, remove it and add another.
 | Regex replace | Pattern, replacement | Every match of the pattern is replaced |
 | JSON set      | Field, value | Sets the field of a JSON object body. The field is a dot path, `user.address.city`, where a number addresses an array element (`items.0.price`); missing (or null) objects along it are created, and a string, number or boolean in the way makes the action skip rather than be replaced. The value is JSON: `42` is a number, `"42"` a string, and text that is not JSON is set as a string |
 | JSON remove   | Field  | Removes the field |
+| JSON rename   | Field, new field | Renames the field, or moves it: the new field is a path written the same way (`user.name` to `user.full_name`). Within one object the key keeps its place among the others, and a key of the new name already there is replaced; to any other path the value is removed and set there as JSON set does. A field that is not in the body makes the action skip |
 | JSON merge    | Value (a JSON object) | Merges the object into the body, nested objects key by key |
 
 Keys keep their order and only what the transformation names changes in
@@ -1602,8 +1603,9 @@ becomes `1.5`) and escaped characters are written out (`é` becomes
 changes the first one and JSON remove removes both. A JSON action on a
 body that is not a JSON object is skipped, and the other actions of the
 step still run. A step with an action that could never work (a pattern
-that does not compile, a JSON action without a field, a merge value that
-is not an object) is refused when you save it.
+that does not compile, a JSON action without a field, a JSON rename
+without a new field, a merge value that is not an object) is refused
+when you save it.
 
 #### Streaming the body
 
@@ -1649,9 +1651,10 @@ message, as for a held body, and the exchange's
 the side that sent a malformed body.
 
 Body transformations are applied only while the tenant's **Allow body
-transformations** is on in
-[**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings), and
-they are expensive: the request or response is held, up to the
+transformations** is on (the default for a new tenant) in
+[**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings); a
+step that failed because it is off links there from the preview and the
+pipeline executions. They are expensive: the request or response is held, up to the
 tenant's **Body inspection cap** (in memory, or on disk past the
 [spool threshold](#body-size)), decoded, rewritten, compressed again
 with its own coding and only then sent on with a new `Content-Length`,
