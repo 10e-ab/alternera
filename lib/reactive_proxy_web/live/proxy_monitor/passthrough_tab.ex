@@ -609,7 +609,16 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
     end)
   end
 
+  # A host update carries ONE event — a tunnel that closed, a fallback, an
+  # HTTP passthrough request — not the host's total. It is counted the way
+  # `PassthroughStatsCollector` counts it into the rows a reload reads: one
+  # connection for a tunnel or a fallback, one request for HTTP passthrough.
   defp build_host_entry(%{host: host, stats_type: type, metrics: metrics, timestamp: timestamp}) do
+    {connection_count, request_count} =
+      if type == :http_passthrough, do: {0, 1}, else: {1, 0}
+
+    fallback_count = if type == :https_fallback, do: 1, else: 0
+
     %{
       id: "host-#{host}",
       host: host,
@@ -618,11 +627,12 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
       metrics: metrics,
       timestamp: timestamp,
       last_seen: timestamp,
-      connection_count: Map.get(metrics, :connection_count, 0),
-      request_count: Map.get(metrics, :request_count, 0),
+      connection_count: connection_count,
+      request_count: request_count,
       bytes_sent: Map.get(metrics, :bytes_sent, 0),
       bytes_received: Map.get(metrics, :bytes_received, 0),
-      fallback_rate: Map.get(metrics, :fallback_rate, 0.0)
+      fallback_count: fallback_count,
+      fallback_rate: if(fallback_count > 0, do: 100.0, else: 0.0)
     }
   end
 
@@ -669,7 +679,14 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
 
       # Only insert if host passes current filters
       if host_passes_filters?(host_entry, socket) do
-        stream_insert(socket, :passthrough_hosts, host_entry, at: 0, limit: @page_size)
+        # The row shows the host's total for the selected range, so the
+        # event adds to what the range already held rather than replacing it.
+        host_entry =
+          add_host_event(socket.assigns.passthrough_hosts_map[host_entry.id], host_entry)
+
+        socket
+        |> update(:passthrough_hosts_map, &Map.put(&1, host_entry.id, host_entry))
+        |> stream_insert(:passthrough_hosts, host_entry, at: 0, limit: @page_size)
       else
         socket
       end
@@ -678,6 +695,30 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
       update(socket, :new_hosts_count, &(&1 + 1))
     end
   end
+
+  defp add_host_event(nil, event), do: event
+
+  defp add_host_event(existing, event) do
+    connection_count = Map.get(existing, :connection_count, 0) + event.connection_count
+    request_count = Map.get(existing, :request_count, 0) + event.request_count
+    fallback_count = Map.get(existing, :fallback_count, 0) + event.fallback_count
+    total = connection_count + request_count
+
+    Map.merge(existing, %{
+      types: Enum.uniq(event.types ++ Map.get(existing, :types, [])),
+      last_seen: latest(Map.get(existing, :last_seen), event.last_seen),
+      connection_count: connection_count,
+      request_count: request_count,
+      bytes_sent: Map.get(existing, :bytes_sent, 0) + event.bytes_sent,
+      bytes_received: Map.get(existing, :bytes_received, 0) + event.bytes_received,
+      fallback_count: fallback_count,
+      fallback_rate: if(total > 0, do: Float.round(fallback_count / total * 100, 2), else: 0.0)
+    })
+  end
+
+  defp latest(nil, at), do: at
+  defp latest(at, nil), do: at
+  defp latest(a, b), do: if(DateTime.compare(a, b) == :gt, do: a, else: b)
 
   defp host_passes_filters?(host, socket) do
     host_filter = socket.assigns.host_filter

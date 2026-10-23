@@ -18,6 +18,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTabWindowTest do
   import ReactiveProxy.TestHelpers
   import ReactiveProxyWeb.ListHelpers
 
+  alias ReactiveProxy.Proxy.PassthroughStatsCollector
+
   @table "#passthrough-hosts-table"
   @tab "/monitor?monitor_tab=passthrough"
 
@@ -32,7 +34,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTabWindowTest do
         auto_pause_on_expand: false
       })
 
-    {:ok, conn: log_in_user(conn, user)}
+    {:ok, conn: log_in_user(conn, user), tenant: tenant}
   end
 
   defp custom_range(from_offset, to_offset) do
@@ -89,5 +91,62 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTabWindowTest do
     push_live(view, :passthrough_stats, [host_update("early.example.test")])
 
     assert visible_row_ids(view, @table) == []
+  end
+
+  # `and` takes a boolean on its left only: a tenant id there crashed the
+  # LiveView on every periodic stats update, so the monitor remounted forever.
+  test "a periodic stats update refreshes the tab without crashing it", %{conn: conn} do
+    {:ok, view, _html} = live(conn, @tab)
+
+    send(
+      view.pid,
+      {:passthrough_stats_update, %{current: %{}, timestamp: DateTime.utc_now()}}
+    )
+
+    assert render(view) =~ "passthrough-hosts-table"
+  end
+
+  # A host update is one tunnel closing, not the host's total. Inserted as the
+  # row, every new tunnel reset the row to that one tunnel's bytes.
+  test "a live host update adds to the range's total for the host", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    host = "sum.example.test"
+
+    PassthroughStatsCollector.record_passthrough_request(tenant.id, %{
+      type: :https_passthrough,
+      host: host,
+      bytes_sent: 100,
+      bytes_received: 1000
+    })
+
+    # A call after the cast: the record is in before the tab loads.
+    PassthroughStatsCollector.get_current_stats(tenant.id)
+
+    {:ok, view, _html} = live(conn, @tab)
+
+    tunnel_closed =
+      {:passthrough_host_update,
+       %{
+         host: host,
+         stats_type: :https_passthrough,
+         timestamp: DateTime.utc_now(),
+         metrics: %{type: :https_passthrough, host: host, bytes_sent: 100, bytes_received: 1000}
+       }}
+
+    push_live(view, :passthrough_stats, [tunnel_closed, tunnel_closed])
+
+    row = row_text(view, "host-" <> host)
+    assert row =~ "↑ 300 B"
+    assert row =~ ~r/\b3\b/
+  end
+
+  defp row_text(view, row_id) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(~s(#{@table} [data-row-id="#{row_id}"]))
+    |> LazyHTML.text()
   end
 end

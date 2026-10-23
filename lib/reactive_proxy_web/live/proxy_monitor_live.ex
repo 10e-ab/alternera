@@ -411,7 +411,8 @@ defmodule ReactiveProxyWeb.ProxyMonitorLive do
     # Forward to PassthroughTab if we're on that tab (component owns its own stats).
     # Not to an earlier window the range's ‹ › stepped back to: these totals
     # end now, and would overwrite the ones the tab read for that window.
-    if socket.assigns.active_tab == "passthrough" and socket.assigns.current_tenant_id and
+    if socket.assigns.active_tab == "passthrough" and
+         not is_nil(socket.assigns.current_tenant_id) and
          is_nil(socket.assigns.time_anchor) do
       # Calculate time_range_minutes from custom dates if applicable
       time_range_minutes =
