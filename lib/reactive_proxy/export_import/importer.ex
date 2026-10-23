@@ -736,10 +736,11 @@ defmodule ReactiveProxy.ExportImport.Importer do
   end
 
   # The save check runs while the changeset is built (`ValidateSections`
-  # and its siblings are changes, not hooks), so building the changeset
-  # Apply would write answers whether the write would be refused, and
-  # nothing is written. Calls are not remapped here: under the import
-  # context the save check does not read the callee (`pipeline_import_opts/1`).
+  # and its siblings are changes, not hooks). The preview builds the
+  # changeset Apply would write and reads its errors without submitting
+  # it, so it learns whether Apply would refuse the pipeline and writes
+  # nothing. Calls are not remapped here: under the import context the
+  # save check does not read the callee (`pipeline_import_opts/1`).
   defp save_check_errors(existing, pipeline_data, tenant_id, mode, actor) do
     case pipeline_changeset(existing, pipeline_data, tenant_id, actor, mode) do
       %Ash.Changeset{valid?: true} ->
