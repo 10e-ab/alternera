@@ -10,6 +10,7 @@ defmodule ReactiveProxy.Plugins.ScriptFailTest do
 
   import ExUnit.CaptureLog
 
+  alias ReactiveProxy.Pipelines.ErrorAnswer
   alias ReactiveProxy.Pipelines.Runner
   alias ReactiveProxy.Plugins.Script
 
@@ -33,26 +34,27 @@ defmodule ReactiveProxy.Plugins.ScriptFailTest do
 
   describe "the step's error" do
     test "fail(type, message, status) fails the step with that type, message and status" do
-      assert {:error, "dependency_down", "Google API is down", 503} =
+      assert {:error, "dependency_down", "Google API is down", %{status: 503, on_purpose: true}} =
                run(~s|fail("dependency_down", "Google API is down", 503)|)
     end
 
     test "without a status the error has none" do
-      assert {:error, "dependency_down", "Google API is down"} =
+      assert {:error, "dependency_down", "Google API is down", %{status: nil, on_purpose: true}} =
                run(~s|fail("dependency_down", "Google API is down")|)
     end
 
     test "nil type and message take the Fail step's defaults" do
-      assert {:error, "failed", "failed on purpose"} = run("fail()")
-      assert {:error, "failed", "failed on purpose", 418} = run("fail(nil, nil, 418)")
+      assert {:error, "failed", "failed on purpose", %{status: nil}} = run("fail()")
+      assert {:error, "failed", "failed on purpose", %{status: 418}} = run("fail(nil, nil, 418)")
     end
 
     test "the script stops where it fails" do
-      assert {:error, "stopped", "here"} = run(~s|fail("stopped", "here") return "not reached"|)
+      assert {:error, "stopped", "here", %{}} =
+               run(~s|fail("stopped", "here") return "not reached"|)
     end
 
     test "a status Lua holds as a float with no fraction is taken" do
-      assert {:error, "x", "y", 503} = run(~s|fail("x", "y", 503.0)|)
+      assert {:error, "x", "y", %{status: 503}} = run(~s|fail("x", "y", 503.0)|)
     end
   end
 
@@ -114,6 +116,35 @@ defmodule ReactiveProxy.Plugins.ScriptFailTest do
         assert result.error.type == "dependency_down"
         assert result.error.message == "a dependency is down"
         assert result.error.status == 503
+        assert result.error.on_purpose
+      end)
+    end
+
+    test "unanswered, the client gets its status and message, as a Fail step's" do
+      p = pipeline(~s|fail("quota_exceeded", "slow down", 429)|)
+
+      capture_log(fn ->
+        error = Runner.run_request(p, @request).error
+        answer = ErrorAnswer.build(error, :none, "req-1", "application/json")
+
+        assert answer.status == 429
+
+        assert %{"error" => %{"code" => "quota_exceeded", "message" => "slow down"}} =
+                 Jason.decode!(answer.body)
+      end)
+    end
+
+    test "a fault in the script keeps the fixed sentence and 502" do
+      p = pipeline(~s|error("internal detail")|)
+
+      capture_log(fn ->
+        error = Runner.run_request(p, @request).error
+        answer = ErrorAnswer.build(error, :none, "req-1", "application/json")
+
+        assert error.type == "script_error"
+        refute error.on_purpose
+        assert answer.status == 502
+        refute answer.body =~ "internal detail"
       end)
     end
 

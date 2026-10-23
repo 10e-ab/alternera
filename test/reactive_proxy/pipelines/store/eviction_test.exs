@@ -28,6 +28,8 @@ defmodule ReactiveProxy.Pipelines.Store.EvictionTest do
     assert MapSet.size(keys) == 10
     for n <- 6..15, do: assert("k#{n}" in keys, "k#{n} was evicted")
     assert Store.stats(t, store).evictions == 5
+    # The Stores tab's tenant total counts them too.
+    assert Store.tenant_stats(t).evictions == 5
   end
 
   test "max_bytes evicts until the new value fits", %{tenant: t} do
@@ -59,6 +61,8 @@ defmodule ReactiveProxy.Pipelines.Store.EvictionTest do
     assert tenant.bytes <= one * 4
     # The oldest writes, in store a, went first.
     assert Store.stats(t, {:named, "a"}).entries == 1
+    assert Store.stats(t, {:named, "a"}).evictions == 2
+    assert tenant.evictions == 2
   end
 
   test "the tenant's entry cap evicts across its stores", %{tenant: t} do
@@ -67,6 +71,7 @@ defmodule ReactiveProxy.Pipelines.Store.EvictionTest do
     put_all(t, {:named, "b"}, limits, ["k1", "k2"])
 
     assert Store.tenant_stats(t).entries == 3
+    assert Store.tenant_stats(t).evictions == 1
   end
 
   test "a single value larger than the whole budget is refused", %{tenant: t} do

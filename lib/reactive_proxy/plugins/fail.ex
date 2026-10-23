@@ -138,17 +138,15 @@ defmodule ReactiveProxy.Plugins.Fail do
     # variables only, never a secret.
     message = Template.resolve(opts.message, view, allow_secret?: false)
 
-    case {opts.status, Map.get(opts, :target)} do
-      {nil, nil} ->
-        {:error, opts.type, message}
+    # On purpose: the error answer passes its message and status on
+    # (`Pipelines.ErrorAnswer`).
+    target =
+      case Map.get(opts, :target) do
+        nil -> nil
+        target -> Template.resolve(target, view, allow_secret?: false)
+      end
 
-      {status, nil} ->
-        {:error, opts.type, message, status}
-
-      {status, target} ->
-        target = Template.resolve(target, view, allow_secret?: false)
-        {:error, opts.type, message, %{status: status, target: target}}
-    end
+    {:error, opts.type, message, %{status: opts.status, target: target, on_purpose: true}}
   end
 
   @impl true

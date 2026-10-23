@@ -209,9 +209,10 @@ defmodule ReactiveProxy.Pipelines.Store.Writer do
   end
 
   # Removes the row of `key` and its index rows; true when there was one.
-  # `why` is `:evicted` (counted), `:expired`, `:replaced` or `:deleted`.
-  # A replaced row's file is `write/6`'s to release: the new entry may
-  # keep it.
+  # `why` is `:evicted` (counted in the store's row and the tenant's, which
+  # the Stores tab totals), `:expired`, `:replaced` or `:deleted`. A
+  # replaced row's file is `write/6`'s to release: the new entry may keep
+  # it.
   defp remove({tenant, store_ref, _k} = key, why) do
     case :ets.take(Table.entries(), key) do
       [{^key, entry, _read, seq, _expires_at, _indexed}] ->
@@ -221,7 +222,7 @@ defmodule ReactiveProxy.Pipelines.Store.Writer do
         counts = [entries: -1, bytes: -entry.bytes, disk_bytes: -entry.disk_bytes]
         counts = if why == :evicted, do: [{:evictions, 1} | counts], else: counts
         Table.bump({tenant, store_ref}, counts)
-        Table.bump({tenant, :tenant}, Keyword.delete(counts, :evictions))
+        Table.bump({tenant, :tenant}, counts)
 
         if why != :replaced, do: Body.release(entry_file(entry))
         true

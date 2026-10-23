@@ -204,7 +204,13 @@ defmodule ReactiveProxy.Plugins.FailTargetTest do
     end
 
     test "XML carries it after the message" do
-      error = Error.new("bad_request", "m", status: 400, target: "q", step: %{"plugin" => "fail"})
+      error =
+        Error.new("bad_request", "m",
+          status: 400,
+          target: "q",
+          on_purpose: true,
+          step: %{"plugin" => "fail"}
+        )
 
       assert ErrorAnswer.build(error, :none, "id", "application/xml").body =~
                "<message>m</message><target>q</target><innererror>"

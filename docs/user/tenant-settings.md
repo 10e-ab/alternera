@@ -450,8 +450,8 @@ save.
 **Pipeline error detail** decides what the
 [error answer](pipelines.md#the-error-answer) tells a client when a
 pipeline fails and no try or On error answers. **None** (the default)
-gives the error's code, a fixed message (a Fail step's own message
-always), the request id and an upstream's own error code and status.
+gives the error's code, a fixed message (a Fail step's or a script's
+`fail(...)`'s own message always), the request id and an upstream's own error code and status.
 **Pipeline** adds the pipeline and the step that failed and the error's
 own message, for a test tenant whose pipeline authors want to go
 straight to the step. **Full** also adds the call a Request step made,

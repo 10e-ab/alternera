@@ -612,12 +612,14 @@ format, with `Content-Language: en`:
                           "innererror": {"code": "ODP_RESOURCE_NOTFOUND", "status": 404}}}}
 ```
 
-- `code` is the error's [type](#when-a-step-fails), or a Fail step's own.
+- `code` is the error's [type](#when-a-step-fails), or a Fail step's own
+  (a script's [`fail(...)`](#failing-on-purpose)'s).
 - `target`, only when a [Fail](#the-fail-plugin) step's **Error target**
   resolved to text, is what in the request the error is about (`q`). It
   never names a pipeline, a step or a URL.
-- `message` is a [Fail](#the-fail-plugin) step's message, which you wrote
-  for the client, at every level. For any other error it is a fixed
+- `message` is a [Fail](#the-fail-plugin) step's message, or a script's
+  [`fail(...)`](#failing-on-purpose)'s, which you wrote for the client, at
+  every level. For any other error it is a fixed
   sentence per type that names nothing internal, unless the tenant's
   detail level is raised (below).
 - `innererror` starts with `request_id`, the id the
@@ -631,7 +633,8 @@ format, with `Content-Language: en`:
   one (`type`, else `title`); otherwise it is the status in words,
   `NOT_FOUND` or `SERVICE_UNAVAILABLE`.
 
-The status is a Fail step's `status` when it sets one (a 1xx, 204, 205
+The status is a Fail step's `status`, or a script's `fail(...)`'s, when it
+sets one (a 1xx, 204, 205
 or 304, which cannot carry the answer, gives 502); for `http_status`,
 the upstream's status when it is a 4xx (404 stays 404, the client's
 problem) and 502 for anything else; 413 for a request body over a
@@ -2485,7 +2488,10 @@ end
 
 The script stops there and the step fails with that type, message and
 status: a [try](#choice-and-try)'s catch or [On error](#on-error) matches
-it by its type, and a Respond there answers with `${error.status}`. The
+it by its type, and a Respond there answers with `${error.status}`. When
+nothing answers it, the client gets the [error answer](#the-error-answer)
+with that status and message, as for a Fail step, so write the message
+for the client. The
 type is a slug (lowercase letters, digits, `-` and `_`, at most 64),
 `failed` when `nil`; the message is text of at most 2000 bytes, `failed
 on purpose` when `nil`; the status, optional, a number from 100 to 599.

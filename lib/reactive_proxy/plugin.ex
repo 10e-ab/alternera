@@ -83,7 +83,10 @@ defmodule ReactiveProxy.Plugin do
   error what the step's To rows selected
   from the result that failed (`error.outputs`,
   `Pipelines.Targets.selected/2`) and the marks of those a header row
-  selected; a failed step still writes nothing. `outbound_us` is the time
+  selected; a failed step still writes nothing. `on_purpose: true` marks
+  an error the pipeline's author raised (a Fail step, a script's
+  `fail(...)`): the error answer passes its message and status on to the
+  client (`Pipelines.ErrorAnswer`). `outbound_us` is the time
   the step waited on calls outside the proxy before it failed, which stays
   outbound pipeline time (`Pipelines.StepOutcomes.outbound_time/1`). A phase may end the walk
   with a value, `{:return, value}` (`Plugins.Return`): the result of the
@@ -367,6 +370,8 @@ defmodule ReactiveProxy.Plugin do
           | {:error, atom() | String.t(), String.t(),
              %{
                optional(:status) => 100..599 | nil,
+               optional(:target) => String.t() | nil,
+               optional(:on_purpose) => boolean(),
                optional(:outputs) => map(),
                optional(:header_vars) => map(),
                optional(:request) => map(),

@@ -1080,12 +1080,10 @@ defmodule ReactiveProxy.Plugins.Script do
         {:error, type, message}
 
       # `fail(type, message, status)`: the error the script named, as a Fail
-      # step's (`Plugins.Fail`), its status for On error to answer with.
-      {:error, {:script_fail, type, message, nil}} ->
-        {:error, type, message}
-
+      # step's (`Plugins.Fail`): on purpose, so the error answer passes its
+      # message and status on, and its status is On error's to answer with.
       {:error, {:script_fail, type, message, status}} ->
-        {:error, type, message, status}
+        {:error, type, message, %{status: status, on_purpose: true}}
     end
   end
 

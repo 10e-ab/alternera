@@ -6482,6 +6482,7 @@ defmodule ReactiveProxy.Pipelines.Runner do
     %{
       error
       | target: target(Map.get(extra, :target)),
+        on_purpose: if(Map.get(extra, :on_purpose) == true, do: true),
         outputs: present(Map.get(extra, :outputs)),
         header_vars: present(Map.get(extra, :header_vars)),
         request: present(Map.get(extra, :request)),
