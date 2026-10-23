@@ -121,10 +121,17 @@ defmodule ReactiveProxyWeb.Components.InputField do
     <div>
       <.label for={@id}>{@label}</.label>
 
+      <%!-- Styled as the text input below, light and dark, with its error
+           border: a select had only light-theme colours, and in the dark
+           theme showed light text on a white field. --%>
       <select
         id={@id}
         name={@name}
-        class="mt-2 block w-full rounded-md border border-gray-300 bg-white shadow-sm focus:border-zinc-400 focus:ring-0 sm:text-sm"
+        class={[
+          "mt-2 block w-full rounded-lg border bg-white px-3 py-2 text-zinc-900 shadow-sm dark:bg-gray-700 dark:text-zinc-200 focus:ring-0 sm:text-sm sm:leading-6",
+          @errors == [] && "border-zinc-300 focus:border-zinc-400 dark:border-gray-600",
+          @errors != [] && "border-rose-400 focus:border-rose-400"
+        ]}
         multiple={@multiple}
         {@rest}
       >
