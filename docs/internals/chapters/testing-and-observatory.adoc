@@ -743,9 +743,25 @@ endif::[]
   Mix manifests embed absolute paths. Output is
   streamed to the UI through `Observatory.LiveOutput`, an ETS table plus
   PubSub, so a late viewer can catch up. The table keeps the first 2 MB
-  of a run, as does the row's `raw_output`; past that a late viewer sees
-  the output stop while the run goes on, which is why the cap sits well
-  above the system suite's log (about 1.1 MB at 3,000 tests).
+  of a run, as does the worker's own copy, of which the row's
+  `raw_output` stores the first 500,000 characters; past 2 MB a late
+  viewer sees the output stop while the run goes on, which is why the cap
+  sits well above the system suite's log (about 1.1 MB at 3,000 tests).
+  The port env carries `ERL_AFLAGS="-kernel standard_io_encoding unicode"`
+  (appended to an inherited `ERL_AFLAGS`): a BEAM takes its standard-output
+  encoding from the locale, and under a port with no `LANG` or `LC_*` it
+  takes latin1, so the load runner's spread lines (`± … µs`) arrived as
+  the lone bytes `0xB1` and `0xB5`. Whatever still arrives invalid is
+  repaired on the row: `Changes.RepairText` on `TestRun`'s `:complete` and
+  `:fail_stuck` actions replaces invalid UTF-8 and NUL bytes in
+  `raw_output` (and `failure_summary`) with U+FFFD and logs a warning,
+  because Postgres refuses both in `text`.
+* Every completion goes through `TestWorker.complete_run/3`. When the
+  `:complete` write fails, it logs the error and closes the run as
+  `:error` with `failure_summary` "Could not record the run's result: …"
+  and no other fields. A completion that failed outright used to leave the
+  row `:running`, and the same-type gate below then dropped every later
+  trigger of that type until the 130-minute timeout.
 * `TestRun` and `TestResult` hold the history; a conformance run stores
   its per-case outcomes as results and a diff against the previous run of
   the same suite and target. `StuckRunCleanupWorker` fails runs pending
@@ -756,7 +772,12 @@ endif::[]
   takes about 80 minutes at 3,000 tests). A
   pending run marked as queued is exempt, but only while
   another run is actually executing; a queued run with nothing running is
-  stuck after all.
+  stuck after all. It also fails a load sub-run still `:running` more than
+  five minutes after its parent (`config["parent_run_id"]`) finished,
+  without waiting for the 130 minutes: a batch completes its parent only
+  after every sub-run has returned, so such a row lost its completion. The
+  five minutes cover an abort, which cancels the parent first and kills
+  the sub-run's process a moment later.
 
 A target also decides how the suites identify themselves to the proxy
 under test. The historical identity is a source address: the system suite
@@ -824,7 +845,9 @@ finished or aborted while it waited is never resurrected. There are two
 gates, not one. Same-type concurrency is refused where the run is created:
 `PullWorker` checks `TestRun.has_active_run?/2` and drops the trigger
 without a row, and the tab refuses the click with the same answer, so a
-second system run never queues behind the first. `queue_gate/1` handles
+second system run never queues behind the first. A dropped scheduled
+trigger is logged at info; a dropped manual one at warning, naming the
+run that holds the slot, because nothing on screen says it happened. `queue_gate/1` handles
 the case that guard cannot see, a run of a *different* type arriving while
 one is executing. Those are the runs that sit `:pending` and marked
 queued, and the tab can clear them as a group (`RunAbort.abort_queued/3`)

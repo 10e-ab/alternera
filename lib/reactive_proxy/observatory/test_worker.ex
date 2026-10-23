@@ -337,7 +337,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     Logger.error("Observatory TestWorker: #{message} for run #{run_id}")
 
     log_ash_error(
-      TestRun.complete(
+      complete_run(
         run_id,
         %{
           status: :error,
@@ -606,7 +606,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         )
 
         log_ash_error(
-          TestRun.complete(
+          complete_run(
             run_id,
             %{
               status: :error,
@@ -681,7 +681,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         else: complete_params
 
     log_ash_error(
-      TestRun.complete(run_id, complete_params, actor: actor),
+      complete_run(run_id, complete_params, actor: actor),
       "complete run #{run_id}"
     )
 
@@ -993,7 +993,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         )
 
         log_ash_error(
-          TestRun.complete(
+          complete_run(
             run_id,
             %{
               status: :error,
@@ -1097,7 +1097,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
       })
 
     log_ash_error(
-      TestRun.complete(run_id, complete_params, actor: actor),
+      complete_run(run_id, complete_params, actor: actor),
       "complete conformance run #{run_id}"
     )
 
@@ -1537,7 +1537,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         )
 
         log_ash_error(
-          TestRun.complete(
+          complete_run(
             run_id,
             %{
               status: :error,
@@ -1635,7 +1635,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
       })
 
     log_ash_error(
-      TestRun.complete(run_id, complete_params, actor: actor),
+      complete_run(run_id, complete_params, actor: actor),
       "complete download run #{run_id}"
     )
 
@@ -1845,7 +1845,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         message = "Load test prerequisites not met: #{inspect(reason)}"
 
         log_ash_error(
-          TestRun.complete(
+          complete_run(
             run_id,
             %{
               status: :error,
@@ -1954,7 +1954,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     record_invisible_load_failure(run_id, args, message, "Unknown preset", actor)
 
     log_ash_error(
-      TestRun.complete(
+      complete_run(
         run_id,
         %{
           status: :failed,
@@ -2040,7 +2040,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
 
     # Complete the original run reflecting aggregate outcome
     log_ash_error(
-      TestRun.complete(
+      complete_run(
         run_id,
         %{
           status: parent_status,
@@ -2114,7 +2114,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     case TestRun.create(attrs, actor: actor) do
       {:ok, run} ->
         log_ash_error(
-          TestRun.complete(
+          complete_run(
             run.id,
             %{
               status: :failed,
@@ -2214,7 +2214,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
             )
 
             log_ash_error(
-              TestRun.complete(
+              complete_run(
                 run.id,
                 %{
                   status: :error,
@@ -2305,7 +2305,7 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     scenario_count = count_unique_scenarios(parsed_metrics)
 
     log_ash_error(
-      TestRun.complete(
+      complete_run(
         run.id,
         %{
           status: status,
@@ -2636,6 +2636,38 @@ defmodule ReactiveProxy.Observatory.TestWorker do
     end
   end
 
+  @doc false
+  # Every completion goes through here. A run whose completion write fails
+  # would otherwise stay :running for good — and `PullWorker` refuses to start
+  # anything while one is :running, so one dead row blocked every later run
+  # until StuckRunCleanupWorker's 130-minute timeout. On failure the run is
+  # closed as :error with the reason and nothing else, the fields least likely
+  # to be what the database refused. Public for tests.
+  def complete_run(run_id, params, opts) do
+    case TestRun.complete(run_id, params, opts) do
+      {:ok, run} ->
+        {:ok, run}
+
+      {:error, error} ->
+        Logger.error(
+          "Observatory: failed to record the result of run #{run_id}, closing it as error: " <>
+            inspect(error)
+        )
+
+        TestRun.complete(
+          run_id,
+          %{
+            status: :error,
+            finished_at: Map.get(params, :finished_at) || DateTime.utc_now(),
+            failure_summary:
+              "Could not record the run's result: " <>
+                String.slice(Exception.message(Ash.Error.to_error_class(error)), 0, 200)
+          },
+          opts
+        )
+    end
+  end
+
   defp log_ash_error({:ok, result}, _context), do: {:ok, result}
 
   defp log_ash_error({:error, error}, context) do
@@ -2848,7 +2880,27 @@ defmodule ReactiveProxy.Observatory.TestWorker do
         {String.to_charlist(k), String.to_charlist(v)}
       end)
 
-    unsets ++ path_override() ++ sets
+    unsets ++ path_override() ++ [unicode_stdio_flags()] ++ sets
+  end
+
+  # A BEAM picks its standard-output encoding from the locale, and under a
+  # port with no LANG/LC_* it picks latin1: the load runner's spread lines
+  # (`51783.0 ± 397.8 (CV 0.8%)`, `987.0 ± 162.1 µs`) then reach us as the
+  # lone bytes 0xB1 and 0xB5, which are not UTF-8 and which Postgres refuses
+  # in `raw_output`. `standard_io_encoding` pins every runner BEAM to UTF-8
+  # whatever locale the host has (or lacks). Appended to an inherited
+  # ERL_AFLAGS rather than replacing it.
+  @unicode_stdio_flag "-kernel standard_io_encoding unicode"
+
+  defp unicode_stdio_flags do
+    flags =
+      case System.get_env("ERL_AFLAGS") do
+        nil -> @unicode_stdio_flag
+        "" -> @unicode_stdio_flag
+        inherited -> inherited <> " " <> @unicode_stdio_flag
+      end
+
+    {~c"ERL_AFLAGS", String.to_charlist(flags)}
   end
 
   # erlexec PREPENDS the release's erts bin dir (and mix release adds
