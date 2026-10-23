@@ -140,9 +140,11 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   @url_text ~r/\A[^\x00-\x1f\x7f]{1,200}\z/u
   @methods ~w(GET POST PUT PATCH DELETE HEAD OPTIONS CONNECT TRACE)
   @max_repeats 9
-  # An encoded advanced query takes most of a link's length.
+  # An encoded advanced query takes most of a link's length: a link that
+  # carries one may be longer than any other.
   @max_advanced_query 2_000
-  @max_href 2_400
+  @max_href 600
+  @max_href_advanced 2_400
 
   @typedoc "A route an `app:` path resolved to."
   @type resolved :: %{
@@ -259,8 +261,9 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   """
   @spec agent_link(String.t(), String.t() | nil) :: {:ok, String.t()} | :error
   def agent_link("app:" <> href, tenant_id)
-      when is_binary(tenant_id) and byte_size(href) <= @max_href do
-    with true <- String.starts_with?(href, "/"),
+      when is_binary(tenant_id) and byte_size(href) <= @max_href_advanced do
+    with true <- byte_size(href) <= max_href(href),
+         true <- String.starts_with?(href, "/"),
          %URI{scheme: nil, host: nil, userinfo: nil, fragment: fragment} <- URI.parse(href),
          {:ok, route} <- resolve(href, tenant_id: tenant_id),
          true <- valid_text?(route),
@@ -287,6 +290,9 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   end
 
   def agent_link(_href, _tenant_id), do: :error
+
+  defp max_href(href),
+    do: if(String.contains?(href, "advanced_query="), do: @max_href_advanced, else: @max_href)
 
   # Percent-escapes can decode to bytes that are not UTF-8, which the
   # unicode regexes below would raise on: such a path or query is refused.

@@ -234,6 +234,24 @@ defmodule ReactiveProxyWeb.Assistant.AppLinksTest do
       assert :error == link("app:/monitor?advanced_query=#{encoded}")
     end
 
+    test "a link with an advanced query may pass 600 characters" do
+      conditions =
+        for n <- 1..12,
+            do: %{"field" => "url", "operator" => "contains", "value" => "segment-#{n}"}
+
+      encoded =
+        QueryEncoder.encode(%{
+          "combinator" => "or",
+          "not" => false,
+          "groups" => [],
+          "conditions" => conditions
+        })
+
+      href = "app:/search?search_tab=advanced&advanced_query=#{encoded}"
+      assert byte_size(href) > 600
+      assert {:ok, _path} = link(href)
+    end
+
     test "only the monitor and Search take them" do
       assert :error == link("app:/pipelines?url=orders")
       assert :error == link("app:/tests?status=500")

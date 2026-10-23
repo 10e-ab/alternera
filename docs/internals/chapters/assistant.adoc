@@ -453,8 +453,8 @@ their `search_url`: it must be at most 2000 characters and decode
 may be on any field, headers and bodies included; that adds nothing the
 agent cannot already do, since it saves the same tree as a saved search
 without a card, and Search validates the tree against the search type's
-catalogue and runs it at the user's own access. Links may be up to 2400
-characters for it. A user-guide link,
+catalogue and runs it at the user's own access. A link that carries one
+may be up to 2400 characters; any other, 600. A user-guide link,
 `app:/docs/<slug>`, is the one that may carry a fragment, the id of one of
 the page's headings: `AppLinks.guide_fragment/2` accepts it only when
 `UserDocs.fetch/1` finds the page and `Page.visible?/2` and `Page.toc/2`

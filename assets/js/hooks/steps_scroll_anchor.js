@@ -19,6 +19,14 @@
 
 const LOCAL_MS = 800;
 
+// The step cards in a node a patch added or removed, itself included.
+function cardsIn(node) {
+  if (node.nodeType !== Node.ELEMENT_NODE) return [];
+  const cards = Array.from(node.querySelectorAll("[data-node-key]"));
+  if (node.matches("[data-node-key]")) cards.unshift(node);
+  return cards;
+}
+
 function scrollerOf(el) {
   for (let node = el.parentElement; node; node = node.parentElement) {
     const overflow = getComputedStyle(node).overflowY;
@@ -57,12 +65,12 @@ export default {
     this.scroller.addEventListener("scroll", this.onScroll, { passive: true });
 
     this.resizes = new ResizeObserver(() => this.restore());
-    this.mutations = new MutationObserver(() => {
-      this.observeCards();
+    this.mutations = new MutationObserver((records) => {
+      this.watchCards(records);
       this.restore();
     });
     this.mutations.observe(this.root, { childList: true, subtree: true, characterData: true });
-    this.observeCards();
+    for (const card of this.cards()) this.resizes.observe(card);
     this.record();
   },
 
@@ -80,9 +88,17 @@ export default {
     return this.root.querySelectorAll("[data-node-key]");
   },
 
-  observeCards() {
-    this.resizes.disconnect();
-    for (const card of this.cards()) this.resizes.observe(card);
+  // Only the cards a patch added or removed: a keystroke's patch touches
+  // none, so a long pipeline is not walked on every one.
+  watchCards(records) {
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        for (const card of cardsIn(node)) this.resizes.observe(card);
+      }
+      for (const node of record.removedNodes) {
+        for (const card of cardsIn(node)) this.resizes.unobserve(card);
+      }
+    }
   },
 
   top() {
