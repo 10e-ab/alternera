@@ -390,24 +390,9 @@ defmodule ReactiveProxy.Proxy.Connect do
   end
 
   defp handle_passthrough_connect(socket, host, port, user_id, auth_info, request_data) do
-    # Track intentional passthrough (ignored hosts)
     tenant_id = Map.get(auth_info, :tenant_id)
     client_ip = ProxyHelpers.get_client_ip(socket)
-
-    if tenant_id do
-      # Emit telemetry event for intentional passthrough connection
-      :telemetry.execute(
-        [:reactive_proxy, :passthrough, :connection],
-        %{count: 1},
-        %{
-          tenant_id: tenant_id,
-          host: host,
-          port: port,
-          client_ip: client_ip,
-          timestamp: System.system_time(:millisecond)
-        }
-      )
-    end
+    count_passthrough_connection(tenant_id, host, port, client_ip)
 
     connect_start = System.monotonic_time(:microsecond)
 
@@ -2216,6 +2201,30 @@ defmodule ReactiveProxy.Proxy.Connect do
   end
 
   @doc """
+  Counts one passthrough tunnel for the tenant's passthrough statistics
+  (`PassthroughStatsCollector`, through the
+  `[:reactive_proxy, :passthrough, :connection]` event). Each door that
+  opens a blind tunnel calls it once; `tunnel_data/5` then adds the
+  tunnel's bytes when it closes, without counting it again.
+  """
+  @spec count_passthrough_connection(String.t() | nil, String.t(), term(), term()) :: :ok
+  def count_passthrough_connection(nil, _host, _port, _client_ip), do: :ok
+
+  def count_passthrough_connection(tenant_id, host, port, client_ip) do
+    :telemetry.execute(
+      [:reactive_proxy, :passthrough, :connection],
+      %{count: 1},
+      %{
+        tenant_id: tenant_id,
+        host: host,
+        port: port,
+        client_ip: client_ip,
+        timestamp: System.system_time(:millisecond)
+      }
+    )
+  end
+
+  @doc """
   Single-process CONNECT tunnel: both sockets owned by the handler process.
   No spawning, no socket transfer, no ETS — just a unified receive loop.
   At 2000 concurrent tunnels: 2000 processes instead of 6000.
@@ -2246,11 +2255,13 @@ defmodule ReactiveProxy.Proxy.Connect do
     {bytes_sent, bytes_received, reason} =
       unified_tunnel_loop(client_socket, upstream_socket, tunnel_timeout, 0, 0)
 
-    # Track bytes if we have tenant_id and host
+    # The tunnel's bytes, once it closes. Its connection was counted when it
+    # opened (`handle_passthrough_connect/6`), so this record adds none.
     if tenant_id && host && (bytes_sent > 0 || bytes_received > 0) do
       PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
         type: :https_passthrough,
         host: host,
+        connection_count: 0,
         bytes_sent: bytes_sent,
         bytes_received: bytes_received
       })

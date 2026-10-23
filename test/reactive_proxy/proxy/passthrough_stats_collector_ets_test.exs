@@ -194,6 +194,71 @@ defmodule ReactiveProxy.Proxy.PassthroughStatsCollectorEtsTest do
                {100, 1000}
     end
 
+    # A tunnel is recorded twice: its connection when it opens
+    # (`Connect.count_passthrough_connection/4`, through the telemetry
+    # handler) and its bytes when it closes (`Connect.tunnel_data/5`). Both
+    # used to count a connection, so every tunnel showed as two.
+    test "a tunnel's open and close records count one connection, with its bytes" do
+      tenant_id = Ecto.UUID.generate()
+
+      PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+        type: :https_passthrough,
+        host: "once.example.test",
+        connection_count: 1,
+        bytes_sent: 0,
+        bytes_received: 0
+      })
+
+      PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+        type: :https_passthrough,
+        host: "once.example.test",
+        connection_count: 0,
+        bytes_sent: 600,
+        bytes_received: 8000
+      })
+
+      stats = PassthroughStatsCollector.get_current_stats(tenant_id)
+      assert stats.intentional.connections == 1
+
+      host = hosts_by_name(tenant_id)["once.example.test"]
+      assert host.connection_count == 1
+      assert {host.bytes_sent, host.bytes_received} == {600, 8000}
+    end
+
+    # A tunnel that outlives its minute has its bytes recorded in a later
+    # one, which may count no connection at all; the flush keeps that
+    # minute's bytes rather than skipping it for having no connections.
+    test "a minute with a tunnel's bytes and no connection still flushes them" do
+      tenant_id = Ecto.UUID.generate()
+
+      PassthroughStatsCollector.record_passthrough_request(tenant_id, %{
+        type: :https_passthrough,
+        host: "long.example.test",
+        connection_count: 0,
+        bytes_sent: 700,
+        bytes_received: 9000
+      })
+
+      PassthroughStatsCollector.get_current_stats(tenant_id)
+
+      [{{^tenant_id, period}, stats}] =
+        :ets.tab2list(:passthrough_stats)
+        |> Enum.filter(fn {{tid, _period}, _stats} -> tid == tenant_id end)
+
+      assert [row] =
+               PassthroughStatsCollector.https_passthrough_rows(
+                 tenant_id,
+                 period,
+                 stats.intentional
+               )
+
+      assert %{host: "long.example.test", connection_count: 0} = row
+      assert {row.bytes_sent, row.bytes_received} == {700, 9000}
+
+      empty = %{connections: 0, bytes_sent: 0, bytes_received: 0, hosts: %{}}
+      assert PassthroughStatsCollector.https_passthrough_rows(tenant_id, period, empty) == []
+    end
+
     # An entry written before bytes were counted per host survives a code
     # reload in ETS; it keeps the share it would have been stored with.
     test "a count-only host entry gets the type's bytes split by count" do
