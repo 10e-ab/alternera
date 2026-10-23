@@ -457,7 +457,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
 
   # The host is the one held in assigns, not one the client sends back, and
   # the entries are matched again: the list may have changed while the
-  # modal was open.
+  # modal was open. A wildcard the modal did not name is not removed
+  # unseen: the modal opens again with the entries as they are now.
   def handle_event("confirm_stop_ignoring_host", _params, socket) do
     current_user = socket.assigns[:current_user]
 
@@ -465,14 +466,25 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughTab do
       nil ->
         {:noreply, socket}
 
-      %{host: host} ->
+      %{host: host, wildcards: shown} ->
         socket = assign(socket, :record_host_confirm, nil)
 
         with {:ok, host} <- validate_host(host),
              {:ok, tenant_id} <- get_current_tenant_id(current_user),
              {:ok, tenant} <- Tenant.get_by_id(%{id: tenant_id}, actor: current_user),
              {:ok, matching} <- find_matching_ignored_entries(host, tenant) do
-          {:noreply, stop_ignoring(socket, tenant, matching, current_user, host)}
+          wildcards = Enum.filter(matching, &wildcard_entry?/1)
+
+          if wildcards -- shown == [] do
+            {:noreply, stop_ignoring(socket, tenant, matching, current_user, host)}
+          else
+            {:noreply,
+             assign(socket, :record_host_confirm, %{
+               host: host,
+               entries: matching,
+               wildcards: wildcards
+             })}
+          end
         else
           {:error, reason} ->
             {:noreply, notify_stop_ignoring_error(socket, reason, host)}

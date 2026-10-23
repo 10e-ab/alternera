@@ -89,6 +89,25 @@ defmodule ReactiveProxyWeb.ProxyMonitor.PassthroughRecordHostTest do
     assert ignored_hosts(tenant) == ["other.test"]
   end
 
+  test "a wildcard added while the modal is open is named before it is removed",
+       %{conn: conn, tenant: tenant} do
+    set_ignored_hosts(tenant, ["*.example.test", "other.test"])
+    {:ok, view, _html} = live(conn, @tab)
+
+    click_record_host(view)
+    set_ignored_hosts(tenant, ["*.example.test", "*.test", "other.test"])
+
+    view |> element("#passthrough-record-host-confirm-button") |> render_click()
+
+    assert has_element?(view, "[id='passthrough-record-host-confirm-wildcard-*.test']")
+    assert ignored_hosts(tenant) == ["*.example.test", "*.test", "other.test"]
+
+    view |> element("#passthrough-record-host-confirm-button") |> render_click()
+
+    refute has_element?(view, @modal)
+    assert ignored_hosts(tenant) == ["other.test"]
+  end
+
   test "cancel leaves the list unchanged and closes the modal", %{conn: conn, tenant: tenant} do
     set_ignored_hosts(tenant, ["*.example.test", "other.test"])
     {:ok, view, _html} = live(conn, @tab)
