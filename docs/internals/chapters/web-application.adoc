@@ -1163,7 +1163,7 @@ update listener does not send it back.
 Completion (`assets/js/lua_editor/completions.js`, plain functions with
 no CodeMirror import) offers the globals the sandboxed Luerl state has
 (`Script.Lua.removed_globals/0` gone), the members of `json`, `xml`,
-`string`, `table`, `math` and `utf8` after their dot, a few snippets,
+`time`, `random`, `string`, `table`, `math` and `utf8` after their dot, a few snippets,
 and after `input.` the field names of the step's side of the preview
 exchange: `data-fields` is the `json_paths` the pipeline editor already
 computes (`Pipelines.JsonPaths`, key names and array positions, never
@@ -1192,6 +1192,17 @@ first message of the save's refusal, or else of the check as typed, that
 names a line (`line 3: ...`); Luerl counts lines from the chunk's first
 line, which is the editor's line 1. The theme follows `data-theme` on
 `<html>` live through a `MutationObserver`.
+
+A mock's response script is edited with `data-language="lua_mock"`:
+`languageExtensions/2` then passes the context `"mock"` to completion
+and hover. Its globals drop `vars` and `stream`, `res` gains `status`,
+and `completionSource/2` hands `luaCompletions/5` the document up to the
+cursor as well as the line: inside the table of the last `return {`, at
+its own level (`returnTable/1` counts braces and parentheses, skipping
+strings and comments), at a line's start or after `{` or `,`, it offers
+the response table's keys not yet written (`status`, `headers`, `body`,
+`delay`, `Testing.MockScript`), and hover documents them before an
+`=`.
 
 [[web-editor-columns]]
 ==== The pipeline editor's collapsible columns

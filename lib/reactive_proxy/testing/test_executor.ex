@@ -23,6 +23,7 @@ defmodule ReactiveProxy.Testing.TestExecutor do
   alias ReactiveProxy.Testing.{
     ExecutionRedaction,
     MockCompressionCache,
+    MockScript,
     Test,
     TestExecutionBuffer,
     TestExecutionRecorder,
@@ -722,21 +723,46 @@ defmodule ReactiveProxy.Testing.TestExecutor do
 
   # Execute the actual mock response (after assertions pass)
   defp execute_mock_response(test, request, tenant_id) do
-    # Apply response delay if configured. The sleep is MEASURED rather than
-    # assumed: Process.sleep/1 can overshoot under scheduler pressure, and
-    # subtracting the configured value would bill that overshoot as work.
-    slept_us = sleep_for_response_delay(test)
-
     # Build response with streaming for file-backed bodies
     {:ok, response_body} = retrieve_response_body(test, tenant_id)
 
+    # A response script (`MockScript`) runs on the stored response before
+    # it is compressed: what it returns is the body that is served.
     response =
       test
       |> build_mock_response(response_body)
+      |> MockScript.apply(test, request, tenant_id)
       |> maybe_recompress(test, request)
+
+    # The delay is slept once the answer is built, so a script's `delay`
+    # (in the metadata, `MockScript`) replaces the stored one. The sleep is
+    # MEASURED rather than assumed: Process.sleep/1 can overshoot under
+    # scheduler pressure, and subtracting the configured value would bill
+    # that overshoot as work.
+    slept_us = sleep_for_response_delay(%{response_delay_ms: response.metadata.response_delay_ms})
 
     # Carried in metadata, which already flows back up to the timing code.
     {:ok, put_metadata(response, :response_delay_us, slept_us)}
+  end
+
+  @doc """
+  What `test` (a mock, saved or not: the editor passes its working copy)
+  would answer `request` with: its stored response with the response
+  script applied (`MockScript`), for the editor's preview. Nothing is
+  recorded, no assertion runs, the delay is not slept, the body is not
+  re-compressed and the script's `store.*` writes are skipped. A
+  file-backed body comes back as `{:stream_file, path, size}`.
+  """
+  @spec preview_mock(map(), map(), String.t() | nil) :: {:ok, map()}
+  def preview_mock(test, request, tenant_id) do
+    {:ok, body} = retrieve_response_body(test, tenant_id)
+
+    response =
+      test
+      |> build_mock_response(body)
+      |> MockScript.apply(test, request, tenant_id, dry_run: true)
+
+    {:ok, response}
   end
 
   # A mock built from a response the recorder decompressed stores plaintext
@@ -820,7 +846,20 @@ defmodule ReactiveProxy.Testing.TestExecutor do
     end
   end
 
+  # A scripted mock's body differs per serve, so it is compressed each time
+  # rather than kept per test version.
   defp compressed_body(body, test, encoding) do
+    if MockScript.scripted?(test),
+      do: compress_uncached(body, encoding),
+      else: compressed_body_cached(body, test, encoding)
+  end
+
+  defp compress_uncached(body, encoding) do
+    with {:ok, bytes} <- materialize_body(body),
+         do: Compression.compress(bytes, encoding, @serve_compression_opts)
+  end
+
+  defp compressed_body_cached(body, test, encoding) do
     key = MockCompressionCache.key(test, encoding)
 
     with :miss <- MockCompressionCache.fetch(key),

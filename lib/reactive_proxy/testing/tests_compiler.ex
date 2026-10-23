@@ -50,6 +50,7 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
 
   alias ReactiveProxy.HostPattern
   alias ReactiveProxy.Matching
+  alias ReactiveProxy.Pipelines.PathParams
   alias ReactiveProxy.SettingsCache
   alias ReactiveProxy.Testing.Assertions.IgnoreFields
   alias ReactiveProxy.Testing.ConditionEvaluator
@@ -1477,6 +1478,13 @@ defmodule ReactiveProxy.Testing.TestsCompiler do
       # `updated_at` is the version `MockCompressionCache` keys the compressed
       # body on — without it a compiled mock would be re-compressed per serve.
       response_content_encoding: get_field(test, "response_content_encoding"),
+      # Run on each serve (`MockScript`). The KEY must always be present: a
+      # module compiled before it was baked would serve the stored body of a
+      # scripted mock, so `servable_from_compiled_data?/1` reads its presence.
+      response_script: get_field(test, "response_script"),
+      # The template path condition's pattern, for the script's
+      # `req.path_params`: the baked map carries no conditions.
+      path_template: PathParams.template(get_field(test, "conditions")),
       updated_at: get_field(test, "updated_at"),
       # File-backed bodies (`Test.maybe_store_large_response_body_to_file/1`
       # spills anything over the inline threshold) live ONLY on disk —

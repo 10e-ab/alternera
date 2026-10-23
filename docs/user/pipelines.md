@@ -1880,8 +1880,8 @@ above the controls, closed until you open it; your browser remembers
 whether you left it open. The source is edited in a code editor with
 line numbers and Lua colouring; the line a syntax error names is marked
 in it. **Ctrl-Space** lists completions: `req`, `res`, `vars` and the
-helpers below, the members of `req`, `res`, `json`, `xml`, `string`,
-`table`, `math` and `utf8` after their dot, a few snippets (`pairs` and
+helpers below, the members of `req`, `res`, `json`, `xml`, `time`,
+`random`, `string`, `table`, `math` and `utf8` after their dot, a few snippets (`pairs` and
 `ipairs` loops, `if`, `function`), and, when the pipeline has an
 exchange to [preview](#previewing-against-the-recorded-exchange)
 against, the field names of that exchange's JSON body on the step's side
@@ -2130,6 +2130,10 @@ order through `json.encode`; keys the script adds come after the
 original ones. A table a script builds itself is an array when its keys
 are exactly 1..n and an object otherwise, and an empty one is an object.
 
+`tonumber` returns an integer for integer text (`tonumber("42")` is `42`,
+and `json.encode` writes `42`), as Lua 5.3 does; decimal and exponent
+text stays a float.
+
 Plain Lua table constructors lose key order and drop keys whose value is
 `nil`. That is right for Lua and wrong for an API mapping, so the script
 gets helpers:
@@ -2143,6 +2147,11 @@ gets helpers:
 | `map(list, fn)` | An array of `fn(element, index)` for each element of `list`; an element for which `fn` returns `nil` is left out, so `map` also filters |
 | `merge(a, b, ...)` | A new object: `a`'s keys in order, then the keys of the later tables `a` does not have. On a key both have the later value wins, in the place the key first had, and two objects under one key are merged the same way (deep); arrays and other values are replaced. `nil` arguments are skipped, the tables given are left as they were |
 | `fail(type, message, status)` | Ends the script and fails its step with that error, as a [Fail](#the-fail-plugin) step does: see [Failing on purpose](#failing-on-purpose) |
+| `now()`, `now("ms")`, `now("unix")` | The time now: ISO 8601 text in UTC to the second (`"2026-10-23T18:50:03Z"`), or Unix milliseconds or seconds as integers |
+| `time.add(t, seconds)` | `t` moved by `seconds` (negative goes back): ISO 8601 text gives ISO text back, a Unix number a number. `time.add(now(), 3600)` is an hour from now |
+| `uuid()` | A random UUID (version 4) |
+| `random.int(min, max)`, `random.pick(list)`, `random.string(n, alphabet)` | A random integer in `min..max` (both included), a random element of a non-empty array, and `n` random characters (letters and digits unless `alphabet` is given) |
+| `random.seed(v)` | Seeds the random helpers, `uuid()` included, from `v` (text or a number) for the rest of the run: the same `v` gives the same values, so `random.seed(req.path)` is random but stable per path |
 | `json.null` | JSON null |
 | `json.decode(s)`, `json.encode(v)` | A JSON string to Lua values, and Lua values to a JSON string |
 | `json.encode(v, { omit_nulls = "objects", omit_empty = true })` | The same, leaving things out. `omit_nulls` says where a null is dropped: `"none"` (as when left out) keeps every null, `"objects"` drops an object key whose value is null, `"arrays"` a null element of an array, `"all"` both. `omit_empty = true` then also drops an object or array left empty (or empty to begin with), innermost first, so `{"status": "UP", "error": {"type": null}}` with both becomes `{"status": "UP"}`. The value itself always stays, `{}` at worst. A starter writes both options with their defaults, so they are in view |

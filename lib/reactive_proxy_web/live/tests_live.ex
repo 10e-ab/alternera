@@ -2965,6 +2965,7 @@ defmodule ReactiveProxyWeb.TestsLive do
           "response_delay_ms" => test.response_delay_ms || 0,
           "response_content_type" => test.response_content_type,
           "response_content_encoding" => test.response_content_encoding,
+          "response_script" => test.response_script,
           # environment_id drives runtime {{VARIABLE}} loading; inserted_at
           # drives interpreted-order tie-breaking (see TestsCompiler).
           "environment_id" => test.environment_id,

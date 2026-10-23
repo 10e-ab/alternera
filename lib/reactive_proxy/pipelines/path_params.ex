@@ -45,6 +45,11 @@ defmodule ReactiveProxy.Pipelines.PathParams do
     end)
   end
 
+  # A mock's or spy's conditions are a map of position to condition
+  # (`Testing.Test`): the same, in key order.
+  def template(conditions) when is_map(conditions) and not is_struct(conditions),
+    do: conditions |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1)) |> template()
+
   def template(_conditions), do: nil
 
   @doc """

@@ -74,6 +74,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   alias ReactiveProxy.Testing.ConditionEvaluator
   alias ReactiveProxy.Testing.Environment
   alias ReactiveProxy.Testing.IgnoreRuleMatcher
+  alias ReactiveProxy.Testing.MockScriptStarter
+  alias ReactiveProxy.Testing.TestExecutor
   alias ReactiveProxy.Testing.TestFromExchange
   alias ReactiveProxy.Testing.TestMasking
   alias ReactiveProxy.Testing.TestMatcher
@@ -94,10 +96,13 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
   # What a read-only editor still answers: reads, the masked values' eye
   # (checked again on its own), where this client is in the editing
-  # session, and *Start editing* (which checks for itself that it may).
+  # session, *Start editing* (which checks for itself that it may), and
+  # the response script's preview *Run again*, which runs the script dry and
+  # keeps its result in this editor alone.
   @read_only_events ~w(toggle_ignore_rules toggle_history reveal_masked_value hide_masked_value
     editing_focus editing_blur editing_cursor editing_start_editing
-    toggle_change_diff toggle_activity_all editing_mark_seen editing_mark_open)
+    toggle_change_diff toggle_activity_all editing_mark_seen editing_mark_open
+    script_preview_run)
 
   # Events that change nothing the editing session holds: reads, buffers
   # that are not the test yet, and Save and the session's own buttons,
@@ -1100,8 +1105,14 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   @impl true
   def update(%{editing_message: message} = assigns, socket) do
     case {assigns[:editing_key], socket.assigns[:editing]} do
-      {key, %{key: current}} when not is_nil(key) and key != current -> {:ok, socket}
-      _ -> {:ok, on_session_message(socket, message)}
+      {key, %{key: current}} when not is_nil(key) and key != current ->
+        {:ok, socket}
+
+      _ ->
+        # Another editor's change to the script (or to what it reads) is
+        # previewed here too.
+        before = script_preview_inputs(socket.assigns[:test])
+        {:ok, socket |> on_session_message(message) |> follow_script_preview(before)}
     end
   end
 
@@ -1196,6 +1207,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       |> assign_read_only_access(should_update_test)
       |> join_session(test)
       |> put_read_only()
+      # After the join: an open draft replaces the working copy there, and
+      # the preview runs on what the editor shows.
+      |> assign_script_preview(should_update_test)
 
     Logger.debug("[TestEditor.update] ===== UPDATE END =====")
     {:ok, socket}
@@ -2494,6 +2508,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       |> maybe_update_int_field(:status_code, test_params["status_code"])
       |> maybe_update_int_field(:response_delay_ms, test_params["response_delay_ms"])
       |> maybe_update_field(:response_content_encoding, test_params["response_content_encoding"])
+      |> maybe_update_field(:response_script, test_params["response_script"])
       |> maybe_update_int_field(:timeout_ms, test_params["timeout_ms"])
       |> maybe_update_int_field(:priority, test_params["priority"])
       |> maybe_update_field(:host_pattern, test_params["host_pattern"])
@@ -2558,7 +2573,11 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   # (`sync_session/1`). Save syncs and commits itself.
   @impl true
   def handle_event(event, params, socket) do
+    before = script_preview_inputs(socket.assigns[:test])
     {:noreply, socket} = editor_event(event, params, socket)
+    # The response script's preview is live: an edit to the script, or to
+    # the stored response or conditions it reads, runs it again.
+    socket = follow_script_preview(socket, before)
 
     if event in @unsynced_events,
       do: {:noreply, socket},
@@ -2853,6 +2872,53 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
     updated_test = Map.put(test, :labels, updated_labels)
     {:noreply, assign(socket, :test, updated_test)}
   end
+
+  # *Convert to script*: the mock's response becomes a Lua script that
+  # answers what the stored response answers (`MockScriptStarter`), to be
+  # edited from there. A script already there is kept.
+  defp editor_event("convert_response_script", _params, socket) do
+    test = socket.assigns.test
+
+    if mock?(test) and not response_script?(test) do
+      starter =
+        MockScriptStarter.starter(%{
+          status: starter_status(Map.get(test, :status_code)),
+          # Enabled, valid rows only: the map Save stores and the script
+          # reads as `res.headers`.
+          headers: convert_headers_to_flat_map(Map.get(test, :response_headers), test),
+          body: Map.get(test, :response_text_body),
+          content_type: response_content_type(test)
+        })
+
+      test = Map.put(test, :response_script, starter)
+
+      {:noreply,
+       socket
+       |> assign(:test, test)
+       |> update(:field_errors, &Map.delete(&1, :response_script))}
+    else
+      Logger.warning(
+        "TestsLive.Editor ignored convert_response_script on #{inspect(Map.get(test, :id))}: " <>
+          "not a mock without a script"
+      )
+
+      {:noreply, socket}
+    end
+  end
+
+  # *Remove script*: the stored response is served again.
+  defp editor_event("remove_response_script", _params, socket) do
+    {:noreply,
+     socket
+     |> update(:test, &Map.put(&1, :response_script, nil))
+     |> update(:field_errors, &Map.delete(&1, :response_script))}
+  end
+
+  # *Run again*: the preview runs by itself on every change to the script
+  # (`follow_script_preview/2`); this runs it on an unchanged one, for a
+  # script that reads the clock or the request id.
+  defp editor_event("script_preview_run", _params, socket),
+    do: {:noreply, refresh_script_preview(socket)}
 
   # Response header event handlers
   # A new row goes on top. Rows keep their keys (a row another editor has
@@ -5009,6 +5075,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       "assertions",
       "response_delay_ms",
       "response_content_encoding",
+      # A mock's Lua, run on every serve (`Testing.MockScript`); nil serves
+      # the stored response.
+      "response_script",
       "request_headers",
       "query_params",
       "request_text_body",
@@ -5525,7 +5594,43 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   defp masked_text_subject(:target_url), do: "The target URL has"
   defp masked_text_subject(_field), do: "This body has"
 
+  defp mock?(test), do: to_string(Map.get(test, :type)) == "mock"
+
+  # A script the mock runs; "" while it is being retyped counts too, so the
+  # field stays on the page.
+  defp response_script?(test), do: is_binary(Map.get(test, :response_script))
+
+  # The status *Convert to script* writes: the working copy's, 200 when unset.
+  defp starter_status(status) when is_integer(status), do: status
+  defp starter_status(_status), do: 200
+
+  # The stored response's content type: the field, else the enabled
+  # Content-Type row of the response headers (structured rows or a flat map).
+  defp response_content_type(test) do
+    case Map.get(test, :response_content_type) do
+      type when is_binary(type) and type != "" -> type
+      _ -> header_content_type(Map.get(test, :response_headers))
+    end
+  end
+
+  defp header_content_type(headers) when is_map(headers) do
+    Enum.find_value(headers, fn
+      {_key, %{"name" => name, "value" => value} = row} when is_binary(name) ->
+        if String.downcase(name) == "content-type" and Map.get(row, "enabled", true) != false,
+          do: value
+
+      {name, value} when is_binary(name) and is_binary(value) ->
+        if String.downcase(name) == "content-type", do: value
+
+      _other ->
+        nil
+    end)
+  end
+
+  defp header_content_type(_headers), do: nil
+
   defp field_label(:response_headers), do: "Response headers"
+  defp field_label(:response_script), do: "Response script"
   defp field_label(:response_text_body), do: "Response body"
   defp field_label(:request_headers), do: "Request headers"
   defp field_label(:query_params), do: "Query parameters"
@@ -5995,6 +6100,9 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
   attr :field_errors, :map, default: %{}
   attr :collab, :map, default: nil
   attr :session_errors, :map, default: %{}
+  attr :read_only, :boolean, default: false
+  attr :script_preview_request, :map, default: nil
+  attr :script_preview_result, :any, default: nil
 
   def mock_response_section(assigns) do
     assigns =
@@ -6002,12 +6110,22 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       |> assign(:content_encoding_options, @serve_compressed_options)
       |> assign_masking_default()
       |> assign_body(:response_text_body)
+      |> assign(:scripted, is_binary(Map.get(assigns.test, :response_script)))
 
     ~H"""
     <div
       :if={to_string(Map.get(@test, :type)) == "mock"}
       class="space-y-4"
     >
+      <.callout
+        :if={@scripted}
+        id="test-response-script-note"
+        kind={:info}
+        size={:sm}
+      >
+        <:title>The response script answers</:title>
+        The script decides what is sent. Status, headers and body it leaves out of its returned table come from the stored response, which it can also read as res.*
+      </.callout>
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div class="relative" data-editing-node="meta" data-editing-field="status_code">
           <EditingPresence.in_field collab={@collab} node="meta" field="status_code" />
@@ -6090,8 +6208,12 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
         session_errors={@session_errors}
       />
 
+      <%!-- While the mock has a script, the script is its body: the stored
+        body block is left out (and not posted, which keeps the stored body
+        as it is: a missing field is no edit) until *Remove script*. --%>
       <div
-        :if={@body_file}
+        :if={@body_file && not @scripted}
+        id="test-response-body-block"
         class="relative"
         data-editing-node="meta"
         data-editing-field="response_text_body"
@@ -6196,7 +6318,8 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       </div>
 
       <div
-        :if={is_nil(@body_file)}
+        :if={is_nil(@body_file) and not @scripted}
+        id="test-response-body-block"
         class="relative"
         data-editing-node="meta"
         data-editing-field="response_text_body"
@@ -6255,9 +6378,452 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
           myself={@myself}
         />
       </div>
+
+      <.response_script_field
+        test={@test}
+        myself={@myself}
+        collab={@collab}
+        read_only={@read_only}
+        errors={Map.get(@field_errors, :response_script, [])}
+        preview_request={@script_preview_request}
+        preview_result={@script_preview_result}
+      />
     </div>
     """
   end
+
+  @doc """
+  A mock's response script (`Testing.MockScript`): *Convert to script* while
+  it has none, else the Lua in the code editor (the LuaEditor hook over the
+  textarea, which stays the form's field) and *Remove script*.
+  """
+  attr :test, :map, required: true
+  attr :myself, :any, required: true
+  attr :collab, :map, default: nil
+  attr :read_only, :boolean, default: false
+  attr :errors, :list, default: []
+  attr :preview_request, :map, default: nil
+  attr :preview_result, :any, default: nil
+
+  def response_script_field(assigns) do
+    assigns = assign(assigns, :script, Map.get(assigns.test, :response_script))
+
+    ~H"""
+    <div
+      id="test-response-script"
+      class="relative"
+      data-editing-node="meta"
+      data-editing-field="response_script"
+    >
+      <EditingPresence.in_field
+        collab={@collab}
+        node="meta"
+        field="response_script"
+        class="right-[7.5rem] top-0.5"
+      />
+      <div class="flex items-center justify-between mb-1">
+        <label
+          id="test_response_script_label"
+          for="test_response_script"
+          class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+        >
+          Response script
+        </label>
+        <button
+          :if={is_binary(@script)}
+          type="button"
+          id="test-response-script-remove"
+          phx-click="remove_response_script"
+          phx-target={@myself}
+          class="text-xs px-2 py-1 text-red-600 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300 rounded transition-colors"
+          title="Serve the stored response again"
+        >
+          <.icon name="hero-trash" class="w-3 h-3 inline mr-1" /> Remove script
+        </button>
+      </div>
+
+      <div :if={not is_binary(@script)} class="flex items-center gap-3">
+        <button
+          type="button"
+          id="test-response-script-convert"
+          phx-click="convert_response_script"
+          phx-target={@myself}
+          class="inline-flex items-center gap-1 text-xs px-2 py-1 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
+        >
+          <.icon name="hero-code-bracket" class="w-3 h-3" /> Convert to script
+        </button>
+        <p class="text-xs text-gray-500 dark:text-gray-300">
+          Answer from a Lua script that reads the request, starting from this response.
+        </p>
+      </div>
+
+      <div :if={is_binary(@script)}>
+        <%!-- The code editor (LuaEditor, CodeMirror) draws into this element
+          and hides the textarea, which stays the form's field: the hook
+          writes every edit into it and dispatches the form's change. --%>
+        <div id="test_response_script_cm" phx-update="ignore" data-lua-editor></div>
+        <textarea
+          id="test_response_script"
+          name="test[response_script]"
+          phx-hook="LuaEditor"
+          data-language="lua_mock"
+          phx-debounce="500"
+          data-editor-parent="test_response_script_cm"
+          data-editor-src={~p"/assets/js/lua_editor.js"}
+          data-labelled-by="test_response_script_label"
+          data-read-only={to_string(@read_only)}
+          data-fields="[]"
+          rows="16"
+          spellcheck="false"
+          autocomplete="off"
+          class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white font-mono text-xs leading-5 resize-y"
+        >{@script}</textarea>
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+          Runs on every serve; what it returns is the response, and a field it leaves out keeps the stored one.
+        </p>
+        <.script_preview
+          :if={@preview_request}
+          request={@preview_request}
+          result={@preview_result}
+          myself={@myself}
+        />
+      </div>
+      <.field_errors id="test_response_script_errors" errors={@errors} />
+    </div>
+    """
+  end
+
+  @doc """
+  The response script's preview: what the script, as edited, answers the
+  request prefilled from the mock's conditions (`script_preview_prefill/1`)
+  with. It runs by itself (`follow_script_preview/2`); *Run again* runs it
+  on an unchanged script.
+  """
+  attr :request, :map, required: true
+  attr :result, :any, default: nil
+  attr :myself, :any, required: true
+
+  def script_preview(assigns) do
+    ~H"""
+    <div
+      id="test-response-script-preview"
+      class="mt-3 border border-gray-200 dark:border-gray-700 rounded-md"
+    >
+      <div class="flex items-center justify-between gap-2 px-3 py-2">
+        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Preview</span>
+        <button
+          type="button"
+          id="test-response-script-preview-run"
+          phx-click="script_preview_run"
+          phx-target={@myself}
+          class="inline-flex items-center gap-1 text-xs px-2 py-1 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
+          title="Run the script again on the same request"
+        >
+          <.icon name="hero-arrow-path" class="w-3 h-3" /> Run again
+        </button>
+      </div>
+      <div class="px-3 pb-3 space-y-2">
+        <p
+          id="test-response-script-preview-request"
+          class="font-mono text-xs text-gray-500 dark:text-gray-400 break-all"
+          title="The request the preview ran on, from the mock's conditions. Nothing is recorded and store writes are skipped."
+        >
+          {script_preview_request_line(@request)}
+        </p>
+
+        <div :if={@result} id="test-response-script-preview-result" class="space-y-2">
+          <.callout :if={match?({:error, _}, @result)} kind={:error} size={:sm}>
+            <:title>Preview could not run</:title>
+            {elem(@result, 1)}
+          </.callout>
+          <.script_preview_response :if={match?({:ok, _}, @result)} response={elem(@result, 1)} />
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  # `GET orders.mock.test/orders/1?a=1 · NAME: value`: the request the
+  # preview ran on, on one line.
+  defp script_preview_request_line(request) do
+    query = if request["query"] in [nil, ""], do: "", else: "?" <> request["query"]
+    target = "#{request["method"]} #{request["host"]}#{request["path"]}#{query}"
+
+    headers =
+      (request["headers"] || "")
+      |> String.split(["\r\n", "\n"], trim: true)
+
+    Enum.join([target | headers], " · ")
+  end
+
+  attr :response, :map, required: true
+
+  defp script_preview_response(assigns) do
+    ~H"""
+    <.callout :if={@response.outcome == :failed} kind={:error} size={:sm}>
+      <:title>The script failed ({@response.status})</:title>
+      <span class="font-mono text-xs whitespace-pre-wrap break-all">{body_preview_text(@response.body)}</span>
+    </.callout>
+    <div class="flex flex-wrap items-center gap-2 text-xs">
+      <span
+        id="test-response-script-preview-status"
+        class="font-mono font-semibold text-gray-900 dark:text-white"
+      >
+        {@response.status}
+      </span>
+      <span
+        :if={@response.outcome == :ok}
+        class="px-1.5 py-0.5 rounded bg-green-100 dark:bg-green-900/30 text-green-800 dark:text-green-300"
+      >
+        ok
+      </span>
+      <span
+        :if={@response.outcome == :skipped}
+        class="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300"
+      >
+        stored body
+      </span>
+      <span
+        :if={@response.outcome == :failed}
+        class="px-1.5 py-0.5 rounded bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300"
+      >
+        failed
+      </span>
+      <span :if={@response.ms} class="text-gray-500 dark:text-gray-300">
+        {@response.ms} ms
+      </span>
+    </div>
+    <ul
+      :if={@response.headers != []}
+      id="test-response-script-preview-headers-out"
+      class="font-mono text-xs text-gray-700 dark:text-gray-300 break-all"
+    >
+      <li :for={{name, value} <- @response.headers}>
+        <span class="text-gray-500 dark:text-gray-400">{name}:</span> {value}
+      </li>
+    </ul>
+    <pre
+      id="test-response-script-preview-body"
+      class="m-0 px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-md font-mono text-xs max-h-72 overflow-auto whitespace-pre-wrap break-all text-gray-800 dark:text-gray-200"
+    >{body_preview_text(@response.body)}</pre>
+    """
+  end
+
+  defp body_preview_text({:text, text}), do: text
+  defp body_preview_text({:file, size}), do: "Stored file body (#{size} bytes), not loaded"
+  defp body_preview_text({:binary, size}), do: "binary, #{size} bytes"
+
+  # The preview runs when the editor opens on a mock that has a script; on
+  # every update after that (`update/2` fires on every keystroke) it is left
+  # to `follow_script_preview/2`.
+  defp assign_script_preview(socket, reset?) do
+    if reset? or not Map.has_key?(socket.assigns, :script_preview_request),
+      do: refresh_script_preview(socket),
+      else: socket
+  end
+
+  # What the preview reads from the working copy: when any of it changes,
+  # the preview runs again.
+  @script_preview_inputs [
+    :type,
+    :response_script,
+    :status_code,
+    :response_headers,
+    :response_text_body,
+    :response_body_file_path,
+    :response_content_type,
+    :response_content_encoding,
+    :conditions,
+    :host_pattern
+  ]
+
+  defp script_preview_inputs(test) when is_map(test), do: Map.take(test, @script_preview_inputs)
+  defp script_preview_inputs(_test), do: nil
+
+  defp follow_script_preview(socket, before) do
+    if is_map(socket.assigns[:test]) and script_preview_inputs(socket.assigns.test) != before,
+      do: refresh_script_preview(socket),
+      else: socket
+  end
+
+  # The request is prefilled from the working copy on every run, so a
+  # condition edited since is picked up. A mock without a script has no
+  # preview.
+  defp refresh_script_preview(socket) do
+    test = socket.assigns.test
+
+    if mock?(test) and response_script?(test) do
+      socket = assign(socket, :script_preview_request, script_preview_prefill(test))
+      assign(socket, :script_preview_result, run_script_preview(socket))
+    else
+      socket
+      |> assign(:script_preview_request, nil)
+      |> assign(:script_preview_result, nil)
+    end
+  end
+
+  defp script_preview_prefill(test) do
+    conditions = preview_conditions(Map.get(test, :conditions))
+    url = Enum.find_value(conditions, &preview_url_condition/1)
+
+    %{
+      "method" => Enum.find_value(conditions, "GET", &preview_method/1),
+      "path" => Enum.find_value(conditions, &preview_path/1) || (url && url.path) || "/",
+      "query" => (url && url.query) || "",
+      "host" => preview_host(Map.get(test, :host_pattern)) || (url && url.host) || "",
+      "headers" => conditions |> Enum.flat_map(&preview_header/1) |> Enum.join("\n"),
+      "body" => ""
+    }
+  end
+
+  # The enabled conditions, from the map the editor keeps or a list.
+  defp preview_conditions(conditions) do
+    list =
+      case conditions do
+        conditions when is_map(conditions) -> Map.values(conditions)
+        conditions when is_list(conditions) -> conditions
+        _ -> []
+      end
+
+    Enum.filter(list, &(is_map(&1) and Map.get(&1, "enabled", true) not in [false, "false"]))
+  end
+
+  defp preview_method(%{"type" => "method", "value" => method})
+       when is_binary(method) and method != "",
+       do: String.upcase(method)
+
+  defp preview_method(_condition), do: nil
+
+  defp preview_path(%{"type" => "path", "pattern" => "/" <> _ = path} = condition),
+    do: if(preview_equals?(condition), do: path)
+
+  defp preview_path(_condition), do: nil
+
+  defp preview_header(%{"type" => type, "field" => name, "value" => value} = condition)
+       when type in ["header", "headers"] and is_binary(name) and name != "" do
+    if Map.get(condition, "operator") == "equals", do: ["#{name}: #{value}"], else: []
+  end
+
+  defp preview_header(_condition), do: []
+
+  defp preview_equals?(condition),
+    do: Map.get(condition, "operator", "equals") in ~w(equals exact equals_without_query)
+
+  defp preview_url_condition(%{"type" => "url", "pattern" => pattern} = condition)
+       when is_binary(pattern) and pattern != "" do
+    with true <- preview_equals?(condition),
+         %URI{path: "/" <> _ = path} = uri <- URI.parse(pattern) do
+      %{path: path, query: uri.query, host: uri.host}
+    else
+      _ -> nil
+    end
+  end
+
+  defp preview_url_condition(_condition), do: nil
+
+  defp preview_host(pattern) when is_binary(pattern) do
+    if HostPatternField.kind(pattern) == :exact and
+         not HostPatternField.any_host_pattern?(pattern),
+       do: String.trim(pattern)
+  end
+
+  defp preview_host(_pattern), do: nil
+
+  # The working copy as Save would store it (its response header rows
+  # flattened by `convert_headers_to_flat_map/2`, the function Save uses),
+  # answering the prefilled request. A crash is logged and shown, never lost.
+  defp run_script_preview(socket) do
+    %{test: test, script_preview_request: sample, tenant_id: tenant_id} = socket.assigns
+
+    mock =
+      Map.put(test, :response_headers, convert_headers_to_flat_map(test.response_headers, test))
+
+    {:ok, response} = TestExecutor.preview_mock(mock, preview_request(sample), tenant_id)
+    {:ok, preview_display(response)}
+  rescue
+    error ->
+      Logger.error(
+        "TestsLive.Editor script preview failed for test #{inspect(Map.get(socket.assigns.test, :id))}: " <>
+          Exception.format(:error, error, __STACKTRACE__)
+      )
+
+      {:error, "The preview could not run: #{Exception.message(error)}"}
+  end
+
+  defp preview_request(sample) do
+    path =
+      if String.starts_with?(sample["path"], "/"), do: sample["path"], else: "/" <> sample["path"]
+
+    host = String.trim(sample["host"])
+
+    headers =
+      sample["headers"]
+      |> String.split(["\r\n", "\n"], trim: true)
+      |> Enum.flat_map(fn line ->
+        case String.split(line, ":", parts: 2) do
+          [name, value] when name != "" ->
+            [{String.downcase(String.trim(name)), String.trim(value)}]
+
+          _ ->
+            []
+        end
+      end)
+      |> Map.new()
+
+    headers = if host != "", do: Map.put_new(headers, "host", host), else: headers
+
+    %{
+      method: String.upcase(sample["method"]),
+      path: path,
+      query_string: sample["query"],
+      headers: headers,
+      body: if(sample["body"] == "", do: nil, else: sample["body"]),
+      host: host,
+      client_ip: "127.0.0.1"
+    }
+  end
+
+  defp preview_display(response) do
+    metadata = Map.get(response, :metadata) || %{}
+
+    %{
+      status: response.status_code,
+      outcome: Map.get(metadata, :response_script),
+      ms:
+        case Map.get(metadata, :response_script_us) do
+          us when is_integer(us) -> Float.round(us / 1000, 1)
+          _ -> nil
+        end,
+      headers:
+        response.headers
+        |> Enum.map(fn {name, value} ->
+          {to_string(name),
+           if(is_list(value), do: Enum.join(value, ", "), else: to_string(value))}
+        end)
+        |> Enum.sort(),
+      body: preview_body(response.body)
+    }
+  end
+
+  defp preview_body({:stream_file, _path, size}), do: {:file, size}
+  defp preview_body(nil), do: {:text, ""}
+
+  defp preview_body(body) when is_binary(body) do
+    cond do
+      not String.valid?(body) ->
+        {:binary, byte_size(body)}
+
+      # Re-indented as it is, not decoded and encoded again: a map would
+      # sort the keys, and the order the script wrote them is what is sent.
+      match?({:ok, _}, Jason.decode(body)) ->
+        {:text, Jason.Formatter.pretty_print(body)}
+
+      true ->
+        {:text, body}
+    end
+  end
+
+  defp preview_body(body), do: {:text, inspect(body)}
 
   # The state and text of one body field, for the section that renders it.
   defp assign_body(assigns, field) do

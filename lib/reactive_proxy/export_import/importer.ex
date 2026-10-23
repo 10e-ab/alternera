@@ -837,6 +837,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
       {["response", "delay_ms"], :response_delay_ms},
       {["response", "content_type"], :response_content_type},
       {["response", "content_encoding"], :response_content_encoding},
+      {["response", "script"], :response_script},
       {["response", "headers"], :response_headers}
     ]
 
@@ -1705,6 +1706,7 @@ defmodule ReactiveProxy.ExportImport.Importer do
       response_delay_ms: get_in(data, ["response", "delay_ms"]),
       response_content_type: get_in(data, ["response", "content_type"]),
       response_content_encoding: get_in(data, ["response", "content_encoding"]),
+      response_script: get_in(data, ["response", "script"]),
       response_headers: get_in(data, ["response", "headers"]),
       request_content_type: get_in(data, ["request", "content_type"]),
       request_headers: get_in(data, ["request", "headers"]),
