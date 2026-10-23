@@ -87,6 +87,25 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   # is for, and stays checked.
   @control_headers ~w(reactive-proxy-test-create reactive-proxy-test-update reactive-proxy-test-delete reactive-proxy-scenario-execution-id)
 
+  # Header names offered in the name inputs' datalist: the proxy's own
+  # request-side REACTIVE-PROXY-TEST-* headers (read by `TestExecutor`,
+  # `AutoMockCreator` and `TestFromExchange`) first, then common request
+  # headers. Framing headers in @excluded_headers are left out — the
+  # transport sets them.
+  @header_name_suggestions ~w(
+    reactive-proxy-test-id reactive-proxy-test-seq reactive-proxy-test-labels
+    reactive-proxy-test-create reactive-proxy-test-update reactive-proxy-test-delete
+    reactive-proxy-test-create-include-url reactive-proxy-test-create-exclude-url
+    reactive-proxy-test-create-max-depth reactive-proxy-test-spy-url
+    reactive-proxy-test-mock-url reactive-proxy-test-spy-seq
+    reactive-proxy-test-count-exclude-path reactive-proxy-test-delay
+    reactive-proxy-test-assert-request-body reactive-proxy-test-assert-request-body-skip
+    accept accept-encoding accept-language authorization cache-control content-type
+    cookie host if-match if-modified-since if-none-match origin pragma range referer
+    user-agent x-api-key x-correlation-id x-forwarded-for x-forwarded-host
+    x-forwarded-proto x-request-id x-requested-with
+  )
+
   # Bodies larger than this are replayed as-is but not offered for editing.
   @max_editable_body_bytes 1_048_576
 
@@ -439,6 +458,8 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
     do: DataMasker.config_masked_key?(key, masking_enabled, mask_list)
 
   defp mask_token, do: DataMasker.mask_value()
+
+  defp header_name_suggestions, do: @header_name_suggestions
 
   # The Authorization tab lives on the tenant settings page, whose mount admits
   # licensed super admins and (non-disabled) tenant admins only — mirror that
@@ -1794,6 +1815,8 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
                     remove_event="remove_header"
                     key_placeholder="Header-Name"
                     value_placeholder="value"
+                    name_suggestions={header_name_suggestions()}
+                    suggestions_id={"#{@id}-header-names"}
                     myself={@myself}
                     allow_override={true}
                     peek_permitted={@masking_permitted}
@@ -1995,6 +2018,8 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
   attr :myself, :any, required: true
   attr :allow_override, :boolean, default: false
   attr :peek_permitted, :boolean, default: false
+  attr :name_suggestions, :list, default: []
+  attr :suggestions_id, :string, default: nil
 
   defp kv_rows(assigns) do
     ~H"""
@@ -2002,6 +2027,9 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
       <p :if={@rows == []} class="text-sm text-gray-500 dark:text-gray-300 italic">
         None
       </p>
+      <datalist :if={@name_suggestions != []} id={@suggestions_id}>
+        <option :for={name <- @name_suggestions} value={name}></option>
+      </datalist>
       <div :for={{row, index} <- Enum.with_index(@rows)} class="flex items-center gap-2">
         <input
           type="checkbox"
@@ -2019,6 +2047,7 @@ defmodule ReactiveProxyWeb.Components.ReplayModal do
           name={"#{@field}[#{index}][key]"}
           value={row.key}
           placeholder={@key_placeholder}
+          list={if(@name_suggestions != [], do: @suggestions_id)}
           autocomplete="off"
           spellcheck="false"
           class={[input_class(), "w-1/3 font-mono"]}
