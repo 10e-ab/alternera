@@ -802,6 +802,14 @@ defmodule ReactiveProxy.Pipelines.CompiledPipelinesParityTest do
       )
     end
 
+    test "path equals_with_query" do
+      condition_parity(
+        %{"type" => "path", "operator" => "equals_with_query", "pattern" => "/api/users?a=1"},
+        base_request(%{query_string: "a=1"}),
+        base_request(%{query_string: "a=2"})
+      )
+    end
+
     test "url contains + client_ip together (the original over-match probe)" do
       pipelines = [
         pipeline(%{

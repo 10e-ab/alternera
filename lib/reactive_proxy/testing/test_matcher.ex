@@ -980,7 +980,16 @@ defmodule ReactiveProxy.Testing.TestMatcher do
   end
 
   defp dispatch_extract_details("path", condition, request) do
-    %{type: "path", expected: Map.get(condition, "pattern"), actual: request.path}
+    actual =
+      case {Map.get(condition, "operator"), Map.get(request, :query_params)} do
+        {"equals_with_query", params} when is_map(params) and params != %{} ->
+          request.path <> "?" <> Enum.map_join(params, "&", fn {k, v} -> "#{k}=#{v}" end)
+
+        _ ->
+          request.path
+      end
+
+    %{type: "path", expected: Map.get(condition, "pattern"), actual: actual}
   end
 
   defp dispatch_extract_details("header", condition, request) do

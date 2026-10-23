@@ -53,7 +53,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
       assert test.name == "GET https://api.example.com/users/123"
     end
 
-    test "sets conditions for method, URL, and test ID header", %{tenant: tenant} do
+    test "sets conditions for method, path, and test ID header", %{tenant: tenant} do
       exchange = create_exchange(tenant)
 
       {:ok, test} = AutoMockCreator.create_test(exchange.id, "session-1", tenant.id)
@@ -66,10 +66,10 @@ defmodule ReactiveProxy.Testing.AutoMockCreatorTest do
                c["type"] == "method" and c["value"] == "GET"
              end)
 
-      # URL condition
-      assert Enum.any?(condition_values, fn c ->
-               c["type"] == "url" and c["pattern"] == "https://api.example.com/users/123"
-             end)
+      # Path condition: the host is the Host field
+      assert %{"type" => "path", "operator" => "equals", "pattern" => "/users/123"} in condition_values
+      assert test.host_pattern == "api.example.com"
+      refute Enum.any?(condition_values, &(&1["type"] == "url"))
 
       # Test ID header condition
       assert Enum.any?(condition_values, fn c ->

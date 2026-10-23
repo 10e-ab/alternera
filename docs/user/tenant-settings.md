@@ -703,7 +703,8 @@ A link that carries its own grouping, a bookmark or a page you return
 to, keeps it; the default applies to a bare visit.
 
 - **Tests** — label keys of the [tests tree](tests.md#grouping-and-filtering-the-list),
-  default `host, method`.
+  default `host, path, method` (a tenant created before `path` was added
+  keeps `host, method` until you change it).
 - **Pipelines** — label keys of the
   [pipeline tree](pipelines.md#grouping-and-filtering-the-list), or the
   synthetic `host` and `name`; empty by default.

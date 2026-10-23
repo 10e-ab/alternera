@@ -31,7 +31,7 @@ defmodule ReactiveProxy.Accounts.TenantDefaultsTest do
 
       # Every test built from an exchange carries these two labels, so the tree
       # view groups out of the box instead of opening as one flat list.
-      assert tenant.default_test_organize_by == ["host", "method"]
+      assert tenant.default_test_organize_by == ["host", "path", "method"]
     end
 
     test "new tenant leaves the pipeline and Search trees on their built-in grouping" do

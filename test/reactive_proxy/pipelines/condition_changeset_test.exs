@@ -67,12 +67,14 @@ defmodule ReactiveProxy.Pipelines.ConditionChangesetTest do
       refute cs.valid?
       assert {:operator, {message, _}} = Enum.find(cs.errors, &(elem(&1, 0) == :operator))
       assert message =~ ~s("ends_with" is not an operator of a path condition)
-      assert message =~ "equals, starts_with, contains, regex, matches, wildcard"
+
+      assert message =~
+               "equals, equals_with_query, starts_with, contains, regex, matches, wildcard"
     end
 
     test "every operator the matcher tells apart is accepted" do
       for {type, operators} <- [
-            {"path", ~w(equals starts_with contains regex matches wildcard)},
+            {"path", ~w(equals equals_with_query starts_with contains regex matches wildcard)},
             {"url", ~w(equals equals_without_query starts_with contains regex matches wildcard)},
             {"host", ~w(equals wildcard matches starts_with contains regex)},
             {"headers",

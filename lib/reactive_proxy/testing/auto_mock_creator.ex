@@ -1274,11 +1274,7 @@ defmodule ReactiveProxy.Testing.AutoMockCreator do
         "operator" => "equals",
         "value" => exchange.method || "GET"
       },
-      "1" => %{
-        "type" => "url",
-        "operator" => "equals_without_query",
-        "pattern" => strip_query_string(exchange.url || "/")
-      },
+      "1" => TestFromExchange.path_condition(strip_query_string(exchange.url || "/")),
       "2" => TestIdHeader.condition(test_id)
     }
 

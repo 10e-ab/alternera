@@ -295,8 +295,10 @@ The editor opens pre-filled:
   that is not the scheme's default (`localhost:8082`, but
   `api.example.com` for `https://api.example.com:443`). A test that the
   proxy creates from a `REACTIVE-PROXY-TEST-CREATE` header gets the same.
-- **Conditions** — the request method, the URL compared without its
-  query string, a `REACTIVE-PROXY-TEST-ID` header and every other
+- **Conditions** — the request method, a **Path Pattern** holding the
+  path and its query string under **Equals without query params** (pick
+  **Equals with query params** to match the query string too), a
+  `REACTIVE-PROXY-TEST-ID` header and every other
   `reactive-proxy-*` header the request carried, except the creation
   instructions listed under [Creating tests with
   headers](#creating-tests-with-headers). If the recorded request
@@ -304,7 +306,8 @@ The editor opens pre-filled:
   matches the traffic it came from; otherwise a UUID is generated.
 - **Name** and **Description** — `METHOD url-without-query` and
   "Created from exchange <id>".
-- **Labels** — `host`, `method`, `test-seq` when the request carried
+- **Labels** — `host`, `path` (without the query string), `method`,
+  `test-seq` when the request carried
   `REACTIVE-PROXY-TEST-SEQ`, and `test-id` when the id was adopted.
 - **Response** — for a mock, the recorded status, headers and body as
   they were before the [pipelines'](pipelines.md) response steps, which
@@ -323,10 +326,10 @@ pre-filled conditions include that header with a generated id. Every
 enabled condition must hold, and no ordinary client sends that id, so
 the mock as created answers only a client that adds the header. To mock
 ordinary traffic, untick the condition (or remove it with its bin icon)
-before saving; the method and URL conditions remain. To keep several
+before saving; the method and path conditions remain. To keep several
 mocks for one URL apart, keep it and send the header. A mock made with
 **New Mock** has that condition and no other: add a **Method** and a
-**URL Pattern** before unticking it, because a mock whose conditions are
+**Path Pattern** before unticking it, because a mock whose conditions are
 all unticked matches every request.
 
 ### Saving
@@ -496,7 +499,7 @@ opens a menu with [**New Mock**](app:/tests/new) and **New Spy**. For a
 mock the [editor](#the-test-editor) opens with one match condition, a
 `REACTIVE-PROXY-TEST-ID` header equal to a fresh UUID; a spy opens with
 none, and a test without conditions never matches. Add the conditions
-the test should match on — a **Method** and a **URL Pattern** at least —
+the test should match on — a **Method** and a **Path Pattern** at least —
 and then remove the header condition, or keep it and have the client
 send the header
 ([making the mock answer ordinary traffic](#making-the-mock-answer-ordinary-traffic)).
@@ -561,7 +564,8 @@ API or an import, is still shown and still matches the same way.
 | Condition | How the value is matched |
 |-----------|--------------------------|
 | **URL Pattern** | **Equals (exact match)**, **Equals without query params**, **Starts with**, **Contains**, **Wildcard (use \*)** or **Regex**; both sides are normalised first (default ports dropped, a missing path becomes `/`). A wildcard pattern starting with `^` is a regex, and the operator `matches` through the API is **Wildcard** |
-| **Host Pattern**, **Path Pattern** | A wildcard pattern, anchored and case-insensitive: `*` matches any run of characters, a pattern without `*` must match the whole value. A path pattern starting with `^` is a regex instead. The host is compared without its port and, under every operator, without regard to case. Through the API a path condition also takes `equals` and `starts_with`, which ignore a missing or extra leading `/` |
+| **Path Pattern** | **Equals without query params**, **Equals with query params**, **Starts with**, **Contains**, **Wildcard (use \*)**, **Regex** or **Template (use {name})**. **Equals without query params** compares the path and ignores a `?query` written on the pattern; **Equals with query params** also asks that the request's query string is exactly the one after the pattern's `?` (the same parameters in the same order; a pattern without `?` asks for no query string). Both equals and **Starts with** ignore a missing or extra leading `/` |
+| **Host Pattern**, **Path Pattern** with **Wildcard** | A wildcard pattern, anchored and case-insensitive: `*` matches any run of characters, a pattern without `*` must match the whole value. A path pattern starting with `^` is a regex instead. The host is compared without its port and, under every operator, without regard to case. |
 | **Header**, **Query Parameter** | A name (case-insensitive for headers, with autocomplete from the linked exchange) plus **equals**, **contains** or **matches regex** on the value, compared case-sensitively; the API also takes `starts_with` and `wildcard`. Leave the value empty, or use the operator `exists`, and the condition asks only that the header or parameter is there, whatever it holds |
 | **Method** | One of GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS |
 | **Protocol** | **HTTP** or **HTTPS** |

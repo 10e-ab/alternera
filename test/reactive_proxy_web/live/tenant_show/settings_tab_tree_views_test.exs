@@ -25,7 +25,10 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTabTreeViewsTest do
     |> element("button[phx-click='edit_section'][phx-value-section='tree_views']")
     |> render_click()
 
-    assert has_element?(view, "#tenant-settings-default_test_organize_by[value='host, method']")
+    assert has_element?(
+             view,
+             "#tenant-settings-default_test_organize_by[value='host, path, method']"
+           )
 
     view
     |> form("#edit-tree-views-form",
@@ -55,6 +58,6 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTabTreeViewsTest do
     view |> form("#edit-testing-form") |> render_submit()
 
     assert Ash.get!(Tenant, tenant.id, authorize?: false).default_test_organize_by ==
-             ["host", "method"]
+             ["host", "path", "method"]
   end
 end

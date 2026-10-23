@@ -195,6 +195,7 @@ defmodule ReactiveProxyWeb.CreateFromExchangeParityTest do
       # filters alongside one the proxy created from the same call.
       assert monitor.labels == %{
                "host" => "api.example.com",
+               "path" => "/users/123",
                "method" => "GET",
                "test-id" => "cart-42",
                "test-seq" => "3"
@@ -228,6 +229,7 @@ defmodule ReactiveProxyWeb.CreateFromExchangeParityTest do
       # rather than a blank one that filters as a value.
       assert monitor.labels == %{
                "host" => "api.example.com",
+               "path" => "/users/123",
                "method" => "GET",
                "test-seq" => "3"
              }

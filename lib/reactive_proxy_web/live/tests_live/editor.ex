@@ -241,7 +241,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       query_params: Map.get(exchange_data, :query_params, %{}),
       # The evaluator reads the query from :query_string (and rebuilds the
       # URL from it), not from :query_params.
-      query_string: exchange_data |> Map.get(:query_params, %{}) |> URI.encode_query(),
+      query_string: preview_query_string(exchange_data),
       body: Map.get(exchange_data, :request_body, ""),
       client_ip: Map.get(exchange_data, :client_ip, ""),
       auth_info: %{proxy_user_id: Map.get(exchange_data, :proxy_user_id)}
@@ -249,6 +249,21 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
 
     # Use TestMatcher to evaluate with details
     TestMatcher.evaluate_condition_with_details(condition, request)
+  end
+
+  # The query string as recorded, which keeps its parameters' order for a
+  # path `equals_with_query` or a url `equals`; rebuilt from the params when
+  # the recorded one does not say the same (or there is none).
+  defp preview_query_string(exchange_data) do
+    params = Map.get(exchange_data, :query_params, %{})
+
+    case Map.get(exchange_data, :query_string) do
+      query when is_binary(query) and query != "" ->
+        if URI.decode_query(query) == params, do: query, else: URI.encode_query(params)
+
+      _ ->
+        URI.encode_query(params)
+    end
   end
 
   defp preview_variables(socket) do
@@ -507,11 +522,15 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       request_headers: request_headers,
       response_headers: response_headers,
       query_params: query_params,
+      query_string: url_query(Map.get(snapshot, "url")),
       request_header_names: Map.keys(request_headers),
       response_header_names: Map.keys(response_headers),
       query_param_names: Map.keys(query_params)
     }
   end
+
+  defp url_query(url) when is_binary(url), do: URI.parse(url).query
+  defp url_query(_url), do: nil
 
   defp extract_url_components_from_snapshot(snapshot) do
     case Map.get(snapshot, "url") do
@@ -559,6 +578,7 @@ defmodule ReactiveProxyWeb.TestsLive.Editor do
       request_headers: request_headers,
       response_headers: response_headers,
       query_params: query_params,
+      query_string: url_query(Map.get(exchange, :url)),
       request_header_names: Map.keys(request_headers),
       response_header_names: Map.keys(response_headers),
       query_param_names: Map.keys(query_params)

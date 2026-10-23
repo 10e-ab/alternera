@@ -197,6 +197,22 @@ defmodule ReactiveProxy.Testing.CompiledMatchingParityTest do
       )
     end
 
+    test "path equals_with_query compares the query string" do
+      condition_parity(
+        %{"type" => "path", "operator" => "equals_with_query", "pattern" => "/api/users?a=1&b=2"},
+        base_request(),
+        base_request(%{query_string: "b=2&a=1", query_params: %{"b" => "2", "a" => "1"}})
+      )
+    end
+
+    test "path equals ignores a query on the pattern" do
+      condition_parity(
+        %{"type" => "path", "operator" => "equals", "pattern" => "/api/users?zzz=9"},
+        base_request(),
+        base_request(%{path: "/api/other"})
+      )
+    end
+
     test "starts_with" do
       condition_parity(
         %{"type" => "url", "operator" => "starts_with", "pattern" => "https://example.com/api"},
