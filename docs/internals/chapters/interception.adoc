@@ -578,7 +578,12 @@ editor starts a new pipeline with `Flow.default_sections/1` and
 re-derives its Implementation from each host pattern typed while the
 sections are still a default left as it was (`Flow.default?/1`: Before,
 After and On error empty, the Implementation empty or one pivot with
-its default id). `Flow.split/1` gives the runner's view, `%{request:,
+its default id) and are the default of the host typed before
+(`PipelinesLive.Editor.follow_host_default/3`). A pivot the user put in
+by hand is another host's default but not that one, so a Continue
+chosen in place of the forward proxy's Upstream stays when a host is
+typed after it. A seeded pipeline whose direction gave it another
+default than its host would keeps its sections the same way. `Flow.split/1` gives the runner's view, `%{request:,
 pivot: %{kind:, id:, in_try:}, own:, response:}`: Before, the pivot (or
 nil), the Implementation's own steps when it holds no pivot, and After.
 The sections and On error are trees of nodes

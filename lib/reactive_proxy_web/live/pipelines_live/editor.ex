@@ -2426,23 +2426,28 @@ defmodule ReactiveProxyWeb.PipelinesLive.Editor do
   end
 
   # A new pipeline's sections follow its host pattern while they are still
-  # a default left as it was (`Flow.default?/1`): `[Upstream]` on the
-  # forward proxy, `[Continue]` on a reverse site with an upstream, an
-  # empty Implementation on an answer-only one (`SiteUpstream.site/3`,
-  # `Flow.default_sections/1`). Sections the user edited, or a saved
-  # pipeline's, stay as they are. The site is kept either way, for the
-  # mode control's Upstream.
+  # the default for the host before (`Flow.default_sections/1`):
+  # `[Upstream]` on the forward proxy, `[Continue]` on a reverse site with
+  # an upstream, an empty Implementation on an answer-only one
+  # (`SiteUpstream.site/3`). Sections the user edited, or a saved
+  # pipeline's, stay as they are. A pivot the user chose counts as edited
+  # even though it is another host's default: a Continue put in place of the
+  # forward proxy's Upstream is kept when the host is typed after it, not
+  # swapped back. The site is kept either way, for the mode control's
+  # Upstream.
   defp follow_host_default(socket, previous, changeset) do
     host = Ecto.Changeset.get_field(changeset, :host_pattern)
 
     if host == Ecto.Changeset.get_field(previous, :host_pattern) do
       socket
     else
+      previous_site = socket.assigns.site
       site = SiteUpstream.site(socket.assigns.tenant_id, host)
       socket = assign(socket, :site, site)
       stored = stored_sections(socket.assigns.sections)
 
-      if is_nil(socket.assigns.pipeline.id) and Flow.default?(stored) do
+      if is_nil(socket.assigns.pipeline.id) and Flow.default?(stored) and
+           stored == Flow.default_sections(previous_site) do
         defaults = Flow.default_sections(site)
 
         if defaults == stored,
