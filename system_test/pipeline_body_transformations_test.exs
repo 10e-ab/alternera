@@ -53,6 +53,12 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyTransformationsTest do
       pipeline("response json_remove", "/xform-resp-json", %{
         response_transformations: [%{type: "body", action: "json_remove", field: "secret"}]
       }),
+      pipeline("response json_rename", "/xform-resp-rename", %{
+        response_transformations: [
+          %{type: "body", action: "json_rename", field: "user.name", to: "user.full_name"},
+          %{type: "body", action: "json_rename", field: "id", to: "meta.id"}
+        ]
+      }),
       pipeline("response regex", "/xform-resp-regex", %{
         response_transformations: [
           %{type: "body", action: "regex_replace", pattern: "secret", replacement: "*****"}
@@ -306,6 +312,22 @@ defmodule ReactiveProxy.SystemTest.PipelineBodyTransformationsTest do
         assert response.status == 200
         assert response.body == ~s({"keep":1})
         assert header(response.headers, "content-length") == "10"
+      end
+
+      test "a response field is renamed in place, and another moved", %{protocol: protocol} do
+        allow_transformations(true)
+
+        url =
+          upstream(
+            "/xform-resp-rename/plain",
+            {200, [{"content-type", "application/json"}],
+             ~s({"id":7,"user":{"name":"Ada","age":36}})}
+          )
+
+        response = send_request(protocol, :get, url)
+        assert response.status == 200
+        assert response.body == ~s({"user":{"full_name":"Ada","age":36},"meta":{"id":7}})
+        assert header(response.headers, "content-length") == "#{byte_size(response.body)}"
       end
 
       test "a gzip response is decoded, rewritten and compressed again", %{protocol: protocol} do

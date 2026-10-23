@@ -27,6 +27,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   alias ReactiveProxy.Pipelines.Flow
   alias ReactiveProxy.Pipelines.StepVars
   alias ReactiveProxy.Plugins.Location
+  alias ReactiveProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias ReactiveProxyWeb.XmlFormatter
@@ -645,6 +646,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
                 id={"steps-#{@execution.id}-list"}
                 steps={@steps}
                 vars_scope={Map.get(@execution, :tenant_id)}
+                settings_tenant_id={Map.get(@execution, :tenant_id)}
               />
               <div :if={execution_body(@execution)} class="pt-2">
                 <.body_transformation
@@ -846,6 +848,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           id={"steps-#{@execution.id}-list"}
           steps={@steps}
           vars_scope={Map.get(@execution, :tenant_id)}
+          settings_tenant_id={Map.get(@execution, :tenant_id)}
         />
         <div :if={execution_body(@execution)} class="pt-2">
           <.body_transformation
@@ -1433,6 +1436,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
           id={"#{@dom}-list"}
           steps={@group.steps}
           vars_scope={Map.get(@execution, :tenant_id)}
+          settings_tenant_id={Map.get(@execution, :tenant_id)}
         />
       </div>
     </details>
@@ -1803,7 +1807,10 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   mask everything), or as they come when the caller masked them already
   (the editor's preview, `Pipelines.Preview.mask/2`). Its outputs
   (`outputs` on its entries, `Pipelines.StepOutputs`) are shown the same
-  way, the `headers` output's entries masked each as its header.
+  way, the `headers` output's entries masked each as its header. A step
+  that failed because the tenant has body transformations off links to the
+  tenant's Proxy Settings, where they are turned on, when `settings_tenant_id`
+  is given.
 
   The entries are the nodes of the pipeline's tree in walk order: each is
   indented by its depth (`path`, `Pipelines.Node`), a step of On error is
@@ -1849,6 +1856,11 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
     default: %{},
     doc:
       "proxy user id => display name: a Request step's dry run (the editor's preview) says what it would call as whom"
+
+  attr :settings_tenant_id, :string,
+    default: nil,
+    doc:
+      "the tenant whose Proxy Settings a step that failed with body transformations off links to; no link without one"
 
   attr :controls_for, :any,
     default: nil,
@@ -1992,6 +2004,14 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
         </p>
         <p :if={row.error} class="mt-1 text-xs text-red-700 dark:text-red-400 break-all">
           <span :if={row.error_type} class="font-mono">{row.error_type}:</span> {row.error}
+          <.link
+            :if={@settings_tenant_id && transformations_off?(row)}
+            id={"#{@id}-#{row.position}-body-transformations-settings"}
+            navigate={"/tenants/#{@settings_tenant_id}?tenants_tab=settings"}
+            class="ml-1 font-medium underline text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+          >
+            Turn on body transformations
+          </.link>
         </p>
         <div
           :if={row.calls != []}
@@ -2004,6 +2024,7 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
             descriptions={%{}}
             vars_scope={@vars_scope}
             proxy_user_names={@proxy_user_names}
+            settings_tenant_id={@settings_tenant_id}
           />
         </div>
         <div
@@ -2234,6 +2255,13 @@ defmodule ReactiveProxyWeb.Components.PipelineExecutionComponents do
   end
 
   # One step of `step_outcomes/1`: what its row shows.
+  # The step failed because the tenant has body transformations off
+  # (`BodyRewrite.Unheld.transformations_off/0`).
+  defp transformations_off?(%{error_type: type, error: error}),
+    do:
+      to_string(type) == "body_unavailable" and is_binary(error) and
+        String.contains?(error, Unheld.transformations_off().reason)
+
   defp step_outcome_row(step, position, assigns, marks) do
     plugin = detail(step, :plugin)
     outcome = to_string(detail(step, :outcome) || "unknown")

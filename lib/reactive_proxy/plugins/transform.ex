@@ -7,11 +7,12 @@ defmodule ReactiveProxy.Plugins.Transform do
 
   A Transform step changes bodies only, so its list holds body actions of
   `Transform.Body` (`replace`, `append`, `prepend`, `regex_replace`,
-  `json_set`, `json_remove`, `json_merge`), each with the fields it reads
+  `json_set`, `json_remove`, `json_rename`, `json_merge`), each with the fields it reads
   and no `type`. An entry with a `type` is refused; a head rewrite
   belongs in a Rewrite step (`Plugins.Rewrite`). An action that would
   always be skipped (an unknown one, a pattern that does not
-  compile, a JSON action without a field, a merge value that is not a JSON
+  compile, a JSON action without a field, a `json_rename` without a `to`,
+  a merge value that is not a JSON
   object) is refused too (`Transform.Body.validate/1`).
 
   ## Source and target
@@ -560,6 +561,20 @@ defmodule ReactiveProxy.Plugins.Transform do
 
   defp action_schema("json_remove"),
     do: {"Removes a field of a JSON object body.", [json_field()]}
+
+  defp action_schema("json_rename") do
+    {"Renames a field of a JSON object body, or moves it to another path. Within one object the key keeps its place; a field that does not exist skips the action.",
+     [
+       json_field(),
+       %{
+         key: "to",
+         type: :string,
+         required: true,
+         description:
+           "The field's new path, written like `field` (`user.full_name`); a key of that name already in the object is replaced."
+       }
+     ]}
+  end
 
   defp action_schema("json_merge") do
     {"Merges a JSON object into the body's top-level object, nested objects recursively.",

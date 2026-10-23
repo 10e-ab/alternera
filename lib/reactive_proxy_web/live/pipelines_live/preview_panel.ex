@@ -928,6 +928,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           streaming={@streaming}
           viewer={@viewer}
           controls_for={@controls.request_body}
+          tenant_id={@result.tenant_id}
         />
         <.cut_body_hint
           id="pipeline-preview-body-request-cut"
@@ -972,6 +973,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         <PipelineExecutionComponents.step_outcomes
           id="pipeline-preview-request-steps"
           steps={@result.request_outcomes}
+          settings_tenant_id={@result.tenant_id}
           descriptions={@descriptions}
           proxy_user_names={@proxy_user_names}
           controls_for={@controls.request}
@@ -1016,6 +1018,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           <PipelineExecutionComponents.step_outcomes
             id={"pipeline-preview-outer-on-error-#{index}-steps"}
             steps={handler.outcomes}
+            settings_tenant_id={@result.tenant_id}
             proxy_user_names={@proxy_user_names}
           />
         </div>
@@ -1066,6 +1069,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
               :if={@result.response.outcomes != []}
               id="pipeline-preview-response-steps"
               steps={@result.response.outcomes}
+              settings_tenant_id={@result.tenant_id}
               descriptions={@descriptions}
               proxy_user_names={@proxy_user_names}
               controls_for={@controls.response}
@@ -1097,6 +1101,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
           viewer={@viewer}
           controls_for={@controls.response_body}
           sampling={@viewer.sampling}
+          tenant_id={@result.tenant_id}
         />
         <.cut_body_hint
           id="pipeline-preview-body-response-cut"
@@ -1112,6 +1117,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         recorded={@recorded}
         way_out={Map.get(@result, :way_out)}
         proxy_user_names={@proxy_user_names}
+        tenant_id={@result.tenant_id}
       />
     </div>
     """
@@ -1131,6 +1137,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :recorded, :list, default: nil
   attr :way_out, :map, default: nil
   attr :proxy_user_names, :map, default: %{}
+  attr :tenant_id, :string, default: nil
 
   defp to_others(assigns) do
     variables = assigns.variables || %{vars: %{}, outer: %{}}
@@ -1232,6 +1239,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
                     id={"pipeline-preview-way-out-#{pipeline.id}-steps"}
                     steps={pipeline.outcomes ++ pipeline.body_outcomes}
                     proxy_user_names={@proxy_user_names}
+                    settings_tenant_id={@tenant_id}
                     controls_for={[]}
                   />
                 </div>
@@ -1923,6 +1931,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :viewer, :map, required: true
   attr :controls_for, :any, default: []
   attr :sampling, :map, default: nil, doc: "the sampling control's settings, nil hides it"
+  attr :tenant_id, :string, default: nil
 
   defp body_section(assigns) do
     ~H"""
@@ -1952,6 +1961,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         streaming={@streaming}
         viewer={@viewer}
         controls_for={@controls_for}
+        tenant_id={@tenant_id}
       />
     </.section>
     """
@@ -1966,6 +1976,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
   attr :streaming, :map, default: %{}
   attr :viewer, :map, required: true
   attr :controls_for, :any, default: []
+  attr :tenant_id, :string, default: nil
 
   defp body_preview(%{body: {:skipped, _reason}} = assigns) do
     ~H"""
@@ -2039,6 +2050,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         :if={@body.outcomes != []}
         id={"#{@id}-steps"}
         steps={@body.outcomes}
+        settings_tenant_id={@tenant_id}
         descriptions={@descriptions}
         proxy_user_names={@proxy_user_names}
         streaming={@streaming}
@@ -2066,6 +2078,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         :if={Map.get(@body, :outcomes, []) != []}
         id={"#{@id}-steps"}
         steps={@body.outcomes}
+        settings_tenant_id={@tenant_id}
         descriptions={@descriptions}
         proxy_user_names={@proxy_user_names}
         streaming={@streaming}
@@ -2105,6 +2118,7 @@ defmodule ReactiveProxyWeb.PipelinesLive.PreviewPanel do
         :if={Map.get(@body, :outcomes, []) != []}
         id={"#{@id}-steps"}
         steps={@body.outcomes}
+        settings_tenant_id={@tenant_id}
         descriptions={@descriptions}
         proxy_user_names={@proxy_user_names}
         streaming={@streaming}

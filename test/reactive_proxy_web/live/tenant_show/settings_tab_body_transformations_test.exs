@@ -13,7 +13,7 @@ defmodule ReactiveProxyWeb.TenantShow.SettingsTabBodyTransformationsTest do
   alias ReactiveProxy.SettingsCache
 
   setup %{conn: conn} do
-    tenant = create_tenant()
+    tenant = create_tenant(%{body_transformations_enabled: false})
     user = create_user(%{current_tenant_id: tenant.id})
     {:ok, conn: log_in_user(conn, user), user: user, tenant: tenant}
   end

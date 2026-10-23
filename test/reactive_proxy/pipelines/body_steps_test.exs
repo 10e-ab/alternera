@@ -26,7 +26,12 @@ defmodule ReactiveProxy.Pipelines.BodyStepsTest do
   @upstream %{"id" => "upstream", "plugin" => "upstream", "settings" => %{}}
 
   setup do
-    {:ok, tenant: create_tenant(%{name: "Body Steps #{System.unique_integer([:positive])}"})}
+    {:ok,
+     tenant:
+       create_tenant(%{
+         name: "Body Steps #{System.unique_integer([:positive])}",
+         body_transformations_enabled: false
+       })}
   end
 
   defp pipeline(attrs) do

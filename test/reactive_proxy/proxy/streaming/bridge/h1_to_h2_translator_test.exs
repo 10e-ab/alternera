@@ -731,7 +731,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
     end
 
     test "a spy on a response the rewrite skips evaluates the body as forwarded" do
-      tenant = ReactiveProxy.TestHelpers.create_tenant()
+      tenant = ReactiveProxy.TestHelpers.create_tenant(%{body_transformations_enabled: false})
 
       spy_info = %{
         test_id: "spy-rewrite-skipped",
@@ -768,7 +768,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
     test "with the setting off and Bypass the body streams untouched and the skip is reported" do
       {sock, ref} =
         start_rewriting_translator(
-          ReactiveProxy.TestHelpers.create_tenant(),
+          ReactiveProxy.TestHelpers.create_tenant(%{body_transformations_enabled: false}),
           [%{"action" => "replace", "value" => "rewritten"}],
           fields: %{over_limit: "bypass"}
         )
@@ -786,9 +786,10 @@ defmodule ReactiveProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
 
     test "with the setting off and Refuse the body step fails body_unavailable" do
       {sock, ref} =
-        start_rewriting_translator(ReactiveProxy.TestHelpers.create_tenant(), [
-          %{"action" => "replace", "value" => "rewritten"}
-        ])
+        start_rewriting_translator(
+          ReactiveProxy.TestHelpers.create_tenant(%{body_transformations_enabled: false}),
+          [%{"action" => "replace", "value" => "rewritten"}]
+        )
 
       raw = recv_until(sock, "request_id", 5_000)
       assert raw =~ ~r/^HTTP\/1.1 502/

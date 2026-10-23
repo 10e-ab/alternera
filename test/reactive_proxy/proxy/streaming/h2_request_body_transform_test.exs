@@ -15,7 +15,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
 
   import ReactiveProxy.H2TestClient
   import ReactiveProxy.PipelineFactory, only: [insert_pipeline: 1]
-  import ReactiveProxy.TestHelpers, only: [create_tenant: 0]
+  import ReactiveProxy.TestHelpers, only: [create_tenant: 1]
 
   alias ReactiveProxy.Pipelines
 
@@ -42,7 +42,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2RequestBodyTransformTest do
   @skipped_event [:reactive_proxy, :streaming, :body_inspection, :skipped]
 
   setup do
-    tenant = create_tenant()
+    tenant = create_tenant(%{body_transformations_enabled: false})
     test_pid = self()
     tenant_id = tenant.id
     handler_id = {:h2_request_body_transform, System.unique_integer()}

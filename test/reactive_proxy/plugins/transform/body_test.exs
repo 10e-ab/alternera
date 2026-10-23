@@ -105,6 +105,46 @@ defmodule ReactiveProxy.Plugins.Transform.BodyTest do
     end
   end
 
+  describe "json_rename" do
+    defp rename(input, field, to),
+      do: run(input, [body("json_rename", %{"field" => field, "to" => to})])
+
+    test "renames a key where it stands" do
+      assert rename(~s({"a":1,"b":2,"c":3}), "b", "x") == {~s({"a":1,"x":2,"c":3}), []}
+
+      assert rename(~s({"u":{"name":"Ada","age":3}}), "$.u.name", "u.full_name") ==
+               {~s({"u":{"full_name":"Ada","age":3}}), []}
+    end
+
+    test "renames inside an array element" do
+      assert rename(~s({"l":[{"a":1},{"a":2}]}), "l.1.a", "l.1.b") ==
+               {~s({"l":[{"a":1},{"b":2}]}), []}
+    end
+
+    test "replaces a key that already has the new name" do
+      assert rename(~s({"a":1,"b":2}), "a", "b") == {~s({"b":1}), []}
+      assert rename(~s({"b":2,"a":1}), "a", "b") == {~s({"b":1}), []}
+    end
+
+    test "moves the value to another path, creating objects along it" do
+      assert rename(~s({"a":{"x":1},"z":0}), "a.x", "b.y") == {~s({"a":{},"z":0,"b":{"y":1}}), []}
+    end
+
+    test "leaves the body alone when the field is the same" do
+      assert rename(~s({"a":1}), "a", "$.a") == {~s({"a":1}), []}
+    end
+
+    test "skips a field that does not exist" do
+      assert {~s({"a":1}), [%{action: "json_rename", reason: "field b not found"}]} =
+               rename(~s({"a":1}), "b", "c")
+    end
+
+    test "skips a move through a scalar, leaving the body unchanged" do
+      assert {~s({"a":1,"s":"x"}), [%{action: "json_rename"}]} =
+               rename(~s({"a":1,"s":"x"}), "a", "s.y")
+    end
+  end
+
   describe "json_merge" do
     test "merges recursively, keeping existing keys in place" do
       input = ~s({"a":{"x":1,"y":2},"b":1})
@@ -150,6 +190,7 @@ defmodule ReactiveProxy.Plugins.Transform.BodyTest do
       assert :ok = Transform.Body.validate(body("regex_replace", %{"pattern" => "a"}))
       assert :ok = Transform.Body.validate(body("json_set", %{"field" => "a", "value" => "1"}))
       assert :ok = Transform.Body.validate(body("json_merge", %{"value" => ~s({"a":1})}))
+      assert :ok = Transform.Body.validate(body("json_rename", %{"field" => "a", "to" => "b"}))
     end
 
     test "refuses what would always be skipped" do
@@ -157,6 +198,8 @@ defmodule ReactiveProxy.Plugins.Transform.BodyTest do
       assert {:error, _} = Transform.Body.validate(body("regex_replace", %{}))
       assert {:error, _} = Transform.Body.validate(body("json_remove", %{"field" => ""}))
       assert {:error, _} = Transform.Body.validate(body("json_merge", %{"value" => "[1]"}))
+      assert {:error, _} = Transform.Body.validate(body("json_rename", %{"field" => "a"}))
+      assert {:error, _} = Transform.Body.validate(body("json_rename", %{"to" => "a"}))
       assert {:error, _} = Transform.Body.validate(body("xml_set", %{}))
     end
   end

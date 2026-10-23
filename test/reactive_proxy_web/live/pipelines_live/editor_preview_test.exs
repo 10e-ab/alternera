@@ -30,7 +30,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
       on_exit(fn -> Logger.delete_module_level(module) end)
     end
 
-    tenant = create_tenant(%{name: "T#{System.unique_integer([:positive])}"})
+    tenant =
+      create_tenant(%{
+        name: "T#{System.unique_integer([:positive])}",
+        body_transformations_enabled: false
+      })
 
     exchange =
       HttpExchange
@@ -765,6 +769,13 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorPreviewTest do
 
       assert has_element?(view, "#pipeline-preview-body-response", "body transformations are off")
       refute has_element?(view, "#pipeline-preview-body-response-before")
+
+      # The failed step links to the setting that turns them on.
+      assert has_element?(
+               view,
+               ~s(#pipeline-preview-body-response a[href="/tenants/#{ctx.tenant.id}?tenants_tab=settings"]),
+               "Turn on body transformations"
+             )
     end
 
     test "a pipeline whose exchange is no longer stored says so", ctx do

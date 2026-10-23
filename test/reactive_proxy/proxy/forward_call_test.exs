@@ -32,7 +32,7 @@ defmodule ReactiveProxy.Proxy.ForwardCallTest do
 
   setup do
     checkout_proxy_repos!()
-    tenant = create_tenant()
+    tenant = create_tenant(%{body_transformations_enabled: false})
 
     user =
       create_proxy_user(tenant, %{

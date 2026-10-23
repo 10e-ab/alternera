@@ -11,20 +11,20 @@ defmodule ReactiveProxy.Settings.BodyTransformationsEnabledTest do
     refute Settings.body_transformations_enabled?(nil)
   end
 
-  test "defaults to false, true after an update" do
+  test "defaults to true, false after an update" do
     tenant = create_tenant()
     SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
-    refute Settings.body_transformations_enabled?(tenant.id)
+    assert Settings.body_transformations_enabled?(tenant.id)
 
     updated =
       tenant
-      |> Ash.Changeset.for_update(:update, %{body_transformations_enabled: true},
+      |> Ash.Changeset.for_update(:update, %{body_transformations_enabled: false},
         authorize?: false
       )
       |> Ash.update!(authorize?: false)
 
-    assert %Tenant{body_transformations_enabled: true} = updated
+    assert %Tenant{body_transformations_enabled: false} = updated
     SettingsCache.update_tenant_settings_sync(tenant.id, updated)
-    assert Settings.body_transformations_enabled?(tenant.id)
+    refute Settings.body_transformations_enabled?(tenant.id)
   end
 end

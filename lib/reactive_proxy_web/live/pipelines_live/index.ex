@@ -3287,6 +3287,9 @@ defmodule ReactiveProxyWeb.PipelinesLive.Index do
   defp body_transformation_text(%{"action" => "json_remove"} = t),
     do: "json_remove #{t["field"]}"
 
+  defp body_transformation_text(%{"action" => "json_rename"} = t),
+    do: "json_rename #{t["field"]} → #{t["to"]}"
+
   defp body_transformation_text(%{"action" => "json_merge"} = t),
     do: "json_merge #{t["value"]}"
 

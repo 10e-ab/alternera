@@ -800,6 +800,8 @@ defmodule ReactiveProxy.Mcp.PipelineGuide do
       {"action": "json_set", "field": "user.name", "value": "\\"Ada\\""}
       (value is JSON; text that is not JSON is set as a string)
       {"action": "json_remove", "field": "user.password"}
+      {"action": "json_rename", "field": "user.name", "to": "user.full_name"}
+      (to is the new path; within one object the key keeps its place)
       {"action": "json_merge", "value": "{\\"debug\\": true}"}
       field is a dot path of object keys; a number addresses an array element.
 

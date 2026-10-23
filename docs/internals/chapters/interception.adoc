@@ -3836,12 +3836,13 @@ otherwise.
 
 An action of a Transform step rewrites the request body or the response
 body, by the step's direction: `replace`, `append`, `prepend`,
-`regex_replace`, and on a JSON object `json_set`, `json_remove` and
-`json_merge`, stored as `{"action": "json_set", "field": …, "value": …}`
+`regex_replace`, and on a JSON object `json_set`, `json_remove`,
+`json_rename` and `json_merge`, stored as `{"action": "json_set", "field": …, "value": …}`
 without a `type`. `Plugins.Transform.Body` holds the operations as pure
 functions on the decoded body; `Plugins.Transform.Body.validate/1`
 refuses one that would always be skipped (an unknown action, a pattern
-that does not compile, a JSON operation without a field, a merge value
+that does not compile, a JSON operation without a field, a `json_rename`
+without a `to`, a merge value
 that is not an object). A Rewrite step, which rewrites the head, refuses
 a `body` transformation. JSON is
 decoded with ordered objects, so keys keep their order and only what the
@@ -3855,7 +3856,7 @@ or, for the request, a step that reads the request body in a response
 phase (`Runner.keep_request_body?/1`, <<the-exchange>>).
 Rewriting a body means holding it, which a streaming proxy otherwise never
 does, so no body step runs unless the tenant's
-`body_transformations_enabled` is on (default `false`). With it off the
+`body_transformations_enabled` is on (default `true`). With it off the
 body is neither held nor streamed through steps: `unheld/5` fails a
 refusing pipeline's body steps with `body_unavailable`, and a bypassing
 pipeline's are skipped while the body goes on as it came (above). With
