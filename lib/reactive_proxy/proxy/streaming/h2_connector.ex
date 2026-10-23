@@ -136,7 +136,7 @@ defmodule ReactiveProxy.Proxy.Streaming.H2Connector do
     # address is refused even there. `reverse_trusted?` is part of the H2
     # holder key (see H2ConnectionHolder), so a forward request never reuses a
     # holder that was dialed under the reverse check.
-    ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+    ssrf_allowlist = SsrfProtection.allowlist()
 
     #
     # The guard answers with the addresses it checked, and those are what

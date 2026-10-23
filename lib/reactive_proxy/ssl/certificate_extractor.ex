@@ -112,7 +112,7 @@ defmodule ReactiveProxy.SSL.CertificateExtractor do
   end
 
   defp permitted_targets(host, port) do
-    allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+    allowlist = SsrfProtection.allowlist()
 
     case SsrfProtection.resolve_connection(host, port, allowlist: allowlist) do
       {:ok, targets} -> {:ok, targets}

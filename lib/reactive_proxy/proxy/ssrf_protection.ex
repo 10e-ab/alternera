@@ -37,6 +37,19 @@ defmodule ReactiveProxy.Proxy.SsrfProtection do
 
   require Logger
 
+  alias ReactiveProxy.Proxy.SsrfAllowlist
+
+  @doc """
+  The hosts exempt from the address check: the configured list
+  (`:ssrf_connect_allowlist`, `SSRF_CONNECT_ALLOWLIST`) and, while the
+  `:multi_user` licensing gate is on, the list saved on Admin → System
+  (`ReactiveProxy.Proxy.SsrfAllowlist.effective/0`). No database read: the
+  saved list is a `:persistent_term` snapshot. Every caller that dials or
+  checks a target passes this as `:allowlist`.
+  """
+  @spec allowlist() :: [String.t()]
+  def allowlist, do: SsrfAllowlist.effective()
+
   @typedoc """
   What a caller hands to `:gen_tcp.connect/4` as the address: an address
   that passed the check, or the hostname itself for a dial the check does
@@ -244,9 +257,13 @@ defmodule ReactiveProxy.Proxy.SsrfProtection do
     end
   end
 
-  # Check if host is in the allowlist (e.g., from tenant settings)
+  # Whether the host is on the allowlist, compared as written but without
+  # case: DNS names are case-insensitive, so `Mule.local` is the name a
+  # `mule.local` entry allows (the Admin → System card saves entries in
+  # lowercase), and an IP literal has no case to differ in.
   defp allowed_by_config?(host, opts) do
-    host in Keyword.get(opts, :allowlist, [])
+    host = String.downcase(host)
+    Enum.any?(Keyword.get(opts, :allowlist, []), &(String.downcase(&1) == host))
   end
 
   # Resolve hostname to IP addresses

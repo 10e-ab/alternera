@@ -616,7 +616,9 @@ save. At dial, `H1Connection`, `H2Connector` and `WebSocketUpgrade` send a
 reverse-trusted target through `SsrfProtection.resolve_reverse_upstream/3`
 where a forward target goes through `resolve_connection/3`. Both look the
 name up once and answer with the addresses to dial. They differ in what
-the allowlist (`:ssrf_connect_allowlist`, `SSRF_CONNECT_ALLOWLIST`) does:
+the allowlist (`SsrfProtection.allowlist/0`: `:ssrf_connect_allowlist`,
+`SSRF_CONNECT_ALLOWLIST`, and the hosts saved on Admin → System while the
+`multi_user` gate is on) does:
 on the forward path an allowlisted host is not looked up and is dialed by
 name; on the reverse path it is still looked up, a loopback, private or
 reserved answer is admitted, a link-local or metadata answer
@@ -625,7 +627,7 @@ dial goes to the addresses that were looked up. A host that is not
 allowlisted gets the whole of the forward check. A refusal is
 `{:ssrf_blocked, reason}`, answered as a 502, or as `RST_STREAM` where
 an HTTP/2 stream is bridged to an HTTP/1.1 upstream, and classified as a
-`:refused_policy` termination. The validation leaves a stored upstream
+`:refused_address` termination. The validation leaves a stored upstream
 alone until `upstream_host` is edited, so a site saved before the check
 existed keeps serving 502 until its host is allowlisted.
 

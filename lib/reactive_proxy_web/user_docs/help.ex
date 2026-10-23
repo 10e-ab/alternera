@@ -28,6 +28,7 @@ defmodule ReactiveProxyWeb.UserDocs.Help do
     admin_user: {"admin-users-and-tenants", "a-users-page"},
     assistant: {"assistant", nil},
     admin_system_assistant: {"admin-users-and-tenants", "assistant"},
+    admin_system_ssrf_allowlist: {"admin-users-and-tenants", "allowed-upstream-addresses"},
     pipelines: {"pipelines", nil},
     pipeline_editor: {"pipelines", "the-pipeline-editor"},
     pipeline_variables: {"pipelines", "tenant-variables-and-secrets"},
@@ -105,7 +106,10 @@ defmodule ReactiveProxyWeb.UserDocs.Help do
     settings_connection_quota: {"tenant-settings", "connection-quota"},
     settings_testing: {"tenant-settings", "testing"},
     settings_tree_views: {"tenant-settings", "tree-views"},
-    settings_reverse_proxy: {"tenant-settings", "reverse-proxy"}
+    settings_reverse_proxy: {"tenant-settings", "reverse-proxy"},
+    # monitor notes
+    blocked_upstream_addresses:
+      {"blocked-upstream-addresses", "why-the-proxy-refuses-these-addresses"}
   }
 
   for {topic, {slug, anchor}} <- @topics do

@@ -1,11 +1,21 @@
 defmodule ReactiveProxyWeb.Admin.SystemTab do
   @moduledoc """
   The Admin panel's System tab: installation-wide settings that are not the
-  licence key, over `ReactiveProxy.SystemSettings`. Two cards:
+  licence key, over `ReactiveProxy.SystemSettings`. Three cards:
 
     * **Email** — the SMTP relay outbound mail goes through. Rendered only
       with the `:multi_user` gate (`multi_user?` from `AdminLive`), which is
       also what `SystemSettings.put_email/1` checks before writing.
+    * **Allowed upstream addresses** — the hosts the SSRF guard lets
+      through (`ReactiveProxy.Proxy.SsrfAllowlist`). **From the environment**
+      shows the configured list read-only, with where it came from; **Added
+      here** is a textarea of the saved list, read from the database on
+      mount (`SystemSettings.read_ssrf_allowlist/0`), checked entry by entry
+      on change with `SsrfAllowlist.normalize/1` and saved with
+      `SystemSettings.put_ssrf_allowlist/1`, which applies it on every node
+      at once. Same gate as Email, rendered and re-checked the same way:
+      the card is absent without `:multi_user`, and a save that arrives
+      anyway is refused by the facade and logged here.
     * **Assistant** (spec 057, C2; backends spec 059) — the installation
       switch, the conversation retention and the backends
       (`ReactiveProxy.Assistant.Backends`): per backend a switch and its
@@ -103,7 +113,9 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
   alias ReactiveProxy.Assistant.Backends
   alias ReactiveProxy.Email
   alias ReactiveProxy.ErrorMessage
+  alias ReactiveProxy.Proxy.SsrfAllowlist
   alias ReactiveProxy.SystemSettings
+  alias ReactiveProxyWeb.UserDocs.Help
 
   # {value, label}, the shape reactive_select takes
   @tls_options [{"always", "Always"}, {"if_available", "If available"}, {"never", "Never"}]
@@ -188,6 +200,7 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
         socket
         |> assign(:initialized, true)
         |> load_saved()
+        |> load_ssrf_allowlist()
         |> load_assistant()
       end
 
@@ -428,6 +441,67 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
     end
   end
 
+  # Checks the entries as typed; stores nothing.
+  def handle_event("validate_ssrf_allowlist", %{"ssrf_allowlist" => %{"hosts" => text}}, socket)
+      when is_binary(text) do
+    errors =
+      case SsrfAllowlist.normalize(text) do
+        {:ok, _hosts} -> []
+        {:error, errors} -> errors
+      end
+
+    {:noreply, assign_ssrf_form(socket, text, errors)}
+  end
+
+  def handle_event("save_ssrf_allowlist", %{"ssrf_allowlist" => %{"hosts" => text}}, socket)
+      when is_binary(text) do
+    user_id = socket.assigns.current_user.id
+
+    case SystemSettings.put_ssrf_allowlist(text) do
+      {:ok, hosts} ->
+        Logger.info("[Admin.SystemTab] SSRF allowlist saved by #{user_id}: #{inspect(hosts)}")
+
+        {:noreply,
+         socket
+         |> assign(:ssrf_read_error?, false)
+         |> assign_ssrf_form(Enum.join(hosts, "\n"), [])
+         |> notify_success("Saved; applies now on every instance")}
+
+      {:error, {:invalid, errors}} ->
+        Logger.warning(
+          "[Admin.SystemTab] SSRF allowlist rejected for #{user_id}: #{inspect(errors)}"
+        )
+
+        {:noreply,
+         socket
+         |> assign_ssrf_form(text, errors)
+         |> notify_error("Allowed upstream addresses were not saved — check the listed entries")}
+
+      {:error, :not_licensed} ->
+        Logger.warning(
+          "[Admin.SystemTab] SSRF allowlist not saved for #{user_id}: " <>
+            "the multi_user licensing gate is off"
+        )
+
+        {:noreply,
+         socket
+         |> assign_ssrf_form(text, [])
+         |> notify_error("Allowed upstream addresses are gated by licensing and were not saved")}
+
+      {:error, error} ->
+        Logger.error(
+          "[Admin.SystemTab] SSRF allowlist not saved for #{user_id}: #{inspect(error)}"
+        )
+
+        {:noreply,
+         socket
+         |> assign_ssrf_form(text, [])
+         |> notify_error(
+           "Allowed upstream addresses were not saved: " <> ErrorMessage.human(error)
+         )}
+    end
+  end
+
   @impl true
   def handle_async(:send_test, {:ok, {address, {:ok, _result}}}, socket) do
     {:noreply,
@@ -454,6 +528,43 @@ defmodule ReactiveProxyWeb.Admin.SystemTab do
      socket
      |> assign(:sending_test?, false)
      |> notify_error("Test email failed — see the server logs for details")}
+  end
+
+  ## Allowed upstream addresses card
+
+  # The saved list is read from the database, not the snapshot, so the form
+  # shows what is stored even when this node's snapshot lags. When the read
+  # fails (`read_ssrf_allowlist/0` logs it) the form falls back to the
+  # snapshot and the card says so.
+  defp load_ssrf_allowlist(socket) do
+    {saved, read_error?} =
+      case SystemSettings.read_ssrf_allowlist() do
+        {:ok, hosts} ->
+          {hosts, false}
+
+        :error ->
+          Logger.error(
+            "[Admin.SystemTab] saved SSRF allowlist could not be read; " <>
+              "showing this node's snapshot"
+          )
+
+          {SsrfAllowlist.saved(), true}
+      end
+
+    socket
+    |> assign(:ssrf_configured, SsrfAllowlist.configured())
+    |> assign(:ssrf_source, SsrfAllowlist.configured_source())
+    |> assign(:ssrf_read_error?, read_error?)
+    |> assign_ssrf_form(Enum.join(saved, "\n"), [])
+  end
+
+  defp assign_ssrf_form(socket, text, errors) do
+    configured = socket.assigns.ssrf_configured
+
+    socket
+    |> assign(:ssrf_form, to_form(%{"hosts" => text}, as: :ssrf_allowlist))
+    |> assign(:ssrf_errors, errors)
+    |> assign(:ssrf_in_env, Enum.filter(SsrfAllowlist.entries(text), &(&1 in configured)))
   end
 
   ## Assistant card

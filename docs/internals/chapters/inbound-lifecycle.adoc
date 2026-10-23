@@ -799,8 +799,13 @@ timeout. The name is never looked up a second time for the dial, so the
 address that was checked is the address that is connected to. An
 allowlisted host is not looked up by the guard and is dialed by name.
 A refused passthrough is answered `403` with the body `Access denied` on
-either leg, and the TLS leg closes its inbound row with the reason
-`ssrf_blocked`.
+either leg and recorded by both as an exchange of its own,
+`Connect.record_refused_connect_exchange/5`: status `403`, that body, the
+URL `https://host:port`, and the termination
+`{:proxy_refused, :refused_address}`. The TLS leg also closes its inbound
+row with the reason `ssrf_blocked` and the target, which that row has had
+no way to know until now: it was opened at the handshake, before the
+`CONNECT` named one. A failed dial closes it with its target too.
 
 The dial sets `nodelay`: the relay forwards each read as one write, so a
 request whose head and body reach the proxy separately goes upstream as two
@@ -833,7 +838,7 @@ mints a leaf for the name, answers `200 Connection established` and
 terminates the inner TLS, and only the request inside is refused, when the
 codec's dial is blocked. That request gets a `502` whose body ends in
 "request blocked by SSRF protection" and is recorded as a failed exchange
-with the termination `{:proxy_refused, :refused_policy}`. Nothing is logged
+with the termination `{:proxy_refused, :refused_address}`. Nothing is logged
 at error level, unlike the passthrough refusal: the dial logs a warning,
 `[H1Connection] SSRF block <host>:<port>` or the `[H2Connector]` twin, and
 the codec a second one, `[H1PoolForwarder] transaction failed` or

@@ -90,6 +90,7 @@ defmodule ReactiveProxy.Proxy.UpstreamFailure do
   def describe({:tls_connect_failed, inner}), do: describe(inner)
   def describe({:connect_failed, inner}), do: describe(inner)
   def describe({:pool_acquire, inner}), do: describe(inner)
+  def describe({:holder_acquire_failed, inner}), do: describe(inner)
 
   def describe({:tls_alert, _} = reason) do
     {_type, message} = classify_tls_error(reason)
@@ -141,5 +142,6 @@ defmodule ReactiveProxy.Proxy.UpstreamFailure do
   defp unwrap({:tls_connect_failed, inner}), do: unwrap(inner)
   defp unwrap({:connect_failed, inner}), do: unwrap(inner)
   defp unwrap({:pool_acquire, inner}), do: unwrap(inner)
+  defp unwrap({:holder_acquire_failed, inner}), do: unwrap(inner)
   defp unwrap(reason), do: reason
 end

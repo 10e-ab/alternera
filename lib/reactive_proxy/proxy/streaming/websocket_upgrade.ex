@@ -1144,7 +1144,7 @@ defmodule ReactiveProxy.Proxy.Streaming.WebSocketUpgrade do
   # never looks the name up a second time; `host` stays the name for SNI
   # and certificate verification.
   defp ssrf_check(state, host, port) do
-    ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+    ssrf_allowlist = SsrfProtection.allowlist()
 
     checked =
       case Map.get(state, :reverse) do

@@ -34,6 +34,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
   alias ReactiveProxy.Settings
   alias ReactiveProxy.Settings.Defaults
   alias ReactiveProxy.SettingsCache
+  alias ReactiveProxyWeb.Components.BlockedAddressNote
   alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.JsonFormatter
   alias ReactiveProxyWeb.Live.Shared.BodyDownload
@@ -453,6 +454,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
     socket
     |> assign(:tenant_id, assigns.tenant_id)
     |> assign(:current_user, assigns[:current_user])
+    # A refused address's note shows the allowlist to the operator only.
+    |> assign(:operator, BlockedAddressNote.operator?(assigns[:current_user]))
     |> assign(:timezone, assigns[:timezone] || "UTC")
     |> assign(:stats_collapsed, assigns[:stats_collapsed] || false)
     |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
@@ -2913,7 +2916,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
       {:ok,
        loaded_exchange
        |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange))
-       |> ExchangePipelineChanges.put(current_user, tenant_id)}
+       |> ExchangePipelineChanges.put(current_user, tenant_id)
+       |> BlockedAddressNote.put_reverse_site_upstream(current_user, tenant_id)}
     end
   end
 
@@ -3831,6 +3835,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.HttpTab do
           |> put_parent_call(tenant_id)
           |> put_trace(tenant_id)
           |> ExchangePipelineChanges.put(current_user, tenant_id)
+          |> BlockedAddressNote.put_reverse_site_upstream(current_user, tenant_id)
 
         socket
         |> update(:expanded_exchange_cache, &cache_expanded(&1, exchange_id, cached))

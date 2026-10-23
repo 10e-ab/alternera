@@ -16,6 +16,7 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
   alias ReactiveProxy.Partition.UUIDv7
   alias ReactiveProxy.Repo
   alias ReactiveProxy.Search.QueryBuilder
+  alias ReactiveProxyWeb.Components.BlockedAddressNote
   alias ReactiveProxyWeb.Live.Shared.FrozenWindow
   alias ReactiveProxyWeb.ProxyMonitor.PaginationHelpers
   alias ReactiveProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
@@ -183,6 +184,8 @@ defmodule ReactiveProxyWeb.ProxyMonitor.ConnectionsTab do
       socket
       |> assign(:tenant_id, assigns.tenant_id)
       |> assign(:current_user, assigns.current_user)
+      # A refused address's note shows the allowlist to the operator only.
+      |> assign(:operator, BlockedAddressNote.operator?(assigns.current_user))
       |> assign(:timezone, assigns[:timezone] || "UTC")
       |> assign(:filters_collapsed, assigns[:filters_collapsed] || false)
       |> assign(:stats_collapsed, assigns[:stats_collapsed] || false)

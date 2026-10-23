@@ -101,7 +101,8 @@ unchecked: tick one to send it.
 **Direct to upstream** sends straight to the origin: no pipelines, mocks,
 spies or recording. The connection is verified with the tenant's
 [SSL verification](certificates.md#ssl-verification) settings and
-refused for private or loopback targets.
+refused for
+[private or loopback targets](blocked-upstream-addresses.md#which-addresses-are-refused).
 
 ### The result
 

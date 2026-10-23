@@ -6,6 +6,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
   import ReactiveProxyWeb.CoreComponents, only: [icon: 1]
   import ReactiveProxyWeb.Components.ReactiveExpandableTable
   import ReactiveProxyWeb.Components.ReactiveDetailsView
+  alias ReactiveProxyWeb.Components.BlockedAddressNote
   alias ReactiveProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias ReactiveProxyWeb.Search.SpanLink
 
@@ -49,6 +50,11 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
     default: [],
     doc:
       "The Search page's extra columns (`ReactiveProxyWeb.Search.ExtraColumns`), hidden until a table layout shows them"
+
+  attr :operator, :boolean,
+    default: false,
+    doc:
+      "The viewer runs the installation (`BlockedAddressNote.operator?/1`); see `inbound_connection_details/1`"
 
   def inbound_connection_table(assigns) do
     ~H"""
@@ -141,6 +147,7 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
           timezone={@timezone}
           target={@target}
           actions={@actions}
+          operator={@operator}
         />
       </:expanded>
     </.reactive_expandable_table>
@@ -277,6 +284,11 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
   attr :target, :any, default: nil
   attr :actions, :boolean, default: true
 
+  attr :operator, :boolean,
+    default: false,
+    doc:
+      "The viewer runs the installation (`BlockedAddressNote.operator?/1`): a connection the SSRF guard closed shows the allowlist"
+
   def inbound_connection_details(assigns) do
     ~H"""
     <div id={"conn-details-#{@conn.id}"}>
@@ -328,6 +340,13 @@ defmodule ReactiveProxyWeb.Components.ConnectionComponents do
               :if={@conn.close_reason}
               label="Close Reason"
               value={format_close_reason(@conn.close_reason)}
+            />
+            <%!-- A tunnel the SSRF guard refused: which host to allow, and
+                  how (the allowlist itself for the operator only). --%>
+            <BlockedAddressNote.connection_note
+              conn={@conn}
+              operator={@operator}
+              id={"conn-blocked-address-note-#{@conn.id}"}
             />
             <.details_field
               :if={@conn[:close_initiator]}

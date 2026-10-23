@@ -192,7 +192,7 @@ defmodule ReactiveProxy.Proxy.ReplayExecutor do
   defp direct_dial_targets(:proxy, host, _port), do: {:ok, [host]}
 
   defp direct_dial_targets(:direct, host, port) do
-    ssrf_allowlist = Application.get_env(:reactive_proxy, :ssrf_connect_allowlist, [])
+    ssrf_allowlist = SsrfProtection.allowlist()
 
     case SsrfProtection.resolve_connection(host, port, allowlist: ssrf_allowlist) do
       {:ok, targets} ->

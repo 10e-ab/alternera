@@ -35,6 +35,7 @@ defmodule ReactiveProxyWeb.Search.TreeLevel do
         probes_enabled={@probes_enabled}
         can_create_test={@can_create_test}
         can_create_pipeline={@can_create_pipeline}
+        operator={@operator}
         search_mode={@search_mode}
       />
     </div>

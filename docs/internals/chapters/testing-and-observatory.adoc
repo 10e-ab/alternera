@@ -186,8 +186,9 @@ system and load suites start their mock servers beside the runner and ask
 the proxy for them as `localhost`, and every upstream dial goes through
 `Proxy.SsrfProtection.resolve_connection/3`, which refuses loopback,
 private and link-local addresses unless the requested host name is in
-`:ssrf_connect_allowlist`. The match is on the name as written, before any
-resolution. `config/dev.exs` and `config/test.exs` list `localhost` and
+`:ssrf_connect_allowlist` or, with the `multi_user` gate, on the list saved
+on Admin → System. The match is on the name as written, ignoring case,
+before any resolution. `config/dev.exs` and `config/test.exs` list `localhost` and
 `127.0.0.1`; `config/config.exs` leaves the list empty, so a release
 target, the local target of a release included, needs
 `SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1`, read at boot by

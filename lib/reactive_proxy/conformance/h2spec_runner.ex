@@ -72,6 +72,7 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
   alias ReactiveProxy.Conformance.OkUpstream
   alias ReactiveProxy.Conformance.ProbeUpstream
   alias ReactiveProxy.Conformance.Waivers
+  alias ReactiveProxy.Proxy.SsrfAllowlist
 
   require Logger
 
@@ -837,7 +838,8 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
       {{:ok, ip}, {:ok, ip}} ->
         "It RESOLVES correctly here (#{origin_ip}), so /etc/hosts is fine and the block is " <>
           "the SSRF allowlist: add `#{name}` to ssrf_connect_allowlist, or start the target " <>
-          "with SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,#{name} — either needs a restart."
+          "with SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,#{name} — either needs a restart." <>
+          SsrfAllowlist.admin_hint(name)
 
       {{:ok, other}, _} ->
         "It resolves to #{:inet.ntoa(other)} here, not to the origin at #{origin_ip} — a " <>
@@ -847,7 +849,7 @@ defmodule ReactiveProxy.Conformance.H2specRunner do
       {{:error, _}, _} ->
         "It does not resolve here: add `#{origin_ip} #{name}` to /etc/hosts, and put " <>
           "`#{name}` on the SSRF allowlist (ssrf_connect_allowlist / SSRF_CONNECT_ALLOWLIST " <>
-          "— a config edit needs a restart)."
+          "— a config edit needs a restart)." <> SsrfAllowlist.admin_hint(name)
     end
   end
 

@@ -1147,8 +1147,7 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
     # inserted it there and then. Every refusal below has to close it: a bare
     # `:ssl.close/1` leaves `disconnected_at` NULL, and the client can repeat
     # the refusal indefinitely, accruing one permanently-"open" row per
-    # attempt (the plain leg records these — see `Connect`'s :ssrf_blocked
-    # and :upstream_connection_failed closes). nil for a `{:pending, _}`
+    # attempt. nil for a `{:pending, _}`
     # handle: no row exists yet, so there is nothing to close — refusals
     # past `record_or_stamp_inbound/3` (inside dial_and_relay) close the row
     # it materialised instead, via `ctx.inbound_id`.
@@ -1800,12 +1799,26 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
         _ = Connect.tunnel_data(ssl_socket, upstream, ctx.tenant_id, host, ctx.inbound_id)
         :handled
 
-      {:error, {:ssrf_blocked, _reason}} ->
-        # Refusal already logged by the dialer. Close the inbound row with the
-        # plain leg's reason so the monitor shows WHY (a bare :ssl.close would
-        # leave disconnected_at NULL — see handle_connect_over_tls/6).
+      {:error, {:ssrf_blocked, _} = reason} ->
+        # Refusal already logged by the dialer. Record the same row the plain
+        # leg records, then close the inbound row with the plain leg's reason
+        # so the monitor shows WHY (a bare :ssl.close would leave
+        # disconnected_at NULL — see handle_connect_over_tls/6).
         _ = :ssl.send(ssl_socket, Connect.ssrf_refusal_response())
-        ProxyHelpers.close_connection(ssl_socket, ctx.inbound_id, :ssrf_blocked)
+
+        Connect.record_refused_connect_exchange(
+          connect_request_data(ctx),
+          host,
+          port,
+          reason,
+          connect_record_ctx(ctx)
+        )
+
+        ProxyHelpers.close_connection(ssl_socket, ctx.inbound_id, :ssrf_blocked, %{
+          target_host: host,
+          target_port: port
+        })
+
         :handled
 
       {:error, {:connect_failed, reason}} ->
@@ -1819,30 +1832,43 @@ defmodule ReactiveProxy.Proxy.SecureIngress do
         # tunnel that never reached its target left no trace in the traffic
         # log, so failures behind the companion relay were invisible.
         Connect.record_failed_connect_exchange(
-          # `broadcast_request/5` reads :method, :headers, :client_ip and
-          # :body directly — everything else it defaults. A CONNECT head has
-          # no body, but the key must exist.
-          %{
-            method: "CONNECT",
-            headers: Map.get(ctx, :headers, %{}),
-            client_ip: ctx.client_ip,
-            client_protocol: "HTTP/1.1",
-            body: ""
-          },
+          connect_request_data(ctx),
           host,
           port,
           reason,
-          %{
-            tenant_id: ctx.tenant_id,
-            user_id: Map.get(ctx.auth_info, :proxy_user_id),
-            auth_info: ctx.auth_info,
-            connect_start: Map.get(ctx, :connect_start, System.monotonic_time(:microsecond))
-          }
+          connect_record_ctx(ctx)
         )
 
-        ProxyHelpers.close_connection(ssl_socket, ctx.inbound_id, :upstream_connection_failed)
+        ProxyHelpers.close_connection(ssl_socket, ctx.inbound_id, :upstream_connection_failed, %{
+          target_host: host,
+          target_port: port
+        })
+
         :handled
     end
+  end
+
+  # The CONNECT head `Connect.record_*_connect_exchange/5` records.
+  # `broadcast_request/5` reads :method, :headers, :client_ip and :body
+  # directly — everything else it defaults. A CONNECT head has no body, but
+  # the key must exist.
+  defp connect_request_data(ctx) do
+    %{
+      method: "CONNECT",
+      headers: Map.get(ctx, :headers, %{}),
+      client_ip: ctx.client_ip,
+      client_protocol: "HTTP/1.1",
+      body: ""
+    }
+  end
+
+  defp connect_record_ctx(ctx) do
+    %{
+      tenant_id: ctx.tenant_id,
+      user_id: Map.get(ctx.auth_info, :proxy_user_id),
+      auth_info: ctx.auth_info,
+      connect_start: Map.get(ctx, :connect_start, System.monotonic_time(:microsecond))
+    }
   end
 
   ## ── cert file validation / expiry ──────────────────────────────────

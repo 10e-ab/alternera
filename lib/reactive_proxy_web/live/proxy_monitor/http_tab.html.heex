@@ -759,6 +759,7 @@
         probes_enabled={@probes_enabled}
         can_create_test={@can_create_test}
         can_create_pipeline={@can_create_pipeline}
+        operator={@operator}
         call_links={true}
         target={@myself}
         expanded_rows={@expanded_rows}
@@ -887,7 +888,8 @@
             return_to: @return_to,
             probes_enabled: @probes_enabled,
             can_create_test: @can_create_test,
-            can_create_pipeline: @can_create_pipeline
+            can_create_pipeline: @can_create_pipeline,
+            operator: @operator
           }
         }
       />

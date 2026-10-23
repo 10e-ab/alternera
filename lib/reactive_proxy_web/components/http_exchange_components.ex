@@ -25,6 +25,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   alias ReactiveProxy.SystemActor
   alias ReactiveProxy.Testing.Test
   alias ReactiveProxy.Testing.TestExecution
+  alias ReactiveProxyWeb.Components.BlockedAddressNote
   alias ReactiveProxyWeb.Components.DiffComponents
   alias ReactiveProxyWeb.Components.ExchangeChanges
   alias ReactiveProxyWeb.Components.MaskedValue
@@ -439,6 +440,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :can_create_test, :boolean, default: false
   attr :can_create_pipeline, :boolean, default: false
 
+  attr :operator, :boolean,
+    default: false,
+    doc:
+      "The viewer runs the installation (`BlockedAddressNote.operator?/1`): a refused address's note shows the allowlist"
+
   attr :call_links, :boolean,
     default: false,
     doc:
@@ -683,6 +689,7 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
           probes_enabled={@probes_enabled}
           can_create_test={@can_create_test}
           can_create_pipeline={@can_create_pipeline}
+          operator={@operator}
           call_links={@call_links}
           target={@target}
           group_toggle_event={@group_toggle_event}
@@ -719,6 +726,11 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
   attr :probes_enabled, :boolean, default: false
   attr :can_create_test, :boolean, default: false
   attr :can_create_pipeline, :boolean, default: false
+
+  attr :operator, :boolean,
+    default: false,
+    doc:
+      "The viewer runs the installation (`BlockedAddressNote.operator?/1`): a refused address's note shows the allowlist"
 
   attr :call_links, :boolean,
     default: false,
@@ -1055,6 +1067,14 @@ defmodule ReactiveProxyWeb.Components.HttpExchangeComponents do
                 )}
               </p>
             </div>
+
+            <%!-- An address the SSRF guard refused: which host to allow,
+                  and how (the allowlist itself for the operator only). --%>
+            <BlockedAddressNote.exchange_note
+              exchange={@full_exchange}
+              operator={@operator}
+              id={"#{@dom_id_prefix}blocked-address-note-#{@full_exchange.id}"}
+            />
 
             <.details_field
               :if={Map.get(@full_exchange, :reverse_site_id)}

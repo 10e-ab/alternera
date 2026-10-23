@@ -497,8 +497,9 @@ The [**System**](app:/admin?admin_tab=system) tab holds settings that
 belong to the installation rather than to a tenant. It is offered with
 the `multi_user` feature, and also when the installation is licensed for
 the [assistant](assistant.md); without either the tab is absent and `?admin_tab=system` opens
-the **Users** tab. It has two cards: **Email** (with `multi_user` only)
-and **Assistant** (with the assistant's licensing only).
+the **Users** tab. It has three cards: **Email** and **Allowed upstream
+addresses** (with `multi_user` only), and **Assistant** (with the
+assistant's licensing only).
 
 ### Email
 
@@ -657,6 +658,40 @@ With email off the application stops promising mail it cannot send:
   new address becomes the sign-in address as soon as the current
   password is accepted, with no confirmation link
   ([changing your email](your-account.md#changing-your-email)).
+
+### Allowed upstream addresses
+
+The proxy refuses to connect to an address on its own host or on a
+private network unless the host is allowed; see
+[blocked upstream addresses](blocked-upstream-addresses.md) for why and
+for which addresses. The **Allowed upstream addresses** card lists the
+hosts that are allowed, from two places:
+
+- **From the environment** are the hosts in the proxy's
+  `SSRF_CONNECT_ALLOWLIST` environment variable or, when it is not set,
+  the proxy's configuration. The card shows them and says which; they
+  change only by editing that and restarting.
+- **Added here** are the hosts entered on the card, one per line or
+  separated by commas. **Save** applies them at once on every instance of
+  the installation, without a restart, and they are kept with the
+  installation's settings.
+
+A host is written as requests and sites write it, because the proxy
+compares the names before it looks anything up: `mule.local` does not
+allow the address it resolves to, and `10.0.0.7` does not allow a name
+that resolves there. An allowed name is trusted whatever it resolves to
+when the proxy connects, after a DNS change too, so allow only names
+whose DNS you control. An entry is a host name or an IP address, without
+a scheme, port, path or brackets, and is saved in lowercase. A
+link-local or cloud metadata address, such as `169.254.169.254`, is
+refused: an allowed host on the forward proxy is connected to without
+any check, so allowing one would open the metadata service.
+
+The hosts added here count while the installation is licensed for
+`multi_user`. Without it the card is absent and only the environment's
+hosts are allowed; the added ones are kept and count again when the
+licence does. The monitor's note on a refused exchange links here for a
+super admin.
 
 ### Assistant
 

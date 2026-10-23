@@ -21,7 +21,7 @@ about the patterns the pages share, not a tour of each page.
 | Pipelines (`/pipelines`) | `PipelinesLive.Index`, with one step editor per plugin under `PipelinesLive.Plugins` (`TransformEditor`, `ConfigurationEditor`), each named by its plugin's `editor/0`.
 | Settings (`/settings`) | `SettingsLive`, the signed-in user's own settings: tabs for personal settings, security, API keys and SSL certificates.
 | Tenant (`/tenants/:id`) | `TenantShowLive`, tabs for members, proxy users, certificates of every kind, reverse sites.
-| Admin (`/admin`) | `AdminLive`, super-admin only: users, tenants, notifications, the licence key (the License tab, in the licensable edition only) and the System tab (`Admin.SystemTab` over `ReactiveProxy.SystemSettings`), shown with the `multi_user` feature (the Email card) or with the `:assistant` gate and a coding agent found (the Assistant card, <<assistant>>).
+| Admin (`/admin`) | `AdminLive`, super-admin only: users, tenants, notifications, the licence key (the License tab, in the licensable edition only) and the System tab (`Admin.SystemTab` over `ReactiveProxy.SystemSettings`), shown with the `multi_user` feature (the Email and Allowed upstream addresses cards) or with the `:assistant` gate and a coding agent found (the Assistant card, <<assistant>>).
 | Observatory (`/observatory`) | `ObservatoryLive` and its run and compare views.
 | Import, setup, sign-in, password | `ImportLive`, `SetupLive`, `SignInLive`, `ChangePasswordLive`.
 |===

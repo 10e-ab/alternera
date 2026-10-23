@@ -319,6 +319,17 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
 
       assert :counters.get(ctx.rule_target.hits, 1) == 0
 
+      # The bridge resets instead of answering, but the row still says the
+      # address was refused, which the monitor's note keys on.
+      assert_eventually(fn ->
+        assert [["proxy_refused", "refused_address", "not_called"]] =
+                 exchange_rows(
+                   ctx.tenant.id,
+                   "/guarded",
+                   "termination, termination_reason, upstream"
+                 )
+      end)
+
       # With loopback allowlisted (the test configuration) the rule's target
       # is reached: the rule matches and wins over the site's upstream.
       assert {"200", "rule-target-body"} = h2_get(ctx.tls_port, ctx.host_a, "/allowed")
@@ -445,6 +456,15 @@ defmodule ReactiveProxy.Integration.ReverseProxyH2Test do
       end)
 
       assert :counters.get(ctx.upstream_a.hits, 1) == 0
+
+      assert_eventually(fn ->
+        assert [["proxy_refused", "refused_address", "not_called"]] =
+                 exchange_rows(
+                   ctx.tenant.id,
+                   "/site-upstream",
+                   "termination, termination_reason, upstream"
+                 )
+      end)
 
       assert {"200", "bridged-h1-body-a"} =
                h2_get(ctx.tls_port, ctx.host_a, "/site-upstream")

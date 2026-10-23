@@ -1,7 +1,9 @@
 defmodule ReactiveProxy.SystemSettings do
   @moduledoc """
   Persistence facade for installation-wide settings that are NOT the licence
-  key — outbound email (SMTP) and the assistant's switch and retention. Mirrors
+  key — outbound email (SMTP), the assistant's switch and retention, and the
+  SSRF allowlist saved on Admin → System (`put_ssrf_allowlist/1`; the dial
+  path reads its snapshot, `ReactiveProxy.Proxy.SsrfAllowlist`). Mirrors
   `ReactiveProxy.Licensing.Store`: wraps the singleton
   `ReactiveProxy.Accounts.InstallationSettings` row so callers never touch
   that resource, its actor, or its policy bypass directly. Every read and
@@ -73,6 +75,7 @@ defmodule ReactiveProxy.SystemSettings do
   require Logger
 
   alias ReactiveProxy.Accounts.InstallationSettings
+  alias ReactiveProxy.Proxy.SsrfAllowlist
   alias ReactiveProxy.SystemActor
   alias ReactiveProxy.Vault
 
@@ -360,6 +363,87 @@ defmodule ReactiveProxy.SystemSettings do
       {:error, error} = result ->
         Logger.error("[SystemSettings] failed to update assistant settings: #{inspect(error)}")
         result
+    end
+  end
+
+  @doc """
+  The SSRF allowlist saved on Admin → System, as stored, whether or not the
+  `:multi_user` gate counts it. Reads the database: the dial path reads the
+  snapshot instead (`ReactiveProxy.Proxy.SsrfAllowlist`), which
+  `SsrfAllowlist.Loader` fills from here. `:error` (logged) when the row
+  cannot be read; a missing row is an empty list.
+  """
+  @spec read_ssrf_allowlist() :: {:ok, [String.t()]} | :error
+  def read_ssrf_allowlist do
+    case Ash.read(InstallationSettings, actor: actor(), authorize?: false) do
+      {:ok, [%InstallationSettings{ssrf_allowlist: hosts} | _]} ->
+        {:ok, hosts || []}
+
+      {:ok, []} ->
+        {:ok, []}
+
+      {:error, error} ->
+        Logger.error("[SystemSettings] failed to read the SSRF allowlist: #{inspect(error)}")
+        :error
+    end
+  end
+
+  @doc """
+  Saves the SSRF allowlist entered on Admin → System, replacing the saved
+  one. `hosts` is a list or a string separated by commas, whitespace or
+  newlines; it is normalised and checked by
+  `ReactiveProxy.Proxy.SsrfAllowlist.normalize/1`. Gated on `:multi_user`
+  like `put_email/1`. On success this node's snapshot is replaced before
+  the save is announced to the others, so the next dial here sees it.
+
+  Returns `{:ok, hosts}`, `{:error, {:invalid, [{entry, message}]}}`,
+  `{:error, :not_licensed}` or `{:error, term()}`; every error is logged.
+  """
+  @spec put_ssrf_allowlist([String.t()] | String.t()) ::
+          {:ok, [String.t()]} | {:error, term()}
+  def put_ssrf_allowlist(hosts) when is_list(hosts) or is_binary(hosts) do
+    with {:licensed, true} <- {:licensed, ReactiveProxy.Licensing.feature_enabled?(:multi_user)},
+         {:ok, normalized} <- SsrfAllowlist.normalize(hosts),
+         {:ok, row} <-
+           InstallationSettings.set_ssrf_allowlist(%{ssrf_allowlist: normalized},
+             actor: actor(),
+             authorize?: false
+           ) do
+      saved = row.ssrf_allowlist
+      :ok = SsrfAllowlist.put_saved(saved)
+      announce_ssrf_allowlist(saved)
+      {:ok, saved}
+    else
+      {:licensed, false} ->
+        Logger.warning(
+          "[SystemSettings] refused to update the SSRF allowlist: installation is not " <>
+            "licensed for :multi_user"
+        )
+
+        {:error, :not_licensed}
+
+      {:error, [{_entry, _message} | _] = errors} ->
+        Logger.warning("[SystemSettings] refused SSRF allowlist entries: #{inspect(errors)}")
+        {:error, {:invalid, errors}}
+
+      {:error, error} = result ->
+        Logger.error("[SystemSettings] failed to save the SSRF allowlist: #{inspect(error)}")
+        result
+    end
+  end
+
+  # The save is in the database and this node's snapshot already; a failed
+  # announcement only delays the other nodes until their periodic re-read.
+  defp announce_ssrf_allowlist(saved) do
+    case SsrfAllowlist.broadcast_change() do
+      :ok ->
+        Logger.info("[SystemSettings] SSRF allowlist saved: #{inspect(saved)}")
+
+      {:error, reason} ->
+        Logger.warning(
+          "[SystemSettings] SSRF allowlist saved, but announcing it to the other nodes " <>
+            "failed: #{inspect(reason)}"
+        )
     end
   end
 

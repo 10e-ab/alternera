@@ -1229,8 +1229,9 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
   # failed before an HTTP/2 stream was promoted is answered on the local
   # serve path). A codec that served the exchange without dialling (a
   # pipeline's answer or failure on the request, a mock) says so with
-  # `upstream_called: false`; a refusal over capacity or policy, or for an
-  # answer-only site's missing upstream, is decided before the dial.
+  # `upstream_called: false`; a refusal over capacity, policy or a refused
+  # address, or for an answer-only site's missing upstream, is decided
+  # before the dial.
   # Otherwise a completed exchange was called, or replaced when a pipeline
   # answered over it. Nil when the client or the proxy ended the exchange
   # otherwise: the termination says how.
@@ -1243,7 +1244,7 @@ defmodule ReactiveProxy.Proxy.Streaming.Recording do
         "not_called"
 
       {{:proxy_refused, reason}, _called?}
-      when reason in [:refused_capacity, :refused_policy, :no_upstream] ->
+      when reason in [:refused_capacity, :refused_policy, :refused_address, :no_upstream] ->
         "not_called"
 
       {nil, true} ->

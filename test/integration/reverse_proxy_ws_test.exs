@@ -142,6 +142,19 @@ defmodule ReactiveProxy.Integration.ReverseProxyWsTest do
       end)
 
       assert :counters.get(ctx.upstream.hits, 1) == 0
+
+      # The refused upgrade is recorded as a refused address, which the
+      # monitor's note keys on; its URL names the upstream it would dial.
+      assert_eventually(fn ->
+        assert [[502, "proxy_refused", "refused_address", url]] =
+                 ws_query(
+                   "SELECT status_code, termination, termination_reason, url " <>
+                     "FROM http_exchanges WHERE tenant_id = $1 AND url LIKE '%/ws/guarded'",
+                   [Ecto.UUID.dump!(ctx.tenant.id)]
+                 )
+
+        assert URI.parse(url).host == "127.0.0.1"
+      end)
     end
   end
 

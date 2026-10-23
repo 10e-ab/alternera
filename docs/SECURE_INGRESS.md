@@ -298,16 +298,19 @@ mechanism. Operationally:
   instead of relaying it blind; put pinned hosts on the tenant's ignore
   list to tunnel them deliberately.
 - A blind tunnel's target is checked against the SSRF allowlist
-  (`SSRF_CONNECT_ALLOWLIST`) as part of the dial: `403` with the body
+  (`SSRF_CONNECT_ALLOWLIST`, plus the hosts added on Admin → System while
+  the `multi_user` gate is on) as part of the dial: `403` with the body
   `Access denied`, an error-level log line containing `SSRF protection
-  blocked passthrough`, and the connection row closed with the reason
-  `ssrf_blocked`.
+  blocked passthrough`, an exchange recorded with that `403` and the
+  reason `refused_address`, and the connection row closed with the reason
+  `ssrf_blocked` and the target it asked for. The same `CONNECT` on the
+  plain port records the same exchange.
 - An intercepted tunnel is not checked at `CONNECT` time, because a
   pipeline may still rewrite the host; the upstream dial validates the final target. A
   request to a blocked address is therefore answered `200 Connection
   Established`, has its inner TLS terminated, and is then refused with a
   `502` whose body ends in `request blocked by SSRF protection`, recorded
-  as a failed exchange. It is logged at warning level only
+  as a failed exchange with the reason `refused_address`. It is logged at warning level only
   (`[H1Connection] SSRF block <host>:<port>`). The refused request ends
   the tunnel, and the connection row closes `error`, with that connection's
   request and byte counts, never `ssrf_blocked`: alerts keyed on that close

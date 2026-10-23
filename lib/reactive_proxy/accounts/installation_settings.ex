@@ -21,6 +21,14 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
   `assistant_openai_api_key_encrypted`, set through the same
   `SetEncryptedSecret` pattern as the SMTP password.
 
+  `ssrf_allowlist` holds the hosts the operator allowed through the SSRF
+  guard from Admin → System, on top of the `SSRF_CONNECT_ALLOWLIST` /
+  `:ssrf_connect_allowlist` list. It only counts while the `:multi_user`
+  licensing gate is on, and it is read and written only through
+  `ReactiveProxy.SystemSettings`, which normalises the entries
+  (`ReactiveProxy.Proxy.SsrfAllowlist.normalize/1`) before
+  `:set_ssrf_allowlist` validates and stores them.
+
   `smtp_password_encrypted` and `oauth_client_secret_encrypted` are
   Vault(Cloak AES-GCM)-encrypted, the same pattern as
   `SSL.ServerCertificate.key_pem_encrypted` — neither plaintext secret is
@@ -38,7 +46,8 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
   `ReactiveProxy.Monitoring.InstanceRegistry` — it is not scoped to a
   tenant and has no `multitenancy` block. Callers should go through
   `ReactiveProxy.Licensing.Store` (licence key) or `ReactiveProxy.SystemSettings`
-  (email) rather than calling this resource directly.
+  (email, assistant, SSRF allowlist) rather than calling this resource
+  directly.
   """
 
   use Ash.Resource,
@@ -46,6 +55,8 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
     domain: ReactiveProxy.Accounts,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
+
+  alias ReactiveProxy.Proxy.SsrfAllowlist
 
   postgres do
     table "installation_settings"
@@ -58,6 +69,7 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
     define :clear_license_key
     define :set_email_settings
     define :set_assistant_settings
+    define :set_ssrf_allowlist
   end
 
   # `:email_sender_address` and `:smtp_relay` are handed straight to an SMTP
@@ -213,6 +225,41 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
               value_argument: :openai_api_key,
               clear_argument: :clear_openai_api_key,
               target_attribute: :assistant_openai_api_key_encrypted}
+    end
+
+    create :set_ssrf_allowlist do
+      description """
+      Upsert the operator's SSRF allowlist. Called only from
+      `ReactiveProxy.SystemSettings.put_ssrf_allowlist/1`, which validates
+      and normalises the entries first
+      (`ReactiveProxy.Proxy.SsrfAllowlist.normalize/1`); the validation
+      below re-checks each normalised entry. The `upsert_fields` list only
+      `ssrf_allowlist`, so an upsert never clobbers the licence key, the
+      email columns or the assistant columns.
+      """
+
+      upsert? true
+      upsert_identity :primary_key
+      upsert_fields [:ssrf_allowlist]
+
+      accept [:ssrf_allowlist]
+
+      change set_attribute(:id, "installation")
+
+      validate fn changeset, _context ->
+        changeset
+        |> Ash.Changeset.get_attribute(:ssrf_allowlist)
+        |> List.wrap()
+        |> Enum.reduce_while(:ok, fn entry, :ok ->
+          case SsrfAllowlist.validate_entry(entry) do
+            :ok ->
+              {:cont, :ok}
+
+            {:error, message} ->
+              {:halt, {:error, field: :ssrf_allowlist, message: "#{inspect(entry)}: #{message}"}}
+          end
+        end)
+      end
     end
 
     create :set_email_settings do
@@ -576,6 +623,20 @@ defmodule ReactiveProxy.Accounts.InstallationSettings do
       public? false
 
       description "Vault(Cloak AES-GCM)-encrypted OpenAI API key for the assistant. NEVER exposed via the API."
+    end
+
+    attribute :ssrf_allowlist, {:array, :string} do
+      allow_nil? false
+      default []
+      public? true
+
+      description """
+      Hosts the installation's operator allowed through the SSRF guard from
+      Admin → System, added to the `SSRF_CONNECT_ALLOWLIST` /
+      `:ssrf_connect_allowlist` list. Only counts while the `:multi_user`
+      licensing gate is on. Read and written only through
+      `ReactiveProxy.SystemSettings`.
+      """
     end
 
     create_timestamp :inserted_at
