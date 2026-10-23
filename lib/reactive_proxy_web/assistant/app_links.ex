@@ -262,10 +262,10 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
   @spec agent_link(String.t(), String.t() | nil) :: {:ok, String.t()} | :error
   def agent_link("app:" <> href, tenant_id)
       when is_binary(tenant_id) and byte_size(href) <= @max_href_advanced do
-    with true <- byte_size(href) <= max_href(href),
-         true <- String.starts_with?(href, "/"),
+    with true <- String.starts_with?(href, "/"),
          %URI{scheme: nil, host: nil, userinfo: nil, fragment: fragment} <- URI.parse(href),
          {:ok, route} <- resolve(href, tenant_id: tenant_id),
+         true <- byte_size(href) <= max_href(route.query),
          true <- valid_text?(route),
          {:ok, extra} <- Map.fetch(@agent_params, {route.module, route.action}),
          true <- own_tenant?(route, tenant_id),
@@ -291,8 +291,10 @@ defmodule ReactiveProxyWeb.Assistant.AppLinks do
 
   def agent_link(_href, _tenant_id), do: :error
 
-  defp max_href(href),
-    do: if(String.contains?(href, "advanced_query="), do: @max_href_advanced, else: @max_href)
+  # By the parsed keys, so the text inside another parameter's value does
+  # not earn the longer limit.
+  defp max_href(query),
+    do: if(List.keymember?(query, "advanced_query", 0), do: @max_href_advanced, else: @max_href)
 
   # Percent-escapes can decode to bytes that are not UTF-8, which the
   # unicode regexes below would raise on: such a path or query is refused.

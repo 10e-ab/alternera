@@ -16,9 +16,11 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
   require Ash.Query
 
   alias ReactiveProxy.Editing.Draft
+  alias ReactiveProxy.Editing.Session
   alias ReactiveProxy.Editing.Sessions
   alias ReactiveProxy.Pipelines.Pipeline
   alias ReactiveProxy.SystemActor
+  alias ReactiveProxyWeb.PipelinesLive.Index
 
   @header %{
     "id" => "tag",
@@ -514,6 +516,49 @@ defmodule ReactiveProxyWeb.PipelinesLive.EditorSessionTest do
 
     Ash.destroy!(ctx.pipeline, actor: ctx.user)
     assert draft(ctx.tenant, ctx.pipeline) == nil
+  end
+
+  describe "a new pipeline saved by another member of its draft" do
+    # The assistant joins the draft of a pipeline not saved yet by the id
+    # the page puts in its context, and saves it there: the editor follows
+    # the created pipeline as after its own Save, instead of staying on a
+    # draft whose session ended with the create.
+    test "the page names the draft, and the editor follows the save", %{conn: conn} = ctx do
+      {:ok, view, _html} = live(conn, "/pipelines/new")
+      type_name(view, "Saved by the agent")
+
+      draft_id = :sys.get_state(view.pid).socket.assigns.editor_new_draft
+      assert "new:" <> _ = draft_id
+
+      assert Index.assistant_page_context(:sys.get_state(view.pid).socket.assigns)[:pipeline_id] ==
+               draft_id
+
+      session = Sessions.lookup({ctx.tenant.id, :pipeline, draft_id})
+
+      agent = %{
+        ctx.user
+        | __metadata__:
+            Map.put(ctx.user.__metadata__ || %{}, :api_key, %{
+              role: :tenant_admin,
+              name: "dev-agent"
+            })
+      }
+
+      {:ok, agent_id, snap} = Session.join(session, agent, lease: true)
+
+      {:ok, %{results: [:applied]}} =
+        Session.apply_many(
+          session,
+          agent_id,
+          [%{"type" => "set_meta", "field" => "host_pattern", "value" => "agent.example.com"}],
+          snap.rev
+        )
+
+      {:ok, %{created: true, pipeline_id: id}} = Session.commit(session, agent_id, close: false)
+
+      assert_patch(view, "/pipelines/#{id}/edit")
+      assert stored(ctx.tenant, %{id: id}).name == "Saved by the agent"
+    end
   end
 
   test "the editing registry and supervisor run in the application" do

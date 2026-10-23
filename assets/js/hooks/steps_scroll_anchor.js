@@ -13,9 +13,10 @@
 // (`[data-node-key]`, in document order, so the innermost card that starts
 // in view) whose top is inside the scroller, and that top's offset; when the
 // DOM changes or a card changes size, it scrolls by however far that card
-// moved. Changes that follow this user's own typing, clicks or keys are left
-// alone (a field that grows while typed in pushes what is below it, as
-// always); the anchor is only re-read then.
+// moved; the anchor itself is read again only when the user scrolls, the
+// card is gone, or after this user's own input. Changes that follow this
+// user's own typing, clicks or keys are left alone (a field that grows
+// while typed in pushes what is below it, as always).
 
 const LOCAL_MS = 800;
 
@@ -41,8 +42,6 @@ export default {
     this.scroller = scrollerOf(this.root);
     this.anchor = null;
     this.lastLocal = 0;
-    this.adjusting = false;
-    this.frame = null;
 
     this.onLocal = () => {
       this.lastLocal = Date.now();
@@ -51,17 +50,13 @@ export default {
       this.root.addEventListener(type, this.onLocal, true);
     }
 
-    this.onScroll = () => {
-      if (this.adjusting) {
-        this.adjusting = false;
-        return;
-      }
-      if (this.frame) return;
-      this.frame = requestAnimationFrame(() => {
-        this.frame = null;
-        this.record();
-      });
-    };
+    // Every scroll, this hook's own corrections included, reads the anchor
+    // again (a correction leaves it where it was, so that read finds the
+    // same one). Browsers send scroll events at most once a frame; not
+    // through requestAnimationFrame, which a background tab does not run,
+    // and a stale anchor there would scroll the page far off on the next
+    // change.
+    this.onScroll = () => this.record();
     this.scroller.addEventListener("scroll", this.onScroll, { passive: true });
 
     this.resizes = new ResizeObserver(() => this.restore());
@@ -69,7 +64,10 @@ export default {
       this.watchCards(records);
       this.restore();
     });
-    this.mutations.observe(this.root, { childList: true, subtree: true, characterData: true });
+    // Cards added or removed only: text that changes a card's height is
+    // the ResizeObserver's, and text changes elsewhere (a streaming
+    // preview) need nothing here.
+    this.mutations.observe(this.root, { childList: true, subtree: true });
     for (const card of this.cards()) this.resizes.observe(card);
     this.record();
   },
@@ -79,7 +77,6 @@ export default {
       this.root.removeEventListener(type, this.onLocal, true);
     }
     this.scroller.removeEventListener("scroll", this.onScroll);
-    if (this.frame) cancelAnimationFrame(this.frame);
     this.resizes.disconnect();
     this.mutations.disconnect();
   },
@@ -136,15 +133,19 @@ export default {
       card = null;
     }
 
-    if (card) {
-      const rect = card.getBoundingClientRect();
-      const delta = rect.top - this.top() - anchor.offset;
-      if (rect.height > 0 && Math.abs(delta) >= 1) {
-        this.adjusting = true;
-        this.scroller.scrollTop += delta;
-      }
+    const rect = card && card.getBoundingClientRect();
+    if (!rect || rect.height === 0) {
+      this.record();
+      return;
     }
 
-    this.record();
+    // The anchor stays where it was: nothing to read again, unless the
+    // scroller could not move that far (at its top or bottom).
+    const delta = rect.top - this.top() - anchor.offset;
+    if (Math.abs(delta) >= 1) {
+      const from = this.scroller.scrollTop;
+      this.scroller.scrollTop = from + delta;
+      if (Math.abs(this.scroller.scrollTop - from - delta) >= 1) this.record();
+    }
   },
 };
